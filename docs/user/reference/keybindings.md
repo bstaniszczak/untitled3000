@@ -182,3 +182,5 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `claude_diff_focus` | true while the active tab is a Claude Code diff (proposed changes waiting for Accept / Reject) |
 | `claude_available` | true when Claude Code is running in a terminal of the current project (a target for the Claude actions exists) |
 | `terminal_focus` | true when the keyboard focus is in the integrated terminal (it keeps typing, Ctrl+letters, Alt+letters, Escape, arrows …; other bound shortcuts stay global) |
+| `docker_focus` | true when the keyboard focus is in the Docker pane |
+| `docker_ready` | true when Docker was checked for the current project and can be used (a compose file, the docker CLI, a running engine, Compose v2); false until the Docker pane was shown or a docker command ran |

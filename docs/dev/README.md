@@ -123,6 +123,11 @@ Integrated terminal (ConPTY / openpty, job objects, the xterm.js view, profiles 
 launches, key routing, pinned terminals, Claude Code targets, the PromptSink heuristic):
 [terminal](terminal.md).
 
+Docker (the docker CLI seam: where it runs for Windows / WSL / Linux / macOS projects,
+compose config / ps / events parsing, editor ↔ container paths; the Docker pane, its
+streams and states; compose terminals through the terminal's profile resolver; the fake
+docker): [docker](docker.md).
+
 MicroPython (device thread, raw REPL protocol, operations, sync, tracebacks, fake board,
 the mpremote decision; the UI side: device bridge, REPL terminal, key routing, Device Files,
 edit on device): [micropython](micropython.md).

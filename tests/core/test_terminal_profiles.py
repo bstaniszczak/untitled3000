@@ -304,6 +304,7 @@ def test_compose_launch_windows_project_starts_in_the_project_folder() -> None:
         compose=_compose(),
     )
     assert plan.target.kind == "windows"
+    assert plan.spec.cwd is not None
     assert PureWindowsPath(plan.spec.cwd) == PureWindowsPath(WIN_ROOT)  # the compose project
     assert plan.spec.argv[:3] == (r"C:\Docker\docker.exe", "compose", "exec")
     assert plan.spec.argv[3:6] == ("-w", "/app/catalog", "web")

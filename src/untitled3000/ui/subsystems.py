@@ -31,6 +31,7 @@ SUBSYSTEMS: tuple[str, ...] = (
     "untitled3000.ui.bridge.subsystem",
     "untitled3000.ui.bridge.actions.subsystem",
     "untitled3000.ui.terminal.subsystem",
+    "untitled3000.ui.docker.subsystem",  # after the terminal: resolves its compose profiles
 )
 
 

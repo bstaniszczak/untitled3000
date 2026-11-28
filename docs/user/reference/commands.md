@@ -68,6 +68,28 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `debug.toggle_breakpoint` | Debug: Toggle Breakpoint | `F9` |  | window | Add or remove a breakpoint on the caret's line (also: click in the margin left of the line numbers). |
 | `debug.toggle_breakpoint_enabled` | Debug: Enable / Disable Breakpoint |  |  | window | Disable the breakpoint on the caret's line (it stays, grey) or enable it again. |
 
+## `docker.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `docker.cancel_operation` | Docker: Cancel Operation |  |  | window | Stop the running start / stop / restart / rebuild / pull (its process tree is killed; what docker already did stays done). |
+| `docker.open_shell` | Docker: Open Shell… |  | `service`: str | None = `None` | window | A terminal with a shell inside a compose service (bash, else sh), in the current file's folder as seen in the container (docker compose exec -w …; run --rm when the service is not running). For a project inside WSL docker runs in its distribution. |
+| `docker.pull_all` | Docker: Pull All Services |  |  | window | Pull newer images (docker compose pull --ignore-buildable: services that are built are skipped). For every service of the project. |
+| `docker.pull_service` | Docker: Pull Service… |  | `service`: str | None = `None` | window | Pull newer images (docker compose pull --ignore-buildable: services that are built are skipped). Without a service argument: pick one. |
+| `docker.rebuild_all` | Docker: Rebuild All Services |  |  | window | Build the images again and recreate the containers (docker compose up -d --build); cancel with Docker: Cancel Operation. For every service of the project. |
+| `docker.rebuild_service` | Docker: Rebuild Service… |  | `service`: str | None = `None` | window | Build the images again and recreate the containers (docker compose up -d --build); cancel with Docker: Cancel Operation. Without a service argument: pick one. |
+| `docker.refresh` | Docker: Refresh |  |  | window | Check Docker again (after starting Docker Desktop, adding a compose file …) and reload the services and their containers. |
+| `docker.restart_all` | Docker: Restart All Services |  |  | window | Restart containers (docker compose restart). For every service of the project. |
+| `docker.restart_service` | Docker: Restart Service… |  | `service`: str | None = `None` | window | Restart containers (docker compose restart). Without a service argument: pick one. |
+| `docker.run_in_service` | Docker: Run Command in Service… |  | `service`: str | None = `None`<br>`command`: str | list[str] | None = `None` | window | Run a command (e.g. pytest, python manage.py migrate) inside a compose service in a new terminal tab that stays open after it ends; it runs in the current file's folder as seen in the container. |
+| `docker.run_tests` | Docker: Run Tests in Container |  |  | window | Run the project's tests inside its default service in a new terminal tab: the project.json "docker": {"test_command": …} (else the setting docker.test_command, pytest) in the project's folder inside the container, in the service "docker": {"service": …} (else the only / first running service). |
+| `docker.show_logs` | Docker: Show Logs… |  | `service`: str | None = `None` | window | Live logs of a service in the Docker pane (docker compose logs -f, the last docker.log_tail lines first; colours removed, at most docker.max_lines kept). |
+| `docker.start_all` | Docker: Start All Services |  |  | window | Start containers (docker compose up -d: creates missing ones); the output goes to the Docker pane's Output tab. For every service of the project. |
+| `docker.start_service` | Docker: Start Service… |  | `service`: str | None = `None` | window | Start containers (docker compose up -d: creates missing ones); the output goes to the Docker pane's Output tab. Without a service argument: pick one. |
+| `docker.stop_all` | Docker: Stop All Services |  |  | window | Stop containers (docker compose stop; they are kept). For every service of the project. |
+| `docker.stop_service` | Docker: Stop Service… |  | `service`: str | None = `None` | window | Stop containers (docker compose stop; they are kept). Without a service argument: pick one. |
+| `docker.toggle_pane` | Docker: Toggle Docker Pane |  |  | window | Show / hide the Docker pane: the project's docker compose services with their containers (state, health, ports), start / stop / restart / rebuild / pull, live logs and a shell. Docker is checked only when the pane is shown; while it is visible it follows `docker compose events`. |
+
 ## `docs.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |

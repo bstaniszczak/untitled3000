@@ -294,6 +294,18 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `terminal.claude.bridge_timeout_s` | `5` | *Claude Code.* a Claude Code terminal waits at most this long for the IDE bridge to get ready before claude is started without it |
 | `terminal.claude.env_via` | `"argv"` | *Claude Code.* how the bridge's environment variables reach a claude inside WSL: "argv" = env NAME=value … on the wsl.exe command line, "wslenv" = through WSLENV |
 
+## `docker`
+
+| Key | Default | Description |
+|---|---|---|
+| `docker.docker_path` | `""` | *Docker pane --- (docker compose projects; see docs/user/docker.md). Nothing talks to docker until the Docker pane is shown or a Docker command runs..* the docker program for projects on this computer; empty = docker on PATH (e.g. "C:/Program Files/Docker/Docker/resources/bin/docker.exe", "/usr/local/bin/docker"); a project inside WSL always uses the docker of its distribution |
+| `docker.live` | `true` | *Docker pane --- (docker compose projects; see docs/user/docker.md). Nothing talks to docker until the Docker pane is shown or a Docker command runs..* while the Docker pane is visible, follow docker compose events and update the containers' state at once (false = only after actions and Refresh) |
+| `docker.log_tail` | `500` | *Docker pane --- (docker compose projects; see docs/user/docker.md). Nothing talks to docker until the Docker pane is shown or a Docker command runs..* a log tab starts with this many of the service's last lines, then follows new ones |
+| `docker.max_lines` | `10000` | *Docker pane --- (docker compose projects; see docs/user/docker.md). Nothing talks to docker until the Docker pane is shown or a Docker command runs..* lines a log tab or the Output tab keeps (older ones are dropped) |
+| `docker.terminal_profile` | `"compose"` | *terminals in containers.* the terminal profile (kind "compose") that Docker: Open Shell, Run Command and Run Tests use |
+| `docker.run_mode` | `"auto"` | *terminals in containers.* how a shell / command reaches its service: "auto" = docker compose exec when the service runs, else compose run --rm (a new container, removed afterwards); "exec"; "run" |
+| `docker.test_command` | `"pytest"` | *terminals in containers.* what Docker: Run Tests in Container runs; a project's .untitled/project.json "docker": {"test_command": "…"} wins |
+
 ## `claude`
 
 | Key | Default | Description |

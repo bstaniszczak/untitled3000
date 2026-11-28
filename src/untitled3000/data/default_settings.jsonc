@@ -336,6 +336,18 @@
     },
   },
 
+  "docker": {
+    // --- Docker pane --- (docker compose projects; see docs/user/docker.md). Nothing talks to docker until the Docker pane is shown or a Docker command runs.
+    "docker_path": "", // the docker program for projects on this computer; empty = docker on PATH (e.g. "C:/Program Files/Docker/Docker/resources/bin/docker.exe", "/usr/local/bin/docker"); a project inside WSL always uses the docker of its distribution
+    "live": true, // while the Docker pane is visible, follow docker compose events and update the containers' state at once (false = only after actions and Refresh)
+    "log_tail": 500, // a log tab starts with this many of the service's last lines, then follows new ones
+    "max_lines": 10000, // lines a log tab or the Output tab keeps (older ones are dropped)
+    // --- terminals in containers ---
+    "terminal_profile": "compose", // the terminal profile (kind "compose") that Docker: Open Shell, Run Command and Run Tests use
+    "run_mode": "auto", // how a shell / command reaches its service: "auto" = docker compose exec when the service runs, else compose run --rm (a new container, removed afterwards); "exec"; "run"
+    "test_command": "pytest", // what Docker: Run Tests in Container runs; a project's .untitled/project.json "docker": {"test_command": "…"} wins
+  },
+
   "claude": {
     // --- Claude actions ---
     // The Claude submenu of the editor's right-click menu and the prompt box; they talk to Claude Code running in the terminal (docs/user/claude-actions.md).

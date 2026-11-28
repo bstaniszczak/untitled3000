@@ -164,7 +164,8 @@ def test_profile_resolver_builds_the_command_of_a_compose_profile(term: Any, u3k
     u3k.app.settings.set_layer(
         "user", parse_settings_object(deep_merge(deep_merge({}, layer.general), raw))
     )
-    # without a resolver a compose profile cannot start
+    # without a resolver a compose profile cannot start (the Docker subsystem's set aside)
+    term._resolvers.clear()
     t0 = term.new_terminal("dock")
     assert pump(lambda: t0.state == "failed", timeout=10)
     assert "Docker" in (t0.error or "")
