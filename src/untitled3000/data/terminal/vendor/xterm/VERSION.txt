@@ -1,0 +1,3 @@
+xterm.js 6.0.0 (MIT) — lib/xterm.js and css/xterm.css from the npm package @xterm/xterm, unmodified; licence: LICENSE.
+@xterm/addon-fit 0.11.0 (MIT) — lib/addon-fit.js from the npm package, unmodified; licence: LICENSE-addon-fit.
+Loaded by the integrated terminal only (data/terminal/terminal.html); no network.
