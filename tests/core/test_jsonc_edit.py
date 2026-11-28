@@ -3,7 +3,13 @@ from __future__ import annotations
 import pytest
 
 from untitled3000.core import jsonc
-from untitled3000.core.jsonc_edit import append_items, find_values, parse, set_member
+from untitled3000.core.jsonc_edit import (
+    append_items,
+    append_to_list,
+    find_values,
+    parse,
+    set_member,
+)
 from untitled3000.core.settings import normalize_tree
 
 USER = """// my settings
@@ -128,3 +134,25 @@ def test_append_items_to_empty_list_and_empty_text() -> None:
 def test_append_items_without_trailing_comma() -> None:
     out = append_items("[\n  1\n]", ["2"])
     assert out == "[\n  1,\n  2\n]"
+
+
+LAUNCH = """// launch
+{
+  "configurations": [
+    {"name": "a"}, // first
+  ],
+  "inputs": [],
+}
+"""
+
+
+def test_append_to_list_keeps_comments_and_returns_the_place() -> None:
+    out, at = append_to_list(LAUNCH, ["configurations"], ['{\n  "name": "b",\n}'])
+    assert jsonc.loads(out)["configurations"] == [{"name": "a"}, {"name": "b"}]
+    assert "// first" in out and out.startswith("// launch")
+    assert out[at:].startswith('{\n      "name": "b"')  # indented like its sibling
+    empty, at = append_to_list('{"configurations": []}', ["configurations"], ["1"])
+    assert jsonc.loads(empty) == {"configurations": [1]} and empty[at] == "1"
+    with pytest.raises(jsonc.JsoncError):
+        append_to_list('{"inputs": []}', ["configurations"], ["1"])
+    assert append_to_list(LAUNCH, ["configurations"], []) == (LAUNCH, len(LAUNCH))
