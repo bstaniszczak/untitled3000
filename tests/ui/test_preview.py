@@ -185,3 +185,27 @@ def test_help_documentation_tab_navigates_in_place_with_history(u3k) -> None:
     # Help again reuses the tab
     assert u3k.run_command("help.settings_reference")
     assert nb.GetPageCount() == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="WebView2 CapturePreview")
+def test_capture_web_view_returns_the_page_as_png(u3k, tmp_path: Path) -> None:
+    """platform.capture_web_view (tools/gen_screenshots.py): ICoreWebView2::CapturePreview
+    through COM — a PNG of the visible preview, as big as the web view."""
+    from untitled3000 import platform
+
+    p = tmp_path / "doc.md"
+    p.write_text("# Title\n\nSome text.\n", encoding="utf-8")
+    view = _open(u3k, p)
+    assert u3k.run_command("markdown.toggle_preview")
+    preview = view.page.preview
+    assert preview is not None
+    assert pump(lambda: preview.ready and preview.rendered_chars > 0, timeout=15.0)
+    box: list[bytes | None] = []
+    assert platform.capture_web_view(preview.web.GetNativeBackend(), box.append)
+    assert pump(lambda: bool(box), timeout=10.0)
+    png = box[0]
+    assert png is not None and png.startswith(b"\x89PNG")
+    img = wx.Bitmap.FromPNGData(png).ConvertToImage()
+    assert img.IsOk()
+    assert img.GetSize() == preview.web.GetClientSize()
+    assert not platform.capture_web_view(None, box.append)  # not a web view

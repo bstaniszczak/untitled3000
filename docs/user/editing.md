@@ -43,6 +43,8 @@ Words include letters with diacritics (ą, ż, ł…), digits and `_`.
 **Ctrl+F** opens the find panel at the bottom (the selected text becomes the query; a
 multi-line selection turns on *in selection*). **Ctrl+H** opens it with the replace field.
 
+![The find panel at the bottom of the editor with the query "area": every match is highlighted in the text, the counter says 1 of 9](images/find-panel.png)
+
 - Matches are highlighted as you type (also in the minimap); the counter shows *N of M*.
 - **Enter** / **Shift+Enter** — next / previous match; **F3** / **Shift+F3** work anywhere.
 - **Alt+Enter** — select **all** matches as multiple selections (then type to edit them all).
@@ -109,6 +111,8 @@ A Markdown tab has two tabs of its own at the bottom: **Edit** and **Preview**
 footnotes, highlighted code, **Mermaid** diagrams and images next to the file; it never
 loads anything from the internet (remote images show as a link).
 
+![A Markdown tab on its Preview tab: headings, a table, highlighted Python code and a Mermaid flowchart; the Edit / Preview tabs and the Side by side button at the bottom](images/markdown-preview.png)
+
 - **Side by side** (button on the right of the tabs, or **Ctrl+K, Ctrl+Shift+V**): editor
   left, preview right, scrolling together — scroll either side. The same button goes back
   to the tabs. New tabs start with `markdown.preview.layout` (`"tabs"` or `"side_by_side"`).
@@ -119,6 +123,8 @@ loads anything from the internet (remote images show as a link).
   work).
 - Settings: `markdown.preview.*` (scroll sync, line breaks, smart quotes, front matter,
   clickable task checkboxes, font).
+
+![The same Markdown file side by side: the source on the left, the rendered preview on the right](images/markdown-side-by-side.png)
 
 ## View
 

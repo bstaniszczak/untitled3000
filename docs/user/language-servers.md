@@ -39,6 +39,8 @@ or into the project's `.venv`), or point `lsp.servers.<name>.command` at it.
 | Symbols | the Outline pane and `@` in Goto Anything use the server; `#` (**Ctrl+Shift+R**) searches symbols in the whole project |
 | Switch header / source | **Alt+O** (C / C++) — `geometry.h` ↔ `geometry.cpp` |
 
+![A misspelt name underlined in the editor with an error dot in the gutter; the Problems pane below lists the error from ruff and from basedpyright with file and line](images/problems-pane.png)
+
 ### Getting the servers
 
 **Installed editor**: nothing to do — ruff and basedpyright come with it (the *Language

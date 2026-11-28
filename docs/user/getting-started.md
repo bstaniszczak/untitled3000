@@ -38,6 +38,8 @@ use their own folders ([Installing and updating](install.md)).
 
 Every pane can be docked elsewhere, floated or hidden (see *Panes* below).
 
+![The editor window: the Files and Outline panes on the left, a Python file with green and blue change bars in the gutter, the minimap on the right and the status bar at the bottom](images/editor-overview.png)
+
 - **Everything is a command.** Press **Ctrl+Shift+P** (command palette) and type part of a
   command's name — fuzzy matching, so `tog com` finds *Edit: Toggle Comment*. The shortcut, if
   any, is shown on the right. Recently used commands come first.
@@ -46,6 +48,8 @@ Every pane can be docked elsewhere, floated or hidden (see *Panes* below).
   pane and a restart; the git branch opens the branch picker; the board field connects /
   picks a port; the debug field shows the Call Stack.
 - Menus show the same commands with their current shortcuts.
+
+![The command palette over the editor: the query "toggle pane" matches the View: Toggle … Pane commands, the matched letters highlighted, shortcuts on the right](images/command-palette.png)
 
 ## Files
 
@@ -92,6 +96,8 @@ Right-click a tab for:
 | **Close Unmodified Tabs** (**Ctrl+K, U**) | tabs without unsaved changes — modified ones stay, no questions |
 | **Close Tabs With Deleted Files** | tabs marked *(deleted)*: each file is checked on disk once more first, so a file that came back keeps its tab |
 
+![The tab menu opened on a tab: Close Tab, Close Other Tabs, Close Tabs to the Right, Close Unmodified Tabs, Close Tabs With Deleted Files](images/tab-menu.png)
+
 From the menu the commands act on the **tab you right-clicked**; from the palette (*Tab: …*),
 the File menu or a key they act on the **active tab**. With a split editor area
 (*View: Move Tab to Right / Bottom Group*) they stay inside that tab's group: "other" and
@@ -108,6 +114,8 @@ more than the folders, recently used files come first. While you move through th
 (↑/↓) the highlighted file is **previewed** in a temporary tab (marked `· name ·`); **Enter**
 opens it for real, **Esc** closes the preview and puts you back exactly where you were.
 Editing a preview turns it into a normal tab.
+
+![Goto Anything: typing "geo" lists shapes/geometry.py (recently used) and tests/test_geometry.py](images/goto-anything.png)
 
 | Type | Goes to |
 |---|---|
@@ -241,6 +249,8 @@ tree, from the language server when there is one, otherwise (Python) from Python
 parser. It follows the caret (the symbol you are in is highlighted) and refreshes shortly
 after you edit. Click or Enter goes to a symbol; type in the box at the top to filter
 (**View: Focus Outline Filter**; ↓ moves into the list, Esc back to the editor).
+
+![The Outline pane: classes with their fields and methods, functions with their variables; the method the caret is in (Rectangle.area) is in bold](images/outline-pane.png)
 ### Files pane
 
 Open a folder with **Ctrl+K, Ctrl+O** (or pass it on the command line). The tree loads
@@ -257,6 +267,8 @@ Right-click an item:
 | **Find in Folder…** | Find in Files limited to it (the *Where* field is set) | — |
 | **Refresh Folder** / **Refresh** (project root) | rescans it and its expanded sub-folders | — |
 | **Copy Path**, **Reveal in Explorer** | ✓ | ✓ |
+
+![The context menu of a file in the Files pane: Open, New File…, New Folder…, Rename… (F2), Delete File… (Delete), Copy Path, Reveal in Explorer](images/file-tree-menu.png)
 
 The project root itself can't be renamed or deleted here.
 
