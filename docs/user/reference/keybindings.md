@@ -145,6 +145,8 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `Ctrl+K, R` | MicroPython: Focus REPL (`micropython.focus_repl`) |  |  |
 | `Ctrl+K, Ctrl+F` | MicroPython: Toggle Device Files (`micropython.toggle_device_files`) |  |  |
 | `Escape` | View: Focus Editor (`editor.focus`) |  | `repl_focus` |
+| `` Ctrl+` `` | Terminal: Toggle Terminal (`terminal.toggle`) |  |  |
+| `` Ctrl+Shift+` `` | Terminal: New Terminal (Default Profile) (`terminal.new_default`) |  |  |
 | `Down` | completion.select_next (`completion.select_next`) |  | `completion_visible` |
 | `Up` | completion.select_prev (`completion.select_prev`) |  | `completion_visible` |
 | `PageDown` | completion.page_down (`completion.page_down`) |  | `completion_visible` |
@@ -175,3 +177,4 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `debug_running` | true while the debugged program runs (not paused) |
 | `repl_focus` | true when the focus is in the MicroPython REPL pane (it keeps typing, arrows, Tab, Ctrl+C / Ctrl+D / Ctrl+E …; other shortcuts stay global) |
 | `micropython_connected` | true while this window is connected to a MicroPython board |
+| `terminal_focus` | true when the keyboard focus is in the integrated terminal (it keeps typing, Ctrl+letters, Alt+letters, Escape, arrows …; other bound shortcuts stay global) |

@@ -19,6 +19,9 @@
   push, merge conflicts
 - [Debugging](user/debugging.md) — breakpoints (conditions, logpoints), stepping, the debug
   panes and console, launch configurations (`.untitled/launch.json`), pytest / Django, attach
+- [Terminal and Claude Code](user/terminal.md) — terminals in a pane (PowerShell, WSL, your
+  shell, your own profiles), keys and copy / paste, Claude Code, WSL projects (shell and
+  Claude Code inside the distribution), terminals that keep running across project switches
 - [MicroPython](user/micropython.md) — connecting a board, the REPL, running a file on the
   board, sync, Device Files (edit on the device), tracebacks, type stubs
 - [Code review](user/code-review.md) — GitHub pull requests and GitLab merge requests
@@ -60,6 +63,8 @@
 - [Markdown preview](dev/markdown-preview.md)
 - [Git service and UI](dev/git.md)
 - [Debugger (DAP client and UI)](dev/debugger.md) — incl. C / C++ (lldb-dap, gdb, `build`)
+- [Integrated terminal](dev/terminal.md) — PTYs (ConPTY / openpty, job objects), xterm.js
+  view, profiles and launches, keys, pinned terminals, Claude Code targets, PromptSink
 - [MicroPython service and UI](dev/micropython.md)
 - [Code review hosting (forge: gh / glab)](dev/forge.md) — incl. `gh` / `glab` inside WSL
 - [Writing plugins](dev/plugins.md) — the plugin API (`untitled3000.api`), `plugin.json`,

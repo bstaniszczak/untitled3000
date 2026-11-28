@@ -77,6 +77,11 @@ def _md(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ").strip()
 
 
+def _code(text: str) -> str:
+    """Inline code; a backtick inside (the key Ctrl+`) needs a longer fence."""
+    return f"`` {text} ``" if "`" in text else f"`{text}`"
+
+
 def _args(func: Any) -> str:
     params = [
         p
@@ -131,7 +136,7 @@ def commands_md() -> str:
         lines.append("|---|---|---|---|---|---|\n")
         for c in cmds:
             keys = [format_keys(b.keys) for b in keymap.bindings() if b.command == c.id]
-            keys_s = "<br>".join(f"`{k}`" for k in dict.fromkeys(keys))
+            keys_s = "<br>".join(_code(k) for k in dict.fromkeys(keys))
             title = c.title or "*(hidden from palette)*"
             lines.append(
                 f"| `{c.id}` | {_md(title)} | {keys_s} | {_args(c.func)} | {c.kind} | "
@@ -156,9 +161,8 @@ def keybindings_md() -> str:
         title = info.title if info and info.title else b.command
         args = f"`{dict(b.args)}`" if b.args else ""
         when = f"`{b.when}`" if b.when else ""
-        lines.append(
-            f"| `{format_keys(b.keys)}` | {_md(title)} (`{b.command}`) | {args} | {_md(when)} |\n"
-        )
+        keys = _code(format_keys(b.keys))
+        lines.append(f"| {keys} | {_md(title)} (`{b.command}`) | {args} | {_md(when)} |\n")
     from untitled3000.ui.context_keys import all_context_keys
 
     lines.append("\n## Context keys for `when` clauses\n\n| Key | Meaning |\n|---|---|\n")

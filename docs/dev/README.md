@@ -109,6 +109,10 @@ C / C++ (clangd options and compile_commands discovery: [lsp → clangd](lsp.md#
 lldb-dap / gdb adapters, the Python DLL lldb needs on Windows, PDB vs DWARF, the launch
 `build` step: [debugger → C / C++](debugger.md#c--c-nativepy)).
 
+Integrated terminal (ConPTY / openpty, job objects, the xterm.js view, profiles and WSL
+launches, key routing, pinned terminals, Claude Code targets, the PromptSink heuristic):
+[terminal](terminal.md).
+
 MicroPython (device thread, raw REPL protocol, operations, sync, tracebacks, fake board,
 the mpremote decision; the UI side: device bridge, REPL terminal, key routing, Device Files,
 edit on device): [micropython](micropython.md).

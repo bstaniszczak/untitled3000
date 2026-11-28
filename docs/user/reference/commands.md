@@ -332,6 +332,20 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `tab.close_unmodified` | Tab: Close Unmodified Tabs | `Ctrl+K, U` | `index`: int | None = `None` | window | Close the tabs of the group that have no unsaved changes (modified tabs stay open; no questions). |
 | `tab.close_with_deleted_files` | Tab: Close Tabs With Deleted Files |  | `index`: int | None = `None` | window | Close the group's tabs whose file was deleted on disk (marked "(deleted)"). Each file is checked again first: one that is back keeps its tab. Modified tabs ask once (Save recreates the file). |
 
+## `terminal.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `terminal.clear` | Terminal: Clear |  |  | window | Clear the shown terminal's screen and scrollback (the program keeps running). |
+| `terminal.kill` | Terminal: Kill Terminal |  |  | window | End the shown terminal's process and everything it started; a terminal whose process already ended is closed. |
+| `terminal.new` | Terminal: New Terminal… |  | `profile`: str | None = `None` | window | Start a new terminal in the project folder: pick its profile (PowerShell, WSL, a shell, Claude Code or one of your own from ``terminal.profiles``). |
+| `terminal.new_claude` | Terminal: New Claude Code |  |  | window | Start Claude Code (the ``claude`` CLI, your own login) in the project folder — for a project inside WSL the distribution's own ``claude``; connected to the editor's IDE bridge when it runs. |
+| `terminal.new_default` | Terminal: New Terminal (Default Profile) | `` Ctrl+Shift+` `` |  | window | Start a new terminal with the project's default profile (``.untitled/project.json`` ``terminal.default_profile``; inside WSL the project's distribution; else the setting ``terminal.default_profile``). |
+| `terminal.new_powershell` | Terminal: New PowerShell |  |  | window | Start PowerShell in the project folder (PowerShell 7 ``pwsh.exe`` when installed, else Windows PowerShell). |
+| `terminal.new_shell` | Terminal: New Shell |  |  | window | Start your login shell (``$SHELL``) in the project folder (Linux, macOS). |
+| `terminal.new_wsl` | Terminal: New WSL |  |  | window | Start a WSL shell: for a project inside WSL in its own distribution and Linux folder, else the default distribution in the project folder. |
+| `terminal.toggle` | Terminal: Toggle Terminal | `` Ctrl+` `` |  | window | Show the Terminal pane and put the keyboard focus into it (with ``terminal.start_on_show`` a project without a terminal gets one with its default profile); hide the pane when the terminal already has the focus. |
+
 ## `view.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |

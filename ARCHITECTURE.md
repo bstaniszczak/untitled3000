@@ -174,20 +174,21 @@ def select_all_occurrences(ctx: TextContext, *, whole_word: bool | None = None) 
      servers, the file index (`Application.indexes`). Governed by `projects.keep_warm`
      (3, LRU): outside the warm set they may be put to sleep / freed and are rebuilt on
      return (UI cold from the session on disk, servers restarted, index rebuilt).
-  2. **Pinned processes** — live terminal PTYs (planned; later possibly other long-lived
+  2. **Pinned processes** — live terminal PTYs (later possibly other long-lived
      sessions, e.g. a debug session). A workspace with at least one live PTY is **pinned
      alive**: LRU never frees it, regardless of `keep_warm` and of how many projects are
-     open. Its PTYs keep running in the background while it is parked; output is buffered
-     while the terminal isn't visible and replayed/repainted when the project comes back.
+     open. Its PTYs keep running in the background while it is parked; their output keeps
+     going into their xterm.js instances (one web view per window holds every project's
+     terminals, docs/dev/terminal.md), so the screen is current when the project comes back.
      Its rebuildable resources (class 1) may still be released.
   - Terminal processes die **only** on an explicit project close or app exit (with a
     confirmation when Claude Code is running in it), **never on a switch**.
   - Mechanism: a subsystem's workspace hook answers `keep_alive(root)`
     (`ui/extensions.py`, docs/dev/extensions.md); `WorkspaceManager` then parks the
     workspace even with `keep_warm` 0 and never evicts it (pinned workspaces don't count
-    against `keep_warm`); `close_warnings()` lets the window ask before it closes. No
-    terminal exists yet, so nothing pins a workspace today and keep_warm frees whole
-    parked workspaces — correct for class 1 only.
+    against `keep_warm`); `close_warnings()` lets the window ask before it closes. The
+    terminal (`ui/terminal/subsystem.py`) pins every project with a live terminal and warns
+    while Claude Code runs; workspaces without one are freed by keep_warm as before.
 
 ### Startup model
 
@@ -475,7 +476,7 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   (`ui/tabs.py` `EditorTabs`: our owner-drawn tab bar + tab groups, drag to split —
   docs/dev/editor-tabs.md) + the find panel; every side panel is a
   separate AUI pane — **file tree**, **code outline** (classes/methods/fields), **minimap**
-  (follows the active editor), **problems**, **git**, **find results**, **terminal** (planned).
+  (follows the active editor), **problems**, **git**, **find results**, **terminal**.
   Each pane: dockable left / right / bottom, detachable as a floating window, hideable; panes
   docked on the same side can be stacked as tabs (file tree and outline are independent panes —
   e.g. files left, outline right, or one tab stack).
@@ -513,8 +514,7 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   of editing `main_frame.py` (docs/dev/extensions.md). A later plugin API for panes /
   status items is meant to sit on top of the same registry.
 - Panes built so far: AUI frame layout, file tree, minimap, find results, per-project
-  perspective, outline, problems, git, debugger, code review, MicroPython; the terminal is
-  planned.
+  perspective, outline, problems, git, debugger, code review, MicroPython, terminal.
 - Quick panel (palette, Goto Anything, project switcher) = one reusable borderless popup with a
   text field + owner-drawn virtual list.
 - Themes: JSON colour scheme (TextMate-style scopes) mapped to STC styles per lexer; dark default.

@@ -57,11 +57,14 @@ project is slower than on a Windows drive. A virtual environment created inside 
 imports of installed packages can show as unresolved; stubs and settings: [Code
 intelligence](language-servers.md).
 
+## Terminal and Claude Code
+
+A WSL project's terminal opens the distribution's login shell in the project's Linux folder
+(`wsl.exe -d <distro> --cd …`), and *Terminal: New Claude Code* runs the distribution's own
+`claude` — see [Terminal and Claude Code](terminal.md#projects-inside-wsl).
+
 ## Not yet
 
-- **Terminal and Claude Code inside the distribution** — planned: a WSL project's
-  terminal will open `wsl.exe -d <distro>` in the project's Linux folder, and Claude Code
-  will run the distribution's own `claude`.
 - **Debugging** a program inside WSL (the debugger starts the project's interpreter on
   Windows).
 - Running language servers inside the distribution.
