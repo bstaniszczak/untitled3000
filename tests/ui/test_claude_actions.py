@@ -15,7 +15,6 @@ import wx
 
 from tests.ui.conftest import pump, wait_project
 from untitled3000.core.claude_target import ClaudeTarget, SendResult, TargetRegistry, make_target
-from untitled3000.core.commands import CommandInfo
 from untitled3000.core.paths import normalize_path
 from untitled3000.core.settings import parse_settings_object
 from untitled3000.core.symbols import Symbol, SymbolKind
@@ -265,6 +264,8 @@ def test_no_terminal_sink_and_no_bridge(u3k: Any, tmp_path: Path) -> None:
     targets = TargetRegistry()
     targets.add(make_target(root, "x"))
     replace_service(u3k, "claude_targets", targets)
+    u3k.ext._services.pop("terminal", None)  # no terminal subsystem → no PromptSink
+    u3k.ext._services.pop("claude_bridge", None)
     view.GotoPos(view.PositionFromLine(1))
     assert u3k.run_command("claude.run_preset", {"name": "Explain this"})
     assert pump(lambda: "Not sent" in u3k.status.GetStatusText(0))
@@ -279,15 +280,12 @@ def test_no_target_says_how_to_start_claude_code(env: Env) -> None:
     env.run("claude.ask")
     assert not env.frame.ext.get("claude_actions").bar.IsShown()
     assert env.status.startswith("Start Claude Code in the terminal first")
-    assert env.frame._status_action is None  # no terminal.new_claude in this build
+    assert "click here to start it" in env.status  # the terminal provides terminal.new_claude
     started: list[str] = []
-    reg = env.frame.app.registry
-    reg.register(CommandInfo("terminal.new_claude", lambda ctx: started.append("claude"), "T"))
-    env.run("claude.run_preset", name="Explain this")
-    assert "click here to start it" in env.status
+    env.frame.run_command = lambda name, *a, **k: started.append(name) or True  # type: ignore[method-assign]
     action: Any = env.frame._status_action
     action[1]()  # a click on the status message
-    assert started == ["claude"]
+    assert started == ["terminal.new_claude"]
     assert env.terminal.calls == []
     targets = env.targets
     targets.add(env.target)

@@ -157,7 +157,12 @@ def test_wsl_project_claude_runs_inside_the_distro_through_the_login_shell() -> 
     # with the bridge: its variables as env K=V on the command line (never the token)
     target = plan.target.with_bridge(BridgeEndpoint(4711, "secret"), None)
     plan = _plan("claude", WSL_ROOT, target=target)
-    env_part = ("env", "CLAUDE_CODE_SSE_PORT=4711", "ENABLE_IDE_INTEGRATION=true")
+    env_part = (
+        "env",
+        "CLAUDE_CODE_SSE_PORT=4711",
+        "ENABLE_IDE_INTEGRATION=true",
+        "CLAUDE_CODE_IDE_HOST_OVERRIDE=127.0.0.1",  # a WSL claude reaches the host this way
+    )
     assert plan.spec.argv == (*head, *env_part, "sh", "-c", LOGIN_SCRIPT, "u3k", "claude")
     assert "secret" not in " ".join(plan.spec.argv)
     wslenv = _plan("claude", WSL_ROOT, target=target, env_via="wslenv")

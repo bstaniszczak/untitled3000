@@ -559,8 +559,10 @@ class FakeTerminal:
 
 def test_terminal_launch_waits_for_the_bridge(u3k: Any, project: Path) -> None:
     term = FakeTerminal()
+    u3k.ext._services.pop("terminal", None)  # the real terminal subsystem provides one
     u3k.ext.provide("terminal", term)
     svc = service(u3k)
+    svc._hooked = False  # it hooked the real terminal at install; hook the fake instead
     svc.hook_terminal()
     assert term.hooks == [svc.launch_hook]
     reg = registry(u3k)
