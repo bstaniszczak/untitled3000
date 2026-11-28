@@ -3,8 +3,9 @@
 #
 #   bash packaging/build_macos.sh 2>&1 | tee build/macos-build.log
 #
-# Run on the Mac itself (Apple silicon first; an Intel Mac produces an x86_64 build). The
-# whole procedure, prerequisites and what to send back when it fails:
+# Run on the Mac itself or on the release workflow's macos-latest runner
+# (.github/workflows/release.yml); Apple silicon first, an Intel Mac produces an x86_64
+# build. The whole procedure, prerequisites and what to send back when it fails:
 # docs/dev/packaging.md, section "macOS".
 #
 # Steps: checks -> uv sync (wxPython has macOS arm64 wheels on PyPI) -> PyInstaller (.app with
@@ -130,7 +131,16 @@ rm -rf "$STAGE" "$DMG"
 mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/Untitled 3000.app"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "Untitled 3000" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+# hdiutil now and then fails with "Resource busy" right after the files were written (seen on
+# CI runners): try a few times
+for attempt in 1 2 3 4 5; do
+    if hdiutil create -volname "Untitled 3000" -srcfolder "$STAGE" -ov -format UDZO "$DMG"; then
+        break
+    fi
+    [ "$attempt" -lt 5 ] || die "hdiutil create failed $attempt times"
+    echo "hdiutil create failed (attempt $attempt): retrying in 10 s"
+    sleep 10
+done
 hdiutil verify "$DMG"
 
 step "Done"

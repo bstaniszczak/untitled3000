@@ -3,9 +3,10 @@
 #
 #   bash packaging/build_linux.sh
 #
-# Run it on Ubuntu 22.04 (WSL2 "Ubuntu-22.04" works): the AppImage runs on distributions
-# whose glibc is at least the build machine's (22.04 = glibc 2.35), so never build on a newer
-# system. Prerequisites (see docs/dev/packaging.md): uv, the GTK 3 / WebKitGTK 4.1 / GL /
+# Run it on Ubuntu 22.04 - WSL2 "Ubuntu-22.04" with a Windows checkout under /mnt/<drive>, a
+# native install, or the release workflow's ubuntu-22.04 runner (under xvfb-run): the AppImage
+# runs on distributions whose glibc is at least the build machine's (22.04 = glibc 2.35), so
+# never build on a newer system. Prerequisites (see docs/dev/packaging.md): uv, the GTK 3 / WebKitGTK 4.1 / GL /
 # image development packages wxPython's source build needs, libfuse2 to run AppImages.
 #
 # Steps: uv sync into a Linux-only environment (wxPython 4.3 has no Linux wheels on PyPI: uv
@@ -26,6 +27,8 @@
 #                            releases of mstaniszczak/untitled3000; empty = none)
 #   U3K_SKIP_SELFTEST=1      do not run the built AppImage's --self-test (needs a display)
 #   U3K_NO_TOOLS=1           leave the bundled tools out (quick test build)
+#   U3K_STRICT=1             release builds (.github/workflows/release.yml): a glibc newer than
+#                            2.35 or no display for the self-test is an error, not a warning
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,7 +37,7 @@ cd "$ROOT"
 step() { printf '\n\033[36m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[31merror: %s\033[0m\n' "$*" >&2; exit 1; }
 
-[ "$(uname -s)" = Linux ] || die "run this on Linux (WSL Ubuntu 22.04)"
+[ "$(uname -s)" = Linux ] || die "run this on Linux (Ubuntu 22.04, natively or in WSL)"
 [ "$(uname -m)" = x86_64 ] || die "only x86_64 is supported"
 export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"  # uv's installer puts it there
 command -v uv >/dev/null || die "uv not found (curl -LsSf https://astral.sh/uv/install.sh | sh)"
@@ -42,7 +45,9 @@ command -v uv >/dev/null || die "uv not found (curl -LsSf https://astral.sh/uv/i
 # (sed reads everything: `head -n1` could end ldd with SIGPIPE, fatal under pipefail)
 GLIBC="$(ldd --version | sed -n '1s/.* \([0-9][0-9]*\.[0-9][0-9]*\)$/\1/p')"
 if [ "$(printf '%s\n2.35\n' "$GLIBC" | sort -V | tail -n1)" != 2.35 ]; then
-    echo "warning: glibc $GLIBC is newer than 2.35: the AppImage will not run on Ubuntu 22.04" >&2
+    msg="glibc $GLIBC is newer than 2.35: the AppImage will not run on Ubuntu 22.04"
+    [ "${U3K_STRICT:-}" != 1 ] || die "$msg"
+    echo "warning: $msg" >&2
 fi
 
 BUILD="${U3K_LINUX_BUILD_DIR:-$HOME/.cache/untitled3000-build}"
@@ -137,6 +142,7 @@ chmod +x "$ROOT/dist/$RELEASE_NAME" "$ROOT/dist/Untitled3000-x86_64.AppImage"
 if [ "${U3K_SKIP_SELFTEST:-}" != 1 ]; then
     step "Self-test of the AppImage (temporary U3K_HOME)"
     if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        [ "${U3K_STRICT:-}" != 1 ] || die "no display for the self-test (run it under xvfb-run -a)"
         echo "no display: skipped (set U3K_SKIP_SELFTEST=1 to silence)"
     else
         HOME3K="$(mktemp -d)"
