@@ -374,3 +374,21 @@ def append_items(text: str, items: Sequence[str], *, header: str | None = None) 
         entries[0] = _Entry(f"// {header}\n{items[0]}")
     siblings = [(it.value.start, it.value.end, it.comma) for it in root.items]
     return _insert_entries(text, root, siblings, entries)
+
+
+def append_to_list(text: str, path: Sequence[str], items: Sequence[str]) -> tuple[str, int]:
+    """``text`` (an object) with ``items`` (JSON source; ``\n`` starts a new line at the
+    item's indentation) appended to the list at ``path`` (e.g. ``["configurations"]`` of a
+    launch.json), and the offset where the first new item starts. Raises
+    :class:`~untitled3000.core.jsonc.JsoncError` when there is no such list."""
+    if not items:
+        return text, len(text)
+    hits = [n for n in find_values(text, path) if n.kind == "array"]
+    if not hits:
+        raise jsonc.JsoncError(f'no "{".".join(path)}" list in the file', 1, 1)
+    node = hits[-1]
+    siblings = [(it.value.start, it.value.end, it.comma) for it in node.items]
+    out = _insert_entries(text, node, siblings, [_Entry(i) for i in items])
+    first = items[0].split("\n", 1)[0]
+    start = out.find(first, siblings[-1][1] if siblings else node.start)
+    return out, max(start, 0)

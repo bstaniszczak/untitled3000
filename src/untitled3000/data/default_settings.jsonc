@@ -200,6 +200,10 @@
     "lldb_dap_path": "", // lldb-dap executable for launch configurations with "type": "lldb-dap"; empty = PATH, then the LLVM install folder (C:/Program Files/LLVM/bin, Homebrew llvm, Xcode)
     "lldb_python_dir": "", // Windows: folder with the python3XY.dll that LLVM's lldb is built against (LLVM 21: python310.dll from Python 3.10); empty = PATH and the usual Python install folders
     "gdb_path": "", // gdb executable for "type": "gdb" (GDB 14 or newer, built with Python; e.g. a cross gdb such as "xtensa-esp32-elf-gdb"); empty = gdb on PATH
+    // --- Docker (debugging Python inside docker compose containers) ---
+    "docker_port": 5678, // debugpy's port in the container for new Docker debug configurations; published on 127.0.0.1 with the same number (one-off pytest / script runs use the next one, 5679)
+    "docker_start_timeout_s": 120, // after starting the debug container, wait this long for debugpy to listen in it (the first start may also build the image: that time does not count)
+    "docker_after_stop": "ask", // when debugging a compose service in debug mode stops: "ask" whether to run it normally again, "restore" (always run it normally again: docker compose up -d without the debug override), "keep" (it stays in debug mode; Docker: Run Service Normally Again later)
   },
   "micropython": {
     // --- connection --- (a project can override every key in .untitled/project.json: "micropython": {"port": "COM7"})
@@ -239,6 +243,10 @@
     "status_bar": true, // show the current branch's pull / merge request after the branch in the status bar (loads it in the background when a project opens; false = only when you open the Code Review pane or run a command)
     "threads_in_editor": "full", // review threads of the current branch's pull / merge request in the editor, below their lines: "full" (comments and replies), "compact" (one line per thread) or "off"
     "show_resolved_threads": false, // also show resolved threads in the editor (one line each); toggle per window with "Code Review: Show Resolved Threads"
+    // --- review requests waiting for me ---
+    "review_poll_seconds": 300, // how often to look for pull / merge requests waiting for your review, on every GitHub / GitLab host your gh / glab is logged in to (in the background; at least 60; 0 = never)
+    "review_team_requests": true, // GitHub: also count review requests to a team you are in ("review-requested:@me"); false = only requests to you personally ("user-review-requested:@me")
+    "review_notify": "off", // when a new one starts waiting for you: "off" (only the counter in the status bar), "status" (a clickable status-bar notice) or "desktop" (also a desktop notification)
   },
 
   "terminal": {

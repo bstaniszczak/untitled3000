@@ -16,14 +16,19 @@ CHECK = ROOT / ".githooks" / "check-attribution"
 
 
 def _bash() -> str | None:
-    found = shutil.which("bash")
-    if found is None and sys.platform == "win32":
+    """Git for Windows' bash on Windows (``bash`` on PATH may be System32's WSL launcher,
+    which runs the script in a Linux distribution); any bash elsewhere."""
+    if sys.platform == "win32":
         git = shutil.which("git")
-        if git is not None:  # Git for Windows: …\Git\cmd\git.exe → …\Git\bin\bash.exe
+        if git is not None:  # …\Git\cmd\git.exe → …\Git\bin\bash.exe
             candidate = Path(git).resolve().parents[1] / "bin" / "bash.exe"
             if candidate.is_file():
-                found = str(candidate)
-    return found
+                return str(candidate)
+        found = shutil.which("bash")
+        if found and "system32" in found.lower():
+            return None
+        return found
+    return shutil.which("bash")
 
 
 BASH = _bash()

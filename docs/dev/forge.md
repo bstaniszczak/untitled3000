@@ -21,6 +21,7 @@ service it builds on. Authentication is always the CLI's own login (`gh auth log
 | `services/forge/gitlab.py` | `GitLabRepo`: GitLab REST v4 through `glab api`; checkout is plain git |
 | `services/forge/suggestions.py` | pure: suggestion blocks in comments, suggestion → `LineEdit` |
 | `services/forge/service.py` | `ForgeService`: owns both CLIs and the command log, detects the provider, caches one `ForgeRepo` per (worktree, remote) |
+| `services/forge/reviews.py` | the review inbox (M9): `ReviewInbox` polls every logged-in host for review requests waiting for me; the "waiting" rules per host, back-off, sorting — see "Review requests waiting for me" |
 | `services/forge/config.py` | `ForgeSettings` / `settings_from(get)` for the `"forge"` settings section |
 | `services/forge/fake.py` | the fake `gh` / `glab` (stdlib-only script) + `FakeForgeCli` + API-shaped builders, for tests and UI tests |
 
@@ -108,6 +109,17 @@ terminal.``; skipped with `check_auth=False`).
   `gh auth status --hostname H --json hosts` (fallback: the text form of older gh);
   `glab auth status --hostname H` (text: "Logged in to H as USER"). Never raises for "not
   logged in".
+- `logged_in_hosts() -> list[AuthStatus]`: every host of the CLI's own config —
+  `gh auth status --json hosts` (all keys of `hosts`), the text of `glab auth status`
+  (`parse_auth_hosts_text`: a line without indentation names a host, its block says
+  whether it is logged in). Self-hosted GitLab servers come from here.
+- `api_conditional(endpoint, *, host, etag) -> ApiResponse(status, headers, data)`: a
+  conditional GET, `api --include [--hostname H] [--header "If-None-Match: E"] <endpoint>`.
+  Both CLIs answer a `304` with exit code 1, `<tool>: HTTP 304` on stderr and the headers
+  on stdout (verified: gh 2.98, glab 1.126) → `ApiResponse(304, headers, None)`;
+  `parse_include` splits the status line, headers (lower-case names) and body; errors raise
+  like `api()` with `ForgeError.retry_after` from `Retry-After` / an exhausted
+  `X-RateLimit-*` / GitLab `RateLimit-*` reset (`retry_after(headers, now)`).
 
 ### Errors
 
@@ -299,6 +311,53 @@ line that now follows (`exact=False`, clamped to the last line).
 - `suggestion_edit` = `map_thread` + the suggestion's range → `LineEdit` (`exact=False` if the
   thread is outdated or the lines moved inexactly — confirm before applying).
 
+## Review requests waiting for me (`services/forge/reviews.py`)
+
+The review inbox answers "which pull / merge requests wait for **my** review" across every
+repository — one query per host, not per repository. `ReviewInbox(gh, glab, settings)` uses
+the service's two `ForgeCli`s; the UI (`ui/forge/inbox.py`) owns one per app.
+
+**Definition**: open, I am a requested reviewer, and I have no current review / approval;
+a re-request counts as waiting again.
+
+| | GitHub (`github_waiting`) | GitLab (`gitlab_waiting`, `gitlab_is_waiting`) |
+|---|---|---|
+| candidates | one GraphQL search `ForgeReviewInbox` per host: `is:pr is:open review-requested:@me archived:false sort:updated-desc` (`forge.review_team_requests: false` → `user-review-requested:@me`), 50 per page, up to 4 pages, with the viewer, `headRefOid`, `reviewRequests` (users / teams) and `latestReviews` (author, state, `commit.oid`) | `GET merge_requests?scope=all&state=opened&reviewer_username=<me>&per_page=100&order_by=updated_at&sort=desc` (one page) |
+| waiting | **personally requested** → waiting (GitHub drops a personal request when the reviewer submits a review and adds it back on a re-request, so one that is there is current — also a re-request without new commits); **only a team** requested → waiting unless my latest review with state APPROVED / CHANGES_REQUESTED / COMMENTED is at `headRefOid` (PENDING = not submitted, DISMISSED = no longer counts); nothing requested on the live node (search index lag) → not waiting | my reviewer `state` from `…/:iid/reviewers` (GitLab 16+): `unreviewed` / `review_started` / `unapproved` → waiting (a re-request sets `unreviewed`, even after an approval); `reviewed` / `requested_changes` → done; `approved` → done while `…/:iid/approvals` lists me in `approved_by`, waiting when a push reset it; no state (older GitLab, `…/reviewers` 404 → not asked again) → waiting unless approved |
+| conditional | none: the search sends no `ETag` (`Cache-Control: no-cache`, checked with gh 2.98) and GraphQL is a POST; the interval is the limit (cost 1 point per poll; the search API itself allows 30 / min) | every GET with `If-None-Match` (`api_conditional`); the per-merge-request GETs only when its `(updated_at, sha)` changed — a review, an approval, a re-request and a push add a system note, which touches `updated_at` — or every `GITLAB_REVALIDATE` (30 min) as a safety net; `…/approvals` only when the state does not decide (`gitlab_needs_approvals`); 4 in parallel per host |
+
+Measured on a real gitlab.com account (glab 1.126 inside WSL, GitLab 19.7): 36 merge
+requests listing me as a reviewer, states only `unreviewed` / `approved` (20 / 16), every
+`approved` one also in `approved_by`; the first poll ≈ 17 s (each call through `wsl.exe`),
+an unchanged inbox one 304 per poll.
+
+**Hosts** (`_discover`): `logged_in_hosts()` of the Windows CLIs and, for each WSL
+distribution among `set_roots(...)` (the UI passes the known repositories' roots) whose
+`forge.<tool>_wsl_mode` is `"inside"`, the distribution's CLI (`cli.at(root)`); the same
+(tool, host) twice → the first (Windows). A missing CLI (`ForgeToolNotFound`) or a host that
+is not logged in is not polled; `InboxSnapshot.hint` says why (quietly — the UI never shows
+a dialog for it). With no host at all nothing runs again until `rediscover()` (settings
+change, a repository's forge opened — maybe after a login —, a manual refresh); with hosts,
+the logins are read again every `REDISCOVER` (30 min) and after an auth error.
+
+**Timing**: `poll_interval(forge.review_poll_seconds)` — `None` for 0 (off), else at least
+`REVIEW_POLL_MIN` (60 s); default 300. The caller (UI) schedules `poll()`; a host that
+succeeded is skipped until 90 % of the interval passed (so extra `poll()`s do not hammer
+it; `poll(force=True)` ignores this and every back-off). A failure keeps the host's last
+items and backs off `backoff_delay(interval, failures, retry_after)` =
+`interval * 2**failures`, at most `MAX_BACKOFF` (1 h, or the interval when longer), at least
+`Retry-After`. `is_network_error` (timeouts, "error connecting to", "dial tcp" …) marks it
+`offline` — offline thus pauses polling by backing off; `SourceStatus` carries `ok`,
+`error` (`rate limited` / `offline` / the summary), `retry_in`, `count`.
+
+**Result**: `InboxSnapshot(items, sources, hint, polled_at)`; `items` are `WaitingReview`
+(provider, host, repo path, number, title, url, author, draft, updated, head_sha, reason —
+`requested` / `re-requested` / `team <slug>` / `approval reset` —, project_id), newest update
+first, deduplicated by `key`; `for_repo(provider, host, path)` (case-insensitive, `:443`
+ignored), `new_items(previous, current)` (none without a previous snapshot),
+`merge_items(rows, waiting, add_missing=…)` (the pane's order), `describe(snapshot)` (one
+line per host).
+
 ## Testing with the fakes
 
 `services/forge/fake.py` is a **standard-library-only script**: `python -I fake.py
@@ -323,11 +382,15 @@ Routing: `api graphql` → `"graphql <OperationName>"` (+ optional `vars` subset
 subset); newest route first; a route's responses are consumed in order (the last repeats).
 Responses: `status` (≥ 400 → JSON body on stdout, `<tool>: <message> (HTTP n)` on stderr,
 exit 1 — like the real CLIs), `json`, `pages` (for `--paginate`), `sleep`, `stderr`, `rc`,
-`text`. Unknown `api` routes answer 404 with `fake: no route for …` in the message.
+`text`, `headers` and `etag` (`rest(…, etag=…, headers=…)`): with `api --include` the
+status line and headers come first; a request whose `If-None-Match` equals `etag` gets
+`304` (headers only, `<tool>: HTTP 304`, exit 1). Unknown `api` routes answer 404 with `fake: no route for …` in the message.
 `auth status` (gh: `--json hosts` and text; glab: text) and `--version` are built in from
 `login()` / `logout()`. Builders shaped like the real APIs: `pr_node`, `thread_node`,
 `review_comment_node`, `check_run`, `status_context`, `rest_file`, `rest_comment`, `gl_mr`,
-`gl_job`, `gl_note`, `gl_position`, `gl_discussion`, `gl_diff`, `gl_draft_note`, `gl_user`.
+`gl_job`, `gl_note`, `gl_position`, `gl_discussion`, `gl_diff`, `gl_draft_note`, `gl_user`;
+for the review inbox `inbox_pr_node` / `inbox_search` (the `ForgeReviewInbox` answer),
+`gl_reviewer` (`…/reviewers` entry, `state=None` = older GitLab), `gl_approvals`.
 `tests/services/forge/fixtures/gh_*.json` are anonymised captures of real `gh` output
 (read-only calls on a public repository) used by the parser tests.
 
@@ -366,6 +429,7 @@ when it is installed and logged in (auth status, listing PRs of the project repo
 | `ui/forge/decor.py` | Scintilla painting: bubble marker, anchors, annotations with extended styles |
 | `ui/forge/dialogs.py` | every modal question (comment box, text, submit, create, merge, confirm) + `open_url`; tests monkeypatch the module |
 | `ui/forge/model.py` | pure: status text, error → `Problem`, annotation text + styles, details HTML, comment line ranges, default titles |
+| `ui/forge/inbox.py` | review requests waiting for me: `InboxController` = `ForgeHub.inbox` (the app's poll), `InboxView` = `ForgeBridge.inbox` (the window's counter, waiting rows, quick panel) |
 | `ui/commands/forge_cmds.py` | the `forge.*` commands (menu **Code Review**) |
 
 **Startup.** Nothing at startup: `main_frame` imports only `bridge` / `pane` (and the app
@@ -445,34 +509,69 @@ shows and selects it (`select_number(reload=True)` reloads the list when it is n
 **Pane**: built on first show (`wx.html` imported then). `state_changed()` (from the
 bridge) resets the list when the repository changes and refreshes the details when the
 selected one is the current branch's and the state version changed. The list is
-`shown_rows()`: the current branch's first (●, bold), then the page; *Load more* uses the
-page cursor. Details = `get` + `threads` + `comments` + the description rendered with
+`shown_rows()`: the current branch's first (●, bold), then the ones waiting for my review
+(◆, bold; `reviews.merge_items` — with the *Open* / *Review requested* filters also those
+the page lacks, as minimal `WaitingReview.change_request()` rows), then the page; *Load
+more* uses the page cursor. The filter `"waiting"` (`model.PaneFilter`, not a service
+filter) shows the inbox's ones of this repository without a request; `inbox_changed()`
+refreshes rows and caption when the inbox has a new answer. Details = `get` + `threads` + `comments` + the description rendered with
 `core.markdown.render` in a worker thread → `model.details_html` (links
 `u3k:thread:<i>:open|reply|resolve`, `u3k:comment:<i>:edit|delete`, `u3k:general`; other
-links → `dialogs.open_url`). The caption follows the provider (`update_caption`, applied
-again after layout changes because perspectives store captions).
+links → `dialogs.open_url`). The caption follows the provider and the waiting count
+(`model.pane_title(kind, waiting)` → `Pull Requests (2 to review)`; `update_caption`,
+applied again after layout changes because perspectives store captions).
 
 **Status bar**: `MainFrame.set_review_status(text)` appends `model.status_text(…)` to the
 git field (`branch  ·  #12 …`), widening it to the text (max 520 px); a click on the field
 with a review text opens a menu (show in the pane / browser / switch branch).
 
+**Review inbox** (`ui/forge/inbox.py`). `InboxController` (one per app, `hub.inbox`):
+`start()` on a window's first forge tick (1.5 s after it opened) schedules the first poll
+`FIRST_DELAY` (5 s) later — nothing at startup —, then every `poll_interval(...)` through
+`dispatcher.call_later`; each poll is `run_async(runtime, dispatcher, core.poll(...))`, so
+the result arrives on the GUI thread; one poll at a time (`poll()` while one runs queues one,
+keeping `force`). It knows the repositories' roots from `hub.states` (WSL distributions).
+Paused (no timer, snapshot cleared) while `forge.enabled` is off, git is disabled or
+`forge.review_poll_seconds` is 0; `settings_changed()` passes the settings on and restarts
+after 1 s; `logged_in()` (a repository's forge opened) re-reads the logins when no host was
+found; `use_cli` drops the core. `announce(new_items(...))` follows `forge.review_notify`:
+`"status"` → `frame.set_status_action(text, view.pick)` in the active window, `"desktop"` →
+also `show_desktop_notice` (`wx.adv.NotificationMessage`; tests monkeypatch it). Listeners
+run on the GUI thread.
+
+`InboxView` (one per window, `bridge.inbox`): a status field `reviews` (`StatusField`,
+order 50, 110 px, `collapse_when_empty` — no room at 0; text `N to review`, all
+repositories; its menu: `forge.show_waiting_reviews` when this repository has some,
+`forge.pick_waiting_review`, `forge.refresh_review_requests`), `waiting_here()` (the
+snapshot's items of the window's `RepoRef`), `pick()` (quick panel, newest first; one of
+this repository → `bridge.show_in_pane(number)`, another → `dialogs.open_url`),
+`show_here()` (`bridge.show_waiting()`: the pane with the `"waiting"` filter), `refresh()`
+(`poll(force=True)`).
+
 **Tests** (`tests/ui/test_forge_ui.py`): real temporary repositories (base / feature
 commits, `origin` on github.com / gitlab.com with a local bare push URL) + the fake gh /
 glab via `app.forge.use_cli(gh_argv=fake.argv, …)`; `tests/ui/conftest.py` points every
 other GUI test at a CLI that fails at once (`NO_FORGE_CLI`), so no test reaches the real gh
-/ glab.
+/ glab. **The review inbox polls both CLIs whatever the repository's host**: a test that
+scripts only one passes `NO_FORGE_CLI` for the other (`start()` does) — `use_cli(…=None)`
+means the real CLI on PATH.
 
 ## Gaps / later
 
 - GitLab "request changes" is not available through the REST API (a warning; the review is
-  published as comments). GitLab reviewer states (reviewed / requested changes) are not read.
+  published as comments). GitLab reviewer states (reviewed / requested changes) are read
+  only by the review inbox, not shown in the pane.
 - GitHub "un-approve" does not exist (dismissing needs admin rights).
 - File-level comments (GitHub `subjectType: FILE`, GitLab image notes) are read (`line=None`)
   but cannot be created.
 - More than 100 comments in one GitHub thread: only the first 100 are read.
 - SSH host aliases are not resolved; forks are detected from the branch's remote (pass
   `remote=` to choose).
-- No webhooks / push updates: the UI polls (`forge.refresh_seconds`).
+- No webhooks / push updates: the UI polls (`forge.refresh_seconds`; the review inbox
+  `forge.review_poll_seconds`). The inbox reads one GitLab page (100 merge requests) and up
+  to 200 GitHub pull requests per host; GitHub search has no conditional requests.
+- Review inbox: the first poll after a start announces nothing (no "seen" state is kept
+  across restarts).
 - UI: threads are shown in the editor only for the checked-out branch's change request
   (other ones: in the pane); no diff view of a change request yet (comments on removed
   lines need `position_from_diff` from a diff view); file-level comments are listed in

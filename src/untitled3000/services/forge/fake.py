@@ -32,7 +32,11 @@ A route has ``responses`` (consumed in order, the last one repeats). A response:
 ``{"status": 200, "json": …, "pages": [[…], […]], "stderr": "", "rc": None, "sleep": 0,
 "text": None}``. Non-2xx statuses print the JSON body and ``<tool>: <message> (HTTP n)`` on
 stderr with exit code 1, like the real CLIs; GraphQL bodies with ``errors`` exit with 1.
-An unknown ``api`` route answers 404 (``"fake: no route for …"`` in the message). Command
+An unknown ``api`` route answers 404 (``"fake: no route for …"`` in the message).
+``api --include`` prints an HTTP status line and headers before the body (a response's
+``headers``, plus ``Etag`` from its ``etag``); a request whose ``If-None-Match`` header
+equals the response's ``etag`` gets ``304 Not Modified`` (no body, ``<tool>: HTTP 304`` on
+stderr, exit code 1 — like the real CLIs). Command
 routes may also run ``git`` commands in the caller's cwd (``"git": [["switch", "-c", "x"]]``)
 to emulate ``gh pr checkout``.
 
@@ -157,12 +161,18 @@ class FakeForgeCli:
         pages: list[Any] | None = None,
         body: Any = None,
         sleep: float = 0.0,
+        etag: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> FakeForgeCli:
         resp: dict[str, Any] = {"status": status, "json": json_body}
         if pages is not None:
             resp["pages"] = pages
         if sleep:
             resp["sleep"] = sleep
+        if etag is not None:
+            resp["etag"] = etag
+        if headers:
+            resp["headers"] = headers
         return self.route(f"{method.upper()} {endpoint}", resp, body=body)
 
     def command(
@@ -498,6 +508,90 @@ def gl_mr(
     return d
 
 
+def inbox_pr_node(
+    number: int = 1,
+    *,
+    repo: str = "acme/widgets",
+    title: str = "Add the widget frobnicator",
+    author: str = "bob",
+    head_sha: str = _SHA_HEAD,
+    state: str = "OPEN",
+    draft: bool = False,
+    updated: str = "2026-11-27T18:37:57Z",
+    users: tuple[str, ...] = (),
+    teams: tuple[str, ...] = (),
+    reviews: tuple[tuple[str, str, str], ...] = (),
+    host: str = "github.com",
+) -> dict[str, Any]:
+    """A ``ForgeReviewInbox`` search node (shape of real ``gh api graphql`` output):
+    ``users`` / ``teams`` requested, ``reviews`` = (login, state, commit oid)."""
+    return {
+        "number": number,
+        "title": title,
+        "url": f"https://{host}/{repo}/pull/{number}",
+        "state": state,
+        "isDraft": draft,
+        "updatedAt": updated,
+        "author": {"login": author},
+        "headRefOid": head_sha,
+        "repository": {"nameWithOwner": repo},
+        "reviewRequests": {
+            "nodes": [{"requestedReviewer": {"__typename": "User", "login": u}} for u in users]
+            + [
+                {
+                    "requestedReviewer": {
+                        "__typename": "Team",
+                        "slug": t,
+                        "combinedSlug": f"{repo.split('/', 1)[0]}/{t}",
+                    }
+                }
+                for t in teams
+            ]
+        },
+        "latestReviews": {
+            "nodes": [
+                {
+                    "author": {"login": who},
+                    "state": st,
+                    "submittedAt": "2026-11-26T10:00:00Z",
+                    "commit": {"oid": oid},
+                }
+                for who, st, oid in reviews
+            ]
+        },
+    }
+
+
+def inbox_search(*nodes: dict[str, Any], viewer: str = "alice", cursor: str | None = None) -> Any:
+    """The ``data`` of a ``ForgeReviewInbox`` answer (``cursor`` = there is a next page)."""
+    return {
+        "viewer": {"login": viewer},
+        "search": {
+            "issueCount": len(nodes),
+            "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
+            "nodes": list(nodes),
+        },
+    }
+
+
+def gl_reviewer(username: str = "alice", state: str | None = "unreviewed", uid: int = 11) -> Any:
+    """An entry of ``GET …/merge_requests/:iid/reviewers`` (``state=None``: older GitLab)."""
+    d: dict[str, Any] = {"user": gl_user(username, uid), "created_at": "2026-11-26T13:34:24Z"}
+    if state is not None:
+        d["state"] = state
+    return d
+
+
+def gl_approvals(*approved_by: str, required: int = 1) -> dict[str, Any]:
+    """``GET …/merge_requests/:iid/approvals``."""
+    return {
+        "approved": len(approved_by) >= required,
+        "approvals_required": required,
+        "approvals_left": max(0, required - len(approved_by)),
+        "approved_by": [{"user": gl_user(u, 30 + i)} for i, u in enumerate(approved_by)],
+    }
+
+
 def gl_job(name: str = "test", status: str = "success", stage: str = "test") -> dict[str, Any]:
     return {
         "id": 501,
@@ -674,6 +768,7 @@ def _parse_api(args: list[str]) -> dict[str, Any]:
     endpoint = None
     paginate = False
     use_input = False
+    include = False
     headers: list[str] = []
     i = 0
     while i < len(args):
@@ -698,6 +793,10 @@ def _parse_api(args: list[str]) -> dict[str, Any]:
             paginate = True
             i += 1
             continue
+        if a in ("--include", "-i"):
+            include = True
+            i += 1
+            continue
         if endpoint is None and not a.startswith("-"):
             endpoint = a
         i += 1
@@ -708,7 +807,25 @@ def _parse_api(args: list[str]) -> dict[str, Any]:
         "paginate": paginate,
         "input": use_input,
         "headers": headers,
+        "include": include,
     }
+
+
+_REASONS = {200: "OK", 201: "Created", 304: "Not Modified", 403: "Forbidden", 404: "Not Found"}
+
+
+def _http_head(status: int, headers: dict[str, Any]) -> str:
+    lines = [f"HTTP/2.0 {status} {_REASONS.get(status, 'Status')}"]
+    lines += [f"{k}: {v}" for k, v in headers.items()]
+    return "\r\n".join(lines) + "\r\n\r\n"
+
+
+def _if_none_match(headers: list[str]) -> str | None:
+    for h in headers:
+        name, _, value = h.partition(":")
+        if name.strip().lower() == "if-none-match":
+            return value.strip()
+    return None
 
 
 def _emit(out: Any) -> None:
@@ -887,6 +1004,17 @@ def _api(
         if resp.get("text") is not None:
             _emit(resp["text"])
             return int(resp.get("rc") or 0)
+        etag = resp.get("etag")
+        if etag is not None and status < 400 and _if_none_match(req["headers"]) == etag:
+            if req["include"]:
+                _emit(_http_head(304, {"Etag": etag}))
+            _err(f"{tool}: HTTP 304\n")
+            return 1
+        if req["include"]:
+            extra = dict(resp.get("headers") or {})
+            if etag is not None:
+                extra["Etag"] = etag
+            _emit(_http_head(status, extra))
         if status >= 400:
             return _fail_http(tool, status, resp.get("json"))
         if req["paginate"] and resp.get("pages") is not None:

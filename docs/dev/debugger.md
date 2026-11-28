@@ -252,7 +252,14 @@ not exist is an error, not a fallback.
 5 s) to the adapter that `python -m debugpy --listen 5678 app.py` / `debugpy.listen()`
 started in the debuggee's tree. debugpy's own stdio adapter cannot connect *out* to such a
 listener (its "connect" mode expects the client to be connected to the listener's adapter).
-Attach by `processId` (an extra key) uses the local stdio adapter.
+Attach by `processId` (an extra key) uses the local stdio adapter. A `connect` attach also
+sends **`clientOS`** (`"windows"` / `"unix"`; a configuration's own value wins): pydevd
+otherwise assumes the client runs the debuggee's OS and never matches a Windows client's
+breakpoint paths inside a Linux container ("Breakpoint in file that does not exist").
+`pathMappings[*].localRoot` are normalised to the editor's spelling
+(`adapters.normalize_path_mappings`). Unmapped frames (e.g. site-packages in a container)
+come back with the debuggee's path in client separators and `sourceReference > 0`.
+Debugging in docker compose containers: [docker](docker.md#debugging-in-a-container).
 
 ## C / C++ (`native.py`)
 
@@ -460,6 +467,19 @@ launch.json") → `needs_file` check → `${input:…}` prompts → save modifie
 F5 while stopped = continue; while running = a hint; another configuration while a session
 runs asks to stop it first.
 
+**Before the session starts** (`_start_session`): an `attach` with `pathMappings` is
+resolved and every file with an enabled breakpoint outside all `localRoot`s gets a console
+line *"this breakpoint can't bind: the file is not mounted into the container"* + a status
+message (`core.docker_debug.unmapped_files`; Windows / WSL UNC / POSIX aware). A
+configuration with a `"docker"` block first goes to `frame.ext.get("docker_debug")`
+(`prepare(config, variables, ready=…, failed=…)`) which starts the container; `stop()`
+during that cancels it, `restart()` of such a session and the end of it (`_ended` →
+`session_ended(name)`) are the controller's too — [docker](docker.md#debugging-in-a-container).
+
+**Frames without a local file** (`_reveal_frame`): `source.source_reference > 0` → an
+optional `frame.ext.get("docker_sitepackages").local_source(root, container_path)` (a local
+copy), else `DebugManager.source()` into a reused read-only tab.
+
 **Tests**: `tests/ui/test_debug_ui.py` — no session (margin clicks, F9, edits move
 breakpoints, dialogs, persistence across a restart, keys, launch.json problems, picker);
 the fake adapter (panes auto-show / hidden, variable paging, Set Value, re-send after an
@@ -482,7 +502,8 @@ the debuggee process). ≈ 20 s.
   against a real GDB (≥ 14, e.g. in WSL or ESP-IDF's `xtensa-esp32-elf-gdb`).
 - UI: switching projects while a session runs keeps the session but hands it the shown
   project's breakpoints; one session per window; no function-breakpoint editor (the store
-  supports them); console results are text (no expandable tree); frames without a file
-  (`source_reference`) are listed but not opened; breakpoints do not follow a reload from
+  supports them); console results are text (no expandable tree); frames without a local
+  file (`source_reference`) open read-only from the `source` request (no execution arrow
+  there); breakpoints do not follow a reload from
   disk (only edits); hover evaluates names / selections, not arbitrary expressions under the
   mouse.
