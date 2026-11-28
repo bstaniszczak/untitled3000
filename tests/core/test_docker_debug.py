@@ -330,6 +330,7 @@ def test_workspace_relative_and_container_path() -> None:
     assert container_path(UNC) == UNC
 
 
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows host paths")
 def test_propose_mappings_windows_project() -> None:
     svc = _web(r"D:\work\shop", binds=(BindMount(r"D:\work\shop", "/app"),
                BindMount(r"D:\work\shop\static", "/app/static"),

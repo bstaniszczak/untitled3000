@@ -331,7 +331,8 @@ def override_path(cache: Path, project_root: str | os.PathLike[str], service: st
     """``<cache>/docker-debug/<folder>-<hash>/<service>.debug.json`` (one per project and
     service; the hash keeps two folders with the same name apart)."""
     key = hashlib.sha1(path_key(project_root).encode("utf-8")).hexdigest()[:10]
-    name = _slug(Path(project_root).name or "project")
+    base = re.split(r"[\\/]", os.fspath(project_root).rstrip("\\/"))[-1]  # any host's spelling
+    name = _slug(base or "project")
     return cache / "docker-debug" / f"{name}-{key}" / f"{_slug(service)}.debug.json"
 
 
