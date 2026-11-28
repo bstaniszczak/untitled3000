@@ -20,9 +20,14 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
+| `claude.accept_diff` | Claude: Accept Proposed Changes |  |  | window | Accept the changes shown in the active Claude Code diff tab: Claude Code writes the new content to the file (an open, unmodified tab of the file reloads). |
 | `claude.ask` | Claude: Ask Claude… | `Ctrl+Shift+A` | `text`: str | None = `None` | window | Open the prompt box at the bottom of the editor area about the code at the caret — the selection, else the function / method / class around the caret (language server symbols, else the Python / Markdown outline), else the line — prefilled with `claude.ask_template` (or `text`). Enter sends it to the project's Claude Code running in the terminal (with the code's file and lines as an at-mention), Escape cancels, Up / Down recall earlier prompts. |
+| `claude.close_all_diffs` | Claude: Close All Diff Tabs |  |  | window | Close every Claude Code diff tab of this window; changes still waiting for a decision are rejected. |
 | `claude.mention_selection` | Claude: Mention Selection in Claude Code |  |  | window | Add the selected lines (without a selection: the symbol or line at the caret) of this file to Claude Code's prompt as context (an at-mention through the IDE bridge), without typing anything — then write the question in Claude Code yourself. |
+| `claude.reject_diff` | Claude: Reject Proposed Changes |  |  | window | Reject the changes shown in the active Claude Code diff tab and close it; the file stays as it is and Claude Code is told the edit was rejected. |
+| `claude.restart_bridge` | Claude: Restart Bridge |  |  | window | Restart the current project's Claude Code bridge: drop its connections and listen again on the same port with the same token (rewriting the lock file), so the running Claude Code sessions reconnect. Use it when Claude Code reports the IDE as disconnected. |
 | `claude.run_preset` | Claude: Run Prompt Preset… |  | `name`: str | None = `None` | window | Send the prompt preset `name` (setting `claude.prompt_presets`, e.g. "Explain this", "Write tests") about the code at the caret to the project's Claude Code; without `name` pick the preset from a list. Also in the editor's right-click menu under Claude. |
+| `claude.show_status` | Claude: Show Bridge Status |  |  | window | Show the Claude Code bridge of each project in this window: where it listens (address and port per environment — Windows, WSL distribution, Linux / macOS), its lock file, and the Claude Code sessions connected to it. |
 
 ## `completion.*`
 

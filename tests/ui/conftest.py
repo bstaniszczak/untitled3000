@@ -49,6 +49,8 @@ def u3k(
     from untitled3000.ui.main_frame import MainFrame
 
     monkeypatch.setenv("U3K_HOME", str(tmp_path / "home"))
+    # Claude Code lock files of the bridge: never in the user's ~/.claude
+    monkeypatch.setenv("U3K_CLAUDE_HOME", str(tmp_path / "claude-home"))
     if request.node.get_closest_marker("lsp") is None:
         # GUI tests open .py files: don't start real language servers unless asked to
         monkeypatch.setattr(LspHub, "enabled", lambda self: False)

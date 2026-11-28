@@ -178,5 +178,7 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `debug_running` | true while the debugged program runs (not paused) |
 | `repl_focus` | true when the focus is in the MicroPython REPL pane (it keeps typing, arrows, Tab, Ctrl+C / Ctrl+D / Ctrl+E …; other shortcuts stay global) |
 | `micropython_connected` | true while this window is connected to a MicroPython board |
+| `claude_connected` | true while a Claude Code session is connected to the bridge of the project shown in this window |
+| `claude_diff_focus` | true while the active tab is a Claude Code diff (proposed changes waiting for Accept / Reject) |
 | `claude_available` | true when Claude Code is running in a terminal of the current project (a target for the Claude actions exists) |
 | `terminal_focus` | true when the keyboard focus is in the integrated terminal (it keeps typing, Ctrl+letters, Alt+letters, Escape, arrows …; other bound shortcuts stay global) |

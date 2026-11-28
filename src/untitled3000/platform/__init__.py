@@ -169,6 +169,27 @@ def reveal_command(path: str | os.PathLike[str]) -> list[str] | None:
     return None
 
 
+def pid_alive(pid: int) -> bool:
+    """Whether a process with ``pid`` runs on this machine (stale lock files of a crashed
+    editor). Windows: ``OpenProcess``; elsewhere ``kill(pid, 0)`` — never sends a signal.
+    A process we may not inspect counts as running; ``pid <= 0`` never does."""
+    if pid <= 0:
+        return False
+    if IS_WINDOWS:
+        from untitled3000.platform import windows
+
+        return windows.process_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 # -- window capture (tools/gen_screenshots.py) ------------------------------------------------
 type ScreenRect = tuple[int, int, int, int]  # left, top, right, bottom (physical pixels)
 

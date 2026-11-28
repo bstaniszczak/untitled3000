@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 #: Installed in this order (it decides e.g. the order of panes on one dock side).
 SUBSYSTEMS: tuple[str, ...] = (
     "untitled3000.ui.micropython.subsystem",
+    "untitled3000.ui.bridge.subsystem",
     "untitled3000.ui.bridge.actions.subsystem",
     "untitled3000.ui.terminal.subsystem",
 )

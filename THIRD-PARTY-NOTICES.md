@@ -28,6 +28,7 @@ frozen into the installers.
 | pyserial (required by mpremote) | 3.5 | BSD-3-Clause | https://github.com/pyserial/pyserial |
 | Send2Trash | 2.2.0 | BSD-3-Clause | https://github.com/arsenetar/send2trash |
 | pywinpty (Windows only; bundles `conpty.dll` / `OpenConsole.exe` from Microsoft's Windows Terminal, MIT, and winpty, MIT) | 3.1.2 | MIT | https://github.com/andfoy/pywinpty |
+| websockets (the Claude Code bridge's WebSocket server) | 17.4 | BSD-3-Clause | https://github.com/python-websockets/websockets |
 
 ## Shipped inside the editor
 

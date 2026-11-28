@@ -86,6 +86,9 @@ cleanup, the handshake) was verified against Claude Code 2.1.332 and is listed i
 module docstring and in [WSL networking](wsl-networking.md#what-claude-code-does-21332);
 what is still `UNVERIFIED` is marked there — re-check it when the pinned version changes.
 
+The bridge side is built: [Claude Code IDE bridge](claude-bridge.md) (the registry is
+`frame.ext.get("claude_targets")`, the bridge service `frame.ext.get("claude_bridge")`).
+
 ## The Claude actions (`ui/bridge/actions/`)
 
 A subsystem like any other (`subsystem.py`): the *Claude* submenu through

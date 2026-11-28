@@ -132,6 +132,10 @@ runner, shared model, line mapping between the review diff and the editor, the f
 the UI side: hub + per-window bridge, review threads as annotations, the Code Review pane,
 dialogs, status bar): [forge](forge.md).
 
+Claude Code IDE bridge (the WebSocket MCP server Claude Code connects to, the protocol
+module, lock files, endpoints per environment / WSL placement, the tools answered from the
+editor, diff tabs, the fake Claude client): [claude-bridge](claude-bridge.md).
+
 Plugins (the API `untitled3000.api`, manifests, the host: lazy activation, contributions,
 isolation, the Plugins log; the manager: install from git at a semver tag, update check,
 `plugins.json`; built-in plugins in `untitled3000/plugins/`): [plugins](plugins.md).

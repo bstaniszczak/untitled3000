@@ -50,7 +50,9 @@ for _legal in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
 datas += copy_metadata("untitled3000")
 
 hiddenimports = []
-for pkg in ("untitled3000", "watchdog", "send2trash", "serial", "mpremote", "platformdirs"):
+for pkg in (
+    "untitled3000", "watchdog", "send2trash", "serial", "mpremote", "platformdirs", "websockets"
+):
     hiddenimports += collect_submodules(pkg)
 
 # debugpy: the adapter runs inside this app ("<exe> -m debugpy.adapter"), so its modules are
