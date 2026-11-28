@@ -65,16 +65,22 @@ talks to. They share one wx-free contract (ARCHITECTURE §9b):
   lock_file)`; a `TargetRegistry` per window where the bridge and the action UI find them.
 - `PathMapper` — `to_target` / `to_host` for every protocol path (UNC `\\wsl.localhost\…`
   and `\\wsl$\…` ↔ Linux, drive paths ↔ `/mnt/<drive>`; identity elsewhere).
-- `bridge_env(target)` (`CLAUDE_CODE_SSE_PORT`, `ENABLE_IDE_INTEGRATION`; never the token)
+- `bridge_env(target)` (`CLAUDE_CODE_SSE_PORT`, `ENABLE_IDE_INTEGRATION`, for WSL
+  `CLAUDE_CODE_IDE_HOST_OVERRIDE`; never the token)
   and `launch_spec(target, argv, base_env=…, env_via="argv" | "wslenv", login=True)` → the
   PTY's argv / environment block / cwd (WSL: `wsl.exe -d <distro> --cd <cwd> --exec …`,
   through the login shell).
 - `lock_dir` / `lock_file_path` / `lock_file_content` — `~/.claude/ide/<port>.lock`
-  (Windows `%USERPROFILE%`, WSL the distribution's `$HOME` through `\\wsl.localhost`).
+  (Windows `%USERPROFILE%`, WSL the distribution's `$HOME` through `\\wsl.localhost`;
+  `runningInWindows: true` for WSL targets).
 - `choose_transport(kind, networking_mode=…, host_ip=…)` — loopback, or the Windows host
-  address for a NAT-mode WSL VM; never `0.0.0.0`.
+  address for a NAT-mode WSL VM; never `0.0.0.0`. The inputs come from
+  `services/wsl_env.ENVIRONMENT.detect(distro)` → `WslNetwork.transport()`
+  ([WSL networking](wsl-networking.md)).
 - `PromptSink.send_when_idle(target, text, queue=True) -> SendResult` (`sent` / `queued` /
   `refused`) — implemented by the terminal; `RefusingPromptSink` until then.
 
-What is known about Claude Code's side and what is marked `UNVERIFIED` is listed in the
-module docstring — re-check it against the pinned CLI version before relying on it.
+What Claude Code does on its side (lock directories, fields, host choice, stale-lock
+cleanup, the handshake) was verified against Claude Code 2.1.332 and is listed in the
+module docstring and in [WSL networking](wsl-networking.md#what-claude-code-does-21332);
+what is still `UNVERIFIED` is marked there — re-check it when the pinned version changes.

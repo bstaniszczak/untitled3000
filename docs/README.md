@@ -69,6 +69,9 @@
   releases (changelog, `tools/release_check.py`, tags, GitHub Releases)
 - [Update check and What's new](dev/updates.md) — the GitHub request (ETag, interval,
   state), notices, the changelog parser
+- [WSL networking and the Claude Code IDE bridge](dev/wsl-networking.md) — NAT vs.
+  mirrored, the Windows host address, the firewall, detection (`services/wsl_env.py`),
+  what Claude Code does with lock files and hosts (verified)
 - WSL: git transport through `wsl.exe` — [Git service](dev/git.md); path handling —
   [Sessions](dev/sessions.md); the folder picker — [Developer guide](dev/README.md)
 - Design: [ARCHITECTURE.md](../ARCHITECTURE.md)
