@@ -446,6 +446,27 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
     workspace hooks (a live PTY pins its workspace, §7), menus — instead of editing
     `main_frame.py`.
 
+## 9c. Docker support (planned)
+
+- **No Docker SDK**: `services/docker/` drives the `docker` / `docker compose` CLI on the
+  AsyncRuntime (detect, `compose config` / `ps` / `events` / `logs -f` / `up` / `exec`),
+  like `services/git` and the forge CLIs; long-running streams (events, logs) are child
+  processes with back-off restarts and kill-tree on close (the terminal's job objects /
+  process groups). For WSL projects the CLI runs inside the distribution
+  (`wsl.exe -d … --cd …`).
+- **Paths**: a `ContainerMapper` (`core/`, pure) built from the compose bind mounts maps
+  host ↔ container paths; for WSL projects it composes with `PathMapper`
+  (UNC → Linux → container). Used for debugpy `pathMappings`, the `compose` terminal
+  profile's working folder and (later) language-server URI mapping.
+- **Debugging**: no new adapter — the DAP client attaches to debugpy in the container;
+  Docker support adds launch templates, mapping proposals / checks and an optional generated
+  compose override (in the user cache, never the project's compose file).
+- **Terminal**: a `compose` profile kind in `core/terminal_profiles`.
+- **Language servers**: first option — the container's site-packages copied to a per-image
+  cache and passed to basedpyright as `extraPaths`; the LSP manager stays on the host.
+- **UI**: a `ui/docker/` subsystem (dockable pane, `docker.*` commands, context keys) through
+  the window extension points.
+
 ## 10. Plugin system
 
 - Location: `<user data>/plugins/<name>/` (a git clone of the plugin's repository) with a
