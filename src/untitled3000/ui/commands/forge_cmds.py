@@ -40,6 +40,36 @@ def refresh(ctx: CommandContext) -> None:
     _forge(ctx).refresh()
 
 
+# -- review requests waiting for me ---------------------------------------------------------
+@commands.command(
+    "forge.pick_waiting_review", title="Code Review: Go to Review Request Waiting for Me…"
+)
+def pick_waiting_review(ctx: CommandContext) -> None:
+    """A quick panel with every pull / merge request waiting for your review, across all
+    repositories of every GitHub / GitLab host your `gh` / `glab` is logged in to. One of the
+    window's repository opens in the Pull / Merge Requests pane, another one in the browser.
+    Also: click the "N to review" counter in the status bar."""
+    _forge(ctx).inbox.pick()
+
+
+@commands.command(
+    "forge.show_waiting_reviews", title="Code Review: Show Pull Requests Waiting for My Review"
+)
+def show_waiting_reviews(ctx: CommandContext) -> None:
+    """Show the Pull / Merge Requests pane filtered to the ones of this repository waiting
+    for your review (open, you are a requested reviewer, and you have no current review or
+    approval — a re-request counts as waiting again)."""
+    _forge(ctx).inbox.show_here()
+
+
+@commands.command("forge.refresh_review_requests", title="Code Review: Refresh Review Requests")
+def refresh_review_requests(ctx: CommandContext) -> None:
+    """Look for review requests waiting for you now (also on hosts that are backing off
+    after errors), and read the hosts `gh` / `glab` are logged in to again. Otherwise this
+    runs in the background every `forge.review_poll_seconds`."""
+    _forge(ctx).inbox.refresh()
+
+
 @commands.command("forge.create", title="Code Review: Create Pull Request…")
 def create(ctx: CommandContext) -> None:
     """Create a pull request (GitHub) / merge request (GitLab) from the current branch:

@@ -34,7 +34,7 @@ def frame(u3k: Any, with_dummy: None) -> Any:
     frame = new_window(u3k.app)
     frame.SetSize((2400, 900))  # room for every status field (clicks hit real rects)
     frame.SendSizeEvent()
-    pump(lambda: frame.status.GetFieldRect(frame.status.GetFieldsCount() - 1).width > 50)
+    pump(lambda: frame.status.GetFieldRect(frame.ext.status.index("dummy")).width > 50)
     return frame
 
 
@@ -52,10 +52,14 @@ def test_subsystem_context_key_and_docs(frame: Any) -> None:
 
 def test_status_field_after_the_builtin_ones(frame: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     st = frame.ext.status
-    # MicroPython (order 10) and the debug session (20) keep their places
+    # MicroPython (order 10) and the debug session (20) keep their places; the review
+    # requests counter (order 50, ui/forge/inbox.py) comes after the dummy (also 50,
+    # registered earlier: subsystems are installed before the forge bridge)
     assert (st.index("device"), st.index("debug"), st.index("dummy")) == (9, 10, 11)
-    assert frame.status.GetFieldsCount() == 12
-    assert frame._status_widths[9:] == [170, 0, 90]  # debug: no room without a session
+    assert st.index("reviews") == 12
+    assert frame.status.GetFieldsCount() == 13
+    # debug and the review counter: no room without a session / waiting reviews
+    assert frame._status_widths[9:] == [170, 0, 90, 0]
     st.set("dummy", "● 2 terminals")
     assert frame.status.GetStatusText(11) == "● 2 terminals"
     assert st.text("dummy") == "● 2 terminals"
@@ -83,7 +87,8 @@ def test_collapsing_field_takes_room_only_with_text(frame: Any) -> None:
     )
     st = frame.ext.status
     assert st.index("late") == 11 and st.index("dummy") == 12  # sorted by order
-    assert frame.status.GetFieldsCount() == 13
+    assert st.index("reviews") == 13
+    assert frame.status.GetFieldsCount() == 14
     assert frame._status_widths[11] == 0
     st.set("late", "busy")
     assert frame._status_widths[11] == 120

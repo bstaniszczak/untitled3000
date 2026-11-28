@@ -13,16 +13,20 @@ from typing import Any
 
 import pytest
 
-from tests.ui.conftest import pump, wait_project
+from tests.ui.conftest import NO_FORGE_CLI, pump, wait_project
 from untitled3000.services.forge.fake import (
     FakeForgeCli,
+    gl_approvals,
     gl_diff,
     gl_discussion,
     gl_draft_note,
     gl_mr,
     gl_note,
     gl_position,
+    gl_reviewer,
     gl_user,
+    inbox_pr_node,
+    inbox_search,
     pr_node,
     rest_comment,
     rest_file,
@@ -30,6 +34,7 @@ from untitled3000.services.forge.fake import (
     thread_node,
 )
 from untitled3000.ui.forge import decor, dialogs
+from untitled3000.ui.forge import inbox as inbox_mod
 from untitled3000.ui.main_frame import SB_GIT, SB_MESSAGE
 
 GIT = shutil.which("git")
@@ -243,7 +248,11 @@ def start(
     from untitled3000.core.settings import parse_settings_object
 
     frame.app.settings.set_layer("user", parse_settings_object({"git": {"status_debounce_ms": 20}}))
-    frame.app.forge.use_cli(gh_argv=gh.argv if gh else None, glab_argv=glab.argv if glab else None)
+    # the CLI a test does not script fails at once: never the real gh / glab (the review
+    # inbox polls both, whatever the repository's host)
+    frame.app.forge.use_cli(
+        gh_argv=gh.argv if gh else NO_FORGE_CLI, glab_argv=glab.argv if glab else NO_FORGE_CLI
+    )
     frame.workspace.load(r.root)
     wait_project(frame)
     assert pump(lambda: frame.forge.fs is not None, timeout=TIMEOUT), "no forge state"
@@ -355,7 +364,8 @@ def test_tool_missing_and_not_logged_in(u3k, tmp_path: Path) -> None:
         "user",
         parse_settings_object({"forge": {"gh_path": str(tmp_path / "nope" / "gh.exe")}}),
     )
-    u3k.app.forge.use_cli()  # the configured (missing) executable, never PATH's gh
+    # the configured (missing) executable, never PATH's gh; glab fails at once
+    u3k.app.forge.use_cli(glab_argv=NO_FORGE_CLI)
     u3k.workspace.load(r.root)
     wait_project(u3k)
     assert pump(
@@ -368,7 +378,7 @@ def test_tool_missing_and_not_logged_in(u3k, tmp_path: Path) -> None:
     assert "winget" in pane.html
     # logged out: the login hint, no data
     fake = FakeForgeCli(tmp_path / "fake-gh", "gh")  # nobody logged in
-    u3k.app.forge.use_cli(gh_argv=fake.argv)
+    u3k.app.forge.use_cli(gh_argv=fake.argv, glab_argv=NO_FORGE_CLI)
     u3k.forge.refresh()
     fs = u3k.forge.fs
     assert pump(lambda: fs.status == "not_logged_in", timeout=TIMEOUT)
@@ -861,3 +871,147 @@ def test_gitlab_threads_draft_notes_and_approve(u3k, tmp_path: Path, dlg: Dlg) -
         r.base,
         "src/app.py",
     )
+
+
+# ------------------------------------------------------------------------------- review inbox
+
+
+def inbox_settings(frame: Any, **forge: Any) -> None:
+    from untitled3000.core.settings import parse_settings_object
+
+    frame.app.settings.set_layer(
+        "user", parse_settings_object({"git": {"status_debounce_ms": 20}, "forge": forge})
+    )
+
+
+def wait_inbox(frame: Any, polls: int) -> Any:
+    inbox = frame.app.forge.inbox
+    assert pump(lambda: inbox.polls >= polls and not inbox._running, timeout=TIMEOUT)
+    return inbox.snapshot
+
+
+def test_review_inbox_github_counter_pane_and_quick_panel(
+    u3k, tmp_path: Path, dlg: Dlg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r, fake = github(tmp_path)
+    fake.graphql(
+        "ForgeReviewInbox",
+        inbox_search(
+            inbox_pr_node(8, title="Another one", author="dave", users=("alice",)),
+            inbox_pr_node(
+                50,
+                repo="other/tool",
+                title="Elsewhere",
+                teams=("core",),
+                updated="2026-11-28T08:00:00Z",
+            ),
+            # reviewed at the head commit through a team request: not waiting
+            inbox_pr_node(9, teams=("core",), reviews=(("alice", "APPROVED", "a" * 40),)),
+        ),
+    )
+    loaded(u3k, r, gh=fake)
+    inbox = u3k.app.forge.inbox
+    inbox.start()
+    inbox.poll(force=True)
+    snap = wait_inbox(u3k, 1)
+    assert [(w.repo, w.number) for w in snap.items] == [("other/tool", 50), ("acme/widgets", 8)]
+    call = fake.calls("graphql ForgeReviewInbox")[0]
+    assert "review-requested:@me" in call["vars"]["query"]
+    # the counter: global, in its own status-bar field
+    st = u3k.ext.status
+    assert pump(lambda: st.text("reviews") == "2 to review", timeout=5)
+    assert u3k.status.GetStatusText(st.index("reviews")) == "2 to review"
+    assert [c for _, c in u3k.forge.inbox.menu()] == [
+        "forge.show_waiting_reviews",
+        "forge.pick_waiting_review",
+        "forge.refresh_review_requests",
+    ]
+    # the pane: the current branch's first, then the waiting one (bold, ◆), then the rest
+    u3k.run_command("forge.toggle_pane")
+    pane = u3k.review_pane
+    assert pump(lambda: pane.built and pane.list_loaded and pane.rows, timeout=TIMEOUT)
+    texts = pane.list_texts()
+    assert texts[0].startswith("● #7 ") and texts[1].startswith("◆ #8 Another one")
+    assert pane.waiting == {8}
+    assert pane.list.GetItemFont(1).GetWeight() == pane.list.GetFont().Bold().GetWeight()
+    assert u3k.panes.pane("review").caption == "Pull Requests (1 to review)"
+    # filtered to the waiting ones: no request, from the inbox
+    n = len(fake.calls("graphql"))
+    u3k.run_command("forge.show_waiting_reviews")
+    assert pump(lambda: [c.number for c in pane.rows] == [8], timeout=5)
+    assert pane.filter == "waiting" and len(fake.calls("graphql")) == n
+    # quick panel over every repository: elsewhere → the browser, here → the pane
+    u3k.run_command("forge.pick_waiting_review")
+    qp = u3k.quick_panel()
+    assert [i.text for i in qp.items] == [
+        "other/tool#50 Elsewhere",
+        "acme/widgets#8 Another one",
+    ]
+    assert "this repository" in qp.items[1].hint and "team core" in qp.items[0].hint
+    qp.Hide()
+    u3k.forge.inbox.open(qp.items[0].payload)
+    assert dlg.urls == ["https://github.com/other/tool/pull/50"]
+    pane.set_filter("open")
+    u3k.forge.inbox.open(qp.items[1].payload)
+    assert pump(lambda: pane.selected is not None and pane.selected.number == 8, timeout=TIMEOUT)
+    # a new one: announced only when asked (default off)
+    shown: list[str] = []
+    monkeypatch.setattr(inbox_mod, "show_desktop_notice", lambda f, t, fresh: shown.append(t))
+    inbox_settings(u3k, review_notify="desktop")
+    fake.graphql(
+        "ForgeReviewInbox",
+        inbox_search(
+            inbox_pr_node(8, title="Another one", author="dave", users=("alice",)),
+            inbox_pr_node(50, repo="other/tool", title="Elsewhere", teams=("core",)),
+            inbox_pr_node(51, repo="other/tool", title="Brand new", users=("alice",)),
+        ),
+    )
+    before = inbox.polls
+    inbox.poll(force=True)
+    wait_inbox(u3k, before + 1)
+    assert pump(lambda: st.text("reviews") == "3 to review", timeout=5)
+    assert shown == ["Review requested: other/tool#51 Brand new — click to see it"]
+    assert status(u3k).startswith("Review requested: other/tool#51 Brand new")
+    # polling off: the counter goes away, nothing runs
+    inbox_settings(u3k, review_poll_seconds=0)
+    assert pump(lambda: st.text("reviews") == "", timeout=5)
+    n = len(fake.calls("graphql ForgeReviewInbox"))
+    inbox.poll()
+    assert len(fake.calls("graphql ForgeReviewInbox")) == n
+
+
+def test_review_inbox_gitlab_conditional_poll_and_bold_row(u3k, tmp_path: Path) -> None:
+    r, fake = gitlab(tmp_path)
+    inbox_list = (
+        "merge_requests?scope=all&state=opened&reviewer_username=alice&per_page=100"
+        "&order_by=updated_at&sort=desc"
+    )
+    mine = gl_mr(5, title="Please look", reviewers=("alice", "bob"), author="bob")
+    other = gl_mr(6, title="Approved already", reviewers=("alice",), project_id=43, path="acme/x")
+    fake.rest("GET", inbox_list, [mine, other], etag='W/"l1"')
+    fake.rest("GET", "projects/42/merge_requests/5/reviewers", [gl_reviewer("alice")])
+    fake.rest("GET", "projects/43/merge_requests/6/reviewers", [gl_reviewer("alice", "approved")])
+    fake.rest("GET", "projects/43/merge_requests/6/approvals", gl_approvals("alice"), etag='W/"a6"')
+    loaded(u3k, r, glab=fake)
+    inbox = u3k.app.forge.inbox
+    inbox.start()
+    inbox.poll(force=True)
+    snap = wait_inbox(u3k, 1)
+    assert [(w.repo, w.ref) for w in snap.items] == [("acme/tools/widgets", "!5")]
+    assert pump(lambda: u3k.ext.status.text("reviews") == "1 to review", timeout=5)
+    u3k.run_command("forge.toggle_pane")
+    pane = u3k.review_pane
+    assert pump(lambda: pane.built and pane.list_loaded, timeout=TIMEOUT)
+    # !5 is not in the loaded page: the "Open" filter adds it at the top (after the current)
+    assert pump(lambda: any(t.startswith("◆ !5 Please look") for t in pane.list_texts()), timeout=5)
+    assert u3k.panes.pane("review").caption == "Merge Requests (1 to review)"
+    # the next poll (a refresh: not due by the interval yet) is conditional: the list
+    # answers 304, the approval too
+    before = inbox.polls
+    u3k.run_command("forge.refresh_review_requests")
+    wait_inbox(u3k, before + 1)
+    lists = fake.calls(f"GET {inbox_list}")
+    assert len(lists) >= 2 and 'If-None-Match: W/"l1"' in lists[-1]["headers"]
+    approvals = fake.calls("GET projects/43/merge_requests/6/approvals")
+    assert 'If-None-Match: W/"a6"' in approvals[-1]["headers"]
+    assert [w.ref for w in inbox.snapshot.items] == ["!5"]
