@@ -115,3 +115,15 @@ def test_main_stamps_writes_notes_and_exit_codes(
     assert "## [0.2.0] - 2027-01-15\r\n" in stamped and "\r\n\n" not in stamped  # CRLF kept
     assert rc.main(["v0.2.0", "--stamp"], root=tmp_path, today=today) == 1  # twice: refused
     assert rc.main(["v0.2.0"], root=tmp_path, today=today) == 0
+
+
+def test_package_version_comes_from_pyproject() -> None:
+    import tomllib
+    from pathlib import Path
+
+    import untitled3000
+
+    data = tomllib.loads(
+        (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    assert untitled3000.__version__ == data["project"]["version"]

@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-28
+
 ### Added
 - Screenshots in the user guide, and a tool that regenerates them from a sample project.
 
