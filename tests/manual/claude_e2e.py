@@ -8,6 +8,11 @@ elsewhere) with ``CLAUDE_CODE_SSE_PORT`` + ``ENABLE_IDE_INTEGRATION``, waits unt
 connected and initialized (plus a few seconds for its first requests), then kills it and
 prints what Claude Code sent.
 
+By default ``claude`` runs with an empty temporary ``CLAUDE_CONFIG_DIR`` (no login, so it
+cannot send anything to a model; the lock file goes there — ``claude`` reads
+``$CLAUDE_CONFIG_DIR/ide``); ``--real-config`` uses your configuration and writes the lock
+file to ``~/.claude/ide`` instead.
+
 The check never answers a question Claude Code asks at startup (the folder trust question,
 one-time announcements such as "Claude in Chrome extension detected"): answering would
 change Claude Code's settings. If one appears (the check prints the last terminal output),
@@ -22,10 +27,13 @@ Exit code 0 = connected and initialized; 1 = not.
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -268,6 +276,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("folder", nargs="?", default=str(Path.cwd()))
     ap.add_argument("--wait", type=float, default=30.0)
+    ap.add_argument(
+        "--real-config",
+        action="store_true",
+        help="use your Claude Code configuration (logged in) instead of an empty temporary one",
+    )
     ns = ap.parse_args()
     claude = shutil.which("claude") or str(
         Path.home() / ".local" / "bin" / ("claude.exe" if os.name == "nt" else "claude")
@@ -279,6 +292,16 @@ def main() -> int:
     env_no_test = {k: v for k, v in os.environ.items() if k != "U3K_CLAUDE_HOME"}
     placement = DefaultPlacer(environ=env_no_test).place_now(target)
     assert placement is not None
+    isolated = None if ns.real_config else Path(tempfile.mkdtemp(prefix="u3k-claude-e2e-"))
+    if isolated is not None:  # no credentials: Claude Code cannot send any request to a model
+        placement = dataclasses.replace(placement, lock_dir=isolated / "ide")
+        # seeded with "onboarding done" and "folder trusted" only, so it starts straight away
+        seed = {
+            "hasCompletedOnboarding": True,
+            "theme": "dark",
+            "projects": {folder.as_posix(): {"hasTrustDialogAccepted": True}},
+        }
+        (isolated / ".claude.json").write_text(json.dumps(seed), encoding="utf-8")
     bridge = Bridge(rt, disp, Host(), project_root=target.project_root, editor_pid=os.getpid())
     ep = disp.run(lambda: bridge.open_endpoint(placement, target))
     deadline = time.monotonic() + 5
@@ -286,6 +309,10 @@ def main() -> int:
         time.sleep(0.05)
     print(f"bridge on 127.0.0.1:{ep.port}, lock file {ep.lock_path}")
     env = {**os.environ, **bridge_env(target.with_bridge(bridge.bridge_endpoint(ep), ep.lock_path))}
+    if isolated is not None:
+        env["CLAUDE_CONFIG_DIR"] = str(isolated)
+        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"):
+            env.pop(name, None)
     spawn = spawn_windows if os.name == "nt" else spawn_posix
     proc = spawn([claude], folder, env)
     ok = False
@@ -304,6 +331,8 @@ def main() -> int:
         rt.shutdown()
         disp.close()
     print("lock file removed:", not ep.lock_path.exists())
+    if isolated is not None:
+        shutil.rmtree(isolated, ignore_errors=True)
     print("connected and initialized:", ok)
     print("messages from Claude Code:")
     for m in received:

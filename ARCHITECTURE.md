@@ -331,12 +331,16 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
 - **The IDE bridge = the bridge Claude Code already looks for**, not a generic MCP server of our own
   (redesigned 2026-11-28): an MCP server over a **localhost WebSocket** (127.0.0.1, random
   port, per-session token) announced through Claude Code's lock-file discovery, exactly
-  like the VS Code / JetBrains integrations. Built as an internal plugin on the plugin API.
-  - Layers: `services/claude_bridge/` (wx-free: WebSocket server, MCP JSON-RPC, lock file,
-    protocol shapes — **one module to patch** when Claude Code changes the protocol) →
-    a UI adapter answering tools from the editor (open file, diff tab, selection, open
-    editors, diagnostics from the LSP store) and sending notifications (selection changed,
-    at_mention).
+  like the VS Code / JetBrains integrations. **Built** (not as a plugin first — the plugin
+  API migration comes later; `docs/dev/claude-bridge.md`).
+  - Layers: `services/claude_bridge/` (wx-free: WebSocket server on `websockets`, MCP
+    JSON-RPC, lock files, placement per environment, protocol shapes in `protocol.py` —
+    **one module to patch** when Claude Code changes the protocol) → `ui/bridge/` (a
+    subsystem: tools answered from the editor — open file, diff tab with Accept / Reject,
+    selection, open editors, dirty / save, diagnostics from the LSP store — and
+    notifications: selection changed, at_mention). One `Bridge` per workspace, one endpoint
+    per target environment (Windows / posix / each WSL distribution: own address, port,
+    lock file, path mapper), one token per session.
   - When the editor starts `claude` itself it sets `CLAUDE_CODE_SSE_PORT` /
     `ENABLE_IDE_INTEGRATION`, so the CLI connects without `/ide`; one bridge per workspace,
     tied to the project's pinned-alive terminal (§7).

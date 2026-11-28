@@ -32,27 +32,34 @@ target (startup budget).
    `TargetRegistry` (`frame.ext.get("claude_targets")` — provided by whichever subsystem is
    installed first; both check `ext.has` before `provide`).
 2. `ClaudeBridgeService` listens (`on_change`). A new target without a bridge is *placed*
-   (`Placer.place_now`): Windows / Linux / macOS — loopback and `~/.claude/ide`
-   (`$CLAUDE_CONFIG_DIR/ide` when set), synchronously; WSL — `Placer.place` probes the
-   distribution once (`$HOME`, `wslinfo --networking-mode`, the default gateway), then
-   cached → synchronous for later targets of that distribution.
+   (`Placer.place_now`): Windows / Linux / macOS — loopback and `~/.claude/ide` (always
+   scanned by `claude`, also with `CLAUDE_CONFIG_DIR` set), synchronously; WSL —
+   `Placer.place` asks `services.wsl_env.ENVIRONMENT.detect(distro, boot=True)` (`$HOME`,
+   networking mode, the Windows host address); `WslNetwork.transport()` decides; cached →
+   synchronous for later targets of that distribution.
 3. The project's `Bridge` is created on its first target (one per workspace, shared by its
    terminals), with a session token (`secrets.token_hex(16)`). `open_endpoint(placement,
    target)` returns the environment's endpoint, binding the listening socket **now** (port
    known synchronously) and serving + writing the lock file in the background.
 4. The service completes the target: `registry.update(target.with_bridge(endpoint,
-   lock_path))` — inside the terminal's `add` call when the placement was synchronous. The
-   terminal spawns `claude` once `registry.get(id).bridge` is set, with
-   `launch_spec(target, …)` / `bridge_env(target)` (`CLAUDE_CODE_SSE_PORT`,
-   `ENABLE_IDE_INTEGRATION=true`; the token only in the lock file). Listeners should read
-   `registry.get(id)` for the current target (the update happens inside `add`'s
+   lock_path))` — inside the terminal's `add` call when the placement was synchronous,
+   else when the WSL detection is done. The terminal's spawn waits for it: the service
+   registers `launch_hook(target, proceed)` with `frame.ext.get("terminal").add_launch_hook`
+   (one dispatcher turn after install, so the subsystem order does not matter) and calls
+   `proceed()` once the target has its bridge — or cannot get one (then `claude` starts
+   without it); the terminal waits at most `terminal.claude.bridge_timeout_s`. At spawn
+   time the terminal re-reads `registry.get(id)`, so `launch_spec` / `bridge_env` carry
+   `CLAUDE_CODE_SSE_PORT`, `ENABLE_IDE_INTEGRATION=true` and, for WSL,
+   `CLAUDE_CODE_IDE_HOST_OVERRIDE` (the token only in the lock file). Listeners should
+   read `registry.get(id)` for the current target (the update happens inside `add`'s
    notification).
 5. `registry.remove(id)` → `bridge.release(id)` closes endpoints nobody uses (connections,
    socket, lock file); the last endpoint gone → the bridge stops. Window close
    (`ext.on_close`) stops every bridge; lock files still tracked at interpreter exit are
    removed by an `atexit` hook; one left by a crash is removed by the next bridge starting
    in that directory (`lockfile.remove_stale`: only `ideName == "Untitled 3000"` whose
-   `pid` is not running — `platform.pid_alive`).
+   `pid` is not running — `platform.pid_alive`). While an endpoint lives, its lock file is
+   re-created when it vanishes (see WSL below).
 
 **Endpoints** are keyed by environment (`windows`, `posix`, `wsl:<distro>`): each has its
 own bind address, port, lock file, `PathMapper` and workspace folders (Linux paths for
@@ -66,8 +73,9 @@ Followed: coder/claudecode.nvim `PROTOCOL.md` and its `lua/claudecode/tools/*.lu
 commit `c9fcdcd973571e6c53e5b44346da91dc4c954963` (2026-11-10) — `REFERENCE_COMMIT`;
 checked against Claude Code `CHECKED_CLI_VERSION`.
 
-- Handshake: WebSocket upgrade with `x-claude-code-ide-authorization: <token>` → HTTP 401
-  otherwise (`Bridge._check_auth`, constant-time compare).
+- Handshake: WebSocket upgrade on `/` with `X-Claude-Code-Ide-Authorization: <token>` →
+  HTTP 401 otherwise (`Bridge._check_auth`, constant-time compare); the subprotocol `mcp`
+  is selected when offered (Claude Code 2.1.332 does), a client without one is accepted.
 - JSON-RPC 2.0 text frames. Requests run as tasks (concurrently per connection);
   notifications are handled inline.
 - MCP: `initialize` (echoes the client's `protocolVersion` when it is one of
@@ -131,13 +139,31 @@ on the GUI thread (path mapping) and sends it on the loop.
 
 Pluggable through `ClaudeBridgeService.placer` (a `Placer`: `place_now(target)` /
 `async place(target)` → `Placement(key, bind_host, connect_host, lock_dir, mapper,
-reason, lock_extra)`). `DefaultPlacer` uses what the contract computes: the probe's
-networking mode and gateway into `choose_transport("wsl", …)`, the distribution's `$HOME`
-into `lock_dir`. Facts still to be verified against the real CLI (the WSL seam) plug in
-there without touching the server: whether a Linux `claude` also reads the Windows user's
-lock directory (the CLI contains a "WSL IDE lockfile path detection" and a
-`runningInWindows` lock field), which host it connects to, and whether it drops a lock
-whose `pid` it cannot see — `lock_extra` carries any extra lock-file fields.
+reason, lock_extra, check_from)`). `DefaultPlacer` follows the verified facts
+([WSL networking](wsl-networking.md#what-the-bridge-does-for-a-wsl-target)):
+
+1. `ENVIRONMENT.detect(distro, boot=True)` → `WslNetwork`; `transport()` not ok → the
+   reason goes to the status bar / Bridge Status, no bridge for that terminal.
+2. Bind `t.bind_host` (NAT: the Windows host address only — the first `listen()` there
+   shows the Windows firewall prompt; mirrored: 127.0.0.1).
+3. The lock file in the distribution's `~/.claude/ide` (`lock_dir(target,
+   linux_home=net.home)` through `\\wsl.localhost`), content from `lock_file_content`:
+   Linux `workspaceFolders`, `runningInWindows: true`. `CLAUDE_CODE_IDE_HOST_OVERRIDE`
+   reaches `claude` through `bridge_env` / `launch_spec` (the terminal).
+4. NAT (`check_from`): after binding, the service runs `ENVIRONMENT.probe_from_distro(distro,
+   host, port)`; `timeout` = the firewall drops it → `Claude: blocked` and the fix in
+   Bridge Status (`service.FIREWALL_HINT`). The editor never changes the firewall or
+   `.wslconfig`.
+5. `openDiff` paths from a WSL `claude` arrive as UNC paths; `PathMapper.to_host` accepts
+   them.
+
+Every lock file is watched (`LOCK_CHECK`, 2 s) and written again when it disappears:
+`claude` deletes locks it thinks are stale (dead `pid` outside WSL; a NAT distribution's
+`claude` deletes loopback-only Windows locks).
+
+Automated tests never listen on the host address (firewall prompt): they fake the
+detection (`tests/fake_claude.FakeEnvironment`) and simulate a blocked NAT endpoint on
+loopback.
 
 ## Testing
 
@@ -149,12 +175,15 @@ whose `pid` it cannot see — `lock_extra` carries any extra lock-file fields.
   wrong token, routing and path mapping, blocking calls, timeouts, disconnects,
   broadcasts, lock files (content, permissions, stale cleanup), a WSL endpoint (fake
   distribution).
-- `tests/ui/test_claude_bridge_ui.py` — a real window: lifecycle from the registry, every
+- `tests/ui/test_claude_bridge_ui.py` — a real window: lifecycle from the registry and the
+  terminal's launch hook (a fake terminal), every
   tool, diff Accept / Reject / close / replace / disconnect, the not-written fallback,
   at-mentions, a WSL target with a fake distribution. GUI tests keep the wx loop running
   while a call waits: `fut = c.call_async(…)`; `pump(fut.done)`.
 - Lock files never go to the real `~/.claude`: the `u3k` fixture sets `U3K_CLAUDE_HOME`
   (`placement.ENV_TEST_HOME`) to a temp dir.
-- `tests/manual/claude_e2e.py` — the real `claude` in a pseudo console against the bridge;
-  never types anything (it stops at any startup question Claude Code asks — answer it once
-  yourself, then rerun).
+- `tests/manual/claude_e2e.py` — the real `claude` in a pseudo console (Windows ConPTY /
+  a pty) against the bridge, with an empty temporary `CLAUDE_CONFIG_DIR` seeded only with
+  "onboarding done" / "folder trusted" (no credentials: it cannot reach a model); nothing
+  is typed. Checked with 2.1.332: `initialize` (2025-11-25), `notifications/initialized`,
+  `ide_connected`, `tools/list`, `prompts/list`.

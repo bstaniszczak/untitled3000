@@ -10,7 +10,9 @@ The editor does not run Claude itself and does not talk to Anthropic: it hosts t
 `claude` program, which keeps its own login and subscription. Everything between the editor
 and Claude Code stays on your computer (see [Privacy](#privacy)).
 
-Everything is in the **Claude** menu and the command palette (`Claude Code: …`).
+Everything is in the **Claude** menu and the command palette (`Claude: …`). Asking Claude about the code at the caret (the right-click
+*Claude* submenu, prompt presets, the prompt box) is described in
+[Claude actions](claude-actions.md).
 
 ## Starting Claude Code
 
@@ -34,6 +36,7 @@ Right end of the status bar, for the project shown in the window:
 |---|---|
 | `Claude: waiting` | the bridge runs; Claude Code has not connected yet (it is starting) |
 | `Claude: connected` | Claude Code is connected (`Claude: 2 connected` with two sessions) |
+| `Claude: blocked` | WSL (NAT): the Windows firewall drops Claude Code's connection — see [Projects inside WSL](#projects-inside-wsl) |
 | `Claude: unreachable` | Claude Code cannot reach the editor (a WSL distribution without networking …) |
 
 Click it for **Bridge Status…** (where the bridge listens, its lock file, who is
@@ -45,9 +48,9 @@ connected), **Restart Bridge** and **Close All Diff Tabs**.
   lines of which file (its prompt area shows that lines are selected). Nothing is
   sent to Anthropic until you send a prompt; Claude uses the selection when you ask about
   "this".
-- **Add Selection to Context** (Claude menu, `claude.mention_selection`) puts the selected
-  lines into Claude Code's prompt as a reference (`@src/app.py#L10-20`), ready for your
-  question.
+- **Claude: Mention Selection in Claude Code** puts the selected lines into Claude Code's
+  prompt as a reference (`@src/app.py#L10-20`), ready for your question
+  ([Claude actions](claude-actions.md)).
 - When it asks: the open tabs, the project folder, whether a file has unsaved changes, and
   the **problems** the language servers found (the Problems pane's list).
 
@@ -70,11 +73,11 @@ automatically in Claude Code), the editor opens a tab named like
 
 Claude Code waits for your decision (the terminal shows it is waiting):
 
-- **Accept** (the button, or **Claude Code: Accept Proposed Changes**) — Claude Code writes
+- **Accept** (the button, or **Claude: Accept Proposed Changes**) — Claude Code writes
   the file. A tab of that file without unsaved changes reloads by itself. If the tab has
   unsaved changes, the editor asks which version to keep (the usual "changed on disk"
   bar); the diff tab warns you about this before you accept.
-- **Reject** (the button, **Claude Code: Reject Proposed Changes**, or just closing the tab) —
+- **Reject** (the button, **Claude: Reject Proposed Changes**, or just closing the tab) —
   the file stays as it is; Claude Code is told you rejected the change and usually asks
   what to do instead.
 
@@ -91,11 +94,19 @@ distribution, so they talk across the WSL network boundary:
   listens on `127.0.0.1` as usual;
 - with the default *NAT* networking it listens only on the Windows side of the WSL virtual
   network (the address the distribution reaches Windows at — never on all network
-  interfaces). Windows Firewall may ask once whether Untitled 3000 may accept connections
-  on that network; allow it for *private* networks.
+  interfaces). The first time, Windows Firewall asks whether Untitled 3000 may accept
+  connections: click **Allow** and tick *public* networks too (Windows does not say which
+  profile the WSL network has). Right after starting the bridge the editor checks from
+  inside the distribution that Claude Code can reach it; if the firewall drops the
+  connection the status bar says `Claude: blocked` and **Bridge Status…** explains the
+  fix: allow the editor in the firewall (or an inbound rule for its program), or switch WSL
+  to mirrored networking — then **Claude: Restart Bridge**. The editor never changes the
+  firewall or `.wslconfig` itself.
 
 Paths are translated both ways (`\\wsl.localhost\Ubuntu\home\me\p\a.py` ↔
-`/home/me/p/a.py`), and the lock file goes into the distribution's `~/.claude/ide`.
+`/home/me/p/a.py`), and the lock file goes into the distribution's `~/.claude/ide` (marked as coming from
+Windows, so the distribution's Claude Code accepts it). Claude Code is told the address to
+connect to when the editor starts it.
 
 ## Privacy
 
@@ -110,9 +121,10 @@ Paths are translated both ways (`\\wsl.localhost\Ubuntu\home\me\p\a.py` ↔
 
 ## Troubleshooting
 
-- **Claude Code says the IDE is disconnected** — **Claude Code: Restart Bridge** (same port
+- **Claude Code says the IDE is disconnected** — **Claude: Restart Bridge** (same port
   and token; Claude Code reconnects), or `/ide` in Claude Code.
 - **Bridge Status…** shows where the bridge listens, its lock file and the connected
   Claude Code version.
 - **WSL: `Claude: unreachable`** — the reason is in Bridge Status… (e.g. the distribution
   has no network). Mirrored networking avoids most WSL problems.
+- **WSL: `Claude: blocked`** — the Windows firewall; see [Projects inside WSL](#projects-inside-wsl).
