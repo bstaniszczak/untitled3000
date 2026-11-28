@@ -1006,12 +1006,12 @@ def test_review_inbox_gitlab_conditional_poll_and_bold_row(u3k, tmp_path: Path) 
     assert pump(lambda: any(t.startswith("◆ !5 Please look") for t in pane.list_texts()), timeout=5)
     assert u3k.panes.pane("review").caption == "Merge Requests (1 to review)"
     # the next poll (a refresh: not due by the interval yet) is conditional: the list
-    # answers 304, the approval too
+    # answers 304, the unchanged merge requests' details are not asked again
     before = inbox.polls
     u3k.run_command("forge.refresh_review_requests")
     wait_inbox(u3k, before + 1)
     lists = fake.calls(f"GET {inbox_list}")
     assert len(lists) >= 2 and 'If-None-Match: W/"l1"' in lists[-1]["headers"]
-    approvals = fake.calls("GET projects/43/merge_requests/6/approvals")
-    assert 'If-None-Match: W/"a6"' in approvals[-1]["headers"]
+    assert len(fake.calls("GET projects/43/merge_requests/6/approvals")) == 1
+    assert len(fake.calls("GET projects/42/merge_requests/5/reviewers")) == 1
     assert [w.ref for w in inbox.snapshot.items] == ["!5"]

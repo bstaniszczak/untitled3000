@@ -19,8 +19,10 @@ no current review / approval of my own; a re-request counts as waiting again.
   ``GET merge_requests?scope=all&state=opened&reviewer_username=<me>`` plus, per merge
   request, ``…/reviewers`` (my reviewer ``state`` where GitLab has it) and ``…/approvals``
   (``approved_by``) when the state does not settle it (:func:`gitlab_is_waiting`). Every one
-  of these GETs is conditional (``If-None-Match`` with the last ``ETag`` → ``304``), so an
-  unchanged inbox costs only 304 answers.
+  of these GETs is conditional (``If-None-Match`` with the last ``ETag`` → ``304``), and the
+  per-merge-request ones run only when its ``updated_at`` / ``sha`` changed (every review,
+  approval, re-request and push adds a system note, which updates it) or every
+  :data:`GITLAB_REVALIDATE` seconds — an unchanged inbox costs one 304 per poll.
 
 The CLIs are the forge service's own (:class:`~.runner.ForgeCli`): the Windows ``gh`` /
 ``glab`` and, for distributions of WSL repositories with ``forge.<tool>_wsl_mode = "inside"``,
@@ -66,6 +68,7 @@ GITHUB_PAGE = 50
 GITHUB_MAX_PAGES = 4  # 200 pull requests
 GITLAB_PER_PAGE = 100  # one page: a waiting one that changes moves to the top anyway
 GITLAB_CONCURRENCY = 4  # parallel …/reviewers and …/approvals calls per host
+GITLAB_REVALIDATE = 1800.0  # s, ask an unchanged merge request's reviewers / approvals again
 
 Q_INBOX = """
 query ForgeReviewInbox($query: String!, $first: Int!, $after: String) {
@@ -430,6 +433,8 @@ class _MrDetail:
     no_states: bool = False  # …/reviewers is missing (very old GitLab)
     approvals_etag: str | None = None
     approved: bool | None = None
+    version: tuple[str, str] | None = None  # (updated_at, sha) it was checked for
+    checked_at: float = 0.0
 
 
 @dataclass(slots=True)
@@ -719,8 +724,15 @@ class ReviewInbox:
     async def _gitlab_detail(
         self, s: _Source, mr: Mapping[str, Any], viewer: str
     ) -> tuple[str | None, bool | None]:
-        """My reviewer state and approval of one merge request (conditional GETs)."""
+        """My reviewer state and approval of one merge request (conditional GETs). Not asked
+        again while the merge request's ``updated_at`` / ``sha`` stay the same (a review,
+        an approval, a re-request or a push add a system note, which updates it), except
+        every :data:`GITLAB_REVALIDATE` seconds."""
         d = s.details.setdefault(mr.get("id"), _MrDetail())
+        version = (_s(mr.get("updated_at")), _s(mr.get("sha")))
+        now = self.clock()
+        if d.version == version and now - d.checked_at < GITLAB_REVALIDATE:
+            return d.state, d.approved
         base = f"projects/{mr.get('project_id')}/merge_requests/{mr.get('iid')}"
         if not d.no_states:
             try:
@@ -745,6 +757,7 @@ class ReviewInbox:
                 if not a.not_modified:
                     d.approved = gitlab_approved_by(a.data, viewer)
                     d.approvals_etag = a.etag
+        d.version, d.checked_at = version, now
         return d.state, d.approved
 
 

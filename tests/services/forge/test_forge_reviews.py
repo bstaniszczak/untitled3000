@@ -24,6 +24,7 @@ from untitled3000.services.forge.fake import (
 )
 from untitled3000.services.forge.github import parse_pull_request
 from untitled3000.services.forge.reviews import (
+    GITLAB_REVALIDATE,
     MAX_BACKOFF,
     InboxSnapshot,
     ReviewInbox,
@@ -379,15 +380,42 @@ def test_gitlab_second_poll_is_conditional(gl_fake: FakeForgeCli) -> None:
     assert second.keys() == first.keys()
     calls = {c["key"]: c for c in gl_fake.calls("GET")}
     assert "GET user" not in calls  # the viewer is cached
-    assert 'If-None-Match: W/"list1"' in calls[f"GET {GL_LIST}"]["headers"]
+    assert 'If-None-Match: W/"list1"' in calls[f"GET {GL_LIST}"]["headers"]  # → 304
+    # unchanged merge requests (same updated_at / sha): their details are not asked again
+    assert list(calls) == [f"GET {GL_LIST}"]
+
+    # after GITLAB_REVALIDATE they are, conditionally
+    gl_fake.clear_calls()
+    clock.t += GITLAB_REVALIDATE
+    run(ib.poll())
+    calls = {c["key"]: c for c in gl_fake.calls("GET")}
     assert 'If-None-Match: W/"r1"' in calls[f"GET {GL_MR}/1/reviewers"]["headers"]
     assert 'If-None-Match: W/"a2"' in calls[f"GET {GL_MR}/2/approvals"]["headers"]
     assert f"GET {GL_MR}/4/reviewers" not in calls  # no states on this GitLab: not asked again
+    assert f"GET {GL_MR}/4/approvals" in calls
 
-    # MR 2: the approval was reset by a push (reviewer state still "approved")
+    # MR 2: a push reset the approval (reviewer state still "approved"); the list changes
+    pushed = gl_mr(2, reviewers=("alice",), title="Approved", head_sha="d" * 40)
+    gl_fake.rest(
+        "GET",
+        GL_LIST,
+        [
+            gl_mr(1, reviewers=("alice",), title="Waiting"),
+            pushed,
+            gl_mr(3, reviewers=("alice",), title="Reviewed"),
+            gl_mr(4, reviewers=("alice",), title="Old GitLab"),
+        ],
+        etag='W/"list2"',
+    )
     gl_fake.rest("GET", f"{GL_MR}/2/approvals", gl_approvals(), etag='W/"a2b"')
+    gl_fake.clear_calls()
     clock.t += 300
     third = run(ib.poll())
+    assert {c["key"] for c in gl_fake.calls("GET")} == {
+        f"GET {GL_LIST}",
+        f"GET {GL_MR}/2/reviewers",
+        f"GET {GL_MR}/2/approvals",
+    }
     assert sorted((w.number, w.reason) for w in third.items) == [
         (1, "requested"),
         (2, "approval reset"),
