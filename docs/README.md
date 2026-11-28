@@ -48,6 +48,9 @@
 - [Claude actions](user/claude-actions.md) — right-click a function → *Claude ▸ Explain
   this / Write tests / …*, the prompt box (Ctrl+Shift+A), your own prompt presets; sent to
   Claude Code running in the terminal, with the code as an at-mention
+- [Docker](user/docker.md) — docker compose projects: the Docker pane (services,
+  containers, start / stop / restart / rebuild / pull), live logs, a shell or tests inside a
+  container (Compose Shell terminal profile), projects inside WSL, troubleshooting
 - [Plugins](user/plugins.md) — installing plugins from git repositories (pinned version
   tags), updates, enable / disable / uninstall, the Plugins log, trust
 - [Update notices and what's new](user/updates.md) — the update check (one anonymous
@@ -84,6 +87,9 @@
   optional `docker_sitepackages` lookup, tests (fake docker, opt-in real engine)
 - [Integrated terminal](dev/terminal.md) — PTYs (ConPTY / openpty, job objects), xterm.js
   view, profiles and launches, keys, pinned terminals, Claude Code targets, PromptSink
+- [Docker support](dev/docker.md) — the seam (`core/docker.py`, `services/docker/cli.py`:
+  where docker runs, compose parsing, path mapping, streams), the Docker pane, compose
+  terminals (the profile resolver), Dockerfile highlighting, the fake docker
 - [MicroPython service and UI](dev/micropython.md)
 - [Code review hosting (forge: gh / glab)](dev/forge.md) — incl. `gh` / `glab` inside WSL
 - [Claude Code IDE bridge](dev/claude-bridge.md) — the WebSocket MCP server Claude Code

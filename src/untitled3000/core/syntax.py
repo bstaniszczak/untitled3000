@@ -20,6 +20,9 @@ class SyntaxDef:
     filenames: tuple[str, ...] = ()
     line_comment: str | None = None
     block_comment: tuple[str, str] | None = None
+    #: lower-case globs for names that neither ``filenames`` nor a known extension match
+    #: (``dockerfile.*`` → ``Dockerfile.dev``); matched case-insensitively
+    patterns: tuple[str, ...] = ()
 
 
 SYNTAXES: tuple[SyntaxDef, ...] = (
@@ -64,6 +67,14 @@ SYNTAXES: tuple[SyntaxDef, ...] = (
     SyntaxDef("makefile", "Makefile", ("mk", "mak"), ("Makefile", "makefile", "GNUmakefile"), "#"),
     SyntaxDef("diff", "Diff", ("diff", "patch"), ()),
     SyntaxDef(
+        "dockerfile",
+        "Dockerfile",
+        ("dockerfile", "containerfile"),
+        ("Dockerfile", "Containerfile", "dockerfile", "containerfile"),
+        "#",
+        patterns=("dockerfile.*", "containerfile.*"),
+    ),
+    SyntaxDef(
         "gitignore", "Git Ignore", (), (".gitignore", ".gitattributes", ".dockerignore"), "#"
     ),
 )
@@ -84,7 +95,8 @@ def all_syntaxes() -> tuple[SyntaxDef, ...]:
 def detect_syntax(
     path: str | PurePath | None, associations: Mapping[str, str] | None = None
 ) -> str:
-    """Syntax id for a file name. ``associations`` maps glob → syntax id and wins."""
+    """Syntax id for a file name: ``associations`` (glob → syntax id) wins, then exact
+    file names, known extensions, and the syntaxes' ``patterns``."""
     if path is None:
         return "plain"
     name = PurePath(path).name
@@ -96,5 +108,10 @@ def detect_syntax(
         return _BY_NAME[name]
     if "." in name:
         ext = name.rsplit(".", 1)[1].lower()
-        return _BY_EXT.get(ext, "plain")
+        if ext in _BY_EXT:
+            return _BY_EXT[ext]
+    lower = name.lower()
+    for s in SYNTAXES:
+        if any(fnmatch.fnmatchcase(lower, p) for p in s.patterns):
+            return s.id
     return "plain"

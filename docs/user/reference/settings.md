@@ -229,7 +229,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `terminal.default_profile` | `""` | *profiles.* profile of a new terminal (an id from terminal.profiles); empty = automatic: PowerShell on Windows, your shell on Linux / macOS, WSL for a project inside WSL; a project's .untitled/project.json "terminal": {"default_profile": "…"} wins |
 | `terminal.claude_profile` | `"claude"` | *profiles.* the profile "Terminal: New Claude Code" starts (and the IDE bridge uses); a project's .untitled/project.json "terminal": {"claude_profile": "…"} wins |
 | `terminal.profiles.powershell.name` | `"PowerShell"` | *profiles.* shown in the profile list and on the terminal's tab |
-| `terminal.profiles.powershell.kind` | `"shell"` | *profiles.* "shell" = run the command; "wsl" = a shell inside WSL (for a project inside WSL: in its own distribution and Linux folder); "claude" = Claude Code (the IDE bridge can find it) |
+| `terminal.profiles.powershell.kind` | `"shell"` | *profiles.* "shell" = run the command; "wsl" = a shell inside WSL (for a project inside WSL: in its own distribution and Linux folder); "claude" = Claude Code (the IDE bridge can find it); "compose" = a shell inside a docker compose service (see the compose profile) |
 | `terminal.profiles.powershell.command` | `["pwsh.exe", "powershell.exe"]` | *profiles.* the program; with several, the first one found on PATH ($VAR / ${VAR} are expanded) — here PowerShell 7 when installed, else Windows PowerShell |
 | `terminal.profiles.powershell.args` | `["-NoLogo"]` | *profiles.* the program's arguments |
 | `terminal.profiles.powershell.cwd` | `""` | *profiles.* folder the terminal starts in; empty = the project folder (relative paths are relative to it, ~ = your home folder) |
@@ -272,6 +272,17 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `terminal.profiles.claude.run_in` | `"auto"` | *profiles.* "auto" (inside the project's distribution for a project inside WSL), "windows" (always the Windows claude), "wsl" (always inside WSL — "distro" for projects on Windows drives) |
 | `terminal.profiles.claude.distro` | `""` | *profiles.* WSL distribution for "run_in": "wsl" on a project outside WSL |
 | `terminal.profiles.claude.enabled` | `true` | *profiles.* false = hide this profile |
+| `terminal.profiles.compose.name` | `"Compose Shell"` | *profiles.* shown in the profile list; the tab shows the service, e.g. "web (compose)" |
+| `terminal.profiles.compose.kind` | `"compose"` | *profiles.* a shell inside a docker compose service of the project: docker compose exec -w <the current folder inside the container> <service> bash (sh when the image has no bash; compose run --rm when the service is not running); docker comes from docker.docker_path (docs/user/docker.md) |
+| `terminal.profiles.compose.service` | `""` | *profiles.* the service; empty = the project's .untitled/project.json "docker": {"service": "…"}, else the only service, else the first running one, else the first one |
+| `terminal.profiles.compose.args` | `[]` | *profiles.* a command to run instead of the shell, e.g. ["python", "manage.py", "shell"] |
+| `terminal.profiles.compose.cwd` | `""` | *profiles.* not used: a compose terminal starts in the project folder (the compose project); the folder inside the container follows the current file |
+| `terminal.profiles.compose.env` | `{}` | *profiles.* extra environment variables inside the container (docker compose exec -e NAME=value) |
+| `terminal.profiles.compose.icon` | `""` | *profiles.* short text shown before the name in the profile list |
+| `terminal.profiles.compose.platforms` | `[]` | *profiles.* where the profile is offered ([] = everywhere) |
+| `terminal.profiles.compose.run_in` | `"auto"` | *profiles.* "auto" = where the project lives (inside its distribution for a project inside WSL, else the host's docker), "windows", "wsl" |
+| `terminal.profiles.compose.distro` | `""` | *profiles.* WSL distribution for "run_in": "wsl" on a project outside WSL |
+| `terminal.profiles.compose.enabled` | `true` | *profiles.* false = hide this profile |
 | `terminal.start_on_show` | `true` | *behaviour.* showing the Terminal pane in a project without a terminal starts one with the project's default profile |
 | `terminal.close_on_exit` | `"clean"` | *behaviour.* close a terminal's tab when its program ends: "clean" = only with exit code 0, "always", "never" (an ended terminal keeps its output until you close it) |
 | `terminal.editor_keys` | `[]` | *behaviour.* keys that stay editor shortcuts even while the terminal has the focus, e.g. ["ctrl+p"] (by default the terminal keeps typing, Ctrl+letters, Alt+letters, Escape, arrows and Tab; every other bound key is a shortcut) |

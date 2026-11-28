@@ -13,6 +13,10 @@ parses what it prints and decides *where* it runs and how paths map:
   project inside WSL the compose ``source`` paths are Linux paths (``/home/me/proj``) and the
   editor's paths are UNC paths (``\\wsl.localhost\Ubuntu\home\me\proj``).
   :meth:`ContainerMapper.path_mappings` gives debugpy's ``pathMappings``.
+* :func:`parse_event` — one line of ``docker compose events --json`` → :class:`ComposeEvent`
+  (``changes_state``: re-query ``ps``).
+* :func:`project_docker` — the ``"docker"`` object of ``.untitled/project.json`` (default
+  service, compose files, profiles, test command); :func:`compose_file_present`.
 * :class:`DockerPlace` / :func:`docker_place` / :func:`docker_argv` — where the CLI runs:
   on the host (Windows, Linux, macOS) or, for a project inside WSL, inside that
   distribution (``wsl.exe -d <distro> … docker …``, like git / glab), so relative paths,
@@ -30,7 +34,7 @@ import json
 import ntpath
 import os
 import posixpath
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -231,6 +235,143 @@ def find_compose_file(root: str | os.PathLike[str]) -> Path | None:
         if p.is_file():
             return p
     return None
+
+
+#: ``docker compose events`` actions after which ``ps`` shows something new.
+STATE_ACTIONS = frozenset(
+    {
+        "create",
+        "start",
+        "restart",
+        "die",
+        "kill",
+        "stop",
+        "pause",
+        "unpause",
+        "destroy",
+        "health_status",
+        "oom",
+        "rename",
+        "update",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ComposeEvent:
+    """One line of ``docker compose events --json`` (measured, Compose v2.39)::
+
+    {"action": "kill", "attributes": {"image": "shop-web", "name": "shop-web-1", …},
+     "id": "e522…", "service": "web", "time": "2026-11-28T22:39:06.83+01:00",
+     "type": "container"}
+
+    Health changes arrive as ``"action": "health_status: healthy"``."""
+
+    type: str
+    action: str
+    service: str = ""
+    container: str = ""  # container name (attributes.name)
+    id: str = ""
+    time: str = ""
+
+    @property
+    def verb(self) -> str:
+        """The action without its detail (``"health_status: healthy"`` → ``health_status``)."""
+        return self.action.split(":", 1)[0].strip()
+
+    @property
+    def detail(self) -> str:
+        return self.action.split(":", 1)[1].strip() if ":" in self.action else ""
+
+    @property
+    def changes_state(self) -> bool:
+        """Whether ``docker compose ps`` may show something new after this event."""
+        return self.type == "container" and self.verb in STATE_ACTIONS
+
+
+def parse_event(line: str | bytes) -> ComposeEvent | None:
+    """One line of ``docker compose events --json``; ``None`` for anything else (warnings
+    the CLI prints, blank lines)."""
+    if isinstance(line, bytes):
+        line = line.decode("utf-8", "replace")
+    line = line.strip()
+    if not line.startswith("{"):
+        return None
+    try:
+        data = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not data.get("action"):
+        return None
+    attrs = data.get("attributes")
+    attrs = attrs if isinstance(attrs, dict) else {}
+    return ComposeEvent(
+        type=str(data.get("type") or ""),
+        action=str(data.get("action") or ""),
+        service=str(data.get("service") or ""),
+        container=str(attrs.get("name") or ""),
+        id=str(data.get("id") or ""),
+        time=str(data.get("time") or ""),
+    )
+
+
+# ------------------------------------------------------------------------ project.json
+@dataclass(frozen=True, slots=True)
+class ProjectDocker:
+    """The ``"docker"`` object of a project's ``.untitled/project.json``::
+
+    "docker": {"service": "web", "compose_files": ["compose.yaml", "compose.dev.yaml"],
+               "profiles": ["dev"], "test_command": "pytest -q"}
+
+    ``service`` is the project's default service (shell, tests, debugging);
+    ``compose_files`` (relative to the project) replace compose's own choice of file;
+    ``profiles`` are compose profiles to enable; ``test_command`` is what "Docker: Run
+    Tests" runs (empty = ``pytest``)."""
+
+    service: str = ""
+    compose_files: tuple[str, ...] = ()
+    profiles: tuple[str, ...] = ()
+    test_command: str = ""
+
+
+def project_docker(project: Any) -> ProjectDocker:
+    """``ProjectDocker`` from a project.json object (``ProjectConfig.raw``); anything
+    malformed is ignored."""
+    section = project.get("docker") if isinstance(project, dict) else None
+    if not isinstance(section, dict):
+        return ProjectDocker()
+
+    def strs(v: Any) -> tuple[str, ...]:
+        if isinstance(v, str):
+            return (v,) if v.strip() else ()
+        if isinstance(v, list):
+            return tuple(str(x) for x in v if isinstance(x, str) and x.strip())
+        return ()
+
+    service = section.get("service")
+    test = section.get("test_command")
+    return ProjectDocker(
+        service=service.strip() if isinstance(service, str) else "",
+        compose_files=strs(section.get("compose_files")),
+        profiles=strs(section.get("profiles")),
+        test_command=test.strip() if isinstance(test, str) else "",
+    )
+
+
+def compose_file_present(
+    root: str | os.PathLike[str],
+    config: ProjectDocker | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Whether the project at ``root`` is a compose project: one of ``config``'s
+    ``compose_files`` exists, ``COMPOSE_FILE`` is set (host projects only — it does not
+    reach a WSL distribution), or :func:`find_compose_file` finds one. Reads the file
+    system: not on the GUI thread for UNC paths."""
+    if config is not None and config.compose_files:
+        return any((Path(root) / f).is_file() for f in config.compose_files)
+    if environ is not None and environ.get("COMPOSE_FILE") and wsl_parts(root) is None:
+        return True
+    return find_compose_file(root) is not None
 
 
 def _dotenv_value(root: Path, key: str) -> str | None:

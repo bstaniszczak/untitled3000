@@ -21,6 +21,12 @@ minor versions may still change settings, commands and the plugin API.
   presets (Explain, Where is it used, Write tests, Refactor, Document — your own in
   `claude.prompt_presets`), *Ask Claude…* (Ctrl+Shift+A) with a prompt box, and *Mention
   Selection*; prompts go to Claude Code when it is waiting for input.
+- **Docker pane and compose terminals**: a Docker pane with the project's docker compose
+  services and containers (state, health, ports; live through `compose events`), start /
+  stop / restart / rebuild / pull with cancellable output, live logs, and a shell, tests or
+  any command inside a container in the terminal (`compose exec`, or `run --rm` when the
+  service is not running) — also for projects inside WSL (docker runs in the distribution).
+  Dockerfiles are highlighted.
 - **Review requests waiting for you**: pull / merge requests waiting for your review on
   every GitHub and GitLab host your `gh` / `glab` is logged in to, checked in the
   background (every 5 minutes by default). A status-bar counter covers all repositories

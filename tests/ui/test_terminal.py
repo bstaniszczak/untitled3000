@@ -47,6 +47,7 @@ def _settings(frame: Any, extra: dict[str, Any] | None = None) -> None:
                     "args": ["-c", ECHO],
                 },
                 "claude": {"enabled": False},
+                "compose": {"enabled": False},
                 "wsl": {"enabled": False},
                 "powershell": {"enabled": False},
                 "shell": {"enabled": False},
@@ -150,6 +151,48 @@ def test_missing_program_fails_readably(term: Any, u3k: Any) -> None:
     t = term.new_terminal("nope")
     assert pump(lambda: t.state == "failed", timeout=10)
     assert "not found" in (t.error or "")
+
+
+def test_profile_resolver_builds_the_command_of_a_compose_profile(term: Any, u3k: Any) -> None:
+    from untitled3000.core.terminal_profiles import ComposeLaunch
+
+    _settings(u3k)
+    raw = {"terminal": {"profiles": {"dock": {"name": "Dock", "kind": "compose"}}}}
+    layer = u3k.app.settings.layer("user")
+    from untitled3000.core.settings import deep_merge
+
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object(deep_merge(deep_merge({}, layer.general), raw))
+    )
+    # without a resolver a compose profile cannot start (the Docker subsystem's set aside)
+    term._resolvers.clear()
+    t0 = term.new_terminal("dock")
+    assert pump(lambda: t0.state == "failed", timeout=10)
+    assert "Docker" in (t0.error or "")
+
+    seen: list[tuple[Any, ...]] = []
+
+    async def resolve(profile: Any, root: Any, folder: Any, options: dict[str, Any]) -> Any:
+        seen.append((profile.id, options))
+        if options.get("fail"):
+            raise RuntimeError("docker compose config failed: no engine")
+        script = "print('ready', flush=True); print('in-container', flush=True)"
+        return ComposeLaunch("web", ("-c", script), program=PY, title="web (compose)")
+
+    sub = term.add_profile_resolver("compose", resolve)
+    with pytest.raises(ValueError):
+        term.add_profile_resolver("compose", resolve)
+    t = term.new_terminal("dock", close_on_exit="never", options={"service": "web"})
+    assert pump(lambda: t.state == "exited", timeout=15), (t.state, t.error)
+    assert "in-container" in t.process.transcript and t.exit_code == 0
+    assert t.label == "web (compose)" and t.id in term.terminals  # kept: close_on_exit never
+    assert seen == [("dock", {"service": "web"})]
+    bad = term.new_terminal("dock", options={"fail": True})
+    assert pump(lambda: bad.state == "failed", timeout=10)
+    assert "no engine" in (bad.error or "")
+    titled = term.new_terminal("once", title="Custom")
+    assert titled.label == "Custom"
+    sub.dispose()
 
 
 def test_profile_picker(term: Any, u3k: Any) -> None:

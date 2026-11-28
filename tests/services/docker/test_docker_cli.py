@@ -177,6 +177,75 @@ def test_stream_bytes_kills_on_leave(tmp_path: Path) -> None:
     assert run(asyncio.wait_for(take(), 20)) > 1000
 
 
+def test_stream_merges_stderr_and_checks_the_exit_code(tmp_path: Path) -> None:
+    cli = fake(
+        tmp_path,
+        {
+            "compose up -d web": {"lines": ["#1 building"], "stderr": " Container web  Started\n"},
+            "compose pull web": {"stderr": "pull access denied\n", "rc": 18},
+        },
+    )
+
+    async def collect(args: list[str], **kw: Any) -> list[str]:
+        got: list[str] = []
+        async for batch in cli.stream(cli.compose_args(*args), **kw):
+            got += batch
+        return got
+
+    assert run(collect(["up", "-d", "web"], merge_stderr=True, check=True)) == [
+        "#1 building",
+        " Container web  Started",
+    ]
+    assert run(collect(["up", "-d", "web"])) == ["#1 building"]  # stdout only
+    assert run(collect(["pull", "web"])) == []  # no check: the exit code is not an error
+    with pytest.raises(DockerError) as e:
+        run(collect(["pull", "web"], merge_stderr=True, check=True))
+    assert e.value.returncode == 18
+
+
+def test_stream_without_docker(tmp_path: Path) -> None:
+    cli = DockerCli(tmp_path, docker=["definitely-not-a-docker-cli-u3k"])
+
+    async def go() -> None:
+        async for _batch in cli.stream(["compose", "events", "--json"]):
+            pass
+
+    with pytest.raises(DockerError, match="not found"):
+        run(go())
+
+
+def test_for_project_takes_files_and_profiles(tmp_path: Path) -> None:
+    from untitled3000.core.docker import ProjectDocker
+
+    cfg = ProjectDocker("web", ("compose.yaml", "compose.dev.yaml"), ("dev",))
+    cli = DockerCli.for_project(tmp_path, cfg, docker=["docker"])
+    assert cli.compose_args("ps") == [
+        "compose",
+        "-f",
+        "compose.yaml",
+        "-f",
+        "compose.dev.yaml",
+        "--profile",
+        "dev",
+        "ps",
+    ]
+    assert DockerCli.for_project(tmp_path).compose_args("ps") == ["compose", "ps"]
+
+
+def test_configured_cli_from_settings_and_project_json(tmp_path: Path) -> None:
+    from untitled3000.services.docker import configured_cli, docker_command
+
+    assert docker_command("") is None and docker_command("  ") is None
+    assert docker_command(" C:/Docker/docker.exe ") == ["C:/Docker/docker.exe"]
+    project = {"docker": {"service": "web", "compose_files": ["a.yaml"], "profiles": ["dev"]}}
+    cli = configured_cli(tmp_path, docker_path="/usr/local/bin/docker", project=project)
+    assert cli.docker == ("/usr/local/bin/docker",)
+    assert cli.compose_args("ps") == ["compose", "-f", "a.yaml", "--profile", "dev", "ps"]
+    fake_cmd = configured_cli(tmp_path, docker_path="/x/docker", docker=["py", "fake.py"])
+    assert fake_cmd.docker == ("py", "fake.py")  # an explicit command wins (tests)
+    assert configured_cli(tmp_path).docker == ("docker",)
+
+
 REAL_COMPOSE = """services:
   web:
     image: python:3.12-slim

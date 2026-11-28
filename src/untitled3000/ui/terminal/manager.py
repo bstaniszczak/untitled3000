@@ -32,7 +32,7 @@ import logging
 import os
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -45,7 +45,7 @@ from untitled3000.core.disposable import Disposable
 from untitled3000.core.paths import display_name, path_key
 
 if TYPE_CHECKING:
-    from untitled3000.core.terminal_profiles import LaunchPlan, Profile
+    from untitled3000.core.terminal_profiles import ComposeLaunch, LaunchPlan, Profile
     from untitled3000.core.theme import Theme
     from untitled3000.services.terminal.prompt import IdleTracker, ModeTracker
     from untitled3000.services.terminal.session import TerminalProcess
@@ -63,6 +63,13 @@ PUMP_INTERVAL = 0.25  # s between checks while prompts are queued
 #: ``launch hook(target, proceed)``: called before a Claude Code process is spawned; call
 #: ``proceed()`` once (synchronously or later) when the target is complete.
 type LaunchHook = Callable[[ClaudeTarget, Callable[[], None]], None]
+#: ``await resolver(profile, root, folder, options)`` -> the :class:`ComposeLaunch` of a
+#: profile whose command is only known after asking another tool (kind ``compose``: the
+#: Docker support); runs on the AsyncRuntime loop, may raise (the terminal then fails with
+#: the message).
+type ProfileResolver = Callable[
+    [Profile, Path | None, Path, dict[str, Any]], Coroutine[Any, Any, ComposeLaunch]
+]
 
 _CURRENT: Any = object()  # new_terminal(root=…) default: the window's current project
 
@@ -98,6 +105,10 @@ class Terminal:
     prompts: deque[str] = field(default_factory=deque)
     hooks_pending: int = 0
     hook_timer: Cancellable | None = None
+    title: str = ""  # the tab's label instead of the profile's
+    close_on_exit: str | None = None  # instead of the setting terminal.close_on_exit
+    options: dict[str, Any] = field(default_factory=dict)  # for a profile resolver
+    compose: ComposeLaunch | None = None  # a resolved compose profile
 
     @property
     def alive(self) -> bool:
@@ -109,6 +120,8 @@ class Terminal:
 
     @property
     def label(self) -> str:
+        if self.title:
+            return self.title
         if self.profile is not None:
             return self.profile.label
         return "Claude Code" if self.want_claude else "Terminal"
@@ -131,6 +144,7 @@ class TerminalManager:
         self.clock: Callable[[], float] = time.monotonic
         self._n = 0
         self._hooks: list[LaunchHook] = []
+        self._resolvers: dict[str, ProfileResolver] = {}
         self._pump_timer: Cancellable | None = None
         self._last_report_request: dict[str, float] = {}
         self._auto_started: set[str] = set()
@@ -363,9 +377,16 @@ class TerminalManager:
         folder: Path | None = None,
         focus: bool = True,
         claude: bool = False,
+        title: str = "",
+        close_on_exit: str | None = None,
+        options: dict[str, Any] | None = None,
     ) -> Terminal | None:
         """Start a terminal with ``profile_id`` (default: the project's default profile, or
-        its Claude Code profile with ``claude``) in ``folder`` (default: the project)."""
+        its Claude Code profile with ``claude``) in ``folder`` (default: the project).
+
+        ``title`` replaces the profile's name on the tab, ``close_on_exit`` the setting
+        ``terminal.close_on_exit`` (``"never"`` keeps a command's output), ``options`` go
+        to the profile resolver of the profile's kind (:meth:`add_profile_resolver`)."""
         if self.closed:
             return None
         if root is _CURRENT:
@@ -373,7 +394,15 @@ class TerminalManager:
         here = self._key(root) == self._key(self.frame.project_root)
         self._n += 1
         tid = f"t{self._n}"
-        t = Terminal(tid, root, folder or root or Path.home(), want_claude=claude)
+        t = Terminal(
+            tid,
+            root,
+            folder or root or Path.home(),
+            want_claude=claude,
+            title=title,
+            close_on_exit=close_on_exit,
+            options=dict(options or {}),
+        )
         if profile_id is not None:
             prof = self.profiles().get(profile_id)
             if prof is not None:
@@ -401,6 +430,18 @@ class TerminalManager:
     def start_claude(self, root: Path | None = _CURRENT, *, focus: bool = True) -> Terminal | None:
         """A new Claude Code terminal (the project's Claude Code profile)."""
         return self.new_terminal(None, root=root, focus=focus, claude=True)
+
+    def add_profile_resolver(self, kind: str, resolver: ProfileResolver) -> Disposable:
+        """Resolve profiles of ``kind`` (``compose``) before they start (the type
+        :data:`ProfileResolver`); one resolver per kind."""
+        if kind in self._resolvers:
+            raise ValueError(f"a resolver for {kind!r} profiles exists already")
+        self._resolvers[kind] = resolver
+
+        def remove() -> None:
+            self._resolvers.pop(kind, None)
+
+        return Disposable(remove)
 
     def _size_hint(self) -> tuple[int, int]:
         for t in self.terminals.values():
@@ -442,15 +483,28 @@ class TerminalManager:
             profile = profiles[pid]
             target = plan_target(profile, terminal_id=t.id, project_root=root, folder=folder)
             program = None
-            if target.kind != "wsl":
+            if target.kind != "wsl" and profile.kind not in resolvers:
                 for cand in program_candidates(profile, env):
                     program = find_program(cand, env)
                     if program is not None:
                         break
             return profile, target, program
 
-        async def job() -> tuple[Profile, ClaudeTarget, str | None]:
-            return await asyncio.to_thread(work)
+        resolvers = dict(self._resolvers)
+
+        async def job() -> tuple[Profile, ClaudeTarget, str | None, ComposeLaunch | None]:
+            from untitled3000.services.terminal.pty import find_program
+
+            profile, target, program = await asyncio.to_thread(work)
+            resolver = resolvers.get(profile.kind)
+            if profile.kind == "compose" and resolver is None:
+                raise ValueError("compose profiles need the Docker support")
+            if resolver is None:
+                return profile, target, program, None
+            launch = await resolver(profile, root, folder, t.options)
+            if target.kind != "wsl":
+                program = await asyncio.to_thread(find_program, launch.program, env)
+            return profile, target, program, launch
 
         run_async(
             self.app.runtime,
@@ -461,19 +515,28 @@ class TerminalManager:
         )
 
     def _resolved(
-        self, t: Terminal, profile: Profile, target: ClaudeTarget, program: str | None
+        self,
+        t: Terminal,
+        profile: Profile,
+        target: ClaudeTarget,
+        program: str | None,
+        compose: ComposeLaunch | None = None,
     ) -> None:
         if self.closed or t.id not in self.terminals or t.state != "resolving":
             return
-        t.profile, t.target, t.program = profile, target, program
+        t.profile, t.target, t.program, t.compose = profile, target, program, compose
+        if compose is not None and not t.title:
+            t.title = compose.title
         if target.kind != "wsl" and program is None and profile.kind != "wsl":
-            names = ", ".join(profile.command) or profile.name
-            hint = (
-                " — install Claude Code (https://docs.claude.com/claude-code) or set the "
-                f"profile's command (terminal.profiles.{profile.id}.command)"
-                if profile.kind == "claude"
-                else ""
-            )
+            names = compose.program if compose else ", ".join(profile.command) or profile.name
+            hint = ""
+            if profile.kind == "claude":
+                hint = (
+                    " — install Claude Code (https://docs.claude.com/claude-code) or set "
+                    f"the profile's command (terminal.profiles.{profile.id}.command)"
+                )
+            elif compose is not None:
+                hint = " — install Docker (Docker Desktop) or set docker.docker_path"
             self._fail(t, f"{names}: not found on PATH{hint}")
             return
         t.state = "waiting"
@@ -545,6 +608,7 @@ class TerminalManager:
                 program=t.program,
                 target=target,
                 env_via="wslenv" if self.setting("claude.env_via", "argv") == "wslenv" else "argv",
+                compose=t.compose,
             )
         except ValueError as e:
             self._fail(t, str(e))
@@ -608,8 +672,14 @@ class TerminalManager:
                 f" — is Claude Code installed in {t.target.distro}? Install it there "
                 "(npm install -g @anthropic-ai/claude-code, or the native installer)"
             )
+        target = t.target
+        if t.compose is not None and code == 127 and target is not None and target.kind == "wsl":
+            msg += (
+                f" — is docker available in {target.distro}? With Docker Desktop: "
+                "Settings → Resources → WSL integration"
+            )
         self._note(t, msg)
-        policy = str(self.setting("close_on_exit", "clean"))
+        policy = t.close_on_exit or str(self.setting("close_on_exit", "clean"))
         if policy == "always" or (policy == "clean" and code == 0):
             self.close(t)
         else:

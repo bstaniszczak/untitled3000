@@ -73,6 +73,26 @@ through `claude_target.launch_spec` — never a hand-built `wsl.exe` line:
 | PowerShell | `pwsh.exe -NoLogo` (cwd = project) | same, cwd = the UNC folder |
 | WSL | `wsl.exe` (cwd = project; WSL's default distro) | `wsl.exe -d <distro> --cd <linux cwd>` (login shell; variables via `WSLENV`) |
 | Claude Code | `claude.exe` (+ bridge env in the env block) | `wsl.exe -d <distro> --cd <cwd> --exec [env K=V …] sh -c LOGIN_SCRIPT u3k claude` |
+| Compose Shell | `docker.exe compose exec -w /app/… web sh -c …` (cwd = project) | `wsl.exe -d <distro> --cd <linux root> --exec sh -c LOGIN_SCRIPT u3k docker compose exec …` |
+
+**`compose` profiles** (a shell or a command in a docker compose service) need docker's
+answer before they can start — which services exist, which one runs, where the current
+folder is inside the container. The manager therefore lets a subsystem **resolve** a kind:
+`TerminalManager.add_profile_resolver("compose", resolver)` (the Docker support,
+[docker.md](docker.md)), `await resolver(profile, root, folder, options)` →
+`ComposeLaunch(service, args, program, workdir, mode, title)` on the AsyncRuntime, after the
+profile was chosen and before the program is looked up on `PATH` (`launch.program`, i.e.
+docker). `compose_command(compose_args, service, command, workdir=…, mode="exec" | "run",
+env=…)` builds the arguments: `compose [-f …] exec -w <dir> <service> sh -c 'bash, else
+sh'` (`SHELL_FALLBACK`) or `run --rm …`; the profile's `env` goes into the container
+(`-e`). `plan_target` starts a compose terminal in the **project folder** (the compose
+project) whatever folder it was opened from; `plan_launch(…, compose=launch)` runs
+`[docker, *args]` on the host or, for a WSL project, the distribution's `docker` through the
+login shell. A compose profile is never the automatic default terminal (only when a
+project's `terminal.default_profile` names it). A resolver that raises fails the terminal
+with its message. `new_terminal(…, title=…, close_on_exit=…, options=…)`: the tab label,
+a per-terminal `close_on_exit` (commands keep their output with `"never"`) and the
+resolver's options (service, command, mode).
 
 `terminal_env` drops variables a terminal must not inherit: `U3K_*`, `VSCODE_*`,
 `TERM_PROGRAM*`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SSE_PORT`,

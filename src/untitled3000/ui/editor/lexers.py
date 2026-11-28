@@ -263,6 +263,20 @@ LEXERS["shell"] = LexerDef(
     },
     {"fold": "1"},
 )
+# Scintilla has no Dockerfile lexer. The bash lexer fits it well enough (``#`` comments,
+# strings, ``$VAR`` / ``${VAR}``, here-documents, ``\`` continuations of RUN lines) with
+# the instructions added to its keywords — matched case-sensitively, upper case being the
+# convention.
+_DOCKERFILE_INSTRUCTIONS = (
+    "FROM RUN CMD LABEL MAINTAINER EXPOSE ENV ADD COPY ENTRYPOINT VOLUME USER WORKDIR ARG "
+    "ONBUILD STOPSIGNAL HEALTHCHECK SHELL"
+)
+LEXERS["dockerfile"] = LexerDef(
+    "STC_LEX_BASH",
+    (f"{_DOCKERFILE_INSTRUCTIONS} {LEXERS['shell'].keywords[0]}",),
+    LEXERS["shell"].styles,
+    {"fold": "0"},
+)
 LEXERS["toml"] = LexerDef("STC_LEX_TOML", ("true false",), {}, {"fold": "1"})
 LEXERS["makefile"] = LexerDef("STC_LEX_MAKEFILE", (), {})
 LEXERS["batch"] = LexerDef("STC_LEX_BATCH", (), {})
