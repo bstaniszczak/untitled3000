@@ -276,8 +276,10 @@ def bundle_python(tools: Path, lic: Path, cache: Path) -> dict[str, Any]:
     uv = _uv()
     inst = cache / f"python-{OS}-{MACHINE}"
     inst.mkdir(parents=True, exist_ok=True)
-    # only the interpreters in the cache: not the build venv (uv run sets VIRTUAL_ENV)
-    env = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "UV_PYTHON")}
+    # only the interpreters in the cache: not the build venv (uv run sets VIRTUAL_ENV); and
+    # no UV_PYTHON_PREFERENCE (the CI sets it) — uv refuses it together with --managed-python
+    skip = ("VIRTUAL_ENV", "UV_PYTHON", "UV_PYTHON_PREFERENCE")
+    env = {k: v for k, v in os.environ.items() if k not in skip}
     env["UV_PYTHON_INSTALL_DIR"] = str(inst)
     args = [uv, "python", "install", PYTHON_REQUEST, "--install-dir", str(inst), "--no-bin"]
     if IS_WIN:
