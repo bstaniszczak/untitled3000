@@ -180,7 +180,9 @@ offered.
 | `build` | a command run before the debugger starts (`"cmake --build build"`, or a list `["ninja", "-C", "build"]`); its output goes to the Debug Console, a failure stops the start |
 
 Other keys are handed to debugpy unchanged, for example `"pathMappings"` (attach to a
-program in a container or on another machine) or `"jinja": true`.
+program in a container or on another machine — [Docker](docker.md#debugging-in-a-container))
+or `"jinja": true`. The `"docker"` block of a Docker configuration is the editor's own: it
+starts the container first and is not passed on.
 
 ### Variables
 
@@ -275,6 +277,11 @@ python -m debugpy --listen 5678 --wait-for-client app.py   # waits for the debug
 
 Stopping the debug session then only detaches: the program keeps running.
 
+**In a docker compose container** (Django, pytest, a script): *Debug → Docker: New Debug
+Configuration…* makes the attach configuration with the right `pathMappings`, and F5 starts
+the service under debugpy and attaches — see
+[Docker → Debugging in a container](docker.md#debugging-in-a-container).
+
 ## Exception breakpoints
 
 The Breakpoints pane lists the ones debugpy offers (they appear once a session has started,
@@ -295,12 +302,14 @@ See the `debug` section in the [settings reference](reference/settings.md):
 `debug.save_before_start`, `debug.open_panes_on_start`, `debug.focus_on_stop`,
 `debug.breakpoint_margin`, `debug.hover`, `debug.console_max_lines`,
 `debug.adapter_timeout_s`, `debug.request_timeout_s`; C / C++: `debug.lldb_dap_path`,
-`debug.lldb_python_dir`, `debug.gdb_path`.
+`debug.lldb_python_dir`, `debug.gdb_path`; Docker: `debug.docker_port`,
+`debug.docker_start_timeout_s`, `debug.docker_after_stop`.
 
 ## Not yet
 
 Debugging child processes (`multiprocessing`, Django's auto-reloader — hence
 `--noreload`), running the program in an integrated terminal, several sessions at once,
 function breakpoints in the UI, an expandable tree for results in the Debug Console,
-showing sources that have no file (e.g. generated code, disassembly), a task system (only a
+disassembly (sources without a file are shown read-only — e.g. libraries inside a
+container), a task system (only a
 configuration's `"build"` command, see [C and C++](cpp.md#debugging)).

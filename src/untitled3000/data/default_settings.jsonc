@@ -200,6 +200,10 @@
     "lldb_dap_path": "", // lldb-dap executable for launch configurations with "type": "lldb-dap"; empty = PATH, then the LLVM install folder (C:/Program Files/LLVM/bin, Homebrew llvm, Xcode)
     "lldb_python_dir": "", // Windows: folder with the python3XY.dll that LLVM's lldb is built against (LLVM 21: python310.dll from Python 3.10); empty = PATH and the usual Python install folders
     "gdb_path": "", // gdb executable for "type": "gdb" (GDB 14 or newer, built with Python; e.g. a cross gdb such as "xtensa-esp32-elf-gdb"); empty = gdb on PATH
+    // --- Docker (debugging Python inside docker compose containers) ---
+    "docker_port": 5678, // debugpy's port in the container for new Docker debug configurations; published on 127.0.0.1 with the same number (one-off pytest / script runs use the next one, 5679)
+    "docker_start_timeout_s": 120, // after starting the debug container, wait this long for debugpy to listen in it (the first start may also build the image: that time does not count)
+    "docker_after_stop": "ask", // when debugging a compose service in debug mode stops: "ask" whether to run it normally again, "restore" (always run it normally again: docker compose up -d without the debug override), "keep" (it stays in debug mode; Docker: Run Service Normally Again later)
   },
   "micropython": {
     // --- connection --- (a project can override every key in .untitled/project.json: "micropython": {"port": "COM7"})
