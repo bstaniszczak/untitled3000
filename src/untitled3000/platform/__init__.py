@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -166,3 +167,61 @@ def reveal_command(path: str | os.PathLike[str]) -> list[str] | None:
     if IS_MACOS:
         return ["open", "-R", p]
     return None
+
+
+# -- window capture (tools/gen_screenshots.py) ------------------------------------------------
+type ScreenRect = tuple[int, int, int, int]  # left, top, right, bottom (physical pixels)
+
+
+def print_window(hwnd: int, hdc: int, *, client_only: bool = True) -> bool:
+    """Draw the window ``hwnd`` into the device context ``hdc`` without looking at the screen.
+
+    Windows: ``PrintWindow`` with ``PW_RENDERFULLCONTENT`` — works while the window is
+    covered and includes WebView2 content. False elsewhere or on failure: the caller copies
+    the window from a toolkit DC instead (that needs the window visible on top).
+    """
+    if not IS_WINDOWS or not hwnd or not hdc:
+        return False
+    from untitled3000.platform import wincapture
+
+    return wincapture.print_window(hwnd, hdc, client_only=client_only)
+
+
+def popup_menu_windows() -> list[tuple[int, ScreenRect]]:
+    """The open native popup menus as ``(window handle, screen rect)``, topmost first.
+    Windows only (menus are ``#32768`` windows); empty elsewhere."""
+    if not IS_WINDOWS:
+        return []
+    from untitled3000.platform import wincapture
+
+    return wincapture.menu_windows()
+
+
+def close_popup_menu() -> None:
+    """Close the native popup menu this thread shows (Windows ``EndMenu``); no-op elsewhere."""
+    if IS_WINDOWS:
+        from untitled3000.platform import wincapture
+
+        wincapture.end_menu()
+
+
+def capture_web_view(native: object, done: Callable[[bytes | None], None]) -> bool:
+    """Start a PNG capture of a web view's visible page; ``done(png | None)`` runs later on
+    the GUI thread (while the event loop runs). ``native`` is
+    ``wx.html2.WebView.GetNativeBackend()``.
+
+    Windows (WebView2): ``ICoreWebView2::CapturePreview``. False when not available (other
+    platforms, another backend) — the caller keeps what :func:`print_window` drew.
+    """
+    if not IS_WINDOWS:
+        return False
+    try:
+        handle = int(native)  # pyright: ignore[reportArgumentType]  (sip.voidptr)
+    except (TypeError, ValueError):
+        return False
+    from untitled3000.platform import wincapture
+
+    try:
+        return wincapture.capture_webview2(handle, done)
+    except OSError:
+        return False
