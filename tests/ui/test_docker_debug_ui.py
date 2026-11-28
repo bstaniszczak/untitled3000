@@ -357,7 +357,8 @@ def test_library_frame_in_the_container_opens_read_only(u3k: Any, tmp_path: Path
                 seen.append(container_path)
                 return copy if container_path.endswith("/django/db.py") else None
 
-        u3k.ext.provide("docker_sitepackages", Cache())
+        # in place of the real provider (ui/docker_packages): only the contract matters here
+        u3k.ext._services["docker_sitepackages"] = Cache()  # pyright: ignore[reportPrivateUsage]
         db = r"\usr\local\lib\python3.12\site-packages\django\db.py"
         dbg._reveal_frame(StackFrame(3, "q", Source("db.py", db, 9), 5, 0))
         assert pump(lambda: u3k.find_view(copy) is not None, timeout=5)
