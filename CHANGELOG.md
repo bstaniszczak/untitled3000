@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-28
+
 Initial public release.
 
 ### Added
