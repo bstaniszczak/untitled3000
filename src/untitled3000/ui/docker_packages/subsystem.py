@@ -45,9 +45,18 @@ class LazyPackages:
         return controller(self._app)
 
     def created(self) -> PackagesController | None:
-        from untitled3000.ui.docker_packages import controller as mod
+        """The controller if it exists (without importing it otherwise)."""
+        import sys
 
-        return mod.existing(self._app)
+        mod = sys.modules.get("untitled3000.ui.docker_packages.controller")
+        return mod.existing(self._app) if mod is not None else None
+
+    def local_source(self, project_root: Any, container_path: str) -> Any:
+        """The debugger's lookup: the cached copy of a container library file or ``None``.
+        Cheap — never creates the controller (no copy is known before a project was shown)
+        and never calls docker."""
+        ctl = self.created()
+        return ctl.local_source(project_root, container_path) if ctl is not None else None
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.get(), name)

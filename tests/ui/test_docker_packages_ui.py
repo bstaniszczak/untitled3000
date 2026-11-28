@@ -84,6 +84,11 @@ def test_refresh_points_basedpyright_at_the_copy(u3k: Any, env: Env) -> None:
     assert ctl.local_path(f"{SITE}/django/http/__pycache__/x.pyc") is None
     assert ctl.local_path("/app/catalog/views.py") is None
     assert ctl.path_mappings(env.root) == [(SITE, copy / "0")]
+    # the debugger's contract: frame.ext.get("docker_sitepackages").local_source(root, path)
+    svc = frame.ext.get("docker_sitepackages")
+    assert svc.local_source(env.root, f"{SITE}/django/http/response.py") == target
+    assert svc.local_source(None, f"{SITE}/django/http/response.py") == target
+    assert svc.local_source(env.root, "/usr/lib/python3.12/os.py") is None
     # the LSP status menu offers the refresh
     assert ("Refresh Container Python Packages", "docker.refresh_python_packages") in (
         frame.lsp.status_menu()

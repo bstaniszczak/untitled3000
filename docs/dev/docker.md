@@ -204,7 +204,8 @@ removed; the previous copy stays in use.
 
 ### The cache
 
-`core.paths.cache_dir() / "docker-sitepackages"` (`U3K_HOME/cache` in tests):
+`core.paths.cache_dir() / "docker-sitepackages"` (`U3K_HOME/cache` in tests; the same root
+as the debug overrides — `core.docker_debug.cache_root()` returns `cache_dir()`):
 
 ```
 <project key>/                 sha256(path_key(root))[:16] — one key for every spelling
@@ -268,6 +269,8 @@ running job.
 
 ```python
 svc = frame.ext.get("docker_sitepackages")
+svc.local_source(project_root, container_path)  # the debugger's call (_reveal_frame):
+    # -> the cached file or None; never creates the controller, never calls docker
 svc.local_path("/usr/local/lib/python3.12/site-packages/django/http/response.py", root=None)
     # -> Path to the cached file, or None (not copied / not a library file / *.pyc);
     #    root=None looks in every project with a copy; one stat on the local disk

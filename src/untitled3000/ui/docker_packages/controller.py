@@ -580,6 +580,12 @@ class PackagesController:
                 return p
         return None
 
+    def local_source(self, project_root: Path | None, container_path: str) -> Path | None:
+        """The debugger's lookup (``ui/debug/bridge.py`` ``_reveal_frame``): the cached local
+        copy of a library file inside the container, or ``None``. No docker call, at most a
+        ``stat``; ``project_root`` None = any project's copy."""
+        return self.local_path(container_path, project_root)
+
     def path_mappings(self, root: Path) -> list[tuple[str, Path]]:
         """``(container folder, local copy folder)`` for every copied root of the project
         (both spellings of a root when its ``sys.path`` entry was a symlink)."""
