@@ -1,0 +1,284 @@
+# Release builds: Windows, Linux and macOS packages, then the GitHub Release.
+#
+# * push of a tag v* (= "v" + [project] version of pyproject.toml): check the tag and the
+#   CHANGELOG section, build the three packages natively, publish the GitHub Release with the
+#   changelog section as its notes and the packages as assets;
+# * workflow_dispatch (dry run): the same builds and self-tests, the packages as workflow
+#   artifacts (kept for a few days) - never publishes anything.
+#
+# Release builds only: no per-push CI, the tests run locally (docs/dev/packaging.md,
+# "Releases"). Every action is pinned to a commit SHA (the comment names its release).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to build (empty: the branch the run starts from). A dry run never publishes."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.10"
+  UV_PYTHON: "3.12"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Version and changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Version (pyproject.toml)
+        id: version
+        run: |
+          version="$(uv run --no-project python packaging/versions.py semver)"
+          echo "version $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Release check (tag = version, dated CHANGELOG section)
+        if: github.event_name == 'push'
+        run: uv run --no-project python tools/release_check.py "$GITHUB_REF_NAME"
+      - name: Release check (dry run, informational)
+        if: github.event_name != 'push'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            echo "### Dry run of $VERSION"
+            echo "Builds and self-tests only: the packages are this run's artifacts, nothing is published."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if ! uv run --no-project python tools/release_check.py "v$VERSION"; then
+            echo "::warning::tools/release_check.py v$VERSION fails: a push of the tag v$VERSION would not be published yet (see this step's log)"
+          fi
+
+  build-windows:
+    name: Windows x64
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      INNO_SETUP_VERSION: "6.7.1"  # only installed when the runner image has none
+    steps:
+      - name: Check out with LF line endings (like the local checkouts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Inno Setup
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+              Write-Host "Inno Setup is not on the runner image: installing $env:INNO_SETUP_VERSION (Chocolatey)"
+              choco install innosetup --version $env:INNO_SETUP_VERSION --no-progress -y
+              if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed ($LASTEXITCODE)" }
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          Write-Host "ISCC $((Get-Item $iscc).VersionInfo.ProductVersion): $iscc"
+          "U3K_ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Edge WebView2 runtime (documentation viewer, Markdown preview)
+        run: |
+          $client = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          function Get-WebView2 {
+              foreach ($key in @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$client",
+                                 "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$client",
+                                 "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$client")) {
+                  if (Test-Path $key) {
+                      $pv = (Get-ItemProperty $key -ErrorAction SilentlyContinue).pv
+                      if ($pv -and $pv -ne "0.0.0.0") { return $pv }
+                  }
+              }
+              return $null
+          }
+          $pv = Get-WebView2
+          if (-not $pv) {
+              Write-Host "WebView2 runtime missing: installing the Evergreen runtime (Microsoft's bootstrapper)"
+              $setup = Join-Path $env:RUNNER_TEMP "MicrosoftEdgeWebview2Setup.exe"
+              Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $setup
+              $sig = Get-AuthenticodeSignature $setup
+              if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") {
+                  throw "unexpected signature on the WebView2 bootstrapper: $($sig.Status) $($sig.SignerCertificate.Subject)"
+              }
+              $p = Start-Process -FilePath $setup -ArgumentList @("/silent", "/install") -PassThru -Wait
+              if ($p.ExitCode -ne 0) { throw "WebView2 setup failed ($($p.ExitCode))" }
+              $pv = Get-WebView2
+              if (-not $pv) { throw "WebView2 runtime still missing" }
+          }
+          Write-Host "Edge WebView2 runtime $pv"
+      - name: Build (PyInstaller, bundled tools, portable zip, Inno Setup installer)
+        run: ./packaging/build_windows.ps1
+      - name: Self-test of the portable zip (also with PATH = System32 only)
+        run: ./packaging/selftest_windows.ps1 -Zip "dist/untitled3000-$env:VERSION-win-x64-portable.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: |
+            dist/untitled3000-${{ needs.check.outputs.version }}-win-x64-setup.exe
+            dist/untitled3000-${{ needs.check.outputs.version }}-win-x64-portable.zip
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  build-linux:
+    name: Linux x86_64 (AppImage)
+    needs: check
+    # 22.04, never newer: the AppImage runs on systems with at least the build's glibc (2.35)
+    runs-on: ubuntu-22.04
+    # a cold uv cache builds wxPython from its sdist first (tens of minutes on 4 cores)
+    timeout-minutes: 150
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      UV_PYTHON_PREFERENCE: only-managed
+      U3K_STRICT: "1"
+      # AppImages (appimagetool, the self-tests) run extracted: no FUSE mount on the runner
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      NO_AT_BRIDGE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+      - name: System packages (wxPython source build, AppImage, virtual display)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+              libgl-dev libegl-dev libjpeg-dev libpng-dev libtiff-dev libsm-dev libxtst-dev \
+              libexpat1-dev libfuse2 xvfb xauth dbus
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          # keeps only wheels built from source: the wxPython wheel (~6 min on 32 cores)
+          prune-cache: true
+      - name: Build (uv sync, PyInstaller, bundled tools, AppImage, self-tests)
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" bash packaging/build_linux.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: |
+            dist/untitled3000-${{ needs.check.outputs.version }}-linux-x86_64.AppImage
+            dist/untitled3000-${{ needs.check.outputs.version }}-linux-x86_64.AppImage.zsync
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  build-macos:
+    name: macOS arm64 (dmg)
+    needs: check
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      # python-build-standalone (macOS 11+), not a Python built for the runner's macOS
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Build (uv sync, PyInstaller, bundled tools, ad-hoc signature, self-tests, dmg)
+        run: bash packaging/build_macos.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-macos
+          path: dist/untitled3000-${{ needs.check.outputs.version }}-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  release:
+    name: GitHub Release
+    needs: [check, build-windows, build-linux, build-macos]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Release notes (the CHANGELOG section)
+        run: uv run --no-project python tools/release_check.py "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Assets and checksums
+        working-directory: dist
+        run: |
+          assets=(
+            "untitled3000-$VERSION-win-x64-setup.exe"
+            "untitled3000-$VERSION-win-x64-portable.zip"
+            "untitled3000-$VERSION-linux-x86_64.AppImage"
+            "untitled3000-$VERSION-linux-x86_64.AppImage.zsync"
+            "untitled3000-$VERSION-macos-arm64.dmg"
+          )
+          for f in "${assets[@]}"; do
+            [ -f "$f" ] || { echo "::error::missing release asset $f"; exit 1; }
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -l
+      - name: Publish
+        working-directory: dist
+        run: |
+          assets=(untitled3000-"$VERSION"-* SHA256SUMS.txt)
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "release $TAG exists (a re-run): replacing its assets"
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            prerelease=()
+            case "${VERSION%%+*}" in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "$TAG" --verify-tag "${prerelease[@]}" \
+              --title "Untitled 3000 $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" \
+              "${assets[@]}"
+          fi
+          gh release view "$TAG"

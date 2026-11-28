@@ -13,6 +13,27 @@ program's folder — installing, updating and uninstalling leave them alone:
 
 **Help: Open Data Folder** opens the data folder.
 
+## Downloads
+
+Every release is published on the project's GitHub page,
+<https://github.com/mstaniszczak/untitled3000/releases>: the newest one is marked *Latest*,
+release candidates (`-rc.1` …) are marked *Pre-release*. Each release lists what changed
+and has these files (`<version>` e.g. `0.2.0`):
+
+| file | for |
+|---|---|
+| `untitled3000-<version>-win-x64-setup.exe` | Windows: the installer |
+| `untitled3000-<version>-win-x64-portable.zip` | Windows: the portable folder |
+| `untitled3000-<version>-linux-x86_64.AppImage` (+ `.zsync`) | Linux (the `.zsync` is for AppImageUpdate) |
+| `untitled3000-<version>-macos-arm64.dmg` | macOS on Apple silicon |
+| `SHA256SUMS.txt` | the SHA-256 checksums of the files above |
+
+The packages are built from the tagged source by GitHub Actions. They are **not signed**
+with a paid code-signing certificate, which is why Windows SmartScreen and macOS
+Gatekeeper ask before the first start (see below). To check a download, compare its
+checksum with `SHA256SUMS.txt` (Windows: `Get-FileHash <file>`, Linux: `sha256sum <file>`,
+macOS: `shasum -a 256 <file>`).
+
 The editor tells you in the status bar when a newer version is published, and what changed
 after you updated — see [Update notices and what's new](updates.md) (and how to turn the
 check off).
@@ -86,7 +107,9 @@ which Windows 11 (and updated Windows 10) already has.
 `Untitled3000-x86_64.AppImage` — 64-bit Linux with glibc 2.35 or newer (Ubuntu 22.04,
 Debian 12, Fedora 36 and later), GTK 3 and WebKitGTK 4.1 from your distribution (present on
 GNOME / KDE desktops; Ubuntu: `sudo apt install libwebkit2gtk-4.1-0` if the preview says it
-is missing). The AppImage is one file that runs without installing:
+is missing). The AppImage is one file that runs without installing; save the release's
+`untitled3000-<version>-linux-x86_64.AppImage` as `Untitled3000-x86_64.AppImage` (one name
+for every version, so updates replace it):
 
 ```
 chmod +x Untitled3000-x86_64.AppImage
@@ -99,7 +122,7 @@ Older distributions without FUSE 2 need `libfuse2` (Ubuntu 22.04:
 **Updating**: replace the file with the newer `Untitled3000-x86_64.AppImage` (same name —
 no copies pile up). The AppImage also carries update information, so
 [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) can update it in
-place from the project's GitHub releases once they are published there.
+place from the project's GitHub releases (it downloads only the changed parts).
 
 **Menu entry**: AppImages do not add themselves to the application menu; tools such as
 AppImageLauncher (or Gear Lever) do that, or copy the `.desktop` file from

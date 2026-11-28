@@ -1,13 +1,15 @@
 # Packaging and installers
 
-Three manual builds, one documented script per OS (deliberately no CI). All of them use one
-PyInstaller spec and get their version from one place.
+Three builds, one documented script per OS. All of them use one PyInstaller spec and get
+their version from one place. A pushed release tag runs the three scripts on GitHub Actions
+(`.github/workflows/release.yml`, see [Releases](#releases)); they work the same way by
+hand. That workflow is the only one: no per-push CI, the tests run locally.
 
-| OS | script | runs on | artefacts in `dist/` |
+| OS | script | runs on (by hand / release workflow) | artefacts in `dist/` |
 |---|---|---|---|
-| Windows x64 | `packaging/build_windows.ps1` | Windows 10/11 | `untitled3000-<v>-win-x64-setup.exe`, `untitled3000-<v>-win-x64-portable.zip` |
-| Linux x86_64 | `packaging/build_linux.sh` | Ubuntu 22.04 (WSL2 `Ubuntu-22.04`) | `untitled3000-<v>-linux-x86_64.AppImage` (+ `.zsync`), `Untitled3000-x86_64.AppImage` |
-| macOS arm64 | `packaging/build_macos.sh` | the Mac | `untitled3000-<v>-macos-arm64.dmg` |
+| Windows x64 | `packaging/build_windows.ps1` | Windows 10/11 / `windows-latest` | `untitled3000-<v>-win-x64-setup.exe`, `untitled3000-<v>-win-x64-portable.zip` |
+| Linux x86_64 | `packaging/build_linux.sh` | Ubuntu 22.04 (WSL2 `Ubuntu-22.04`) / `ubuntu-22.04` | `untitled3000-<v>-linux-x86_64.AppImage` (+ `.zsync`), `Untitled3000-x86_64.AppImage` |
+| macOS arm64 | `packaging/build_macos.sh` | the Mac / `macos-latest` (Apple silicon) | `untitled3000-<v>-macos-arm64.dmg` |
 
 `dist/` and `build/` are git-ignored; never commit artefacts. User-facing instructions:
 [Installing and updating](../user/install.md).
@@ -137,8 +139,15 @@ Prerequisites: [uv](https://docs.astral.sh/uv/), Inno Setup 6
 
 ```
 powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1   # ~2 min
+powershell -ExecutionPolicy Bypass -File packaging\selftest_windows.ps1 -Zip dist\untitled3000-0.1.0-win-x64-portable.zip
 powershell -ExecutionPolicy Bypass -File packaging\smoke_windows.ps1 -Setup dist\untitled3000-0.1.0-win-x64-setup.exe
 ```
+
+`selftest_windows.ps1` unpacks the portable zip into a temporary folder (no install, no
+registry) and runs its `--self-test` twice like the smoke test below — with the current
+`PATH` and with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
+ruff `(bundled)`, `git: bundled`); it prints the Edge WebView2 runtime version first. The
+release workflow runs it after the build.
 
 `build_windows.ps1`: `uv sync --locked` → PyInstaller → bundled tools into
 `_internal\tools` (+ their check) → `--bench-startup` self-check of the built exe
@@ -167,7 +176,7 @@ gone, `%APPDATA%\Untitled3000` untouched. A test build of a newer version:
 
 Silent install by hand: `setup.exe /VERYSILENT /CURRENTUSER [/DIR="…"] [/MERGETASKS="openwith,desktopicon"] [/LOG="…"]`.
 
-## Linux (AppImage, built in WSL Ubuntu 22.04)
+## Linux (AppImage, built on Ubuntu 22.04)
 
 The AppImage runs on systems whose glibc is at least the build machine's, so it is built on
 Ubuntu 22.04 (glibc 2.35) — never on anything newer.
@@ -215,12 +224,23 @@ them), X11/Wayland/GL/EGL, fontconfig/freetype, D-Bus, `libstdc++`/`libgcc_s` (t
 GL drivers need the newest). Users need GTK 3 and WebKitGTK 4.1 (without WebKitGTK the
 preview shows a hint, the rest works).
 
+**Release workflow** (`ubuntu-22.04` runner, not `ubuntu-latest`: glibc 2.35): the apt
+packages above plus `xvfb`, `xauth`, `dbus`; the script runs under
+`dbus-run-session -- xvfb-run -a` (the self-tests need a display) with `U3K_STRICT=1` (no
+display or a glibc newer than 2.35 is an error instead of a warning / a skipped self-test),
+`UV_PYTHON_PREFERENCE=only-managed` (python-build-standalone, as in WSL) and
+`APPIMAGE_EXTRACT_AND_RUN=1` (appimagetool and the self-tests run the AppImages extracted:
+no FUSE mount needed on the runner). uv's cache is kept in the GitHub Actions cache (keyed
+on `uv.lock`, pruned to the wheels built from source), so the wxPython sdist — tens of
+minutes on the runner's 4 cores — is compiled again only when `uv.lock` changes. GitHub
+scopes caches by ref: a tag run can restore what a dry run on `main` saved, but what a tag
+run saves is visible to that tag only — so after a `uv.lock` change, a dry run on `main`
+before tagging keeps the tag run short.
+
 **Updates**: users keep `Untitled3000-x86_64.AppImage` and replace it. The versioned copy
 and its `.zsync` are the release assets: AppImageUpdate reads the embedded update
 information, finds the newest GitHub release's `.zsync` and downloads only the changed
-blocks. Limitation: the repository is private, so AppImageUpdate cannot reach its releases
-(no token support) — until releases are published somewhere public, updating = replacing
-the file.
+blocks (the repository is public, so it can reach the releases without a token).
 
 ## macOS (`.app` in a `.dmg`, built on a Mac)
 
@@ -276,6 +296,15 @@ Terminal. If Gatekeeper blocks a copy downloaded from elsewhere:
 
 Not verified yet (no Mac was available while writing the scripts): the PyInstaller run,
 the WKWebView preview, `MacOpenFiles` (files from Finder), Cmd key handling, the app menu.
+
+**Release workflow**: the `macos-latest` runner (Apple silicon) runs the script unchanged,
+self-tests included, with `UV_PYTHON_PREFERENCE=only-managed` (python-build-standalone,
+built for macOS 11+, never a Python built for the runner's newer macOS). The `.dmg` it
+publishes is ad-hoc signed and **not notarised** (no Developer ID): Gatekeeper blocks the
+first start of a downloaded copy — users open it once with Control-click → *Open* or
+*System Settings → Privacy & Security → Open Anyway* ([install guide](../user/install.md#macos)).
+`hdiutil create` is retried a few times (it sometimes fails with "Resource busy" on CI
+machines).
 
 ## Portability notes
 
@@ -333,18 +362,75 @@ the asset names `…-win-x64-setup.exe`, `….AppImage`, `….dmg` — keep the 
    ```
    uv run python tools/release_check.py vX.Y.Z --notes-file build/release-notes.md
    ```
-5. Commit ("Release X.Y.Z"), tag, push: `git tag -a vX.Y.Z -m "Untitled 3000 X.Y.Z"`,
-   `git push origin main vX.Y.Z`.
-6. Build the three packages (sections above) and publish — by hand for now:
+5. **Commit** ("Release X.Y.Z"), **tag**, **push** — the changelog must be stamped and
+   committed *before* the tag:
    ```
-   gh release create vX.Y.Z --title "Untitled 3000 X.Y.Z" --notes-file build/release-notes.md \
-       dist/untitled3000-X.Y.Z-win-x64-setup.exe dist/untitled3000-X.Y.Z-win-x64-portable.zip \
-       dist/untitled3000-X.Y.Z-linux-x86_64.AppImage dist/untitled3000-X.Y.Z-linux-x86_64.AppImage.zsync \
-       dist/untitled3000-X.Y.Z-macos-arm64.dmg
+   git tag -a vX.Y.Z -m "Untitled 3000 X.Y.Z"
+   git push origin main vX.Y.Z
    ```
-   A pre-release (`X.Y.Z-rc.1`) gets `--prerelease`: only users with
-   `updates.include_prereleases` are told about it. Later the GitHub Actions release
-   pipeline (public repository only) runs steps 4 and 6 on the pushed tag.
+6. **GitHub Actions** does the rest (*Actions → Release*): it builds Windows, Linux and
+   macOS and publishes the GitHub Release with the changelog section as its notes and the
+   installers as assets. Watch the run; when it is green, check the release page.
+
+A pre-release (`X.Y.Z-rc.1`, any version with a `-` part) is published with
+`--prerelease`: only users with `updates.include_prereleases` are told about it.
+
+### The release workflow
+
+`.github/workflows/release.yml`, on GitHub's standard hosted runners (free for a public
+repository; never "larger runners"). Jobs:
+
+| job | runner | does |
+|---|---|---|
+| `check` | `ubuntu-latest` | version from `pyproject.toml`; on a tag push `tools/release_check.py <tag>` (tag = `v` + version, a dated, non-empty CHANGELOG section) — fails before anything is built |
+| `build-windows` | `windows-latest` | Inno Setup from the runner image (Chocolatey install of a pinned version if missing; `U3K_ISCC`), checks the Edge WebView2 runtime (installs it if missing), `build_windows.ps1` (bundled tools), `selftest_windows.ps1` on the portable zip → `setup.exe` + `portable.zip` |
+| `build-linux` | `ubuntu-22.04` | apt packages, `build_linux.sh` under `xvfb-run` (see [Linux](#linux-appimage-built-on-ubuntu-2204)) → `.AppImage` + `.zsync` |
+| `build-macos` | `macos-latest` (arm64) | `build_macos.sh` (ad-hoc signature, self-tests) → `.dmg` |
+| `release` | `ubuntu-latest` | tag pushes only, after all three builds: `release_check.py <tag> --notes-file …`, downloads the packages, writes `SHA256SUMS.txt`, `gh release create <tag> --verify-tag [--prerelease] --title "Untitled 3000 X.Y.Z" --notes-file …` with the five packages + checksums; a re-run of an already published tag replaces the assets (`gh release upload --clobber`) |
+
+Details: `permissions: contents: read` for everything, `contents: write` only for the
+`release` job (`GITHUB_TOKEN`, no other secrets). Every action is pinned to a commit SHA
+with its version in a comment — update them deliberately (`gh api
+repos/<owner>/<action>/git/ref/tags/<tag>`; an annotated tag needs one more step to its
+commit). uv's version is pinned in the workflow (`UV_VERSION`), the Python is 3.12
+(`UV_PYTHON`). The builds run in parallel and independently (one failing OS does not
+cancel the others); job timeouts 60 min (Linux 150: a cold uv cache compiles wxPython);
+the packages are kept as workflow artifacts for 5 days. The uv caches are keyed on
+`uv.lock` and the runner OS; only this workflow writes them (no pull-request workflows).
+
+**Dry run** — builds and self-tests everything, publishes nothing; the packages are the
+run's artifacts (download them from the run page or with `gh run download`):
+
+```
+gh workflow run release.yml                     # the default branch
+gh workflow run release.yml -f ref=my-branch    # a branch, tag or commit
+gh run watch
+```
+
+The dry run also runs `release_check.py` for the current version and shows a warning (not
+an error) when the changelog is not ready yet. Running it after a `uv.lock` change also
+fills the Linux cache (wxPython) for the next tag push.
+
+**Unsigned packages**: nothing is code-signed with a paid certificate. Windows SmartScreen
+says *"Windows protected your PC"* for the setup and the portable exe (*More info → Run
+anyway*); macOS Gatekeeper blocks the first start of the ad-hoc signed, not notarised app
+(Control-click → *Open*, or *System Settings → Privacy & Security → Open Anyway*); the
+AppImage has no signature. Users can compare the files with `SHA256SUMS.txt` of the
+release. The [install guide](../user/install.md) explains all of this to users.
+
+**Manual fallback** (Actions unavailable, or a package needs a local build): build the
+packages with the scripts above, then
+
+```
+uv run python tools/release_check.py vX.Y.Z --notes-file build/release-notes.md
+gh release create vX.Y.Z --verify-tag --title "Untitled 3000 X.Y.Z" --notes-file build/release-notes.md \
+    dist/untitled3000-X.Y.Z-win-x64-setup.exe dist/untitled3000-X.Y.Z-win-x64-portable.zip \
+    dist/untitled3000-X.Y.Z-linux-x86_64.AppImage dist/untitled3000-X.Y.Z-linux-x86_64.AppImage.zsync \
+    dist/untitled3000-X.Y.Z-macos-arm64.dmg
+```
+
+(`--prerelease` for a pre-release; `gh release upload vX.Y.Z <file> --clobber` replaces
+one asset of an existing release, e.g. after a failed build job.)
 
 `CHANGELOG.md` is also shipped inside every build (the spec's `datas`, next to `docs/`) for
 **Help: What's New** — the spec prints a warning when it is missing.

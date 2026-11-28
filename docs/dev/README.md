@@ -20,7 +20,8 @@ uv run python tests/manual/keys_typing.py # real-keyboard e2e check (needs focus
 ```
 
 All four checks (format, lint, types, tests) must be clean before a commit. No CI — run them
-locally. Automated runs must never touch the real config: set `U3K_HOME` to a temp dir (the
+locally (the only GitHub Actions workflow builds release packages:
+[Packaging → Releases](packaging.md#releases)). Automated runs must never touch the real config: set `U3K_HOME` to a temp dir (the
 test fixtures and benchmarks do).
 
 ## Repository layout
