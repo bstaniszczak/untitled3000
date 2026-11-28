@@ -65,8 +65,10 @@ an earlier bug made typing `x` run *Cut*.
 
 ## Context keys (`when` clauses)
 
-Provided by `MainFrame.context_keys()`; every key must be documented in
-`ui/context_keys.py` (test-enforced). Keep them cheap to compute — they are evaluated on
+Provided by `MainFrame.context_keys()` (+ the providers subsystems register with
+`frame.ext.add_context_keys` — [extension points](extensions.md)); every key must be
+documented in `ui/context_keys.py` or, for a subsystem's key, in its module's
+`CONTEXT_KEYS` (test-enforced). Keep them cheap to compute — they are evaluated on
 every key press.
 
 ## Menus

@@ -52,6 +52,7 @@ from untitled3000.core.plugin_manifest import (
     check_compatible,
     entry_file,
     load_manifest,
+    merge_menu,
 )
 from untitled3000.core.plugin_store import InstalledPlugin, PluginStore
 from untitled3000.core.settings import LayerData, deep_merge
@@ -303,36 +304,7 @@ class PluginHost:
     def extend_menu(self, spec: list[Any]) -> list[Any]:
         """``default_menu.jsonc`` spec plus the plugins' menu entries: appended (after a
         separator) to the top-level menu with that caption, or in a new menu before Help."""
-        contribs = self.menu_contributions()
-        if not contribs:
-            return spec
-        spec = [dict(top, children=list(top.get("children", []))) for top in spec]
-
-        def find(caption: str) -> dict[str, Any] | None:
-            key = caption.replace("&", "").casefold()
-            for top in spec:
-                if str(top.get("caption", "")).replace("&", "").casefold() == key:
-                    return top
-            return None
-
-        separated: set[int] = set()
-        for c in contribs:
-            top = find(c.menu)
-            if top is None:
-                top = {"caption": c.menu, "children": []}
-                help_at = next((i for i, t in enumerate(spec) if find("help") is t), len(spec))
-                spec.insert(help_at, top)
-                separated.add(id(top))
-            if id(top) not in separated:
-                top["children"].append("-")
-                separated.add(id(top))
-            item: dict[str, Any] = {"command": c.command}
-            if c.args:
-                item["args"] = dict(c.args)
-            if c.caption:
-                item["caption"] = c.caption
-            top["children"].append(item)
-        return spec
+        return merge_menu(spec, self.menu_contributions())
 
     # == activation ==============================================================================
     def activate(self, name: str, reason: str = "api") -> bool:

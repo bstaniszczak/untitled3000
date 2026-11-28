@@ -74,6 +74,7 @@ DEBUG_SYNTAXES = frozenset({"python", "cpp"})  # files that get the breakpoint m
 SEND_DELAY = 0.3  # s: breakpoints moved by typing are re-sent to the session after this
 STALE_DELAY = 0.25  # s after "running" before the stack / variables are cleared (steps)
 STACK_PAGE = 20
+STATUS_FIELD = "debug"  # the session field of the status bar (ui/extensions.py)
 
 
 @dataclasses.dataclass
@@ -155,6 +156,18 @@ class DebugBridge:
 
         self.panes: DebugPanes = DebugPanes(frame, self)
         frame.Bind(aui.EVT_AUI_PANE_CLOSE, self._on_pane_close)
+        from untitled3000.ui.extensions import StatusField
+
+        # session state; takes no room without a session (click → Call Stack)
+        frame.ext.add_status_field(
+            StatusField(
+                STATUS_FIELD,
+                260,
+                order=20,
+                collapse_when_empty=True,
+                on_click=lambda _pos: wx.CallAfter(self.panes.show, "debug_stack", True),
+            )
+        )
 
     # == state ===============================================================================
     @property
@@ -1483,7 +1496,7 @@ class DebugBridge:
             text = ""
         else:
             text = status_text(self.sname, self.sstate, self.stop_reason, self.exit_code)
-        self.frame.set_debug_status(text)
+        self.frame.ext.status.set(STATUS_FIELD, text)
         self.panes.stack_changed()
 
     def _hide_panes(self, *, keep_console: bool) -> None:

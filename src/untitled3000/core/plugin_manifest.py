@@ -13,7 +13,7 @@ manifest, so it is parsed and checked here without importing anything.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -362,6 +362,43 @@ def _menu(raw: Any, problems: list[str]) -> list[MenuContribution]:
             caption = None
         out.append(MenuContribution(menu, command, args, caption))
     return out
+
+
+def merge_menu(spec: list[Any], contribs: Iterable[MenuContribution]) -> list[Any]:
+    """A menu spec (``default_menu.jsonc`` shape) plus contributed entries: appended (after
+    one separator) to the top-level menu with that caption (``&`` and case ignored), or to a
+    new menu before Help. ``spec`` itself is not modified. Used for plugin manifests and for
+    the window's subsystems (``ui/extensions.py``)."""
+    contribs = list(contribs)
+    if not contribs:
+        return spec
+    spec = [dict(top, children=list(top.get("children", []))) for top in spec]
+
+    def find(caption: str) -> dict[str, Any] | None:
+        key = caption.replace("&", "").casefold()
+        for top in spec:
+            if str(top.get("caption", "")).replace("&", "").casefold() == key:
+                return top
+        return None
+
+    separated: set[int] = set()
+    for c in contribs:
+        top = find(c.menu)
+        if top is None:
+            top = {"caption": c.menu, "children": []}
+            help_at = next((i for i, t in enumerate(spec) if find("help") is t), len(spec))
+            spec.insert(help_at, top)
+            separated.add(id(top))
+        if id(top) not in separated:
+            top["children"].append("-")
+            separated.add(id(top))
+        item: dict[str, Any] = {"command": c.command}
+        if c.args:
+            item["args"] = dict(c.args)
+        if c.caption:
+            item["caption"] = c.caption
+        top["children"].append(item)
+    return spec
 
 
 def load_manifest(plugin_dir: Path) -> Manifest:

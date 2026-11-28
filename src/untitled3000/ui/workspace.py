@@ -300,12 +300,15 @@ class WorkspaceManager:
                 histories[bid] = history
         with trace.span("restore_sync"):
             restore(frame, session, buffers, histories)
+        frame.ext.workspace_shown(frame.project_root, warm=False)
 
     def switch(self, root: Path | None) -> None:
         """Save the current workspace (incl. unsaved buffers) and show another one.
 
         The workspace we leave stays *warm* (its tabs and file tree are detached, not
         destroyed) for the last ``projects.keep_warm`` projects, so switching back is instant.
+        A workspace a subsystem keeps alive (workspace hooks: a live terminal process) is
+        always parked and never freed, whatever ``keep_warm`` says (ARCHITECTURE §7).
         """
         frame = self.frame
         target = normalize_path(root) if root is not None else None
@@ -320,13 +323,16 @@ class WorkspaceManager:
         else:
             self.save_async()
         keep = int(frame.app.settings.get("projects.keep_warm", 3))
-        if keep > 0:
+        leaving = frame.project_root
+        if keep > 0 or frame.ext.keeps_alive(leaving):
             self._park_current()
         else:
             frame.close_all_silently()
+            frame.ext.workspace_discarded(leaving)
         warm = self.warm.pop(_wkey(target), None)
         if warm is not None:
             frame.resume_workspace(target, warm)
+            frame.ext.workspace_shown(target, warm=True)
         else:
             if target is None:
                 frame.close_folder()
@@ -346,12 +352,17 @@ class WorkspaceManager:
         key = _wkey(parked.root)
         self.warm.pop(key, None)
         self.warm[key] = parked  # most recently used last → eviction pops from the front
+        frame.ext.workspace_parked(parked.root)
 
     def _evict(self, keep: int) -> None:
-        while len(self.warm) > max(0, keep):
-            key = next(iter(self.warm))
-            ws = self.warm.pop(key)
+        """Free the least recently used parked workspaces beyond ``keep``; pinned ones
+        (kept alive by a subsystem) neither count nor go."""
+        ext = self.frame.ext
+        free = [k for k, ws in self.warm.items() if not ext.keeps_alive(ws.root)]
+        while len(free) > max(0, keep):
+            ws = self.warm.pop(free.pop(0))
             self.frame.discard_workspace(ws)
+            ext.workspace_discarded(ws.root)
 
     def warm_views(self) -> list[EditorView]:
         out: list[EditorView] = []

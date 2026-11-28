@@ -25,7 +25,6 @@ from untitled3000.core.keymap import KeyResolver
 from untitled3000.ui.debug import dialogs, gutter
 from untitled3000.ui.debug.model import PANES
 from untitled3000.ui.editor.styling import MARGIN_DEBUG
-from untitled3000.ui.main_frame import SB_DEBUG
 
 HAS_DEBUGPY = importlib.util.find_spec("debugpy") is not None
 TIMEOUT = 30.0
@@ -313,7 +312,7 @@ def test_fake_session_panes_paging_and_set_value(u3k, tmp_path: Path) -> None:
     assert pump(lambda: "big = [0, 1, …]" in _texts(variables.vt.tree), timeout=5)
     # the expanded "big" node is expanded again after the refresh
     assert pump(lambda: "[200…249]" in _texts(variables.vt.tree), timeout=5)
-    assert "stopped" in u3k.status.GetStatusText(SB_DEBUG)
+    assert "stopped" in u3k.status.GetStatusText(u3k.ext.status.index("debug"))
 
     # run to cursor: a temporary breakpoint, gone at the next stop
     view.GotoLine(9)
@@ -349,7 +348,7 @@ def test_fake_session_panes_paging_and_set_value(u3k, tmp_path: Path) -> None:
     dbg._open_panes()
     assert u3k.panes.is_shown("debug_stack")
     assert u3k.panes.pane("debug_stack").dock_direction == stack_dock
-    assert "ended" in u3k.status.GetStatusText(SB_DEBUG)
+    assert "ended" in u3k.status.GetStatusText(u3k.ext.status.index("debug"))
     assert dbg.store.all()[0].verified is False  # session state cleared
 
 
@@ -380,7 +379,7 @@ def test_debug_current_file_stop_inspect_step_continue(u3k, tmp_path: Path) -> N
     assert pump(lambda: gutter.markers_on(view, 2) == on_bp)  # verified: a filled circle
     for name in PANES:
         assert u3k.panes.is_shown(name), name
-    assert "stopped (breakpoint)" in u3k.status.GetStatusText(SB_DEBUG)
+    assert "stopped (breakpoint)" in u3k.status.GetStatusText(u3k.ext.status.index("debug"))
     stack = dbg.panes.stack
     assert pump(lambda: any(t.startswith("greet") for t in _texts(stack.tree)))
     variables = dbg.panes.variables

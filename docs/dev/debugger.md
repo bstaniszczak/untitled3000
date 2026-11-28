@@ -443,8 +443,9 @@ session (consuming F10 in `EVT_CHAR_HOOK` also stops Windows' menu activation �
 synthetic key presses); F5 is `!sidebar_focus` (the file tree keeps F5 = refresh). Context
 keys: `debug_active`, `debug_stopped`, `debug_running`.
 
-**Status bar**: field `SB_DEBUG` (last), width 0 until the first session
-(`MainFrame.set_debug_status`); click → Call Stack.
+**Status bar**: the contributed field `debug` (`frame.ext.status`, after the MicroPython
+board; [extension points](extensions.md)), `collapse_when_empty` — width 0 until the first
+session; click → Call Stack.
 
 **Hover** (`debug.hover`): while stopped, the bridge sets a dwell time on views that have
 none (no language server) and evaluates the selection / dotted name under the mouse

@@ -1,0 +1,67 @@
+"""MicroPython as a window subsystem (``ui/subsystems.py``): the REPL and Device Files
+panes, the board status field, its context keys and its shutdown — all registered through
+the window's extension points (``ui/extensions.py``).
+
+The per-window :class:`~untitled3000.ui.micropython.bridge.DeviceBridge` is provided as
+``frame.ext.get("micropython")`` (``frame.micropython``); the commands live in
+``ui/commands/micropython_cmds.py``.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from untitled3000.ui.main_frame import MainFrame
+
+CONTEXT_KEYS: dict[str, str] = {
+    "repl_focus": "true when the focus is in the MicroPython REPL pane (it keeps typing, "
+    "arrows, Tab, Ctrl+C / Ctrl+D / Ctrl+E …; other shortcuts stay global)",
+    "micropython_connected": "true while this window is connected to a MicroPython board",
+}
+
+STATUS_FIELD = "device"  # the board field of the status bar
+
+
+def install(frame: MainFrame) -> None:
+    from untitled3000.ui.extensions import StatusField
+    from untitled3000.ui.micropython.bridge import DeviceBridge
+    from untitled3000.ui.micropython.files import DeviceFilesPane
+    from untitled3000.ui.micropython.repl import ReplPane
+    from untitled3000.ui.panes import PaneSpec
+
+    ext = frame.ext
+    repl = ReplPane(frame, frame)
+    ext.add_pane(
+        PaneSpec("repl", "MicroPython REPL", "bottom", (600, 240), visible=False),
+        repl,
+        on_shown=repl.ensure_built,
+    )
+    files = DeviceFilesPane(frame, frame)
+    ext.add_pane(
+        PaneSpec("device_files", "Device Files", "left", (280, 360), visible=False, position=3),
+        files,
+        on_shown=files.ensure_built,
+    )
+    # before the bridge: it shows its first status at once (click → connect / port menu)
+    ext.add_status_field(
+        StatusField(STATUS_FIELD, 170, order=10, menu=lambda: bridge.status_menu())
+    )
+    # the board session is created on first use (connect / run / sync)
+    bridge = DeviceBridge(frame, repl, files)
+    ext.provide("micropython", bridge)
+
+    def keys(focus: Any) -> dict[str, Any]:
+        return {
+            "repl_focus": bridge.repl_has_focus(focus),
+            "micropython_connected": bridge.connected,
+        }
+
+    ext.add_context_keys(keys)
+
+    def theme(t: Any) -> None:
+        repl.apply_theme(t)
+        files.apply_theme(t)
+
+    ext.on_theme(theme)
+    ext.on_close(bridge.close)

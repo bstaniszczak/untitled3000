@@ -40,10 +40,10 @@ def test_every_setting_has_a_description() -> None:
 
 
 def test_context_keys_are_all_documented(u3k) -> None:
-    from untitled3000.ui.context_keys import CONTEXT_KEYS
+    from untitled3000.ui.context_keys import all_context_keys
 
     u3k.new_file()  # view-dependent keys appear only with a tab
-    assert set(u3k.context_keys()) == set(CONTEXT_KEYS)
+    assert set(u3k.context_keys()) == set(all_context_keys())
 
 
 def test_generated_reference_is_up_to_date() -> None:

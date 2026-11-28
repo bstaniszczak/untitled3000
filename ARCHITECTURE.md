@@ -51,6 +51,9 @@ src/untitled3000/
   ui/                    # wx layer
     app.py               # wx.App, WxDispatcher (implements core Dispatcher), theme loading
     main_frame.py        # single main window, layout, menus generated from commands
+    extensions.py        # the window's extension points (frame.ext): panes, status fields,
+                         # context keys, workspace hooks, menus
+    subsystems.py        # feature areas installed through them (micropython/subsystem.py …)
     editor/              # EditorView (STC wrapper), lexer/style mapping, selection adapter
     minimap.py
     tabs.py              # editor tabs: owner-drawn tab bar + split groups (core/tab_layout)
@@ -179,8 +182,12 @@ def select_all_occurrences(ctx: TextContext, *, whole_word: bool | None = None) 
      Its rebuildable resources (class 1) may still be released.
   - Terminal processes die **only** on an explicit project close or app exit (with a
     confirmation when Claude Code is running in it), **never on a switch**.
-  - Current status: no terminals exist yet, so today keep_warm frees whole parked
-    workspaces — correct for class 1 only; the pinning comes with the terminal.
+  - Mechanism: a subsystem's workspace hook answers `keep_alive(root)`
+    (`ui/extensions.py`, docs/dev/extensions.md); `WorkspaceManager` then parks the
+    workspace even with `keep_warm` 0 and never evicts it (pinned workspaces don't count
+    against `keep_warm`); `close_warnings()` lets the window ask before it closes. No
+    terminal exists yet, so nothing pins a workspace today and keep_warm frees whole
+    parked workspaces — correct for class 1 only.
 
 ### Startup model
 
@@ -316,7 +323,7 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
 - Change detection compares content hash when mtime/size match is ambiguous (coarse mtime
   resolution on some shares).
 
-## 9b. Claude Code integration (terminal + IDE bridge — planned)
+## 9b. Claude Code integration (terminal + IDE bridge — planned; their seam is built)
 
 - **We host the real `claude` CLI** in the integrated terminal (planned: xterm.js in WebView2 +
   ConPTY, a profile next to PowerShell / WSL); subscription auth stays in the CLI, no tokens
@@ -340,10 +347,11 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   and Claude Code run. A pure resolver (`core/terminal_profiles.py`, wx-free) takes the
   project root + settings + `.untitled/project.json` overrides and returns the profile to
   start: for `\\wsl.localhost\<distro>\…` / `\\wsl$\<distro>\…` (`core/paths.wsl_parts` →
-  `(distro, linux_cwd)`) the default is `wsl.exe -d <distro> --cd <linux_cwd>` and Claude
-  Code is `wsl.exe -d <distro> --cd <linux_cwd> --exec <login shell> -lc claude` (the
-  distro's own CLI and auth — a login shell so the user's PATH from `~/.profile` /
-  nvm applies; to verify); for Windows drives PowerShell / the Windows `claude`. The
+  `(distro, linux_cwd)`, `core/claude_target.make_target`) the default is
+  `wsl.exe -d <distro> --cd <linux_cwd>` and Claude Code is the distro's own CLI and auth,
+  started through the user's login shell so the PATH from `~/.profile` / nvm applies
+  (`claude_target.launch_spec`, see the seam below); for Windows drives PowerShell / the
+  Windows `claude`. The
   distribution always comes from the path, never from `wsl.exe`'s default. Overrides in
   `.untitled/project.json` (`terminal.default_profile`, `terminal.claude_profile`) win over
   the auto-default. Same rule as the git service (git runs inside the distro for WSL
@@ -354,27 +362,63 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   networking; else the Windows host address) — bind address, lock-file location (the
   distro's `~/.claude/ide/`) and Linux paths in the protocol are per-distro concerns of the
   bridge.
-- **The seam terminal ↔ bridge (defined before either side is built).** A pure contract module (`core/claude_target.py`, wx-free):
-  - `ClaudeTarget` — project root, terminal / PTY id, pid, environment kind
-    (`windows` | `wsl` + distro + Linux cwd), bridge host / port / auth token, lock-file
-    path, a `PathMapper`; created by the terminal when it starts a Claude Code profile,
-    registered with the bridge **before** the process is spawned (the bridge runs first,
-    one per workspace, tied to the pinned-alive terminal of §7).
-  - Environment: `bridge.env_for(target)` → `CLAUDE_CODE_SSE_PORT`,
-    `ENABLE_IDE_INTEGRATION`, … — the PTY env block on Windows, `env K=V` / `WSLENV` on the
-    `wsl.exe` command line for WSL.
-  - Lock file: `%USERPROFILE%\.claude\ide\` on Windows; the distro's `~/.claude/ide/`
-    (through `\\wsl.localhost\<distro>\…`) for WSL, workspace folders as Linux paths.
-  - Transport: 127.0.0.1 on Windows and with WSL mirrored networking; with NAT the Windows
-    host address of the WSL VM, bound on that interface only (never 0.0.0.0); auth token
-    always; the host is written into that target's lock file.
-  - `PathMapper` (UNC ↔ Linux, both spellings; `core/paths`) for every protocol path.
-  - `terminal.send_to(target, text)` — prompt injection only when `claude` is idle at its
-    prompt (else queue / warn): the one way the action UI reaches a running `claude`.
-  - Packages: `services/terminal/` + `ui/terminal/` (terminal), `services/claude_bridge/` +
-    `ui/bridge/` (bridge + actions); `main_frame.py` gets extension points (panes, status
-    fields, context keys, project-switch hooks) first so the streams never edit it in
-    parallel.
+- **The seam terminal ↔ bridge** — written before either side is built, so neither has to
+  reopen the other's design. The contract is `core/claude_target.py` (wx-free, unit-tested
+  in `tests/core/test_claude_target.py`):
+  - **Target.** `make_target(project_root, terminal_id, *, cwd, kind, distro)` →
+    `ClaudeTarget` (frozen): project root and cwd (editor paths), terminal / PTY id, `kind`
+    `windows` | `wsl` | `posix`, for WSL `distro` + `linux_cwd` (parsed **from the project
+    path**; overrides: `kind="windows"` on a WSL path, `kind="wsl"` + `distro` for a drive
+    path → `/mnt/<drive>`), `pid`, `bridge: BridgeEndpoint(port, auth_token, bind_host,
+    connect_host)`, `lock_file`, `mapper`. The terminal creates it before spawning and adds
+    it to the window's `TargetRegistry` (by terminal id, `for_project(root)`, change
+    listeners); the bridge completes it (`with_bridge`), the terminal records the pid
+    (`with_pid`). The token never appears in reprs or in the environment.
+  - **Paths.** `PathMapper.to_target` / `to_host` for every protocol path (open file,
+    diffs, at-mentions, diagnostics, workspace folders): UNC (`\\wsl.localhost\<distro>\…`,
+    `\\wsl$\…`, `\\?\UNC\…`) ↔ Linux, drive paths ↔ `/mnt/<drive>` (configurable automount
+    root), lexical `..`, another distribution / a network share → `PathNotMappable`;
+    identity (normalisation only) for Windows / Linux / macOS targets. Built on
+    `core/paths.wsl_parts` / `wsl_path` like the git transport.
+  - **Environment.** `bridge_env(target)` → `CLAUDE_CODE_SSE_PORT=<port>`,
+    `ENABLE_IDE_INTEGRATION=true`; `launch_spec(target, argv, base_env, env, env_via,
+    login)` → `LaunchSpec(argv, env block, cwd, display)`: the PTY environment block for
+    Windows / posix; for WSL `wsl.exe -d <distro> --cd <linux cwd> --exec …` with the
+    variables either as `env K=V …` on the command line (`env_via="argv"`, as the git
+    transport) or through `WSLENV` (`"wslenv"`; always for the plain login-shell profile),
+    the command run through the user's login shell (`LOGIN_SCRIPT`) so the PATH of an
+    npm / nvm / native `claude` install applies.
+  - **Lock file.** `lock_dir` / `lock_file_path(target, port, home, linux_home,
+    config_dir)` → `<home>/.claude/ide/<port>.lock`: `%USERPROFILE%` on Windows, `~` on
+    Linux / macOS, the distribution's `$HOME` through `\\wsl.localhost\<distro>\…` for WSL
+    (the `$HOME` lookup itself boots the distro, so it is the caller's async job).
+    `lock_file_content(target, editor_pid)` writes only the known fields — `pid`,
+    `workspaceFolders` (target paths: Linux for WSL), `ideName`, `transport: "ws"`,
+    `authToken`; the WebSocket handshake carries the token in
+    `x-claude-code-ide-authorization`.
+  - **Transport.** `choose_transport(kind, networking_mode, host_ip)` → `Transport(bind,
+    connect, reason)`: 127.0.0.1 for Windows / posix targets and WSL mirrored networking;
+    for NAT (and unknown modes) the Windows host address on the WSL virtual network, bound
+    on that interface only; unspecified (`0.0.0.0`, `::`), loopback, multicast and
+    broadcast addresses are refused, as is a distribution without networking. The auth
+    token is mandatory in every case. Detecting the mode and the address is not part of the
+    contract.
+  - **Prompt injection.** `PromptSink.send_when_idle(target, text, queue=True) ->
+    SendResult("sent" | "queued" | "refused", reason)` — implemented by the terminal (type
+    into the PTY only while `claude` is idle at its prompt, as one bracketed paste); the
+    only way the action UI reaches a running `claude`. `RefusingPromptSink` stands in until
+    a terminal exists.
+  - **Unknowns** (marked `UNVERIFIED` in the module, to be checked against the pinned CLI):
+    whether the lock directory follows `CLAUDE_CONFIG_DIR`; further lock-file fields (a
+    host for a non-loopback bridge, a "running in Windows" flag); whether a `claude` inside
+    WSL scans the Windows user's lock directory and how it picks the host; whether it
+    drops locks whose `pid` it cannot see (an editor pid inside WSL); the `-i` login shell
+    and non-POSIX login shells.
+  - **Packages.** `services/terminal/` + `ui/terminal/` (terminal),
+    `services/claude_bridge/` + `ui/bridge/` (bridge, action UI); both join the window as
+    subsystems through its extension points (§11) — panes, status fields, context keys,
+    workspace hooks (a live PTY pins its workspace, §7), menus — instead of editing
+    `main_frame.py`.
 
 ## 10. Plugin system
 
@@ -458,6 +502,16 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
 - Every pane has a named toggle command (`view.toggle_<pane>`) in the palette with a key
   binding; pane registration goes through one place (`ui/panes.py`) so plugins can add panes
   later via the plugin API.
+- **Extension points** (`ui/extensions.py`, `frame.ext`): a feature area plugs into the
+  window as a *subsystem* (`ui/subsystems.py`: a module with `install(frame)` and its
+  documented `CONTEXT_KEYS`) — panes (`add_pane`), status-bar fields after the built-in
+  ones (`add_status_field`), context-key providers, workspace hooks (shown / parked /
+  discarded / keep alive / close warnings), menu contributions (merged like plugin
+  manifests' `menu`), theme / layout / close callbacks, named per-window services.
+  MicroPython (`ui/micropython/subsystem.py`) and the debug session's status field use
+  them; new areas (terminal, Claude Code bridge) add files in their own packages instead
+  of editing `main_frame.py` (docs/dev/extensions.md). A later plugin API for panes /
+  status items is meant to sit on top of the same registry.
 - Panes built so far: AUI frame layout, file tree, minimap, find results, per-project
   perspective, outline, problems, git, debugger, code review, MicroPython; the terminal is
   planned.

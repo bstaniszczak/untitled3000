@@ -223,8 +223,9 @@ GitHub / GitLab repositories also work for users without git (archive download).
 - `PluginHost.start()` (from `__main__`, after the built-in commands): reads
   `plugins.json`, discovers the built-in and user plugins, registers *stub* commands
   (`CommandInfo` with `owner="plugin:<name>"`), the keymap layer `plugins` and the settings
-  layer `plugins` (`default → plugins → user → …`), menu entries (`extend_menu`, used by
-  `MainFrame.build_menu`). `on_startup` plugins and the background update check run after
+  layer `plugins` (`default → plugins → user → …`), menu entries (`extend_menu` →
+  `core/plugin_manifest.merge_menu`, used by `MainFrame.build_menu`; the window's
+  subsystems contribute menu entries the same way — [extension points](extensions.md)). `on_startup` plugins and the background update check run after
   the first idle.
 - A stub runs `_run_contributed`: activate if needed, then call the implementation with an
   `api.CommandContext` built from the core one; the registry already wraps `text` commands
