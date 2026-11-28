@@ -18,6 +18,8 @@ through ``frame.ext`` (:class:`FrameExtensions`):
   ARCHITECTURE §7); warnings before the window closes;
 * **menus** — :meth:`~FrameExtensions.add_menu` (the plugin manifests' ``menu`` entries,
   merged into the menu bar the same way);
+* **editor context menu** — :meth:`~FrameExtensions.add_editor_menu`: a group of entries
+  (commands with args, submenus) after the built-in groups of the right-click menu;
 * **theme / layout / close** callbacks — :meth:`~FrameExtensions.on_theme`,
   :meth:`~FrameExtensions.on_layout_change`, :meth:`~FrameExtensions.on_close`;
 * **named services** — :meth:`~FrameExtensions.provide` / :meth:`~FrameExtensions.get`
@@ -30,7 +32,7 @@ Everything here runs on the GUI thread. Every ``add_*`` / ``on_*`` returns a
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -42,10 +44,15 @@ from untitled3000.core.plugin_manifest import MenuContribution, merge_menu
 
 if TYPE_CHECKING:
     from untitled3000.core.theme import Theme
+    from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.editor_menu import Entry
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.panes import PaneSpec
 
 type ContextProvider = Callable[[wx.Window | None], Mapping[str, Any]]
+#: ``provider(view)`` → one group of the editor's right-click menu (``None`` = separator
+#: inside the group), or ``None`` / empty when it has nothing for this view.
+type EditorMenuProvider = Callable[[EditorView], Sequence[Entry | None] | None]
 type MenuEntries = list[tuple[str, str]]  # (label, command id)
 
 
@@ -227,6 +234,7 @@ class FrameExtensions:
         self._context: list[ContextProvider] = []
         self._hooks: list[WorkspaceHook] = []
         self._menus: list[MenuContribution] = []
+        self._editor_menu: list[EditorMenuProvider] = []
         self._theme: list[Callable[[Theme], None]] = []
         self._layout: list[Callable[[], None]] = []
         self._close: list[Callable[[], None]] = []
@@ -329,6 +337,23 @@ class FrameExtensions:
 
     def extend_menu(self, spec: list[Any]) -> list[Any]:
         return merge_menu(spec, self._menus) if self._menus else spec
+
+    def add_editor_menu(self, provider: EditorMenuProvider) -> Disposable:
+        """A group of the editor's right-click menu (``ui/editor_menu.py``), after the
+        built-in groups, in registration order. ``provider(view)`` runs every time the menu
+        opens (the caret is already on the clicked spot): return ``Entry`` items — commands
+        with ``args`` / ``label``, ``Entry.submenu(label, children)`` — or ``None`` to add
+        nothing. Keep it cheap: no I/O, no waiting for a language server."""
+        self._editor_menu.append(provider)
+        return _remove(self._editor_menu, provider)
+
+    def editor_menu_groups(self, view: EditorView) -> list[list[Entry | None]]:
+        groups: list[list[Entry | None]] = []
+        for provider in list(self._editor_menu):
+            items = list(provider(view) or ())
+            if any(e is not None for e in items):
+                groups.append(items)
+        return groups
 
     def _rebuild_menus(self) -> None:
         if self.frame.GetMenuBar() is not None:  # not yet built while the window is created
