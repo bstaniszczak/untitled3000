@@ -32,7 +32,6 @@ servers run on Windows, so the cache is the Windows user cache (docs/dev/docker.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import posixpath
 import re
@@ -300,6 +299,8 @@ def image_ref(project: ComposeProject, service: ComposeService) -> str:
 def project_key(root: str | Any) -> str:
     """Stable folder name for a project: every spelling of the same folder (case on
     Windows, ``\\wsl$`` vs ``\\wsl.localhost``) gives the same key."""
+    import hashlib  # ~10 ms (OpenSSL): not at import time
+
     return hashlib.sha256(path_key(root).encode("utf-8")).hexdigest()[:16]
 
 
@@ -534,6 +535,27 @@ def local_path(copy_dir: Path, manifest: Manifest, container_path: str) -> Path 
     return out.joinpath(*rest.split("/")) if rest else out
 
 
+# ------------------------------------------------------------------------------- the hint
+MISSING_IMPORT_CODES = frozenset({"reportMissingImports", "reportMissingModuleSource"})
+
+
+def wants_hint(
+    *,
+    has_compose: bool,
+    has_venv: bool,
+    state: ProjectState,
+    has_copy: bool,
+    codes: Iterable[str],
+    enabled: bool = True,
+) -> bool:
+    """Offer the one-time "copy the container's packages?" hint: a compose project without a
+    local virtual environment, never asked / copied before, with an unresolved import
+    (basedpyright's ``reportMissingImports`` / ``reportMissingModuleSource``)."""
+    if not enabled or not has_compose or has_venv or has_copy or state.enabled or state.hinted:
+        return False
+    return any(c in MISSING_IMPORT_CODES for c in codes)
+
+
 # ---------------------------------------------------------------------------- the archive
 _WIN_BAD = re.compile(r'[<>:"\\|?*\x00-\x1f]')
 _WIN_RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$", re.IGNORECASE)
@@ -608,12 +630,13 @@ class PackagesStatus:
 
 def config_snippet(m: Manifest, *, host_python: str = "", host_platform: str = "") -> str:
     """``pythonVersion = "3.12"; pythonPlatform = "Linux"`` — the basedpyright options that
-    differ between the container and the editor's side ("" = nothing to change). Only a
-    configuration file can set them; editor settings cannot."""
+    differ between the container and the editor's side ("" = nothing to change; an unknown
+    ``host_python`` counts as different). Only a configuration file can set them; editor
+    settings cannot."""
     short = ".".join(m.python.split(".")[:2])
     plat = platform_label(m.platform)
     parts: list[str] = []
-    if short and host_python and host_python != short:
+    if short and host_python != short:
         parts.append(f'pythonVersion = "{short}"')
     if host_platform and host_platform != plat:
         parts.append(f'pythonPlatform = "{plat}"')

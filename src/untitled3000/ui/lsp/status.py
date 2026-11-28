@@ -92,8 +92,11 @@ def details_text(
     progress: Sequence[Any] = (),
     logs: Mapping[str, Iterable[str]] | None = None,
     messages: Mapping[str, str] | None = None,
+    extra: Sequence[str] = (),
 ) -> str:
-    """The "Language Servers" tab: one block per configured server (``ServerDetails``)."""
+    """The "Language Servers" tab: one block per configured server (``ServerDetails``),
+    then the ``extra`` lines other features add (e.g. Docker support's container
+    packages)."""
     logs = logs or {}
     messages = messages or {}
     lines = [f"Language servers of {root}", ""]
@@ -134,4 +137,6 @@ def details_text(
         lines.append("")
     if not any_server:
         lines.append("No language server is configured (setting lsp.servers).")
+    if extra:
+        lines += ["", *extra]
     return "\n".join(lines).rstrip() + "\n"

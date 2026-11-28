@@ -68,6 +68,14 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `debug.toggle_breakpoint` | Debug: Toggle Breakpoint | `F9` |  | window | Add or remove a breakpoint on the caret's line (also: click in the margin left of the line numbers). |
 | `debug.toggle_breakpoint_enabled` | Debug: Enable / Disable Breakpoint |  |  | window | Disable the breakpoint on the caret's line (it stays, grey) or enable it again. |
 
+## `docker.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `docker.cancel_python_packages` | Docker: Cancel Copying Container Python Packages |  |  | window | Stop copying the container's packages (also: click the progress in the status bar); the copy made before stays in use. |
+| `docker.clear_python_packages` | Docker: Clear Container Python Packages |  |  | window | Delete this project's copies of the container's packages (frees the disk space) and stop using them; automatic refreshes stop until you copy them again with *Docker: Refresh Container Python Packages*. |
+| `docker.refresh_python_packages` | Docker: Refresh Container Python Packages |  |  | window | Copy the Python packages (site-packages and other non-mounted ``sys.path`` folders) of the project's compose service into the local cache and point the language server (basedpyright ``extraPaths``) at them — imports such as Django resolve and go to definition opens the library's files. Run it again after ``pip install`` into a running container; a rebuilt image is noticed by itself. Asks which service when several qualify (``docker.service``). |
+
 ## `docs.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |

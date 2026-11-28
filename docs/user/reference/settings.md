@@ -291,6 +291,16 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `claude.ask_template` | `"About {target} in {path} (lines {lines}): "` | *Claude actions.* what "Ask Claude…" puts into the prompt box before you type (same placeholders as prompt_presets) |
 | `claude.focus_terminal` | `true` | *Claude actions.* after sending, give the keyboard focus to the Claude Code terminal (false = only bring it to the front, the focus stays in the editor) |
 
+## `docker`
+
+| Key | Default | Description |
+|---|---|---|
+| `docker.service` | `""` | *project --- (docker compose projects; docs/user/docker.md).* the compose service that runs the project's Python (e.g. "web"); empty = the only service that builds an image or uses a Python image, asked once when several do. Per project also "docker": {"service": "web"} in .untitled/project.json (wins) |
+| `docker.python_packages_auto_refresh` | `true` | *language servers: the container's Python packages.* after you copied a service's packages once for a project, copy them again by themselves when its image changes (rebuild); false = only show that the copy is stale (refresh with "Docker: Refresh Container Python Packages") |
+| `docker.python_packages_keep` | `2` | *language servers: the container's Python packages.* copies kept per project, one per image version (the copy in use is always kept; older ones are deleted; at least 1) |
+| `docker.python_packages_hint` | `true` | *language servers: the container's Python packages.* in a compose project without a local .venv whose imports do not resolve, offer once in the status bar to copy the container's packages (nothing is copied without your click) |
+| `docker.python_packages_check_s` | `30` | *language servers: the container's Python packages.* when the window comes back to the front, check at most this often (seconds) whether the service's image changed (0 = only when the project opens and after a refresh) |
+
 ## `plugins`
 
 | Key | Default | Description |

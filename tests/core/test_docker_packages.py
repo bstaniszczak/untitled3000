@@ -279,6 +279,24 @@ def test_local_path(tmp_path: Path) -> None:
     assert dp.local_path(copy, nested, "/opt/libs/x.py") == copy / "1" / "x.py"  # most specific
 
 
+# -- the hint --------------------------------------------------------------------------------
+def test_wants_hint() -> None:
+    base = {"has_compose": True, "has_venv": False, "state": ProjectState(), "has_copy": False}
+    missing = ["reportAttributeAccessIssue", "reportMissingImports"]
+    assert dp.wants_hint(**base, codes=missing)  # type: ignore[arg-type]
+    assert dp.wants_hint(**base, codes=["reportMissingModuleSource"])  # type: ignore[arg-type]
+    assert not dp.wants_hint(**base, codes=["reportAttributeAccessIssue"])  # type: ignore[arg-type]
+    for change in (
+        {"has_compose": False},
+        {"has_venv": True},  # a local venv: its packages are what the user wants
+        {"has_copy": True},
+        {"state": ProjectState(hinted=True)},  # once only
+        {"state": ProjectState(enabled=True)},
+        {"enabled": False},  # docker.python_packages_hint
+    ):
+        assert not dp.wants_hint(**{**base, **change}, codes=missing)  # type: ignore[arg-type]
+
+
 # -- the archive -----------------------------------------------------------------------------
 @pytest.mark.parametrize(
     ("name", "windows", "expected"),
@@ -346,7 +364,12 @@ def test_config_snippet() -> None:
     assert (
         dp.config_snippet(m, host_python="3.13", host_platform="Linux") == 'pythonVersion = "3.12"'
     )
-    assert dp.config_snippet(m, host_platform="Darwin") == 'pythonPlatform = "Linux"'
+    assert dp.config_snippet(m, host_python="3.12", host_platform="Darwin") == (
+        'pythonPlatform = "Linux"'
+    )
+    assert dp.config_snippet(m, host_platform="Windows") == (  # version unknown: say it
+        'pythonVersion = "3.12"; pythonPlatform = "Linux"'
+    )
 
 
 def test_human_size() -> None:
