@@ -1,0 +1,19 @@
+# Sample project for Untitled 3000's Docker support tests (not a real application).
+# The code is bind-mounted, so the editor's paths map to /app inside the container.
+services:
+  web:
+    build: .
+    working_dir: /app
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - .:/app
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DJANGO_SETTINGS_MODULE: shop.settings
+  worker:
+    build: .
+    working_dir: /app
+    command: python -c "import time; print('worker up', flush=True); time.sleep(3600)"
+    volumes:
+      - .:/app
