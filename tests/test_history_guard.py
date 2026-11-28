@@ -1,0 +1,101 @@
+"""The history guard (.githooks/check-attribution, commit-msg): attribution trailers and tool
+footers are refused line by line; the product name "Claude Code" in a message is fine."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+CHECK = ROOT / ".githooks" / "check-attribution"
+
+
+def _bash() -> str | None:
+    found = shutil.which("bash")
+    if found is None and sys.platform == "win32":
+        git = shutil.which("git")
+        if git is not None:  # Git for Windows: …\Git\cmd\git.exe → …\Git\bin\bash.exe
+            candidate = Path(git).resolve().parents[1] / "bin" / "bash.exe"
+            if candidate.is_file():
+                found = str(candidate)
+    return found
+
+
+BASH = _bash()
+pytestmark = pytest.mark.skipif(BASH is None, reason="no bash (Git for Windows / POSIX shell)")
+
+
+def check(text: str) -> tuple[int, str]:
+    assert BASH is not None
+    out = subprocess.run(
+        [BASH, str(CHECK)], input=text.encode("utf-8"), capture_output=True, check=False
+    )
+    return out.returncode, out.stdout.decode("utf-8", "replace")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Co-Authored-By: Someone <someone@example.com>",
+        "co-authored-by: bot <x@y>",
+        "  Co-authored-by: indented <a@b>",
+        "Claude-Session: 1234",
+        "Signed-off-by: Claude <noreply@anthropic.com>",
+        "Signed-off-by: Bot <bot@claude.example>",
+        "Generated with [Claude Code](https://claude.com/claude-code)",
+        "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+        "generated with claude code",
+    ],
+)
+def test_attribution_lines_are_refused(line: str) -> None:
+    code, out = check(f"Fix the parser\n\nA body line.\n\n{line}\n")
+    assert code == 1
+    assert line.strip() in out
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Add the terminal / Claude Code bridge contract\n\nClaude Code connects over a socket.\n",
+        "Integrate Claude Code in the terminal\n",
+        "Fix\n\nSigned-off-by: Jane Doe <jane@example.com>\n",  # a human's DCO line
+        "Explain why co-authored-by trailers are refused by the guard\n",  # not a trailer line
+        "",
+    ],
+)
+def test_clean_messages_pass(message: str) -> None:
+    code, out = check(message)
+    assert (code, out) == (0, "")
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="no git")
+def test_commit_msg_hook_refuses_and_accepts(tmp_path: Path) -> None:
+    repo = tmp_path / "r"
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "Tester",
+        "GIT_AUTHOR_EMAIL": "tester@example.com",
+        "GIT_COMMITTER_NAME": "Tester",
+        "GIT_COMMITTER_EMAIL": "tester@example.com",
+    }
+
+    def git(*args: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, check=False)
+
+    repo.mkdir()
+    assert git("init", "-q").returncode == 0
+    assert git("config", "core.hooksPath", str(ROOT / ".githooks")).returncode == 0
+    bad = git("commit", "-q", "--allow-empty", "-m", "Work\n\nCo-Authored-By: X <x@example.com>")
+    assert bad.returncode != 0 and b"not allowed" in bad.stderr
+    good = git("commit", "-q", "--allow-empty", "-m", "Add the Claude Code bridge")
+    assert good.returncode == 0, good.stderr
+    env["GIT_AUTHOR_EMAIL"] = "noreply@anthropic.com"
+    tool = git("commit", "-q", "--allow-empty", "-m", "Work")
+    assert tool.returncode != 0 and b"noreply@anthropic.com" in tool.stderr

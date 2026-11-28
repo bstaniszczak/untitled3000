@@ -1,0 +1,22 @@
+#!/bin/sh
+# commit-msg hook (enable once per clone: git config core.hooksPath .githooks).
+# Refuses commits whose FULL message carries a co-author / attribution trailer or a tool
+# footer (see check-attribution), and commits authored or committed as noreply@anthropic.com.
+
+hooks_dir=$(dirname "$0")
+
+# the message as it will be stored: git strips '#' comment lines (default cleanup)
+offending=$(grep -v '^#' "$1" | sh "$hooks_dir/check-attribution")
+if [ -n "$offending" ]; then
+    echo "commit-msg: attribution trailers / tool footers are not allowed in this repository:" >&2
+    echo "$offending" >&2
+    exit 1
+fi
+
+for ident in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+    if git var "$ident" | grep -qi '<noreply@anthropic\.com>'; then
+        echo "commit-msg: $ident is noreply@anthropic.com — commit with your own identity" >&2
+        exit 1
+    fi
+done
+exit 0

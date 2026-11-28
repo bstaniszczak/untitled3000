@@ -21,8 +21,17 @@ uv run python tests/manual/keys_typing.py # real-keyboard e2e check (needs focus
 ```
 
 All four checks (format, lint, types, tests) must be clean before a commit. No CI — run them
-locally (the only GitHub Actions workflow builds release packages:
-[Packaging → Releases](packaging.md#releases)). Automated runs must never touch the real config: set `U3K_HOME` to a temp dir (the
+locally (GitHub Actions only builds release packages —
+[Packaging → Releases](packaging.md#releases) — and runs the history guard below).
+
+**History guard** — enable it once in your clone: `git config core.hooksPath .githooks`. The
+`commit-msg` hook refuses a commit whose message has a co-author / attribution trailer
+(`Co-authored-by:`, `Claude-Session:`, a `Signed-off-by:` naming a tool, a "Generated with
+[Claude Code]" footer) — checked line by line on the full message, so naming the editor's
+Claude Code integration in a subject is fine — or that is authored / committed as
+`noreply@anthropic.com`. The same check (`.githooks/check-attribution`) runs in the
+`history-guard` workflow on every push and pull request, over the whole history and the PR
+description. Automated runs must never touch the real config: set `U3K_HOME` to a temp dir (the
 test fixtures and benchmarks do).
 
 ## Repository layout

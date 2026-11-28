@@ -1,0 +1,20 @@
+#!/bin/sh
+# History guard: reject attribution trailers / tool footers in a commit message or a PR body.
+#
+# Reads the text on stdin and checks it LINE BY LINE, each pattern anchored at the start of a
+# line (trailers sit in the last lines of a message). Only these attribution patterns are
+# refused — the product name "Claude Code" in a subject or body is fine (the editor
+# integrates it):
+#   Co-authored-by: …
+#   Claude-Session: …
+#   Signed-off-by: … anthropic / claude …   (a human's Signed-off-by passes)
+#   [🤖] Generated with [Claude Code] …        (tool footer)
+# Prints the offending lines and exits 1; exits 0 when the text is clean.
+# Used by .githooks/commit-msg and by the history-guard workflow.
+
+pattern='^[[:space:]]*(co-authored-by:|claude-session:|signed-off-by:.*(anthropic|claude)|(🤖[[:space:]]*)?generated with \[?claude code)'
+
+if grep -inE "$pattern"; then
+    exit 1
+fi
+exit 0
