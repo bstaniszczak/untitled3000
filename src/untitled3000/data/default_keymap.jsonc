@@ -163,6 +163,9 @@
   { "keys": ["ctrl+k", "r"], "command": "micropython.focus_repl" },
   { "keys": ["ctrl+k", "ctrl+f"], "command": "micropython.toggle_device_files" },
   { "keys": ["escape"], "command": "editor.focus", "when": "repl_focus" },
+  // Claude actions (the Claude submenu of the right-click menu; inside the prompt box Enter,
+  // Escape and Up / Down belong to the box)
+  { "keys": ["ctrl+shift+a"], "command": "claude.ask", "when": "editor_focus" },
   // completion list (last, so these win over the editor bindings while it is open)
   { "keys": ["down"], "command": "completion.select_next", "when": "completion_visible" },
   { "keys": ["up"], "command": "completion.select_prev", "when": "completion_visible" },

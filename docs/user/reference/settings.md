@@ -216,6 +216,14 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `forge.threads_in_editor` | `"full"` | *editor and status bar.* review threads of the current branch's pull / merge request in the editor, below their lines: "full" (comments and replies), "compact" (one line per thread) or "off" |
 | `forge.show_resolved_threads` | `false` | *editor and status bar.* also show resolved threads in the editor (one line each); toggle per window with "Code Review: Show Resolved Threads" |
 
+## `claude`
+
+| Key | Default | Description |
+|---|---|---|
+| `claude.prompt_presets` | `[{"name": "Explain this", "template": "Explain what {target} in {path} (lines {lines}) does and how it works."}, {"name": "Where is it used", "template": "Where is {target} from {path} used in this project? List the call sites and how each one uses it."}, {"name": "Write tests", "template": "Write tests for {target} in {path} (lines {lines}), following the conventions of the existing tests in this project."}, {"name": "Refactor", "template": "Refactor {target} in {path} (lines {lines}) to make it simpler and easier to read without changing its behaviour. Explain the changes."}, {"name": "Document", "template": "Write documentation for {target} in {path} (lines {lines}): a docstring / doc comment in the usual {language} style, plus comments where the code is not obvious."}]` | *Claude actions.* prompts of the Claude submenu, sent about the code at the caret (the selection, else the function / method / class around the caret, else the line): {"name": shown in the menu, "template": the prompt}; placeholders {target} (in words: the method `Shape.area`), {symbol} (qualified name), {kind} (function, method, class, section …), {path} (relative to the project), {lines} (12-30), {language} (syntax id), {selection} (the selected text, else the symbol's source); other braces stay as typed. The list is replaced as a whole by a higher settings layer |
+| `claude.ask_template` | `"About {target} in {path} (lines {lines}): "` | *Claude actions.* what "Ask Claude…" puts into the prompt box before you type (same placeholders as prompt_presets) |
+| `claude.focus_terminal` | `true` | *Claude actions.* after sending, give the keyboard focus to the Claude Code terminal (false = only bring it to the front, the focus stays in the editor) |
+
 ## `plugins`
 
 | Key | Default | Description |

@@ -21,25 +21,58 @@ know the other's internals (ARCHITECTURE §9b "The seam"):
   file goes and what it contains, as far as it is known.
 * :func:`choose_transport` — which address the bridge binds and ``claude`` connects to
   (loopback, or the Windows host address of a NAT-mode WSL VM — never ``0.0.0.0``).
-  Detecting the WSL networking mode and that address is not done here.
+  Detecting the WSL networking mode and that address: :mod:`untitled3000.core.wsl_env` +
+  :mod:`untitled3000.services.wsl_env` (``WslNetwork.transport()``).
 * :class:`PromptSink` — how the action UI hands a prompt to a running ``claude``: "type
   this when it is idle at its prompt", else queue or refuse. Interface only.
 
-**Known vs. unknown about Claude Code.** The IDE integration protocol is not documented
-for third-party editors. What is relied on here comes from the open-source re-implementation
-coder/claudecode.nvim (its ``PROTOCOL.md``) and must be re-verified against the pinned
-Claude Code version when the bridge is built:
+**What Claude Code does — verified against 2.1.332** (:data:`VERIFIED_CLAUDE_VERSION`;
+its bundled JavaScript, identical in the Windows and the Linux build, plus end-to-end
+probes: a throwaway WebSocket server, a lock file in a temporary ``CLAUDE_CONFIG_DIR``,
+``claude`` started in a pseudo terminal without credentials, so it could not send a model
+request; details in ``docs/dev/wsl-networking.md``). The IDE protocol is not documented for
+third-party editors, so re-check these when the pinned version changes:
 
-* known: lock file ``~/.claude/ide/<port>.lock`` with ``pid``, ``workspaceFolders``,
-  ``ideName``, ``transport`` (``"ws"``) and ``authToken``; the WebSocket handshake carries
-  the token in the ``x-claude-code-ide-authorization`` header; the launching IDE sets
-  ``CLAUDE_CODE_SSE_PORT`` (the port) and ``ENABLE_IDE_INTEGRATION=true``;
-* unknown (marked ``UNVERIFIED`` below): whether the lock directory follows
-  ``CLAUDE_CONFIG_DIR``; whether there are further lock-file fields (a host, a
-  "running in Windows" flag); whether a ``claude`` inside WSL also scans the Windows
-  user's lock directory and how it picks the address to connect to; whether ``pid`` is
-  checked for liveness (an editor pid means nothing inside a WSL distribution); which other
-  environment variables the official integrations set.
+* **Lock directories scanned**: ``$CLAUDE_CONFIG_DIR/ide`` (default ``~/.claude/ide``)
+  **and**, when ``CLAUDE_CONFIG_DIR`` is set, ``~/.claude/ide`` as well — so
+  ``~/.claude/ide`` is always scanned. A ``claude`` inside WSL also scans
+  ``$USERPROFILE/.claude/ide`` (converted to ``/mnt/<drive>/…``; asked from
+  ``powershell.exe`` when the variable is missing) and ``/mnt/c/Users/*/.claude/ide``
+  (every Windows user, hard-coded ``/mnt/c``). Every ``*.lock`` file, newest first.
+* **Lock fields read**: ``workspaceFolders``, ``pid``, ``ideName`` (display only),
+  ``transport`` (``"ws"`` → ``ws://<host>:<port>``, anything else → legacy SSE
+  ``http://<host>:<port>/sse``), ``runningInWindows`` (``true`` = the IDE runs on Windows),
+  ``authToken``; the port comes from the file name. No host field exists.
+* **Host**: ``CLAUDE_CODE_IDE_HOST_OVERRIDE`` when set; else ``127.0.0.1`` — except for a
+  ``claude`` inside WSL reading a lock with ``runningInWindows: true``: then the default
+  gateway (``ip route show | grep -i default``) if a TCP connect to ``gateway:port``
+  succeeds within 500 ms, else ``127.0.0.1``.
+* **Connection**: WebSocket to ``/`` with subprotocol ``mcp`` and the header
+  ``X-Claude-Code-Ide-Authorization: <authToken>``; then MCP ``initialize`` (protocol
+  ``2025-11-25``), ``notifications/initialized``, a notification ``ide_connected``
+  ``{"pid": <claude's pid>}`` and ``tools/list``. Proxies: loopback bypasses
+  ``HTTPS_PROXY``; any other host (the NAT host address) goes through it unless listed in
+  ``NO_PROXY``.
+* **Choosing the IDE**: ``claude`` auto-connects when ``CLAUDE_CODE_SSE_PORT`` is set (or
+  ``CLAUDE_CODE_AUTO_CONNECT_IDE=true`` / the ``autoConnectIde`` setting / a VS Code or
+  JetBrains terminal); it polls for up to 30 s for exactly one matching lock. The lock
+  whose port equals ``CLAUDE_CODE_SSE_PORT`` matches regardless of its folders; otherwise
+  a workspace folder must contain the cwd (Linux paths matched; UNC folders in a
+  ``runningInWindows`` lock did not match in the probe).
+* **pid / stale locks**: before searching, ``claude`` *deletes* lock files it considers
+  stale — unreadable ones, and those whose ``pid`` is not alive **outside WSL**; inside
+  WSL a dead (= Windows) pid is fine if the port answers on the host chosen above. So a
+  ``claude`` in a NAT-mode distribution deletes Windows-side locks whose bridge only
+  listens on 127.0.0.1: the bridge must re-create its lock file when it disappears.
+* ``ENABLE_IDE_INTEGRATION`` is not read by 2.1.332 (kept: harmless, the official
+  integrations set it). ``CLAUDE_CODE_SSE_PORT`` is removed from the environment of the
+  commands ``claude`` runs.
+* With ``runningInWindows: true`` a ``claude`` in WSL converts the file path of
+  ``openDiff`` to a Windows path (``wslpath -w`` → ``\\wsl.localhost\<distro>\…``) — the
+  bridge must accept host paths too (:meth:`PathMapper.to_host` does).
+
+Still unknown (``UNVERIFIED`` below): the ``-i`` login shell and non-POSIX login shells;
+mirrored networking end to end (not testable on a NAT machine — derived from the code).
 """
 
 from __future__ import annotations
@@ -66,19 +99,38 @@ type EnvKind = Literal["windows", "wsl", "posix"]
 
 LOOPBACK = "127.0.0.1"
 
-# -- environment variables (known: set by the IDE integrations that start claude) ----------
+#: The Claude Code version the facts in this module were checked against.
+VERIFIED_CLAUDE_VERSION = "2.1.332"
+
+# -- environment variables (verified in 2.1.332) --------------------------------------------
+#: The bridge's port: ``claude`` auto-connects and picks the lock file with this port.
 ENV_PORT = "CLAUDE_CODE_SSE_PORT"
+#: Set by the official integrations; not read by 2.1.332 (harmless).
 ENV_ENABLE = "ENABLE_IDE_INTEGRATION"
-#: UNVERIFIED: Claude Code keeps its configuration in ``CLAUDE_CONFIG_DIR`` when set; that
-#: the IDE lock directory follows it (``$CLAUDE_CONFIG_DIR/ide``) is an assumption.
+#: The host ``claude`` connects to for every lock file (beats its own choice).
+ENV_HOST_OVERRIDE = "CLAUDE_CODE_IDE_HOST_OVERRIDE"
+#: ``true`` = auto-connect without ``CLAUDE_CODE_SSE_PORT``; ``false`` = never.
+ENV_AUTO_CONNECT = "CLAUDE_CODE_AUTO_CONNECT_IDE"
+#: Claude Code's configuration directory (default ``~/.claude``); lock files are read
+#: from ``$CLAUDE_CONFIG_DIR/ide`` **and** ``~/.claude/ide``.
 ENV_CONFIG_DIR = "CLAUDE_CONFIG_DIR"
 
-#: Lock files live in ``<home>/.claude/ide/<port>.lock`` (known).
+#: Lock files live in ``<home>/.claude/ide/<port>.lock`` (always scanned).
 LOCK_SUBDIR = (".claude", "ide")
 LOCK_TRANSPORT = "ws"
+#: Lock-file flag: the IDE runs on Windows (a ``claude`` inside WSL then tries the
+#: distribution's default gateway, tolerates the invisible pid, converts paths).
+LOCK_RUNNING_IN_WINDOWS = "runningInWindows"
+#: Where a ``claude`` inside WSL also looks for lock files: ``/mnt/c/Users/<user>/.claude/ide``
+#: for every Windows user (hard-coded ``/mnt/c``, regardless of the automount root).
+WSL_WINDOWS_USERS = "/mnt/c/Users"
 IDE_NAME = "Untitled 3000"
-#: Header of the WebSocket handshake that carries the lock file's ``authToken`` (known).
+#: Header of the WebSocket handshake that carries the lock file's ``authToken``
+#: (``claude`` sends it as ``X-Claude-Code-Ide-Authorization``; HTTP header names are
+#: case-insensitive).
 AUTH_HEADER = "x-claude-code-ide-authorization"
+#: WebSocket subprotocol ``claude`` offers (the bridge should accept it).
+WS_SUBPROTOCOL = "mcp"
 
 
 class PathNotMappable(ValueError):
@@ -101,6 +153,10 @@ class PathMapper:
       :class:`PathNotMappable`.
     * ``to_host``: ``/home/me/p`` → ``\\wsl.localhost\<distro>\home\me\p`` (canonical form);
       ``/mnt/c/Work/x`` → ``C:\Work\x``; relative paths are taken relative to ``cwd``.
+      A path that already is a host path is accepted as well — a ``claude`` in WSL sends
+      ``openDiff`` paths as Windows paths for a ``runningInWindows`` lock: a UNC path of
+      this distribution (any spelling) → canonical UNC, another distribution →
+      :class:`PathNotMappable`, ``C:\…`` → normalised.
 
     ``..`` is resolved lexically and never climbs above ``/``. Pure string work — no file
     system access, safe on the GUI thread.
@@ -139,6 +195,19 @@ class PathMapper:
                     raise PathNotMappable(f"relative path {path!r} without a working directory")
                 path = os.path.join(cwd, path)
             return _normalize(path)
+        parts = wsl_parts(path)
+        if parts is not None:
+            if parts[0].casefold() != self.distro.casefold():
+                raise PathNotMappable(
+                    f"{path} is in WSL distribution {parts[0]}, not {self.distro}"
+                )
+            return wsl_path(self.distro, parts[1])
+        drive = _drive_path(path)
+        if drive is not None:
+            letter, rest = drive
+            return Path(
+                f"{letter.upper()}:\\" + posixpath.normpath("/" + rest)[1:].replace("/", "\\")
+            )
         p = path.replace("\\", "/")
         if not p.startswith("/"):
             if cwd is None:
@@ -349,11 +418,18 @@ class TargetRegistry:
 # == environment and command lines ===========================================================
 def bridge_env(target: ClaudeTarget) -> dict[str, str]:
     """Environment that makes ``claude`` connect to the target's bridge without ``/ide``:
-    ``CLAUDE_CODE_SSE_PORT`` + ``ENABLE_IDE_INTEGRATION=true`` (known). Empty without a
-    bridge. Never contains the auth token (``claude`` reads it from the lock file)."""
+    ``CLAUDE_CODE_SSE_PORT`` (selects our lock file and turns auto-connect on) +
+    ``ENABLE_IDE_INTEGRATION=true``; for a WSL target also
+    ``CLAUDE_CODE_IDE_HOST_OVERRIDE=<connect_host>`` — without it ``claude`` guesses the
+    host (the default gateway for a ``runningInWindows`` lock, which in mirrored mode is
+    the LAN router) and falls back to 127.0.0.1. Empty without a bridge. Never contains
+    the auth token (``claude`` reads it from the lock file)."""
     if target.bridge is None:
         return {}
-    return {ENV_PORT: str(target.bridge.port), ENV_ENABLE: "true"}
+    env = {ENV_PORT: str(target.bridge.port), ENV_ENABLE: "true"}
+    if target.kind == "wsl":
+        env[ENV_HOST_OVERRIDE] = target.bridge.connect_host
+    return env
 
 
 #: Runs ``argv`` (``"$@"``) through the user's login shell inside WSL, so the PATH set up in
@@ -450,10 +526,17 @@ def lock_dir(
     * ``posix`` — ``~/.claude/ide``;
     * ``wsl`` — the distribution's ``~/.claude/ide`` through
       ``\\wsl.localhost\<distro>\…``; ``linux_home`` is the distribution user's ``$HOME``
-      (asked inside the distribution — not here, it may boot it).
+      (asked inside the distribution — not here, it may boot it:
+      ``services.wsl_env.WslEnvironment.detect(distro).home``).
 
-    ``config_dir`` (UNVERIFIED: the value of ``CLAUDE_CONFIG_DIR`` in ``claude``'s
-    environment; a Linux path for WSL) replaces ``~/.claude``.
+    ``config_dir`` (the value of ``CLAUDE_CONFIG_DIR`` in ``claude``'s environment; a Linux
+    path for WSL) replaces ``~/.claude``. Not needed: ``claude`` scans ``~/.claude/ide`` even
+    when ``CLAUDE_CONFIG_DIR`` points elsewhere (verified, 2.1.332).
+
+    A ``claude`` inside WSL would also find a lock in the Windows user's
+    ``%USERPROFILE%\.claude\ide`` (it scans ``/mnt/c/Users/*/.claude/ide``), but the
+    distribution's own directory does not depend on the automount and is invisible to
+    Windows ``claude`` processes (which would otherwise list it in ``/ide``).
     """
     if target.kind == "wsl":
         assert target.distro is not None
@@ -480,29 +563,52 @@ def lock_file_path(
 
 
 def lock_file_content(
-    target: ClaudeTarget, *, editor_pid: int, ide_name: str = IDE_NAME
+    target: ClaudeTarget,
+    *,
+    editor_pid: int,
+    ide_name: str = IDE_NAME,
+    running_in_windows: bool | None = None,
 ) -> dict[str, Any]:
-    """The lock file's JSON object — the known fields only: ``pid`` (the editor's process),
-    ``workspaceFolders`` (as the target sees them: Linux paths for WSL), ``ideName``,
-    ``transport`` (``"ws"``), ``authToken``.
+    """The lock file's JSON object: ``pid`` (the editor's process), ``workspaceFolders``
+    (as the target sees them: Linux paths for WSL), ``ideName``, ``transport`` (``"ws"``),
+    ``authToken`` and, for a WSL target, ``runningInWindows: true`` (all verified,
+    2.1.332; there is no host field).
 
-    UNVERIFIED (not written until checked against the real CLI): a host field for a
-    non-loopback ``connect_host`` (NAT-mode WSL); a "running in Windows" flag; whether
-    ``claude`` drops a lock whose ``pid`` it cannot see (a Windows pid inside WSL).
+    ``runningInWindows`` (default: ``True`` for ``wsl`` targets, absent otherwise) makes a
+    ``claude`` inside WSL keep the lock although it cannot see the editor's pid (it checks
+    the port instead), try the distribution's gateway as the host when
+    ``CLAUDE_CODE_IDE_HOST_OVERRIDE`` is not set (a ``claude`` the user started by hand), and
+    send ``openDiff`` paths as Windows paths. Outside WSL ``claude`` ignores it and deletes
+    a lock whose ``pid`` is not alive — ``editor_pid`` must be a live editor process.
     """
     if target.bridge is None:
         raise ValueError("the target has no bridge endpoint yet")
-    return {
+    data: dict[str, Any] = {
         "pid": editor_pid,
         "workspaceFolders": target.workspace_folders,
         "ideName": ide_name,
         "transport": LOCK_TRANSPORT,
         "authToken": target.bridge.auth_token,
     }
+    if running_in_windows is None:
+        running_in_windows = target.kind == "wsl"
+    if running_in_windows:
+        data[LOCK_RUNNING_IN_WINDOWS] = True
+    return data
 
 
-def lock_file_text(target: ClaudeTarget, *, editor_pid: int, ide_name: str = IDE_NAME) -> str:
-    return json.dumps(lock_file_content(target, editor_pid=editor_pid, ide_name=ide_name))
+def lock_file_text(
+    target: ClaudeTarget,
+    *,
+    editor_pid: int,
+    ide_name: str = IDE_NAME,
+    running_in_windows: bool | None = None,
+) -> str:
+    return json.dumps(
+        lock_file_content(
+            target, editor_pid=editor_pid, ide_name=ide_name, running_in_windows=running_in_windows
+        )
+    )
 
 
 # == transport ===============================================================================
@@ -546,7 +652,15 @@ def choose_transport(
 
     A usable ``host_ip`` is a unicast address — never ``0.0.0.0`` / ``::`` (all
     interfaces), loopback (not reachable from a NAT VM), multicast or broadcast.
-    Detecting the mode and the address is the caller's job.
+    Detecting the mode and the address: ``core.wsl_env.WslNetwork.transport()``.
+
+    Measured (NAT, Windows 11 26200 / WSL 3.0.1): a Windows listener on 127.0.0.1 is
+    refused from inside the distribution; on the host address it is reachable only when
+    the Windows firewall has an inbound allow rule for the editor (otherwise the connect
+    times out) — the first ``listen()`` there shows Windows' "allow this app" prompt. The
+    ``connect_host`` reaches ``claude`` as ``CLAUDE_CODE_IDE_HOST_OVERRIDE``
+    (:func:`bridge_env`); Claude Code's own choice for a ``runningInWindows`` lock (the
+    default gateway, else 127.0.0.1) is the same address in NAT mode.
     """
     if kind != "wsl":
         return Transport(LOOPBACK, LOOPBACK, "local process")

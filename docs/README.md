@@ -36,6 +36,9 @@
 - [Claude Code](user/claude-code.md) — Claude Code in the terminal connected to the editor:
   it sees your selection and problems, opens files, proposes changes in diff tabs (accept /
   reject); the connection status, WSL projects, privacy (local only, a token per session)
+- [Claude actions](user/claude-actions.md) — right-click a function → *Claude ▸ Explain
+  this / Write tests / …*, the prompt box (Ctrl+Shift+A), your own prompt presets; sent to
+  Claude Code running in the terminal, with the code as an at-mention
 - [Plugins](user/plugins.md) — installing plugins from git repositories (pinned version
   tags), updates, enable / disable / uninstall, the Plugins log, trust
 - [Update notices and what's new](user/updates.md) — the update check (one anonymous
@@ -50,7 +53,8 @@
 - [Developer guide](dev/README.md) — setup, repository layout, rules, workflow
 - [Adding commands, keys and menus](dev/commands.md)
 - [Window extension points](dev/extensions.md) — subsystems: panes, status fields, context
-  keys, workspace hooks, menus; the terminal ↔ Claude Code seam (`core/claude_target.py`)
+  keys, workspace hooks, menus, the editor's right-click menu; the terminal ↔ Claude Code
+  seam (`core/claude_target.py`); the Claude actions (`ui/bridge/actions/`)
 - [Settings, themes and syntaxes](dev/settings-themes.md) — incl. the settings import
   (`core/importers/`) and editing JSONC files in place (`core/jsonc_edit.py`)
 - [Threading and the async bridge](dev/threading.md)
@@ -75,6 +79,9 @@
   releases (changelog, `tools/release_check.py`, tags, GitHub Releases)
 - [Update check and What's new](dev/updates.md) — the GitHub request (ETag, interval,
   state), notices, the changelog parser
+- [WSL networking and the Claude Code IDE bridge](dev/wsl-networking.md) — NAT vs.
+  mirrored, the Windows host address, the firewall, detection (`services/wsl_env.py`),
+  what Claude Code does with lock files and hosts (verified)
 - WSL: git transport through `wsl.exe` — [Git service](dev/git.md); path handling —
   [Sessions](dev/sessions.md); the folder picker — [Developer guide](dev/README.md)
 - Design: [ARCHITECTURE.md](../ARCHITECTURE.md)
