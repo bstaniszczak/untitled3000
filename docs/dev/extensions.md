@@ -78,3 +78,6 @@ talks to. They share one wx-free contract (ARCHITECTURE §9b):
 
 What is known about Claude Code's side and what is marked `UNVERIFIED` is listed in the
 module docstring — re-check it against the pinned CLI version before relying on it.
+
+The bridge side is built: [Claude Code IDE bridge](claude-bridge.md) (the registry is
+`frame.ext.get("claude_targets")`, the bridge service `frame.ext.get("claude_bridge")`).

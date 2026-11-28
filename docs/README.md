@@ -33,6 +33,9 @@
 - [C and C++](user/cpp.md) — clangd (`compile_commands.json`, CMake, ESP-IDF / cross
   compilers), switch header / source (Alt+O), debugging with lldb-dap (launch, attach,
   `build` before launch, Python 3.10 for lldb on Windows, PDB / DWARF) and gdb
+- [Claude Code](user/claude-code.md) — Claude Code in the terminal connected to the editor:
+  it sees your selection and problems, opens files, proposes changes in diff tabs (accept /
+  reject); the connection status, WSL projects, privacy (local only, a token per session)
 - [Plugins](user/plugins.md) — installing plugins from git repositories (pinned version
   tags), updates, enable / disable / uninstall, the Plugins log, trust
 - [Update notices and what's new](user/updates.md) — the update check (one anonymous
@@ -62,6 +65,9 @@
 - [Debugger (DAP client and UI)](dev/debugger.md) — incl. C / C++ (lldb-dap, gdb, `build`)
 - [MicroPython service and UI](dev/micropython.md)
 - [Code review hosting (forge: gh / glab)](dev/forge.md) — incl. `gh` / `glab` inside WSL
+- [Claude Code IDE bridge](dev/claude-bridge.md) — the WebSocket MCP server Claude Code
+  connects to: the protocol module, lifecycle and lock files, endpoints per environment
+  (WSL), the diff tabs, testing with the fake client
 - [Writing plugins](dev/plugins.md) — the plugin API (`untitled3000.api`), `plugin.json`,
   activation, testing, publishing; the plugin host and manager
 - [Packaging and installers](dev/packaging.md) — PyInstaller, the Windows installer, the

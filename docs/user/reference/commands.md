@@ -16,6 +16,17 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `app.open_data_folder` | Help: Open Data Folder |  |  | window | Open the data folder (sessions, plugins) in the file manager. |
 | `app.open_log` | Help: Open Log File |  |  | window | Open the application log file in a tab. |
 
+## `claude.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `claude.accept_diff` | Claude Code: Accept Proposed Changes |  |  | window | Accept the changes shown in the active Claude Code diff tab: Claude Code writes the new content to the file (an open, unmodified tab of the file reloads). |
+| `claude.close_all_diffs` | Claude Code: Close All Diff Tabs |  |  | window | Close every Claude Code diff tab of this window; changes still waiting for a decision are rejected. |
+| `claude.mention_selection` | Claude Code: Add Selection to Context |  |  | text | Send the selected lines (or the line with the caret) of the current file to the project's Claude Code as context (an @-mention like `@src/app.py#L10-20` in its prompt). Nothing is sent to Claude until you send a prompt yourself. |
+| `claude.reject_diff` | Claude Code: Reject Proposed Changes |  |  | window | Reject the changes shown in the active Claude Code diff tab and close it; the file stays as it is and Claude Code is told the edit was rejected. |
+| `claude.restart_bridge` | Claude Code: Restart Bridge |  |  | window | Restart the current project's Claude Code bridge: drop its connections and listen again on the same port with the same token (rewriting the lock file), so the running Claude Code sessions reconnect. Use it when Claude Code reports the IDE as disconnected. |
+| `claude.show_status` | Claude Code: Show Bridge Status |  |  | window | Show the Claude Code bridge of each project in this window: where it listens (address and port per environment — Windows, WSL distribution, Linux / macOS), its lock file, and the Claude Code sessions connected to it. |
+
 ## `completion.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
