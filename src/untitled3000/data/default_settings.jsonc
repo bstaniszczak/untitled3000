@@ -241,6 +241,88 @@
     "show_resolved_threads": false, // also show resolved threads in the editor (one line each); toggle per window with "Code Review: Show Resolved Threads"
   },
 
+  "terminal": {
+    // --- profiles ---
+    // What a new terminal runs. Add your own under "profiles", e.g. "python": {"name": "Python", "command": ["python"]}; see docs/user/terminal.md.
+    "default_profile": "", // profile of a new terminal (an id from terminal.profiles); empty = automatic: PowerShell on Windows, your shell on Linux / macOS, WSL for a project inside WSL; a project's .untitled/project.json "terminal": {"default_profile": "…"} wins
+    "claude_profile": "claude", // the profile "Terminal: New Claude Code" starts (and the IDE bridge uses); a project's .untitled/project.json "terminal": {"claude_profile": "…"} wins
+    "profiles": {
+      "powershell": {
+        "name": "PowerShell", // shown in the profile list and on the terminal's tab
+        "kind": "shell", // "shell" = run the command; "wsl" = a shell inside WSL (for a project inside WSL: in its own distribution and Linux folder); "claude" = Claude Code (the IDE bridge can find it)
+        "command": ["pwsh.exe", "powershell.exe"], // the program; with several, the first one found on PATH ($VAR / ${VAR} are expanded) — here PowerShell 7 when installed, else Windows PowerShell
+        "args": ["-NoLogo"], // the program's arguments
+        "cwd": "", // folder the terminal starts in; empty = the project folder (relative paths are relative to it, ~ = your home folder)
+        "env": {}, // extra environment variables, e.g. {"PYTHONUTF8": "1"}
+        "icon": "", // short text shown before the name on the tab, e.g. "PS"
+        "platforms": ["windows"], // where the profile is offered: "windows", "linux", "macos"; [] = everywhere
+        "run_in": "auto", // where it runs: "auto" (shells on the host; WSL and Claude Code profiles inside the project's distribution for a project inside WSL), "windows" (always the Windows program), "wsl" (always inside WSL: the project's distribution or "distro")
+        "distro": "", // WSL distribution for "run_in": "wsl" or a WSL profile outside a WSL project; empty = the project's distribution (or WSL's default)
+        "enabled": true, // false = hide this profile
+      },
+      "wsl": {
+        "name": "WSL", // shown in the profile list and on the tab
+        "kind": "wsl", // a shell inside WSL: for a project inside WSL its distribution's login shell in the project's Linux folder (wsl.exe -d <distro> --cd <folder>), else wsl.exe in the project folder
+        "command": ["wsl.exe"], // the program for a project outside WSL (wsl.exe starts WSL's default distribution, or "distro")
+        "args": [], // outside WSL: wsl.exe's arguments; inside a WSL project: a command to run through the login shell instead of the shell itself (e.g. ["zsh"])
+        "cwd": "", // folder the terminal starts in; empty = the project folder
+        "env": {}, // extra environment variables (passed into WSL)
+        "icon": "", // short text shown before the name on the tab
+        "platforms": ["windows"], // where the profile is offered
+        "run_in": "auto", // "auto" / "windows" / "wsl" (see the PowerShell profile)
+        "distro": "", // a WSL distribution for projects outside WSL; empty = WSL's default one
+        "enabled": true, // false = hide this profile
+      },
+      "shell": {
+        "name": "Shell", // shown in the profile list and on the tab
+        "kind": "shell", // run the command
+        "command": ["$SHELL", "/bin/bash", "/bin/sh"], // your login shell ($SHELL), else bash, else sh
+        "args": ["-l"], // start it as a login shell (your profile's PATH applies)
+        "cwd": "", // folder the terminal starts in; empty = the project folder
+        "env": {}, // extra environment variables
+        "icon": "", // short text shown before the name on the tab
+        "platforms": ["linux", "macos"], // where the profile is offered
+        "run_in": "auto", // "auto" = the host
+        "distro": "", // not used on Linux / macOS
+        "enabled": true, // false = hide this profile
+      },
+      "claude": {
+        "name": "Claude Code", // shown in the profile list and on the tab
+        "kind": "claude", // Claude Code: the real claude CLI with your own login (the editor stores no tokens); for a project inside WSL the distribution's own claude, started through your login shell
+        "command": ["claude"], // the Claude Code program (on Windows looked up on PATH: the native installer's claude.exe or npm's claude.cmd; inside WSL the login shell's PATH)
+        "args": [], // claude's arguments, e.g. ["--continue"]
+        "cwd": "", // folder it starts in; empty = the project folder
+        "env": {}, // extra environment variables
+        "icon": "", // short text shown before the name on the tab
+        "platforms": [], // where the profile is offered ([] = everywhere)
+        "run_in": "auto", // "auto" (inside the project's distribution for a project inside WSL), "windows" (always the Windows claude), "wsl" (always inside WSL — "distro" for projects on Windows drives)
+        "distro": "", // WSL distribution for "run_in": "wsl" on a project outside WSL
+        "enabled": true, // false = hide this profile
+      },
+    },
+    // --- behaviour ---
+    "start_on_show": true, // showing the Terminal pane in a project without a terminal starts one with the project's default profile
+    "close_on_exit": "clean", // close a terminal's tab when its program ends: "clean" = only with exit code 0, "always", "never" (an ended terminal keeps its output until you close it)
+    "editor_keys": [], // keys that stay editor shortcuts even while the terminal has the focus, e.g. ["ctrl+p"] (by default the terminal keeps typing, Ctrl+letters, Alt+letters, Escape, arrows and Tab; every other bound key is a shortcut)
+    // --- appearance ---
+    "font_face": "", // terminal font; empty = editor.font_face
+    "font_size": 0, // terminal font size in points; 0 = editor.font_size
+    "line_height": 1.0, // line height as a multiple of the font size
+    "cursor_style": "block", // "block", "bar" or "underline"
+    "cursor_blink": true, // blink the cursor
+    "scrollback": 10000, // lines each terminal keeps above the screen
+    "dev_tools": false, // allow the browser developer tools in the terminal page (right click is the terminal's own menu; for debugging)
+    // --- Claude Code ---
+    "claude": {
+      "quiet_ms": 700, // a prompt sent to Claude Code (e.g. "Ask Claude about this symbol") is typed only after its output was quiet this long and its prompt is empty; otherwise it waits
+      "busy_pattern": "esc to interrupt", // a regular expression: while a visible line matches it, Claude Code counts as busy (it shows this hint while it works)
+      "prompt_pattern": "^\\s*[\\u2502|]?\\s*[>\\u276f](\\s|$)", // a regular expression for Claude Code's input line (a ">" prompt, optionally inside a box); a prompt is only typed when such a line is visible and empty (grey placeholder text counts as empty)
+      "submit_delay_ms": 150, // after typing a prompt that ends with a line break, press Enter this many milliseconds later
+      "bridge_timeout_s": 5, // a Claude Code terminal waits at most this long for the IDE bridge to get ready before claude is started without it
+      "env_via": "argv", // how the bridge's environment variables reach a claude inside WSL: "argv" = env NAME=value … on the wsl.exe command line, "wslenv" = through WSLENV
+    },
+  },
+
   "plugins": {
     // --- plugin manager --- (plugins installed from git repositories, pinned to a version tag; see docs/user/plugins.md)
     "check_updates": true, // after startup, ask the installed plugins' repositories for newer version tags in the background (git ls-remote; nothing is downloaded); updates are offered, never installed silently
