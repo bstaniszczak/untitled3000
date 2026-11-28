@@ -46,7 +46,9 @@ by a higher layer; their own keys may contain dots (`"*.mpy.txt": "python"`).
 or one file per syntax: `%APPDATA%\Untitled3000\syntax\python.jsonc` (same format as a
 `"syntax"` entry). Syntax ids: see **View: Set Syntax…** (`python`, `json`, `markdown`,
 `yaml`, `toml`, `ini`, `html`, `xml`, `css`, `javascript`, `cpp`, `shell`, `batch`,
-`powershell`, `sql`, `makefile`, `diff`, `gitignore`, `plain`).
+`powershell`, `sql`, `makefile`, `diff`, `dockerfile`, `gitignore`, `plain`).
+`dockerfile` covers `Dockerfile`, `Containerfile`, `Dockerfile.*` (e.g. `Dockerfile.dev`)
+and `*.dockerfile`; compose files are YAML.
 
 ## Per-project settings
 

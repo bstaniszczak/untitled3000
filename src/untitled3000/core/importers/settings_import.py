@@ -303,6 +303,7 @@ _SYNTAX_ALIASES: dict[str, str] = {
     "makefile": "makefile",
     "makefile (gnu)": "makefile",
     "diff": "diff",
+    "dockerfile": "dockerfile",
     "git ignore": "gitignore",
     "plain text": "plain",
 }

@@ -14,6 +14,26 @@ def test_detect_by_extension_and_name() -> None:
     assert detect_syntax("x.unknownext") == "plain"
 
 
+def test_dockerfile_names() -> None:
+    for name in (
+        "Dockerfile",
+        "dockerfile",
+        "Containerfile",
+        "Dockerfile.dev",
+        "Dockerfile.prod",
+        "dockerfile.Debug",
+        "api.dockerfile",
+        "build/web.Dockerfile",
+    ):
+        assert detect_syntax(name) == "dockerfile", name
+    # a known extension wins over the Dockerfile.* pattern
+    assert detect_syntax("Dockerfile.md") == "markdown"
+    assert detect_syntax("Dockerfile.txt") == "plain"
+    assert detect_syntax(".dockerignore") == "gitignore"
+    assert detect_syntax("compose.yaml") == "yaml"
+    assert get_syntax("dockerfile").line_comment == "#"
+
+
 def test_associations_override() -> None:
     assert detect_syntax("boot.mpy.txt", {"*.mpy.txt": "python"}) == "python"
     assert detect_syntax("x.py", {"*.py": "nonexistent"}) == "python"
