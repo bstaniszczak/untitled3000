@@ -50,6 +50,8 @@
   (`core/importers/`) and editing JSONC files in place (`core/jsonc_edit.py`)
 - [Threading and the async bridge](dev/threading.md)
 - [Testing and benchmarks](dev/testing.md)
+- [Documentation screenshots](dev/screenshots.md) — `tools/gen_screenshots.py`: the sample
+  project, regenerating the images, adding a shot
 - [Sessions, hot exit, undo history and pane layouts](dev/sessions.md)
 - [Editor tabs and tab groups](dev/editor-tabs.md) — the owner-drawn tab bar, splits, drag
 - [Language servers (LSP client)](dev/lsp.md) — incl. clangd
