@@ -81,6 +81,14 @@ if IS_WIN:
     # wx.html2 loads the WebView2 loader at run time (LoadLibrary): not found by PyInstaller's
     # import analysis, so it is added by hand next to the wx DLLs.
     binaries.append((str(Path(wx.__file__).parent / "WebView2Loader.dll"), "wx"))
+    # pywinpty (the integrated terminal) loads conpty.dll and starts OpenConsole.exe /
+    # winpty-agent.exe from its package folder at run time: ship them next to it
+    import winpty
+
+    hiddenimports += collect_submodules("winpty")
+    for _f in sorted(Path(winpty.__file__).parent.iterdir()):
+        if _f.suffix.lower() in (".dll", ".exe"):
+            binaries.append((str(_f), "winpty"))
 
 excludes = [
     "tkinter",

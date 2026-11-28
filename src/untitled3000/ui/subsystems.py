@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 SUBSYSTEMS: tuple[str, ...] = (
     "untitled3000.ui.micropython.subsystem",
     "untitled3000.ui.bridge.actions.subsystem",
+    "untitled3000.ui.terminal.subsystem",
 )
 
 

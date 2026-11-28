@@ -229,8 +229,7 @@ float it; the **×** hides it. Each pane has a toggle command (palette / View me
 | Debug panes: Variables, Watch, Call Stack, Breakpoints, Debug Console | *Debug → Toggle Debug Panes* (or each one) | open when a debug session starts, hide when it ends; see [Debugging](debugging.md) |
 | MicroPython REPL | **Ctrl+K, Ctrl+R** — *MicroPython: Toggle REPL* | the board's REPL (bottom); see [MicroPython](micropython.md) |
 | Device Files | **Ctrl+K, Ctrl+F** — *MicroPython: Toggle Device Files* | files on the board |
-
-A later milestone adds a terminal pane.
+| Terminal | **Ctrl+`** — *Terminal: Toggle Terminal* | terminals and Claude Code (bottom); see [Terminal and Claude Code](terminal.md) |
 
 **The pane layout is remembered** — where each pane is docked, its size, tab stacks and
 also the position and size of floating (detached) panes:

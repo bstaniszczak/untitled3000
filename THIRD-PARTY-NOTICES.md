@@ -27,12 +27,15 @@ frozen into the installers.
 | mpremote | 1.29.0 | MIT | https://github.com/micropython/micropython |
 | pyserial (required by mpremote) | 3.5 | BSD-3-Clause | https://github.com/pyserial/pyserial |
 | Send2Trash | 2.2.0 | BSD-3-Clause | https://github.com/arsenetar/send2trash |
+| pywinpty (Windows only; bundles `conpty.dll` / `OpenConsole.exe` from Microsoft's Windows Terminal, MIT, and winpty, MIT) | 3.1.2 | MIT | https://github.com/andfoy/pywinpty |
 
 ## Shipped inside the editor
 
 | Component | Version | Licence | Notes |
 |---|---|---|---|
 | Mermaid | 12.4.0 | MIT | `src/untitled3000/data/preview/vendor/mermaid/` — `mermaid.min.js` from the npm package, unmodified; licence text next to it. Used by the Markdown preview. |
+| xterm.js (`@xterm/xterm`) | 6.0.0 | MIT | `src/untitled3000/data/terminal/vendor/xterm/` — `xterm.js` and `xterm.css` from the npm package, unmodified; licence text next to them. Used by the integrated terminal. |
+| `@xterm/addon-fit` | 0.11.0 | MIT | Same folder — `addon-fit.js` from the npm package, unmodified (`LICENSE-addon-fit`). |
 
 ## Bundled with the installers
 

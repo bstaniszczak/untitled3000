@@ -16,6 +16,7 @@
 14. [Plugins](plugins.md)
 15. [Update notices and what's new](updates.md)
 16. [Claude actions: ask Claude Code about the code at the caret](claude-actions.md)
+17. [Terminal and Claude Code](terminal.md)
 
 Reference (generated): [commands](reference/commands.md) ·
 [default key bindings](reference/keybindings.md) · [settings](reference/settings.md)

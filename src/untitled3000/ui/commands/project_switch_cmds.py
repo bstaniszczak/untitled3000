@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from untitled3000.core.commands import CommandContext, CommandSet
 from untitled3000.core.paths import classify_path, display_name
@@ -24,8 +25,10 @@ def switch(ctx: CommandContext, path: str | None = None) -> None:
             w.workspace.switch(Path(path))
         return
     current = w.project_root
+    # projects with running terminals / Claude Code are marked (ui/terminal)
+    term = w.ext.get("terminal") if w.ext.has("terminal") else None
     items = [
-        QuickItem(display_name(p), str(p.parent), str(p))
+        QuickItem(_label(p, term), str(p.parent), str(p))
         for p in ctx.app.recent_projects.items()
         if p != current and _maybe_dir(p)
     ]
@@ -37,6 +40,11 @@ def switch(ctx: CommandContext, path: str | None = None) -> None:
         lambda it: w.run_command("project.switch", {"path": it.payload}),
         placeholder="Switch to project…",
     )
+
+
+def _label(p: Path, term: Any) -> str:
+    badge = term.project_badge(p) if term is not None else ""
+    return f"{display_name(p)}   {badge}" if badge else display_name(p)
 
 
 def _maybe_dir(p: Path) -> bool:

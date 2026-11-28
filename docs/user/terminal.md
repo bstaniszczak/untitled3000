@@ -1,0 +1,146 @@
+# Terminal and Claude Code
+
+The **Terminal** pane (bottom by default; dock it anywhere or float it like every pane) holds
+any number of terminals — PowerShell, a WSL shell, your own shells and programs, and
+**Claude Code**. Each terminal runs a *profile*; a new terminal opens in the project folder.
+
+| Action | Key / command |
+|---|---|
+| Show the terminal / back to the editor | **Ctrl+`** — *Terminal: Toggle Terminal* |
+| New terminal with the project's default profile | **Ctrl+Shift+`** — *Terminal: New Terminal (Default Profile)* |
+| New terminal, choose the profile | *Terminal: New Terminal…* (or **▾** in the pane) |
+| New PowerShell / WSL / shell | *Terminal: New PowerShell*, *New WSL*, *New Shell* |
+| Start Claude Code | *Terminal: New Claude Code* |
+| Kill the shown terminal (its whole process tree) | *Terminal: Kill Terminal* (or **✕**) |
+| Clear the screen and scrollback | *Terminal: Clear* |
+
+The same commands are in the **Terminal** menu. In the pane: click a tab to show that
+terminal, middle-click to kill it (an ended one: to close it), right-click for its menu; **+**
+starts the default profile. When a program ends, its tab says *(exited)* and keeps the output
+(setting `terminal.close_on_exit`: by default a tab closes by itself only when its program
+ended with exit code 0).
+
+## Keys inside the terminal
+
+While a terminal has the focus it gets what a shell or a TUI needs: typing, Enter, **Escape**
+(Claude Code: interrupt), arrows, Tab, Backspace, **Ctrl+letters** (Ctrl+C, Ctrl+D, Ctrl+R,
+Ctrl+L, Ctrl+K …), **Alt+letters**, Ctrl+arrows. Every *other* key that has a binding stays an
+editor shortcut — Ctrl+Shift+P (commands), Ctrl+Tab, F-keys, Alt+1 …, Ctrl+` — so you can leave
+the terminal without the mouse. To keep more keys for the editor (e.g. Ctrl+P for Goto
+Anything, or Ctrl+K to start Ctrl+K chords from inside the terminal), list them in
+`terminal.editor_keys`: `"terminal": {"editor_keys": ["ctrl+p", "ctrl+k"]}`.
+
+Copy and paste:
+
+- **Ctrl+C** copies when text is selected, otherwise it is Ctrl+C for the program (interrupt);
+  **Ctrl+Shift+C** / Ctrl+Insert always copy.
+- **Ctrl+V**, Ctrl+Shift+V, Shift+Insert paste (as one *bracketed paste* when the program
+  asked for it, so a shell or Claude Code never runs pasted lines one by one).
+- Right click: Copy, Paste, Select All, Clear, New Terminal, Kill.
+
+Colours follow the editor theme (a theme may set `terminal_red`, `terminal_bright_blue` … in
+its `ui` section); font and size follow the editor unless `terminal.font_face` /
+`terminal.font_size` are set.
+
+## Profiles
+
+A profile is a program + arguments, a folder, environment variables, a name and an icon.
+The built-in ones:
+
+| Profile (id) | Where | Runs |
+|---|---|---|
+| PowerShell (`powershell`) | Windows | PowerShell 7 (`pwsh.exe`) when installed, else Windows PowerShell |
+| WSL (`wsl`) | Windows | a WSL shell — see [Projects inside WSL](#projects-inside-wsl) |
+| Shell (`shell`) | Linux, macOS | your login shell (`$SHELL -l`) |
+| Claude Code (`claude`) | everywhere | the `claude` CLI — see [Claude Code](#claude-code) |
+
+Add your own in your settings (*Preferences: Open User Settings*); they are merged with the
+built-in ones, and changing a field of a built-in profile changes only that field:
+
+```jsonc
+"terminal": {
+  "profiles": {
+    "python": { "name": "Python", "command": ["python"], "args": ["-q"] },
+    "gitbash": { "name": "Git Bash", "command": ["C:/Program Files/Git/bin/bash.exe"], "args": ["-l"] },
+    "debian": { "name": "Debian", "kind": "wsl", "distro": "Debian" },
+    "powershell": { "args": ["-NoLogo", "-NoProfile"] },   // change a built-in one
+    "wsl": { "enabled": false }                           // hide a built-in one
+  }
+}
+```
+
+Every field (`name`, `kind`, `command`, `args`, `cwd`, `env`, `icon`, `platforms`, `run_in`,
+`distro`, `enabled`) is described in the [settings reference](reference/settings.md) under
+`terminal.profiles.powershell.*`. `command` may list several programs — the first one found
+on `PATH` is used (`$VAR` / `${VAR}` are expanded).
+
+**Which profile a new terminal uses** (*New Terminal (Default Profile)*, **+**, Ctrl+`):
+
+1. the project's own choice in `.untitled/project.json`:
+   `{"terminal": {"default_profile": "wsl"}}`;
+2. for a project **inside WSL**: the WSL profile — in the project's distribution;
+3. the setting `terminal.default_profile`;
+4. PowerShell on Windows, your shell on Linux / macOS.
+
+Showing the Terminal pane in a project that has no terminal yet starts one with that profile
+(setting `terminal.start_on_show`).
+
+## Projects inside WSL
+
+For a project opened from `\\wsl.localhost\<distro>\…` (or `\\wsl$\<distro>\…`) the terminal
+runs **inside that distribution** — never in WSL's default one:
+
+- the default profile is the distribution's **login shell in the project's Linux folder**
+  (`wsl.exe -d <distro> --cd /home/you/project`);
+- **Claude Code** runs the distribution's own `claude` (its own installation and login),
+  started through your login shell, so a `claude` installed with npm / nvm or the native
+  installer is found on the `PATH` your `~/.profile` / `~/.bashrc` set up. If it is not
+  installed there, the terminal says so (exit code 127) — install it inside the
+  distribution; the Windows `claude` is never used silently.
+
+Both can be changed per project in `.untitled/project.json` — e.g. Windows PowerShell and the
+Windows Claude Code for a WSL project:
+
+```jsonc
+{
+  "terminal": {
+    "default_profile": "powershell",
+    "claude_profile": "claude_windows"
+  }
+}
+```
+
+with a profile `"claude_windows": {"name": "Claude Code (Windows)", "kind": "claude",
+"run_in": "windows"}` in your settings. The other way round, `"run_in": "wsl"` with a
+`"distro"` runs a profile inside WSL for a project on a Windows drive (its folder is reached
+through `/mnt/<drive>/…`). A stopped distribution is started by the first terminal (that can
+take a few seconds).
+
+## Claude Code
+
+*Terminal: New Claude Code* starts the real **Claude Code** CLI (`claude`) in the project
+folder — with your own login (Pro / Max subscription or API key, set up in Claude Code
+itself); the editor never stores tokens and never calls the API itself. `claude` has to be
+installed (see Claude Code's documentation); the command is the `claude` profile's
+`command` (change it there if yours lives elsewhere, or add arguments such as
+`"args": ["--continue"]`).
+
+Each Claude Code terminal is known to the editor's Claude Code integration (the IDE bridge,
+"Ask Claude about this symbol"): when you send a prompt from the editor, it is typed into
+the project's Claude Code only while Claude Code **waits at its empty prompt** — otherwise it
+waits until it does. How that is recognised (output quiet for `terminal.claude.quiet_ms`, no
+"esc to interrupt" on screen, an empty `>` prompt line) can be tuned in `terminal.claude.*`
+if a Claude Code update changes its screen.
+
+## Terminals keep running when you switch projects
+
+Switching projects (Ctrl+Alt+P) **never stops a terminal**: the project you leave is only
+hidden, its programs keep running and their output keeps arriving — a Claude Code session in
+the middle of a task carries on, and when you come back its screen is exactly where it is
+now. A project with a running terminal is never unloaded to save memory
+(`projects.keep_warm` does not apply to it), and the project switcher marks it
+(*● 2 terminals running*, *● Claude Code running*).
+
+Terminals stop when you kill them, or when you close the window — closing asks first while
+Claude Code is running in one of its projects. Killing a terminal ends its program **and
+everything it started** (on Windows also when the editor itself crashes).

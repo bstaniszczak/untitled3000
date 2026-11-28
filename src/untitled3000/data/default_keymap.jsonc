@@ -166,6 +166,10 @@
   // Claude actions (the Claude submenu of the right-click menu; inside the prompt box Enter,
   // Escape and Up / Down belong to the box)
   { "keys": ["ctrl+shift+a"], "command": "claude.ask", "when": "editor_focus" },
+  // terminal (inside it, typing, Ctrl+letters, Alt+letters, Escape, arrows … belong to the
+  // terminal; every other bound key stays a shortcut — setting terminal.editor_keys adds more)
+  { "keys": ["ctrl+`"], "command": "terminal.toggle" },
+  { "keys": ["ctrl+shift+`"], "command": "terminal.new_default" },
   // completion list (last, so these win over the editor bindings while it is open)
   { "keys": ["down"], "command": "completion.select_next", "when": "completion_visible" },
   { "keys": ["up"], "command": "completion.select_prev", "when": "completion_visible" },
