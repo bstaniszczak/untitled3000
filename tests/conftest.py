@@ -13,6 +13,11 @@ def pytest_configure(config: pytest.Config) -> None:
         "wsl_integration: runs programs inside a running WSL distribution "
         "(skipped without one; deselect with -m 'not wsl_integration')",
     )
+    config.addinivalue_line(
+        "markers",
+        "docker_integration: talks to a real Docker engine, read-only (opt-in: set "
+        "U3K_TEST_DOCKER=1; never starts, stops or builds anything)",
+    )
 
 
 def find_rg() -> str | None:

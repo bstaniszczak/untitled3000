@@ -1,0 +1,180 @@
+"""core/docker: compose config / ps parsing, where the CLI runs, editor ↔ container paths."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from untitled3000.core.docker import (
+    BindMount,
+    ComposeError,
+    ComposeService,
+    ContainerMapper,
+    DockerPlace,
+    docker_argv,
+    docker_place,
+    find_compose_file,
+    parse_compose_config,
+    parse_ps,
+)
+
+IS_WINDOWS = sys.platform == "win32"
+
+
+def _config(source: str, *, extra_binds: list[dict[str, object]] | None = None) -> str:
+    """The shape Docker Desktop 28.4 / Compose v2.39 prints (measured)."""
+    return json.dumps(
+        {
+            "name": "shop",
+            "services": {
+                "web": {
+                    "build": {"context": "."},
+                    "image": "shop-web",
+                    "working_dir": "/app",
+                    "command": ["python", "manage.py", "runserver", "0.0.0.0:8000"],
+                    "volumes": [
+                        {"type": "bind", "source": source, "target": "/app", "bind": {}},
+                        {"type": "volume", "source": "data", "target": "/data", "volume": {}},
+                        *(extra_binds or []),
+                    ],
+                    "ports": [
+                        {"mode": "ingress", "target": 8000, "published": "8000", "protocol": "tcp"},
+                        {
+                            "mode": "ingress",
+                            "host_ip": "127.0.0.1",
+                            "target": 5678,
+                            "published": "5678",
+                            "protocol": "tcp",
+                        },
+                    ],
+                },
+                "db": {"image": "postgres:16", "command": None},
+            },
+        }
+    )
+
+
+def test_parse_compose_config() -> None:
+    project = parse_compose_config(_config("/home/me/shop"))
+    assert project.name == "shop" and project.service_names == ["db", "web"]
+    web = project.service("web")
+    assert web is not None and web.build and web.working_dir == "/app"
+    assert web.command == ("python", "manage.py", "runserver", "0.0.0.0:8000")
+    assert web.binds == (BindMount("/home/me/shop", "/app"),)  # the named volume has no host side
+    assert [(p.target, p.published, p.host_ip) for p in web.ports] == [
+        (8000, "8000", ""),
+        (5678, "5678", "127.0.0.1"),
+    ]
+    db = project.service("db")
+    assert db is not None and not db.build and db.command == () and db.binds == ()
+
+
+def test_parse_compose_config_rejects_garbage() -> None:
+    with pytest.raises(ComposeError):
+        parse_compose_config("no json")
+    with pytest.raises(ComposeError):
+        parse_compose_config("[1]")
+
+
+def test_parse_ps_lines_and_array() -> None:
+    a = {
+        "ID": "abc",
+        "Name": "shop-web-1",
+        "Service": "web",
+        "State": "running",
+        "Status": "Up 3 minutes (healthy)",
+        "Health": "healthy",
+        "ExitCode": 0,
+        "Image": "shop-web",
+        "Publishers": [
+            {"URL": "127.0.0.1", "TargetPort": 5678, "PublishedPort": 5678, "Protocol": "tcp"}
+        ],
+    }
+    b = {"ID": "def", "Name": "shop-db-1", "Service": "db", "State": "exited", "ExitCode": 1}
+    lines = json.dumps(a) + "\n" + json.dumps(b) + "\n"
+    for text in (lines, json.dumps([a, b]), lines.encode()):
+        states = parse_ps(text)
+        assert [s.service for s in states] == ["db", "web"]
+        web = states[1]
+        assert web.running and web.health == "healthy" and web.ports[0].published == "5678"
+        assert not states[0].running and states[0].exit_code == 1
+    assert parse_ps("") == [] and parse_ps("\n") == []
+    with pytest.raises(ComposeError):
+        parse_ps("{oops")
+
+
+def test_find_compose_file(tmp_path: Path) -> None:
+    assert find_compose_file(tmp_path) is None
+    (tmp_path / "docker-compose.yml").write_text("services: {}\n")
+    assert find_compose_file(tmp_path) == tmp_path / "docker-compose.yml"
+    (tmp_path / "compose.yaml").write_text("services: {}\n")
+    assert find_compose_file(tmp_path) == tmp_path / "compose.yaml"
+
+
+def test_place_and_argv_on_the_host(tmp_path: Path) -> None:
+    place = docker_place(tmp_path)
+    assert not place.in_wsl
+    argv, cwd = docker_argv(place, ["compose", "ps"])
+    assert argv == ["docker", "compose", "ps"] and cwd == str(tmp_path)
+
+
+def test_place_and_argv_inside_wsl() -> None:
+    place = docker_place(r"\\wsl.localhost\Ubuntu-22.04\home\me\shop")
+    assert place == DockerPlace("Ubuntu-22.04", "/home/me/shop")
+    argv, cwd = docker_argv(place, ["compose", "ps"], wsl_exe="wsl.exe")
+    assert cwd is None
+    assert argv[:4] == ["wsl.exe", "-d", "Ubuntu-22.04", "--cd"]
+    assert argv[-4:] == ["/home/me/shop", "docker", "compose", "ps"]
+
+
+def _web(source: str, *more: BindMount) -> ComposeService:
+    return ComposeService("web", binds=(BindMount(source, "/app"), *more))
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows paths")
+def test_mapper_windows_project() -> None:
+    m = ContainerMapper.for_service(
+        _web(r"D:\Work\Shop", BindMount(r"D:\Work\Shop\conf", "/etc/conf", True)),
+        docker_place(r"D:\Work\Shop"),
+    )
+    # the most specific mount first
+    assert m.path_mappings() == [
+        {"localRoot": r"D:\Work\Shop\conf", "remoteRoot": "/etc/conf"},
+        {"localRoot": r"D:\Work\Shop", "remoteRoot": "/app"},
+    ]
+    assert m.to_container(r"d:\work\shop\shop\Views.py") == "/app/shop/Views.py"
+    assert m.to_container(r"D:\Work\Shop\conf\a.ini") == "/etc/conf/a.ini"
+    assert m.to_container(r"D:\Work\Shop") == "/app"
+    assert m.to_container(r"D:\Work\Shopping\x.py") is None  # a prefix, not a parent
+    assert m.to_container(r"C:\elsewhere\x.py") is None
+    assert m.to_editor("/app/shop/views.py") == Path(r"D:\Work\Shop\shop\views.py")
+    assert m.to_editor("/usr/lib/python3.12/os.py") is None
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="UNC paths")
+def test_mapper_wsl_project() -> None:
+    """Inside WSL compose reports Linux sources; the editor works with UNC paths."""
+    place = docker_place(r"\\wsl.localhost\Ubuntu-22.04\home\me\shop")
+    m = ContainerMapper.for_service(_web("/home/me/shop"), place)
+    unc = r"\\wsl.localhost\Ubuntu-22.04\home\me\shop"
+    assert m.path_mappings() == [{"localRoot": unc, "remoteRoot": "/app"}]
+    assert m.to_container(unc + r"\shop\views.py") == "/app/shop/views.py"
+    assert m.to_container(r"\\wsl$\Ubuntu-22.04\home\me\shop\a.py") == "/app/a.py"
+    assert m.to_editor("/app/shop/views.py") == Path(unc + r"\shop\views.py")
+
+
+@pytest.mark.skipif(IS_WINDOWS, reason="POSIX paths")
+def test_mapper_posix_project() -> None:
+    m = ContainerMapper.for_service(_web("/home/me/shop"), docker_place("/home/me/shop"))
+    assert m.path_mappings() == [{"localRoot": "/home/me/shop", "remoteRoot": "/app"}]
+    assert m.to_container("/home/me/shop/shop/views.py") == "/app/shop/views.py"
+    assert m.to_container("/home/me/Shop/x.py") is None  # case-sensitive here
+    assert m.to_editor("/app/x.py") == Path("/home/me/shop/x.py")
+
+
+def test_mapper_without_binds() -> None:
+    m = ContainerMapper.for_service(ComposeService("db"), DockerPlace(None, "/x"))
+    assert m.empty and m.path_mappings() == [] and m.to_container("/x/a.py") is None
