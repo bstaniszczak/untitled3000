@@ -79,3 +79,34 @@ talks to. They share one wx-free contract (ARCHITECTURE §9b):
 
 What is known about Claude Code's side and what is marked `UNVERIFIED` is listed in the
 module docstring — re-check it against the pinned CLI version before relying on it.
+
+## The Claude actions (`ui/bridge/actions/`)
+
+A subsystem like any other (`subsystem.py`): the *Claude* submenu through
+`add_editor_menu`, the prompt box (`prompt_bar.py`, a strip added below the find panel in
+`frame.center`'s sizer), the context key `claude_available`, the commands `claude.ask`,
+`claude.run_preset` (`name`; none = a picker) and `claude.mention_selection`. Its
+per-window object is `frame.ext.get("claude_actions")` (`actions.py`); the pure part —
+the scope at the caret, presets, placeholders, history, target choice — is `model.py`.
+
+The scope: the main selection, else the innermost function / method / class … containing
+the caret in `frame.symbols` (LSP `documentSymbol`, else the Python / Markdown outline;
+requested with a callback, never waited for), else the caret's line.
+
+It finds the other subsystems by name when an action runs and works without them (a
+status-bar hint, a `RefusingPromptSink`):
+
+| Service | Used as |
+|---|---|
+| `claude_targets` | a `TargetRegistry`: `for_project(frame.project_root)` (oldest first), `get(terminal_id)` to check the target still runs before sending |
+| `terminal` | a `PromptSink`: `send_when_idle(target, text, queue=True) -> SendResult` (or a `prompt_sink` attribute holding one); optional `reveal(terminal_id, *, focus: bool)` brings that terminal to the front |
+| `claude_bridge` | `at_mention(target, path, line_start, line_end)` — `path` the editor path (map it with `target.mapper`), lines **0-based, inclusive** |
+| command `terminal.new_claude` | offered by the "Start Claude Code in the terminal first" status message when it is registered |
+
+Sending = `at_mention` (when the bridge is there and the file has a path), then
+`send_when_idle`; `sent` / `queued` / `refused` end up in the status bar, and the terminal
+is revealed unless refused. Several targets: the one used last while it runs, else a quick
+panel (newest first).
+
+Tests: `tests/ui/test_claude_actions_model.py` (pure), `tests/ui/test_claude_actions.py`
+(fakes of the three services provided through `frame.ext`).

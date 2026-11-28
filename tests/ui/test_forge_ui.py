@@ -426,7 +426,8 @@ def test_threads_at_mapped_lines_of_the_buffer(u3k, tmp_path: Path) -> None:
     ids = [e.command for e in editor_menu.entries(u3k, view) if e is not None]
     assert "forge.add_comment" in ids and "forge.reply" not in ids
     view.GotoLine(4)
-    ids = [e.command for e in editor_menu.entries(u3k, view) if e is not None]
+    # (commands only: subsystems' submenus such as Claude follow the review group)
+    ids = [e.command for e in editor_menu.entries(u3k, view) if e and e.children is None]
     assert ids[-4:] == ["forge.add_comment", "forge.reply", "forge.resolve", "forge.thread_actions"]
     # next / previous thread
     view.GotoLine(0)

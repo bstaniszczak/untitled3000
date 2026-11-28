@@ -10,7 +10,11 @@ A right-click in the text (or the menu key, **Shift+F10**) opens the editor's me
 - **git** on a changed line (a mark in the change gutter): *Stage Hunk*, *Discard Hunk*;
 - **code review** in a file of the checked-out pull / merge request: *Comment on Line /
   Selection…*, and on a line with a review thread *Reply*, *Resolve*, *Apply Suggestion*
-  (when it has one) and *Thread Actions…* (see [Code review](code-review.md)).
+  (when it has one) and *Thread Actions…* (see [Code review](code-review.md));
+- **Claude ▸** in a saved file: prompt presets (*Explain this*, *Write tests* …), *Ask
+  Claude…* and *Mention Selection in Claude Code* about the function / method / class at
+  the caret or the selection, sent to Claude Code in the terminal (see
+  [Claude actions](claude-actions.md)).
 
 A right-click outside the selection first moves the caret there, so these act on the
 clicked line; inside the selection the selection is kept (e.g. a comment on the selected
