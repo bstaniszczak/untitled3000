@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from untitled3000.core import jsonc
+from untitled3000.core.paths import package_data_dir
+from untitled3000.core.settings import Settings, parse_settings_object
+from untitled3000.services.micropython import (
+    DeviceInfo,
+    MicroPythonSettings,
+    PortError,
+    PortInfo,
+    open_link,
+    resolve_port,
+    settings_from,
+    stub_advice,
+)
+from untitled3000.services.micropython.ports import guess_board
+from untitled3000.services.micropython.stubs import board_name
+
+
+def test_guess_board() -> None:
+    assert guess_board(0x2E8A, 0x0005) == ("Raspberry Pi Pico (MicroPython)", 95)
+    assert guess_board(0x2E8A, 0x1234)[1] == 80
+    assert guess_board(0xF055, 0x9802)[1] == 100
+    assert guess_board(0x10C4, 0xEA60)[1] == 60
+    assert guess_board(0x1234, 0x5678) == (None, 20)
+    assert guess_board(None, None) == (None, 0)
+
+
+def _port(dev: str, vid: int | None = None, pid: int | None = None) -> PortInfo:
+    board, score = guess_board(vid, pid)
+    return PortInfo(dev, "desc", vid, pid, board=board, score=score)
+
+
+def test_resolve_port() -> None:
+    ports = [_port("COM1"), _port("COM3", 0x1234, 1), _port("COM7", 0x2E8A, 5)]
+    assert resolve_port("auto", ports) == "COM7"
+    assert resolve_port("", ports) == "COM7"
+    assert resolve_port("COM9", ports) == "COM9"
+    assert resolve_port("auto", [_port("COM1"), _port("COM3", 0x1234, 1)]) == "COM3"
+    assert resolve_port("auto", [_port("COM1")]) is None
+    assert resolve_port("auto", [PortInfo("fake:x", "f", score=90)]) is None
+
+
+def test_port_info_label() -> None:
+    p = _port("COM7", 0x2E8A, 5)
+    assert p.likely_micropython and p.usb_id == "2e8a:0005"
+    assert p.label == "COM7 — Raspberry Pi Pico (MicroPython) (2e8a:0005)"
+    assert PortInfo("COM1", "Communications Port").label == "COM1 — Communications Port"
+
+
+def test_open_link_errors() -> None:
+    with pytest.raises(PortError, match="no such fake"):
+        open_link("fake:nobody")
+    with pytest.raises(PortError, match="socket://host:port"):
+        open_link("socket://nohost")
+    with pytest.raises(PortError):
+        open_link("socket://127.0.0.1:1")  # nothing listens
+    with pytest.raises(PortError):
+        open_link("COM250")
+
+
+def test_settings_defaults_match_the_shipped_file() -> None:
+    data = parse_settings_object(jsonc.load(package_data_dir() / "default_settings.jsonc"))
+    s = Settings()
+    s.set_layer("default", data)
+    shipped = settings_from(s.get)
+    assert shipped == settings_from(lambda k, d: d)
+    assert shipped.port == "auto" and shipped.baudrate == 115200
+    assert "typings/" in shipped.sync_exclude
+    assert shipped.run_timeout is None
+
+
+def test_settings_project_overrides_and_validation(tmp_path: Path) -> None:
+    values = {
+        "micropython.port": "COM5",
+        "micropython.baudrate": "fast",
+        "micropython.run_timeout_s": 30,
+    }
+    s = settings_from(
+        lambda k, d: values.get(k, d),
+        {"sync_root": "firmware", "device_root": "/app", "sync_exclude": "*.md", "port": 7},
+    )
+    assert s.port == "COM5"  # project value of the wrong type → the user value stays
+    assert s.baudrate == 115200
+    assert s.run_timeout == 30.0
+    assert s.sync_exclude == ("*.md",)
+    assert s.local_root(tmp_path) == tmp_path / "firmware"
+    m = s.mapper(tmp_path, stdin_path=tmp_path / "x.py")
+    assert m.to_local("/app/lib/a.py") == tmp_path / "firmware" / "lib" / "a.py"
+    assert m.to_local("<stdin>") == tmp_path / "x.py"
+    assert MicroPythonSettings().local_root(tmp_path) == tmp_path
+
+
+def _info(platform: str, machine: str, version: tuple[int, int, int] = (1, 24, 1)) -> DeviceInfo:
+    return DeviceInfo("micropython", version, machine, platform, has_hashlib=True)
+
+
+def test_stub_advice() -> None:
+    a = stub_advice(_info("rp2", "Raspberry Pi Pico W with RP2040"))
+    assert a.package == "micropython-rp2-stubs"
+    assert a.requirement == "micropython-rp2-stubs==1.24.*"
+    assert a.board_package == "micropython-rp2-rpi_pico_w-stubs"
+    assert any("--target typings" in c for c in a.install_commands)
+    assert a.pyright_settings["basedpyright"]["analysis"]["stubPath"] == "typings"
+    assert "micropython-rp2-stubs==1.24.*" in a.text and "sync_exclude" in a.text
+    b = stub_advice(_info("pyboard", "PYBv1.1 with STM32F405RG", (1, 22, 0)))
+    assert b.package == "micropython-stm32-stubs" and b.version == "1.22"
+    assert b.board_package == "micropython-stm32-pybv11-stubs"
+    c = stub_advice(_info("esp32", "Generic ESP32S3 module with ESP32S3"))
+    assert c.board_package == "micropython-esp32-esp32_generic_s3-stubs"
+    d = stub_advice(_info("renesas-ra", "Some RA board"))
+    assert d.package == "micropython-renesas_ra-stubs" and d.board_package is None
+
+
+def test_board_names() -> None:
+    assert board_name("Raspberry Pi Pico2 with RP2350") == "rpi_pico2"
+    assert board_name("Raspberry Pi Pico 2 W with RP2350") == "rpi_pico2_w"
+    assert board_name("Raspberry Pi Pico with RP2040") == "rpi_pico"
+    assert board_name("Generic ESP32 module with ESP32") == "esp32_generic"
+    assert board_name("unknown") is None

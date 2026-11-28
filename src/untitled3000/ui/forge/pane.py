@@ -1,0 +1,529 @@
+"""Code Review pane (dockable AUI pane ``review``; caption "Pull Requests" / "Merge
+Requests" by provider): the repository's pull / merge requests and the selected one's
+details.
+
+Header (provider · repository, or why code review is not available with the CLI's hint),
+filter (open / mine / review requested / assigned / closed / merged), refresh, Create…;
+the list (the **current branch's** pull / merge request first, marked ●, then the page;
+"Load more" for the next page); actions (Open in Browser, Check Out, Ready / Draft,
+Merge…); the details page (``wx.html``): state, branches, reviewers and approvals,
+checks / pipeline with links, the description rendered from Markdown, every review
+thread (also outdated ones: *open* goes to the line they were made on) with reply /
+resolve links, and the conversation with "add a comment".
+
+Controls are created on first show (startup budget); ``wx.html`` is imported then.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import TYPE_CHECKING, Any
+
+import wx
+
+from untitled3000.core.theme import Theme
+from untitled3000.ui.editor.styling import colour
+from untitled3000.ui.forge import LazyModule
+
+if TYPE_CHECKING:
+    from untitled3000.services.forge import ChangedFile, ChangeRequest, Comment, ReviewThread
+    from untitled3000.services.forge.models import ListFilter
+    from untitled3000.ui.forge import dialogs, model
+    from untitled3000.ui.forge.bridge import ForgeBridge
+    from untitled3000.ui.forge.hub import ForgeState
+    from untitled3000.ui.forge.model import Colours
+    from untitled3000.ui.main_frame import MainFrame
+
+else:
+    dialogs = LazyModule("untitled3000.ui.forge.dialogs")
+    model = LazyModule("untitled3000.ui.forge.model")
+
+log = logging.getLogger(__name__)
+
+
+def _render_markdown(text: str) -> str:
+    from untitled3000.core.markdown.render import render
+
+    return render(text).html if text.strip() else ""
+
+
+class ReviewPane(wx.Panel):
+    def __init__(self, parent: wx.Window, frame: MainFrame) -> None:
+        super().__init__(parent)
+        self.frame = frame
+        self._built = False
+        self._theme: Theme | None = None
+        self.filter: ListFilter = "open"
+        self.rows: list[ChangeRequest] = []  # what the list shows, in order
+        self.cursor: str | None = None  # next page
+        self.selected: ChangeRequest | None = None  # with full details once loaded
+        self.threads: list[ReviewThread] = []  # of ``selected``
+        self.comments: list[Comment] = []
+        self.files: list[ChangedFile] | None = None  # of ``selected``; None = loading
+        self.html = ""  # the details page shown (tests)
+        self._body_html = ""  # the selected one's description as HTML
+        self.loading_list = False
+        self.list_loaded = False  # the list was loaded for the shown repository
+        self.loading_details = False
+        self._fs_key: str | None = None
+        self._fs_version = -1
+        self._list_gen = 0
+        self._details_gen = 0
+        self._want: int | None = None  # number to select once the list is loaded
+        self._caption = ""
+        self._colours: Colours = model.Colours()
+
+    @property
+    def bridge(self) -> ForgeBridge:
+        return self.frame.forge
+
+    @property
+    def built(self) -> bool:
+        return self._built
+
+    # -- building ---------------------------------------------------------------------------
+    def ensure_built(self) -> None:
+        if self._built:
+            return
+        self._built = True
+        import wx.html
+
+        self.Freeze()
+        self.header = wx.StaticText(self, label="")
+        self.header.SetFont(self.header.GetFont().Bold())
+        self.hint = wx.StaticText(self, label="")
+        self.choice = wx.Choice(self, choices=[label for _, label in model.FILTERS])
+        self.choice.SetSelection(0)
+        self.choice.Bind(wx.EVT_CHOICE, self._on_filter)
+        self.buttons: dict[str, wx.Button] = {}
+        top = wx.BoxSizer(wx.HORIZONTAL)
+        top.Add(self.choice, 1, wx.RIGHT, 2)
+        for name, label, tip in (
+            ("refresh", "↻", "Reload the list and the details"),
+            ("create", "Create…", "Create a pull / merge request from the current branch"),
+        ):
+            top.Add(self._button(name, label, tip), 0, wx.LEFT, 2)
+        self.list = wx.ListCtrl(
+            self, style=wx.LC_REPORT | wx.LC_SINGLE_SEL | wx.BORDER_NONE, size=(-1, 150)
+        )
+        for i, (title, width) in enumerate(
+            (("", 52), ("Title", 220), ("Author", 80), ("Updated", 80))
+        ):
+            self.list.InsertColumn(i, title, width=width)
+        self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_selected)
+        self.more = wx.Button(self, label="Load more", style=wx.BU_EXACTFIT)
+        self.more.Bind(wx.EVT_BUTTON, lambda e: self.load_list(more=True))
+        self.more.Hide()
+        acts = wx.BoxSizer(wx.HORIZONTAL)
+        for name, label, tip in (
+            ("browser", "Browser", "Open the selected one in the browser"),
+            ("checkout", "Check Out", "Check out its branch (asks when you have changes)"),
+            ("draft", "Draft", "Mark it ready for review / convert it to a draft"),
+            ("merge", "Merge…", "Merge it (asks for the method)"),
+        ):
+            acts.Add(self._button(name, label, tip), 0, wx.RIGHT, 2)
+        self.details = wx.html.HtmlWindow(self, style=wx.html.HW_SCROLLBAR_AUTO | wx.BORDER_NONE)
+        self.details.Bind(wx.html.EVT_HTML_LINK_CLICKED, self._on_link)
+        s = wx.BoxSizer(wx.VERTICAL)
+        s.Add(self.header, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 6)
+        s.Add(self.hint, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 6)
+        s.Add(top, 0, wx.EXPAND | wx.ALL, 3)
+        s.Add(self.list, 1, wx.EXPAND)
+        s.Add(self.more, 0, wx.ALL, 2)
+        s.Add(acts, 0, wx.EXPAND | wx.ALL, 3)
+        s.Add(self.details, 2, wx.EXPAND)
+        self.SetSizer(s)
+        if self._theme is not None:
+            self.apply_theme(self._theme)
+        self.Thaw()
+        self.state_changed()
+
+    def _button(self, name: str, label: str, tip: str) -> wx.Button:
+        b = wx.Button(self, label=label, style=wx.BU_EXACTFIT)
+        b.SetToolTip(tip)
+        b.Bind(wx.EVT_BUTTON, lambda e, n=name: self.on_button(n))
+        self.buttons[name] = b
+        return b
+
+    def apply_theme(self, theme: Theme) -> None:
+        self._theme = theme
+        bg = theme.color("chrome_background", theme.color("background"))
+        fg = theme.color("chrome_foreground", theme.color("foreground"))
+        self._colours = model.Colours(
+            fg=theme.color("foreground"),
+            bg=theme.color("background"),
+            dim=theme.color("palette_hint", "#8b949e"),
+            link=theme.color("review_link", "#58a6ff"),
+            ok=theme.color("git_added", "#3fb950"),
+            bad=theme.color("git_deleted", "#f85149"),
+            warn=theme.color("diagnostic_warning", "#d29922"),
+            box=theme.color("review_background", theme.color("line_highlight", "#2a2d2e")),
+        )
+        if not self._built:
+            return
+        self.SetBackgroundColour(colour(bg))
+        for w in (self.header, self.hint):
+            w.SetBackgroundColour(colour(bg))
+            w.SetForegroundColour(colour(fg))
+        tree_bg = theme.color("sidebar_background", bg)
+        self.list.SetBackgroundColour(colour(tree_bg))
+        self.list.SetForegroundColour(colour(theme.color("sidebar_foreground", fg)))
+        self._show_details()
+
+    # -- state ------------------------------------------------------------------------------
+    @property
+    def fs(self) -> ForgeState | None:
+        return self.bridge.fs
+
+    def update_caption(self) -> None:
+        fs = self.fs
+        title = model.pane_title(fs.kind if fs is not None else None)
+        if title != self._caption:
+            self._caption = title
+            p = self.frame.panes.pane("review")
+            if p.IsOk():
+                p.Caption(title)
+                self.frame.panes.mgr.Update()
+
+    def state_changed(self) -> None:
+        """The window's forge state changed (opened, current branch's PR, threads …)."""
+        if not self._built:
+            return
+        fs = self.fs
+        self.update_caption()
+        self._show_header()
+        key = fs.key if fs is not None and fs.ok else None
+        if key != self._fs_key:
+            self._fs_key = key
+            self._fs_version = fs.version if fs is not None else -1
+            self.rows, self.cursor, self.selected = [], None, None
+            self.list_loaded = False
+            self.threads, self.comments, self.files = [], [], None
+            self._fill_list()
+            if key is not None and self.bridge.pane_shown():
+                self.load_list()
+            self._show_details()
+            return
+        if fs is not None and fs.version != self._fs_version:
+            self._fs_version = fs.version
+            self._fill_list()  # the current branch's one may have changed
+            sel = self.selected
+            if sel is not None and fs.current is not None and fs.current.number == sel.number:
+                self.load_details(sel.number)
+
+    def _show_header(self) -> None:
+        fs = self.fs
+        hint = ""
+        if fs is None:
+            text = "No git repository in this window"
+            if not self.bridge.hub.enabled():
+                text = "Code review is turned off (forge.enabled)"
+        elif fs.ok and fs.repo is not None:
+            text = f"{model.provider_name(fs.kind)} · {fs.repo.ref.path}"
+            if fs.busy:
+                hint = fs.busy
+            elif fs.error:
+                hint = f"Refresh failed: {fs.error}"
+            elif fs.pending is not None:
+                hint = f"Your pending review: {fs.pending.comments_count} comment(s)"
+        elif fs.status in ("idle", "opening"):
+            text = "Loading…"
+        elif fs.problem is not None:
+            text, hint = fs.problem.message, fs.problem.hint
+        else:
+            text = "Code review is not available"
+        if self.header.GetLabel() != text:
+            self.header.SetLabel(text)
+        if self.hint.GetLabel() != hint:
+            self.hint.SetLabel(hint)
+            self.hint.Wrap(max(120, self.GetClientSize().width - 12))
+        ok = fs is not None and fs.ok
+        for name in ("create", "refresh"):
+            self.buttons[name].Enable(ok or name == "refresh")
+        self.choice.Enable(ok)
+        self.Layout()
+
+    def header_text(self) -> str:
+        return f"{self.header.GetLabel()}\n{self.hint.GetLabel()}".strip() if self._built else ""
+
+    def sync(self) -> None:
+        """Shown: load the list if it is not loaded yet."""
+        if not self._built:
+            return
+        self.state_changed()
+        fs = self.fs
+        if fs is not None and fs.ok and not self.list_loaded and not self.loading_list:
+            self.load_list()
+
+    def reload(self) -> None:
+        if not self._built:
+            return
+        self.load_list()
+        if self.selected is not None:
+            self.load_details(self.selected.number)
+
+    def after_operation(self) -> None:
+        if self._built and self.bridge.pane_shown():
+            self.reload()
+
+    # -- list -------------------------------------------------------------------------------
+    def set_filter(self, name: ListFilter) -> None:
+        idx = next((i for i, (f, _) in enumerate(model.FILTERS) if f == name), 0)
+        if self._built:
+            self.choice.SetSelection(idx)
+        self.filter = model.FILTERS[idx][0]
+        self.load_list()
+
+    def _on_filter(self, evt: wx.CommandEvent) -> None:
+        self.filter = model.FILTERS[max(0, self.choice.GetSelection())][0]
+        self.load_list()
+
+    def load_list(self, *, more: bool = False) -> None:
+        fs = self.fs
+        if not self._built or fs is None or not fs.ok or fs.repo is None:
+            return
+        repo = fs.repo
+        self._list_gen += 1
+        gen = self._list_gen
+        self.loading_list = True
+        cursor = self.cursor if more else None
+        filt = self.filter
+
+        def done(page: Any) -> None:
+            if gen != self._list_gen or not self:
+                return
+            self.loading_list = False
+            self.list_loaded = True
+            items = list(page.items)
+            self.rows = (self.rows if more else []) + [
+                c for c in items if all(r.number != c.number for r in self.rows if more)
+            ]
+            self.cursor = page.next_cursor
+            self._fill_list()
+            want = self._want
+            if want is not None:
+                self._want = None
+                self.select_number(want)
+            elif self.selected is None and not more:
+                cur = self.fs.current if self.fs is not None else None
+                if cur is not None:
+                    self.select_number(cur.number)
+
+        def failed(exc: BaseException) -> None:
+            if gen != self._list_gen:
+                return
+            self.loading_list = False
+            self.list_loaded = True  # no retry loop: ↻ / the filter load it again
+            self.bridge.report(exc)
+
+        self.bridge.hub.run(
+            fs,
+            repo.list_change_requests(filt, cursor=cursor),
+            on_done=done,
+            on_error=failed,
+            reload=False,
+        )
+
+    def shown_rows(self) -> list[tuple[ChangeRequest, bool]]:
+        """(change request, is the current branch's) in list order: the current one first."""
+        fs = self.fs
+        cur = fs.current if fs is not None and fs.ok else None
+        out: list[tuple[ChangeRequest, bool]] = []
+        if cur is not None:
+            out.append((cur, True))
+        out.extend((c, False) for c in self.rows if cur is None or c.number != cur.number)
+        return out
+
+    def _fill_list(self) -> None:
+        if not self._built:
+            return
+        lst = self.list
+        lst.Freeze()
+        lst.DeleteAllItems()
+        bold = lst.GetFont().Bold()
+        sel_index = -1
+        for i, (cr, current) in enumerate(self.shown_rows()):
+            lst.InsertItem(i, ("● " if current else "") + cr.ref)
+            lst.SetItem(i, 1, model.list_label(cr).removeprefix(cr.ref + " "))
+            lst.SetItem(i, 2, cr.author)
+            lst.SetItem(i, 3, model.relative_time(cr.updated))
+            lst.SetItemData(i, cr.number)
+            if current:
+                lst.SetItemFont(i, bold)
+            if self.selected is not None and cr.number == self.selected.number:
+                sel_index = i
+        if sel_index >= 0:
+            lst.SetItemState(sel_index, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED)
+        lst.Thaw()
+        self.more.Show(self.cursor is not None)
+        self.Layout()
+
+    def list_texts(self) -> list[str]:
+        """What the list shows (tests): ``"● #7 Title"``."""
+        if not self._built:
+            return []
+        n = self.list.GetItemCount()
+        return [f"{self.list.GetItemText(i, 0)} {self.list.GetItemText(i, 1)}" for i in range(n)]
+
+    def select_number(self, number: int, *, reload: bool = False) -> None:
+        """Select ``number`` in the list (loading its details); a change request not in the
+        list (e.g. just created) is fetched and put first."""
+        if not self._built:
+            self._want = number
+            return
+        if reload and self.loading_list:
+            self._want = number
+        rows = self.shown_rows()
+        idx = next((i for i, (c, _) in enumerate(rows) if c.number == number), -1)
+        if idx < 0:
+            if reload:
+                self._want = number
+                self.load_list()
+            else:
+                self.load_details(number)
+            return
+        self.list.SetItemState(idx, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED)
+        self.list.EnsureVisible(idx)
+        if self.selected is None or self.selected.number != number or reload:
+            self.selected = rows[idx][0]
+            self.load_details(number)
+
+    def _on_selected(self, evt: wx.ListEvent) -> None:
+        number = int(self.list.GetItemData(evt.GetIndex()))
+        if self.selected is not None and self.selected.number == number:
+            return
+        cr = next((c for c, _ in self.shown_rows() if c.number == number), None)
+        self.selected = cr
+        self.load_details(number)
+
+    # -- details ----------------------------------------------------------------------------
+    def load_details(self, number: int) -> None:
+        fs = self.fs
+        if not self._built or fs is None or not fs.ok or fs.repo is None:
+            return
+        repo = fs.repo
+        self._details_gen += 1
+        gen = self._details_gen
+        self.loading_details = True
+
+        async def work() -> tuple[Any, ...]:
+            full = await repo.get(number)
+            threads = await repo.threads(full)
+            comments = await repo.comments(full)
+            files = await repo.files(full)
+            body = await asyncio.to_thread(_render_markdown, full.body)
+            return full, threads, comments, body, files
+
+        def done(result: tuple[Any, ...]) -> None:
+            if gen != self._details_gen or not self:
+                return
+            self.loading_details = False
+            full, threads, comments, body, files = result
+            self.selected = full
+            self.threads, self.comments = list(threads), list(comments)
+            self.files = list(files)
+            self._body_html = body
+            self._show_details()
+
+        def failed(exc: BaseException) -> None:
+            if gen != self._details_gen:
+                return
+            self.loading_details = False
+            self.bridge.report(exc)
+
+        self.bridge.hub.run(fs, work(), on_done=done, on_error=failed, reload=False)
+
+    def _show_details(self) -> None:
+        if not self._built:
+            return
+        fs = self.fs
+        cr = self.selected
+        if fs is not None and not fs.ok and fs.problem is not None:
+            page = model.message_html(fs.problem.message, fs.problem.hint, self._colours)
+        elif cr is None:
+            msg = "Select a pull / merge request." if fs is not None and fs.ok else ""
+            page = model.message_html(msg, "", self._colours)
+        else:
+            cur = fs is not None and fs.current is not None and fs.current.number == cr.number
+            page = model.details_html(
+                cr,
+                self.threads,
+                self.comments,
+                body_html=self._body_html,
+                colours=self._colours,
+                current=cur,
+                files=self.files,
+            )
+        self.html = page
+        self.details.SetPage(page)
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        cr = self.selected
+        has = cr is not None
+        is_open = cr is not None and cr.is_open
+        self.buttons["browser"].Enable(has)
+        self.buttons["checkout"].Enable(is_open)
+        self.buttons["merge"].Enable(is_open)
+        self.buttons["draft"].Enable(is_open)
+        self.buttons["draft"].SetLabel("Ready" if cr is not None and cr.draft else "Draft")
+
+    # -- actions ----------------------------------------------------------------------------
+    def on_button(self, name: str) -> None:
+        b = self.bridge
+        cr = self.selected
+        if name == "refresh":
+            b.refresh()
+        elif name == "create":
+            b.create()
+        elif cr is None:
+            return
+        elif name == "browser":
+            b.open_in_browser(cr)
+        elif name == "checkout":
+            b.checkout(cr)
+        elif name == "draft":
+            b.set_draft(cr, not cr.draft)
+        elif name == "merge":
+            b.merge(cr)
+
+    def _on_link(self, evt: Any) -> None:
+        self.click_link(evt.GetLinkInfo().GetHref())
+
+    def click_link(self, href: str) -> None:
+        b = self.bridge
+        fs, cr = self.fs, self.selected
+        if not href.startswith("u3k:"):
+            if href:
+                dialogs.open_url(href)
+            return
+        if fs is None or cr is None:
+            return
+        parts = href.split(":")
+        try:
+            if parts[1] == "general":
+                b.general_comment(fs, cr)
+            elif parts[1] == "thread":
+                t = self.threads[int(parts[2])]
+                act = parts[3]
+                if act == "open":
+                    b.open_thread(fs, cr, t)
+                elif act == "reply":
+                    b.reply(fs, cr, t)
+                elif act == "resolve":
+                    b.set_resolved(fs, cr, t, not t.resolved)
+            elif parts[1] == "file" and self.files is not None:
+                f = self.files[int(parts[2])]
+                if parts[3] == "open":
+                    b.open_changed_file(fs, cr, f)
+                elif parts[3] == "diff":
+                    b.show_patch(cr, f)
+            elif parts[1] == "comment":
+                c = self.comments[int(parts[2])]
+                if parts[3] == "edit":
+                    b.edit(fs, cr, c)
+                elif parts[3] == "delete":
+                    b.delete(fs, cr, c)
+        except (IndexError, ValueError):
+            log.warning("bad link %r", href)

@@ -1,0 +1,222 @@
+"""Tab commands behind the tab context menu: close this / others / to the right / unmodified /
+with deleted files.
+
+A *group* is one tab bar of the editor area (splits make several, ``ui/tabs.py``), so
+"others" and "to the right" stay inside the group of the target tab. The target is the
+clicked tab (menu, ``index`` argument = page index in the shown notebook) or the active tab
+(palette, keys).
+
+Closing asks **once** about every modified tab (Save / Don't Save / Cancel); nothing is ever
+discarded silently. Pinned tabs don't exist yet — when they do, ``others`` / ``right`` should
+skip them (``select``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+import wx
+
+from untitled3000.core.async_bridge import run_async
+from untitled3000.ui.editor.page import EditorPage
+from untitled3000.ui.lazy_tabs import TabPlaceholder
+
+if TYPE_CHECKING:
+    from untitled3000.ui.main_frame import MainFrame
+    from untitled3000.ui.tabs import EditorTabs
+
+type CloseKind = Literal["close", "others", "right", "unmodified", "deleted"]
+
+# (command id, kind) in menu order; None = separator
+MENU: tuple[tuple[str, CloseKind] | None, ...] = (
+    ("tab.close", "close"),
+    ("tab.close_others", "others"),
+    None,
+    ("tab.close_right", "right"),
+    ("tab.close_unmodified", "unmodified"),
+    ("tab.close_with_deleted_files", "deleted"),
+)
+
+
+def select[T](
+    kind: CloseKind,
+    group: Sequence[T],
+    target: T,
+    *,
+    dirty: Callable[[T], bool],
+    deleted: Callable[[T], bool],
+) -> list[T]:
+    """Which tabs of ``group`` (display order) a close kind affects (pure)."""
+    if kind == "close":
+        return [target]
+    if kind == "others":
+        return [t for t in group if t is not target]
+    if kind == "right":
+        if target not in group:
+            return []
+        return list(group[group.index(target) + 1 :])
+    if kind == "unmodified":
+        return [t for t in group if not dirty(t)]
+    return [t for t in group if deleted(t)]
+
+
+# -- notebook helpers ---------------------------------------------------------------------------
+def target_page(frame: MainFrame, index: int | None) -> wx.Window | None:
+    nb = frame.notebook
+    idx = nb.GetSelection() if index is None else index
+    if idx < 0 or idx >= nb.GetPageCount():
+        return None
+    return nb.GetPage(idx)
+
+
+def group_of(nb: EditorTabs, page: wx.Window) -> list[wx.Window]:
+    """Pages of ``page``'s tab bar in display order."""
+    return nb.group_pages(page)
+
+
+def _dirty(page: wx.Window) -> bool:
+    if isinstance(page, TabPlaceholder):  # a restored tab not shown yet (ui/lazy_tabs.py)
+        return page.dirty
+    return isinstance(page, EditorPage) and page.view.dirty
+
+
+def _deleted(page: wx.Window) -> bool:
+    return (
+        isinstance(page, EditorPage)
+        and page.view.buffer.path is not None
+        and page.view.buffer.deleted_on_disk
+    )
+
+
+def candidates(frame: MainFrame, kind: CloseKind, index: int | None = None) -> list[wx.Window]:
+    page = target_page(frame, index)
+    if page is None:
+        return []
+    group = group_of(frame.notebook, page)
+    return select(kind, group, page, dirty=_dirty, deleted=_deleted)
+
+
+# -- closing ------------------------------------------------------------------------------------
+def close_pages(frame: MainFrame, pages: Sequence[wx.Window]) -> bool:
+    """Close ``pages``; one Save / Don't Save / Cancel question for the modified ones.
+    False = cancelled (nothing closed)."""
+    nb = frame.notebook
+    # hot-exit placeholders become real tabs first: their unsaved text gets the question
+    pages = [frame.lazy.realize_if_dirty(p) for p in pages if p and nb.GetPageIndex(p) >= 0]
+    dirty = [p.view for p in pages if isinstance(p, EditorPage) and p.view.dirty]
+    if dirty:
+        if not frame._confirm_discard(dirty):
+            return False
+        for v in dirty:
+            v.SetSavePoint()  # saved, or "Don't Save" was chosen: no second question
+    for p in pages:
+        if not p:
+            continue
+        if isinstance(p, EditorPage):
+            frame.close_view(p.view)
+        elif isinstance(p, TabPlaceholder):  # never shown: nothing to save
+            frame.lazy.close(p)
+        else:  # documentation viewer: nothing to save
+            idx = nb.GetPageIndex(p)
+            if idx >= 0:
+                nb.DeletePage(idx)
+    return True
+
+
+def run(frame: MainFrame, kind: CloseKind, index: int | None = None) -> None:
+    """The ``tab.*`` commands."""
+    if kind == "deleted":
+        close_deleted(frame, index)
+        return
+    pages = candidates(frame, kind, index)
+    if pages:
+        close_pages(frame, pages)
+    elif kind == "unmodified":
+        frame.set_status_message("Every tab in this group has unsaved changes")
+
+
+def _disk_state(path: Path) -> str:
+    """``gone`` / ``back`` (the file exists again) / ``unknown`` (location unreachable)."""
+    if path.exists():
+        return "back"
+    return "gone" if os.path.exists(path.anchor) else "unknown"
+
+
+def close_deleted(frame: MainFrame, index: int | None = None) -> None:
+    """Close the group's tabs whose file was deleted. The watcher's flag is re-checked off
+    the GUI thread first: a file that is back keeps its tab (and loses the stale mark)."""
+    pages = candidates(frame, "deleted", index)
+    if not pages:
+        frame.set_status_message("No tabs with deleted files")
+        return
+    paths: list[Path] = []
+    for p in pages:
+        assert isinstance(p, EditorPage) and p.view.buffer.path is not None
+        paths.append(p.view.buffer.path)
+
+    async def check() -> list[str]:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: [_disk_state(x) for x in paths])
+
+    def done(states: list[str]) -> None:
+        if not frame:
+            return
+        doomed: list[wx.Window] = []
+        for page, path, state in zip(pages, paths, states, strict=True):
+            if not page or not isinstance(page, EditorPage) or page.view.buffer.path != path:
+                continue  # closed or saved elsewhere meanwhile
+            if state == "back":
+                page.view.buffer.deleted_on_disk = False
+                frame._update_tab(page.view)
+            elif state == "gone":
+                doomed.append(page)
+        if doomed:
+            close_pages(frame, doomed)
+        elif any(s == "unknown" for s in states):
+            frame.set_status_message("The location of the deleted files is not reachable")
+
+    run_async(
+        frame.app.runtime,
+        frame.app.dispatcher,
+        check(),
+        on_done=done,
+        on_error=lambda e: frame.show_error(f"Cannot check the deleted files: {e}"),
+    )
+
+
+# -- context menu -------------------------------------------------------------------------------
+def show_tab_menu(frame: MainFrame, index: int) -> None:
+    from untitled3000.core.keymap import format_keys
+    from untitled3000.ui.main_frame import WORD_JOINER
+
+    menu = wx.Menu()
+    reg = frame.app.registry
+    with wx.LogNull():  # shortcut text is deliberately unparseable (no accelerators)
+        for entry in MENU:
+            if entry is None:
+                menu.AppendSeparator()
+                continue
+            cid, kind = entry
+            info = reg.get(cid)
+            if info is None:
+                continue
+            label = info.short_title or cid
+            keys = frame.app.keymap.keys_for(cid, {})
+            if keys:
+                label = f"{label}\t{format_keys(keys)}{WORD_JOINER}"
+            item = menu.Append(wx.ID_ANY, label, info.description or "")
+            if kind != "close":
+                item.Enable(bool(candidates(frame, kind, index)))
+            menu.Bind(
+                wx.EVT_MENU,
+                lambda e, c=cid: wx.CallAfter(
+                    frame.run_command, c, {"index": index}, "context_menu"
+                ),
+                item,
+            )
+    frame.PopupMenu(menu)
+    menu.Destroy()

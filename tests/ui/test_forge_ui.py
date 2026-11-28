@@ -1,0 +1,839 @@
+"""GUI tests of the code review UI (ui/forge/) against the **fake** gh / glab
+(services/forge/fake.py) and real temporary git repositories — never the real CLIs, never
+a real GitHub / GitLab repository."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.ui.conftest import pump, wait_project
+from untitled3000.services.forge.fake import (
+    FakeForgeCli,
+    gl_diff,
+    gl_discussion,
+    gl_draft_note,
+    gl_mr,
+    gl_note,
+    gl_position,
+    gl_user,
+    pr_node,
+    rest_comment,
+    rest_file,
+    review_comment_node,
+    thread_node,
+)
+from untitled3000.ui.forge import decor, dialogs
+from untitled3000.ui.main_frame import SB_GIT, SB_MESSAGE
+
+GIT = shutil.which("git")
+TIMEOUT = 20.0
+
+
+def lines(n: int, prefix: str = "line") -> str:
+    return "".join(f"{prefix} {i}\n" for i in range(1, n + 1))
+
+
+BASE_TEXT = lines(20)
+# head: line 3 modified, two lines inserted after line 10, line 15 removed
+HEAD_TEXT = (
+    lines(2)
+    + "line three\n"
+    + "".join(f"line {i}\n" for i in range(4, 11))
+    + "new a\nnew b\n"
+    + "".join(f"line {i}\n" for i in range(11, 15))
+    + "".join(f"line {i}\n" for i in range(16, 21))
+)
+GH = "repos/acme/widgets"
+GL = "projects/acme%2Ftools%2Fwidgets/merge_requests"
+
+
+# ------------------------------------------------------------------------------- helpers
+
+
+@pytest.fixture(autouse=True)
+def _git_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if GIT is None:
+        pytest.skip("git not found on PATH")
+    empty = tmp_path / "empty-gitconfig"
+    empty.write_text("")
+    for k, v in {
+        "GIT_CONFIG_GLOBAL": str(empty),
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "Test User",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test User",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }.items():
+        monkeypatch.setenv(k, v)
+    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GH_REPO", "GH_HOST"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def sh(cwd: Path, *args: str) -> str:
+    assert GIT is not None
+    r = subprocess.run(
+        [GIT, *args],
+        cwd=cwd,
+        capture_output=True,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if r.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)}: {r.stderr.decode(errors='replace')}")
+    return r.stdout.decode("utf-8", "replace")
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+    return path
+
+
+@dataclass
+class Repo:
+    root: Path
+    base: str
+    head: str
+    patch: str
+    bare: Path
+
+
+def make_repo(tmp_path: Path, url: str, *, pushed: bool = True) -> Repo:
+    root = tmp_path / "work"
+    root.mkdir()
+    sh(root, "init", "-q", "-b", "main")
+    for k, v in (
+        ("user.name", "Test User"),
+        ("user.email", "test@example.com"),
+        ("core.autocrlf", "false"),
+        ("commit.gpgsign", "false"),
+    ):
+        sh(root, "config", k, v)
+    write(root / "src" / "app.py", BASE_TEXT)
+    write(root / "README.md", "hello\n")
+    sh(root, "add", "-A")
+    sh(root, "commit", "-q", "-m", "base")
+    base = sh(root, "rev-parse", "HEAD").strip()
+    sh(root, "switch", "-q", "-c", "feature/frob")
+    write(root / "src" / "app.py", HEAD_TEXT)
+    sh(root, "add", "-A")
+    sh(root, "commit", "-q", "-m", "Frobnicate the widgets\n\nBecause they need it.")
+    head = sh(root, "rev-parse", "HEAD").strip()
+    sh(root, "remote", "add", "origin", url)
+    bare = tmp_path / "remote.git"
+    bare.mkdir()
+    sh(bare, "init", "-q", "--bare", "-b", "main")
+    sh(root, "remote", "set-url", "--push", "origin", str(bare))  # pushes stay local
+    if pushed:
+        sh(root, "update-ref", "refs/remotes/origin/feature/frob", "HEAD")
+        sh(root, "update-ref", "refs/remotes/origin/main", base)
+        sh(root, "branch", "-q", "--set-upstream-to=origin/feature/frob")
+    diff = sh(root, "diff", "--no-color", "-U3", base, head, "--", "src/app.py")
+    return Repo(root.resolve(), base, head, diff[diff.index("@@") :], bare)
+
+
+def gh_threads(fake: FakeForgeCli, *nodes: dict[str, Any]) -> None:
+    fake.graphql(
+        "ForgeReviewThreads",
+        {
+            "repository": {
+                "pullRequest": {
+                    "reviewThreads": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": list(nodes),
+                    }
+                }
+            }
+        },
+    )
+
+
+def gh_pending(fake: FakeForgeCli, review: str | None = None, count: int = 0) -> None:
+    nodes = (
+        [{"id": review, "viewerDidAuthor": True, "comments": {"totalCount": count}}]
+        if review
+        else []
+    )
+    fake.graphql(
+        "ForgePendingReview", {"repository": {"pullRequest": {"reviews": {"nodes": nodes}}}}
+    )
+
+
+def default_threads(r: Repo) -> list[dict[str, Any]]:
+    return [
+        thread_node(
+            "T-line3", line=3, comments=(review_comment_node(1001, body="Please rename this."),)
+        ),
+        thread_node(
+            "T-range",
+            line=12,
+            start_line=11,
+            start_side="RIGHT",
+            comments=(
+                review_comment_node(
+                    1002, author="carol", body="Shout:\n```suggestion\nnew A\nnew B\n```\n"
+                ),
+                review_comment_node(1003, author="alice", body="Hm.", can_edit=True),
+            ),
+        ),
+        thread_node(
+            "T-resolved",
+            line=5,
+            resolved=True,
+            comments=(review_comment_node(1004, body="Fixed?"),),
+        ),
+        thread_node(
+            "T-outdated",
+            line=None,
+            original_line=15,
+            outdated=True,
+            comments=(review_comment_node(1005, body="Why remove 15?", original_commit=r.base),),
+        ),
+    ]
+
+
+def github(tmp_path: Path, **kw: Any) -> tuple[Repo, FakeForgeCli]:
+    r = make_repo(tmp_path, "https://github.com/acme/widgets.git", **kw)
+    fake = FakeForgeCli(tmp_path / "fake-gh", "gh").login("github.com", "alice")
+    node = pr_node(7, head_sha=r.head, base_sha=r.base, review_requests=("bob",))
+    fake.graphql("ForgeBranchPullRequests", {"repository": {"pullRequests": {"nodes": [node]}}})
+    fake.graphql("ForgePullRequest", {"repository": {"pullRequest": node}}, vars={"number": 7})
+    other = pr_node(8, title="Another one", author="dave", head="feature/other")
+    fake.graphql("ForgePullRequest", {"repository": {"pullRequest": other}}, vars={"number": 8})
+    fake.graphql(
+        "ForgePullRequests",
+        {
+            "repository": {
+                "pullRequests": {
+                    "totalCount": 2,
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    "nodes": [other, node],
+                }
+            }
+        },
+    )
+    fake.graphql(
+        "ForgeSearchPullRequests",
+        {"search": {"issueCount": 1, "pageInfo": {"hasNextPage": False}, "nodes": [node]}},
+    )
+    fake.graphql("ForgeRepository", {"repository": {"defaultBranchRef": {"name": "main"}}})
+    gh_threads(fake, *default_threads(r))
+    gh_pending(fake)
+    fake.rest(
+        "GET", f"{GH}/pulls/7/files?per_page=100", None, pages=[[rest_file("src/app.py", r.patch)]]
+    )
+    fake.rest("GET", f"{GH}/pulls/8/files?per_page=100", None, pages=[[]])
+    fake.rest("GET", f"{GH}/issues/7/comments?per_page=100", [rest_comment(1, body="LGTM")])
+    fake.rest("GET", f"{GH}/issues/8/comments?per_page=100", [])
+    return r, fake
+
+
+def start(
+    frame: Any, r: Repo, *, gh: FakeForgeCli | None = None, glab: FakeForgeCli | None = None
+) -> Any:
+    """Open the repository as the project and wait for the forge state."""
+    from untitled3000.core.settings import parse_settings_object
+
+    frame.app.settings.set_layer("user", parse_settings_object({"git": {"status_debounce_ms": 20}}))
+    frame.app.forge.use_cli(gh_argv=gh.argv if gh else None, glab_argv=glab.argv if glab else None)
+    frame.workspace.load(r.root)
+    wait_project(frame)
+    assert pump(lambda: frame.forge.fs is not None, timeout=TIMEOUT), "no forge state"
+    fs = frame.forge.fs
+    assert pump(lambda: fs.status not in ("idle", "opening") and not fs.loading, timeout=TIMEOUT)
+    return fs
+
+
+def loaded(frame: Any, r: Repo, **kw: Any) -> Any:
+    fs = start(frame, r, **kw)
+    assert fs.ok, fs.problem
+    assert pump(lambda: fs.current is not None, timeout=TIMEOUT)
+    return fs
+
+
+def open_app(frame: Any, r: Repo) -> Any:
+    path = r.root / "src" / "app.py"
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path) is not None, timeout=5)
+    view = frame.find_view(path)
+    assert pump(
+        lambda: _doc(frame, view) is not None and _doc(frame, view).key is not None, timeout=TIMEOUT
+    )
+    return view
+
+
+def _doc(frame: Any, view: Any) -> Any:
+    return frame.forge.docs.get(id(view))
+
+
+def annotation(view: Any, line: int) -> str:
+    """The annotation text without the stripe at the start of each line."""
+    from untitled3000.ui.forge.model import BAR
+
+    text = view.AnnotationGetText(line)
+    return "\n".join(r.removeprefix(BAR) for r in text.split("\n"))
+
+
+def wait_calls(fake: FakeForgeCli, key: str, n: int = 1) -> list[dict[str, Any]]:
+    assert pump(lambda: len(fake.calls(key)) >= n, timeout=TIMEOUT), f"no call {key}"
+    return fake.calls(key)
+
+
+class Dlg:
+    """Scripted answers for ui/forge/dialogs.py; records every question."""
+
+    def __init__(self, mp: pytest.MonkeyPatch) -> None:
+        self.calls: list[tuple[str, Any]] = []
+        self.comments: list[dialogs.CommentInput | None] = []
+        self.texts: list[str | None] = []
+        self.submits: list[dialogs.SubmitInput | None] = []
+        self.creates: list[dialogs.CreateInput | None] = []
+        self.merges: list[dialogs.MergeInput | None] = []
+        self.confirms: list[bool] = []
+        self.urls: list[str] = []
+        mp.setattr(dialogs, "ask_comment", self._comment)
+        mp.setattr(dialogs, "ask_text", self._text)
+        mp.setattr(dialogs, "ask_submit", self._submit)
+        mp.setattr(dialogs, "ask_create", self._create)
+        mp.setattr(dialogs, "ask_merge", self._merge)
+        mp.setattr(dialogs, "confirm", self._confirm)
+        mp.setattr(dialogs, "open_url", self.urls.append)
+
+    def _comment(self, parent: Any, title: str, **kw: Any) -> Any:
+        self.calls.append(("comment", (title, kw)))
+        return self.comments.pop(0) if self.comments else None
+
+    def _text(self, parent: Any, title: str, prompt: str = "", initial: str = "") -> Any:
+        self.calls.append(("text", (title, initial)))
+        return self.texts.pop(0) if self.texts else None
+
+    def _submit(self, parent: Any, **kw: Any) -> Any:
+        self.calls.append(("submit", kw))
+        return self.submits.pop(0) if self.submits else None
+
+    def _create(self, parent: Any, defaults: dialogs.CreateDefaults) -> Any:
+        self.calls.append(("create", defaults))
+        return self.creates.pop(0) if self.creates else None
+
+    def _merge(self, parent: Any, what: str, methods: Any, *, warning: str = "") -> Any:
+        self.calls.append(("merge", (what, list(methods), warning)))
+        return self.merges.pop(0) if self.merges else None
+
+    def _confirm(self, parent: Any, message: str, *, action: str) -> bool:
+        self.calls.append(("confirm", message))
+        return self.confirms.pop(0) if self.confirms else False
+
+    def kinds(self) -> list[str]:
+        return [k for k, _ in self.calls]
+
+
+@pytest.fixture
+def dlg(monkeypatch: pytest.MonkeyPatch) -> Dlg:
+    return Dlg(monkeypatch)
+
+
+def status(frame: Any, field: int = SB_MESSAGE) -> str:
+    return frame.status.GetStatusText(field)
+
+
+# ------------------------------------------------------------------------------- states
+
+
+def test_tool_missing_and_not_logged_in(u3k, tmp_path: Path) -> None:
+    from untitled3000.core.settings import parse_settings_object
+
+    r = make_repo(tmp_path, "https://github.com/acme/widgets.git")
+    u3k.app.settings.set_layer(
+        "user",
+        parse_settings_object({"forge": {"gh_path": str(tmp_path / "nope" / "gh.exe")}}),
+    )
+    u3k.app.forge.use_cli()  # the configured (missing) executable, never PATH's gh
+    u3k.workspace.load(r.root)
+    wait_project(u3k)
+    assert pump(
+        lambda: u3k.forge.fs is not None and u3k.forge.fs.status == "tool_missing", timeout=TIMEOUT
+    )
+    u3k.run_command("forge.toggle_pane")
+    pane = u3k.review_pane
+    assert pump(lambda: pane.built, timeout=5)
+    assert "gh" in pane.header_text() and "winget install GitHub.cli" in pane.header_text()
+    assert "winget" in pane.html
+    # logged out: the login hint, no data
+    fake = FakeForgeCli(tmp_path / "fake-gh", "gh")  # nobody logged in
+    u3k.app.forge.use_cli(gh_argv=fake.argv)
+    u3k.forge.refresh()
+    fs = u3k.forge.fs
+    assert pump(lambda: fs.status == "not_logged_in", timeout=TIMEOUT)
+    assert "gh auth login --hostname github.com" in pane.header_text()
+    assert status(u3k, SB_GIT).endswith("feature/frob") or "#" not in status(u3k, SB_GIT)
+    assert not fake.calls("graphql")  # nothing but auth status
+
+
+def test_no_forge_remote(u3k, tmp_path: Path) -> None:
+    r = make_repo(tmp_path, str(tmp_path / "elsewhere.git"))
+    fs = start(u3k, r)
+    assert fs.status == "no_remote" and fs.problem is not None
+    assert "no GitHub or GitLab remote" in fs.problem.message
+
+
+# ------------------------------------------------------------------------------- editor threads
+
+
+def test_threads_at_mapped_lines_of_the_buffer(u3k, tmp_path: Path) -> None:
+    r, fake = github(tmp_path)
+    fs = loaded(u3k, r, gh=fake)
+    assert fs.current.number == 7 and "src/app.py" in fs.files
+    view = open_app(u3k, r)
+    # line 3 ("line three"), the range 11-12 (shown at its last line), the outdated one at
+    # the line that followed the removed line 15 ("line 16" = line 17 now); resolved hidden
+    assert decor.thread_lines(view) == [2, 11, 16]
+    a3 = annotation(view, 2)
+    assert "bob" in a3 and "Please rename this." in a3
+    a12 = annotation(view, 11)
+    assert "carol" in a12 and "│ new A" in a12 and "↳ alice" in a12
+    assert "outdated" in annotation(view, 16) and "Why remove 15?" in annotation(view, 16)
+    assert annotation(view, 4) == ""
+    # status bar: after the branch
+    assert pump(lambda: "#7" in status(u3k, SB_GIT), timeout=5)
+    text = status(u3k, SB_GIT)
+    assert text.startswith("feature/frob") and "3 threads" in text
+    # resolved threads on demand (one line)
+    u3k.run_command("forge.toggle_resolved_threads")
+    assert decor.thread_lines(view) == [2, 4, 11, 16]
+    assert annotation(view, 4).startswith("✓ bob: Fixed?")
+    u3k.run_command("forge.toggle_resolved_threads")
+    assert decor.thread_lines(view) == [2, 11, 16]
+    # typing moves the threads with their lines; unsaved text is what gets mapped
+    view.InsertText(0, "# one\n# two\n")
+    assert decor.thread_lines(view) == [4, 13, 18]
+    u3k.forge.remap(view)
+    assert pump(
+        lambda: not _doc(u3k, view).mapping and decor.thread_lines(view) == [4, 13, 18],
+        timeout=TIMEOUT,
+    )
+    # right-click menu: comment on any line of a changed file, thread actions on a thread line
+    from untitled3000.ui import editor_menu
+
+    view.GotoLine(0)
+    ids = [e.command for e in editor_menu.entries(u3k, view) if e is not None]
+    assert "forge.add_comment" in ids and "forge.reply" not in ids
+    view.GotoLine(4)
+    ids = [e.command for e in editor_menu.entries(u3k, view) if e is not None]
+    assert ids[-4:] == ["forge.add_comment", "forge.reply", "forge.resolve", "forge.thread_actions"]
+    # next / previous thread
+    view.GotoLine(0)
+    u3k.run_command("forge.next_thread")
+    assert view.GetCurrentLine() == 4
+    u3k.run_command("forge.next_thread")
+    assert view.GetCurrentLine() == 13
+    u3k.run_command("forge.prev_thread")
+    assert view.GetCurrentLine() == 4
+    # off
+    from untitled3000.core.settings import parse_settings_object
+
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({"forge": {"threads_in_editor": "compact"}})
+    )
+    assert pump(
+        lambda: annotation(view, 4).count("\n") == 0 and "bob: Please" in annotation(view, 4),
+        timeout=5,
+    )
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({"forge": {"threads_in_editor": "off"}})
+    )
+    assert pump(lambda: decor.thread_lines(view) == [], timeout=5)
+
+
+def test_reply_and_resolve(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    loaded(u3k, r, gh=fake)
+    view = open_app(u3k, r)
+    view.GotoLine(2)
+    fake.rest("POST", f"{GH}/pulls/7/comments/1001/replies", rest_comment(3001, body="Done"))
+    dlg.comments.append(dialogs.CommentInput("Done", "single"))
+    u3k.run_command("forge.reply")
+    (call,) = wait_calls(fake, f"POST {GH}/pulls/7/comments/1001/replies")
+    assert call["body"] == {"body": "Done"}
+    title, kw = dlg.calls[0][1]
+    assert "src/app.py:3" in title and kw["pending"] is None
+    fake.graphql("ForgeResolveThread", {"resolveReviewThread": {"thread": {"id": "T-line3"}}})
+    u3k.run_command("forge.resolve")
+    (call,) = wait_calls(fake, "graphql ForgeResolveThread")
+    assert call["vars"] == {"id": "T-line3"}
+    # nothing on this line: a message, no request
+    view.GotoLine(0)
+    u3k.run_command("forge.resolve")
+    assert "No review thread on this line" in status(u3k)
+    # the thread menu (margin bubble / Thread Actions) of the range thread
+    (item,) = u3k.forge.threads_at(view, 11)
+    labels = [label for label, _ in u3k.forge.thread_actions(item)]
+    assert labels[:3] == ["Reply…", "Resolve", "Apply Suggestion from carol"]
+    assert "Edit My Comment (Hm.)…" in labels and labels[-1] == "Open in Browser"
+    # edit / delete my own comment (alice's reply)
+    view.GotoLine(11)
+    fake.rest("PATCH", f"{GH}/pulls/comments/1003", {})
+    dlg.texts.append("Hm, fine.")
+    u3k.run_command("forge.edit_comment")
+    (call,) = wait_calls(fake, f"PATCH {GH}/pulls/comments/1003")
+    assert call["body"] == {"body": "Hm, fine."}
+    fake.rest("DELETE", f"{GH}/pulls/comments/1003", None, status=204)
+    dlg.confirms.append(True)
+    u3k.run_command("forge.delete_comment")
+    wait_calls(fake, f"DELETE {GH}/pulls/comments/1003")
+
+
+def test_apply_suggestion_is_one_undo_step(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    loaded(u3k, r, gh=fake)
+    view = open_app(u3k, r)
+    before = view.GetText()
+    view.GotoLine(11)
+    u3k.run_command("forge.apply_suggestion")
+    assert pump(lambda: view.GetText() != before, timeout=TIMEOUT)
+    got = view.GetText().splitlines()
+    assert got[10:12] == ["new A", "new B"] and got[9] == "line 10" and got[12] == "line 11"
+    assert "Applied carol's suggestion" in status(u3k)
+    assert dlg.kinds() == []  # exact: no question
+    view.Undo()
+    assert view.GetText() == before
+
+
+def test_comment_on_selection_sends_the_range(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    loaded(u3k, r, gh=fake)
+    view = open_app(u3k, r)
+    # lines 11-12 ("new a", "new b"), the selection ends at the start of line 13
+    view.SetSelection(view.PositionFromLine(10), view.PositionFromLine(12))
+    fake.rest("POST", f"{GH}/pulls/7/comments", rest_comment(4001, path="src/app.py", line=12))
+    dlg.comments.append(dialogs.CommentInput("Why two?", "single"))
+    u3k.run_command("forge.add_comment")
+    (call,) = wait_calls(fake, f"POST {GH}/pulls/7/comments")
+    assert call["body"] == {
+        "body": "Why two?",
+        "commit_id": r.head,
+        "path": "src/app.py",
+        "line": 12,
+        "side": "RIGHT",
+        "start_line": 11,
+        "start_side": "RIGHT",
+    }
+    _, kw = dlg.calls[0][1]
+    assert "lines 11-12" in kw["context"]
+
+
+def test_not_in_diff_message(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    loaded(u3k, r, gh=fake)
+    view = open_app(u3k, r)
+    view.GotoLine(20)  # "line 20": far from every hunk
+    u3k.run_command("forge.add_comment")
+    assert pump(lambda: "Cannot comment on line 21" in status(u3k), timeout=TIMEOUT)
+    assert "GitHub accepts comments only on lines" in status(u3k)
+    assert dlg.kinds() == [] and not fake.calls(f"POST {GH}/pulls/7/comments")
+    # a line changed in the buffer (not pushed) cannot be commented on either
+    view.GotoLine(2)
+    view.InsertText(view.PositionFromLine(2), "x")
+    u3k.run_command("forge.add_comment")
+    assert pump(lambda: "changed locally" in status(u3k), timeout=TIMEOUT)
+
+
+@pytest.mark.parametrize(
+    ("verdict", "event"),
+    [("approve", "APPROVE"), ("request_changes", "REQUEST_CHANGES"), ("comment", "COMMENT")],
+)
+def test_pending_review_and_submit(u3k, tmp_path: Path, dlg: Dlg, verdict: str, event: str) -> None:
+    r, fake = github(tmp_path)
+    fs = loaded(u3k, r, gh=fake)
+    view = open_app(u3k, r)
+    fake.graphql("ForgeAddReview", {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_9"}}})
+    fake.graphql(
+        "ForgeAddReviewThread",
+        {
+            "addPullRequestReviewThread": {
+                "thread": {
+                    "id": "T9",
+                    "comments": {"nodes": [review_comment_node(9001, state="PENDING")]},
+                }
+            }
+        },
+    )
+    view.GotoLine(2)
+    view.SetSelection(view.PositionFromLine(2), view.PositionFromLine(2))
+    dlg.comments.append(dialogs.CommentInput("Nit", "review"))
+    gh_pending(fake, "PRR_9", 1)  # what the reload after the comment sees
+    fake.graphql(
+        "ForgePendingReview", {"repository": {"pullRequest": {"reviews": {"nodes": []}}}}
+    )  # …but the first lookup (before the comment) finds none
+    u3k.run_command("forge.add_comment")
+    (call,) = wait_calls(fake, "graphql ForgeAddReviewThread")
+    assert (
+        call["vars"]["input"]["pullRequestReviewId"] == "PRR_9"
+        and call["vars"]["input"]["line"] == 3
+    )
+    gh_pending(fake, "PRR_9", 1)
+    u3k.forge.refresh()
+    assert pump(lambda: fs.pending is not None and fs.pending.comments_count == 1, timeout=TIMEOUT)
+    assert pump(lambda: "review: 1 pending" in status(u3k, SB_GIT), timeout=5)
+    fake.graphql(
+        "ForgeSubmitReview", {"submitPullRequestReview": {"pullRequestReview": {"id": "PRR_9"}}}
+    )
+    dlg.submits.append(dialogs.SubmitInput(verdict, "Summary"))  # type: ignore[arg-type]
+    u3k.run_command("forge.submit_review")
+    (call,) = wait_calls(fake, "graphql ForgeSubmitReview")
+    assert call["vars"] == {"id": "PRR_9", "event": event, "body": "Summary"}
+    assert dlg.calls[-1][1]["pending"] == 1 and dlg.calls[-1][1]["can_request_changes"]
+
+
+def test_discard_pending_review(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    gh_pending(fake, "PRR_5", 2)
+    fs = loaded(u3k, r, gh=fake)
+    assert pump(lambda: fs.pending is not None, timeout=TIMEOUT)
+    fake.graphql(
+        "ForgeDeleteReview", {"deletePullRequestReview": {"pullRequestReview": {"id": "x"}}}
+    )
+    u3k.run_command("forge.discard_review")  # asked, cancelled
+    assert dlg.kinds() == ["confirm"] and not fake.calls("graphql ForgeDeleteReview")
+    dlg.confirms.append(True)
+    u3k.run_command("forge.discard_review")
+    (call,) = wait_calls(fake, "graphql ForgeDeleteReview")
+    assert call["vars"] == {"id": "PRR_5"}
+
+
+# ------------------------------------------------------------------------------- pane
+
+
+def test_pane_lists_filters_and_details(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    loaded(u3k, r, gh=fake)
+    u3k.run_command("forge.toggle_pane")
+    pane = u3k.review_pane
+    assert pump(lambda: pane.built and pane.rows, timeout=TIMEOUT)
+    texts = pane.list_texts()
+    assert texts[0].startswith("● #7 ") and texts[1].startswith("#8 Another one")
+    assert u3k.panes.pane("review").caption == "Pull Requests"
+    assert "GitHub · acme/widgets" in pane.header_text()
+    # the current one is selected with its details
+    assert pump(
+        lambda: pane.selected is not None and pane.selected.number == 7 and "LGTM" in pane.html,
+        timeout=TIMEOUT,
+    )
+    html = pane.html
+    assert "feature/frob" in html and "bob" in html and "requested" in html
+    assert "Review threads" in html and "Why remove 15?" in html and "outdated" in html
+    assert "Frobnicates widgets." in html  # the description, rendered
+    # changed files: listed with open (checked out) / diff links; diff → a read-only tab
+    assert pump(lambda: pane.files is not None, timeout=TIMEOUT)
+    assert "Files changed" in pane.html and "src/app.py" in pane.html
+    fi = next(i for i, f in enumerate(pane.files or []) if f.path == "src/app.py")
+    assert f'href="u3k:file:{fi}:open"' in pane.html
+    before = len(u3k.views())
+    pane.click_link(f"u3k:file:{fi}:diff")
+    assert pump(lambda: len(u3k.views()) == before + 1, timeout=TIMEOUT)
+    diff_view = u3k.views()[-1]
+    assert diff_view.GetText().startswith("diff --git a/src/app.py b/src/app.py")
+    assert diff_view.GetReadOnly() and diff_view.buffer.syntax == "diff"
+    # filters
+    pane.set_filter("mine")
+    (call,) = wait_calls(fake, "graphql ForgeSearchPullRequests")
+    assert "author:@me" in call["vars"]["query"]
+    assert pump(lambda: [c.number for c in pane.rows] == [7], timeout=TIMEOUT)
+    # outdated thread from the pane: opened at the line it was made on, with a note
+    idx = next(i for i, t in enumerate(pane.threads) if t.id == "T-outdated")
+    pane.click_link(f"u3k:thread:{idx}:open")
+    path = r.root / "src" / "app.py"
+    assert pump(lambda: u3k.find_view(path) is not None, timeout=TIMEOUT)
+    view = u3k.find_view(path)
+    assert pump(lambda: view.GetCurrentLine() == 16, timeout=TIMEOUT)
+    assert "Outdated comment" in status(u3k)
+    # open in browser goes through dialogs.open_url (never a real browser in tests)
+    pane.on_button("browser")
+    assert dlg.urls == ["https://github.com/acme/widgets/pull/7"]
+    # conversation comment
+    fake.rest("POST", f"{GH}/issues/7/comments", rest_comment(77, body="Thanks"))
+    dlg.texts.append("Thanks")
+    pane.click_link("u3k:general")
+    (call,) = wait_calls(fake, f"POST {GH}/issues/7/comments")
+    assert call["body"] == {"body": "Thanks"}
+
+
+def test_mark_ready_merge_and_checkout(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    loaded(u3k, r, gh=fake)
+    u3k.run_command("forge.toggle_pane")
+    pane = u3k.review_pane
+    assert pump(
+        lambda: pane.selected is not None and pane.selected.number == 7 and pane.html,
+        timeout=TIMEOUT,
+    )
+    fake.graphql(
+        "ForgeConvertToDraft",
+        {"convertPullRequestToDraft": {"pullRequest": pr_node(7, draft=True)}},
+    )
+    u3k.run_command("forge.mark_draft")
+    wait_calls(fake, "graphql ForgeConvertToDraft")
+    # merge: explicit question with the methods; cancelled → nothing
+    u3k.run_command("forge.merge")
+    assert pump(lambda: "merge" in dlg.kinds(), timeout=TIMEOUT)
+    what, methods, _ = next(v for k, v in dlg.calls if k == "merge")
+    assert what.startswith("#7 ") and methods == ["merge", "squash", "rebase"]
+    assert not fake.calls(f"PUT {GH}/pulls/7/merge")
+    fake.rest("PUT", f"{GH}/pulls/7/merge", {"merged": True})
+    dlg.merges.append(dialogs.MergeInput("squash"))
+    u3k.run_command("forge.merge")
+    (call,) = wait_calls(fake, f"PUT {GH}/pulls/7/merge")
+    assert call["body"] == {"merge_method": "squash", "sha": r.head}
+    # checkout of #8 with a dirty working tree: asked first
+    write(r.root / "README.md", "changed\n")
+    u3k.app.git.refresh(u3k.forge.fs.git_state, delay=0)
+    assert pump(
+        lambda: bool(u3k.forge.fs.git_state.status and u3k.forge.fs.git_state.status.entries),
+        timeout=TIMEOUT,
+    )
+    pane.select_number(8)
+    assert pump(lambda: pane.selected is not None and pane.selected.number == 8, timeout=TIMEOUT)
+    fake.command(["pr", "checkout"], git=[["switch", "-q", "-c", "review-8", "main"]])
+    u3k.run_command("forge.checkout")
+    assert "confirm" in dlg.kinds() and not fake.calls("pr checkout")
+    dlg.confirms.append(True)
+    u3k.run_command("forge.checkout")
+    (call,) = wait_calls(fake, "pr checkout")
+    assert call["argv"] == ["pr", "checkout", "8", "--repo", "acme/widgets"]
+    assert pump(lambda: "Checked out #8 as review-8" in status(u3k), timeout=TIMEOUT)
+
+
+def test_create_draft_push_confirm(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path, pushed=False)
+    fake.graphql("ForgeBranchPullRequests", {"repository": {"pullRequests": {"nodes": []}}})
+    fs = start(u3k, r, gh=fake)
+    assert fs.ok and fs.current is None
+    created = pr_node(9, draft=True, head_sha=r.head, base_sha=r.base)
+    fake.rest("POST", f"{GH}/pulls", {"number": 9})
+    fake.rest("POST", f"{GH}/pulls/9/requested_reviewers", {})
+    fake.graphql("ForgePullRequest", {"repository": {"pullRequest": created}}, vars={"number": 9})
+    fake.rest("GET", f"{GH}/pulls/9/files?per_page=100", None, pages=[[]])
+    fake.rest("GET", f"{GH}/issues/9/comments?per_page=100", [])
+    dlg.creates.append(
+        dialogs.CreateInput(
+            "main", "Frobnicate the widgets", "Body", draft=True, reviewers="@bob, carol"
+        )
+    )
+    dlg.confirms += [True, False]  # push and create: yes; open in the browser: no
+    u3k.run_command("forge.create")
+    (call,) = wait_calls(fake, f"POST {GH}/pulls")
+    defaults = dlg.calls[0][1]
+    assert defaults.title == "Frobnicate the widgets" and defaults.base == "main"
+    assert defaults.body == "Because they need it." and defaults.branch == "feature/frob"
+    assert "not on the remote" in dlg.calls[1][1]
+    assert call["body"] == {
+        "title": "Frobnicate the widgets",
+        "head": "feature/frob",
+        "base": "main",
+        "body": "Body",
+        "draft": True,
+    }
+    assert sh(r.bare, "rev-parse", "refs/heads/feature/frob").strip() == r.head  # pushed
+    rr = wait_calls(fake, f"POST {GH}/pulls/9/requested_reviewers")[0]
+    assert rr["body"]["reviewers"] == ["bob", "carol"]
+    assert pump(lambda: "Created #9 (draft)" in status(u3k), timeout=TIMEOUT)
+    assert pump(
+        lambda: u3k.review_pane.selected is not None and u3k.review_pane.selected.number == 9,
+        timeout=TIMEOUT,
+    )
+    assert dlg.urls == []
+    # the push went through git: it is in the command log with the gh calls
+    lines_ = [rec.command_line for rec in u3k.app.git.runner.log.entries()]
+    assert any(" push " in f" {ln} " for ln in lines_) and any(
+        ln.startswith("gh ") for ln in lines_
+    )
+
+
+# ------------------------------------------------------------------------------- GitLab
+
+
+def gitlab(tmp_path: Path) -> tuple[Repo, FakeForgeCli]:
+    r = make_repo(tmp_path, "git@gitlab.com:acme/tools/widgets.git")
+    fake = FakeForgeCli(tmp_path / "fake-glab", "glab").login("gitlab.com", "alice")
+    mr = gl_mr(3, head_sha=r.head, base_sha=r.base, start_sha=r.base, reviewers=("bob",))
+    fake.rest("GET", f"{GL}?source_branch=*", [mr])
+    fake.rest("GET", f"{GL}?*", [mr])
+    fake.rest("GET", f"{GL}/3", mr)
+    fake.rest(
+        "GET",
+        f"{GL}/3/approvals",
+        {"approved": False, "approvals_required": 1, "approvals_left": 1, "approved_by": []},
+    )
+    fake.rest("GET", "projects/42/pipelines/77/jobs?per_page=100", None, pages=[[]])
+    fake.rest("GET", "user", gl_user("alice"))
+    fake.rest("GET", f"{GL}/3/diffs?per_page=100", None, pages=[[gl_diff("src/app.py", r.patch)]])
+    pos = gl_position(new_line=3, head_sha=r.head, base_sha=r.base, start_sha=r.base)
+    fake.rest(
+        "GET",
+        f"{GL}/3/discussions?per_page=100",
+        None,
+        pages=[[gl_discussion("D1", notes=(gl_note(1, position=pos, body="Rename?"),))]],
+    )
+    fake.rest(
+        "GET",
+        f"{GL}/3/draft_notes?per_page=100",
+        None,
+        pages=[[gl_draft_note(801, discussion_id="D1")]],
+    )
+    fake.rest("GET", f"{GL}/3/notes?*", [])
+    return r, fake
+
+
+def test_gitlab_threads_draft_notes_and_approve(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = gitlab(tmp_path)
+    fs = loaded(u3k, r, glab=fake)
+    assert fs.kind == "gitlab" and fs.current.ref == "!3"
+    assert fs.pending is not None and fs.pending.draft_ids == (801,)
+    view = open_app(u3k, r)
+    assert decor.thread_lines(view) == [2]
+    text = annotation(view, 2)
+    assert "Rename?" in text and "(pending)" in text  # the draft note reply
+    assert pump(
+        lambda: "!3" in status(u3k, SB_GIT) and "review: 1 pending" in status(u3k, SB_GIT),
+        timeout=5,
+    )
+    # pane caption by provider
+    u3k.run_command("forge.toggle_pane")
+    assert pump(lambda: u3k.review_pane.built, timeout=5)
+    assert u3k.panes.pane("review").caption == "Merge Requests"
+    # submit: approve publishes the drafts, then approves; "request changes" is off
+    fake.rest("POST", f"{GL}/3/draft_notes", gl_draft_note(803))
+    fake.rest("POST", f"{GL}/3/draft_notes/bulk_publish", None, status=204)
+    fake.rest("POST", f"{GL}/3/approve", {"approved": True})
+    dlg.submits.append(dialogs.SubmitInput("approve", ""))
+    u3k.run_command("forge.submit_review")
+    wait_calls(fake, f"POST {GL}/3/approve")
+    assert fake.calls(f"POST {GL}/3/draft_notes/bulk_publish")
+    kw = next(v for k, v in dlg.calls if k == "submit")
+    assert not kw["can_request_changes"] and "GitLab" in kw["note"]
+    # un-approve (GitLab only)
+    fake.rest("POST", f"{GL}/3/unapprove", {})
+    u3k.run_command("forge.unapprove")
+    wait_calls(fake, f"POST {GL}/3/unapprove")
+    # a new comment as a draft note: the GitLab position with the diff refs
+    fake.rest("POST", f"{GL}/3/draft_notes", gl_draft_note(804))
+    view.SetSelection(view.PositionFromLine(2), view.PositionFromLine(2))
+    dlg.comments.append(dialogs.CommentInput("Draft remark", "review"))
+    u3k.run_command("forge.add_comment")
+    assert pump(lambda: len(fake.calls(f"POST {GL}/3/draft_notes")) >= 2, timeout=TIMEOUT)
+    body = fake.calls(f"POST {GL}/3/draft_notes")[-1]["body"]
+    assert body["note"] == "Draft remark"
+    p = body["position"]
+    assert (p["new_line"], p["head_sha"], p["base_sha"], p["new_path"]) == (
+        3,
+        r.head,
+        r.base,
+        "src/app.py",
+    )

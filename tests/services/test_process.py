@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import asyncio
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from untitled3000.services import process
+
+
+def _feed(chunks: list[bytes]) -> asyncio.StreamReader:
+    r = asyncio.StreamReader()
+    for c in chunks:
+        r.feed_data(c)
+    r.feed_eof()
+    return r
+
+
+async def _collect(chunks: list[bytes], chunk_size: int) -> list[bytes]:
+    out: list[bytes] = []
+    async for batch in process.iter_lines(_feed(chunks), chunk_size=chunk_size):
+        assert batch  # never empty batches
+        out.extend(batch)
+    return out
+
+
+@pytest.mark.parametrize("chunk_size", [1, 2, 3, 7, 1 << 16])
+def test_iter_lines_handles_chunk_boundaries(chunk_size: int) -> None:
+    data = b"alpha\r\nbeta\n\ngamma\r\n" + b"x" * 3000 + b"\nlast-no-newline"
+    lines = asyncio.run(_collect([data], chunk_size))
+    assert lines == [b"alpha", b"beta", b"", b"gamma", b"x" * 3000, b"last-no-newline"]
+
+
+def test_iter_lines_empty_stream() -> None:
+    assert asyncio.run(_collect([], 16)) == []
+
+
+def test_run_collects_output() -> None:
+    r = asyncio.run(
+        process.run(
+            [sys.executable, "-c", "import sys; print('hi'); print('err', file=sys.stderr)"]
+        )
+    )
+    assert r.returncode == 0
+    assert r.stdout.strip() == b"hi"
+    assert r.stderr.strip() == b"err"
+
+
+def test_run_passes_input_and_cwd(tmp_path: Path) -> None:
+    code = "import os, sys; sys.stdout.write(os.getcwd() + '|' + sys.stdin.read())"
+    r = asyncio.run(process.run([sys.executable, "-c", code], cwd=tmp_path, input=b"data"))
+    cwd, _, rest = r.stdout.decode().partition("|")
+    assert Path(cwd).resolve() == tmp_path.resolve()
+    assert rest == "data"
+
+
+def test_run_timeout_kills() -> None:
+    async def main() -> float:
+        t0 = time.perf_counter()
+        with pytest.raises(TimeoutError):
+            await process.run([sys.executable, "-c", "import time; time.sleep(30)"], timeout=0.5)
+        return time.perf_counter() - t0
+
+    assert asyncio.run(main()) < 10
+
+
+def _heartbeat_script(path: Path, spawn_child: bool) -> str:
+    # Parent (optionally) starts a grandchild; both append to a heartbeat file every 50 ms.
+    child = (
+        "import subprocess, sys\n"
+        f"subprocess.Popen([sys.executable, '-c', {_beat(path / 'child.txt')!r}])\n"
+        if spawn_child
+        else ""
+    )
+    return child + _beat(path / "parent.txt")
+
+
+def _beat(f: Path) -> str:
+    return f"import time\nwhile True:\n    open({str(f)!r}, 'a').write('x')\n    time.sleep(0.05)\n"
+
+
+def _grows(f: Path, wait: float = 0.4) -> bool:
+    before = f.stat().st_size if f.exists() else 0
+    time.sleep(wait)
+    after = f.stat().st_size if f.exists() else 0
+    return after > before
+
+
+def _wait_exists(f: Path, timeout: float = 15) -> None:
+    t0 = time.perf_counter()
+    while not f.exists():
+        assert time.perf_counter() - t0 < timeout, f"{f} never appeared"
+        time.sleep(0.05)
+
+
+def test_cancel_kills_process_tree(tmp_path: Path) -> None:
+    script = _heartbeat_script(tmp_path, spawn_child=True)
+
+    async def main() -> None:
+        async def worker() -> None:
+            async with process.running([sys.executable, "-c", script]) as proc:
+                await proc.wait()
+
+        task = asyncio.create_task(worker())
+        for _ in range(300):
+            if (tmp_path / "child.txt").exists():
+                break
+            await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(main())
+    _wait_exists(tmp_path / "parent.txt")
+    _wait_exists(tmp_path / "child.txt")
+    time.sleep(0.2)  # let any in-flight write finish
+    assert not _grows(tmp_path / "parent.txt")
+    assert not _grows(tmp_path / "child.txt")
+
+
+def test_leaving_block_early_kills(tmp_path: Path) -> None:
+    script = "import sys, time\nprint('ready', flush=True)\ntime.sleep(30)\n"
+
+    async def main() -> int | None:
+        async with process.running([sys.executable, "-c", script]) as proc:
+            assert proc.stdout is not None
+            assert (await proc.stdout.readline()).strip() == b"ready"
+        return proc.returncode
+
+    assert asyncio.run(main()) is not None
+
+
+def test_spawn_without_pipes() -> None:
+    async def main() -> int:
+        proc = await process.spawn([sys.executable, "-c", "print(1)"], stdout=False, stderr=False)
+        assert proc.stdout is None
+        return await proc.wait()
+
+    assert asyncio.run(main()) == 0
+
+
+def test_stopping_early_with_unread_output_does_not_hang() -> None:
+    # Child floods stdout; we read a little and walk away. The StreamReader buffer fills,
+    # reading is paused, and Process.wait() (3.12: waits for pipes) must still return.
+    script = "import sys\nwhile True:\n    sys.stdout.write('x' * 65536 + chr(10))\n"
+
+    async def once(cancel: bool) -> None:
+        async def worker() -> None:
+            async with process.running([sys.executable, "-c", script]) as proc:
+                assert proc.stdout is not None
+                await proc.stdout.read(10)
+                await asyncio.sleep(0.3)  # let the pipe and the reader buffer fill up
+                if cancel:
+                    await asyncio.sleep(30)
+
+        task = asyncio.create_task(worker())
+        if cancel:
+            await asyncio.sleep(0.6)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 15)
+        else:
+            await asyncio.wait_for(task, 15)
+
+    asyncio.run(once(cancel=False))
+    asyncio.run(once(cancel=True))

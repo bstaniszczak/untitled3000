@@ -1,0 +1,4 @@
+#!/bin/sh
+# AppImage entry point: start the PyInstaller-built editor inside the mounted image.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/lib/untitled3000/untitled3000" "$@"

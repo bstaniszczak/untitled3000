@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Build Untitled 3000 for Linux x86_64 as an AppImage.
+#
+#   bash packaging/build_linux.sh
+#
+# Run it on Ubuntu 22.04 (WSL2 "Ubuntu-22.04" works): the AppImage runs on distributions
+# whose glibc is at least the build machine's (22.04 = glibc 2.35), so never build on a newer
+# system. Prerequisites (see docs/dev/packaging.md): uv, the GTK 3 / WebKitGTK 4.1 / GL /
+# image development packages wxPython's source build needs, libfuse2 to run AppImages.
+#
+# Steps: uv sync into a Linux-only environment (wxPython 4.3 has no Linux wheels on PyPI: uv
+# builds it from the sdist once, ~6 min, then reuses its cache) -> PyInstaller onedir ->
+# bundled tools (ruff, basedpyright + Node.js, standalone Python, ripgrep:
+# packaging/bundle_tools.py) into _internal/tools + a glibc check of every ELF file in them ->
+# AppDir (AppRun, .desktop, icon) -> appimagetool (downloaded once into the tools dir) ->
+# dist/:
+#   untitled3000-<version>-linux-x86_64.AppImage        release copy (+ .zsync for updates)
+#   Untitled3000-x86_64.AppImage                        the same file under the name users keep
+#
+# Environment:
+#   U3K_LINUX_BUILD_DIR      work dir on a Linux file system (default ~/.cache/untitled3000-build)
+#   U3K_LINUX_VENV           virtual environment (default <build dir>/venv); never the repo's
+#                            .venv, which belongs to Windows when the repo lives on /mnt/<drive>
+#   APPIMAGETOOL             an appimagetool to use instead of downloading one
+#   U3K_APPIMAGE_UPDATE_INFO update information embedded in the AppImage (default: GitHub
+#                            releases of mstaniszczak/untitled3000; empty = none)
+#   U3K_SKIP_SELFTEST=1      do not run the built AppImage's --self-test (needs a display)
+#   U3K_NO_TOOLS=1           leave the bundled tools out (quick test build)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+step() { printf '\n\033[36m==> %s\033[0m\n' "$*"; }
+die() { printf '\033[31merror: %s\033[0m\n' "$*" >&2; exit 1; }
+
+[ "$(uname -s)" = Linux ] || die "run this on Linux (WSL Ubuntu 22.04)"
+[ "$(uname -m)" = x86_64 ] || die "only x86_64 is supported"
+export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"  # uv's installer puts it there
+command -v uv >/dev/null || die "uv not found (curl -LsSf https://astral.sh/uv/install.sh | sh)"
+
+# (sed reads everything: `head -n1` could end ldd with SIGPIPE, fatal under pipefail)
+GLIBC="$(ldd --version | sed -n '1s/.* \([0-9][0-9]*\.[0-9][0-9]*\)$/\1/p')"
+if [ "$(printf '%s\n2.35\n' "$GLIBC" | sort -V | tail -n1)" != 2.35 ]; then
+    echo "warning: glibc $GLIBC is newer than 2.35: the AppImage will not run on Ubuntu 22.04" >&2
+fi
+
+BUILD="${U3K_LINUX_BUILD_DIR:-$HOME/.cache/untitled3000-build}"
+export UV_PROJECT_ENVIRONMENT="${U3K_LINUX_VENV:-$BUILD/venv}"
+TOOLS="$BUILD/tools"
+mkdir -p "$BUILD" "$TOOLS" "$ROOT/dist"
+
+step "uv sync (environment: $UV_PROJECT_ENVIRONMENT)"
+uv sync --locked --python 3.12
+PY="$UV_PROJECT_ENVIRONMENT/bin/python"
+"$PY" -c "import wx, wx.stc, wx.html2; print('wxPython', wx.version())"
+
+VERSION="$("$PY" packaging/versions.py semver)"
+echo "version $VERSION"
+
+step "PyInstaller"
+rm -rf "$BUILD/pyinstaller"
+"$PY" -m PyInstaller --noconfirm --clean --log-level WARN \
+    --distpath "$BUILD/pyinstaller/dist" --workpath "$BUILD/pyinstaller/work" \
+    packaging/untitled3000.spec
+APP="$BUILD/pyinstaller/dist/untitled3000"
+[ -x "$APP/untitled3000" ] || die "PyInstaller did not produce $APP/untitled3000"
+
+if [ "${U3K_NO_TOOLS:-}" != 1 ]; then
+    step "Bundled tools (ruff, basedpyright, Node.js, Python, ripgrep)"
+    BEFORE="$(du -sm "$APP" | cut -f1)"
+    "$PY" packaging/bundle_tools.py "$APP/_internal/tools" --cache "$BUILD/tools-cache"
+    echo "app folder ${BEFORE} MB -> $(du -sm "$APP" | cut -f1) MB with the tools"
+    # Every program must run on the oldest supported system (glibc 2.35 = Ubuntu 22.04).
+    command -v objdump >/dev/null || die "objdump not found (apt-get install binutils)"
+    worst=""
+    checked=0
+    while IFS= read -r -d '' f; do
+        [ "$(head -c 4 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || continue
+        checked=$((checked + 1))
+        need="$({ objdump -T "$f" 2>/dev/null || true; } | { grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' || true; } \
+            | sed 's/GLIBC_//' | sort -Vu | tail -n1)"
+        [ -n "$need" ] || continue
+        if [ "$(printf '%s\n2.35\n' "$need" | sort -V | tail -n1)" != 2.35 ]; then
+            worst="$worst $f:$need"
+        fi
+    done < <(find "$APP/_internal/tools" -type f -print0)
+    [ -z "$worst" ] || die "bundled programs need a newer glibc than 2.35:$worst"
+    echo "glibc: all $checked bundled ELF files run with glibc <= 2.35"
+fi
+
+step "AppDir"
+APPDIR="$BUILD/AppDir"
+rm -rf "$APPDIR"
+mkdir -p "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" \
+    "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/metainfo"
+cp -a "$APP" "$APPDIR/usr/lib/untitled3000"
+cp packaging/linux/AppRun "$APPDIR/AppRun"
+chmod +x "$APPDIR/AppRun"
+cp packaging/linux/untitled3000.desktop "$APPDIR/untitled3000.desktop"
+cp packaging/linux/untitled3000.desktop "$APPDIR/usr/share/applications/"
+ICON="src/untitled3000/data/icons/untitled3000-256.png"
+cp "$ICON" "$APPDIR/untitled3000.png"
+cp "$ICON" "$APPDIR/usr/share/icons/hicolor/256x256/apps/untitled3000.png"
+cp "$ICON" "$APPDIR/.DirIcon"
+sed "s/@VERSION@/$VERSION/; s/@DATE@/$(date +%Y-%m-%d)/" packaging/linux/untitled3000.appdata.xml \
+    > "$APPDIR/usr/share/metainfo/untitled3000.appdata.xml"
+
+step "appimagetool"
+TOOL="${APPIMAGETOOL:-$TOOLS/appimagetool-x86_64.AppImage}"
+if [ ! -x "$TOOL" ]; then
+    echo "downloading appimagetool into $TOOLS"
+    curl -fL --retry 3 -o "$TOOL.part" \
+        https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+    chmod +x "$TOOL.part"
+    mv "$TOOL.part" "$TOOL"
+fi
+RELEASE_NAME="untitled3000-$VERSION-linux-x86_64.AppImage"
+UPDATE_INFO="${U3K_APPIMAGE_UPDATE_INFO-gh-releases-zsync|mstaniszczak|untitled3000|latest|untitled3000-*-linux-x86_64.AppImage.zsync}"
+OUT="$BUILD/out"
+rm -rf "$OUT"
+mkdir -p "$OUT"
+args=(--no-appstream)
+[ -n "$UPDATE_INFO" ] && args+=(-u "$UPDATE_INFO")
+# FUSE is not needed to *build*: let the tool extract itself when libfuse2 is missing
+if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
+    export APPIMAGE_EXTRACT_AND_RUN=1
+fi
+(cd "$OUT" && ARCH=x86_64 VERSION="$VERSION" "$TOOL" "${args[@]}" "$APPDIR" "$RELEASE_NAME")
+[ -f "$OUT/$RELEASE_NAME" ] || die "appimagetool did not produce $RELEASE_NAME"
+
+cp "$OUT/$RELEASE_NAME" "$ROOT/dist/$RELEASE_NAME"
+[ -f "$OUT/$RELEASE_NAME.zsync" ] && cp "$OUT/$RELEASE_NAME.zsync" "$ROOT/dist/"
+cp "$OUT/$RELEASE_NAME" "$ROOT/dist/Untitled3000-x86_64.AppImage"
+chmod +x "$ROOT/dist/$RELEASE_NAME" "$ROOT/dist/Untitled3000-x86_64.AppImage"
+
+if [ "${U3K_SKIP_SELFTEST:-}" != 1 ]; then
+    step "Self-test of the AppImage (temporary U3K_HOME)"
+    if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        echo "no display: skipped (set U3K_SKIP_SELFTEST=1 to silence)"
+    else
+        HOME3K="$(mktemp -d)"
+        U3K_HOME="$HOME3K" "$OUT/$RELEASE_NAME" --self-test || die "self-test failed"
+        rm -rf "$HOME3K"
+        if [ "${U3K_NO_TOOLS:-}" != 1 ]; then
+            # once more with only the system's directories on PATH: the language servers
+            # (never in /usr/bin) must come from the bundle
+            HOME3K="$(mktemp -d)"
+            LOG="$HOME3K.log"
+            env PATH=/usr/bin:/bin U3K_HOME="$HOME3K" "$OUT/$RELEASE_NAME" --self-test | tee "$LOG" \
+                || die "self-test with a minimal PATH failed"
+            grep -qE 'SELFTEST lsp ok .*basedpyright running \(bundled\).*ruff running \(bundled\)' "$LOG" \
+                || die "the bundled language servers were not used"
+            rm -rf "$HOME3K" "$LOG"
+        fi
+    fi
+fi
+
+step "Done"
+ls -lh "$ROOT/dist/"*linux-x86_64.AppImage* "$ROOT/dist/Untitled3000-x86_64.AppImage"

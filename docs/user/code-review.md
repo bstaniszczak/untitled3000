@@ -1,0 +1,199 @@
+# Code review: pull requests and merge requests
+
+Untitled 3000 works with **GitHub pull requests** and **GitLab merge requests** (gitlab.com
+and self-hosted GitLab) of the repository you have open: list them, see their checks and
+reviews, check one out, read review comments right at their lines, reply, resolve, comment
+on a line or a range of lines, apply suggested changes, and submit a review (approve /
+request changes / comment). Everything is in the **Code Review** menu.
+
+## What you need
+
+- **GitHub**: the GitHub CLI `gh` (<https://cli.github.com>, e.g.
+  `winget install GitHub.cli`), logged in once: run `gh auth login` in a terminal.
+- **GitLab**: the GitLab CLI `glab` (<https://gitlab.com/gitlab-org/cli>, e.g.
+  `winget install GLab.GLab`), logged in once: `glab auth login` (for a self-hosted server:
+  `glab auth login --hostname git.example.com`).
+
+The editor uses your existing CLI login. It never asks for, stores or shows a token, and it
+never installs anything: when a CLI is missing or not logged in, the Code Review pane says
+so and shows what to run (then press ↻ or run any Code Review command — it tries again).
+If the CLI is not on PATH, set `forge.gh_path` / `forge.glab_path` in the settings.
+
+### Projects inside WSL
+
+(Overview of everything WSL: [Projects inside WSL](wsl.md).)
+
+For a project inside a Linux distribution (`\\wsl.localhost\<distro>\…`):
+
+- **GitLab**: by default the editor uses the `glab` installed **in that distribution**
+  (`forge.glab_wsl_mode: "inside"`) — install it there and log in once in a WSL terminal
+  (`glab auth login`). If it is missing there, the editor says so once and uses the Windows
+  `glab`. `"windows"` = always the Windows one.
+- **GitHub**: by default the **Windows** `gh` and its login (`forge.gh_wsl_mode:
+  "windows"`); set `"inside"` to use a `gh` installed and logged in inside the distribution.
+- **Check Out** of a GitHub pull request in such a project does not use `gh pr checkout`
+  (it would run Git for Windows over the share): the editor fetches the pull request with
+  the distribution's git and switches to its branch (a fork's becomes a local branch named
+  like its head branch that pushes to the fork).
+- *Git: Show Git Commands* lists these calls as `wsl.exe -d <distro> --cd … glab api …`.
+
+## Which host?
+
+The repository's remote decides: the remote of the current branch, else `origin`, else the
+first other remote that points at a known host. `github.com` and `gitlab.com` are known;
+add **GitHub Enterprise** servers to `forge.github_hosts` and **self-hosted GitLab**
+servers to `forge.gitlab_hosts` (host names; a host whose name starts with `gitlab.` is
+recognised without a setting). HTTPS and SSH remotes both work, also nested GitLab groups
+(`group/subgroup/project`). The window's repository is the open project's (else the active
+tab's).
+
+## The status bar
+
+After the git branch, the status bar shows the **current branch's** pull / merge request:
+`feature/x · #12 ✓ approved · ✓ checks · 2 threads · review: 1 pending` (draft / merged /
+closed, the review decision, checks or pipeline, unresolved threads, your pending review).
+Click it for a menu: show it in the Code Review pane, open it in the browser, or switch the
+branch. It is loaded in the background when a project opens and reloaded after a checkout
+and every `forge.refresh_seconds` (default 120) while the window is active;
+`forge.status_bar: false` turns this off (then nothing runs until you open the pane or use a
+command).
+
+## The Code Review pane
+
+**Code Review: Toggle Pull Requests Pane** (**Ctrl+K, Ctrl+P**) — titled *Pull Requests*
+on GitHub, *Merge Requests* on GitLab; dockable like every pane (by default on the right):
+
+- the repository (or why code review is not available, with the CLI's hint);
+- a filter: *Open*, *Mine*, *Review requested*, *Assigned to me*, *Closed*, *Merged*; ↻
+  reloads; *Create…*; *Load more* for the next page;
+- the list — the current branch's one is first, bold, marked ●;
+- buttons for the selected one: *Browser*, *Check Out*, *Ready* / *Draft*, *Merge…*;
+- its details: state, author, branches, labels, reviewers and their verdicts, approvals
+  (GitLab: "approvals: 1 of 2"), checks / pipeline jobs with links, the description
+  (Markdown), **Files changed** (see below), **every review thread** — also outdated
+  ones — with *open* / *reply* /
+  *resolve* links, and the conversation with *add a comment* and *edit* / *delete* for
+  your own comments.
+
+**Files changed** lists every file of the pull / merge request: A / M / D / R (added,
+modified, deleted, renamed — `old → new`), `+added -deleted` lines and 💬 the number of
+review threads in it. *diff* shows the file's changes as the forge has them, in a read-only
+tab — works for any pull / merge request, checked out or not. *open* (only for the checked-out
+one) opens the file from your working tree at its first unresolved thread (else at its first
+change), with the threads shown inline (see *Review comments in the editor*).
+
+*open* on a thread goes to its line in the file. An **outdated** thread (made on an older
+version of the code) opens at the line it was made on, mapped to today's file, with a note
+in the status bar.
+
+## Creating a pull / merge request
+
+**Code Review: Create Pull Request…** (or *Create…* in the pane) opens a dialog for the
+**current branch**: the target branch (default: the repository's default branch), the title
+(default: the last commit's subject), the description (default: the rest of the last
+commit's message), *Create as draft*, reviewers and labels (optional, comma separated;
+GitHub teams as `org/team`). The branch must be on the remote: if it has no upstream
+branch, or commits that are not pushed yet, you are asked **"Push it and create?"** —
+nothing is pushed without asking. Afterwards it is selected in the pane and you can open it
+in the browser. Reviewers or labels that could not be set are reported; the pull request
+exists by then.
+
+## Checking out, ready / draft, merging
+
+- **Check Out** (pane button, or **Code Review: Check Out Pull Request…**, which offers the
+  open ones when the pane is hidden): GitHub runs `gh pr checkout` (inside WSL: plain git,
+  see [above](#projects-inside-wsl)); GitLab fetches the
+  branch (a fork's merge request becomes a local branch `mr/<n>`). With uncommitted changes
+  in the working tree you are asked first.
+- **Ready / Draft**: **Code Review: Mark Ready for Review** / **Convert to Draft** (GitLab:
+  the `Draft:` title prefix).
+- **Merge…**: asks explicitly, with the method — merge commit, squash or rebase (GitLab:
+  merge or squash) — and whether to delete the source branch; it warns about drafts,
+  conflicts, failing or running checks and missing approvals. The merge is refused by the
+  host if the pull request changed since it was loaded.
+
+These act on the pane's selection when the pane is shown, else on the current branch's.
+
+## Review comments in the editor
+
+For the files of the **current branch's** pull / merge request (check it out first), every
+review thread is shown **below its line** — author, time, the comment, replies, suggested
+changes as a highlighted block — on a **tinted background with a coloured stripe** on the
+left (the bubble's colour, so it never looks like code), with a bubble in the margin next to
+the line numbers. A click on the bubble offers *Reply*, *Resolve*, *Apply Suggestion*, *Edit*,
+*Delete* and *Open in Browser*. Theme keys: `review_marker` (bubble + stripe),
+`review_background`, `review_author`, `review_dim`.
+Threads are placed on the current version of the file — also when you have edited it since,
+or have unsaved changes — and move with their lines while you type. When the commented line
+itself changed, or the thread is *outdated*, it is shown dimmed at the nearest line with a
+note. **Resolved** threads are hidden; **Code Review: Show Resolved Threads** shows them
+(one line each) in this window (default: `forge.show_resolved_threads`).
+`forge.threads_in_editor` chooses `"full"` (default), `"compact"` (one line per thread)
+or `"off"`.
+
+**Click the bubble** in the margin (or **Code Review: Thread Actions…**) for the thread's
+actions: *Reply…*, *Resolve* / *Unresolve*, *Apply Suggestion*, *Edit* / *Delete My
+Comment*, *Open in Browser*. The same as commands on the caret's line: **Code Review: Reply
+to Thread…**, **Resolve / Unresolve Thread**, **Apply Suggestion**, **Edit My Comment…**,
+**Delete My Comment…**. **Alt+F6** / **Alt+Shift+F6** go to the next / previous thread (this
+file, then the other files of the pull request).
+
+**Suggestions** (```` ```suggestion ```` blocks; GitLab also ```` ```suggestion:-1+2 ````):
+*Apply Suggestion* replaces the commented lines in the editor as **one undo step**; if the
+code changed since the suggestion was made you are asked first. Review the change and
+commit it yourself.
+
+## New comments
+
+Put the caret on a line — or select several lines for a **multi-line comment** — and run
+**Code Review: Comment on Line / Selection…** (**Ctrl+K, Ctrl+C**, or *Comment on Line /
+Selection…* in the editor's right-click menu). Write the comment
+(Markdown; ```` ```suggestion ```` blocks work) and choose:
+
+- **Add Single Comment** — published at once;
+- **Start a Review** / **Add to Review (n pending)** — collected in your pending review,
+  visible only to you until you submit it.
+
+**GitHub only accepts comments on lines inside the diff** (changed lines and the few lines
+around them; a range must stay within one block of changes); GitLab also accepts other lines
+of a changed file. A line you changed locally and did not push cannot be commented on (it is
+not what reviewers see) — the status bar says why. Comments on the pull request as a whole:
+*add a comment* in the pane, or **Code Review: Add Conversation Comment…**.
+
+## Reviews
+
+- **Code Review: Start Review** — start a pending review (also started by *Start a Review*
+  in the comment box). The status bar shows `review: n pending`.
+- **Code Review: Submit Review…** — the verdict **Comment**, **Approve** or **Request
+  changes**, and a summary (optional for Approve). Without pending comments this is a
+  review of its own — e.g. a plain approval.
+- **Code Review: Discard Pending Review…** — delete the pending review and its comments
+  (asks first).
+
+### GitHub vs. GitLab
+
+| | GitHub | GitLab |
+|---|---|---|
+| pending review | a pending review | your draft notes |
+| verdicts | Comment, Approve, Request changes | Comment, Approve (*Request changes* is not in GitLab's API: the dialog disables it) |
+| un-approve | — (dismissing needs admin rights) | **Code Review: Revoke Approval (GitLab)** |
+| comment on unchanged lines | only inside the diff | any line of a changed file |
+| suggestions | ```` ```suggestion ```` | also ```` ```suggestion:-A+B ```` (lines above / below) |
+| draft | draft pull request | `Draft:` title prefix |
+
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| `forge.enabled` | `true` | off = never run `gh` / `glab` |
+| `forge.gh_path`, `forge.glab_path` | `""` | the CLI executables (empty = PATH) |
+| `forge.gh_wsl_mode`, `forge.glab_wsl_mode` | `"windows"`, `"inside"` | which CLI a project inside WSL uses: the Windows one or the one installed in the distribution ([above](#projects-inside-wsl)) |
+| `forge.github_hosts`, `forge.gitlab_hosts` | `[]` | GitHub Enterprise / self-hosted GitLab hosts |
+| `forge.refresh_seconds` | `120` | how often the current branch's pull / merge request is reloaded while the window is active (0 = by hand: **Code Review: Refresh**) |
+| `forge.list_limit` | `30` | pull / merge requests per page of the list |
+| `forge.status_bar` | `true` | show the current branch's pull / merge request in the status bar (loads it in the background) |
+| `forge.threads_in_editor` | `"full"` | review threads below their lines: `"full"`, `"compact"`, `"off"` |
+| `forge.show_resolved_threads` | `false` | also show resolved threads in the editor |
+
+Every `gh` / `glab` command the editor runs is listed with the git commands
+("Git: Show Git Commands"), so you can see exactly what was done.

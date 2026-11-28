@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.mstaniszczak.untitled3000</id>
+  <name>Untitled 3000</name>
+  <summary>A fast, keyboard-driven code editor</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>A fast, keyboard-driven code editor: multiple selections, Goto Anything, a command
+    palette, language servers, a debugger, git and code review.</p>
+  </description>
+  <launchable type="desktop-id">untitled3000.desktop</launchable>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

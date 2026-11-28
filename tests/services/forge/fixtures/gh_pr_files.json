@@ -1,0 +1,14 @@
+[
+ {
+  "sha": "0a39626654f7eebeec06e08544360a6a1aa41aa4",
+  "filename": "src/widget.py",
+  "status": "modified",
+  "additions": 69,
+  "deletions": 21,
+  "changes": 90,
+  "blob_url": "https://github.com/acme/widgets/blob/a25c62c7829eea8e59ef4216741e1edf707298be/internal%2Fconfig%2Frefreshable.go",
+  "raw_url": "https://github.com/acme/widgets/raw/a25c62c7829eea8e59ef4216741e1edf707298be/internal%2Fconfig%2Frefreshable.go",
+  "contents_url": "https://api.github.com/repos/acme/widgets/contents/internal%2Fconfig%2Frefreshable.go?ref=a25c62c7829eea8e59ef4216741e1edf707298be",
+  "patch": "@@ -1,3 +1,4 @@\n line 1\n+added\n line 2\n line 3"
+ }
+]

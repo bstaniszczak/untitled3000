@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from untitled3000.core.plugin_manifest import (
+    ActivationEvent,
+    ManifestError,
+    check_compatible,
+    entry_file,
+    load_manifest,
+    parse_activation,
+    parse_manifest,
+    validate_plugin_dir,
+)
+
+
+def good(**over: Any) -> dict[str, Any]:
+    m: dict[str, Any] = {
+        "name": "demo",
+        "version": "1.2.0",
+        "entry": "main:activate",
+        "min_editor_version": "0.0.1",
+        "activation": ["on_startup", "on_command:demo.go", "on_syntax:python"],
+        "contributes": {
+            "commands": [
+                {"id": "demo.go", "title": "Demo: Go", "kind": "text", "description": "Go."},
+                {"id": "demo.hidden"},
+            ],
+            "keymap": [{"keys": ["Ctrl+Alt+G"], "command": "demo.go", "when": "editor_focus"}],
+            "settings": {
+                "colour": {"default": "red", "description": "a colour"},
+                "deep.flag": {"default": True},
+            },
+            "menu": [{"menu": "&Edit", "command": "demo.go", "caption": "Go!"}],
+        },
+    }
+    m.update(over)
+    return m
+
+
+def test_parse_full_manifest() -> None:
+    m = parse_manifest(good())
+    assert (m.name, m.version, m.entry_module, m.entry_function) == (
+        "demo",
+        "1.2.0",
+        "main",
+        "activate",
+    )
+    assert m.activation == (
+        ActivationEvent("on_startup"),
+        ActivationEvent("on_command", "demo.go"),
+        ActivationEvent("on_syntax", "python"),
+    )
+    assert [c.id for c in m.commands] == ["demo.go", "demo.hidden"]
+    assert m.commands[0].kind == "text" and m.commands[1].title is None
+    assert m.keymap[0].keys == ("ctrl+alt+g",)
+    assert m.menu[0].menu == "Edit" and m.menu[0].caption == "Go!"
+    assert m.setting_defaults() == {"demo": {"colour": "red", "deep": {"flag": True}}}
+    assert m.warnings == ()
+
+
+def test_activation_matching() -> None:
+    m = parse_manifest(good(activation=["on_syntax:markdown"]))
+    assert m.activates_on("on_syntax", "markdown")
+    assert not m.activates_on("on_syntax", "python")
+    assert m.activates_on("on_command", "demo.hidden")  # contributed commands always do
+    assert not m.activates_on("on_command", "other.cmd")
+    assert not m.activates_on_startup()
+    assert parse_manifest(good()).activates_on_startup()
+
+
+@pytest.mark.parametrize("bad", ["on_tuesday", "on_command:", "on_syntax", "startup"])
+def test_bad_activation_event(bad: str) -> None:
+    with pytest.raises(ValueError):
+        parse_activation(bad)
+
+
+def test_every_problem_is_reported_at_once() -> None:
+    obj = good(name="Bad Name", version="one", entry="nope", activation=["x"])
+    obj["contributes"]["commands"].append({"id": "NoDot", "kind": "weird"})
+    obj["contributes"]["keymap"].append({"keys": ["hyper+x"], "command": "demo.go"})
+    obj["contributes"]["settings"]["Bad Key"] = {"default": 1}
+    obj["contributes"]["settings"]["nodefault"] = {"description": "x"}
+    obj["contributes"]["menu"].append({"command": "demo.go"})
+    with pytest.raises(ManifestError) as e:
+        parse_manifest(obj)
+    text = " | ".join(e.value.problems)
+    for fragment in (
+        "'name'",
+        "'version'",
+        "'entry'",
+        "unknown activation event",
+        "NoDot",
+        "'kind'",
+        "hyper",
+        "Bad Key",
+        "nodefault",
+        "needs 'menu'",
+    ):
+        assert fragment in text, fragment
+
+
+def test_duplicate_commands_and_bad_when() -> None:
+    obj = good()
+    obj["contributes"]["commands"].append({"id": "demo.go"})
+    obj["contributes"]["keymap"][0]["when"] = "editor_focus &&"
+    with pytest.raises(ManifestError) as e:
+        parse_manifest(obj)
+    assert any("duplicate" in p for p in e.value.problems)
+    assert any("keymap[0]" in p for p in e.value.problems)
+
+
+def test_unknown_keys_are_warnings() -> None:
+    obj = good(homepage="https://x")
+    obj["contributes"]["themes"] = []
+    m = parse_manifest(obj)
+    assert any("homepage" in w for w in m.warnings)
+    assert any("themes" in w for w in m.warnings)
+
+
+def test_not_an_object() -> None:
+    with pytest.raises(ManifestError):
+        parse_manifest([1, 2])
+
+
+def test_compatibility() -> None:
+    m = parse_manifest(good(min_editor_version="2.0.0"))
+    assert check_compatible(m, "0.0.1") is not None
+    assert check_compatible(m, "2.0.0") is None
+
+
+def test_load_and_validate_dir(tmp_path: Path) -> None:
+    d = tmp_path / "demo"
+    d.mkdir()
+    (d / "plugin.json").write_text(
+        '// comments are fine\n{"name": "demo", "version": "1.0.0", "entry": "pkg.mod:run",}',
+        encoding="utf-8",
+    )
+    m = load_manifest(d)
+    assert entry_file(d, m) is None
+    with pytest.raises(ManifestError, match="entry module"):
+        validate_plugin_dir(d, editor_version="0.0.1")
+    (d / "pkg" / "mod").mkdir(parents=True)
+    (d / "pkg" / "mod" / "__init__.py").write_text("")
+    assert entry_file(d, m) == d / "pkg" / "mod" / "__init__.py"
+    assert validate_plugin_dir(d, editor_version="0.0.1").name == "demo"
+    with pytest.raises(ManifestError, match="expected 'other'"):
+        validate_plugin_dir(d, editor_version="0.0.1", expected_name="other")
+
+
+def test_missing_and_broken_manifest(tmp_path: Path) -> None:
+    with pytest.raises(ManifestError, match=r"no plugin\.json"):
+        load_manifest(tmp_path)
+    (tmp_path / "plugin.json").write_text("{ nope", encoding="utf-8")
+    with pytest.raises(ManifestError):
+        load_manifest(tmp_path)

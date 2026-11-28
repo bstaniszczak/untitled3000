@@ -1,0 +1,323 @@
+# Language servers (LSP client)
+
+Own JSON-RPC client + hand-written `TypedDict`s (copied from the LSP specification; a dev-only
+test compares them with `lsprotocol`).
+Everything lives in `src/untitled3000/services/lsp/` and is wx-free.
+
+## Layers
+
+| Module | Role | Knows |
+|---|---|---|
+| `core/positions.py` | UTF-8 byte column ↔ utf-16 / utf-32 / utf-8 units within a line, `advance` over text, CR/LF-aware line splitting | nothing LSP |
+| `jsonrpc.py` | sans-IO JSON-RPC 2.0: `Content-Length` framing, id correlation, server requests, batches, `$/cancelRequest` | plain JSON only (guard test: imports nothing of ours) |
+| `types.py` | `TypedDict`s + constants for the LSP 3.17 subset we use | the spec (checked against lsprotocol, dev-only) |
+| `capabilities.py` | client capabilities we announce, `initialize` params, reading server capabilities (`supports`, sync kind, encoding) | types |
+| `uris.py` | `file:` URI ↔ path, `uri_key` (one key for every spelling) | — |
+| `documents.py` | `DocumentMirror`: text copy fed with Scintilla edits; `Change.range(encoding)` | positions |
+| `convert.py` | position (and URI) conversion of every shape we use, normalisation of results | types, positions |
+| `globs.py` | LSP glob patterns (watched files) | — |
+| `servers.py` | `ServerSpec`, command resolution, `specs_from_settings`, `workspace/configuration` lookup, clangd options / `effective_command`, `wire_language_id` | `core/toolchain.py`, `core/cpp.py` |
+| `client.py` | `LanguageClient`: one server process (spawn, initialize, read loop, stderr drain, built-in server requests, shutdown) | jsonrpc, capabilities |
+| `events.py` | event dataclasses for the UI sink | types |
+| `manager.py` | `LspManager`: the UI-facing API — documents, routing, conversion, restarts | all of the above |
+
+Swapping `types.py` for lsprotocol later touches `types.py` (and the places that build dicts
+literally), not the transport: `jsonrpc.py` never sees LSP types and the rest refers to the
+type names only.
+
+## Threading
+
+- All manager/client state lives on the `AsyncRuntime` loop thread.
+- **Document sync calls** (`open`, `change`, `change_many`, `resync`, `save`, `close`,
+  `files_changed`, `update_specs`) are made on the GUI thread. They only enqueue with
+  `loop.call_soon_threadsafe` — non-blocking, thread-safe, order-preserving (one FIFO).
+- **Requests** return `concurrent.futures.Future`. `future.cancel()` cancels the asyncio task,
+  which sends `$/cancelRequest` for every outstanding server request. Wrap results for the GUI
+  with `Future.add_done_callback` + `dispatcher.post` (or `run_async`-style helpers).
+- **Events** go to the `sink` callable **on the loop thread**; the UI passes
+  `lambda ev: dispatcher.post(lambda: handle(ev))`.
+- Snapshots safe from any thread: `server_states()`, `trigger_characters(language_id)`.
+- stderr of every server is drained continuously into the `untitled3000.services.lsp.client`
+  logger (debug); the last 20 lines go into the "crashed" state message.
+
+## Positions contract (UI ↔ manager)
+
+Every position the UI sends or receives is **UTF-8 `(line, byte column)`** — Scintilla's
+model — in the usual LSP shapes: `Position.character` is the UTF-8 byte column. The manager
+converts per server with the negotiated `positionEncoding` (we offer
+`["utf-8", "utf-16", "utf-32"]`; no answer = utf-16):
+
+- open documents: from the mirror;
+- files that are not open (definition targets, references, workspace edits, related
+  diagnostic info): read from disk in the executor, once per request, only if the server
+  does not speak UTF-8;
+- columns past the end of a line are clamped; a column inside a character rounds down.
+
+Other normalisations the UI can rely on:
+
+- URIs in results are the URI the document was opened with (servers answer with their own
+  spelling, e.g. basedpyright's `file:///c%3A/…`), other files get `path_to_uri` spelling.
+  Compare URIs with `uris.uri_key()` anyway.
+- definition / declaration / type definition / implementation / references → `list[Location]`
+  (a `LocationLink` becomes `{uri: targetUri, range: targetSelectionRange}`);
+- completion → `CompletionList | None` with `itemDefaults` folded into every item and any
+  `InsertReplaceEdit` turned into a `TextEdit` (its *insert* range);
+- signature help: `ParameterInformation.label` offsets `[start, end]` are **UTF-8 byte
+  offsets into the signature label** (what `CallTipSetHighlight` takes);
+- `prepare_rename` → `Range | {range, placeholder} | {defaultBehavior: true} | None`
+  (`defaultBehavior` also when the renaming server has no prepare support).
+
+## API (`LspManager`)
+
+```python
+LspManager(runtime, root, specs, sink, *, change_debounce=0.1, request_timeout=10.0)
+
+# GUI thread, non-blocking
+open(uri, language_id, text)            # starts matching servers lazily
+change(uri, line, col, deleted, inserted)   # one Scintilla modification, UTF-8 col
+change_many(uri, [(line, col, deleted, inserted), ...])
+resync(uri, text)                       # whole text (reload, after ResyncNeededEvent)
+save(uri, text=None)
+close(uri)
+files_changed([(uri, FileChangeType), ...])   # → didChangeWatchedFiles (registered globs)
+update_specs(specs)                     # settings changed (see below)
+configure(change_debounce=None, request_timeout=None)
+server_states() -> dict[str, ServerState]
+trigger_characters(language_id) -> (completion chars, signature chars)
+
+# requests → concurrent.futures.Future
+completion(uri, pos, context=None) -> CompletionList | None
+completion_resolve(item) -> CompletionItem          # pass the item object you received
+hover(uri, pos) -> Hover | None
+signature_help(uri, pos, context=None) -> SignatureHelp | None
+definition / declaration / type_definition / implementation(uri, pos) -> list[Location]
+references(uri, pos, include_declaration=True) -> list[Location]
+prepare_rename(uri, pos) -> PrepareRenameResult | None
+rename(uri, pos, new_name) -> WorkspaceEdit | None
+formatting(uri, options) -> list[TextEdit]
+range_formatting(uri, range, options) -> list[TextEdit]
+code_actions(uri, range, diagnostics=None, only=None, trigger_kind=None)
+    -> list[CodeAction | Command]
+code_action_resolve(action) -> CodeAction           # pass the action object you received
+execute_command(command, arguments=None) -> Any
+document_symbols(uri) -> list[DocumentSymbol] | list[SymbolInformation]
+workspace_symbols(query) -> list[SymbolInformation | WorkspaceSymbol]
+switch_source_header(uri) -> str | None   # clangd extension, see "clangd" below
+stop() -> Future[None]                  # shutdown (≤ 2 s) → exit → kill tree
+```
+
+Errors: an error response raises `jsonrpc.ResponseError` (`manager.LspError`, with `code`,
+`message`, `data`); `TimeoutError` after `request_timeout`; `client.ServerNotRunning` (a
+`ConnectionError`) when the server died. Requests for which no server is capable resolve to
+the empty value (`None` / `[]`), they do not fail.
+
+`completion_resolve` / `code_action_resolve` find the originating server (and its original,
+unconverted object) by the identity of the object the UI got — pass that same object back.
+A copy is returned unchanged.
+
+## Events (`events.py`)
+
+| Event | When | Fields |
+|---|---|---|
+| `DiagnosticsEvent` | `publishDiagnostics` of one server; replaces that server's list for the uri | `uri, server, version, diagnostics` |
+| `ServerStateEvent` | `starting` → `running` → `stopped`; `crashed` (+ `will_restart`) | `server, state, message, will_restart` |
+| `LogMessageEvent` / `ShowMessageEvent` | `window/logMessage` / `window/showMessage` | `server, type, message` |
+| `ProgressEvent` | `$/progress` begin/report/end (status bar spinner) | `server, token, kind, title, message, percentage, cancellable` |
+| `ResyncNeededEvent` | an edit did not match the mirror | `uri, reason` → call `resync(uri, text)` |
+| `ApplyEditRequest` | `workspace/applyEdit` | `server, edit, label`, `reply(applied, failure=None)` |
+| `ShowMessageRequest` | `window/showMessageRequest` | `server, type, message, actions`, `reply(action or None)` |
+
+`reply` is thread-safe and one-shot. When a server crashes its diagnostics are withdrawn (an
+empty `DiagnosticsEvent` per uri).
+
+Handled without the UI: `workspace/configuration` (spec settings by dotted section),
+`client/registerCapability` / `unregisterCapability` (stored; used for watched files and for
+routing), `window/workDoneProgress/create`, `workspace/workspaceFolders`; anything else →
+`MethodNotFound`.
+
+## Document sync
+
+- The manager keeps a `DocumentMirror` per open document (keyed by `uri_key`). Each
+  `change` is verified (`deleted` must be the mirror's text at that position) and recorded
+  as a `Change` that can produce its range in any encoding, computed against the text
+  *before* the edit. Edits that split or join a CRLF are widened to the whole pair (a
+  position between CR and LF has no LSP coordinates).
+- Changes are debounced (`lsp.change_debounce_ms`, resets on each edit) and flushed
+  immediately before any request on the document (before workspace requests and commands:
+  all documents). One `didChange` per flush, version + 1; incremental when the server
+  supports it, else the mirror's full text.
+- A mismatch → warning in the log, the pending changes are flushed, the document is marked
+  desynced (further edits ignored) and `ResyncNeededEvent` is emitted.
+- A server that becomes ready (first start or restart) gets `didOpen` with the current text
+  of every open document of its languages.
+
+## Routing
+
+- Servers are asked in **configured order** (`lsp.servers` order = `specs` order).
+- Single-answer requests (completion, hover, signature help, definition…, rename,
+  formatting, document symbols) go to all capable servers *at once*; the first non-empty
+  answer in configured order wins, the rest are cancelled.
+- Code actions and workspace symbols are merged (configured order).
+- Diagnostics are kept and emitted per (uri, server). `code_actions(diagnostics=None)` gives
+  each server its own diagnostics overlapping the range; diagnostic objects from a
+  `DiagnosticsEvent` are routed back (as the server's original) to the server that sent them.
+- "Capable" = static capability or dynamic registration, minus `disabled_features`
+  (`capabilities.FEATURES`: completion, completion_resolve, hover, signature_help,
+  definition, declaration, type_definition, implementation, references, rename,
+  prepare_rename, formatting, range_formatting, code_actions, code_action_resolve,
+  execute_command, document_symbols, workspace_symbols, diagnostics). Disabling a feature
+  disables its `*_resolve` / `prepare_*` sub-feature.
+- `execute_command` goes to the server that advertises the command.
+
+## Server lifecycle
+
+- Lazy start on the first opened document of a matching language. At startup that is the
+  active restored tab, built after the first paint (lazy tabs, `docs/dev/sessions.md`), so
+  servers never compete with building the window; spawning runs on the loop thread.
+- States (`ServerStateEvent`): `starting` (resolving + spawning) → `initializing` (the
+  process runs, `ClientHooks.on_spawned`; message `pid N`; `initialize` pending) →
+  `running` → `stopped`; `crashed` (+ `will_restart`). Requests to a server that is still
+  starting wait inside the manager for at most `lsp.request_timeout_s` (`_wait_ready`).
+- `describe()` → future of `ServerDetails` (state, pid, resolved command, server name /
+  version, position encoding, stderr tail) for the details tab.
+- `argv[0]` resolution (`servers.resolve_command`): a command with a directory part is used
+  as is (never replaced) → project `.venv` / `venv` (`Scripts` / `bin`) → `PATH` → the
+  programs **bundled** with an installed build (`core.bundled.program`: `ruff` →
+  `<tools>/ruff/ruff[.exe]`, `basedpyright-langserver` → `<tools>/node/node[.exe]
+  <tools>/basedpyright/langserver.index.js`, the configured arguments appended; nothing
+  when running from source) → the editor's own environment (directory of `sys.executable`)
+  → LLVM folders (clangd). Not found → `missing`, no retries. `ServerDetails.bundled` marks
+  a server that runs from the bundle (details tab: `source: bundled with the editor`).
+- Python servers get `python.pythonPath` in their settings (unless set) — the key
+  basedpyright reads via `workspace/configuration`: the project venv's interpreter; without
+  one nothing when `python` is on `PATH` (the server finds it), else the bundled Python
+  (`servers.fallback_python`).
+- Crash (process exit, failed `initialize`, 30 s initialize timeout) → restart after
+  0.5 s · 2^(n−1); at the 3rd crash within 60 s the server stays down (`crashed`,
+  `will_restart=False`).
+- `stop()`: `shutdown` (2 s) → `exit` → wait ≤ 1 s → kill the process tree (job object).
+
+## Settings
+
+`lsp.enabled`, `lsp.change_debounce_ms`, `lsp.request_timeout_s`, `lsp.servers` (see the
+generated settings reference). `lsp.servers` is replaced as a whole by a higher settings
+layer (like `files.associations`). Build specs with
+`servers.specs_from_settings(settings.get("lsp.servers"))`; on a settings change call
+`manager.update_specs(specs)` (+ `configure(...)` for the timing keys): settings-only changes
+become `workspace/didChangeConfiguration`; command/env/languages/initialization option
+changes restart the server; removed or disabled servers are stopped.
+
+## clangd (C / C++)
+
+Declared in `lsp.servers.clangd` (`command: ["clangd"]`, languages `cpp`, `c`). Everything
+clangd-specific is in `servers.py`; the manager and client stay generic.
+
+- **Finding it**: `resolve_command` tries the LLVM install folders
+  (`core/toolchain.llvm_bin_dirs`: `%ProgramFiles%/LLVM/bin`, Scoop, Homebrew `llvm`, Xcode /
+  CLT, `/usr/lib/llvm-N/bin`) after the usual places, for `clangd*` / `clang-format*` only.
+- **Options** (`lsp.clangd`, a separate section so a project can set single keys without
+  replacing `lsp.servers`): the hub calls `specs_from_settings(servers, clangd=...)`, which
+  runs `apply_clangd_options` on every spec whose program stem starts with `clangd`:
+  `path` replaces `argv[0]`; `--background-index[=false]`, `--header-insertion=`,
+  `--clang-tidy`, `--query-driver=a,b`, `--compile-commands-dir=`, `args` are appended unless
+  the command already has that flag (the user's command wins); `fallback_flags` →
+  `initializationOptions.fallbackFlags`. A changed option changes the command → restart.
+- **Per project** (`effective_command(spec, root)`, called by the manager before
+  `resolve_command`): a relative `--compile-commands-dir` becomes absolute against the
+  project; without one, `core/cpp.find_compile_commands_dir` looks for the newest
+  `compile_commands.json` in build trees clangd does not search itself (`build/*`,
+  `out/build/*`, `out/*`, `cmake-build-*`, `builddir`, …) — only when the root,
+  `build/compile_commands.json` and `compile_flags.txt` are absent (then clangd's own
+  per-file search, which supports nested projects, is better).
+- **Positions**: clangd 21 answers `positionEncoding: "utf-8"` to our LSP 3.17
+  `general.positionEncodings` offer → no conversion (the pre-3.17 `offsetEncoding`
+  extension is not needed and not sent).
+- **languageId**: the editor has one C/C++ syntax (`cpp`); `wire_language_id` announces
+  `.c` files as `c` in `didOpen`. clangd ignores `languageId` (the compile command decides
+  C vs C++: a `.c` file missing from the database inherits a neighbour's `clang++` command
+  and is parsed as C++ — seen in `test_real_clangd.py`), other servers may not.
+- **switchSourceHeader**: `textDocument/switchSourceHeader` (param: a
+  `TextDocumentIdentifier`, result: a URI or null) is a clangd extension that no capability
+  announces. `LspManager.switch_source_header(uri)` asks every ready server of the
+  document's language (MethodNotFound = no answer, first non-null in configured order
+  wins), unless `"switch_source_header"` is in the spec's `disabled_features` (accepted
+  there although it is not in `capabilities.FEATURES`). The UI command
+  `lsp.switch_header_source` (Alt+O, `features.switch_header_source`) falls back to
+  `core/cpp.find_counterpart` (same stem in the same folder, then `include` ↔ `src`) in the
+  executor when there is no server, no answer or an error.
+- clangd's background index lives in `<project>/.cache/clangd/`.
+
+Measured (Windows 11, clangd 21.1.4, the 3-file project of `test_real_clangd.py`): ready
+≈ 0.15 s after spawn, first diagnostics < 1 s; the whole test module ≈ 1 s.
+
+## Adding a server
+
+1. Add an entry to `lsp.servers` in `data/default_settings.jsonc` (every key with a
+   `// description`), run `uv run python tools/gen_docs.py`.
+2. If it needs something non-generic (an interpreter path, special initialization
+   options), put it in `servers.effective_settings` / the spec, not in the client.
+3. Add an integration test to `tests/services/lsp/test_real_servers.py` that skips when the
+   executable is missing.
+
+## Testing
+
+| Test | What |
+|---|---|
+| `tests/core/test_positions.py` | conversions incl. Polish letters, emoji, clamping |
+| `tests/services/lsp/test_jsonrpc.py` | sans-IO: partial frames, several messages per chunk, batches, bad JSON, unknown ids, errors, cancel, import guard |
+| `tests/services/lsp/test_types_vs_lsprotocol.py` | every TypedDict vs the same-named lsprotocol class; enum constants; payload and client-capability round trips through lsprotocol's converter; no runtime import of lsprotocol |
+| `tests/services/lsp/test_documents.py` | mirror edits, CRLF widening, randomised edits replayed through the LSP ranges in all encodings |
+| `tests/services/lsp/test_units.py` | globs, specs, command resolution, conversion shapes, URIs, default settings |
+| `tests/services/lsp/test_manager.py` | the manager against `fake_server.py` (subprocess): lifecycle (incl. the `starting → initializing → running` phases and `describe()`), sync, every request, server requests, crash/restart/give-up, cancel/timeout, routing with two servers, `update_specs` |
+| `tests/ui/test_lsp_status.py` | status field texts (phases, progress with / without %, ready → usual, crash) and the details text |
+| `tests/services/lsp/test_real_servers.py` | `basedpyright-langserver --stdio` and `ruff server` from the environment, marker `lsp_integration` (`-m "not lsp_integration"` to skip) |
+| `tests/services/lsp/test_real_clangd.py` | real clangd on a temp C++ project with `build/debug/compile_commands.json` (found by the discovery): utf-8, diagnostics, hover / definition / declaration / references with Polish identifiers, completion, symbols, rename, formatting, switch header/source, a C file; marker `lsp_integration`, skipped without clangd |
+| `tests/core/test_cpp.py`, `tests/core/test_toolchain.py` | compile_commands discovery, header/source pairs, LLVM / program lookup |
+
+`fake_server.py` has its own framing and position arithmetic (independent of the client);
+see its docstring for the config keys (encoding, sync kind, crash-on-start counter, …).
+
+## UI side (`ui/lsp/`)
+
+| Module | Role |
+|---|---|
+| `ui/lsp/hub.py` | `LspHub` (`Application.lsp`): one `ProjectLsp` per project root = `LspManager` + `DiagnosticStore` + open documents + server states / progress. Manager events arrive here on the GUI thread. A project's servers stop when its last document closes (tab closed, or its parked workspace freed by `projects.keep_warm`, ARCHITECTURE §7). The LSP stack is imported lazily (`warm_up` imports it in a background thread 1 s after the window shows) — it costs ~150 ms. |
+| `ui/lsp/bridge.py` | `LspBridge` (`MainFrame.lsp`): `attach` / `detach` / `saved` / `reconfigured` called by the frame on open, restore, save, settings/syntax change, close, workspace free; forwards `EditorView.on_text_changed` (line, UTF-8 col, deleted, inserted) to `manager.change`; repaints diagnostics (`ui/editor/decorations.py`) per view; Problems pane store; status field `SB_LSP`. |
+| `ui/lsp/features.py` | `LspFeatures` (`bridge.features`, created on first use): completion (popup `ui/completion_popup.py`, client-side filter `core/completion.py`, resolve for docs), signature help + hover (call tips `ui/editor/tips.py`, `core/markup.py`), definition / references (quick panel with preview), rename, formatting, code actions, F8 problems, workspace symbols for Goto `#`, and `apply_workspace_edit` (open tabs: one undo group each via `core/text_edits.to_replacements` on the view as `LineLookup`; closed files: edited on disk keeping encoding / EOL; create / rename / delete file operations are refused for now). |
+| `ui/lsp/status.py` | Pure: the status field text (`status()` → `StatusText(text, refresh_in)`) and the "Language Servers" tab (`details_text()`). |
+| `ui/commands/lsp_cmds.py` | `lsp.*` commands + `completion.*` keys (bound with the `completion_visible` context key at the end of the default keymap so they win while the list is open). |
+
+### Start model and the status field
+
+- `ProjectLsp` keeps the last `ServerStateEvent` per server, active `$/progress` per token
+  (`report` without a title inherits the `begin` title; `end` removes it), `ready_at`
+  (monotonic time the last server became `running` with none still starting) and the last
+  `LOG_LINES` log / message / state lines per server.
+- `status()` precedence: a crash → progress (title — message + the server's percentage; no
+  percentage → animated dots, never a made-up number) → `starting …` → `initializing …`
+  (earliest phase first) → `LSP: ready` for `READY_SECONDS` → `LSP: <running servers>`. The
+  bridge prefixes the error / warning counts and re-renders after `refresh_in` (one
+  `dispatcher.call_later` timer; animation tick 0.4 s).
+- While any server of a project is starting, `LspBridge.document_symbols` returns `None` so
+  the Outline uses the editor's own parser (`SymbolSource` fallback); when the last one is up
+  the bridge forgets the cached symbols and refreshes the Outline. Explicit requests
+  (go to, references, rename, format, code actions, Ctrl+Space, keyboard hover) show
+  "*name* is starting — the answer follows when it is ready" (`features._note_starting`);
+  typing never waits.
+- Warm projects (`projects.keep_warm`) keep their servers while parked; showing them again
+  only re-renders the field (no restart), so it reads `LSP: <servers>` at once.
+- Click on the field → menu: *Language Servers…* (`lsp.show_servers` → `bridge.show_details`:
+  `manager.describe()` + hub logs → a read-only untitled tab), *Problems*, *Restart*.
+- Why the profiled project's servers never reported "running" in the first profile: no restored tab was
+  a Python file (the bench picked the largest files: TS, JSON, Rust, Markdown) and only
+  basedpyright / ruff (Python) are configured — nothing to start. With a Python tab
+  (`bench/startup.py --with backend/core/api.py`) they start right after the tab.
+
+- Results are dropped when they arrive too late (another tab, a newer request, text changed
+  for formatting).
+- A formatter that replaces the whole document is trimmed to the changed middle
+  (`features.trim_replacement`) so carets, folds and markers outside it stay put.
+- GUI tests don't start real servers unless marked `@pytest.mark.lsp` (`tests/ui/conftest.py`
+  patches `LspHub.enabled`); `tests/ui/test_lsp_ui.py` has end-to-end tests with basedpyright
+  + ruff (also marked `lsp_integration`).
+

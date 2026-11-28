@@ -1,0 +1,2 @@
+mermaid 12.4.0 (MIT) — dist/mermaid.min.js from the npm package, unmodified.
+Loaded by the Markdown preview only when a page has a mermaid block; no network.

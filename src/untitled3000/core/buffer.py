@@ -1,0 +1,55 @@
+"""Buffer metadata. Scintilla owns the text; this tracks everything else about a document."""
+
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from untitled3000.core.textfile import TextFormat
+
+_ids = itertools.count(1)
+_untitled = itertools.count(1)
+
+
+class TextSource(Protocol):
+    """Read access to a buffer's text (implemented by the ui editor adapter)."""
+
+    def get_text(self) -> str: ...
+
+    def get_line_count(self) -> int: ...
+
+
+@dataclass(eq=False)
+class Buffer:
+    path: Path | None = None
+    fmt: TextFormat = field(default_factory=TextFormat)
+    syntax: str = "plain"
+    mixed_eol: bool = False
+    disk_mtime_ns: int | None = None
+    disk_size: int | None = None
+    id: int = field(default_factory=lambda: next(_ids))
+    untitled_index: int | None = None
+    deleted_on_disk: bool = False  # the file vanished while open (text kept, save recreates it)
+    conflict: bool = False  # changed on disk while the buffer had unsaved edits
+    title: str | None = None  # tab title of an untitled buffer ("a.py (diff)"); not saved
+
+    def __post_init__(self) -> None:
+        if self.path is None and self.untitled_index is None:
+            self.untitled_index = next(_untitled)
+
+    @property
+    def is_untitled(self) -> bool:
+        return self.path is None
+
+    @property
+    def display_name(self) -> str:
+        if self.path is not None:
+            return self.path.name
+        return self.title or f"untitled-{self.untitled_index}"
+
+    def mark_saved(self, path: Path, mtime_ns: int, size: int) -> None:
+        self.path = path
+        self.disk_mtime_ns = mtime_ns
+        self.disk_size = size

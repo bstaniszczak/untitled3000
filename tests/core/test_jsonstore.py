@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from untitled3000.core import jsonstore
+from untitled3000.core.jsonstore import (
+    atomic_write_bytes,
+    atomic_write_json,
+    load_json,
+    remove_stale_temp_files,
+)
+
+
+def test_atomic_write_and_load_roundtrip(tmp_path: Path) -> None:
+    f = tmp_path / "deep" / "state.json"
+    atomic_write_json(f, {"a": "zażółć 😀", "n": [1, 2]})
+    assert load_json(f) == {"a": "zażółć 😀", "n": [1, 2]}
+    atomic_write_json(f, {"a": 2})
+    assert load_json(f) == {"a": 2}
+    assert [p.name for p in f.parent.iterdir()] == ["state.json"]  # no temp left behind
+
+
+def test_failed_write_keeps_old_file_and_no_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = tmp_path / "state.json"
+    atomic_write_json(f, {"v": 1})
+
+    def boom(_src: object, _dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(jsonstore.os, "replace", boom)
+    with pytest.raises(OSError):
+        atomic_write_json(f, {"v": 2})
+    monkeypatch.undo()
+    assert load_json(f) == {"v": 1}
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_replace_retries_on_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = tmp_path / "x.bin"
+    real = os.replace
+    calls = []
+
+    def flaky(src: str, dst: str) -> None:
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError("locked by indexer")
+        real(src, dst)
+
+    monkeypatch.setattr(jsonstore.os, "replace", flaky)
+    atomic_write_bytes(f, b"data")
+    assert f.read_bytes() == b"data"
+    assert len(calls) == 3
+
+
+def test_load_json_missing_and_corrupt(tmp_path: Path) -> None:
+    f = tmp_path / "s.json"
+    assert load_json(f) is None
+    f.write_bytes(b"\xff\xfe garbage")
+    assert load_json(f) is None
+    assert not f.exists()
+    assert (tmp_path / "s.json.bak").exists()
+    f.write_text("{]", encoding="utf-8")
+    assert load_json(f) is None
+    assert (tmp_path / "s.json.bak").read_text(encoding="utf-8") == "{]"  # newest backup
+
+
+def test_remove_stale_temp_files(tmp_path: Path) -> None:
+    (tmp_path / ".state.json.abc.u3k-tmp").write_text("x", encoding="utf-8")
+    (tmp_path / "keep.json").write_text("{}", encoding="utf-8")
+    assert remove_stale_temp_files(tmp_path) == 1
+    assert [p.name for p in tmp_path.iterdir()] == ["keep.json"]
+    assert remove_stale_temp_files(tmp_path / "missing") == 0

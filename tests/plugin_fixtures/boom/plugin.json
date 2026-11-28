@@ -1,0 +1,9 @@
+{
+  "name": "boom",
+  "version": "1.0.0",
+  "description": "Test fixture: activate() raises.",
+  "entry": "boom:activate",
+  "contributes": {
+    "commands": [{ "id": "boom.run", "title": "Boom: Run", "description": "Never runs." }]
+  }
+}

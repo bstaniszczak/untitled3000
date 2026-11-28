@@ -1,0 +1,175 @@
+"""MicroPython commands: connect / port, REPL and Device Files panes, run the current file
+on the board, sync, upload / download, resets, stub advice (``ui/micropython/bridge.py``)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from untitled3000.core.commands import CommandContext, CommandSet
+
+commands = CommandSet(owner="builtin")
+
+
+def _mpy(ctx: CommandContext) -> Any:  # ui.micropython.bridge.DeviceBridge
+    return ctx.window.micropython
+
+
+def _connected(ctx: CommandContext) -> bool:
+    return bool(_mpy(ctx).connected)
+
+
+def _has_view(ctx: CommandContext) -> bool:
+    return ctx.view is not None
+
+
+# -- connection ------------------------------------------------------------------------------
+@commands.command("micropython.connect", title="MicroPython: Connect")
+def connect(ctx: CommandContext, port: str | None = None) -> None:
+    """Connect to the board: `port`, else the port picked for this project in the port
+    picker, else `micropython.port` (project file first; `"auto"` = the first USB port that
+    looks like a MicroPython board). Stops the running program (Ctrl+C) to read the board's
+    version unless `micropython.interrupt_on_connect` is false."""
+    _mpy(ctx).connect(port)
+
+
+@commands.command("micropython.disconnect", title="MicroPython: Disconnect")
+def disconnect(ctx: CommandContext) -> None:
+    """Close the board's serial port (the board keeps running; the port is free for other
+    tools) and stop automatic reconnecting."""
+    _mpy(ctx).disconnect()
+
+
+@commands.command("micropython.select_port", title="MicroPython: Select Port…")
+def select_port(ctx: CommandContext) -> None:
+    """Pick the board's serial port (likely MicroPython boards first) and connect. The
+    choice is remembered for this project on this computer; "Auto-detect" forgets it."""
+    _mpy(ctx).select_port()
+
+
+# -- panes -----------------------------------------------------------------------------------
+@commands.command(
+    "micropython.toggle_repl",
+    title="MicroPython: Toggle REPL",
+    is_checked=lambda c: c.window.panes.is_shown("repl"),
+)
+def toggle_repl(ctx: CommandContext) -> None:
+    """Show/hide the MicroPython REPL pane (a terminal on the board: typing, history,
+    Tab completion, Ctrl+C / Ctrl+D / Ctrl+E, clickable tracebacks)."""
+    w = ctx.window
+    w.panes.toggle("repl")
+    w.after_layout_change()
+
+
+@commands.command("micropython.focus_repl", title="MicroPython: Focus REPL")
+def focus_repl(ctx: CommandContext) -> None:
+    """Show the REPL pane and put the keyboard focus into it (Escape goes back to the
+    editor)."""
+    _mpy(ctx).show_repl(focus=True)
+
+
+@commands.command(
+    "micropython.toggle_device_files",
+    title="MicroPython: Toggle Device Files",
+    is_checked=lambda c: c.window.panes.is_shown("device_files"),
+)
+def toggle_device_files(ctx: CommandContext) -> None:
+    """Show/hide the Device Files pane: the board's filesystem (open = edit on the board,
+    upload, download, new folder, rename, delete)."""
+    w = ctx.window
+    w.panes.toggle("device_files")
+    w.after_layout_change()
+
+
+# -- run -------------------------------------------------------------------------------------
+@commands.command(
+    "micropython.run_current_file",
+    title="MicroPython: Run Current File on the Board",
+    is_enabled=_has_view,
+)
+def run_current_file(ctx: CommandContext) -> None:
+    """Run the active tab's text on the board without copying it (like `mpremote run`;
+    connects first if needed). Output streams into the REPL pane, traceback lines link to
+    the project files; stop it with Ctrl+C in the REPL or MicroPython: Stop."""
+    if ctx.view is not None:
+        _mpy(ctx).run_view(ctx.view)
+
+
+@commands.command("micropython.stop", title="MicroPython: Stop (Ctrl+C)", is_enabled=_connected)
+def stop(ctx: CommandContext) -> None:
+    """Stop what runs on the board: the file started with Run Current File, a program
+    running in the REPL (`main.py`) — KeyboardInterrupt — or a file transfer / sync."""
+    _mpy(ctx).stop()
+
+
+@commands.command("micropython.soft_reset", title="MicroPython: Soft Reset", is_enabled=_connected)
+def soft_reset(ctx: CommandContext) -> None:
+    """Restart the board's interpreter (like Ctrl+D in the REPL): `boot.py` and `main.py`
+    run again, their output appears in the REPL."""
+    _mpy(ctx).soft_reset()
+
+
+@commands.command("micropython.hard_reset", title="MicroPython: Hard Reset", is_enabled=_connected)
+def hard_reset(ctx: CommandContext) -> None:
+    """Reboot the board (`machine.reset()`), wait up to `micropython.reconnect_timeout_s`
+    for it to come back and reconnect."""
+    _mpy(ctx).hard_reset()
+
+
+# -- files -----------------------------------------------------------------------------------
+@commands.command("micropython.sync", title="MicroPython: Sync Project to the Board…")
+def sync(ctx: CommandContext) -> None:
+    """Copy new and changed files of `micropython.sync_root` (e.g. `esp32` for a project
+    subfolder) to `micropython.device_root`: compares with the board first (size + SHA-256
+    computed on the board), shows the plan (uploads / deletes to confirm, unchanged files),
+    then uploads with progress."""
+    _mpy(ctx).sync()
+
+
+@commands.command(
+    "micropython.upload_current_file",
+    title="MicroPython: Upload Current File",
+    is_enabled=_has_view,
+)
+def upload_current_file(ctx: CommandContext) -> None:
+    """Write the active tab's text (saved or not) to the board: to its place under
+    `micropython.device_root` when the file is inside the sync root, else asks for the
+    board path."""
+    if ctx.view is not None:
+        _mpy(ctx).upload_view(ctx.view)
+
+
+@commands.command("micropython.download_file", title="MicroPython: Download File…")
+def download_file(ctx: CommandContext) -> None:
+    """Pick a file on the board and save a copy on this computer."""
+    from untitled3000.ui.micropython import dialogs
+    from untitled3000.ui.palette import QuickItem
+
+    w = ctx.window
+    br = _mpy(ctx)
+
+    def listed(entries: list[Any]) -> None:
+        items = [QuickItem(e.path, f"{e.size} B", e) for e in entries if not e.is_dir]
+        if not items:
+            w.set_status_message("MicroPython: no files on the board")
+            return
+
+        def chosen(it: QuickItem) -> None:
+            e = it.payload
+            local = dialogs.choose_save_path(w, e.name, w.project_root)
+            if local is not None:
+                br.download(e.path, local)
+
+        w.quick_panel().show(items, chosen, placeholder="Download a file from the board…")
+
+    br.walk("/", listed)
+
+
+# -- help ------------------------------------------------------------------------------------
+@commands.command("micropython.stubs_help", title="MicroPython: Type Stubs for the Board…")
+def stubs_help(ctx: CommandContext) -> None:
+    """Show which type stub package matches the connected board (`machine`, `network` …
+    for completion and type checking), the command to install it into the project's
+    `typings/` folder and the basedpyright setting. Installs nothing."""
+    from untitled3000.ui.micropython import dialogs
+
+    dialogs.show_text(ctx.window, "MicroPython type stubs", _mpy(ctx).stubs_text())

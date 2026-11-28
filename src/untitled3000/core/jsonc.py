@@ -1,0 +1,102 @@
+"""Tolerant JSON reader: ``//`` and ``/* */`` comments and trailing commas.
+
+Comments are replaced by spaces (newlines kept) and trailing commas by a space, so error
+positions reported by :mod:`json` still match the original text.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+
+class JsoncError(ValueError):
+    def __init__(self, msg: str, line: int, col: int, source: str | None = None) -> None:
+        where = f"{source}:" if source else ""
+        super().__init__(f"{where}{line}:{col}: {msg}")
+        self.msg = msg
+        self.line = line
+        self.col = col
+        self.source = source
+
+
+def strip_jsonc(text: str) -> str:
+    """Return JSON text with comments and trailing commas blanked out (same length)."""
+    out = list(text)
+    n = len(text)
+    i = 0
+    in_str = False
+    last_comma: int | None = None  # index of a comma that may turn out to be trailing
+    while i < n:
+        c = text[i]
+        if in_str:
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+            i += 1
+            continue
+        if c == '"':
+            in_str = True
+            last_comma = None
+            i += 1
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i)
+            j = n if j == -1 else j
+            for k in range(i, j):
+                out[k] = " "
+            i = j
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "*":
+            j = text.find("*/", i + 2)
+            if j == -1:
+                raise _error("unterminated block comment", text, i)
+            for k in range(i, j + 2):
+                if out[k] != "\n":
+                    out[k] = " "
+            i = j + 2
+            continue
+        if c == ",":
+            last_comma = i
+        elif c in "}]":
+            if last_comma is not None:
+                out[last_comma] = " "
+            last_comma = None
+        elif not c.isspace():
+            last_comma = None
+        i += 1
+    return "".join(out)
+
+
+def _error(msg: str, text: str, pos: int, source: str | None = None) -> JsoncError:
+    line = text.count("\n", 0, pos) + 1
+    col = pos - (text.rfind("\n", 0, pos) + 1) + 1
+    return JsoncError(msg, line, col, source)
+
+
+def loads(text: str, *, source: str | None = None) -> Any:
+    if text.startswith("﻿"):
+        text = text[1:]
+    try:
+        cleaned = strip_jsonc(text)
+    except JsoncError as e:
+        e.source = source
+        raise
+    if not cleaned.strip():
+        return None
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError as e:
+        raise JsoncError(e.msg, e.lineno, e.colno, source) from None
+
+
+def load(path: Path) -> Any:
+    return loads(path.read_text(encoding="utf-8-sig"), source=str(path))
+
+
+def dumps(value: Any) -> str:
+    """Write plain JSON (comments are not preserved) — only for app-owned files."""
+    return json.dumps(value, indent=2, ensure_ascii=False) + "\n"

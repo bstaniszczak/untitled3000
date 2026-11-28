@@ -1,0 +1,168 @@
+"""Opening a folder as the window's project without file-system calls on the GUI thread.
+
+``frame.open_folder(root, restore=False)`` (the workspace manager's path) shows the project
+at once — title, the Files pane caption, an empty file tree area — and reads what the
+project needs in the background: ``.untitled/project.json`` (project settings + ``exclude``)
+and the ignore rules (``.gitignore`` files above the root, ``.git/info/exclude``). Back on the
+GUI thread (:meth:`ProjectOpener._ready`) it applies the settings layer, creates the
+project index (built in the background) and the file tree (listed in the background),
+expands the folders the session remembered and lets git / debug know.
+
+On ``\\\\wsl.localhost`` / network shares each of those reads costs milliseconds to tens of
+milliseconds; doing them here keeps the first paint and the first tab independent of them
+(docs/dev/threading.md "Startup").
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from untitled3000.core import startup_trace as trace
+from untitled3000.core.async_bridge import run_async
+from untitled3000.core.ignore import IgnoreRules
+from untitled3000.core.paths import display_name, path_key
+from untitled3000.core.settings import ProjectLayer, read_project_layer
+
+if TYPE_CHECKING:
+    from untitled3000.ui.main_frame import MainFrame
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class ProjectPrep:
+    """What a project needs from disk before its tree / index exist (worker thread)."""
+
+    layer: ProjectLayer
+    rules: IgnoreRules
+
+
+def prepare(root: Path) -> ProjectPrep:
+    """Read project.json and the ignore rules (blocking: run it in the executor)."""
+    layer = read_project_layer(root / ".untitled" / "project.json")
+    return ProjectPrep(layer, IgnoreRules.for_root(root, layer.excludes))
+
+
+class ProjectOpener:
+    """``frame.opener``: the shown project's background preparation."""
+
+    def __init__(self, frame: MainFrame) -> None:
+        self.frame = frame
+        self._generation = 0
+        self._expand: dict[str, list[str]] = {}  # project key → folders to expand when ready
+        self._layers: dict[str, ProjectLayer] = {}  # project key → last applied project.json
+        self._pending = 0  # preparations in flight
+
+    @property
+    def pending(self) -> bool:
+        """A project is still being prepared (tests wait for this)."""
+        return self._pending > 0
+
+    def open(self, root: Path) -> None:
+        """Show ``root`` as the project now; its tree, index and settings follow."""
+        frame = self.frame
+        frame.project_root = root
+        frame.app.recent_projects.add(root)
+        frame.panes.pane("files").Caption(display_name(root))
+        frame.files_pane.set_loading(display_name(root))
+        frame.panes.mgr.Update()
+        frame.SetTitle(f"{display_name(root)} — Untitled 3000")
+        self._generation += 1
+        gen = self._generation
+        app = frame.app
+
+        self._pending += 1
+
+        async def work() -> ProjectPrep:
+            return await asyncio.get_running_loop().run_in_executor(None, prepare, root)
+
+        def done(prep: ProjectPrep) -> None:
+            self._pending -= 1
+            if gen == self._generation and frame and frame.project_root == root:
+                self._ready(root, prep)
+
+        def failed(exc: BaseException) -> None:
+            self._pending -= 1
+            log.warning("preparing project %s failed: %s", root, exc)
+            if gen == self._generation and frame and frame.project_root == root:
+                empty = ProjectPrep(
+                    ProjectLayer(root / ".untitled" / "project.json", None, []),
+                    IgnoreRules.for_root(root, use_ignore_files=False),
+                )
+                self._ready(root, empty)
+
+        run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=failed)
+
+    def cancel(self) -> None:
+        """The project was closed / parked before it was ready."""
+        self._generation += 1
+
+    def resume_settings(self, root: Path) -> None:
+        """A warm project is shown again: its settings layer from the cache at once (no
+        read on the GUI thread), then re-read in the background in case project.json
+        changed outside the editor meanwhile."""
+        frame = self.frame
+        loader = frame.app.settings_loader
+        cached = self._layers.get(path_key(root))
+        loader.set_project_layer(
+            cached or ProjectLayer(root / ".untitled" / "project.json", None, [])
+        )
+        app = frame.app
+
+        async def work() -> ProjectLayer:
+            file = root / ".untitled" / "project.json"
+            return await asyncio.get_running_loop().run_in_executor(None, read_project_layer, file)
+
+        def done(layer: ProjectLayer) -> None:
+            if frame and frame.project_root == root:
+                self._layers[path_key(root)] = layer
+                loader.set_project_layer(layer)  # notifies only if something changed
+
+        run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=lambda e: None)
+
+    def expand_when_ready(self, root: Path | None, rels: list[str]) -> None:
+        """Folders to expand in ``root``'s tree (now if the tree exists, else once ready)."""
+        if root is None or not rels:
+            return
+        sb = self.frame.sidebar
+        if sb is not None and path_key(sb.root) == path_key(root):
+            with trace.span("restore_expand_relative"):
+                sb.expand_relative(rels)
+        else:
+            self._expand[path_key(root)] = list(rels)
+
+    def _ready(self, root: Path, prep: ProjectPrep) -> None:
+        from untitled3000.ui.main_frame import DEFAULT_IGNORED, is_hidden
+        from untitled3000.ui.sidebar import Sidebar
+
+        frame = self.frame
+        app = frame.app
+        with trace.span("project_ready"):
+            app.settings_loader.set_project_layer(prep.layer)  # SettingsChanged → tabs
+            self._layers[path_key(root)] = prep.layer
+            for err in prep.layer.errors:
+                app.show_error(f"Settings error: {err.message}")
+            pindex = app.project_index(root, prep.layer.excludes, rules=prep.rules)
+            frame.sidebar = Sidebar(
+                frame.files_pane,
+                app,
+                root,
+                on_open=frame.open_file,
+                ignored=lambda p, is_dir: (
+                    p.name in DEFAULT_IGNORED
+                    or pindex.is_ignored(p, is_dir)
+                    or (not app.settings.get("files.show_hidden", True) and is_hidden(p))
+                ),
+            )
+            frame.sidebar.apply_theme(app.theme)
+            frame.files_pane.set_content(frame.sidebar)
+            rels = self._expand.pop(path_key(root), None)
+            if rels:
+                frame.sidebar.expand_relative(rels)
+            frame.git.project_changed()
+            frame.debug.project_changed()
+        trace.mark("project_ready")

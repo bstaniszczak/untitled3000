@@ -1,0 +1,35 @@
+{
+  // a third-party plugin that uses the API end to end (tests/ui/test_plugins.py)
+  "name": "sample_tools",
+  "display_name": "Sample Tools",
+  "version": "1.0.0",
+  "description": "Test fixture: command, setting, events, view edit, run_async, decorations.",
+  "entry": "main:activate",
+  "min_editor_version": "0.0.1",
+  "activation": [],
+  "contributes": {
+    "commands": [
+      {
+        "id": "sample_tools.insert_greeting",
+        "title": "Sample: Insert Greeting",
+        "kind": "text",
+        "description": "Replace every selection with the greeting."
+      },
+      {
+        "id": "sample_tools.count_words",
+        "title": "Sample: Count Words",
+        "description": "Count the words of the active file in the background."
+      }
+    ],
+    "keymap": [
+      { "keys": ["ctrl+alt+shift+g"], "command": "sample_tools.insert_greeting", "when": "editor_focus" }
+    ],
+    "settings": {
+      "greeting": { "default": "Hello", "description": "what Sample: Insert Greeting inserts" }
+    },
+    "menu": [
+      { "menu": "Tools", "command": "sample_tools.count_words" },
+      { "menu": "Edit", "command": "sample_tools.insert_greeting", "caption": "Insert Greeting" }
+    ]
+  }
+}

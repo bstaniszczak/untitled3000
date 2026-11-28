@@ -1,0 +1,413 @@
+"""Plugin manifests (``plugin.json``): parsing, validation, activation events.
+
+A plugin is a folder with a ``plugin.json`` (JSONC tolerated) at its root — reference:
+``docs/dev/plugins.md``. Everything the editor shows before the plugin's code runs (command
+titles in the palette, key bindings, menu entries, setting defaults) comes from the
+manifest, so it is parsed and checked here without importing anything.
+
+:func:`parse_manifest` returns a :class:`Manifest` or raises :class:`ManifestError` with
+*every* problem found (an author fixes them in one go); unknown keys are only warnings
+(:attr:`Manifest.warnings`) so a newer manifest still loads in an older editor.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from untitled3000.core import jsonc, semver
+from untitled3000.core import when as when_mod
+from untitled3000.core.keymap import KeymapError, normalize_key
+
+MANIFEST_FILE = "plugin.json"
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_ENTRY_RE = re.compile(r"^(?P<module>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*):(?P<func>[A-Za-z_]\w*)$")
+_COMMAND_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
+_SETTING_RE = re.compile(r"^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*$")
+_KINDS = ("application", "window", "text")
+_TOP_KEYS = {
+    "name",
+    "version",
+    "display_name",
+    "description",
+    "author",
+    "entry",
+    "min_editor_version",
+    "activation",
+    "contributes",
+    "$schema",
+}
+_CONTRIB_KEYS = {"commands", "keymap", "settings", "menu"}
+
+type CommandKind = Literal["application", "window", "text"]
+type ActivationKind = Literal["on_startup", "on_command", "on_syntax"]
+
+
+class ManifestError(ValueError):
+    def __init__(self, source: str, problems: list[str]) -> None:
+        self.source = source
+        self.problems = problems
+        super().__init__(f"{source}: " + "; ".join(problems))
+
+
+@dataclass(frozen=True, slots=True)
+class CommandContribution:
+    id: str
+    title: str | None
+    description: str | None = None
+    kind: CommandKind = "window"
+    when: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class KeyContribution:
+    keys: tuple[str, ...]
+    command: str
+    args: Mapping[str, Any] = field(default_factory=dict)
+    when: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SettingContribution:
+    key: str  # relative to the plugin's namespace (``<plugin name>.<key>``)
+    default: Any
+    description: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class MenuContribution:
+    menu: str  # top-level menu caption without "&" ("Edit", "Tools" …)
+    command: str
+    args: Mapping[str, Any] = field(default_factory=dict)
+    caption: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ActivationEvent:
+    kind: ActivationKind
+    arg: str = ""
+
+    def __str__(self) -> str:
+        return self.kind if not self.arg else f"{self.kind}:{self.arg}"
+
+
+@dataclass(frozen=True)
+class Manifest:
+    name: str
+    version: str
+    entry_module: str
+    entry_function: str
+    display_name: str = ""
+    description: str = ""
+    author: str = ""
+    min_editor_version: str = "0.0.0"
+    activation: tuple[ActivationEvent, ...] = ()
+    commands: tuple[CommandContribution, ...] = ()
+    keymap: tuple[KeyContribution, ...] = ()
+    settings: tuple[SettingContribution, ...] = ()
+    menu: tuple[MenuContribution, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def title(self) -> str:
+        return self.display_name or self.name
+
+    @property
+    def entry(self) -> str:
+        return f"{self.entry_module}:{self.entry_function}"
+
+    def setting_defaults(self) -> dict[str, Any]:
+        """The contributed settings as a tree under the plugin's namespace."""
+        out: dict[str, Any] = {}
+        for s in self.settings:
+            node = out.setdefault(self.name, {})
+            *parents, last = s.key.split(".")
+            for p in parents:
+                node = node.setdefault(p, {})
+            node[last] = s.default
+        return out
+
+    def activates_on_startup(self) -> bool:
+        return any(e.kind == "on_startup" for e in self.activation)
+
+    def activates_on(self, kind: ActivationKind, arg: str = "") -> bool:
+        """Whether an editor event activates this plugin. Contributed commands always
+        activate it on their first run (an implicit ``on_command`` event)."""
+        if kind == "on_command" and any(c.id == arg for c in self.commands):
+            return True
+        return any(
+            e.kind == kind and (e.kind == "on_startup" or e.arg == arg) for e in self.activation
+        )
+
+
+def parse_activation(text: str) -> ActivationEvent:
+    if text == "on_startup":
+        return ActivationEvent("on_startup")
+    kind, sep, arg = text.partition(":")
+    if sep and arg and kind in ("on_command", "on_syntax"):
+        return ActivationEvent(kind, arg)  # type: ignore[arg-type]
+    raise ValueError(
+        f"unknown activation event {text!r} (on_startup, on_command:<id>, on_syntax:<name>)"
+    )
+
+
+def _str(obj: Mapping[str, Any], key: str, problems: list[str], *, where: str = "") -> str:
+    v = obj.get(key, "")
+    if not isinstance(v, str):
+        problems.append(f"{where}{key!r} must be a string")
+        return ""
+    return v
+
+
+def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
+    problems: list[str] = []
+    warnings: list[str] = []
+    if not isinstance(obj, dict):
+        raise ManifestError(source, ["the manifest must be a JSON object"])
+    for k in obj:
+        if k not in _TOP_KEYS:
+            warnings.append(f"unknown key {k!r} ignored")
+
+    name = _str(obj, "name", problems)
+    if not NAME_RE.match(name):
+        problems.append(
+            f"'name' {name!r} must be lower case letters, digits and _ (starting with a letter)"
+        )
+    version = _str(obj, "version", problems)
+    if not semver.is_valid(version):
+        problems.append(f"'version' {version!r} is not a semantic version (x.y.z)")
+    entry = _str(obj, "entry", problems)
+    m = _ENTRY_RE.match(entry)
+    if m is None:
+        problems.append(f"'entry' {entry!r} must look like 'module:function'")
+    min_ver = obj.get("min_editor_version", "0.0.0")
+    if not isinstance(min_ver, str) or not semver.is_valid(min_ver):
+        problems.append(f"'min_editor_version' {min_ver!r} is not a semantic version")
+        min_ver = "0.0.0"
+
+    activation: list[ActivationEvent] = []
+    act = obj.get("activation", [])
+    if not isinstance(act, list):
+        problems.append("'activation' must be a list of strings")
+        act = []
+    for a in act:
+        if not isinstance(a, str):
+            problems.append(f"activation event {a!r} must be a string")
+            continue
+        try:
+            activation.append(parse_activation(a))
+        except ValueError as e:
+            problems.append(str(e))
+
+    contrib = obj.get("contributes", {})
+    if not isinstance(contrib, dict):
+        problems.append("'contributes' must be an object")
+        contrib = {}
+    for k in contrib:
+        if k not in _CONTRIB_KEYS:
+            warnings.append(f"unknown contribution {k!r} ignored")
+    commands = _commands(contrib.get("commands", []), problems)
+    keymap = _keymap(contrib.get("keymap", []), problems)
+    settings = _settings(contrib.get("settings", {}), problems)
+    menu = _menu(contrib.get("menu", []), problems)
+
+    if problems:
+        raise ManifestError(source, problems)
+    assert m is not None
+    return Manifest(
+        name=name,
+        version=version,
+        entry_module=m.group("module"),
+        entry_function=m.group("func"),
+        display_name=_str(obj, "display_name", warnings),
+        description=_str(obj, "description", warnings),
+        author=_str(obj, "author", warnings),
+        min_editor_version=min_ver,
+        activation=tuple(activation),
+        commands=tuple(commands),
+        keymap=tuple(keymap),
+        settings=tuple(settings),
+        menu=tuple(menu),
+        warnings=tuple(warnings),
+    )
+
+
+def _commands(raw: Any, problems: list[str]) -> list[CommandContribution]:
+    if not isinstance(raw, list):
+        problems.append("'contributes.commands' must be a list")
+        return []
+    out: list[CommandContribution] = []
+    seen: set[str] = set()
+    for i, c in enumerate(raw):
+        where = f"commands[{i}]: "
+        if not isinstance(c, dict):
+            problems.append(f"{where}must be an object")
+            continue
+        cid = _str(c, "id", problems, where=where)
+        if not _COMMAND_RE.match(cid):
+            problems.append(f"{where}id {cid!r} must look like 'area.verb_object'")
+        elif cid in seen:
+            problems.append(f"{where}duplicate command id {cid!r}")
+        seen.add(cid)
+        title = c.get("title")
+        if title is not None and not isinstance(title, str):
+            problems.append(f"{where}'title' must be a string")
+            title = None
+        desc = c.get("description")
+        if desc is not None and not isinstance(desc, str):
+            problems.append(f"{where}'description' must be a string")
+            desc = None
+        kind = c.get("kind", "window")
+        if kind not in _KINDS:
+            problems.append(f"{where}'kind' must be one of {', '.join(_KINDS)}")
+            kind = "window"
+        when = _when(c, where, problems)
+        out.append(CommandContribution(cid, title, desc, kind, when))
+    return out
+
+
+def _when(obj: Mapping[str, Any], where: str, problems: list[str]) -> str | None:
+    when = obj.get("when")
+    if when is None:
+        return None
+    if not isinstance(when, str):
+        problems.append(f"{where}'when' must be a string")
+        return None
+    try:
+        when_mod.compile_when(when)
+    except when_mod.WhenError as e:
+        problems.append(f"{where}{e}")
+        return None
+    return when
+
+
+def _keymap(raw: Any, problems: list[str]) -> list[KeyContribution]:
+    if not isinstance(raw, list):
+        problems.append("'contributes.keymap' must be a list")
+        return []
+    out: list[KeyContribution] = []
+    for i, b in enumerate(raw):
+        where = f"keymap[{i}]: "
+        if not isinstance(b, dict):
+            problems.append(f"{where}must be an object")
+            continue
+        keys = b.get("keys")
+        if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
+            problems.append(f"{where}'keys' must be a non-empty list of strings")
+            continue
+        try:
+            norm = tuple(normalize_key(k) for k in keys)
+        except KeymapError as e:
+            problems.append(f"{where}{e}")
+            continue
+        command = _str(b, "command", problems, where=where)
+        if not command:
+            problems.append(f"{where}'command' is missing")
+        args = b.get("args", {})
+        if not isinstance(args, dict):
+            problems.append(f"{where}'args' must be an object")
+            args = {}
+        when = _when(b, where, problems)
+        out.append(KeyContribution(norm, command, args, when))
+    return out
+
+
+def _settings(raw: Any, problems: list[str]) -> list[SettingContribution]:
+    if not isinstance(raw, dict):
+        problems.append("'contributes.settings' must be an object")
+        return []
+    out: list[SettingContribution] = []
+    for key, spec in raw.items():
+        where = f"settings[{key!r}]: "
+        if not _SETTING_RE.match(key):
+            problems.append(f"{where}key must be lower case words separated by dots")
+            continue
+        if not isinstance(spec, dict) or "default" not in spec:
+            problems.append(f'{where}must be an object with a "default" (and a "description")')
+            continue
+        desc = spec.get("description", "")
+        if not isinstance(desc, str):
+            problems.append(f"{where}'description' must be a string")
+            desc = ""
+        out.append(SettingContribution(key, spec["default"], desc))
+    return out
+
+
+def _menu(raw: Any, problems: list[str]) -> list[MenuContribution]:
+    if not isinstance(raw, list):
+        problems.append("'contributes.menu' must be a list")
+        return []
+    out: list[MenuContribution] = []
+    for i, e in enumerate(raw):
+        where = f"menu[{i}]: "
+        if not isinstance(e, dict):
+            problems.append(f"{where}must be an object")
+            continue
+        menu = _str(e, "menu", problems, where=where).replace("&", "").strip()
+        command = _str(e, "command", problems, where=where)
+        if not menu or not command:
+            problems.append(f"{where}needs 'menu' (e.g. \"Edit\") and 'command'")
+            continue
+        args = e.get("args", {})
+        if not isinstance(args, dict):
+            problems.append(f"{where}'args' must be an object")
+            args = {}
+        caption = e.get("caption")
+        if caption is not None and not isinstance(caption, str):
+            problems.append(f"{where}'caption' must be a string")
+            caption = None
+        out.append(MenuContribution(menu, command, args, caption))
+    return out
+
+
+def load_manifest(plugin_dir: Path) -> Manifest:
+    """Read and parse ``<plugin_dir>/plugin.json`` (blocking file I/O)."""
+    path = plugin_dir / MANIFEST_FILE
+    try:
+        obj = jsonc.load(path)
+    except FileNotFoundError:
+        raise ManifestError(str(path), [f"no {MANIFEST_FILE} in {plugin_dir}"]) from None
+    except (OSError, UnicodeDecodeError, jsonc.JsoncError) as e:
+        raise ManifestError(str(path), [str(e)]) from None
+    return parse_manifest(obj, source=str(path))
+
+
+def entry_file(plugin_dir: Path, manifest: Manifest) -> Path | None:
+    """The file of the entry module (``mod.py`` or ``mod/__init__.py``), None if missing."""
+    rel = Path(*manifest.entry_module.split("."))
+    for candidate in (plugin_dir / rel.with_suffix(".py"), plugin_dir / rel / "__init__.py"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def check_compatible(manifest: Manifest, editor_version: str) -> str | None:
+    """Why this editor cannot run the plugin (``min_editor_version``), else None."""
+    need = semver.parse(manifest.min_editor_version)
+    have = semver.parse(editor_version)
+    if have < need:
+        return f"needs Untitled 3000 {need} or newer (this is {have})"
+    return None
+
+
+def validate_plugin_dir(
+    plugin_dir: Path, *, editor_version: str, expected_name: str | None = None
+) -> Manifest:
+    """Everything an install checks before enabling: the manifest parses, its name is the
+    expected one, the editor is new enough and the entry module exists."""
+    manifest = load_manifest(plugin_dir)
+    problems: list[str] = []
+    if expected_name is not None and manifest.name != expected_name:
+        problems.append(f"the manifest's name is {manifest.name!r}, expected {expected_name!r}")
+    why = check_compatible(manifest, editor_version)
+    if why:
+        problems.append(why)
+    if entry_file(plugin_dir, manifest) is None:
+        problems.append(f"entry module {manifest.entry_module!r} not found")
+    if problems:
+        raise ManifestError(str(plugin_dir / MANIFEST_FILE), problems)
+    return manifest

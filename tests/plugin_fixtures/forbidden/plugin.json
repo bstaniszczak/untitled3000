@@ -1,0 +1,8 @@
+{
+  "name": "forbidden",
+  "version": "0.1.0",
+  "description": "Test fixture: imports an editor internal (a load-time warning, still runs).",
+  "entry": "main:activate",
+  "activation": ["on_startup"],
+  "contributes": {}
+}

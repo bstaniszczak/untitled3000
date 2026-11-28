@@ -1,0 +1,150 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "reviewThreads": {
+     "pageInfo": {
+      "hasNextPage": false,
+      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0yN1QxMTo0ODoxMVrOvMQYzQ=="
+     },
+     "nodes": [
+      {
+       "id": "PRRT_kwDODKw3uc68xBi5",
+       "isResolved": true,
+       "isOutdated": false,
+       "path": "src/widget.py",
+       "line": 558,
+       "startLine": 558,
+       "originalLine": 558,
+       "originalStartLine": null,
+       "diffSide": "RIGHT",
+       "startDiffSide": null,
+       "subjectType": "LINE",
+       "resolvedBy": {
+        "login": "alice"
+       },
+       "viewerCanResolve": false,
+       "viewerCanUnresolve": false,
+       "viewerCanReply": true,
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_kwDODKw3uc8AAAABGUYtKw",
+          "databaseId": 4718996779,
+          "author": {
+           "login": "dave"
+          },
+          "body": "Comment text.",
+          "createdAt": "2026-11-27T11:48:11Z",
+          "updatedAt": "2026-11-27T11:48:11Z",
+          "lastEditedAt": null,
+          "url": "https://github.com/acme/widgets/pull/15178#discussion_r4718996779",
+          "state": "SUBMITTED",
+          "viewerCanUpdate": false,
+          "viewerCanDelete": false,
+          "diffHunk": "@@ -10,3 +10,4 @@ def handler():\n     a = 1\n+    b = 2\n     return a",
+          "originalCommit": {
+           "oid": "877ea6805c27cbe61d60f9e0ba548b5c0a6dc4f7"
+          },
+          "commit": {
+           "oid": "a25c62c7829eea8e59ef4216741e1edf707298be"
+          }
+         },
+         {
+          "id": "PRRC_kwDODKw3uc8AAAABGUseow",
+          "databaseId": 4719320739,
+          "author": {
+           "login": "alice"
+          },
+          "body": "Comment text.",
+          "createdAt": "2026-11-27T12:21:39Z",
+          "updatedAt": "2026-11-27T12:21:39Z",
+          "lastEditedAt": null,
+          "url": "https://github.com/acme/widgets/pull/15178#discussion_r4719320739",
+          "state": "SUBMITTED",
+          "viewerCanUpdate": false,
+          "viewerCanDelete": false,
+          "diffHunk": "@@ -10,3 +10,4 @@ def handler():\n     a = 1\n+    b = 2\n     return a",
+          "originalCommit": {
+           "oid": "877ea6805c27cbe61d60f9e0ba548b5c0a6dc4f7"
+          },
+          "commit": {
+           "oid": "a25c62c7829eea8e59ef4216741e1edf707298be"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_kwDODKw3uc68xBjN",
+       "isResolved": true,
+       "isOutdated": true,
+       "path": "src/widget.py",
+       "line": null,
+       "startLine": null,
+       "originalLine": 653,
+       "originalStartLine": 651,
+       "diffSide": "RIGHT",
+       "startDiffSide": "RIGHT",
+       "subjectType": "LINE",
+       "resolvedBy": {
+        "login": "alice"
+       },
+       "viewerCanResolve": false,
+       "viewerCanUnresolve": false,
+       "viewerCanReply": true,
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_kwDODKw3uc8AAAABGUYtUw",
+          "databaseId": 4718996819,
+          "author": {
+           "login": "dave"
+          },
+          "body": "Comment text.",
+          "createdAt": "2026-11-27T11:48:11Z",
+          "updatedAt": "2026-11-27T11:48:11Z",
+          "lastEditedAt": null,
+          "url": "https://github.com/acme/widgets/pull/15178#discussion_r4718996819",
+          "state": "SUBMITTED",
+          "viewerCanUpdate": false,
+          "viewerCanDelete": false,
+          "diffHunk": "@@ -10,3 +10,4 @@ def handler():\n     a = 1\n+    b = 2\n     return a",
+          "originalCommit": {
+           "oid": "877ea6805c27cbe61d60f9e0ba548b5c0a6dc4f7"
+          },
+          "commit": {
+           "oid": "877ea6805c27cbe61d60f9e0ba548b5c0a6dc4f7"
+          }
+         },
+         {
+          "id": "PRRC_kwDODKw3uc8AAAABGUsdHw",
+          "databaseId": 4719320351,
+          "author": {
+           "login": "alice"
+          },
+          "body": "Comment text.",
+          "createdAt": "2026-11-27T12:21:37Z",
+          "updatedAt": "2026-11-27T12:21:37Z",
+          "lastEditedAt": null,
+          "url": "https://github.com/acme/widgets/pull/15178#discussion_r4719320351",
+          "state": "SUBMITTED",
+          "viewerCanUpdate": false,
+          "viewerCanDelete": false,
+          "diffHunk": "@@ -10,3 +10,4 @@ def handler():\n     a = 1\n+    b = 2\n     return a",
+          "originalCommit": {
+           "oid": "877ea6805c27cbe61d60f9e0ba548b5c0a6dc4f7"
+          },
+          "commit": {
+           "oid": "877ea6805c27cbe61d60f9e0ba548b5c0a6dc4f7"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

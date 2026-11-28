@@ -1,0 +1,57 @@
+"""platform.pick_folder: the portable wrapper around the native folder picker.
+
+The real dialog is modal, so it is never shown here — ``winfolder.pick_folder`` is replaced.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from untitled3000 import platform
+from untitled3000.platform import FolderPickerUnavailable
+
+
+def test_pick_folder_unavailable_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(platform, "IS_WINDOWS", False)
+    with pytest.raises(FolderPickerUnavailable):
+        platform.pick_folder(None, "Open Folder")
+
+
+@pytest.mark.skipif(not platform.IS_WINDOWS, reason="Windows folder picker")
+def test_pick_folder_result_cancel_and_com_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from untitled3000.platform import winfolder
+
+    calls: list[tuple[object, ...]] = []
+    answers: list[object] = [
+        "\\\\wsl.localhost\\Ubuntu\\home\\me",
+        None,
+        winfolder.FolderPickerError("CoCreateInstance failed"),
+    ]
+
+    def fake(hwnd: int | None, title: str, initial: object) -> str | None:
+        calls.append((hwnd, title, initial))
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer  # pyright: ignore[reportReturnType]
+
+    monkeypatch.setattr(winfolder, "pick_folder", fake)
+    assert platform.pick_folder(42, "Open Folder", "C:\\") == Path(
+        r"\\wsl.localhost\Ubuntu\home\me"
+    )
+    assert platform.pick_folder(42, "Open Folder") is None
+    with pytest.raises(FolderPickerUnavailable, match="CoCreateInstance"):
+        platform.pick_folder(None)
+    assert calls[0] == (42, "Open Folder", "C:\\")
+
+
+@pytest.mark.skipif(not platform.IS_WINDOWS, reason="Windows folder picker")
+def test_winfolder_com_ids_parse() -> None:
+    from untitled3000.platform import winfolder
+
+    g = winfolder._guid("{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}")  # pyright: ignore[reportPrivateUsage]
+    assert g.Data1 == 0xDC1C5A9C
+    with pytest.raises(winfolder.FolderPickerError):
+        winfolder._guid("not a guid")  # pyright: ignore[reportPrivateUsage]

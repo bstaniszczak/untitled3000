@@ -1,0 +1,37 @@
+# Testing and benchmarks
+
+| Kind | Where | Notes |
+|---|---|---|
+| Unit (no wx) | `tests/core/` | pure logic; fast; write tricky logic test-first |
+| Architecture guard | `tests/test_no_wx.py` | imports every `core`/`services` module with wx blocked |
+| GUI smoke | `tests/ui/test_smoke.py` | real `MainFrame` via the `u3k` fixture (isolated `U3K_HOME`) |
+| Docs guard | `tests/ui/test_docs.py` | commands/settings/context keys documented; generated docs current |
+| Manual e2e | `tests/manual/*.py` | real OS input (needs a focused window); run by hand |
+| Benchmarks | `bench/*.py` | print measured values vs budgets; exit code 2 when over budget |
+
+## GUI test tips
+
+- `u3k` fixture = a shown `MainFrame` with built-in commands; `pump(lambda: cond)` runs the
+  event loop until `cond()` (background results arrive via the dispatcher).
+- Keyboard focus is unreliable in tests (the window may not be in the foreground) —
+  monkeypatch `frame.context_keys` to force `editor_focus` (see `_editor_focused`), or call
+  commands directly with `frame.run_command(...)`.
+- Feed synthetic key events with `wx.KeyEvent(wx.wxEVT_CHAR_HOOK)` +
+  `frame._on_char_hook(evt)` to test routing; real typing (incl. AltGr) only in
+  `tests/manual/keys_typing.py`.
+- Write test files with `write_bytes` when line endings matter (`write_text` converts `\n` to
+  CRLF on Windows).
+- Mark views clean (`view.SetSavePoint()`) at the end so closing doesn't prompt.
+- Answer modal questions with the `answers` fixture (`Answers` in `tests/ui/conftest.py`
+  monkeypatches `ui/dialogs.py`); the `trash` fixture replaces `send2trash.send2trash` with
+  a recorder so tests never fill the real Recycle Bin. Inline tree edits: `sidebar.end_label_edit(text)` (None =
+  Esc) closes the native label editor as a user would.
+
+## Performance budgets
+
+| Budget | Script | Target |
+|---|---|---|
+| Cold start → first idle | `bench/startup.py` | < 1.5 s |
+| Keystroke → paint (1 MB / 5 MB file) | `bench/keystroke.py [MB]` | p95 < 16 ms |
+| Goto Anything per keystroke (50k files) | `bench/goto_anything.py` | < 50 ms |
+| Project switch (warm) | `bench/project_switch.py` | < 200 ms |

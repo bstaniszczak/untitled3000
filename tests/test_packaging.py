@@ -1,0 +1,141 @@
+"""Packaging prerequisites: one version everywhere, bundled resources found when frozen,
+the ``-m`` mode of an installed build, the installer version spellings."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+import untitled3000
+from untitled3000.__main__ import python_module_request
+from untitled3000.core import paths
+from untitled3000.core.launch import LaunchError
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _versions() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "u3k_versions", ROOT / "packaging" / "versions.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod  # dataclasses look the module up
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_package_version_matches_pyproject() -> None:
+    assert untitled3000.__version__ == _versions().project_version()
+
+
+@pytest.mark.parametrize(
+    ("semver", "windows", "debian", "mac"),
+    [
+        ("0.0.1", "0.0.1.65535", "0.0.1", "0.0.1"),
+        ("1.2.3-rc.1", "1.2.3.4001", "1.2.3~rc.1", "1.2.3"),
+        ("1.2.3-beta.2", "1.2.3.3002", "1.2.3~beta.2", "1.2.3"),
+        ("1.2.3-alpha", "1.2.3.2000", "1.2.3~alpha", "1.2.3"),
+        ("2.0.0-dev.7+g1234", "2.0.0.1007", "2.0.0~dev.7", "2.0.0"),
+    ],
+)
+def test_installer_version_spellings(semver: str, windows: str, debian: str, mac: str) -> None:
+    v = _versions().parse(semver)
+    assert (v.windows, v.debian, v.mac_short) == (windows, debian, mac)
+    assert "+" not in v.semver
+
+
+def test_windows_quad_sorts_like_semver() -> None:
+    order = ["1.0.0-dev.1", "1.0.0-alpha.1", "1.0.0-beta.1", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0"]
+    quads = [_versions().parse(s).quad for s in order]
+    assert quads == sorted(quads) and len(set(quads)) == len(quads)
+
+
+def test_rejects_non_semver() -> None:
+    with pytest.raises(ValueError):
+        _versions().parse("1.2")
+
+
+def test_docs_dir_from_source_and_frozen(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    assert not paths.is_frozen()
+    assert (paths.docs_dir() / "README.md").is_file()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert paths.is_frozen()
+    assert paths.docs_dir() == tmp_path / "docs"
+
+
+def test_bundled_resources_exist() -> None:
+    data = paths.package_data_dir()
+    for name in ("default_settings.jsonc", "default_keymap.jsonc", "preview/shell.html"):
+        assert (data / name).is_file(), name
+    assert (data / "icons" / "untitled3000-256.png").is_file()
+    assert (ROOT / "packaging" / "icons" / "untitled3000.ico").is_file()
+    assert (ROOT / "packaging" / "icons" / "untitled3000.icns").read_bytes()[:4] == b"icns"
+
+
+def test_python_module_request() -> None:
+    adapter = ["-m", "debugpy.adapter", "--log-stderr"]
+    assert python_module_request(adapter, frozen=True) == ("debugpy.adapter", ["--log-stderr"])
+    assert python_module_request(adapter, frozen=False) is None  # from source: never
+    assert python_module_request(["-m", "os"], frozen=True) is None  # allow-list only
+    assert python_module_request(["file.py"], frozen=True) is None
+    assert python_module_request([], frozen=True) is None
+
+
+def test_frozen_build_never_uses_itself_as_the_debuggee_python(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from untitled3000.services.dap import python as dap_python
+
+    monkeypatch.setattr(dap_python, "is_frozen", lambda: True)
+    with pytest.raises(LaunchError, match="no Python interpreter"):
+        dap_python.resolve_interpreter(None, search_path="")
+
+
+ISS = ROOT / "packaging" / "windows" / "untitled3000.iss"
+
+
+def _iss_sections() -> dict[str, list[str]]:
+    sections: dict[str, list[str]] = {}
+    current = ""
+    for raw in ISS.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1].lower()
+            sections.setdefault(current, [])
+        elif line and not line.startswith(";"):
+            sections.setdefault(current, []).append(line)
+    return sections
+
+
+def test_installer_never_touches_user_data() -> None:
+    r"""Settings, sessions and plugins live in %APPDATA%\Untitled3000: no update or
+    uninstall may delete them — only the install folder is ever cleaned."""
+    text = ISS.read_text(encoding="utf-8").lower()
+    forbidden = ("{userappdata}", "{localappdata}", "{commonappdata}", "{%appdata", "{app}\\..")
+    for constant in forbidden:
+        assert constant not in text, constant
+    sections = _iss_sections()
+    for name in ("installdelete", "uninstalldelete"):
+        for entry in sections.get(name, []):
+            target = entry.split("Name:", 1)[1].split(";", 1)[0].strip().strip('"')
+            assert target.startswith("{app}\\"), entry
+    code = "\n".join(sections.get("code", [])).lower()
+    assert "deltree" not in code and "deletefile" not in code
+
+
+def test_installer_identity_is_fixed() -> None:
+    """Updates install over the previous version only while the AppId stays the same."""
+    text = ISS.read_text(encoding="utf-8")
+    assert '#define AppGuid "5DE9F773-1987-4EA1-8451-EA42A1DCD859"' in text
+    assert "AppId={{{#AppGuid}}" in text
+    assert "PrivilegesRequired=lowest" in text
+    assert "PrivilegesRequiredOverridesAllowed" not in text  # one install scope only
+    from untitled3000 import platform
+
+    assert f'#define AppMutexName "{platform.APP_MUTEX}"' in text

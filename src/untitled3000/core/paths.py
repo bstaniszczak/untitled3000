@@ -1,0 +1,221 @@
+r"""Well-known locations (config, data, logs, sessions, plugins) and path helpers.
+
+Uses platformdirs so the same code works on Windows and Linux. Setting the environment
+variable ``U3K_HOME`` puts everything under one directory (tests, portable mode).
+
+Path helpers: :func:`normalize_path`, :func:`path_key` (stable dict key, case-folded on
+Windows) and :func:`classify_path` (``local`` vs ``remote`` — decides native file watching vs
+polling, ARCHITECTURE §9a).
+
+WSL: the files of a Linux distribution are reached through ``\\wsl.localhost\<distro>\…``
+(the older alias ``\\wsl$\<distro>\…`` points to the same place). :func:`normalize_path` maps
+every spelling to the canonical ``\\wsl.localhost`` form so sessions, the recent-projects
+list and open tabs see one path; :func:`wsl_parts` / :func:`wsl_path` take such paths apart
+and build them; :func:`display_name` gives a distribution root a readable name.
+"""
+
+from __future__ import annotations
+
+import os
+import posixpath
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+import platformdirs
+
+from untitled3000 import platform
+from untitled3000.platform import IS_WINDOWS, DriveType
+
+type PathClass = Literal["local", "remote"]
+
+APP_NAME = "Untitled3000"
+
+WSL_HOST = "wsl.localhost"  # canonical host of WSL paths (Windows 10 21H2+, Windows 11)
+_WSL_HOSTS = frozenset({"wsl.localhost", "wsl$"})
+
+
+@dataclass(frozen=True, slots=True)
+class AppPaths:
+    config_dir: Path
+    data_dir: Path
+    log_dir: Path
+
+    @property
+    def user_settings(self) -> Path:
+        return self.config_dir / "settings.jsonc"
+
+    @property
+    def user_keymap(self) -> Path:
+        return self.config_dir / "keymap.jsonc"
+
+    @property
+    def syntax_settings_dir(self) -> Path:
+        return self.config_dir / "syntax"
+
+    @property
+    def sessions_dir(self) -> Path:
+        return self.data_dir / "sessions"
+
+    @property
+    def plugins_dir(self) -> Path:
+        return self.data_dir / "plugins"
+
+    @property
+    def state_file(self) -> Path:
+        return self.data_dir / "state.json"
+
+    @property
+    def default_layout(self) -> Path:
+        """Global default pane layout (AUI perspective): saved from the no-project window,
+        seeds projects without their own layout (ARCHITECTURE §11)."""
+        return self.data_dir / "layout" / "default.perspective"
+
+    def ensure(self) -> AppPaths:
+        for d in (self.config_dir, self.data_dir, self.log_dir):
+            d.mkdir(parents=True, exist_ok=True)
+        return self
+
+
+def default_paths() -> AppPaths:
+    home = os.environ.get("U3K_HOME")
+    if home:
+        root = Path(home)
+        return AppPaths(config_dir=root / "config", data_dir=root / "data", log_dir=root / "logs")
+    return AppPaths(
+        config_dir=Path(platformdirs.user_config_dir(APP_NAME, appauthor=False, roaming=True)),
+        data_dir=Path(platformdirs.user_data_dir(APP_NAME, appauthor=False, roaming=True)),
+        log_dir=Path(platformdirs.user_log_dir(APP_NAME, appauthor=False)),
+    )
+
+
+def package_data_dir() -> Path:
+    """Directory with shipped defaults (settings, keymap, menus, themes).
+
+    Also right in a PyInstaller build: modules there get a ``__file__`` inside the bundle
+    (``<app>/_internal/untitled3000/core/paths.pyc``) and ``data/`` is bundled next to them.
+    """
+    return Path(__file__).resolve().parent.parent / "data"
+
+
+def is_frozen() -> bool:
+    """True inside a PyInstaller build (the installed app), False when run from source."""
+    return bool(getattr(sys, "frozen", False)) and hasattr(sys, "_MEIPASS")
+
+
+def docs_dir() -> Path:
+    """The documentation (``docs/``): the repository's folder when run from source, the
+    bundled copy (``<app>/_internal/docs``, ``Contents/Resources/docs``) in an installed
+    build."""
+    if is_frozen():
+        return Path(vars(sys)["_MEIPASS"]) / "docs"
+    # src/untitled3000/core/paths.py → repository root
+    return Path(__file__).resolve().parents[3] / "docs"
+
+
+def normalize_path(path: str | os.PathLike[str]) -> Path:
+    r"""Absolute, normalised path without resolving symlinks (stable key for sessions).
+
+    On Windows WSL paths get one canonical spelling: ``\\wsl$\Ubuntu\x\``,
+    ``//wsl.localhost/Ubuntu/x`` and ``\\?\UNC\wsl$\Ubuntu\x`` all become
+    ``\\wsl.localhost\Ubuntu\x`` (the distribution name keeps its spelling; :func:`path_key`
+    folds its case like the rest of a Windows path). Pure string work, no file system access.
+    """
+    s = os.fspath(path)
+    if IS_WINDOWS:
+        wsl = wsl_parts(s)
+        if wsl is not None:
+            return wsl_path(*wsl)
+    return Path(os.path.normpath(os.path.abspath(s)))
+
+
+def wsl_parts(path: str | os.PathLike[str]) -> tuple[str, str] | None:
+    r"""``(distro, linux_path)`` of a WSL path, ``None`` for anything else.
+
+    Accepts ``\\wsl.localhost\<distro>\…`` and ``\\wsl$\<distro>\…`` with either kind of
+    slash and the ``\\?\UNC\`` long-path prefix; the host is case-insensitive. ``linux_path``
+    is absolute and normalised (``/``, ``/home/me``; ``..`` never climbs above ``/``).
+    """
+    s = os.fspath(path).replace("/", "\\")
+    if s[:8].upper() == "\\\\?\\UNC\\":
+        s = "\\\\" + s[8:]
+    elif s[:2] != "\\\\" or s[2:4] in ("?\\", ".\\"):
+        return None
+    parts = s[2:].split("\\")
+    if len(parts) < 2 or parts[0].casefold() not in _WSL_HOSTS or not parts[1]:
+        return None
+    rest = "/".join(p for p in parts[2:] if p)
+    return parts[1], posixpath.normpath("/" + rest)
+
+
+def wsl_path(distro: str, linux_path: str = "/") -> Path:
+    r"""Windows path of ``linux_path`` inside WSL distribution ``distro``, canonical form:
+    ``wsl_path("Ubuntu", "/home/me")`` → ``\\wsl.localhost\Ubuntu\home\me``; the root of
+    the distribution keeps its trailing backslash (``\\wsl.localhost\Ubuntu\``)."""
+    rest = posixpath.normpath("/" + linux_path.replace("\\", "/")).strip("/")
+    return Path(f"\\\\{WSL_HOST}\\{distro}\\" + rest.replace("/", "\\"))
+
+
+def is_wsl_path(path: str | os.PathLike[str]) -> bool:
+    return wsl_parts(path) is not None
+
+
+def display_name(path: str | os.PathLike[str]) -> str:
+    r"""Short human name of a folder: its last component; for a WSL distribution root the
+    distribution (``Ubuntu-22.04``); for a drive or another share root the whole path."""
+    p = Path(path)
+    if p.name:
+        return p.name
+    wsl = wsl_parts(p)
+    if wsl is not None and wsl[1] == "/":
+        return wsl[0]
+    return str(p)
+
+
+def path_key(path: str | os.PathLike[str], *, case_insensitive: bool = IS_WINDOWS) -> str:
+    r"""Stable dictionary key for a path: normalised, case-folded where the OS ignores case.
+
+    ``C:\Work\Proj\`` and ``c:\work\proj`` give the same key on Windows.
+    """
+    s = str(normalize_path(path))
+    return s.casefold() if case_insensitive else s
+
+
+def classify_path(
+    path: str | os.PathLike[str],
+    *,
+    drive_type: Callable[[str], DriveType] = platform.drive_type,
+) -> PathClass:
+    r"""``remote`` for paths whose change notifications cannot be trusted, else ``local``.
+
+    Remote: UNC shares (``\\server\share``, ``\\?\UNC\server\share``) including WSL
+    (``\\wsl.localhost\<distro>``, ``\\wsl$\<distro>``), and drive letters that ``drive_type``
+    reports as ``remote`` (mapped network drives). Removable/unknown drives count as local.
+    Pure string analysis plus one ``drive_type`` call — never touches the file system, so it
+    is safe on the GUI thread. ``drive_type`` is injectable for tests.
+    """
+    s = os.fspath(path)
+    if s[:2] in ("\\\\", "//"):
+        s = s.replace("/", "\\")
+        if s[2:4] in ("?\\", ".\\"):  # \\?\... long path / \\.\... device namespace
+            rest = s[4:]
+            if rest[:4].upper() == "UNC\\":
+                return "remote"
+            if len(rest) >= 2 and rest[1] == ":" and rest[0].isalpha():
+                return _classify_drive(rest[0], drive_type)
+            return "local"  # \\?\Volume{guid}\, \\.\pipe\, ...
+        return "remote"
+    if len(s) >= 2 and s[1] == ":" and s[0].isalpha():
+        return _classify_drive(s[0], drive_type)
+    if IS_WINDOWS:  # relative or drive-relative (\foo): resolve against the cwd's drive
+        absolute = os.path.abspath(s)
+        if absolute[:2] == "\\\\" or absolute[1:2] == ":":
+            return classify_path(absolute, drive_type=drive_type)
+        return "local"
+    return "remote" if drive_type(s) == "remote" else "local"
+
+
+def _classify_drive(letter: str, drive_type: Callable[[str], DriveType]) -> PathClass:
+    return "remote" if drive_type(f"{letter.upper()}:\\") == "remote" else "local"

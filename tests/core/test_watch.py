@@ -1,0 +1,461 @@
+from __future__ import annotations
+
+import os
+import shutil
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+from untitled3000.core.async_bridge import AsyncRuntime
+from untitled3000.core.paths import PathClass, path_key
+from untitled3000.core.textfile import TextFormat, write_text_file
+from untitled3000.core.watch import (
+    Changed,
+    Created,
+    Deleted,
+    FileWatcher,
+    Rescan,
+    TreeEvent,
+)
+
+TIMEOUT = 5.0
+
+
+class Collector:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.events: list[TreeEvent] = []
+        self.threads: set[str] = set()
+
+    def __call__(self, ev: TreeEvent) -> None:
+        with self._lock:
+            self.events.append(ev)
+            self.threads.add(threading.current_thread().name)
+
+    def snapshot(self) -> list[TreeEvent]:
+        with self._lock:
+            return list(self.events)
+
+    def clear(self) -> None:
+        with self._lock:
+            self.events.clear()
+
+    def wait_for(self, pred: Callable[[TreeEvent], bool], timeout: float = TIMEOUT) -> TreeEvent:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            for ev in self.snapshot():
+                if pred(ev):
+                    return ev
+            time.sleep(0.005)
+        raise AssertionError(f"no matching event within {timeout}s; got {self.snapshot()}")
+
+    def assert_quiet(self, seconds: float) -> None:
+        time.sleep(seconds)
+        assert self.snapshot() == []
+
+
+def is_(kind: type, path: Path) -> Callable[[TreeEvent], bool]:
+    key = path_key(path)
+    return lambda ev: isinstance(ev, kind) and path_key(ev.path) == key
+
+
+def remote(_p: Path) -> PathClass:
+    return "remote"
+
+
+def local(_p: Path) -> PathClass:
+    return "local"
+
+
+@pytest.fixture
+def runtime() -> Iterator[AsyncRuntime]:
+    rt = AsyncRuntime("test-watch").start()
+    yield rt
+    rt.shutdown()
+
+
+@pytest.fixture
+def make_watcher(runtime: AsyncRuntime) -> Iterator[Callable[..., tuple[FileWatcher, Collector]]]:
+    created: list[FileWatcher] = []
+
+    def make(**kw: object) -> tuple[FileWatcher, Collector]:
+        sink = Collector()
+        opts: dict[str, object] = {
+            "poll_active_s": 0.03,
+            "poll_background_s": 0.03,
+            "debounce_s": 0.02,
+            "delete_confirm_s": 0.02,
+            "observer_timeout_s": 0.05,
+        }
+        opts.update(kw)
+        w = FileWatcher(runtime, sink, **opts)  # pyright: ignore[reportArgumentType]
+        created.append(w)
+        return w, sink
+
+    yield make
+    for w in created:
+        w.close()
+
+
+def write(path: Path, text: str) -> os.stat_result:
+    path.write_text(text, encoding="utf-8")
+    return path.stat()
+
+
+def watch_known(w: FileWatcher, path: Path) -> None:
+    st = path.stat()
+    w.watch_file(path, mtime_ns=st.st_mtime_ns, size=st.st_size)
+
+
+# --- backend choice ---------------------------------------------------------------------------
+
+
+def test_backend_choice_follows_classifier_and_force_polling(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher(classify=lambda p: "remote" if "share" in p.name else "local")
+    a, b = tmp_path / "a.txt", tmp_path / "share.txt"
+    write(a, "a")
+    write(b, "b")
+    w.watch_file(a)
+    w.watch_file(b)
+    assert w.backend_of(a) == "native"
+    assert w.backend_of(b) == "polling"
+    assert w.backend_of(tmp_path / "other") is None
+
+    w.configure(force_polling=["*.txt"])
+    assert w.backend_of(a) == "polling"
+    w.configure(force_polling=False)
+    assert w.backend_of(a) == "native"
+    w.configure(force_polling=True)
+    assert w.choose_backend(tmp_path / "x.py") == "polling"
+
+
+def test_native_failure_falls_back_to_polling(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=local)
+    missing_dir = tmp_path / "not-yet"
+    f = missing_dir / "later.txt"
+    w.watch_file(f)
+    assert w.backend_of(f) == "polling"  # parent does not exist: cannot watch natively
+    w.poll_all_now().result(TIMEOUT)  # baseline (= missing) recorded
+    missing_dir.mkdir()
+    write(f, "hello")
+    sink.wait_for(is_(Created, f))
+
+
+# --- polling backend --------------------------------------------------------------------------
+
+
+def test_polling_reports_change_delete_create(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=remote)
+    f = tmp_path / "f.txt"
+    write(f, "one")
+    watch_known(w, f)
+    assert w.backend_of(f) == "polling"
+
+    st = write(f, "two!")
+    ev = sink.wait_for(is_(Changed, f))
+    assert isinstance(ev, Changed)
+    assert (ev.mtime_ns, ev.size) == (st.st_mtime_ns, st.st_size)
+
+    f.unlink()
+    sink.wait_for(is_(Deleted, f))
+    write(f, "three")
+    sink.wait_for(is_(Created, f))
+    assert sink.threads == {"test-watch"}  # sinks run on the AsyncRuntime loop thread
+
+
+def test_polling_baseline_is_silent(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=remote)
+    f = tmp_path / "f.txt"
+    write(f, "x")
+    w.watch_file(f)  # no known state: first stat is the baseline
+    w.poll_all_now().result(TIMEOUT)
+    sink.assert_quiet(0.1)
+
+
+def test_active_file_polled_faster(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=remote, poll_active_s=0.03, poll_background_s=60)
+    act, bg = tmp_path / "active.txt", tmp_path / "bg.txt"
+    for p in (act, bg):
+        write(p, "0")
+        watch_known(w, p)
+    w.set_active(act)
+    write(act, "11")
+    write(bg, "11")
+    sink.wait_for(is_(Changed, act))
+    time.sleep(0.1)
+    assert not any(is_(Changed, bg)(e) for e in sink.snapshot())
+    w.poll_all_now().result(TIMEOUT)  # e.g. on window activation
+    sink.wait_for(is_(Changed, bg))
+
+
+def test_poll_all_now_covers_native_files(make_watcher, tmp_path: Path) -> None:
+    # A native watch that misses an event (simulated: never watched natively for changes
+    # made before the watch) is still caught by the explicit re-stat.
+    w, sink = make_watcher(classify=local)
+    f = tmp_path / "f.txt"
+    write(f, "a")
+    st = f.stat()
+    w.watch_file(f, mtime_ns=st.st_mtime_ns - 1, size=st.st_size)  # stale known state
+    w.poll_all_now().result(TIMEOUT)
+    sink.wait_for(is_(Changed, f))
+
+
+def test_unreachable_root_is_not_reported_as_deleted(
+    make_watcher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w, sink = make_watcher(classify=remote)
+    f = tmp_path / "f.txt"
+    write(f, "a")
+    watch_known(w, f)
+
+    async def unreachable(_fw: object) -> bool:
+        return False
+
+    monkeypatch.setattr(w, "_anchor_reachable", unreachable)
+    f.unlink()
+    w.poll_all_now().result(TIMEOUT)
+    sink.assert_quiet(0.1)
+
+
+def test_sink_errors_do_not_stop_watching(runtime: AsyncRuntime, tmp_path: Path) -> None:
+    got: list[object] = []
+
+    def bad_sink(ev: object) -> None:
+        got.append(ev)
+        raise ValueError("boom")
+
+    f = tmp_path / "f.txt"
+    write(f, "a")
+    with FileWatcher(runtime, bad_sink, classify=remote, poll_active_s=0.03) as w:
+        watch_known(w, f)
+        w.set_active(f)
+        write(f, "bb")
+        deadline = time.monotonic() + TIMEOUT
+        while len(got) < 1 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        write(f, "ccc")
+        while len(got) < 2 and time.monotonic() < deadline:
+            time.sleep(0.005)
+    assert len(got) == 2
+
+
+def test_unwatch_stops_events(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=remote)
+    f = tmp_path / "f.txt"
+    write(f, "a")
+    watch_known(w, f)
+    watch_known(w, f)  # reference counted
+    w.unwatch_file(f)
+    assert w.backend_of(f) == "polling"
+    w.unwatch_file(f)
+    assert w.backend_of(f) is None
+    write(f, "bbb")
+    sink.assert_quiet(0.15)
+
+
+# --- own writes -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("classify", [remote, local], ids=["polling", "native"])
+def test_own_writes_are_not_reported(make_watcher, tmp_path: Path, classify) -> None:
+    w, sink = make_watcher(classify=classify)
+    f = tmp_path / "f.txt"
+    write(f, "a")
+    watch_known(w, f)
+    w.set_active(f)
+
+    with w.writing(f):
+        write_text_file(f, "saved by us\n", TextFormat())  # atomic temp + replace
+    w.begin_write(f)
+    st = write_text_file(f, "saved again\n", TextFormat())
+    time.sleep(0.08)  # events arrive while the write is pending → held
+    w.expect_write(f, st.st_mtime_ns, st.st_size)
+    w.poll_all_now().result(TIMEOUT)
+    sink.assert_quiet(0.15)
+
+    # an external change after our save is still reported
+    write(f, "external change")
+    sink.wait_for(is_(Changed, f))
+
+
+def test_external_change_during_own_write_is_reported(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=remote)
+    f = tmp_path / "f.txt"
+    write(f, "a")
+    watch_known(w, f)
+    w.set_active(f)
+    w.begin_write(f)
+    st = write(f, "ours")
+    time.sleep(0.08)
+    write(f, "someone else, longer")  # lands after our write, before expect_write
+    w.expect_write(f, st.st_mtime_ns, st.st_size)
+    sink.wait_for(is_(Changed, f))
+
+
+def test_acknowledge_after_reload(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=remote, poll_active_s=60, poll_background_s=60)
+    f = tmp_path / "f.txt"
+    write(f, "a")
+    watch_known(w, f)
+    st = write(f, "changed")
+    w.acknowledge(f, st.st_mtime_ns, st.st_size)  # e.g. the UI reloaded it already
+    w.poll_all_now().result(TIMEOUT)
+    sink.assert_quiet(0.05)
+
+
+# --- native backend ---------------------------------------------------------------------------
+
+
+def test_native_reports_change_delete_create(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=local, poll_background_s=60, poll_active_s=60)
+    f = tmp_path / "n.txt"
+    write(f, "one")
+    watch_known(w, f)
+    assert w.backend_of(f) == "native"
+
+    st = write(f, "two!")
+    ev = sink.wait_for(is_(Changed, f))
+    assert isinstance(ev, Changed)
+    assert ev.size == st.st_size
+
+    sink.clear()
+    f.unlink()
+    sink.wait_for(is_(Deleted, f))
+    write(f, "three")
+    sink.wait_for(is_(Created, f))
+    assert sink.threads == {"test-watch"}
+
+
+def test_native_coalesces_bursts(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=local, debounce_s=0.1)
+    f = tmp_path / "burst.txt"
+    write(f, "")
+    watch_known(w, f)
+    for i in range(20):
+        with open(f, "a", encoding="utf-8") as fh:
+            fh.write(f"line {i}\n")
+    sink.wait_for(is_(Changed, f))
+    time.sleep(0.25)
+    changes = [e for e in sink.snapshot() if isinstance(e, Changed)]
+    assert 1 <= len(changes) <= 3
+    assert isinstance(changes[-1], Changed)
+    assert changes[-1].size == f.stat().st_size
+
+
+def test_native_external_atomic_replace(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=local)
+    f = tmp_path / "atomic.txt"
+    write(f, "v1")
+    watch_known(w, f)
+    write_text_file(f, "v2 written by another tool\n", TextFormat())
+    ev = sink.wait_for(is_(Changed, f))
+    assert isinstance(ev, Changed)
+    time.sleep(0.1)
+    assert not any(isinstance(e, Deleted) for e in sink.snapshot())
+
+
+def test_native_parent_dir_removed_then_recreated(make_watcher, tmp_path: Path) -> None:
+    w, sink = make_watcher(classify=local)
+    d = tmp_path / "sub"
+    d.mkdir()
+    f = d / "f.txt"
+    write(f, "x")
+    watch_known(w, f)
+    shutil.rmtree(d)  # must not be blocked by our directory handle
+    sink.wait_for(is_(Deleted, f))
+    d.mkdir()
+    write(f, "back")
+    w.poll_all_now().result(TIMEOUT)
+    sink.wait_for(is_(Created, f))
+
+
+# --- trees ------------------------------------------------------------------------------------
+
+
+def test_tree_native_events_and_ignore(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher(classify=local)
+    tree_sink = Collector()
+    root = tmp_path / "proj"
+    (root / "src").mkdir(parents=True)
+    (root / "node_modules").mkdir()
+    tw = w.watch_tree(root, tree_sink, ignore=lambda p: "node_modules" in p.parts)
+    assert tw.backend == "native"
+
+    (root / "node_modules" / "junk.js").write_text("x", encoding="utf-8")
+    new = root / "src" / "new.py"
+    new.write_text("print(1)\n", encoding="utf-8")
+    tree_sink.wait_for(is_(Created, new))
+    sub = root / "pkg"
+    sub.mkdir()
+    ev = tree_sink.wait_for(is_(Created, sub))
+    assert isinstance(ev, Created)
+    assert ev.is_dir
+
+    with open(new, "a", encoding="utf-8") as fh:
+        fh.write("print(2)\n")
+    tree_sink.wait_for(is_(Changed, new))
+    moved = root / "src" / "renamed.py"
+    new.rename(moved)
+    tree_sink.wait_for(is_(Deleted, new))
+    tree_sink.wait_for(is_(Created, moved))
+    assert not any("node_modules" in e.path.parts for e in tree_sink.snapshot())
+
+    tw.close()
+    tree_sink.clear()
+    (root / "src" / "after_close.py").write_text("", encoding="utf-8")
+    tree_sink.assert_quiet(0.15)
+
+
+def test_tree_remote_is_not_watched(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher(classify=remote)
+    tw = w.watch_tree(tmp_path, Collector())
+    assert tw.backend == "none"
+    tw.close()
+
+
+def test_two_trees_on_same_root_are_independent(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher(classify=local)
+    s1, s2 = Collector(), Collector()
+    t1 = w.watch_tree(tmp_path, s1)
+    w.watch_tree(tmp_path, s2)
+    t1.close()  # must not kill the second (watchdog shares the emitter)
+    f = tmp_path / "x.txt"
+    f.write_text("x", encoding="utf-8")
+    s2.wait_for(is_(Created, f))
+    assert s1.snapshot() == []
+
+
+def test_rescan_event_type_is_exported() -> None:
+    assert Rescan(Path("x")).path == Path("x")
+
+
+def test_closed_watcher_rejects_new_watches(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher()
+    w.close()
+    w.close()
+    with pytest.raises(RuntimeError):
+        w.watch_file(tmp_path / "x")
+
+
+def test_release_folder_closes_native_watches_so_the_folder_can_be_renamed(
+    make_watcher, tmp_path: Path
+) -> None:
+    w, sink = make_watcher(classify=local, poll_background_s=60, poll_active_s=60)
+    pkg = tmp_path / "pkg"
+    (pkg / "sub").mkdir(parents=True)
+    inner, outer = pkg / "sub" / "m.txt", tmp_path / "o.txt"
+    write(inner, "m")
+    write(outer, "o")
+    watch_known(w, inner)
+    watch_known(w, outer)
+    assert w.backend_of(inner) == "native"
+    w.begin_write(inner)  # as the editor does around a rename
+    w.release_folder(pkg)
+    assert w.backend_of(inner) == "polling"
+    assert w.backend_of(outer) == "native"  # outside the folder: untouched
+    os.rename(pkg, tmp_path / "lib")  # Windows refuses this while a handle inside is open
+    w.unwatch_file(inner)
+    sink.assert_quiet(0.2)

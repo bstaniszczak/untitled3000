@@ -1,0 +1,701 @@
+"""LspManager against the fake server (real subprocesses, real AsyncRuntime thread)."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from lsp_helpers import Recorder, read_log, wait_until
+
+from untitled3000.core.async_bridge import AsyncRuntime
+from untitled3000.services.lsp import manager as manager_mod
+from untitled3000.services.lsp import types as T
+from untitled3000.services.lsp.events import (
+    ApplyEditRequest,
+    DiagnosticsEvent,
+    LogMessageEvent,
+    ProgressEvent,
+    ResyncNeededEvent,
+    ServerStateEvent,
+    ShowMessageEvent,
+    ShowMessageRequest,
+)
+from untitled3000.services.lsp.jsonrpc import ResponseError
+from untitled3000.services.lsp.manager import LspManager
+from untitled3000.services.lsp.servers import ServerSpec
+from untitled3000.services.lsp.uris import path_to_uri
+
+TIMEOUT = 15
+
+# Line 1 has Polish letters and an emoji before "error": its UTF-8 byte columns differ from
+# the utf-16 / utf-32 columns the fake server computes.
+TEXT = "x = 1\nżółć 😀 = error\nerror\n"
+ERR1_UTF8 = (1, len("żółć 😀 = ".encode()))  # (1, 16)
+
+
+@pytest.fixture
+def make_manager(
+    runtime: AsyncRuntime, recorder: Recorder, tmp_path: Path
+) -> Iterator[Callable[..., LspManager]]:
+    managers: list[LspManager] = []
+
+    def make(*specs: ServerSpec, **kw: Any) -> LspManager:
+        kw.setdefault("change_debounce", 0.05)
+        m = LspManager(runtime, tmp_path, specs, recorder, **kw)
+        managers.append(m)
+        return m
+
+    yield make
+    for m in managers:
+        m.stop().result(TIMEOUT)
+
+
+def r(sl: int, sc: int, el: int, ec: int) -> T.Range:
+    return {"start": {"line": sl, "character": sc}, "end": {"line": el, "character": ec}}
+
+
+def p(line: int, ch: int) -> T.Position:
+    return {"line": line, "character": ch}
+
+
+def doc_uri(tmp_path: Path, name: str = "a.py") -> str:
+    return path_to_uri(tmp_path / name)
+
+
+def server_state(m: LspManager, uri: str, server_cmd: str = "fake.state") -> dict[str, Any]:
+    states = m.execute_command(server_cmd).result(TIMEOUT)
+    return states[uri]
+
+
+def wait_diags(
+    rec: Recorder, uri: str, server: str = "fake", n: int | None = None
+) -> DiagnosticsEvent:
+    return rec.wait(
+        DiagnosticsEvent,
+        lambda e: e.uri == uri and e.server == server and (n is None or len(e.diagnostics) == n),
+        TIMEOUT,
+    )
+
+
+# -- lifecycle ------------------------------------------------------------------------------
+def test_lazy_start_diagnostics_and_stop(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(), fake_spec("other", languages=("rust",)))
+    assert recorder.events == []  # nothing starts before a document opens
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    recorder.wait(ServerStateEvent, lambda e: e.state == "running", TIMEOUT)
+    ev = wait_diags(recorder, uri, n=2)
+    assert ev.version == 1
+    starts = [d["range"]["start"] for d in ev.diagnostics]
+    assert starts == [p(*ERR1_UTF8), p(2, 0)]
+    assert ev.diagnostics[0]["range"]["end"] == p(1, ERR1_UTF8[1] + 5)
+    assert m.server_states() == {"fake": "running", "other": "stopped"}
+    assert m.trigger_characters("python") == (frozenset("."), frozenset("(,"))
+    phases = [e.state for e in recorder.of(ServerStateEvent)]
+    assert phases[:3] == ["starting", "initializing", "running"]
+    details = {d.name: d for d in m.describe().result(TIMEOUT)}
+    assert details["fake"].state == "running" and details["fake"].pid
+    assert details["fake"].encoding is not None and details["fake"].languages == ("python",)
+    assert details["other"].state == "stopped" and details["other"].pid is None
+    m.stop().result(TIMEOUT)
+    recorder.wait(ServerStateEvent, lambda e: e.state == "stopped", TIMEOUT)
+    methods = [msg.get("method") for msg in read_log(tmp_path / "fake.jsonl")]
+    assert methods[:3] == ["initialize", "initialized", "textDocument/didOpen"]
+    assert methods[-2:] == ["shutdown", "exit"]
+    init = read_log(tmp_path / "fake.jsonl")[0]["params"]
+    assert init["rootUri"] == path_to_uri(tmp_path)
+    assert init["capabilities"]["general"]["positionEncodings"] == ["utf-8", "utf-16", "utf-32"]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-32", "none"])
+def test_positions_are_utf8_for_every_encoding(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+    encoding: str,
+) -> None:
+    m = make_manager(fake_spec(encoding=encoding))
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    ev = wait_diags(recorder, uri, n=2)
+    assert ev.diagnostics[0]["range"] == r(1, 16, 1, 21)
+    # Hover on "error" at a UTF-8 column: the server sees its own units, we get UTF-8 back.
+    h = m.hover(uri, p(1, 18)).result(TIMEOUT)
+    assert h is not None
+    server_col = {"utf-8": 18, "utf-16": 12, "utf-32": 11, "none": 12}[encoding]
+    assert h["contents"] == {"kind": "plaintext", "value": f"error@1:{server_col}"}
+    assert h.get("range") == r(1, 16, 1, 21)
+
+
+# -- document sync --------------------------------------------------------------------------
+EDITS: list[tuple[int, int, str, str]] = [
+    (0, 0, "", "# żółw 😀\n"),  # insert a line with non-ASCII text
+    (1, 4, "1", "42"),  # replace on what is now line 1
+    (0, 2, "żółw", "turtle"),  # replace non-ASCII by ASCII
+    (2, 0, "żółć 😀 = error\n", ""),  # delete a whole line
+    (1, 6, "\n", "\r\n"),  # CRLF line break
+    (1, 6, "\r", ""),  # break the CRLF apart again
+    (0, 9, "😀", "😀😀"),  # after the emoji: utf-16 columns differ
+]
+EXPECTED = "# turtle 😀😀\nx = 42\nerror\n"
+
+
+@pytest.mark.parametrize(
+    ("encoding", "sync"), [("utf-16", 2), ("utf-8", 2), ("utf-32", 2), ("utf-16", 1)]
+)
+def test_sync_full_and_incremental(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+    encoding: str,
+    sync: int,
+) -> None:
+    m = make_manager(fake_spec(encoding=encoding, sync=sync), change_debounce=10)
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    wait_diags(recorder, uri)
+    for edit in EDITS[:3]:
+        m.change(uri, *edit)
+    m.change_many(uri, EDITS[3:])
+    # The request flushes the pending (debounced) changes first.
+    state = server_state(m, uri)
+    assert state == {"text": EXPECTED, "version": 2}
+    changes = [
+        msg
+        for msg in read_log(tmp_path / "fake.jsonl")
+        if msg.get("method") == "textDocument/didChange"
+    ]
+    assert len(changes) == 1  # one batched notification
+    content = changes[0]["params"]["contentChanges"]
+    assert len(content) == (len(EDITS) if sync == 2 else 1)
+
+
+def test_debounced_changes_are_sent_without_requests(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(), change_debounce=0.05)
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "")
+    wait_diags(recorder, uri, n=0)
+    for i, ch in enumerate("error"):
+        m.change(uri, 0, i, "", ch)
+    ev = wait_diags(recorder, uri, n=1)
+    assert ev.version == 2
+
+
+def test_mismatched_edit_asks_for_resync(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    wait_diags(recorder, uri)
+    m.change(uri, 0, 0, "y", "z")  # the text there is "x"
+    ev = recorder.wait(ResyncNeededEvent, timeout=TIMEOUT)
+    assert ev.uri == uri
+    m.change(uri, 0, 0, "x", "ignored until resync")
+    m.resync(uri, "fresh error\n")
+    assert server_state(m, uri)["text"] == "fresh error\n"
+    m.change(uri, 0, 0, "fresh", "new")
+    assert server_state(m, uri)["text"] == "new error\n"
+
+
+def test_save_close_and_reopen(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(save={"includeText": True}))
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "a\n")
+    wait_diags(recorder, uri)
+    m.change(uri, 0, 1, "", "b")
+    m.save(uri)
+    m.close(uri)
+    wait_diags(recorder, uri, n=0)
+    states = m.execute_command("fake.state").result(TIMEOUT)
+    assert uri not in states
+    log = read_log(tmp_path / "fake.jsonl")
+    saves = [x["params"] for x in log if x.get("method") == "textDocument/didSave"]
+    assert saves == [{"textDocument": {"uri": uri}, "text": "ab\n"}]
+    m.open(uri, "python", "error")
+    wait_diags(recorder, uri, n=1)
+
+
+# -- requests -------------------------------------------------------------------------------
+def test_completion_defaults_and_resolve(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    lst = m.completion(uri, p(1, 18), {"triggerKind": 1}).result(TIMEOUT)
+    assert lst is not None and lst["isIncomplete"] is False
+    first, second = lst["items"]
+    assert "itemDefaults" not in lst
+    assert first.get("textEdit") == {"range": r(1, 16, 1, 21), "newText": "żółw"}
+    assert first.get("data") == {"d": 1}
+    assert second.get("data") == {"own": True}
+    resolved = m.completion_resolve(first).result(TIMEOUT)
+    assert resolved.get("detail") == "resolved żółw"
+    assert resolved.get("textEdit") == {"range": r(1, 16, 1, 21), "newText": "żółw"}
+    # An unknown (copied) item is returned unchanged.
+    assert m.completion_resolve(dict(first)).result(TIMEOUT) == first  # type: ignore[arg-type]
+
+
+def test_signature_help_label_offsets_become_utf8(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "f(")
+    sh = m.signature_help(uri, p(0, 2)).result(TIMEOUT)
+    assert sh is not None
+    params = sh["signatures"][0].get("parameters") or []
+    assert params[0]["label"] == [2, 9]  # "żółw" is 4 utf-16 units, 7 UTF-8 bytes
+    assert params[1]["label"] == "b"
+
+
+def test_definition_into_a_file_that_is_not_open(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    tmp_path: Path,
+) -> None:
+    other = tmp_path / "other.py"
+    other.write_text("# zażółć\nżółw = 1\n", encoding="utf-8")
+    target = {"uri": path_to_uri(other), "range": r(1, 0, 1, 4)}  # utf-16 units
+    m = make_manager(fake_spec(definition_target=target))
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    locs = m.definition(uri, p(0, 0)).result(TIMEOUT)
+    assert locs == [{"uri": path_to_uri(other), "range": r(1, 0, 1, 7)}]
+
+
+def test_result_uris_use_the_ui_spelling(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    tmp_path: Path,
+) -> None:
+    uri = doc_uri(tmp_path)
+    other_spelling = uri[: -len("a.py")] + "%61.py"  # like basedpyright's file:///c%3A/…
+    target = {"uri": other_spelling, "range": r(0, 0, 0, 1)}
+    m = make_manager(fake_spec(definition_target=target))
+    m.open(uri, "python", TEXT)
+    assert m.definition(uri, p(0, 0)).result(TIMEOUT) == [{"uri": uri, "range": r(0, 0, 0, 1)}]
+
+
+def test_references_formatting_symbols_rename(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    refs = m.references(uri, p(2, 0)).result(TIMEOUT)
+    assert [x["range"] for x in refs] == [r(1, 16, 1, 21), r(2, 0, 2, 5)]
+    edits = m.formatting(uri, {"tabSize": 4, "insertSpaces": True}).result(TIMEOUT)
+    assert edits == [{"range": r(4, 0, 4, 0), "newText": "# formatted\n"}]
+    syms = m.document_symbols(uri).result(TIMEOUT)
+    assert [s["range"] for s in syms] == [r(1, 16, 1, 21), r(2, 0, 2, 5)]  # type: ignore[index]
+    ws = m.workspace_symbols("q").result(TIMEOUT)
+    assert ws == [{"name": "q", "kind": 12, "location": {"uri": "file:///x"}}]
+    prep = m.prepare_rename(uri, p(1, 17)).result(TIMEOUT)
+    assert prep == {"range": r(1, 16, 1, 21), "placeholder": "error"}
+    edit = m.rename(uri, p(1, 17), "oops").result(TIMEOUT)
+    assert edit is not None
+    (tde,) = edit.get("documentChanges") or []
+    assert [e["range"] for e in tde["edits"]] == [r(1, 16, 1, 21), r(2, 0, 2, 5)]  # type: ignore[typeddict-item]
+
+
+def test_code_actions_route_diagnostics_and_resolve(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    ev = wait_diags(recorder, uri, n=2)
+    actions = m.code_actions(uri, r(1, 17, 1, 17)).result(TIMEOUT)
+    assert [a["title"] for a in actions] == ["fix 1", "cmd"]
+    fix = actions[0]
+    assert fix.get("diagnostics") == [ev.diagnostics[0]]
+    resolved = m.code_action_resolve(fix).result(TIMEOUT)  # type: ignore[arg-type]
+    changes = (resolved.get("edit") or {}).get("changes") or {}
+    assert changes[uri] == [{"range": r(1, 16, 1, 21), "newText": "fixed"}]
+    # Explicit diagnostics from the event go back to the server as its originals.
+    actions = m.code_actions(uri, r(0, 0, 3, 0), diagnostics=ev.diagnostics).result(TIMEOUT)
+    assert actions[0]["title"] == "fix 2"
+    sent = [
+        x["params"]["context"]["diagnostics"]
+        for x in read_log(tmp_path / "fake.jsonl")
+        if x.get("method") == "textDocument/codeAction"
+    ]
+    assert sent[-1][0]["range"] == r(1, 10, 1, 15)  # utf-16 units, as published
+    assert sent[-1][0]["data"] == {"n": 0}
+
+
+def test_cancel_and_timeout(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(), request_timeout=0.5)
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "slow\n")
+    fut = m.hover(uri, p(0, 1))
+    with pytest.raises(TimeoutError):
+        fut.result(TIMEOUT)
+    m.configure(request_timeout=10)
+    fut = m.hover(uri, p(0, 1))
+    wait_until(
+        lambda: (
+            sum(x.get("method") == "textDocument/hover" for x in read_log(tmp_path / "fake.jsonl"))
+            == 2
+        )
+    )
+    assert fut.cancel()
+    wait_until(
+        lambda: (
+            sum(x.get("method") == "$/cancelRequest" for x in read_log(tmp_path / "fake.jsonl"))
+            == 2
+        )
+    )
+    with pytest.raises(concurrent.futures.CancelledError):
+        fut.result(TIMEOUT)
+    assert m.hover(uri, p(5, 0)).result(TIMEOUT) is None
+
+
+def test_slow_starting_server_delays_requests_by_the_timeout_only(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(init_delay=3), request_timeout=0.3)
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "error")
+    t0 = time.monotonic()
+    assert m.hover(uri, p(0, 1)).result(TIMEOUT) is None
+    assert time.monotonic() - t0 < 2
+
+
+def test_execute_unknown_command(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    m.open(doc_uri(tmp_path), "python", "")
+    with pytest.raises(ResponseError):
+        m.execute_command("nobody.has.this").result(TIMEOUT)
+
+
+# -- server → client ------------------------------------------------------------------------
+def test_apply_edit_round_trip_through_the_ui(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    recorder.on_event = lambda e: e.reply(True) if isinstance(e, ApplyEditRequest) else None
+    edit = {"changes": {uri: [{"range": r(1, 10, 1, 15), "newText": "fine"}]}}
+    res = m.execute_command("fake.applyEdit", [edit]).result(TIMEOUT)
+    assert res == {"applied": True}
+    ev = recorder.wait(ApplyEditRequest, timeout=TIMEOUT)
+    assert ev.label == "fake"
+    assert ev.edit == {"changes": {uri: [{"range": r(1, 16, 1, 21), "newText": "fine"}]}}
+
+    recorder.on_event = lambda e: (
+        e.reply(False, "read-only") if isinstance(e, ApplyEditRequest) else None
+    )
+    res = m.execute_command("fake.applyEdit", [edit]).result(TIMEOUT)
+    assert res == {"applied": False, "failureReason": "read-only"}
+
+
+def test_show_message_request_configuration_and_unknown_requests(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    settings = {"python": {"analysis": {"mode": "x"}}, "other": 1}
+    m = make_manager(fake_spec(settings=settings))
+    m.open(doc_uri(tmp_path), "python", "")
+    recorder.on_event = lambda e: (
+        e.reply(e.actions[1]) if isinstance(e, ShowMessageRequest) else None
+    )
+    assert m.execute_command("fake.showMessageRequest").result(TIMEOUT) == {"title": "B"}
+    cfg = m.execute_command(
+        "fake.configuration", ["python.analysis", "other", "missing", None]
+    ).result(TIMEOUT)
+    assert cfg == [{"mode": "x"}, 1, None, settings]
+    err = m.execute_command("fake.unknownRequest").result(TIMEOUT)
+    assert err["error"]["code"] == -32601
+
+
+def test_progress_log_and_show_message_events(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    m.open(doc_uri(tmp_path), "python", "")
+    assert m.execute_command("fake.progress").result(TIMEOUT) == "progressed"
+    recorder.wait(ProgressEvent, lambda e: e.kind == "end", TIMEOUT)
+    kinds = [(e.kind, e.title, e.percentage) for e in recorder.of(ProgressEvent)]
+    assert kinds == [("begin", "Indexing", 0), ("report", None, 50), ("end", None, None)]
+    assert m.execute_command("fake.log").result(TIMEOUT) == "logged"
+    assert recorder.wait(LogMessageEvent, timeout=TIMEOUT).message == "a log line"
+    assert recorder.wait(ShowMessageEvent, timeout=TIMEOUT).type == T.MessageType.Warning
+
+
+def test_watched_files_are_filtered_by_registered_globs(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    m.open(doc_uri(tmp_path), "python", "")
+    watchers = [
+        {"globPattern": "**/*.toml"},
+        {"globPattern": {"baseUri": path_to_uri(tmp_path / "sub"), "pattern": "*.py"}, "kind": 4},
+    ]
+    assert m.execute_command("fake.register", watchers).result(TIMEOUT) == "registered"
+    m.files_changed(
+        [
+            (path_to_uri(tmp_path / "pyproject.toml"), T.FileChangeType.Changed),
+            (path_to_uri(tmp_path / "a.txt"), T.FileChangeType.Changed),
+            (path_to_uri(tmp_path / "sub" / "x.py"), T.FileChangeType.Changed),  # kind: delete only
+            (path_to_uri(tmp_path / "sub" / "y.py"), T.FileChangeType.Deleted),
+            (path_to_uri(tmp_path / "z.py"), T.FileChangeType.Deleted),
+        ]
+    )
+    m.execute_command("fake.state").result(TIMEOUT)  # a round trip: the notification arrived
+    sent = [
+        x["params"]["changes"]
+        for x in read_log(tmp_path / "fake.jsonl")
+        if x.get("method") == "workspace/didChangeWatchedFiles"
+    ]
+    assert sent == [
+        [
+            {"uri": path_to_uri(tmp_path / "pyproject.toml"), "type": 2},
+            {"uri": path_to_uri(tmp_path / "sub" / "y.py"), "type": 3},
+        ]
+    ]
+
+
+# -- crashes, restarts ----------------------------------------------------------------------
+def test_crash_restart_reopens_documents_then_gives_up(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(manager_mod, "RESTART_BACKOFF", 0.05)
+    m = make_manager(fake_spec())
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "error")
+    wait_diags(recorder, uri, n=1)
+    for attempt in (1, 2):
+        with pytest.raises((ConnectionError, ResponseError)):
+            m.execute_command("fake.crash").result(TIMEOUT)
+        crashed = recorder.wait(
+            ServerStateEvent,
+            lambda e, n=attempt: (
+                e.state == "crashed"
+                and len([x for x in recorder.of(ServerStateEvent) if x.state == "crashed"]) == n
+            ),
+            TIMEOUT,
+        )
+        assert crashed.will_restart
+        assert "exited with code 3" in crashed.message
+        wait_until(lambda: m.server_states()["fake"] == "running", TIMEOUT)
+        assert server_state(m, uri)["text"] == "error"  # re-opened after the restart
+    cleared = [e for e in recorder.of(DiagnosticsEvent) if not e.diagnostics]
+    assert len(cleared) >= 2  # diagnostics of the dead server are withdrawn
+    with pytest.raises((ConnectionError, ResponseError)):
+        m.execute_command("fake.crash").result(TIMEOUT)
+    final = recorder.wait(
+        ServerStateEvent, lambda e: e.state == "crashed" and not e.will_restart, TIMEOUT
+    )
+    assert "gave up" in final.message
+    assert m.server_states()["fake"] == "crashed"
+
+
+def test_crash_on_start_is_retried(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(manager_mod, "RESTART_BACKOFF", 0.05)
+    counter = tmp_path / "count.txt"
+    counter.write_text("2")
+    m = make_manager(fake_spec(crash_on_start=str(counter)))
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "error")
+    wait_diags(recorder, uri, n=1)
+    states = [e.state for e in recorder.of(ServerStateEvent)]
+    # each attempt: spawned ("initializing", the process runs) before it crashed / got ready
+    assert states == [
+        *("starting", "initializing", "crashed") * 2,
+        *("starting", "initializing", "running"),
+    ]
+
+
+def test_missing_command(
+    make_manager: Callable[..., LspManager],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    spec = ServerSpec("ghost", ("no-such-language-server-xyz",), ("python",))
+    m = make_manager(spec, search_path=str(tmp_path))
+    m.open(doc_uri(tmp_path), "python", "")
+    ev = recorder.wait(ServerStateEvent, timeout=TIMEOUT)
+    # not installed is its own state, not a crash
+    assert (ev.state, ev.will_restart) == ("missing", False)
+    assert "not found" in ev.message and "uv tool install" in ev.message
+    assert "lsp.servers.ghost.command" in ev.message
+    assert m.hover(doc_uri(tmp_path), p(0, 0)).result(TIMEOUT) is None
+
+
+def test_stderr_flood_does_not_block(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(stderr_noise=3000))
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "error")
+    wait_diags(recorder, uri, n=1)
+
+
+# -- several servers ------------------------------------------------------------------------
+def test_routing_with_two_servers(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    first = fake_spec("one", disabled_features=frozenset({"hover"}), encoding="utf-8")
+    second = fake_spec("two", encoding="utf-32", capabilities={"documentFormattingProvider": False})
+    m = make_manager(first, second)
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    d1 = wait_diags(recorder, uri, server="one", n=2)
+    d2 = wait_diags(recorder, uri, server="two", n=2)
+    assert d1.diagnostics[0]["range"] == d2.diagnostics[0]["range"] == r(1, 16, 1, 21)
+    h = m.hover(uri, p(1, 18)).result(TIMEOUT)  # "one" has hover disabled → "two" answers
+    assert h is not None and h["contents"] == {"kind": "plaintext", "value": "error@1:11"}
+    actions = m.code_actions(uri, r(1, 17, 1, 17)).result(TIMEOUT)
+    assert [a["title"] for a in actions] == ["fix 1", "cmd", "fix 1", "cmd"]  # merged
+    edits = m.formatting(uri, {"tabSize": 4, "insertSpaces": True}).result(TIMEOUT)
+    assert len(edits) == 1  # only "one" formats
+    log = read_log(tmp_path / "one.jsonl")
+    assert [x for x in log if x.get("method") == "textDocument/hover"] == []
+
+
+def test_update_specs_settings_and_restart(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    spec = fake_spec(settings={"a": 1})
+    m = make_manager(spec)
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "error")
+    wait_diags(recorder, uri, n=1)
+    m.update_specs([ServerSpec(**{**spec.__dict__, "settings": {"a": 2}})])
+    assert m.execute_command("fake.configuration", ["a"]).result(TIMEOUT) == [2]
+    log = read_log(tmp_path / "fake.jsonl")
+    assert {"settings": {"a": 2}} in [
+        x["params"] for x in log if x.get("method") == "workspace/didChangeConfiguration"
+    ]
+    pid_runs = len([e for e in recorder.of(ServerStateEvent) if e.state == "running"])
+    new_cmd = (*spec.command, "--restarted")
+    m.update_specs([ServerSpec(**{**spec.__dict__, "command": new_cmd})])
+    wait_until(
+        lambda: (
+            len([e for e in recorder.of(ServerStateEvent) if e.state == "running"]) == pid_runs + 1
+        ),
+        TIMEOUT,
+    )
+    assert server_state(m, uri)["text"] == "error"
+    m.update_specs([])
+    recorder.wait(ServerStateEvent, lambda e: e.state == "stopped" and e.message == "", TIMEOUT)
+    assert m.server_states() == {}
+
+
+def test_switch_source_header_and_c_language_id(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    tmp_path: Path,
+) -> None:
+    clangd_like = fake_spec("cl", languages=("cpp",), switch_source_header=True)
+    plain = fake_spec("plain", languages=("cpp",))  # does not know the method
+    m = make_manager(plain, clangd_like)
+    src, c_src = doc_uri(tmp_path, "x.cpp"), doc_uri(tmp_path, "y.c")
+    header = doc_uri(tmp_path, "x.h")
+    m.open(src, "cpp", "int x;\n")
+    m.open(c_src, "cpp", "int y;\n")
+    m.open(header, "cpp", "extern int x;\n")
+    assert m.switch_source_header(src).result(TIMEOUT) == header
+    assert m.switch_source_header(header).result(TIMEOUT) is None
+    assert m.switch_source_header(doc_uri(tmp_path, "not_open.cpp")).result(TIMEOUT) is None
+    opened = {
+        x["params"]["textDocument"]["uri"]: x["params"]["textDocument"]["languageId"]
+        for x in read_log(tmp_path / "cl.jsonl")
+        if x.get("method") == "textDocument/didOpen"
+    }
+    assert opened == {src: "cpp", c_src: "c", header: "cpp"}  # one syntax, C announced as C
+
+
+def test_switch_source_header_can_be_disabled(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    tmp_path: Path,
+) -> None:
+    spec = fake_spec(
+        languages=("cpp",),
+        switch_source_header=True,
+        disabled_features=frozenset({"switch_source_header"}),
+    )
+    m = make_manager(spec)
+    src = doc_uri(tmp_path, "x.cpp")
+    m.open(src, "cpp", "int x;\n")
+    assert m.switch_source_header(src).result(TIMEOUT) is None
+    log = read_log(tmp_path / "fake.jsonl")
+    assert not [x for x in log if str(x.get("method", "")).endswith("SourceHeader")]

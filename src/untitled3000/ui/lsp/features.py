@@ -1,0 +1,1036 @@
+"""Editor features on top of the LSP bridge: completion, signature help, hover, navigation,
+rename, formatting, code actions, problem navigation, workspace symbols, applying edits.
+
+Everything runs on the GUI thread; requests are ``concurrent.futures.Future``\\ s from the
+manager, answered through ``dispatcher.post``. Results that arrive after the user moved on
+(another tab, newer request) are dropped.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import wx
+import wx.stc as stc
+
+from untitled3000.core.async_bridge import Cancellable
+from untitled3000.core.completion import (
+    CompletionFilter,
+    CompletionItem,
+    CompletionList,
+    completion_edit,
+    completion_item_from_lsp,
+    completion_list_from_lsp,
+    is_word_char,
+    word_prefix,
+)
+from untitled3000.core.fuzzy import Match, match_prepared, prepare
+from untitled3000.core.markup import signature_help_text, to_plain_text
+from untitled3000.core.symbols import from_workspace_symbols
+from untitled3000.core.text_edits import (
+    TextEdit,
+    TextFileEdit,
+    apply_text_edits,
+    plan_workspace_edit,
+    text_edits_from_lsp,
+    to_replacements,
+)
+from untitled3000.core.textpos import Pos, Span, span_from_lsp
+from untitled3000.services.lsp.uris import uri_key, uri_to_path
+from untitled3000.ui.completion_popup import CompletionPopup, PopupRow
+from untitled3000.ui.editor import tips
+from untitled3000.ui.palette import QuickItem
+
+if TYPE_CHECKING:
+    from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.lsp.bridge import LspBridge, ViewDoc
+    from untitled3000.ui.lsp.hub import ProjectLsp
+    from untitled3000.ui.main_frame import MainFrame
+
+log = logging.getLogger(__name__)
+
+MAX_ROWS = 50
+DOC_DELAY = 0.08
+WS_SYMBOL_DELAY = 0.15
+_SEVERITY_GLYPH = {1: "✕", 2: "⚠", 3: "i", 4: "·"}
+
+Replacement = tuple[int, int, str]
+
+
+def _pos(p: Pos) -> dict[str, int]:
+    return {"line": p.line, "character": p.col}
+
+
+def _range(a: Pos, b: Pos) -> dict[str, dict[str, int]]:
+    return {"start": _pos(a), "end": _pos(b)}
+
+
+def line_text(view: EditorView, line: int) -> str:
+    return view.GetLine(line).rstrip("\r\n")
+
+
+def trim_replacement(view: EditorView, start: int, end: int, text: str) -> Replacement:
+    """Shrink a replacement to the part that really changes (formatters often replace the
+    whole document) so carets, folds and markers outside it stay put."""
+    old = view.GetTextRangeRaw(start, end)
+    new = text.encode("utf-8")
+    p = 0
+    limit = min(len(old), len(new))
+    while p < limit and old[p] == new[p]:
+        p += 1
+    s = 0
+    while s < limit - p and old[len(old) - 1 - s] == new[len(new) - 1 - s]:
+        s += 1
+    # never split a UTF-8 character (a continuation byte at the cut means we are inside one)
+    while p > 0 and p < len(new) and new[p] & 0xC0 == 0x80:
+        p -= 1
+    while s > 0 and new[len(new) - s] & 0xC0 == 0x80:
+        s -= 1
+    return start + p, end - s, new[p : len(new) - s].decode("utf-8", errors="replace")
+
+
+def apply_replacements(view: EditorView, reps: Sequence[Replacement]) -> None:
+    """Apply ``(start, end, text)`` byte replacements (sorted descending) as one undo step."""
+    if not reps:
+        return
+    with view.undo_group():
+        for start, end, text in reps:
+            if len(reps) == 1:
+                start, end, text = trim_replacement(view, start, end, text)
+            view.SetTargetRange(start, end)
+            view.ReplaceTarget(text)
+
+
+@dataclass
+class _Completion:
+    view: EditorView
+    clist: CompletionList
+    filter: CompletionFilter
+    line: int
+    start_col: int  # caret must stay at or after this byte column
+    generation: int
+
+
+class LspFeatures:
+    def __init__(self, frame: MainFrame, bridge: LspBridge) -> None:
+        self.frame = frame
+        self.bridge = bridge
+        self._popup: CompletionPopup | None = None
+        self._comp: _Completion | None = None
+        self._comp_future: concurrent.futures.Future[Any] | None = None
+        self._generation = 0
+        self._doc_timer: Cancellable | None = None
+        self._doc_future: concurrent.futures.Future[Any] | None = None
+        self._sig: tuple[EditorView, int, int] | None = None  # (view, line, start offset)
+        self._hover_view: EditorView | None = None
+        self._hover_text = ""
+        self._dwell = 0  # bumped on every dwell start/end: a late hover answer must not stick
+        self._ws_query: str | None = None
+        self._ws_rows: list[tuple[QuickItem, Match | None]] = []
+        self._ws_timer: Cancellable | None = None
+        self._ws_future: concurrent.futures.Future[Any] | None = None
+
+    # -- plumbing ---------------------------------------------------------------------------
+    def _doc(self, view: EditorView | None) -> ViewDoc | None:
+        return view.lsp_doc if view is not None else None
+
+    def _when_done(
+        self,
+        fut: concurrent.futures.Future[Any],
+        ok: Callable[[Any], None],
+        what: str,
+        *,
+        quiet: bool = False,
+    ) -> None:
+        def done(f: concurrent.futures.Future[Any]) -> None:
+            if f.cancelled():
+                return
+            exc = f.exception()
+
+            def run() -> None:
+                if not self.frame:
+                    return
+                if exc is not None:
+                    if not quiet:
+                        self._report(what, exc)
+                    return
+                try:
+                    ok(f.result())
+                except Exception:
+                    log.exception("%s: handling the result failed", what)
+
+            self.frame.app.dispatcher.post(run)
+
+        fut.add_done_callback(done)
+
+    def _note_starting(self, doc: ViewDoc) -> None:
+        """An explicit request while the server is still starting waits for it (in the
+        manager, never on the GUI thread): say so instead of looking unresponsive."""
+        names = doc.project.starting()
+        if names:
+            self.frame.set_status_message(
+                f"{', '.join(names)} is starting — the answer follows when it is ready"
+            )
+
+    def _report(self, what: str, exc: BaseException) -> None:
+        if isinstance(exc, TimeoutError):
+            msg = f"{what}: the language server did not answer in time"
+        elif isinstance(exc, ConnectionError):
+            msg = f"{what}: the language server is not running"
+        else:
+            msg = f"{what}: {getattr(exc, 'message', None) or exc}"
+        log.info(msg)
+        self.frame.set_status_message(msg)
+
+    def view_attached(self, view: EditorView) -> None:
+        view.on_char_typed = self._char_typed
+        view.SetMouseDwellTime(
+            int(self.frame.app.settings.get("lsp.hover_delay_ms", 500) or 0) or stc.STC_TIME_FOREVER
+        )
+        view.Bind(stc.EVT_STC_DWELLSTART, self._on_dwell_start)
+        view.Bind(stc.EVT_STC_DWELLEND, self._on_dwell_end)
+        view.Bind(wx.EVT_KILL_FOCUS, self._on_kill_focus)
+        view.Bind(wx.EVT_LEAVE_WINDOW, self._on_leave)
+
+    def view_detached(self, view: EditorView) -> None:
+        if not view:
+            return
+        view.on_char_typed = None
+        view.SetMouseDwellTime(stc.STC_TIME_FOREVER)
+        view.Unbind(stc.EVT_STC_DWELLSTART, handler=self._on_dwell_start)
+        view.Unbind(stc.EVT_STC_DWELLEND, handler=self._on_dwell_end)
+        view.Unbind(wx.EVT_KILL_FOCUS, handler=self._on_kill_focus)
+        view.Unbind(wx.EVT_LEAVE_WINDOW, handler=self._on_leave)
+        if self._hover_view is view:
+            self.hide_hover()
+        if self._comp is not None and self._comp.view is view:
+            self.dismiss()
+
+    def dismiss(self) -> None:
+        """Close the completion popup and the signature tip."""
+        self._dismiss_completion()
+        if self._sig is not None:
+            view = self._sig[0]
+            self._sig = None
+            if view:
+                tips.hide(view)
+
+    def hide_hover(self) -> None:
+        self._dwell += 1
+        view = self._hover_view
+        self._hover_view = None
+        if view and (self._sig is None or self._sig[0] is not view):
+            tips.hide(view)
+
+    def _on_leave(self, evt: wx.MouseEvent) -> None:
+        evt.Skip()
+        self.hide_hover()
+
+    def apply_theme(self, theme: Any) -> None:
+        if self._popup is not None and self._popup:
+            self._popup.apply_theme(theme)
+
+    # -- typing -----------------------------------------------------------------------------
+    def _char_typed(self, view: EditorView, key: int) -> None:
+        doc = self._doc(view)
+        if doc is None or key <= 0:
+            return
+        ch = chr(key)
+        comp_chars, sig_chars = doc.manager.trigger_characters(doc.language)
+        if self.completion_visible_for(view) and not is_word_char(ch) and ch not in comp_chars:
+            self._dismiss_completion()
+        if ch in comp_chars:
+            self.complete(view, trigger=ch)
+        elif (
+            is_word_char(ch)
+            and self._comp is None
+            and bool(self.frame.app.settings.get("lsp.auto_complete", True))
+        ):
+            line = view.LineFromPosition(view.GetCurrentPos())
+            col = view.GetCurrentPos() - view.PositionFromLine(line)
+            _, prefix = word_prefix(line_text(view, line), col)
+            if len(prefix) == 1 and not prefix.isdigit():
+                self.complete(view, auto=True)
+        if ch in sig_chars:
+            self.signature_help(view, trigger=ch)
+        elif ch == ")" and self._sig is not None and self._sig[0] is view:
+            self.signature_help(view, retrigger=True)
+
+    def text_changed(self, view: EditorView) -> None:
+        if self._comp is not None and self._comp.view is view:
+            self.frame.app.dispatcher.post_latest(("lsp-refilter", id(view)), self._refilter)
+
+    def caret_moved(self, view: EditorView) -> None:
+        comp = self._comp
+        if comp is not None and comp.view is view:
+            pos = view.pos_of(view.GetCurrentPos())
+            if pos.line != comp.line or pos.col < comp.start_col or view.GetSelections() > 1:
+                self._dismiss_completion()
+        if self._hover_view is view:
+            self.hide_hover()
+        if self._sig is not None and self._sig[0] is view:
+            caret = view.GetCurrentPos()
+            if view.LineFromPosition(caret) != self._sig[1] or caret < self._sig[2]:
+                self._sig = None
+                tips.hide(view)
+
+    def _on_kill_focus(self, evt: wx.FocusEvent) -> None:
+        evt.Skip()
+        self.hide_hover()
+        wx.CallAfter(self._maybe_dismiss_on_focus)
+
+    def _maybe_dismiss_on_focus(self) -> None:
+        if not self.frame:
+            return
+        focus = wx.Window.FindFocus()
+        comp = self._comp
+        if (
+            comp is not None
+            and focus is not comp.view
+            and (focus is None or focus.GetTopLevelParent() is not self._popup)
+        ):
+            self._dismiss_completion()
+
+    # -- completion -------------------------------------------------------------------------
+    def popup(self) -> CompletionPopup:
+        if self._popup is None or not self._popup:
+            self._popup = CompletionPopup(self.frame, self.frame.app.theme)
+            self._popup.on_accept = self._accept
+            self._popup.on_selection_changed = self._selection_changed
+        return self._popup
+
+    def completion_visible(self) -> bool:
+        return self._popup is not None and bool(self._popup) and self._popup.visible
+
+    def completion_visible_for(self, view: EditorView) -> bool:
+        return self.completion_visible() and self._comp is not None and self._comp.view is view
+
+    def complete(self, view: EditorView, *, trigger: str | None = None, auto: bool = False) -> None:
+        doc = self._doc(view)
+        if doc is None:
+            if not auto:
+                self.frame.set_status_message("No language server for this tab")
+            return
+        if not auto and trigger is None:
+            self._note_starting(doc)
+        caret = view.pos_of(view.GetCurrentPos())
+        if self._comp_future is not None:
+            self._comp_future.cancel()
+        self._generation += 1
+        gen = self._generation
+        context: dict[str, Any] = (
+            {"triggerKind": 2, "triggerCharacter": trigger} if trigger else {"triggerKind": 1}
+        )
+        if self._comp is not None and self._comp.clist.is_incomplete and trigger is None:
+            context = {"triggerKind": 3}
+        fut = doc.manager.completion(doc.uri, _pos(caret), context)
+        self._comp_future = fut
+
+        def arrived(result: Any) -> None:
+            if gen != self._generation or not view or self.frame.active_view() is not view:
+                return
+            clist = completion_list_from_lsp(result)
+            if not clist.items:
+                if not auto and trigger is None:
+                    self.frame.set_status_message("No completions")
+                self._dismiss_completion()
+                return
+            now = view.pos_of(view.GetCurrentPos())
+            start_col, _ = word_prefix(line_text(view, now.line), now.col)
+            if trigger:
+                start_col = max(start_col, caret.col)
+            self._comp = _Completion(view, clist, CompletionFilter(clist), now.line, start_col, gen)
+            self._refilter()
+
+        self._when_done(fut, arrived, "Completion", quiet=auto or trigger is not None)
+
+    def _refilter(self) -> None:
+        comp = self._comp
+        if comp is None:
+            return
+        view = comp.view
+        if not view or self.frame.active_view() is not view:
+            self._dismiss_completion()
+            return
+        caret = view.pos_of(view.GetCurrentPos())
+        if caret.line != comp.line or caret.col < comp.start_col:
+            self._dismiss_completion()
+            return
+        text = line_text(view, caret.line)
+        res = comp.filter.filter(text, caret, limit=MAX_ROWS)
+        if res.rerequest and caret.col > comp.start_col:
+            # incomplete list: ask again with what was typed so far (keeps the popup open)
+            self.complete(view, auto=True)
+        if not res.matches:
+            if not res.rerequest:
+                self._dismiss_completion(keep_session=False)
+            else:
+                self.popup().dismiss()
+            return
+        rows = [
+            PopupRow(
+                label=m.item.label,
+                detail=m.item.label_detail or m.item.detail,
+                kind=m.item.kind_label,
+                positions=tuple(m.positions),
+                deprecated=m.item.deprecated,
+                payload=m.item,
+            )
+            for m in res.matches
+        ]
+        anchor = view.PositionFromLine(caret.line) + comp.start_col
+        self.popup().show_rows(view, anchor, rows, selected=res.selected)
+
+    def _dismiss_completion(self, *, keep_session: bool = False) -> None:
+        if self._popup is not None and self._popup:
+            self._popup.dismiss()
+        if not keep_session:
+            self._comp = None
+            if self._comp_future is not None:
+                self._comp_future.cancel()
+                self._comp_future = None
+            self._generation += 1
+
+    def completion_move(self, delta: int) -> None:
+        if self.completion_visible():
+            p = self.popup()
+            if abs(delta) > 1:
+                p.page(1 if delta > 0 else -1)
+            else:
+                p.move(delta)
+
+    def completion_accept(self) -> None:
+        if self.completion_visible():
+            self.popup().accept()
+
+    def completion_cancel(self) -> None:
+        self._dismiss_completion()
+
+    def _accept(self, row: PopupRow) -> None:
+        comp = self._comp
+        item: CompletionItem = row.payload
+        if comp is None:
+            return
+        view = comp.view
+        self._dismiss_completion()
+        if not view:
+            return
+        caret = view.pos_of(view.GetCurrentPos())
+        edit = completion_edit(item, line_text(view, caret.line), caret)
+        main = TextEdit(edit.range, edit.text)
+        try:
+            reps = to_replacements(view, [main, *edit.additional_edits])
+        except ValueError:  # overlapping additional edits: apply just the completion
+            reps = to_replacements(view, [main])
+        main_start = view.offset_of(edit.range.start)
+        shift = sum(len(t.encode()) - (e - s) for s, e, t in reps if s < main_start)
+        with view.undo_group():
+            for s, e, t in reps:
+                view.SetTargetRange(s, e)
+                view.ReplaceTarget(t)
+        base = main_start + shift
+        if edit.selection is not None:
+            view.set_selections([(base + edit.selection[0], base + edit.selection[1])])
+        else:
+            view.set_selections([(base + edit.caret, base + edit.caret)])
+        view.EnsureCaretVisible()
+        doc = self._doc(view)
+        command = item.raw.get("command") if isinstance(item.raw, dict) else None
+        if doc is not None and isinstance(command, dict) and command.get("command"):
+            fut = doc.manager.execute_command(command["command"], command.get("arguments"))
+            self._when_done(fut, lambda _: None, "Completion command", quiet=True)
+        if edit.text.endswith("(") or edit.text.endswith("()"):
+            self.signature_help(view)
+
+    def _selection_changed(self, row: PopupRow | None) -> None:
+        if self._doc_timer is not None:
+            self._doc_timer.cancel()
+        if row is None:
+            return
+        self._doc_timer = self.frame.app.dispatcher.call_later(
+            DOC_DELAY, lambda: self._show_doc(row)
+        )
+
+    def _show_doc(self, row: PopupRow) -> None:
+        self._doc_timer = None
+        comp = self._comp
+        if comp is None or not self.completion_visible():
+            return
+        item: CompletionItem = row.payload
+        text = self._doc_text(item)
+        self.popup().set_doc(text)
+        doc = self._doc(comp.view)
+        raw = item.raw
+        if doc is None or not isinstance(raw, dict) or raw.get("documentation"):
+            return
+        if self._doc_future is not None:
+            self._doc_future.cancel()
+        fut = doc.manager.completion_resolve(raw)
+        self._doc_future = fut
+
+        def resolved(result: Any) -> None:
+            if (
+                not result
+                or not self.completion_visible()
+                or self.popup().selected_row() is not row
+            ):
+                return
+            full = completion_item_from_lsp(result, item.index)
+            self.popup().set_doc(self._doc_text(full))
+
+        self._when_done(fut, resolved, "Completion details", quiet=True)
+
+    @staticmethod
+    def _doc_text(item: CompletionItem) -> str:
+        parts = []
+        if item.detail and item.detail != item.label:
+            parts.append(item.detail)
+        body = item.documentation_text(max_width=90, max_lines=12)
+        if body:
+            parts.append(body)
+        return "\n".join(parts)
+
+    # -- signature help ---------------------------------------------------------------------
+    def signature_help(
+        self, view: EditorView, *, trigger: str | None = None, retrigger: bool = False
+    ) -> None:
+        doc = self._doc(view)
+        if doc is None:
+            return
+        caret_offset = view.GetCurrentPos()
+        caret = view.pos_of(caret_offset)
+        context: dict[str, Any] = {
+            "triggerKind": 2 if trigger else 1,
+            "isRetrigger": retrigger or self._sig is not None,
+        }
+        if trigger:
+            context["triggerCharacter"] = trigger
+        fut = doc.manager.signature_help(doc.uri, _pos(caret), context)
+
+        def arrived(result: Any) -> None:
+            if not view or self.frame.active_view() is not view:
+                return
+            st = signature_help_text(result, max_width=100, max_lines=12) if result else None
+            if st is None:
+                if self._sig is not None and self._sig[0] is view:
+                    self._sig = None
+                    tips.hide(view)
+                return
+            start = self._sig[2] if self._sig is not None and self._sig[0] is view else caret_offset
+            self._sig = (view, caret.line, start)
+            tips.show(view, view.GetCurrentPos(), st.text, st.highlight_chars)
+
+        self._when_done(fut, arrived, "Signature help", quiet=trigger is not None)
+
+    # -- hover ------------------------------------------------------------------------------
+    def _on_dwell_start(self, evt: stc.StyledTextEvent) -> None:
+        evt.Skip()
+        view: Any = evt.GetEventObject()
+        pos = evt.GetPosition()
+        self._dwell += 1
+        if pos < 0 or self.completion_visible() or self._sig is not None:
+            return
+        self.hover(view, pos, mouse=True)
+
+    def _on_dwell_end(self, evt: stc.StyledTextEvent) -> None:
+        evt.Skip()
+        self._dwell += 1  # the mouse moved: answers still on their way must not show
+        view: Any = evt.GetEventObject()
+        if self._hover_view is view and self._sig is None:
+            self._hover_view = None
+            tips.hide(view)
+
+    def hover(self, view: EditorView, offset: int | None = None, *, mouse: bool = False) -> None:
+        doc = self._doc(view)
+        offset = view.GetCurrentPos() if offset is None else offset
+        pos = view.pos_of(offset)
+        diag_lines = [_diagnostic_line(d) for d in self.bridge.diagnostics_at(view, pos)]
+        if doc is None:
+            if diag_lines:
+                self._show_hover(view, offset, "\n".join(diag_lines))
+            elif not mouse:
+                self.frame.set_status_message("No language server for this tab")
+            return
+        if not mouse:
+            self._note_starting(doc)
+        fut = doc.manager.hover(doc.uri, _pos(pos))
+        counter = view.change_counter
+        dwell = self._dwell
+
+        def arrived(result: Any) -> None:
+            if not view or view.change_counter != counter:
+                return
+            if mouse and (dwell != self._dwell or self.frame.active_view() is not view):
+                return  # the mouse moved on / another tab: don't leave a stray tip behind
+            text = to_plain_text(result, max_width=100, max_lines=25) if result else ""
+            parts = [p for p in ("\n".join(diag_lines), text) if p]
+            if parts:
+                self._show_hover(view, offset, "\n\n".join(parts))
+            elif not mouse:
+                self.frame.set_status_message("No information at the caret")
+
+        self._when_done(fut, arrived, "Hover", quiet=mouse)
+
+    def _show_hover(self, view: EditorView, offset: int, text: str) -> None:
+        if self.completion_visible() or (self._sig is not None and self._sig[0] is view):
+            return
+        self._hover_view = view
+        self._hover_text = text
+        debug = getattr(self.frame, "debug", None)
+        value = debug.hover_prefix(view) if debug is not None else ""
+        tips.show(view, offset, f"{value}\n\n{text}" if value else text)  # debugger value first
+
+    def hover_text_for(self, view: EditorView) -> str:
+        """The language server's hover text shown in ``view`` now (debugger hover hook)."""
+        return self._hover_text if self._hover_view is view else ""
+
+    # -- navigation -------------------------------------------------------------------------
+    def goto(self, view: EditorView, kind: str = "definition") -> None:
+        doc = self._doc(view)
+        if doc is None:
+            self.frame.set_status_message("No language server for this tab")
+            return
+        self._note_starting(doc)
+        pos = view.pos_of(view.GetCurrentPos())
+        request = getattr(doc.manager, kind)
+        label = kind.replace("_", " ")
+        fut = request(doc.uri, _pos(pos))
+        self._when_done(
+            fut, lambda locs: self._show_locations(locs, f"No {label} found", label), label.title()
+        )
+
+    def references(self, view: EditorView) -> None:
+        doc = self._doc(view)
+        if doc is None:
+            self.frame.set_status_message("No language server for this tab")
+            return
+        self._note_starting(doc)
+        pos = view.pos_of(view.GetCurrentPos())
+        fut = doc.manager.references(doc.uri, _pos(pos), True)
+        self._when_done(
+            fut,
+            lambda locs: self._show_locations(locs, "No references found", "references"),
+            "References",
+        )
+
+    def _location_rows(self, locations: Sequence[Any]) -> list[tuple[Path, Span]]:
+        out: list[tuple[Path, Span]] = []
+        for loc in locations or []:
+            path = uri_to_path(loc.get("uri", ""))
+            if path is not None:
+                out.append((path, span_from_lsp(loc.get("range"))))
+        return out
+
+    def _show_locations(self, locations: Sequence[Any], empty: str, what: str) -> None:
+        rows = self._location_rows(locations)
+        if not rows:
+            self.frame.set_status_message(empty)
+            return
+        if len(rows) == 1:
+            path, span = rows[0]
+            self.frame.open_at(path, span.start, span.end)
+            return
+        items = [
+            QuickItem(
+                f"{self._rel(path)}:{span.start.line + 1}",
+                self._line_preview(path, span.start.line),
+                ("pos", path, span.start, span.end),
+            )
+            for path, span in rows
+        ]
+        self._pick(items, f"{len(items)} {what}")
+
+    def _pick(self, items: list[QuickItem], placeholder: str) -> None:
+        frame = self.frame
+        origin = frame.active_view()
+        state = (origin, origin.selections(), origin.GetFirstVisibleLine()) if origin else None
+
+        def preview(item: QuickItem | None) -> None:
+            if item is None or item.payload is None or item.payload[0] != "pos":
+                return
+            _, path, a, b = item.payload
+            frame.open_preview(path, then=lambda v: _select(v, a, b))
+
+        def chosen(item: QuickItem) -> None:
+            if item.payload is None:
+                return
+            _, path, a, b = item.payload
+
+            def arrive(v: EditorView) -> None:
+                _select(v, a, b)
+                v.SetFocus()
+
+            frame.commit_preview(path, then=arrive)
+
+        def cancelled() -> None:
+            frame.close_preview()
+            if state is not None and state[0]:
+                view, sels, top = state
+                frame.focus_view(view)
+                view.set_selections(sels)
+                view.SetFirstVisibleLine(top)
+
+        frame.quick_panel().show(
+            items, chosen, placeholder=placeholder, on_highlight=preview, on_cancel=cancelled
+        )
+
+    def _rel(self, path: Path) -> str:
+        root = self.frame.project_root
+        if root is not None:
+            try:
+                return str(path.relative_to(root))
+            except ValueError:
+                pass
+        return str(path)
+
+    def _line_preview(self, path: Path, line: int) -> str:
+        for view in self.frame.all_views():
+            if view.buffer.path == path:
+                return line_text(view, line).strip()[:80]
+        return ""
+
+    # -- C / C++: header ↔ source -----------------------------------------------------------
+    def switch_header_source(self, view: EditorView) -> None:
+        """Open the header of a source file (or the source of a header): clangd's answer
+        first; without one (no server, no answer, error) a file of the same name next to it
+        or in the paired folder (``include`` ↔ ``src``)."""
+        path = view.buffer.path
+        if path is None:
+            self.frame.set_status_message("Switch header/source: save the file first")
+            return
+        doc = self._doc(view)
+        if doc is None:
+            self._switch_by_name(path)
+            return
+        fut = doc.manager.switch_source_header(doc.uri)
+
+        def done(f: concurrent.futures.Future[Any]) -> None:
+            if f.cancelled():
+                return
+            uri = f.result() if f.exception() is None else None
+            if f.exception() is not None:
+                log.info("switchSourceHeader failed: %s", f.exception())
+
+            def run() -> None:
+                if not self.frame:
+                    return
+                target = uri_to_path(uri) if isinstance(uri, str) else None
+                if target is not None:
+                    self.frame.open_file(target)
+                else:
+                    self._switch_by_name(path)
+
+            self.frame.app.dispatcher.post(run)
+
+        fut.add_done_callback(done)
+
+    def _switch_by_name(self, path: Path) -> None:
+        from untitled3000.core.async_bridge import run_async
+        from untitled3000.core.cpp import counterpart_candidates, find_counterpart
+
+        if not counterpart_candidates(path):
+            self.frame.set_status_message("Switch header/source: not a C / C++ file")
+            return
+
+        async def work() -> Path | None:
+            import asyncio
+
+            return await asyncio.get_running_loop().run_in_executor(None, find_counterpart, path)
+
+        def found(target: Path | None) -> None:
+            if not self.frame:
+                return
+            if target is None:
+                self.frame.set_status_message(f"No header / source file found for {path.name}")
+            else:
+                self.frame.open_file(target)
+
+        app = self.frame.app
+        run_async(app.runtime, app.dispatcher, work(), on_done=found)
+
+    # -- rename -----------------------------------------------------------------------------
+    def rename(self, view: EditorView) -> None:
+        doc = self._doc(view)
+        if doc is None:
+            self.frame.set_status_message("No language server for this tab")
+            return
+        self._note_starting(doc)
+        caret = view.GetCurrentPos()
+        pos = view.pos_of(caret)
+        fut = doc.manager.prepare_rename(doc.uri, _pos(pos))
+
+        def prepared(result: Any) -> None:
+            if not view:
+                return
+            if result is None:
+                self.frame.set_status_message("Nothing to rename here")
+                return
+            placeholder = ""
+            if isinstance(result, dict) and "placeholder" in result:
+                placeholder = str(result["placeholder"])
+            elif isinstance(result, dict) and "start" in result:
+                span = span_from_lsp(result)
+                placeholder = view.GetTextRange(
+                    view.offset_of(span.start), view.offset_of(span.end)
+                )
+            if not placeholder:
+                start = view.WordStartPosition(caret, True)
+                end = view.WordEndPosition(caret, True)
+                placeholder = view.GetTextRange(start, end)
+            with wx.TextEntryDialog(self.frame, "New name:", "Rename Symbol", placeholder) as dlg:
+                if dlg.ShowModal() != wx.ID_OK:
+                    return
+                new_name = dlg.GetValue().strip()
+            if not new_name or new_name == placeholder:
+                return
+            fut2 = doc.manager.rename(doc.uri, _pos(pos), new_name)
+
+            def renamed(edit: Any) -> None:
+                if not edit:
+                    self.frame.set_status_message("The language server made no changes")
+                    return
+                ok, failure, files = self.apply_workspace_edit(edit)
+                if ok:
+                    self.frame.set_status_message(f"Renamed to {new_name} in {files} file(s)")
+                else:
+                    self.frame.show_error(f"Rename failed: {failure}")
+
+            self._when_done(fut2, renamed, "Rename")
+
+        self._when_done(fut, prepared, "Rename")
+
+    # -- formatting -------------------------------------------------------------------------
+    def format(self, view: EditorView, *, selection: bool = False) -> None:
+        doc = self._doc(view)
+        if doc is None:
+            self.frame.set_status_message("No language server for this tab")
+            return
+        self._note_starting(doc)
+        options = {"tabSize": view.GetTabWidth(), "insertSpaces": not view.GetUseTabs()}
+        counter = view.change_counter
+        if selection and view.GetSelectionStart() != view.GetSelectionEnd():
+            rng = _range(view.pos_of(view.GetSelectionStart()), view.pos_of(view.GetSelectionEnd()))
+            fut = doc.manager.range_formatting(doc.uri, rng, options)
+        else:
+            fut = doc.manager.formatting(doc.uri, options)
+
+        def arrived(edits: Any) -> None:
+            if not view:
+                return
+            if view.change_counter != counter:
+                self.frame.set_status_message("Formatting skipped: the text changed meanwhile")
+                return
+            if not edits:
+                self.frame.set_status_message("Already formatted")
+                return
+            apply_replacements(view, to_replacements(view, text_edits_from_lsp(edits)))
+            self.frame.set_status_message("Formatted")
+
+        self._when_done(fut, arrived, "Format")
+
+    # -- code actions -----------------------------------------------------------------------
+    def code_actions(self, view: EditorView) -> None:
+        doc = self._doc(view)
+        if doc is None:
+            self.frame.set_status_message("No language server for this tab")
+            return
+        self._note_starting(doc)
+        a, b = view.GetSelectionStart(), view.GetSelectionEnd()
+        rng = _range(view.pos_of(a), view.pos_of(b))
+        fut = doc.manager.code_actions(doc.uri, rng, None)
+
+        def arrived(actions: Any) -> None:
+            if not actions:
+                self.frame.set_status_message("No code actions here")
+                return
+            items = [
+                QuickItem(
+                    str(act.get("title", "?")),
+                    str(act.get("kind", "") or ("command" if "command" in act else "")),
+                    ("action", act),
+                )
+                for act in actions
+            ]
+            preferred = [i for i, it in enumerate(items) if it.payload[1].get("isPreferred")]
+            if preferred:
+                items.insert(0, items.pop(preferred[0]))
+            self.frame.quick_panel().show(
+                items, lambda it: self._run_action(doc, it.payload[1]), placeholder="Code action"
+            )
+
+        self._when_done(fut, arrived, "Code actions")
+
+    def _run_action(self, doc: ViewDoc, action: dict[str, Any]) -> None:
+        if isinstance(action.get("command"), str):  # a bare Command
+            fut = doc.manager.execute_command(action["command"], action.get("arguments"))
+            self._when_done(fut, lambda _: None, "Command")
+            return
+        if "edit" not in action and "command" not in action and "data" in action:
+            fut = doc.manager.code_action_resolve(action)
+            self._when_done(fut, lambda resolved: self._perform_action(doc, resolved), "Action")
+            return
+        self._perform_action(doc, action)
+
+    def _perform_action(self, doc: ViewDoc, action: dict[str, Any]) -> None:
+        edit = action.get("edit")
+        if edit:
+            ok, failure, _ = self.apply_workspace_edit(edit)
+            if not ok:
+                self.frame.show_error(f"{action.get('title', 'Code action')} failed: {failure}")
+                return
+        command = action.get("command")
+        if isinstance(command, dict) and command.get("command"):
+            fut = doc.manager.execute_command(command["command"], command.get("arguments"))
+            self._when_done(fut, lambda _: None, "Command")
+
+    # -- problems ---------------------------------------------------------------------------
+    def next_problem(self, view: EditorView | None, *, forward: bool = True) -> None:
+        frame = self.frame
+        proj = self.bridge.active_project()
+        if proj is None:
+            frame.set_status_message("No problems")
+            return
+        store = proj.store
+        doc = self._doc(view)
+        if view is not None and doc is not None:
+            pos = view.pos_of(view.GetCurrentPos())
+            if store.get(doc.uri):
+                d = store.next_after(doc.uri, pos) if forward else store.prev_before(doc.uri, pos)
+                if d is not None and (d.start != pos or len(store.get(doc.uri)) == 1):
+                    self._select_diagnostic(view, d)
+                    return
+            hit = (
+                store.next_in_workspace(doc.uri, pos)
+                if forward
+                else store.prev_in_workspace(doc.uri, pos)
+            )
+        else:
+            rows = store.problems()
+            hit = (rows[0].uri, rows[0].diagnostic) if rows else None
+        if hit is None:
+            frame.set_status_message("No problems")
+            return
+        uri, d = hit
+        path = uri_to_path(uri)
+        if path is None:
+            return
+        frame.open_at(path, d.range.start, d.range.end)
+
+    def _select_diagnostic(self, view: EditorView, d: Any) -> None:
+        a, b = view.offset_of(d.range.start), view.offset_of(d.range.end)
+        view.EnsureVisibleEnforcePolicy(view.LineFromPosition(a))
+        view.set_selections([(a, b)])
+        view.EnsureCaretVisible()
+        self._hover_view = view
+        tips.show(view, a, f"{_SEVERITY_GLYPH.get(int(d.severity), '?')} {d.message}")
+
+    # -- workspace symbols (Goto Anything "#") ---------------------------------------------
+    def workspace_symbol_items(
+        self, query: str, refresh: Callable[[], None]
+    ) -> list[tuple[QuickItem, Match | None]]:
+        proj = self.bridge.active_project()
+        if proj is None or not proj.docs:
+            return [(QuickItem("Workspace symbols need a language server", "", None), None)]
+        if query != self._ws_query:
+            self._ws_query = query
+            if self._ws_timer is not None:
+                self._ws_timer.cancel()
+            self._ws_timer = self.frame.app.dispatcher.call_later(
+                WS_SYMBOL_DELAY, lambda: self._request_ws(proj, query, refresh)
+            )
+            if not self._ws_rows:
+                return [(QuickItem("Searching symbols…", "", None), None)]
+        return self._ws_rows or [(QuickItem("No matching symbol", "", None), None)]
+
+    def _request_ws(self, proj: ProjectLsp, query: str, refresh: Callable[[], None]) -> None:
+        self._ws_timer = None
+        if self._ws_future is not None:
+            self._ws_future.cancel()
+        fut = proj.manager.workspace_symbols(query)
+        self._ws_future = fut
+
+        def arrived(result: Any) -> None:
+            if query != self._ws_query:
+                return
+            rows: list[tuple[QuickItem, Match | None]] = []
+            for r in from_workspace_symbols(result)[:300]:
+                path = uri_to_path(r.uri)
+                if path is None:
+                    continue
+                span = r.range or Span(Pos(0, 0), Pos(0, 0))
+                m = match_prepared(query, prepare(r.name), query.lower()) if query else None
+                hint = f"{r.kind_label} · {self._rel(path)}:{span.start.line + 1}"
+                rows.append((QuickItem(r.qualified, hint, ("pos", path, span.start, span.end)), m))
+            if query:
+                rows.sort(key=lambda it: -(it[1].score if it[1] else -1000))
+            self._ws_rows = rows
+            refresh()
+
+        self._when_done(fut, arrived, "Workspace symbols", quiet=True)
+
+    def reset_workspace_symbols(self) -> None:
+        self._ws_query = None
+        self._ws_rows = []
+
+    # -- workspace edits --------------------------------------------------------------------
+    def apply_edit_request(self, proj: ProjectLsp, req: Any) -> None:
+        ok, failure, _ = self.apply_workspace_edit(req.edit)
+        req.reply(ok, failure)
+
+    def apply_workspace_edit(self, edit: Any) -> tuple[bool, str | None, int]:
+        """Apply a ``WorkspaceEdit``: open documents get one undo step each, closed files are
+        edited on disk (keeping their encoding / line endings). Returns (ok, failure, files)."""
+        try:
+            plan = plan_workspace_edit(edit)
+        except ValueError as e:
+            return False, str(e), 0
+        for op in plan.operations:
+            if not isinstance(op, TextFileEdit):
+                return False, "file create / rename / delete is not supported yet", 0
+        views = {uri_key(str(v.buffer.path)): v for v in self.frame.all_views() if v.buffer.path}
+        files = 0
+        for op in plan.operations:
+            assert isinstance(op, TextFileEdit)
+            path = uri_to_path(op.uri)
+            if path is None:
+                return False, f"unsupported URI {op.uri}", files
+            view = views.get(uri_key(str(path)))
+            try:
+                if view is not None:
+                    apply_replacements(view, to_replacements(view, op.edits))
+                else:
+                    self._edit_on_disk(path, op.edits)
+            except (OSError, ValueError) as e:
+                return False, f"{path.name}: {e}", files
+            files += 1
+        return True, None, files
+
+    def _edit_on_disk(self, path: Path, edits: Sequence[TextEdit]) -> None:
+        from untitled3000.core.textfile import read_text_file, write_text_file
+
+        settings = self.frame.app.settings
+        loaded = read_text_file(
+            path, fallback_encoding=str(settings.get("files.fallback_encoding", "system"))
+        )
+        new_text = apply_text_edits(loaded.text, edits)
+        write_text_file(path, new_text, loaded.fmt, atomic=True)
+
+
+def _diagnostic_line(d: Any) -> str:
+    text = f"{_SEVERITY_GLYPH.get(int(d.severity), '?')} {d.message}"
+    if d.source:
+        code = f"({d.code_text})" if d.code_text else ""
+        text += f"  [{d.source}{code}]"
+    return text
+
+
+def _select(view: EditorView, a: Pos, b: Pos) -> None:
+    start, end = view.offset_of(a), view.offset_of(b)
+    view.EnsureVisibleEnforcePolicy(view.LineFromPosition(start))
+    view.set_selections([(start, end)])
+    view.VerticalCentreCaret()

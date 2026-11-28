@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to Untitled 3000 are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
+project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
+minor versions may still change settings, commands and the plugin API.
+
+## [Unreleased]
+
+Initial public release.
+
+### Added
+
+- **Editing**: multiple selections and carets (add the next occurrence, select all
+  occurrences, skip one, undo a selection step, carets above / below, column selection), line
+  tools (duplicate, move, join, sort, comment), find and replace with regular expressions and
+  capture groups, Find in Files with a results pane, encodings and line endings, a minimap.
+  Hot exit: unsaved tabs, carets and undo history survive closing the editor.
+- **Projects**: open folders in the side bar, several projects at once with instant
+  switching, per-project settings in `.untitled/project.json`, Goto Anything (files, lines,
+  symbols) and a command palette for everything the editor can do. Files changed on disk
+  reload automatically, also on network drives and in WSL.
+- **WSL**: projects inside a Linux distribution (`\\wsl.localhost\…`) work like local ones;
+  git and the GitLab CLI run inside the distribution.
+- **Language servers**: diagnostics, completion, hover, signature help, go to definition,
+  references, rename, formatting, code actions and symbols. Python works out of the box with
+  basedpyright and ruff (virtual environments, Django and MicroPython stubs); C and C++ with
+  clangd.
+- **Git**: change bars in the gutter, inline blame, file colours in the tree, a Changes pane
+  to stage, unstage or discard per file, hunk or line, commit and amend, branches, fetch /
+  pull / push and merge-conflict help.
+- **Pull and merge requests**: review GitHub pull requests and GitLab merge requests in the
+  editor (through `gh` / `glab`): list, create, check out and merge; diffs of the changed
+  files; review comments next to the code, replies, suggestions, resolving threads, pending
+  reviews and submitting them.
+- **Debugger**: debug Python (debugpy) and C / C++ (lldb-dap) with breakpoints, conditions
+  and logpoints, stepping, variables, watches, the call stack and a debug console; launch
+  configurations in `.untitled/launch.json`, pytest and Django, attaching to a running
+  process.
+- **MicroPython**: connect a board over USB serial, a REPL pane, run the current file on the
+  board, sync a project, edit files on the device, tracebacks linked to your files, board
+  type stubs.
+- **Markdown preview**: Edit / Preview tabs or side by side, with syntax highlighting and
+  Mermaid diagrams.
+- **Plugins**: install plugins from git repositories (pinned to a tag), update and remove
+  them; a documented plugin API, with built-in plugins as examples.
+- **Settings import**: bring preferences, per-syntax settings, key bindings and colour
+  schemes over from Sublime Text, with a preview of every change and backups.
+- **Settings and key bindings** in JSONC files that apply as soon as you save them, with
+  per-syntax and per-project layers, and a generated reference of every command, key binding
+  and setting.
+- **Installers**: a Windows setup (per user, no administrator rights) and a portable zip, a
+  Linux AppImage and a macOS .dmg. They come with Python, ruff, basedpyright (and Node.js),
+  ripgrep and, on Windows, MinGit, so Python work needs nothing else installed.
+- **Help**: the user guide inside the editor, and *Copy Version Info* in the About dialog for
+  bug reports.
+
+[Unreleased]: https://github.com/mstaniszczak/untitled3000/commits/main

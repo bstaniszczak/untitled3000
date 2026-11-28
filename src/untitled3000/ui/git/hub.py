@@ -1,0 +1,418 @@
+"""App-level owner of the git repositories (``Application.git``): one :class:`RepoState`
+(``GitRepo`` + cached status) per repository, one shared ``GitRunner``.
+
+* Repositories are found with ``discover`` for open files and project roots (cached per
+  folder, negative results too) — always in the background, after the window is up.
+* Status (``status --porcelain=v2`` incl. ignored folders + merge state) is refreshed in the
+  background, debounced by ``git.status_debounce_ms``: after our own git operations, file
+  saves, project file-tree events, window activation and a light poll of the repositories
+  shown in an active window (``git.status_poll_seconds``). Listeners hear about real
+  changes only (``RepoState.version`` grows).
+* :meth:`RepoHub.run` runs an operation (stage, commit, push …) with a busy label, error
+  reporting and a status refresh afterwards.
+* ``git.enabled = false`` → nothing runs; git missing → one message, then everything is off.
+
+Every callback here runs on the GUI thread (``run_async`` delivers through the Dispatcher).
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import logging
+import os
+import time
+from collections.abc import Callable, Coroutine
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from untitled3000.core.async_bridge import Cancellable, run_async
+from untitled3000.ui.git.model import TreeMarks, path_key, tree_marks
+
+if TYPE_CHECKING:
+    from untitled3000.services.git import GitRepo, GitRunner, GitSettings, MergeState, Status
+    from untitled3000.ui.app import Application
+
+log = logging.getLogger(__name__)
+
+Listener = Callable[["RepoState"], None]
+
+
+class RepoState:
+    """One repository (worktree) and what the UI knows about it."""
+
+    def __init__(self, hub: RepoHub, repo: GitRepo) -> None:
+        self.hub = hub
+        self.repo = repo
+        self.root: Path = repo.root
+        self.key = path_key(repo.root)
+        self.status: Status | None = None
+        self.merge: MergeState | None = None
+        self.marks = TreeMarks()
+        self.version = 0  # grows whenever status / merge state changed
+        self.busy: str | None = None  # label of a running operation ("Pushing…")
+        self.progress: str = ""  # last progress line of a network operation
+        self.op_future: concurrent.futures.Future[Any] | None = None  # cancellable op
+        self.op_finish: Callable[[], None] | None = None  # cleanup of the cancellable op
+        self.last_refresh = 0.0  # time.monotonic() of the last finished refresh
+        self._timer: Cancellable | None = None
+        self._inflight = False
+        self._again = False
+        self.closed = False
+
+    def __repr__(self) -> str:
+        return f"RepoState({str(self.root)!r}, v{self.version})"
+
+    @property
+    def name(self) -> str:
+        return self.root.name or str(self.root)
+
+    def relpath(self, path: Path) -> str | None:
+        try:
+            return self.repo.relpath(path)
+        except ValueError:
+            return None
+
+
+class RepoHub:
+    def __init__(self, app: Application) -> None:
+        self.app = app
+        self.repos: dict[str, RepoState] = {}  # path_key(root) → state
+        self._dirs: dict[str, str | None] = {}  # path_key(folder) → repo key (None = none)
+        self._pending: dict[str, list[Callable[[RepoState | None], None]]] = {}
+        self.listeners: list[Listener] = []
+        self._runner: GitRunner | None = None
+        self.missing = False  # git executable not found: everything off
+        self._fetch_timer: Cancellable | None = None
+        self._fetch_minutes = 0
+        self.closed = False
+
+    # -- settings ---------------------------------------------------------------------------
+    def settings(self) -> GitSettings:
+        from untitled3000.services.git import settings_from
+
+        return settings_from(self.app.settings.get)
+
+    def enabled(self) -> bool:
+        return (
+            not self.missing
+            and not self.closed
+            and bool(self.app.settings.get("git.enabled", True))
+        )
+
+    @property
+    def runner(self) -> GitRunner:
+        if self._runner is None:
+            from untitled3000.core.wsl import parse_wsl_mode
+            from untitled3000.services.git import GitRunner
+
+            s = self.settings()
+            self._runner = GitRunner(
+                s.path or None,
+                log_size=s.command_log_size,
+                wsl_mode=parse_wsl_mode(s.wsl_mode),
+                on_notice=self._notice,
+            )
+            self._apply_wsl_settings()
+        return self._runner
+
+    def _apply_wsl_settings(self) -> None:
+        from untitled3000.core import wsl
+
+        s = self.settings()
+        wsl.TRUST_WSL_REPOSITORIES = s.trust_wsl_repositories
+        if self._runner is not None:
+            self._runner.set_wsl_mode(wsl.parse_wsl_mode(s.wsl_mode))
+
+    def _notice(self, message: str) -> None:
+        """A one-time notice of the runner (git inside WSL unusable → Git for Windows);
+        called on the loop thread."""
+        self.app.dispatcher.post(lambda: self.app.show_error(message))
+
+    def debounce(self) -> float:
+        return max(0, int(self.app.settings.get("git.status_debounce_ms", 300) or 0)) / 1000.0
+
+    def settings_changed(self, keys: set[str] | frozenset[str]) -> None:
+        if not any(k == "git" or k.startswith("git.") for k in keys):
+            return
+        self._apply_wsl_settings()
+        if self._runner is not None and ("git.path" in keys or "git" in keys):
+            self._runner.set_git_path(self.settings().path or None)
+            self.missing = False
+            self._dirs.clear()
+        self._schedule_fetch()
+        if self.enabled():
+            for st in self.repos.values():
+                self.refresh(st, delay=0)
+
+    # -- discovery --------------------------------------------------------------------------
+    def locate(
+        self, path: Path, callback: Callable[[RepoState | None], None], *, folder: bool = False
+    ) -> None:
+        """Find the repository containing ``path`` (a file, or a folder with ``folder``) and
+        call ``callback`` with it (None outside a repository / git disabled). Cached per
+        folder; no file-system access on the GUI thread."""
+        if not self.enabled():
+            callback(None)
+            return
+        where = path if folder else path.parent
+        dkey = path_key(where)
+        if dkey in self._dirs:
+            rkey = self._dirs[dkey]
+            callback(self.repos.get(rkey) if rkey is not None else None)
+            return
+        waiting = self._pending.get(dkey)
+        if waiting is not None:
+            waiting.append(callback)
+            return
+        self._pending[dkey] = [callback]
+        runner = self.runner
+
+        async def find() -> Any:
+            from untitled3000.services.git import discover
+
+            return await discover(where, runner)
+
+        def done(loc: Any) -> None:
+            state: RepoState | None = None
+            if loc is not None and not self.closed:
+                state = self._state_for(loc)
+            self._dirs[dkey] = state.key if state is not None else None
+            for cb in self._pending.pop(dkey, []):
+                try:
+                    cb(state)
+                except Exception:
+                    log.exception("git locate callback failed")
+
+        def failed(exc: BaseException) -> None:
+            self._handle_error(exc, quiet=True)
+            for cb in self._pending.pop(dkey, []):
+                cb(None)
+
+        run_async(self.app.runtime, self.app.dispatcher, find(), on_done=done, on_error=failed)
+
+    def _state_for(self, loc: Any) -> RepoState:
+        key = path_key(loc.root)
+        st = self.repos.get(key)
+        if st is None:
+            from untitled3000.services.git import GitRepo
+
+            st = RepoState(self, GitRepo(self.runner, loc.root, loc.git_dir, loc.common_dir))
+            self.repos[key] = st
+            self.refresh(st, delay=0)
+            self._schedule_fetch()
+        return st
+
+    def state_of(self, path: Path | None) -> RepoState | None:
+        """The known repository containing ``path`` (deepest root), without discovering."""
+        if path is None:
+            return None
+        key = path_key(path)
+        best: RepoState | None = None
+        for st in self.repos.values():
+            inside = key == st.key or key.startswith(st.key.rstrip(os.sep) + os.sep)
+            if inside and (best is None or len(st.key) > len(best.key)):
+                best = st
+        return best
+
+    # -- status -----------------------------------------------------------------------------
+    def refresh(self, state: RepoState, *, delay: float | None = None) -> None:
+        """Refresh ``state``'s status after ``delay`` s (default: ``git.status_debounce_ms``);
+        calls within the delay coalesce, a refresh running meanwhile is followed by one more."""
+        if state.closed or not self.enabled():
+            return
+        if state._inflight:
+            state._again = True
+            return
+        d = self.debounce() if delay is None else delay
+        if state._timer is not None:
+            if delay is None or delay > 0:
+                return  # already scheduled
+            state._timer.cancel()
+        state._timer = self.app.dispatcher.call_later(
+            max(0.001, d), lambda: self._run_refresh(state)
+        )
+
+    def refresh_path(self, path: Path, *, delay: float | None = None) -> None:
+        st = self.state_of(path)
+        if st is not None:
+            self.refresh(st, delay=delay)
+
+    def _run_refresh(self, state: RepoState) -> None:
+        state._timer = None
+        if state.closed or not self.enabled() or self.closed:
+            return
+        state._inflight = True
+        repo = state.repo
+
+        async def work() -> tuple[Status, MergeState]:
+            status = await repo.status(ignored=True)
+            merge = await repo.merge_state()
+            return status, merge
+
+        def done(result: tuple[Status, MergeState]) -> None:
+            from untitled3000.core import startup_trace as trace
+
+            trace.mark("git_first_status")
+            state._inflight = False
+            state.last_refresh = time.monotonic()
+            status, merge = result
+            if status != state.status or merge != state.merge:
+                state.status, state.merge = status, merge
+                state.marks = tree_marks(status, state.root)
+                state.version += 1
+                self._notify(state)
+            if state._again:
+                state._again = False
+                self.refresh(state)
+
+        def failed(exc: BaseException) -> None:
+            state._inflight = False
+            state.last_refresh = time.monotonic()
+            self._handle_error(exc, quiet=True)
+            if state._again:
+                state._again = False
+                self.refresh(state)
+
+        run_async(self.app.runtime, self.app.dispatcher, work(), on_done=done, on_error=failed)
+
+    def poll(self, states: list[RepoState], interval: float) -> None:
+        """Light polling: refresh the repositories not refreshed for ``interval`` s."""
+        now = time.monotonic()
+        for st in states:
+            if now - st.last_refresh >= interval and st._timer is None and not st._inflight:
+                self.refresh(st, delay=0)
+
+    def _notify(self, state: RepoState) -> None:
+        for cb in list(self.listeners):
+            try:
+                cb(state)
+            except Exception:
+                log.exception("git listener failed")
+
+    def notify(self, state: RepoState) -> None:
+        """Tell listeners about a change of ``busy`` / ``progress`` (no status change)."""
+        self._notify(state)
+
+    # -- operations -------------------------------------------------------------------------
+    def run[T](
+        self,
+        state: RepoState,
+        coro: Coroutine[Any, Any, T],
+        *,
+        label: str = "",
+        on_done: Callable[[T], None] | None = None,
+        on_error: Callable[[BaseException], None] | None = None,
+        cancellable: bool = False,
+        refresh: bool = True,
+    ) -> concurrent.futures.Future[T] | None:
+        """Run a git operation on ``state``'s repository; afterwards refresh its status
+        (``refresh=False`` for read-only commands: diff, branches …).
+
+        ``on_error`` (default: :meth:`report`) gets the exception. ``label`` is shown while it
+        runs (status bar, Changes pane)."""
+        if not self.enabled():
+            coro.close()
+            return None
+        finished = False
+
+        def finish() -> None:
+            nonlocal finished
+            if finished:
+                return
+            finished = True
+            if label:
+                state.busy = None
+                state.progress = ""
+            if cancellable:
+                state.op_future = None
+                state.op_finish = None
+            if refresh:
+                self.refresh(state, delay=0)
+            if label:
+                self._notify(state)
+
+        def done(result: T) -> None:
+            finish()
+            if on_done is not None:
+                on_done(result)
+
+        def failed(exc: BaseException) -> None:
+            finish()
+            (on_error or self.report)(exc)
+
+        if label:
+            state.busy = label
+            state.progress = ""
+        fut = run_async(self.app.runtime, self.app.dispatcher, coro, on_done=done, on_error=failed)
+        if cancellable:
+            state.op_future = fut
+            state.op_finish = finish
+        if label:
+            self._notify(state)  # results arrive through the dispatcher: always after this
+        return fut
+
+    def cancel(self, state: RepoState) -> None:
+        """Cancel the running fetch / pull / push (kills git's process tree)."""
+        fut, finish = state.op_future, state.op_finish
+        if fut is not None and fut.cancel():
+            label = (state.busy or "git").rstrip("…")
+            if finish is not None:
+                finish()  # run_async is silent about cancellation
+            self.app.flash(f"{label} cancelled")
+
+    def report(self, exc: BaseException) -> None:
+        """Show a failed git command readably (status bar + every window's Changes pane)."""
+        self._handle_error(exc, quiet=False)
+
+    def _handle_error(self, exc: BaseException, *, quiet: bool) -> None:
+        from untitled3000.services.git import GitError, GitNotFound
+
+        if isinstance(exc, GitNotFound):
+            if not self.missing:
+                self.missing = True
+                self.app.show_error(f"{exc} — git features are off (setting git.path)")
+            return
+        if quiet:
+            log.warning("git: %s", exc)
+            return
+        summary = exc.summary if isinstance(exc, GitError) else str(exc)
+        self.app.show_error(f"git: {summary}")
+        for w in list(self.app.windows):
+            bridge = getattr(w, "git", None)
+            if bridge is not None:
+                bridge.show_output(str(exc), error=True)
+
+    # -- periodic fetch ---------------------------------------------------------------------
+    def _schedule_fetch(self) -> None:
+        minutes = int(self.app.settings.get("git.fetch_interval_minutes", 0) or 0)
+        if minutes == self._fetch_minutes and (self._fetch_timer is not None or minutes <= 0):
+            return
+        self._fetch_minutes = minutes
+        if self._fetch_timer is not None:
+            self._fetch_timer.cancel()
+            self._fetch_timer = None
+        if minutes > 0 and self.repos and self.enabled():
+            self._fetch_timer = self.app.dispatcher.call_later(minutes * 60.0, self._fetch_all)
+
+    def _fetch_all(self) -> None:
+        self._fetch_timer = None
+        if not self.enabled():
+            return
+        for st in list(self.repos.values()):
+            if st.busy is None:
+                self.run(st, st.repo.fetch(), on_error=lambda e: self._handle_error(e, quiet=True))
+        self._fetch_minutes = 0  # re-arm
+        self._schedule_fetch()
+
+    # -- lifetime ---------------------------------------------------------------------------
+    def shutdown(self) -> None:
+        self.closed = True
+        if self._fetch_timer is not None:
+            self._fetch_timer.cancel()
+            self._fetch_timer = None
+        for st in self.repos.values():
+            st.closed = True
+            if st._timer is not None:
+                st._timer.cancel()
+            if st.op_future is not None:
+                st.op_future.cancel()

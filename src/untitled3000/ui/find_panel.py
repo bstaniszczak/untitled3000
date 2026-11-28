@@ -1,0 +1,351 @@
+"""Find / replace panel (a strip at the bottom of the editor area)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+import wx
+import wx.stc as stc
+
+from untitled3000.core.find import FindError, FindQuery, Match, find_all, next_match, replace_all
+from untitled3000.core.theme import Theme
+from untitled3000.ui.editor.styling import colour
+
+if TYPE_CHECKING:
+    from untitled3000.ui.editor.view import EditorView
+
+FIND_INDICATOR = 9  # container indicators start at 8
+MAX_HIGHLIGHTS = 20_000
+INCREMENTAL_LIMIT = 2 * 1024 * 1024  # above this size, search only on Enter
+
+
+def define_find_indicator(ed: stc.StyledTextCtrl, theme: Theme, *, minimap: bool = False) -> None:
+    c = colour(theme.color("find_highlight", theme.color("selection")))
+    ed.IndicatorSetStyle(
+        FIND_INDICATOR, stc.STC_INDIC_FULLBOX if minimap else stc.STC_INDIC_ROUNDBOX
+    )
+    ed.IndicatorSetForeground(FIND_INDICATOR, c)
+    ed.IndicatorSetAlpha(FIND_INDICATOR, 200 if minimap else 70)
+    ed.IndicatorSetOutlineAlpha(FIND_INDICATOR, 220 if minimap else 160)
+    ed.IndicatorSetUnder(FIND_INDICATOR, True)
+
+
+class FindPanel(wx.Panel):
+    def __init__(
+        self, parent: wx.Window, get_view: Callable[[], EditorView | None], theme: Theme
+    ) -> None:
+        super().__init__(parent)
+        self.get_view = get_view
+        self.matches: list[Match] = []
+        self.query: FindQuery | None = None
+        self._origin = 0
+        self._scope: tuple[int, int] | None = None  # "in selection" byte range
+        self._highlighted: EditorView | None = None
+        self.replace_mode = False
+
+        def toggle(label: str, tip: str) -> wx.ToggleButton:
+            b = wx.ToggleButton(self, label=label, size=(34, -1), style=wx.BORDER_NONE)
+            b.SetToolTip(tip)
+            b.Bind(wx.EVT_TOGGLEBUTTON, lambda e: self.refresh())
+            return b
+
+        self.regex = toggle(".*", "Regular expression (Alt+R)")
+        self.case = toggle("Aa", "Case sensitive (Alt+C)")
+        self.word = toggle("“w”", "Whole word (Alt+W)")
+        self.in_sel = toggle("[ ]", "In selection (Alt+S)")
+        self.find_text = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
+        self.find_text.SetHint("Find")
+        self.replace_text = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
+        self.replace_text.SetHint("Replace")
+        self.info = wx.StaticText(self, label="", size=(110, -1), style=wx.ST_NO_AUTORESIZE)
+        btn_prev = wx.Button(self, label="Prev", style=wx.BU_EXACTFIT)
+        btn_prev.SetToolTip("Previous match (Shift+Enter, Shift+F3)")
+        btn_next = wx.Button(self, label="Find", style=wx.BU_EXACTFIT)
+        btn_next.SetToolTip("Next match (Enter, F3)")
+        btn_all = wx.Button(self, label="Find All", style=wx.BU_EXACTFIT)
+        btn_all.SetToolTip("Select every match as multiple selections (Alt+Enter)")
+        self.btn_replace = wx.Button(self, label="Replace", style=wx.BU_EXACTFIT)
+        self.btn_replace_all = wx.Button(self, label="Replace All", style=wx.BU_EXACTFIT)
+        btn_close = wx.Button(self, label="✕", size=(28, -1), style=wx.BU_EXACTFIT)
+
+        # Find in Files: "Where" field (folders, include globs, -exclude globs)
+        self.where_text = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
+        self.where_text.SetHint("Where: project — or folders, *.py, -tests/ (comma separated)")
+        self.btn_in_files = wx.Button(self, label="Find in Files", style=wx.BU_EXACTFIT)
+        self.files_mode = False
+        self.on_find_in_files: Callable[[FindQuery, str], None] | None = None
+
+        grid = wx.FlexGridSizer(3, 4, 4, 6)
+        grid.AddGrowableCol(2, 1)
+        opts = wx.BoxSizer(wx.HORIZONTAL)
+        for b in (self.regex, self.case, self.word, self.in_sel):
+            opts.Add(b, 0, wx.RIGHT, 2)
+        grid.Add(opts, 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(self.info, 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(self.find_text, 1, wx.EXPAND)
+        row1 = wx.BoxSizer(wx.HORIZONTAL)
+        for b in (btn_next, btn_prev, btn_all, btn_close):
+            row1.Add(b, 0, wx.LEFT, 2)
+        grid.Add(row1, 0)
+        grid.AddSpacer(0)
+        grid.AddSpacer(0)
+        grid.Add(self.replace_text, 1, wx.EXPAND)
+        row2 = wx.BoxSizer(wx.HORIZONTAL)
+        for b in (self.btn_replace, self.btn_replace_all):
+            row2.Add(b, 0, wx.LEFT, 2)
+        grid.Add(row2, 0)
+        grid.AddSpacer(0)
+        grid.AddSpacer(0)
+        grid.Add(self.where_text, 1, wx.EXPAND)
+        grid.Add(self.btn_in_files, 0)
+        self._replace_row = (self.replace_text, self.btn_replace, self.btn_replace_all)
+        self._files_row = (self.where_text, self.btn_in_files)
+        self.btn_in_files.Bind(wx.EVT_BUTTON, lambda e: self.find_in_files())
+        self.where_text.Bind(wx.EVT_KEY_DOWN, self._on_key)
+        for w in self._files_row:
+            w.Hide()
+        outer = wx.BoxSizer(wx.VERTICAL)
+        outer.Add(grid, 1, wx.EXPAND | wx.ALL, 6)
+        self.SetSizer(outer)
+        self.apply_theme(theme)
+
+        self.find_text.Bind(wx.EVT_TEXT, lambda e: self.refresh(incremental=True))
+        for ctrl in (self.find_text, self.replace_text):
+            ctrl.Bind(wx.EVT_KEY_DOWN, self._on_key)
+        btn_next.Bind(wx.EVT_BUTTON, lambda e: self.find_next())
+        btn_prev.Bind(wx.EVT_BUTTON, lambda e: self.find_next(forward=False))
+        btn_all.Bind(wx.EVT_BUTTON, lambda e: self.find_all_select())
+        self.btn_replace.Bind(wx.EVT_BUTTON, lambda e: self.replace_next())
+        self.btn_replace_all.Bind(wx.EVT_BUTTON, lambda e: self.replace_everything())
+        btn_close.Bind(wx.EVT_BUTTON, lambda e: self.close())
+
+    def apply_theme(self, theme: Theme) -> None:
+        bg = colour(theme.color("chrome_background", theme.color("background")))
+        fg = colour(theme.color("chrome_foreground", theme.color("foreground")))
+        self.SetBackgroundColour(bg)
+        self.info.SetForegroundColour(fg)
+        for t in (self.find_text, self.replace_text):
+            t.SetBackgroundColour(colour(theme.color("background")))
+            t.SetForegroundColour(colour(theme.color("foreground")))
+        self._theme = theme
+
+    # -- open / close -----------------------------------------------------------------------
+    def open(self, *, replace: bool = False, files: bool = False) -> None:
+        view = self.get_view()
+        self.replace_mode = replace and not files
+        self.files_mode = files
+        for w in self._replace_row:
+            w.Show(self.replace_mode)
+        for w in self._files_row:
+            w.Show(files)
+        if files:
+            self.in_sel.SetValue(False)
+            self._clear_highlights()
+        self._scope = None
+        if view is not None:
+            self._origin = min(view.GetSelectionStart(), view.GetSelectionEnd())
+            sel = view.GetSelectedText()
+            multi_line = "\n" in sel
+            if sel and not multi_line and view.GetSelections() == 1:
+                self.find_text.ChangeValue(sel)
+            if multi_line:
+                self.in_sel.SetValue(True)
+            if self.in_sel.GetValue() and view.GetSelectionStart() != view.GetSelectionEnd():
+                self._scope = (view.GetSelectionStart(), view.GetSelectionEnd())
+        self.Show()
+        self.GetParent().Layout()
+        self.find_text.SetFocus()
+        self.find_text.SelectAll()
+        self.refresh(incremental=True)
+
+    def close(self) -> None:
+        self._clear_highlights()
+        self.Hide()
+        self.GetParent().Layout()
+        view = self.get_view()
+        if view is not None:
+            view.SetFocus()
+
+    # -- searching --------------------------------------------------------------------------
+    def current_query(self) -> FindQuery | None:
+        pattern = self.find_text.GetValue()
+        if not pattern:
+            return None
+        return FindQuery(pattern, self.regex.GetValue(), self.case.GetValue(), self.word.GetValue())
+
+    def refresh(self, *, incremental: bool = False) -> bool:
+        """Recompute matches + highlights. Returns False if there is nothing to search."""
+        view = self.get_view()
+        self._clear_highlights()
+        self.matches = []
+        if self.files_mode:  # searching files: Enter runs it, nothing to do in the buffer
+            self._set_info("Enter: search files")
+            return False
+        q = self.current_query()
+        self.query = q
+        if view is None or q is None:
+            self._set_info("")
+            return False
+        if incremental and view.GetLength() > INCREMENTAL_LIMIT:
+            self._set_info("Enter to search")
+            return False
+        if not self.in_sel.GetValue():
+            self._scope = None
+        start, end = self._scope if self._scope else (0, None)
+        try:
+            self.matches = find_all(view.GetText(), q, start=start, end=end)
+        except FindError as e:
+            self._set_info(str(e).split(":")[0], error=True)
+            return False
+        self._highlight(view)
+        if incremental and self.matches:
+            m = next_match(self.matches, self._origin)
+            if m is not None:
+                self._select(view, m)
+        self._update_info(view)
+        return True
+
+    def _highlight(self, view: EditorView) -> None:
+        view.SetIndicatorCurrent(FIND_INDICATOR)
+        for m in self.matches[:MAX_HIGHLIGHTS]:
+            if m.end > m.start:
+                view.IndicatorFillRange(m.start, m.end - m.start)
+        self._highlighted = view
+
+    def _clear_highlights(self) -> None:
+        v = self._highlighted
+        if v:
+            v.SetIndicatorCurrent(FIND_INDICATOR)
+            v.IndicatorClearRange(0, v.GetLength())
+        self._highlighted = None
+
+    def _select(self, view: EditorView, m: Match) -> None:
+        view.set_selections([(m.start, m.end)])
+        view.EnsureVisibleEnforcePolicy(view.LineFromPosition(m.start))
+        view.ScrollRange(m.end, m.start)
+
+    def _update_info(self, view: EditorView) -> None:
+        n = len(self.matches)
+        if not n:
+            self._set_info("No results", error=True)
+            return
+        cur = view.GetSelectionStart()
+        idx = next((i for i, m in enumerate(self.matches) if m.start == cur), None)
+        self._set_info(f"{idx + 1} of {n}" if idx is not None else f"{n} matches")
+
+    def _set_info(self, text: str, *, error: bool = False) -> None:
+        self.info.SetLabel(text)
+        theme = self._theme
+        key = "brace_bad" if error else "chrome_foreground"
+        self.info.SetForegroundColour(colour(theme.color(key, theme.color("foreground"))))
+
+    def find_next(self, *, forward: bool = True) -> None:
+        view = self.get_view()
+        if view is None or (not self.matches and not self.refresh()):
+            return
+        if not self.matches:
+            return
+        pos = view.GetSelectionEnd() if forward else view.GetSelectionStart()
+        m = next_match(self.matches, pos, forward=forward)
+        if m is not None:
+            self._select(view, m)
+            self._origin = m.start
+        self._update_info(view)
+
+    def find_all_select(self) -> None:
+        """Alt+Enter: turn every match into a selection (multi-cursor)."""
+        view = self.get_view()
+        if view is None or not self.refresh() or not self.matches:
+            return
+        view.set_selections([(m.start, m.end) for m in self.matches], 0)
+        self.close()
+
+    def replace_next(self) -> None:
+        view = self.get_view()
+        if view is None or not self.refresh() or not self.query:
+            return
+        cur = (view.GetSelectionStart(), view.GetSelectionEnd())
+        hit = next((m for m in self.matches if (m.start, m.end) == cur), None)
+        if hit is not None:
+            from untitled3000.core.find import expand_replacement
+
+            try:
+                rep = expand_replacement(self.query, hit, self.replace_text.GetValue())
+            except FindError as e:
+                self._set_info(str(e), error=True)
+                return
+            view.SetTargetRange(hit.start, hit.end)
+            view.ReplaceTarget(rep)
+            self._origin = hit.start + len(rep.encode())
+            view.GotoPos(self._origin)
+            self.refresh()
+        self.find_next()
+
+    def replace_everything(self) -> None:
+        view = self.get_view()
+        q = self.current_query()
+        if view is None or q is None:
+            return
+        start, end = self._scope if (self._scope and self.in_sel.GetValue()) else (0, None)
+        try:
+            pairs = replace_all(
+                view.GetText(), q, self.replace_text.GetValue(), start=start, end=end
+            )
+        except FindError as e:
+            self._set_info(str(e), error=True)
+            return
+        if not pairs:
+            self._set_info("No results", error=True)
+            return
+        view.BeginUndoAction()
+        try:
+            for m, rep in reversed(pairs):
+                view.SetTargetRange(m.start, m.end)
+                view.ReplaceTarget(rep)
+        finally:
+            view.EndUndoAction()
+        self._clear_highlights()
+        self.matches = []
+        self._set_info(f"Replaced {len(pairs)}")
+
+    def find_in_files(self) -> None:
+        q = self.current_query()
+        if q is None:
+            self._set_info("Type something to find", error=True)
+            return
+        if self.on_find_in_files is not None:
+            self.on_find_in_files(q, self.where_text.GetValue())
+
+    # -- keys -------------------------------------------------------------------------------
+    def _on_key(self, evt: wx.KeyEvent) -> None:
+        code = evt.GetKeyCode()
+        if code == wx.WXK_ESCAPE:
+            self.close()
+        elif code in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and self.files_mode:
+            self.find_in_files()
+        elif code in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            if evt.AltDown():
+                self.find_all_select()
+            elif evt.GetEventObject() is self.replace_text:
+                if evt.ControlDown() and evt.AltDown():
+                    self.replace_everything()
+                else:
+                    self.replace_next()
+            else:
+                self.find_next(forward=not evt.ShiftDown())
+        elif (
+            evt.AltDown()
+            and not evt.ControlDown()
+            and code in (ord("R"), ord("C"), ord("W"), ord("S"))
+        ):
+            btn = {
+                ord("R"): self.regex,
+                ord("C"): self.case,
+                ord("W"): self.word,
+                ord("S"): self.in_sel,
+            }[code]
+            btn.SetValue(not btn.GetValue())
+            self.refresh(incremental=True)
+        else:
+            evt.Skip()

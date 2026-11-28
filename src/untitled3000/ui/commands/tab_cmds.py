@@ -1,0 +1,76 @@
+"""Tab commands (tab context menu, palette): close this / others / to the right / unmodified /
+with deleted files. Logic in ui/tab_ops.py.
+
+``index`` = page index in the shown notebook (the tab context menu passes the clicked tab);
+without it the commands act on the active tab. "Others" / "to the right" / "unmodified" /
+"deleted" stay inside the active tab's group (one tab bar of a split editor area).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from untitled3000.core.commands import CommandContext, CommandSet
+from untitled3000.ui import tab_ops
+
+commands = CommandSet(owner="builtin")
+
+
+def _has_tab(ctx: CommandContext) -> bool:
+    return ctx.window.notebook.GetPageCount() > 0
+
+
+def _enabled(kind: tab_ops.CloseKind) -> Callable[[CommandContext], bool]:
+    """Enabled when the active tab's group has tabs to close. The tab context menu
+    (source ``context_menu``) decided for the clicked tab already."""
+
+    def check(ctx: CommandContext) -> bool:
+        return ctx.source == "context_menu" or bool(tab_ops.candidates(ctx.window, kind))
+
+    return check
+
+
+@commands.command("tab.close", title="Tab: Close Tab", is_enabled=_has_tab)
+def close(ctx: CommandContext, index: int | None = None) -> None:
+    """Close the tab (the clicked one from the tab menu, else the active one); asks to save
+    if it is modified. Also closes the documentation tab."""
+    tab_ops.run(ctx.window, "close", index)
+
+
+@commands.command("tab.close_others", title="Tab: Close Other Tabs", is_enabled=_enabled("others"))
+def close_others(ctx: CommandContext, index: int | None = None) -> None:
+    """Close every other tab of the tab's group; one question about all modified ones
+    (Save / Don't Save / Cancel)."""
+    tab_ops.run(ctx.window, "others", index)
+
+
+@commands.command(
+    "tab.close_right", title="Tab: Close Tabs to the Right", is_enabled=_enabled("right")
+)
+def close_right(ctx: CommandContext, index: int | None = None) -> None:
+    """Close the tabs to the right of the tab (in its group); one question about all
+    modified ones."""
+    tab_ops.run(ctx.window, "right", index)
+
+
+@commands.command(
+    "tab.close_unmodified",
+    title="Tab: Close Unmodified Tabs",
+    is_enabled=_enabled("unmodified"),
+)
+def close_unmodified(ctx: CommandContext, index: int | None = None) -> None:
+    """Close the tabs of the group that have no unsaved changes (modified tabs stay open;
+    no questions)."""
+    tab_ops.run(ctx.window, "unmodified", index)
+
+
+@commands.command(
+    "tab.close_with_deleted_files",
+    title="Tab: Close Tabs With Deleted Files",
+    is_enabled=_enabled("deleted"),
+)
+def close_with_deleted_files(ctx: CommandContext, index: int | None = None) -> None:
+    """Close the group's tabs whose file was deleted on disk (marked "(deleted)"). Each file
+    is checked again first: one that is back keeps its tab. Modified tabs ask once
+    (Save recreates the file)."""
+    tab_ops.run(ctx.window, "deleted", index)

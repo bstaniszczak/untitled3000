@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!--
+  No network, ever (docs/dev/markdown-preview.md, "Content Security Policy"):
+  scripts only from local files (our preview.js + vendored Mermaid; no inline scripts, no
+  eval), styles local + inline (Pygments classes are local, Mermaid injects <style> into its
+  SVGs), images/fonts local or data:, nothing else (no fetch/XHR/WebSocket, frames, objects).
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file: data:; media-src 'self' file:; base-uri 'self' file:; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Preview</title>
+<link rel="stylesheet" href="preview.css">
+<link rel="stylesheet" href="pygments.css">
+<base id="u3k-base" href="./">
+</head>
+<body>
+<main id="u3k-content" class="markdown-body"></main>
+<script src="preview.js"></script>
+</body>
+</html>

@@ -1,0 +1,139 @@
+# Editing
+
+## Right-click menu
+
+A right-click in the text (or the menu key, **Shift+F10**) opens the editor's menu:
+*Undo* / *Redo*, *Cut* / *Copy* / *Paste* / *Select All*, and — only where they apply —
+
+- **code intelligence** while a language server has the file: *Go to Definition*,
+  *Find References*, *Rename Symbol…*, *Code Actions…*;
+- **git** on a changed line (a mark in the change gutter): *Stage Hunk*, *Discard Hunk*;
+- **code review** in a file of the checked-out pull / merge request: *Comment on Line /
+  Selection…*, and on a line with a review thread *Reply*, *Resolve*, *Apply Suggestion*
+  (when it has one) and *Thread Actions…* (see [Code review](code-review.md)).
+
+A right-click outside the selection first moves the caret there, so these act on the
+clicked line; inside the selection the selection is kept (e.g. a comment on the selected
+lines).
+
+## Multiple selections
+
+| Keys | Command | What it does |
+|---|---|---|
+| **Alt+F3** | `editor.find_all_under` | Select **all occurrences**. Empty selection → the word under the caret, whole-word and case-sensitive. Non-empty selection → that exact text (case-sensitive, not whole-word). |
+| **Ctrl+D** | `editor.add_next_occurrence` | First press with an empty caret selects the word (and switches to whole-word mode); each next press adds the next occurrence (wrapping around). With a selection, adds the next literal occurrence. |
+| **Ctrl+K, Ctrl+D** | `editor.skip_occurrence` | Drop the occurrence just added and jump to the next one. |
+| **Ctrl+U** | `editor.undo_selection` | Step back: undo the last Ctrl+D / Alt+F3 / skip / add-caret step. The history resets when you click or move the selection yourself. |
+| **Ctrl+Alt+Up / Down** (or **Alt+Shift+Up / Down**) | `editor.add_caret_above` / `…_below` | Add a caret on the line above/below, keeping the column (also through shorter lines). If Ctrl+Alt+arrows do nothing, your graphics driver probably uses them to rotate the screen — use Alt+Shift or turn off the driver's hotkeys. |
+| **Ctrl+click** | — | Add a caret. |
+| **Alt+drag** | — | Column (rectangular) selection. |
+| **Escape** | `editor.single_selection` | Back to a single caret. |
+
+**Ctrl+Z / Ctrl+Y keep the multi-cursor**: undoing an edit made with several carets brings all
+carets back — re-inserted text is selected again (e.g. undo after typing over 3 selected
+words reselects the 3 words). Clicking somewhere collapses to one caret as usual.
+
+Typing, Backspace/Delete and pasting go to every caret. When the clipboard has as many lines
+as there are carets, each caret gets one line (`editor.multi_paste`).
+
+Words include letters with diacritics (ą, ż, ł…), digits and `_`.
+
+## Find and replace
+
+**Ctrl+F** opens the find panel at the bottom (the selected text becomes the query; a
+multi-line selection turns on *in selection*). **Ctrl+H** opens it with the replace field.
+
+- Matches are highlighted as you type (also in the minimap); the counter shows *N of M*.
+- **Enter** / **Shift+Enter** — next / previous match; **F3** / **Shift+F3** work anywhere.
+- **Alt+Enter** — select **all** matches as multiple selections (then type to edit them all).
+- Options (buttons left of the field, or **Alt+R / Alt+C / Alt+W / Alt+S** while typing):
+  `.*` regular expression, `Aa` case-sensitive, `"w"` whole word, `[ ]` in selection.
+- Case-insensitive search folds Polish letters correctly (`ŻÓŁW` finds `żółw`).
+- **Replace** replaces the current match and moves to the next; **Replace All** replaces
+  every match (in the selection if *in selection* is on) as **one undo step**.
+- In regex mode the replacement can use groups: `\1`, `\g<name>`, or `$1`, `${name}`.
+- **Ctrl+F3** / **Ctrl+Shift+F3** — find the next/previous occurrence of the word under the
+  caret (whole word, case-sensitive) without opening the panel.
+- **Escape** in the panel closes it and returns to the editor.
+
+### Find in Files (Ctrl+Shift+F)
+
+The find panel gets a **Where** field: empty = the whole project; otherwise a comma-separated
+list of folders (absolute paths), include globs (`*.py`, `src/**`) and exclude globs
+(`-tests/`, `-*.min.js`). The same options apply (regex, case, whole word). `.gitignore` and
+the project's `exclude` are respected.
+
+Results appear in the **Find Results** pane (bottom; dock or float it like any pane), grouped
+by file with the matches highlighted. **Enter** / double-click opens a result at the match;
+**F4** / **Shift+F4** go to the next / previous result from anywhere. A new search cancels a
+running one. Searching uses ripgrep when available (`search.rg_path`, PATH or a winget
+install, else the copy bundled with the installed editor), otherwise a slower built-in
+search with the same results.
+
+## Line and text tools
+
+| Keys | Command |
+|---|---|
+| Ctrl+/ | Toggle line comment (caret stays on the same character) |
+| Ctrl+Shift+/ | Toggle block comment |
+| Ctrl+] / Ctrl+[ | Indent / unindent |
+| Ctrl+Shift+D | Duplicate line or selection |
+| Ctrl+Shift+K | Delete line |
+| Ctrl+Shift+Up / Down | Move line(s) up / down |
+| Ctrl+L | Select line (repeat to extend) |
+| Ctrl+J | Join lines |
+| Ctrl+Enter / Ctrl+Shift+Enter | Insert line after / before |
+| Ctrl+K, Ctrl+U / Ctrl+K, Ctrl+L | Upper / lower case (word at caret if nothing selected) |
+| Ctrl+X / Ctrl+C (no selection) | Cut / copy the whole line |
+| Ctrl+G | Go to line |
+| Ctrl+Shift+[ / ] | Fold / unfold block; Ctrl+K, Ctrl+1 fold all; Ctrl+K, Ctrl+0 unfold all |
+| *(Edit menu / palette)* | **Sort Lines**, **Reverse Lines**, **Remove Duplicate Lines** — the lines of each selection, or the whole file (built-in plugin Line Tools; `line_tools.case_sensitive`, [Plugins](plugins.md)) |
+
+Auto-indent keeps the previous indentation; in Python it indents after `:` and dedents after
+`return`, `pass`, `break`, `continue`, `raise` (`editor.smart_indent`).
+
+## Encodings and line endings
+
+- On open: BOM → UTF-8 → fallback (`files.fallback_encoding`, default the Windows code page).
+- The status bar shows the encoding; click it for **Reopen with Encoding…** (if a file was
+  detected wrongly) or **Save with Encoding…** (convert).
+- Click the line-ending field (LF/CRLF) to convert all line endings (**File: Set Line
+  Endings…**). New lines always use the file's line ending.
+- Saving fails with a clear message if the text contains characters the encoding can't store
+  (e.g. an emoji in cp1250) — the file on disk is untouched.
+
+## Markdown preview
+
+A Markdown tab has two tabs of its own at the bottom: **Edit** and **Preview**
+(**Ctrl+K, Ctrl+V** switches). The preview looks like GitHub: tables, task lists,
+footnotes, highlighted code, **Mermaid** diagrams and images next to the file; it never
+loads anything from the internet (remote images show as a link).
+
+- **Side by side** (button on the right of the tabs, or **Ctrl+K, Ctrl+Shift+V**): editor
+  left, preview right, scrolling together — scroll either side. The same button goes back
+  to the tabs. New tabs start with `markdown.preview.layout` (`"tabs"` or `"side_by_side"`).
+- Links: another Markdown file opens in its own tab, on Preview; other files open in the
+  editor; web links open in your browser.
+- The Outline pane and **Ctrl+R** list the headings.
+- **Help → Documentation** opens these docs the same way (rendered, links between pages
+  work).
+- Settings: `markdown.preview.*` (scroll sync, line breaks, smart quotes, front matter,
+  clickable task checkboxes, font).
+
+## View
+
+- **Minimap** pane (right by default; dock or float it like any pane): shows the active tab;
+  click or drag to scroll, the wheel scrolls the editor. Empty for files above
+  `files.large_file_threshold_mb`. **View: Toggle Minimap Pane**.
+- Per-tab toggles (palette or View menu): line numbers, whitespace, word wrap, indent guides;
+  **View: Set Syntax…**, **View: Set Indentation…**.
+- Font size: **Ctrl+=** / **Ctrl+-** / **Ctrl+0**; full screen **F11** (while a debug session runs, F11 is
+  Step Into — see [Debugging](debugging.md)).
+- **Split view**: drag a tab to an edge of an editor (a new group on that side), onto
+  another group's tab bar (move it there), or **Alt+Shift+2** (move the tab to the group on
+  the right — a new one if there is none), **Alt+Shift+8** (the group below),
+  **Alt+Shift+1** (back to one group). Drag the gap between groups to resize them; the
+  groups are saved with the session. See [Tabs](getting-started.md#tabs).
+- **Large files** (above `files.large_file_threshold_mb`, default 5 MB) open in a lighter
+  mode: no minimap, no word wrap, syntax colouring only around what you see; the status bar
+  shows *(large file)*.

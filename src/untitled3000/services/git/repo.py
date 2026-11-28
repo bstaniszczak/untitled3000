@@ -1,0 +1,691 @@
+"""``GitRepo``: one repository (worktree) and the async operations the UI needs.
+
+All methods are coroutines for the AsyncRuntime loop (the UI calls them with
+``run_async``). Write operations of one repository are serialised (an asyncio lock), reads
+run concurrently and never take git's optional locks. Paths may be given absolute (inside
+the worktree) or repository-relative; results use repository-relative ``/`` paths.
+
+Repositories inside WSL may run the distribution's git (``GitRunner``, ``git.wsl_mode``):
+every path *argument* here is repository-relative (``relpath`` / ``:(literal)`` pathspecs),
+which means the same on both sides; the few outputs that hold absolute paths are translated
+explicitly: ``rev-parse --show-toplevel --git-dir --git-common-dir`` (:func:`discover`) and
+``%(worktreepath)`` (:meth:`GitRepo.branches`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import os
+from collections.abc import Collection, Iterable, Sequence
+from pathlib import Path
+from typing import NamedTuple
+
+from untitled3000.core.gitdiff import FileDiff, build_patch, parse_diff
+from untitled3000.core.wsl import host_path
+from untitled3000.services.git.errors import GitError, NotARepository
+from untitled3000.services.git.models import (
+    BlameLine,
+    Branch,
+    Commit,
+    MergeState,
+    OperationKind,
+    PushResult,
+    Remote,
+    RepoWatch,
+    Status,
+)
+from untitled3000.services.git.parsers import (
+    BRANCH_FORMAT,
+    LOG_FORMAT,
+    parse_blame_porcelain,
+    parse_branches,
+    parse_log,
+    parse_push_porcelain,
+    parse_remotes,
+    parse_status_v2,
+)
+from untitled3000.services.git.runner import (
+    DEFAULT_TIMEOUT,
+    NETWORK_TIMEOUT,
+    GitOutput,
+    GitRunner,
+    ProgressCallback,
+)
+
+type PathArg = str | os.PathLike[str]
+type Paths = PathArg | Sequence[PathArg] | None
+
+_STATE_NAMES = frozenset(
+    {
+        "index",
+        "HEAD",
+        "ORIG_HEAD",
+        "FETCH_HEAD",
+        "MERGE_HEAD",
+        "MERGE_MSG",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "BISECT_LOG",
+        "packed-refs",
+        "config",
+        "refs",
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+    }
+)
+
+
+class RepoLocation(NamedTuple):
+    root: Path  # top of the worktree
+    git_dir: Path  # .git of this worktree (.git/worktrees/<name> for a linked worktree)
+    common_dir: Path  # the shared .git (objects, refs, config)
+
+
+async def discover(path: PathArg, runner: GitRunner) -> RepoLocation | None:
+    """Where the repository containing ``path`` (a file or directory, need not exist) lives;
+    None outside a repository or in a bare one / inside ``.git``."""
+    p = Path(os.path.abspath(os.fspath(path)))
+    while not p.is_dir():
+        if p.parent == p:
+            return None
+        p = p.parent
+    try:
+        out = await runner.run(
+            [
+                "rev-parse",
+                "--path-format=absolute",
+                "--show-toplevel",
+                "--git-dir",
+                "--git-common-dir",
+            ],
+            cwd=p,
+        )
+    except GitError:
+        return None
+    lines = out.stdout.decode("utf-8", "surrogateescape").splitlines()
+    if len(lines) < 3 or not lines[0]:
+        return None
+    root, git_dir, common = (_output_path(out, line) for line in lines[:3])
+    return RepoLocation(root, git_dir, common)
+
+
+def _output_path(out: GitOutput, path: str) -> Path:
+    r"""An absolute path printed by git, as a Windows path: git inside WSL prints Linux
+    paths (``/home/me/p``) → ``\\wsl.localhost\<distro>\home\me\p``."""
+    if out.wsl_distro is not None:
+        return Path(host_path(out.wsl_distro, path))
+    return Path(path)
+
+
+class GitRepo:
+    """One worktree of a repository. Construct with :meth:`open` (or the paths directly)."""
+
+    def __init__(self, runner: GitRunner, root: Path, git_dir: Path, common_dir: Path) -> None:
+        self.runner = runner
+        self.root = root
+        self.git_dir = git_dir
+        self.common_dir = common_dir
+        self._write_lock: asyncio.Lock | None = None
+
+    @classmethod
+    async def open(cls, path: PathArg, runner: GitRunner) -> GitRepo:
+        """The repository containing ``path``. Raises :class:`NotARepository`."""
+        found = await discover(path, runner)
+        if found is None:
+            raise NotARepository(os.fspath(path))
+        return cls(runner, *found)
+
+    def __repr__(self) -> str:
+        return f"GitRepo({str(self.root)!r})"
+
+    @property
+    def is_linked_worktree(self) -> bool:
+        """A ``git worktree add`` checkout (own git dir, shared common dir)."""
+        return os.path.normcase(self.git_dir) != os.path.normcase(self.common_dir)
+
+    # ------------------------------------------------------------------ paths / watching
+
+    def relpath(self, path: PathArg) -> str:
+        """Repository-relative ``/`` path. Raises ValueError for paths outside the worktree."""
+        s = os.fspath(path)
+        if not os.path.isabs(s):
+            rel = s.replace(os.sep, "/") if os.sep != "/" else s
+            return rel.removeprefix("./") or "."
+        ap = os.path.normpath(s)
+        root = os.path.normpath(str(self.root))
+        rel = _relative_to(ap, root)
+        if rel is None:
+            rel = _relative_to(os.path.realpath(ap), os.path.realpath(root))
+        if rel is None:
+            raise ValueError(f"{path} is outside the repository {self.root}")
+        return rel.replace(os.sep, "/") if rel else "."
+
+    def abspath(self, rel: str) -> Path:
+        return self.root.joinpath(*rel.split("/"))
+
+    def watch(self) -> RepoWatch:
+        """Files / directories whose changes mean "refresh status / branches"."""
+        g, c = self.git_dir, self.common_dir
+        files = [
+            g / "index",
+            g / "HEAD",
+            g / "ORIG_HEAD",
+            g / "FETCH_HEAD",
+            g / "MERGE_HEAD",
+            g / "CHERRY_PICK_HEAD",
+            g / "REVERT_HEAD",
+            c / "packed-refs",
+            c / "config",
+        ]
+        dirs = [c / "refs", g / "rebase-merge", g / "rebase-apply", g / "sequencer"]
+        return RepoWatch(tuple(files), tuple(dirs))
+
+    def is_state_path(self, path: PathArg) -> bool:
+        """True if a change of ``path`` (an event from a tree watcher) can change the
+        repository state. Lock files, objects and reflogs are not; worktree files are not
+        either (they change *status*, which the UI refreshes on its own events)."""
+        s = os.path.normpath(os.fspath(path))
+        if s.endswith(".lock"):
+            return False
+        for base in (self.git_dir, self.common_dir):
+            rel = _relative_to(s, os.path.normpath(str(base)))
+            if rel:
+                return rel.replace(os.sep, "/").split("/", 1)[0] in _STATE_NAMES
+        return False
+
+    def _specs(self, paths: Paths) -> list[str]:
+        if paths is None:
+            return []
+        items: Iterable[PathArg] = [paths] if isinstance(paths, (str, os.PathLike)) else paths
+        return [":(literal)" + self.relpath(p) for p in items]
+
+    # ------------------------------------------------------------------ running
+
+    async def git(
+        self,
+        *args: str,
+        input: bytes | None = None,
+        write: bool = False,
+        timeout: float | None = DEFAULT_TIMEOUT,
+        ok: Iterable[int] = (0,),
+        progress: ProgressCallback | None = None,
+    ) -> GitOutput:
+        """Run any git command in the worktree root (logged like the others). Writes are
+        serialised with the repository's other writes."""
+        if not write:
+            return await self.runner.run(
+                args, cwd=self.root, input=input, timeout=timeout, ok=ok, progress=progress
+            )
+        if self._write_lock is None:
+            self._write_lock = asyncio.Lock()
+        async with self._write_lock:
+            return await self.runner.run(
+                args,
+                cwd=self.root,
+                input=input,
+                write=True,
+                timeout=timeout,
+                ok=ok,
+                progress=progress,
+            )
+
+    async def _unborn(self) -> bool:
+        out = await self.git("rev-parse", "--verify", "--quiet", "HEAD", ok=(0, 1))
+        return out.returncode != 0
+
+    # ------------------------------------------------------------------ status / content
+
+    async def status(
+        self, paths: Paths = None, *, ignored: bool = False, untracked: bool = True
+    ) -> Status:
+        """Branch info + changed / untracked (+ ignored) entries (``--porcelain=v2 -z``)."""
+        args = [
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--show-stash",
+            "--untracked-files=all" if untracked else "--untracked-files=no",
+        ]
+        if ignored:
+            args.append("--ignored=matching")
+        specs = self._specs(paths)
+        if specs:
+            args += ["--", *specs]
+        out = await self.git(*args)
+        return parse_status_v2(out.stdout)
+
+    async def show(self, rev: str, path: PathArg, *, filters: bool = False) -> bytes | None:
+        """Content of ``path`` at ``rev`` (``"HEAD"``, an oid …; ``""`` = the index, ``":2"`` /
+        ``":3"`` = ours / theirs of a conflict, ``":1"`` = base). None if it does not exist
+        there. ``filters=True`` applies the checkout conversions (``core.autocrlf``, eol /
+        smudge attributes) so the bytes look like the worktree file."""
+        spec = f"{rev}:{self.relpath(path)}" if rev else f":{self.relpath(path)}"
+        args = ["cat-file", "--filters", spec] if filters else ["cat-file", "blob", spec]
+        out = await self.git(*args, ok=(0, 128))
+        if out.returncode != 0:
+            return None
+        return out.stdout
+
+    async def diff(
+        self,
+        paths: Paths = None,
+        *,
+        staged: bool = False,
+        context: int = 3,
+        renames: bool = False,
+        rev: str | None = None,
+    ) -> list[FileDiff]:
+        """Parsed unified diff: worktree vs index (default), index vs HEAD (``staged``) or
+        vs ``rev``. Renames are off by default (``--no-renames``): every path is diffed on
+        its own, which is what hunk staging needs. Works before the first commit."""
+        args = [
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-relative",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            f"-U{max(0, context)}",
+            "--find-renames" if renames else "--no-renames",
+        ]
+        if staged:
+            args.append("--cached")
+        if rev:
+            args.append(rev)
+        specs = self._specs(paths)
+        args += ["--", *specs]
+        out = await self.git(*args)
+        return parse_diff(out.stdout)
+
+    # ------------------------------------------------------------------ staging
+
+    async def stage(self, paths: Paths = None) -> None:
+        """``git add -A`` (new, modified and deleted files; marks conflicts resolved)."""
+        await self.git("add", "-A", "--", *(self._specs(paths) or [":/"]), write=True)
+
+    async def unstage(self, paths: Paths = None) -> None:
+        """Back to the HEAD version in the index (``restore --staged``; before the first
+        commit: removed from the index). The worktree is not touched."""
+        specs = self._specs(paths) or [":/"]
+        if await self._unborn():
+            await self.git("reset", "-q", "--", *specs, write=True)
+        else:
+            await self.git("restore", "--staged", "--", *specs, write=True)
+
+    async def discard(self, paths: Paths = None, *, untracked: bool = False) -> None:
+        """Throw away worktree changes (``restore --worktree``: back to the index version).
+
+        Untracked files are deleted only with ``untracked=True``; otherwise passing one
+        raises ValueError (the UI must confirm). ``paths=None`` = everything.
+        """
+        specs = self._specs(paths)
+        if not specs:
+            await self.git("restore", "--worktree", "--", ":/", write=True)
+            if untracked:
+                await self.git("clean", "-f", "-d", "-q", "--", ":/", write=True)
+            return
+        out = await self.git("ls-files", "-z", "--", *specs)
+        tracked = {p for p in out.stdout.decode("utf-8", "surrogateescape").split("\0") if p}
+        rels = [s.removeprefix(":(literal)") for s in specs]
+        loose = [r for r in rels if r not in tracked and not _has_tracked_below(r, tracked)]
+        if loose and not untracked:
+            raise ValueError("untracked files would be deleted: " + ", ".join(loose))
+        keep = [":(literal)" + r for r in rels if r not in loose]
+        if keep:
+            await self.git("restore", "--worktree", "--", *keep, write=True)
+        if loose:
+            await self.git(
+                "clean", "-f", "-d", "-q", "--", *(":(literal)" + r for r in loose), write=True
+            )
+
+    async def apply(
+        self, patch: bytes, *, cached: bool = False, reverse: bool = False, check: bool = False
+    ) -> None:
+        """``git apply`` a patch to the index (``cached``) or the worktree.
+
+        Patches from :mod:`untitled3000.core.gitdiff` are built for ``reverse=False``.
+        ``check=True`` only verifies that it applies.
+        """
+        args = ["apply", "--whitespace=nowarn"]
+        if cached:
+            args.append("--cached")
+        if reverse:
+            args.append("-R")
+        if check:
+            args.append("--check")
+        args.append("-")
+        await self.git(*args, input=patch, write=not check)
+
+    async def _apply_selection(
+        self,
+        fd: FileDiff,
+        hunk: int,
+        lines: Collection[int] | None,
+        *,
+        reverse: bool,
+        cached: bool,
+    ) -> bool:
+        patch = build_patch(fd, {hunk: lines}, reverse=reverse)
+        if patch is None:
+            return False
+        await self.apply(patch, cached=cached)
+        return True
+
+    async def stage_hunk(self, fd: FileDiff, hunk: int) -> bool:
+        """Stage hunk ``hunk`` of an unstaged diff (``diff()``). False if it was empty."""
+        return await self._apply_selection(fd, hunk, None, reverse=False, cached=True)
+
+    async def stage_lines(self, fd: FileDiff, hunk: int, lines: Collection[int]) -> bool:
+        """Stage the selected ``+``/``-`` lines (indices into ``fd.hunks[hunk].lines``)."""
+        return await self._apply_selection(fd, hunk, frozenset(lines), reverse=False, cached=True)
+
+    async def unstage_hunk(self, fd: FileDiff, hunk: int) -> bool:
+        """Unstage a hunk of a staged diff (``diff(staged=True)``)."""
+        return await self._apply_selection(fd, hunk, None, reverse=True, cached=True)
+
+    async def unstage_lines(self, fd: FileDiff, hunk: int, lines: Collection[int]) -> bool:
+        return await self._apply_selection(fd, hunk, frozenset(lines), reverse=True, cached=True)
+
+    async def discard_hunk(self, fd: FileDiff, hunk: int) -> bool:
+        """Revert a hunk of an unstaged diff in the worktree file."""
+        return await self._apply_selection(fd, hunk, None, reverse=True, cached=False)
+
+    async def discard_lines(self, fd: FileDiff, hunk: int, lines: Collection[int]) -> bool:
+        return await self._apply_selection(fd, hunk, frozenset(lines), reverse=True, cached=False)
+
+    # ------------------------------------------------------------------ commits
+
+    async def commit(
+        self,
+        message: str | None,
+        *,
+        amend: bool = False,
+        allow_empty: bool = False,
+        signoff: bool = False,
+    ) -> str:
+        """Commit the index; returns the new commit's oid.
+
+        The message goes through stdin (``-F -``; git's ``commit.cleanup`` applies).
+        ``message=None`` is only valid with ``amend`` (keeps the message). Hooks run; their
+        output is in the :class:`GitError` when they reject the commit.
+        """
+        args = ["commit"]
+        stdin: bytes | None = None
+        if message is None:
+            if not amend:
+                raise ValueError("a commit message is required")
+            args.append("--no-edit")
+        else:
+            args += ["-F", "-"]
+            stdin = message.encode("utf-8")
+        if amend:
+            args.append("--amend")
+        if allow_empty:
+            args.append("--allow-empty")
+        if signoff:
+            args.append("--signoff")
+        await self.git(*args, input=stdin, write=True, timeout=NETWORK_TIMEOUT)
+        out = await self.git("rev-parse", "HEAD")
+        return out.text.strip()
+
+    async def head_message(self) -> str | None:
+        """Full message of HEAD (for amend), None before the first commit."""
+        if await self._unborn():
+            return None
+        out = await self.git("log", "-1", "--format=%B", "HEAD")
+        return out.text.rstrip("\n")
+
+    async def head_oid(self) -> str | None:
+        out = await self.git("rev-parse", "--verify", "--quiet", "HEAD", ok=(0, 1))
+        return out.text.strip() or None
+
+    async def blame(
+        self, path: PathArg, *, contents: bytes | None = None, rev: str | None = None
+    ) -> list[BlameLine]:
+        """Line-by-line blame. ``contents`` = the unsaved buffer (``--contents -``): lines
+        that differ from ``rev`` / HEAD get the all-zero oid (``uncommitted``). Returns []
+        when the file is not in ``rev`` / HEAD (new or untracked file)."""
+        args = ["blame", "--porcelain"]
+        if contents is not None:
+            args += ["--contents", "-"]
+        if rev:
+            args.append(rev)
+        args += ["--", self.relpath(path)]
+        try:
+            out = await self.git(*args, input=contents)
+        except GitError as e:
+            if any(s in e.stderr for s in ("no such path", "no such ref", "does not have any")):
+                return []
+            raise
+        return parse_blame_porcelain(out.stdout)
+
+    async def log(
+        self,
+        path: PathArg | None = None,
+        rev: str = "HEAD",
+        limit: int = 100,
+        skip: int = 0,
+        *,
+        follow: bool = False,
+    ) -> list[Commit]:
+        """Commits reachable from ``rev`` (newest first), optionally touching ``path``."""
+        args = ["log", "-z", f"--format={LOG_FORMAT}", f"--max-count={limit}", f"--skip={skip}"]
+        if follow and path is not None:
+            args.append("--follow")
+        args.append(rev)
+        if path is not None:
+            args += ["--", self.relpath(path)]
+        try:
+            out = await self.git(*args)
+        except GitError as e:
+            if "does not have any commits" in e.stderr or "unknown revision" in e.stderr:
+                return []
+            raise
+        return parse_log(out.stdout)
+
+    # ------------------------------------------------------------------ branches
+
+    async def branches(self, *, remotes: bool = True) -> list[Branch]:
+        """Local (then remote-tracking) branches with upstream / ahead-behind / last commit."""
+        refs = ["refs/heads", "refs/remotes"] if remotes else ["refs/heads"]
+        out = await self.git("for-each-ref", f"--format={BRANCH_FORMAT}", *refs)
+        branches = parse_branches(out.stdout)
+        if out.wsl_distro is None:
+            return branches
+        d = out.wsl_distro  # %(worktreepath) is a Linux path
+        return [
+            dataclasses.replace(b, worktree=host_path(d, b.worktree)) if b.worktree else b
+            for b in branches
+        ]
+
+    async def checkout(self, name: str, *, detach: bool = False, track: bool = False) -> None:
+        """Switch to a branch (``git switch``). ``track=True`` with a remote-tracking branch
+        (``origin/feature``) creates the local branch following it; ``detach=True`` checks
+        out a commit / tag."""
+        args = ["switch"]
+        if detach:
+            args.append("--detach")
+        elif track:
+            args.append("--track")
+        args.append(name)
+        await self.git(*args, write=True)
+
+    async def create_branch(
+        self, name: str, start: str | None = None, *, checkout: bool = True
+    ) -> None:
+        args = ["switch", "-c", name] if checkout else ["branch", name]
+        if start:
+            args.append(start)
+        await self.git(*args, write=True)
+
+    async def delete_branch(self, name: str, *, force: bool = False) -> None:
+        await self.git("branch", "-D" if force else "-d", name, write=True)
+
+    async def rename_branch(self, old: str, new: str, *, force: bool = False) -> None:
+        await self.git("branch", "-M" if force else "-m", old, new, write=True)
+
+    # ------------------------------------------------------------------ remotes
+
+    async def remotes(self) -> list[Remote]:
+        out = await self.git("remote", "-v")
+        return parse_remotes(out.text)
+
+    async def _default_remote(self, branch: str | None) -> str:
+        if branch:
+            out = await self.git("config", "--get", f"branch.{branch}.remote", ok=(0, 1))
+            if out.text.strip():
+                return out.text.strip()
+        names = [r.name for r in await self.remotes()]
+        if "origin" in names or not names:
+            return "origin"
+        return names[0]
+
+    async def fetch(
+        self,
+        remote: str | None = None,
+        *,
+        prune: bool = True,
+        all_remotes: bool = False,
+        progress: ProgressCallback | None = None,
+        timeout: float | None = NETWORK_TIMEOUT,
+    ) -> str:
+        """``git fetch`` (the default remote, ``remote`` or ``--all``); returns git's
+        messages (non-progress stderr)."""
+        args = ["fetch", "--progress"]
+        if prune:
+            args.append("--prune")
+        if all_remotes:
+            args.append("--all")
+        elif remote:
+            args.append(remote)
+        out = await self.git(*args, write=True, timeout=timeout, progress=progress or _ignore)
+        return out.stderr.decode("utf-8", "replace")
+
+    async def pull(
+        self,
+        *,
+        rebase: bool | None = None,
+        ff_only: bool = False,
+        progress: ProgressCallback | None = None,
+        timeout: float | None = NETWORK_TIMEOUT,
+    ) -> str:
+        """``git pull`` of the current branch's upstream. ``rebase=None`` follows git's config
+        (``pull.rebase``); a merge commit keeps git's default message (no editor)."""
+        args = ["pull", "--progress", "--no-edit"]
+        if rebase is True:
+            args.append("--rebase")
+        elif rebase is False:
+            args.append("--no-rebase")
+        if ff_only:
+            args.append("--ff-only")
+        out = await self.git(*args, write=True, timeout=timeout, progress=progress or _ignore)
+        return (out.stdout + out.stderr).decode("utf-8", "replace")
+
+    async def push(
+        self,
+        remote: str | None = None,
+        branch: str | None = None,
+        *,
+        set_upstream: bool = False,
+        force_with_lease: bool = False,
+        progress: ProgressCallback | None = None,
+        timeout: float | None = NETWORK_TIMEOUT,
+    ) -> PushResult:
+        """``git push --porcelain``. Without ``remote``/``branch`` git's defaults apply
+        (``push.default``); with ``branch`` only, the remote is the branch's configured
+        remote, else ``origin`` (else the first remote). A rejected ref raises GitError."""
+        args = ["push", "--progress", "--porcelain"]
+        if set_upstream:
+            args.append("--set-upstream")
+        if force_with_lease:
+            args.append("--force-with-lease")
+        if branch and not remote:
+            remote = await self._default_remote(branch)
+        if remote:
+            args.append(remote)
+            if branch:
+                args.append(branch)
+        out = await self.git(*args, write=True, timeout=timeout, progress=progress or _ignore)
+        return parse_push_porcelain(out.stdout, out.stderr.decode("utf-8", "replace"))
+
+    # ------------------------------------------------------------------ operations
+
+    async def merge_state(self) -> MergeState:
+        """Operation in progress (merge / rebase / am / cherry-pick / revert / bisect) and the
+        conflicted paths (also after a conflicting ``stash pop``)."""
+        state = await asyncio.to_thread(_read_operation, self.git_dir)
+        out = await self.git("ls-files", "-u", "-z")
+        conflicted: dict[str, None] = {}
+        for rec in out.stdout.split(b"\0"):
+            if b"\t" in rec:
+                conflicted[rec.split(b"\t", 1)[1].decode("utf-8", "surrogateescape")] = None
+        op, head_name, onto, step, total = state
+        return MergeState(op, tuple(conflicted), head_name, onto, step, total)
+
+
+def _ignore(_p: object) -> None:
+    return None
+
+
+def _relative_to(path: str, base: str) -> str | None:
+    """``path`` relative to ``base`` (case-insensitive on Windows); "" if equal; else None."""
+    p, b = os.path.normcase(path), os.path.normcase(base).rstrip("\\/")
+    if p == b:
+        return ""
+    prefix = b + os.sep
+    if p.startswith(prefix):
+        return path[len(prefix) :]
+    return None
+
+
+def _has_tracked_below(rel: str, tracked: set[str]) -> bool:
+    prefix = rel.rstrip("/") + "/"
+    return any(t.startswith(prefix) for t in tracked)
+
+
+def _read_text(p: Path) -> str | None:
+    try:
+        return p.read_text("utf-8", "replace").strip()
+    except OSError:
+        return None
+
+
+def _read_int(p: Path) -> int | None:
+    t = _read_text(p)
+    return int(t) if t and t.isdigit() else None
+
+
+def _read_operation(
+    git_dir: Path,
+) -> tuple[OperationKind | None, str | None, str | None, int | None, int | None]:
+    rm, ra = git_dir / "rebase-merge", git_dir / "rebase-apply"
+    if rm.is_dir():
+        return (
+            "rebase",
+            _read_text(rm / "head-name"),
+            _read_text(rm / "onto"),
+            _read_int(rm / "msgnum"),
+            _read_int(rm / "end"),
+        )
+    if ra.is_dir():
+        op: OperationKind = "am" if (ra / "applying").exists() else "rebase"
+        return (
+            op,
+            _read_text(ra / "head-name"),
+            _read_text(ra / "onto"),
+            _read_int(ra / "next"),
+            _read_int(ra / "last"),
+        )
+    if (git_dir / "MERGE_HEAD").exists():
+        return "merge", None, None, None, None
+    if (git_dir / "CHERRY_PICK_HEAD").exists():
+        return "cherry_pick", None, None, None, None
+    if (git_dir / "REVERT_HEAD").exists():
+        return "revert", None, None, None, None
+    if (git_dir / "BISECT_LOG").exists():
+        return "bisect", None, None, None, None
+    return None, None, None, None, None

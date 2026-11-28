@@ -1,0 +1,239 @@
+# Writing plugins (plugin API v1)
+
+A plugin is a folder with a `plugin.json` manifest and Python code that imports only the
+standard library and **`untitled3000.api`**. It runs inside the editor's process with the
+editor's rights (no sandbox). Users install it from a git repository
+([Plugins](../user/plugins.md)); the editor's own built-in plugins
+(`src/untitled3000/plugins/`) are written the same way — `line_tools` is a complete example.
+
+Design: [ARCHITECTURE.md §10](../../ARCHITECTURE.md). Code: `src/untitled3000/api/`
+(the contract), `ui/plugins/host.py` (loading, activation, isolation),
+`ui/plugins/wx_api.py` (the API implementation), `ui/plugins/decor.py` (decorations),
+`services/plugin_manager.py` + `ui/plugins/manager.py` (install / update),
+`core/plugin_manifest.py`, `core/plugin_store.py`, `core/semver.py`,
+`core/plugin_imports.py`.
+
+## A minimal plugin
+
+```
+hello/
+  plugin.json
+  main.py
+```
+
+`plugin.json`:
+
+```jsonc
+{
+  "name": "hello",
+  "version": "1.0.0",
+  "display_name": "Hello",
+  "description": "Says hello.",
+  "entry": "main:activate",
+  "min_editor_version": "0.0.1",
+  "contributes": {
+    "commands": [
+      { "id": "hello.say_hello", "title": "Hello: Say Hello",
+        "description": "Show a greeting in the status bar." }
+    ],
+    "settings": {
+      "greeting": { "default": "Hello", "description": "the word Hello: Say Hello uses" }
+    }
+  }
+}
+```
+
+`main.py`:
+
+```python
+from untitled3000 import api
+
+
+def activate(ctx: api.PluginContext) -> None:
+    @ctx.command("hello.say_hello")
+    def say_hello(c: api.CommandContext, name: str = "world") -> None:
+        """Show a greeting in the status bar."""
+        greeting = ctx.settings.get_own("greeting")      # "hello.greeting"
+        c.window.status_message(f"{greeting}, {name}!")
+```
+
+Run it from the palette (**Hello: Say Hello**), bind it in the keymap
+(`{ "keys": ["ctrl+alt+h"], "command": "hello.say_hello", "args": {"name": "Marcin"} }`)
+or from another plugin (`ctx.commands.execute("hello.say_hello", {"name": "x"})`).
+
+## The manifest (`plugin.json`)
+
+JSONC (comments and trailing commas are fine). Every problem is reported at once; unknown
+keys are warnings, so a newer manifest still loads in an older editor.
+
+| Key | Required | Meaning |
+|---|---|---|
+| `name` | yes | `[a-z][a-z0-9_]*`, ≤ 64 chars; must equal the folder name; the namespace of your settings and (by convention) your command ids. Must not clash with a built-in plugin or an editor settings namespace (`editor`, `git` …). |
+| `version` | yes | semantic version `x.y.z` (pre-release `-rc.1` allowed) |
+| `entry` | yes | `"module:function"` — a module of the plugin folder (`main` → `main.py` or `main/__init__.py`, dotted `pkg.mod` allowed) and its activation function |
+| `min_editor_version` | no | the oldest editor that can run it (default `0.0.0`); older editors refuse to install / load it |
+| `display_name`, `description`, `author` | no | shown in **Plugins: Manage Installed Plugins** |
+| `activation` | no | extra activation events, see below |
+| `contributes.commands` | no | `[{id, title, description, kind, when}]` — `kind` = `window` (default) / `text` / `application`; no `title` = hidden from the palette |
+| `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
+| `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`) |
+| `contributes.menu` | no | `[{menu, command, args, caption}]` — appended (after a separator) to the top-level menu with that caption (`"Edit"`, `"View"` …); an unknown caption makes a new menu before Help |
+
+Contributions are registered **from the manifest, without importing your code**: the
+palette, menus and key bindings work before the plugin ever runs.
+
+## Activation
+
+Your entry module is imported and `activate(ctx)` called on the first of:
+
+- a contributed command is run (implicitly — always),
+- `on_command:<id>` — another command id (rarely needed),
+- `on_syntax:<name>` — a file with that syntax (`python`, `markdown` …) is opened or its
+  tab is activated,
+- `on_startup` — shortly after the editor window is up (costs startup work: use it only
+  for plugins that must react to events from the start).
+
+At activation the host first registers every module-level function marked with
+`@api.command(...)` of the entry module, then calls `activate(ctx)`. Optional
+`deactivate()` in the entry module is called when the plugin stops.
+
+A command listed in the manifest must be **implemented** at activation (with
+`ctx.command` / `ctx.commands.register` / `@api.command`); the manifest's title, kind and
+`when` win. A command registered at activation but *not* in the manifest becomes a normal
+command of yours (visible only after activation).
+
+## The API (`untitled3000.api`, `VERSION = "1.0.0"`)
+
+The module docstrings are the reference; the overview:
+
+**`PluginContext`** (`ctx`) — `name`, `version`, `path` (your folder), `subscriptions`,
+`commands`, `events`, `settings`, `log`, `window` (active window or None),
+`command(id, *, title, kind, when, description)` (decorator),
+`run_async(work, *, on_done, on_error) -> Task`, `on_dispose(fn)`.
+
+**`CommandContext`** (first argument of a command) — `window: Window | None`,
+`view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
+`"menu"`, `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
+unknown args are reported as a configuration error.
+
+**`Commands`** — `execute(id, args=None) -> bool` (any command, in the active window),
+`exists(id)`, `register(id, fn, *, title, kind, when, description) -> Disposable`.
+
+**`Events`** — `on(name, handler) -> Disposable`; `handler(event: api.Event)`:
+
+| Event | Fields |
+|---|---|
+| `file_opened` | `view`, `path` (None for a new untitled tab) |
+| `file_saved` | `view`, `path` |
+| `file_closed` | `path` |
+| `view_activated` | `view` (None: no tab left), `path` |
+| `settings_changed` | `keys` (dotted keys, e.g. `{"hello.greeting"}`) |
+
+**`Settings`** — `get(key, default=None, *, syntax=None)` (any setting, as the user sees
+it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest).
+
+**`Window`** — `project_root`, `active_view()`, `views()`,
+`open_file(path, *, line=None, column=0, then=None)` (asynchronous: `then(view)` once it is
+loaded), `new_file(text="", *, title=None, syntax=None) -> View`,
+`status_message(text, timeout=4.0)`, `show_error(text)`,
+`quick_panel(items: [QuickItem], on_select, *, placeholder="", on_cancel=None)`.
+
+**`View`** — `id`, `path`, `syntax`, `is_dirty`, `is_alive`; `text()`,
+`substr(region)`, `length()`, `line_count()`, `line_of(pos)`, `line_region(line)`;
+`selections() -> [Region]` (main first), `set_selections(regions, main=0)`;
+`insert(pos, text)`, `replace(region, text)`, `edit()` (context manager: one undo step);
+decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
+color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
+`clear_decorations(key=None)`.
+
+**Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
+payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
+(`debug/info/warning/error/exception`).
+
+### Rules worth knowing
+
+- **Positions are character offsets** into `view.text()` (Python string indices), lines
+  are 0-based — not Scintilla's UTF-8 byte offsets (the API converts).
+- A `kind="text"` command is **one undo step** as a whole. Elsewhere, group edits with
+  `with view.edit(): …`. When you replace several regions, go from the end of the text to
+  the start so earlier offsets stay valid.
+- **GUI thread only**: commands, handlers and callbacks run on it; call the API only there.
+  Anything slow (files, network, subprocesses, heavy computation) goes into
+  `ctx.run_async(fn)` (a function runs in a worker thread, a coroutine on the editor's
+  asyncio loop); `on_done` / `on_error` come back on the GUI thread. Results that arrive
+  after your plugin stopped are dropped.
+
+  ```python
+  def count_words(c: api.CommandContext) -> None:
+      text = c.view.text()
+      ctx.run_async(lambda: len(text.split()),
+                    on_done=lambda n: c.window.status_message(f"{n} words"))
+  ```
+- **Decorations** are keyed by your own names (`"todo"`); calling `highlight` again with
+  the same key replaces the old ranges. They vanish when the plugin stops. Highlights and
+  line marks share a pool of 8 indicator numbers among *all* plugins (each key takes one);
+  Scintilla's 32 gutter markers are all used by the editor, so a "line mark" is a box over
+  the line, not a gutter icon. Annotations (text below a line) give way to pull-request
+  review threads on the same line and stay on their line number (re-set them after edits).
+- **Errors never break the editor**: an exception from your code (activate, a command, a
+  handler, a callback) is written with its traceback to the **Plugins log**
+  (`Plugins: Show Log`) and shown once in the status bar. If `activate` raises, the plugin
+  is marked *failed* until it is reloaded.
+- **Disposal**: everything registered through `ctx` (commands, handlers, `on_dispose`
+  callbacks, tasks, decorations) is undone on disable / reload / uninstall / exit. Module
+  globals survive only until then — the modules are removed from `sys.modules`.
+
+## Imports (v1)
+
+Only the standard library and `untitled3000.api`. Your folder is imported as the package
+`u3k_plugins.<name>` (built-ins: `untitled3000.plugins.<name>`) and is **not** on
+`sys.path`: import your own modules relatively (`from . import helpers`). Importing other
+`untitled3000` modules or `wx` works today but is not a stable contract — the host logs a
+warning for user plugins, and a lint test (`tests/core/test_plugin_lint.py`, AST scan)
+fails for built-ins. Third-party packages from PyPI are not supported yet.
+
+## Developing and testing a plugin
+
+1. Put the folder into the user plugins folder (**Plugins: Open Plugins Folder**,
+   `%APPDATA%\Untitled3000\plugins\<name>\`) and register it in `plugins.json` next to that
+   folder (one level up), e.g. `{ "hello": { "enabled": true } }` — or install it from a
+   local repository: **Plugins: Install from URL…** accepts a local path / `file:///…` URL
+   of a git repository with a version tag.
+2. Edit the code, then **Plugins: Reload Plugin…** — the plugin is stopped, its manifest and
+   code re-read and (if it was running) started again.
+3. Errors, your `ctx.log` lines and why a plugin did not load: **Plugins: Show Log**.
+
+Automated tests: keep the logic in pure functions in your own modules (no API, plain
+pytest — see `untitled3000/plugins/line_tools/lines.py` and `tests/core/test_line_tools.py`).
+For end-to-end tests the editor's own suite shows the pattern: a fixture plugin
+(`tests/plugin_fixtures/sample_tools/`) published to a local bare git repository with tags
+(`tests/plugin_helpers.py: PluginRepo`), installed through the manager and driven with
+`frame.run_command(...)` (`tests/ui/test_plugins.py`, fixture `u3k` + `pump`).
+
+## Publishing
+
+A plugin is a **git repository** with `plugin.json` at its root and **semver tags**
+(`v1.2.3` or `1.2.3`; the tag should match `version`). Users install the newest tag that is
+not a pre-release (`v2.0.0-rc.1` is only taken when asked for explicitly), and the update
+check compares tags — so release by bumping `version`, committing and pushing a new tag.
+GitHub / GitLab repositories also work for users without git (archive download).
+
+## How the host works (editor internals)
+
+- `PluginHost.start()` (from `__main__`, after the built-in commands): reads
+  `plugins.json`, discovers the built-in and user plugins, registers *stub* commands
+  (`CommandInfo` with `owner="plugin:<name>"`), the keymap layer `plugins` and the settings
+  layer `plugins` (`default → plugins → user → …`), menu entries (`extend_menu`, used by
+  `MainFrame.build_menu`). `on_startup` plugins and the background update check run after
+  the first idle.
+- A stub runs `_run_contributed`: activate if needed, then call the implementation with an
+  `api.CommandContext` built from the core one; the registry already wraps `text` commands
+  in an undo group.
+- Activation imports through `importlib` with a synthetic package per user plugin
+  (`types.ModuleType` with `__path__ = [folder]`, or the folder's `__init__.py`);
+  deactivation purges those modules so a reload re-imports from disk.
+- `PluginRuntime.guard` wraps every call into plugin code; `report()` writes the Plugins
+  log and shows one status message per plugin until it is reloaded / re-enabled.
+- Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
+  `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
+  is in `ui/editor/styling.py`.

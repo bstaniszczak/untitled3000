@@ -1,0 +1,680 @@
+"""Sessions and hot exit (ARCHITECTURE §7). Stored in the user data dir, never in the repo.
+
+Layout under ``sessions_dir`` (``AppPaths.sessions_dir``)::
+
+    <key>/session.json        layout, tabs, carets, folds, sidebar ...  ("version": 1)
+    <key>/buffers/<id>.txt    text of an unsaved (dirty) buffer, always UTF-8
+    <key>/buffers/<id>.json   its TextFormat (encoding / BOM / EOL to use when saving)
+    <key>/buffers/<id>.undo   optional undo/redo history of that buffer (``JournalSnapshot``,
+                              JSON; carries a hash of the .txt it belongs to)
+
+``<key>`` is ``<slug>-<hash>`` of the project root (readable folder name + short hash of the
+normalised, on Windows case-folded path) or ``__scratch__`` for the no-project window.
+
+Guarantees
+----------
+* Every file is written atomically (temp file + ``os.replace``): a crash leaves the previous or
+  the new version, never a torn file. Buffers are written *before* ``session.json`` and
+  orphans are removed only *after* it, so the session on disk always finds its buffers.
+* Loading never raises: a corrupt/unknown ``session.json`` is moved to ``session.json.bak`` and
+  an empty session is returned. Hot-exit buffers are never silently dropped: buffers that no
+  view references (crash between writes, corrupt session) come back as extra untitled tabs.
+
+Threads: :class:`SessionStore` methods are blocking file I/O — call them from the executor
+(collect the state and the dirty texts on the GUI thread first). A store serialises its own
+calls with a lock.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import logging
+import os
+import re
+import shutil
+import threading
+import time
+import unicodedata
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from untitled3000.core.jsonstore import (
+    atomic_write_bytes,
+    atomic_write_json,
+    load_json,
+    quarantine,
+    remove_stale_temp_files,
+)
+from untitled3000.core.paths import normalize_path, path_key
+from untitled3000.core.textfile import TextFormat
+from untitled3000.core.undo_journal import JournalSnapshot
+from untitled3000.platform import IS_WINDOWS
+
+log = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 1
+SCRATCH_KEY = "__scratch__"
+SESSION_FILE = "session.json"
+BUFFERS_DIR = "buffers"
+
+_EOL_TO_NAME = {"\n": "lf", "\r\n": "crlf", "\r": "cr"}
+_NAME_TO_EOL = {v: k for k, v in _EOL_TO_NAME.items()}
+_BUFFER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+type Orientation = Literal["horizontal", "vertical"]
+type DirtyBuffers = Mapping[str, tuple[str, TextFormat]]
+type Histories = Mapping[str, JournalSnapshot]
+
+
+# --- tolerant field readers -------------------------------------------------------------------
+
+
+def _int(v: Any, default: int = 0) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) else default
+
+
+def _opt_int(v: Any) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _str(v: Any, default: str = "") -> str:
+    return v if isinstance(v, str) else default
+
+
+def _opt_str(v: Any) -> str | None:
+    return v if isinstance(v, str) and v else None
+
+
+def _bool(v: Any, default: bool = False) -> bool:
+    return v if isinstance(v, bool) else default
+
+
+def _obj(v: Any) -> dict[str, Any]:
+    return v if isinstance(v, dict) else {}
+
+
+def _list(v: Any) -> list[Any]:
+    return v if isinstance(v, list) else []
+
+
+def _opt_path(v: Any) -> Path | None:
+    return Path(v) if isinstance(v, str) and v else None
+
+
+def is_valid_buffer_id(buffer_id: str) -> bool:
+    return bool(_BUFFER_ID.match(buffer_id))
+
+
+# --- model ------------------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class ViewState:
+    """One tab. ``path`` for files, ``untitled_id`` for never-saved buffers.
+
+    ``selections`` are ``(anchor, caret)`` UTF-8 byte positions (Scintilla), main selection
+    first. ``disk_mtime_ns``/``disk_size`` describe the file when the buffer became dirty — on
+    restore, a different disk state means the file changed meanwhile (→ conflict, not reload).
+    """
+
+    path: Path | None = None
+    untitled_id: str | None = None
+    display_name: str = ""
+    syntax: str = "plain"
+    encoding: str = "utf-8"
+    eol: str = "\n"
+    bom: bool = False
+    selections: list[tuple[int, int]] = field(default_factory=list)
+    first_visible_line: int = 0
+    folded_lines: list[int] = field(default_factory=list)
+    dirty: bool = False
+    buffer_id: str | None = None
+    disk_mtime_ns: int | None = None
+    disk_size: int | None = None
+
+    @property
+    def fmt(self) -> TextFormat:
+        return TextFormat(self.encoding, self.bom, self.eol)
+
+    def to_json(self) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "path": str(self.path) if self.path is not None else None,
+            "untitled_id": self.untitled_id,
+            "display_name": self.display_name,
+            "syntax": self.syntax,
+            "encoding": self.encoding,
+            "eol": _EOL_TO_NAME.get(self.eol, "lf"),
+            "bom": self.bom,
+            "selections": [[a, c] for a, c in self.selections],
+            "first_visible_line": self.first_visible_line,
+            "folded_lines": list(self.folded_lines),
+            "dirty": self.dirty,
+            "buffer_id": self.buffer_id,
+            "disk_mtime_ns": self.disk_mtime_ns,
+            "disk_size": self.disk_size,
+        }
+        return d
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any]) -> ViewState:
+        sels: list[tuple[int, int]] = []
+        for s in _list(d.get("selections")):
+            if (
+                isinstance(s, list)
+                and len(s) == 2
+                and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in s)
+            ):
+                sels.append((s[0], s[1]))
+        buffer_id = _opt_str(d.get("buffer_id"))
+        if buffer_id is not None and not is_valid_buffer_id(buffer_id):
+            buffer_id = None
+        return cls(
+            path=_opt_path(d.get("path")),
+            untitled_id=_opt_str(d.get("untitled_id")),
+            display_name=_str(d.get("display_name")),
+            syntax=_str(d.get("syntax"), "plain") or "plain",
+            encoding=_str(d.get("encoding"), "utf-8") or "utf-8",
+            eol=_NAME_TO_EOL.get(_str(d.get("eol")), "\n"),
+            bom=_bool(d.get("bom")),
+            selections=sels,
+            first_visible_line=max(0, _int(d.get("first_visible_line"))),
+            folded_lines=sorted({x for x in _list(d.get("folded_lines")) if _int(x, -1) >= 0}),
+            dirty=_bool(d.get("dirty")),
+            buffer_id=buffer_id,
+            disk_mtime_ns=_opt_int(d.get("disk_mtime_ns")),
+            disk_size=_opt_int(d.get("disk_size")),
+        )
+
+
+@dataclass(slots=True)
+class GroupState:
+    """One editor group (pane) of a split layout."""
+
+    tabs: list[ViewState] = field(default_factory=list)
+    active: int = 0
+
+    def to_json(self) -> dict[str, Any]:
+        return {"tabs": [t.to_json() for t in self.tabs], "active": self.active}
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any]) -> GroupState:
+        tabs = [ViewState.from_json(t) for t in _list(d.get("tabs")) if isinstance(t, dict)]
+        active = _int(d.get("active"))
+        return cls(tabs, min(max(active, 0), max(len(tabs) - 1, 0)))
+
+
+@dataclass(slots=True)
+class LayoutState:
+    """How groups are arranged: side by side (``horizontal``) or stacked (``vertical``).
+
+    ``ratios`` are the relative sizes of the groups (empty = equal). Grids can be added later
+    as a new orientation without breaking version 1 files.
+    """
+
+    orientation: Orientation = "horizontal"
+    ratios: list[float] = field(default_factory=list)
+
+    def to_json(self) -> dict[str, Any]:
+        return {"orientation": self.orientation, "ratios": list(self.ratios)}
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any]) -> LayoutState:
+        o = d.get("orientation")
+        ratios = [
+            float(r)
+            for r in _list(d.get("ratios"))
+            if isinstance(r, int | float) and not isinstance(r, bool) and r > 0
+        ]
+        return cls("vertical" if o == "vertical" else "horizontal", ratios)
+
+
+@dataclass(slots=True)
+class SidebarState:
+    visible: bool = True
+    width: int = 260
+    expanded: list[str] = field(default_factory=list)  # POSIX paths relative to the root
+
+    def to_json(self) -> dict[str, Any]:
+        return {"visible": self.visible, "width": self.width, "expanded": list(self.expanded)}
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any]) -> SidebarState:
+        return cls(
+            visible=_bool(d.get("visible"), True),
+            width=max(0, _int(d.get("width"), 260)),
+            expanded=[e for e in _list(d.get("expanded")) if isinstance(e, str)],
+        )
+
+
+@dataclass(slots=True)
+class Session:
+    project_root: Path | None = None  # None = scratch window
+    groups: list[GroupState] = field(default_factory=lambda: [GroupState()])
+    active_group: int = 0
+    layout: LayoutState = field(default_factory=LayoutState)
+    sidebar: SidebarState = field(default_factory=SidebarState)
+    misc: dict[str, Any] = field(default_factory=dict)  # free-form, for later features
+
+    def views(self) -> list[ViewState]:
+        return [v for g in self.groups for v in g.tabs]
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "version": SCHEMA_VERSION,
+            "project_root": str(self.project_root) if self.project_root is not None else None,
+            "groups": [g.to_json() for g in self.groups],
+            "active_group": self.active_group,
+            "layout": self.layout.to_json(),
+            "sidebar": self.sidebar.to_json(),
+            "misc": self.misc,
+        }
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any], project_root: Path | None) -> Session:
+        groups = [GroupState.from_json(g) for g in _list(d.get("groups")) if isinstance(g, dict)]
+        if not groups:
+            groups = [GroupState()]
+        active = min(max(_int(d.get("active_group")), 0), len(groups) - 1)
+        return cls(
+            project_root=project_root,
+            groups=groups,
+            active_group=active,
+            layout=LayoutState.from_json(_obj(d.get("layout"))),
+            sidebar=SidebarState.from_json(_obj(d.get("sidebar"))),
+            misc=_obj(d.get("misc")),
+        )
+
+
+# --- keys -------------------------------------------------------------------------------------
+
+
+def _slug(name: str) -> str:
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-")
+    return slug[:32].rstrip("-") or "project"
+
+
+def session_key(project_root: str | os.PathLike[str] | None) -> str:
+    """Directory name for a project's session: readable slug + short hash of the path key.
+
+    Stable across spellings of the same folder (case and trailing separators on Windows).
+    """
+    if project_root is None:
+        return SCRATCH_KEY
+    root = normalize_path(project_root)
+    digest = hashlib.blake2s(path_key(root).encode("utf-8"), digest_size=5).hexdigest()
+    return f"{_slug(root.name)}-{digest}"
+
+
+def _legacy_session_key(project_root: str | os.PathLike[str]) -> str:
+    """:func:`session_key` as computed before WSL paths were canonicalised (plain
+    ``normpath(abspath())``, case-folded on Windows), for
+    :meth:`SessionStore.adopt_legacy_keys`."""
+    s = os.path.normpath(os.path.abspath(os.fspath(project_root)))
+    key = s.casefold() if IS_WINDOWS else s
+    digest = hashlib.blake2s(key.encode("utf-8"), digest_size=5).hexdigest()
+    return f"{_slug(Path(s).name)}-{digest}"
+
+
+# --- store ------------------------------------------------------------------------------------
+
+
+class SessionStore:
+    def __init__(self, sessions_dir: Path) -> None:
+        self.sessions_dir = sessions_dir
+        self._lock = threading.Lock()
+        # (key, buffer id) -> content hash already on disk: skip rewriting unchanged buffers
+        self._written: dict[tuple[str, str], bytes] = {}
+        # (key, buffer id) -> (text hash, journal revision) of the .undo file on disk
+        self._written_undo: dict[tuple[str, str], tuple[bytes, tuple[int, int]]] = {}
+
+    def dir_for(self, project_root: str | os.PathLike[str] | None) -> Path:
+        return self.sessions_dir / session_key(project_root)
+
+    def save(
+        self,
+        session: Session,
+        dirty_buffers: DirtyBuffers | None = None,
+        histories: Histories | None = None,
+    ) -> None:
+        """Persist ``session`` and the texts of its dirty buffers (``{buffer_id: (text, fmt)}``).
+
+        ``histories`` (``{buffer_id: JournalSnapshot}``) are the undo histories of those
+        buffers; a buffer without one (or with an empty one) loses its stored history.
+        Buffer files not in ``dirty_buffers`` are deleted afterwards (they were saved or closed).
+        Raises ``OSError`` if the session could not be written (the old one stays intact).
+        """
+        histories = histories or {}
+        buffers = dict(dirty_buffers or {})
+        for bid in buffers:
+            if not is_valid_buffer_id(bid):
+                raise ValueError(f"invalid buffer id {bid!r} (use [A-Za-z0-9_-], ≤ 64 chars)")
+        key = session_key(session.project_root)
+        d = self.sessions_dir / key
+        bdir = d / BUFFERS_DIR
+        with self._lock:
+            if buffers:
+                bdir.mkdir(parents=True, exist_ok=True)
+            for bid, (text, fmt) in buffers.items():
+                data = text.encode("utf-8", errors="surrogatepass")
+                digest = hashlib.blake2b(data, digest_size=16).digest()
+                txt = bdir / f"{bid}.txt"
+                if self._written.get((key, bid)) != digest or not txt.exists():
+                    atomic_write_bytes(txt, data)
+                    atomic_write_json(
+                        bdir / f"{bid}.json",
+                        {
+                            "encoding": fmt.encoding,
+                            "bom": fmt.bom,
+                            "eol": _EOL_TO_NAME.get(fmt.eol, "lf"),
+                            "saved_at": time.time(),
+                        },
+                    )
+                    self._written[(key, bid)] = digest
+                self._save_history(key, bdir, bid, digest, len(data), histories.get(bid))
+            doc = session.to_json()
+            doc["saved_at"] = time.time()
+            atomic_write_json(d / SESSION_FILE, doc)
+            self._collect_garbage(key, bdir, set(buffers))
+
+    def _save_history(
+        self,
+        key: str,
+        bdir: Path,
+        bid: str,
+        digest: bytes,
+        text_bytes: int,
+        snap: JournalSnapshot | None,
+    ) -> None:
+        """Written after the .txt; its text hash makes a torn pair (crash in between)
+        harmless — the history is then ignored on load. Only as much history as can be
+        restored quickly is kept (``JournalSnapshot.limited``)."""
+        path = bdir / f"{bid}.undo"
+        if snap is not None:
+            snap = snap.limited(text_bytes)
+        if snap is None or not snap.steps:
+            if self._written_undo.pop((key, bid), None) is not None or path.exists():
+                with contextlib.suppress(OSError):
+                    path.unlink()
+            return
+        token = (digest, snap.revision)
+        unchanged = snap.revision != (0, 0) and self._written_undo.get((key, bid)) == token
+        if unchanged and path.exists():
+            return
+        atomic_write_bytes(path, snap.dumps(digest.hex()))
+        self._written_undo[(key, bid)] = token
+
+    def _collect_garbage(self, key: str, bdir: Path, keep: set[str]) -> None:
+        if not bdir.is_dir():
+            return
+        remove_stale_temp_files(bdir)
+        remove_stale_temp_files(bdir.parent)
+        for p in bdir.iterdir():
+            if p.suffix in (".txt", ".json", ".undo") and p.stem not in keep:
+                with contextlib.suppress(OSError):
+                    p.unlink()
+                self._written.pop((key, p.stem), None)
+                self._written_undo.pop((key, p.stem), None)
+
+    def load(
+        self, project_root: str | os.PathLike[str] | None
+    ) -> tuple[Session, dict[str, tuple[str, TextFormat]]]:
+        """``(session, {buffer_id: (text, fmt)})``. Never raises (see module docstring).
+
+        Views whose hot-exit buffer is missing come back with ``dirty=False`` and no
+        ``buffer_id`` (the file will simply be loaded from disk).
+        """
+        root = normalize_path(project_root) if project_root is not None else None
+        d = self.sessions_dir / session_key(root)
+        with self._lock:
+            session = self._load_session(d / SESSION_FILE, root)
+            buffers: dict[str, tuple[str, TextFormat]] = {}
+            bdir = d / BUFFERS_DIR
+            for view in session.views():
+                if view.buffer_id is None:
+                    view.dirty = False
+                    continue
+                loaded = self._read_buffer(bdir, view.buffer_id)
+                if loaded is None:
+                    log.warning("hot-exit buffer %s missing for %s", view.buffer_id, view.path)
+                    view.buffer_id, view.dirty = None, False
+                else:
+                    buffers[view.buffer_id] = loaded
+            self._recover_orphans(session, bdir, buffers)
+        return session, buffers
+
+    def load_history(
+        self, project_root: str | os.PathLike[str] | None, buffer_id: str, text: str
+    ) -> JournalSnapshot | None:
+        """The stored undo history of a hot-exit buffer whose current text is ``text``;
+        ``None`` if there is none or it doesn't belong to that text. Never raises."""
+        if not is_valid_buffer_id(buffer_id):
+            return None
+        root = normalize_path(project_root) if project_root is not None else None
+        path = self.sessions_dir / session_key(root) / BUFFERS_DIR / f"{buffer_id}.undo"
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return None
+        digest = hashlib.blake2b(
+            text.encode("utf-8", errors="surrogatepass"), digest_size=16
+        ).digest()
+        snap = JournalSnapshot.loads(data, digest.hex())
+        if snap is None:
+            log.warning("ignoring undo history %s (corrupt or for another text)", path.name)
+            return None
+        return snap.limited(len(text.encode("utf-8", errors="surrogatepass")))
+
+    def adopt_legacy_keys(self, roots: Iterable[str | os.PathLike[str]]) -> list[str]:
+        r"""Rename session folders saved under a project spelling that :func:`session_key`
+        no longer produces — so far only WSL aliases (``\\wsl$\X\p`` is now keyed as
+        ``\\wsl.localhost\X\p``). ``roots`` are project paths as stored (recent list, global
+        state). Never overwrites an existing session; returns the new keys adopted. Call at
+        startup, before any session is loaded."""
+        adopted: list[str] = []
+        with self._lock:
+            for root in roots:
+                old, new = _legacy_session_key(root), session_key(root)
+                src, dst = self.sessions_dir / old, self.sessions_dir / new
+                if old == new or not src.is_dir() or dst.exists():
+                    continue
+                try:
+                    src.rename(dst)
+                except OSError as e:
+                    log.warning("cannot adopt session %s as %s: %s", old, new, e)
+                    continue
+                log.info("session %s adopted as %s", old, new)
+                adopted.append(new)
+        return adopted
+
+    def delete(self, project_root: str | os.PathLike[str] | None) -> None:
+        """Forget a project's session and hot-exit buffers."""
+        d = self.dir_for(project_root)
+        with self._lock:
+            key = d.name
+            self._written = {k: v for k, v in self._written.items() if k[0] != key}
+            self._written_undo = {k: v for k, v in self._written_undo.items() if k[0] != key}
+            shutil.rmtree(d, ignore_errors=True)
+
+    def _load_session(self, path: Path, root: Path | None) -> Session:
+        data = load_json(path)  # corrupt JSON is quarantined inside
+        if data is None:
+            return Session(project_root=root)
+        if not isinstance(data, dict):
+            quarantine(path, "session is not a JSON object")
+            return Session(project_root=root)
+        version = data.get("version")
+        if version != SCHEMA_VERSION:
+            quarantine(path, f"unsupported session version {version!r}")
+            return Session(project_root=root)
+        try:
+            return Session.from_json(data, root)
+        except Exception:  # defensive: a bug in from_json must not block startup
+            log.exception("cannot read session %s", path)
+            quarantine(path, "unreadable session")
+            return Session(project_root=root)
+
+    def _read_buffer(self, bdir: Path, bid: str) -> tuple[str, TextFormat] | None:
+        try:
+            data = (bdir / f"{bid}.txt").read_bytes()
+        except OSError:
+            return None
+        text = data.decode("utf-8", errors="surrogatepass")
+        meta = load_json(bdir / f"{bid}.json")
+        m = _obj(meta)
+        fmt = TextFormat(
+            _str(m.get("encoding"), "utf-8") or "utf-8",
+            _bool(m.get("bom")),
+            _NAME_TO_EOL.get(_str(m.get("eol")), "\n"),
+        )
+        return text, fmt
+
+    def _recover_orphans(
+        self, session: Session, bdir: Path, buffers: dict[str, tuple[str, TextFormat]]
+    ) -> None:
+        if not bdir.is_dir():
+            return
+        orphans = sorted(
+            p.stem
+            for p in bdir.glob("*.txt")
+            if p.stem not in buffers and is_valid_buffer_id(p.stem)
+        )
+        for bid in orphans:
+            loaded = self._read_buffer(bdir, bid)
+            if loaded is None:
+                continue
+            log.warning("recovering unreferenced hot-exit buffer %s", bid)
+            buffers[bid] = loaded
+            fmt = loaded[1]
+            session.groups[-1].tabs.append(
+                ViewState(
+                    untitled_id=bid,
+                    display_name=f"recovered-{bid}",
+                    encoding=fmt.encoding,
+                    eol=fmt.eol,
+                    bom=fmt.bom,
+                    dirty=True,
+                    buffer_id=bid,
+                )
+            )
+
+
+# --- global state -----------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class WindowGeometry:
+    x: int
+    y: int
+    width: int
+    height: int
+    maximized: bool = False
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "x": self.x,
+            "y": self.y,
+            "width": self.width,
+            "height": self.height,
+            "maximized": self.maximized,
+        }
+
+    @classmethod
+    def from_json(cls, d: Any) -> WindowGeometry | None:
+        if not isinstance(d, dict):
+            return None
+        w, h = _int(d.get("width")), _int(d.get("height"))
+        if w <= 0 or h <= 0:
+            return None
+        return cls(_int(d.get("x")), _int(d.get("y")), w, h, _bool(d.get("maximized")))
+
+
+def _paths(v: Any) -> list[Path]:
+    out: list[Path] = []
+    seen: set[str] = set()
+    for s in _list(v):
+        if isinstance(s, str) and s:
+            k = path_key(s)
+            if k not in seen:
+                seen.add(k)
+                out.append(Path(s))
+    return out
+
+
+@dataclass(slots=True)
+class GlobalState:
+    """App-wide state (``AppPaths.state_file``): what to reopen and window placement."""
+
+    open_projects: list[Path] = field(default_factory=list)  # in window/tab order
+    last_active_project: Path | None = None
+    window: WindowGeometry | None = None
+    palette_mru: dict[str, list[str]] = field(default_factory=dict)  # palette kind -> items
+    recently_closed: list[Path] = field(default_factory=list)  # newest first
+    misc: dict[str, Any] = field(default_factory=dict)
+
+    MAX_RECENTLY_CLOSED = 50
+    MAX_PALETTE_MRU = 100
+
+    def note_closed(self, path: str | os.PathLike[str]) -> None:
+        p = normalize_path(path)
+        k = path_key(p)
+        self.recently_closed = [p, *(q for q in self.recently_closed if path_key(q) != k)]
+        del self.recently_closed[self.MAX_RECENTLY_CLOSED :]
+
+    def pop_closed(self) -> Path | None:
+        """For "Reopen Closed File": the most recently closed path (removed from the list)."""
+        return self.recently_closed.pop(0) if self.recently_closed else None
+
+    def note_palette_use(self, kind: str, item: str) -> None:
+        items = [item, *(i for i in self.palette_mru.get(kind, []) if i != item)]
+        self.palette_mru[kind] = items[: self.MAX_PALETTE_MRU]
+
+    def to_json(self) -> dict[str, Any]:
+        last = self.last_active_project
+        return {
+            "version": SCHEMA_VERSION,
+            "open_projects": [str(p) for p in self.open_projects],
+            "last_active_project": str(last) if last is not None else None,
+            "window": self.window.to_json() if self.window is not None else None,
+            "palette_mru": {k: list(v) for k, v in self.palette_mru.items()},
+            "recently_closed": [str(p) for p in self.recently_closed],
+            "misc": self.misc,
+        }
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any]) -> GlobalState:
+        mru: dict[str, list[str]] = {}
+        for k, v in _obj(d.get("palette_mru")).items():
+            items = [i for i in _list(v) if isinstance(i, str)]
+            if items:
+                mru[k] = items[: cls.MAX_PALETTE_MRU]
+        return cls(
+            open_projects=_paths(d.get("open_projects")),
+            last_active_project=_opt_path(d.get("last_active_project")),
+            window=WindowGeometry.from_json(d.get("window")),
+            palette_mru=mru,
+            recently_closed=_paths(d.get("recently_closed"))[: cls.MAX_RECENTLY_CLOSED],
+            misc=_obj(d.get("misc")),
+        )
+
+    @classmethod
+    def load(cls, path: Path) -> GlobalState:
+        """Never raises; corrupt or unknown-version files are moved to ``.bak``."""
+        data = load_json(path)
+        if data is None:
+            return cls()
+        if not isinstance(data, dict) or data.get("version") != SCHEMA_VERSION:
+            quarantine(path, "unsupported global state")
+            return cls()
+        try:
+            return cls.from_json(data)
+        except Exception:
+            log.exception("cannot read global state %s", path)
+            quarantine(path, "unreadable global state")
+            return cls()
+
+    def save(self, path: Path) -> None:
+        atomic_write_json(path, self.to_json())

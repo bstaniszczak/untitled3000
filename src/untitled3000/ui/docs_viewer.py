@@ -1,0 +1,100 @@
+"""Documentation viewer: one notebook tab that shows `docs/` rendered (never editable).
+
+The docs open as a preview only; links between pages navigate
+*inside this tab*; ← / → (and Alt+Left / Alt+Right) go back and forward like a browser.
+The page is not an ``EditorPage`` (not saved in the session, nothing to edit).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import wx
+
+from untitled3000.ui.editor.styling import colour
+from untitled3000.ui.preview import MarkdownPreview
+
+if TYPE_CHECKING:
+    from untitled3000.ui.main_frame import MainFrame
+
+
+class DocsPage(wx.Panel):
+    def __init__(self, parent: wx.Window, frame: MainFrame) -> None:
+        super().__init__(parent)
+        self.frame = frame
+        self.current: tuple[Path, str] | None = None
+        self._back: list[tuple[Path, str]] = []
+        self._forward: list[tuple[Path, str]] = []
+
+        bar = wx.Panel(self)
+        self.back_btn = wx.Button(bar, label="←", style=wx.BU_EXACTFIT)
+        self.fwd_btn = wx.Button(bar, label="→", style=wx.BU_EXACTFIT)
+        self.back_btn.SetToolTip("Back (Alt+Left)")
+        self.fwd_btn.SetToolTip("Forward (Alt+Right)")
+        self.title = wx.StaticText(bar, label="")
+        self.back_btn.Bind(wx.EVT_BUTTON, lambda e: self.go_back())
+        self.fwd_btn.Bind(wx.EVT_BUTTON, lambda e: self.go_forward())
+        bs = wx.BoxSizer(wx.HORIZONTAL)
+        bs.Add(self.back_btn, 0, wx.ALL, 3)
+        bs.Add(self.fwd_btn, 0, wx.TOP | wx.BOTTOM | wx.RIGHT, 3)
+        bs.Add(self.title, 1, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 8)
+        bar.SetSizer(bs)
+        self.bar = bar
+
+        self.preview = MarkdownPreview(self, frame)
+        self.preview.on_markdown_link = self.navigate
+        s = wx.BoxSizer(wx.VERTICAL)
+        s.Add(bar, 0, wx.EXPAND)
+        s.Add(self.preview, 1, wx.EXPAND)
+        self.SetSizer(s)
+        self.apply_theme()
+        self._update()
+
+    def apply_theme(self) -> None:
+        t = self.frame.app.theme
+        bg = colour(t.color("chrome_background", t.color("background")))
+        fg = colour(t.color("chrome_foreground", t.color("foreground")))
+        for w in (self, self.bar, self.title):
+            w.SetBackgroundColour(bg)
+            w.SetForegroundColour(fg)
+        self.preview.apply_theme(t)
+
+    # -- navigation -------------------------------------------------------------------------
+    def navigate(
+        self, path: Path, fragment: str = "", *, remember: bool = True, text: str | None = None
+    ) -> None:
+        """Show ``path`` (``text``: this Markdown in its place, not kept in the history —
+        Back / Forward show the file itself)."""
+        if self.current is not None and remember:
+            if self.current[0] == path and fragment and text is None:
+                self.preview.scroll_to_fragment(fragment)
+                return
+            self._back.append(self.current)
+            self._forward.clear()
+        self.current = (path, fragment)
+        self.preview.show_file(path, fragment, text=text)
+        self._update()
+        self.back_btn.SetFocus()  # keys stay with us (WebView2 is another process)
+
+    def go_back(self) -> None:
+        if self._back and self.current is not None:
+            self._forward.append(self.current)
+            path, frag = self._back.pop()
+            self.navigate(path, frag, remember=False)
+
+    def go_forward(self) -> None:
+        if self._forward and self.current is not None:
+            self._back.append(self.current)
+            path, frag = self._forward.pop()
+            self.navigate(path, frag, remember=False)
+
+    def _update(self) -> None:
+        self.back_btn.Enable(bool(self._back))
+        self.fwd_btn.Enable(bool(self._forward))
+        name = self.current[0].stem.replace("-", " ") if self.current else ""
+        self.title.SetLabel(name)
+        idx = self.frame.notebook.GetPageIndex(self)
+        if idx >= 0 and name:
+            self.frame.notebook.SetPageText(idx, f"Docs: {name}")
+        self.bar.Layout()

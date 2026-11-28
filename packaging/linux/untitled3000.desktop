@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Untitled 3000
+GenericName=Text Editor
+Comment=A fast, keyboard-driven code editor
+Exec=untitled3000 %F
+Icon=untitled3000
+Terminal=false
+Categories=Development;TextEditor;
+MimeType=text/plain;text/markdown;text/x-python;application/json;text/x-c;text/x-c++;
+StartupWMClass=untitled3000
+Keywords=editor;code;text;

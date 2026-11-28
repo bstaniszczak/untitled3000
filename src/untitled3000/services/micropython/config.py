@@ -1,0 +1,98 @@
+"""The ``"micropython"`` settings section as a typed value (defaults =
+``default_settings.jsonc``), with per-project overrides from ``.untitled/project.json``
+(``"micropython": {"port": "COM7", "sync_root": "firmware", ...}``)."""
+
+from __future__ import annotations
+
+import logging
+import os
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from untitled3000.core.mpy_paths import DevicePathMapper, normpath
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class MicroPythonSettings:
+    port: str = "auto"
+    baudrate: int = 115200
+    interrupt_on_connect: bool = True
+    sync_root: str = ""
+    device_root: str = "/"
+    sync_exclude: tuple[str, ...] = field(default=())
+    sync_delete_remote: bool = False
+    run_timeout_s: int = 0
+    soft_reset_before_run: bool = False
+    reconnect_timeout_s: int = 10
+
+    def local_root(self, project_root: str | os.PathLike[str]) -> Path:
+        """The local folder mirrored to the board (``sync_root`` relative to the project)."""
+        root = Path(project_root)
+        if not self.sync_root.strip():
+            return root
+        sub = Path(self.sync_root.strip())
+        return sub if sub.is_absolute() else root / sub
+
+    def mapper(
+        self, project_root: str | os.PathLike[str], stdin_path: Path | None = None
+    ) -> DevicePathMapper:
+        """Board-path ↔ local-file mapping for tracebacks."""
+        return DevicePathMapper(
+            self.local_root(project_root), normpath(self.device_root or "/"), stdin_path
+        )
+
+    @property
+    def run_timeout(self) -> float | None:
+        return float(self.run_timeout_s) if self.run_timeout_s > 0 else None
+
+
+_DEFAULT_EXCLUDES: tuple[str, ...] = (
+    ".untitled/",
+    ".venv/",
+    "venv/",
+    ".vscode/",
+    ".idea/",
+    "typings/",
+    "*.pyc",
+)
+
+
+def settings_from(
+    get: Callable[[str, Any], Any], project: Mapping[str, Any] | None = None
+) -> MicroPythonSettings:
+    """Read ``micropython.*`` with ``get(key, default)`` (e.g. ``Settings.get``), then apply
+    the project's ``micropython`` object (``Project.config.micropython``). Values of the
+    wrong type are logged and replaced by the default."""
+    defaults = MicroPythonSettings(sync_exclude=_DEFAULT_EXCLUDES)
+    values: dict[str, Any] = {}
+    for f in fields(MicroPythonSettings):
+        default = getattr(defaults, f.name)
+        v = _check(f.name, get(f"micropython.{f.name}", default), default)
+        if project is not None and f.name in project:
+            v = _check(f.name, project[f.name], v)  # invalid project value → keep v
+        values[f.name] = v
+    return MicroPythonSettings(**values)
+
+
+def _check(name: str, v: Any, default: Any) -> Any:
+    """``v`` if it has the type of ``default`` (lists of strings for tuples), else
+    ``default`` (logged)."""
+    if isinstance(default, tuple):
+        if isinstance(v, (list, tuple)) and all(isinstance(x, str) for x in v):
+            return tuple(v)
+        if isinstance(v, str):
+            return (v,)
+    elif isinstance(default, bool):
+        if isinstance(v, bool):
+            return v
+    elif isinstance(default, int):
+        if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            return v
+    elif isinstance(default, str) and isinstance(v, str):
+        return v
+    log.warning("micropython.%s: invalid value %r, using %r", name, v, default)
+    return default

@@ -1,0 +1,471 @@
+r"""The one place that starts git processes (see ``docs/dev/git.md``).
+
+Every command goes through :meth:`GitRunner.run`:
+
+* argv = ``git --no-pager -c core.quotepath=false -c color.ui=false
+  -c i18n.logOutputEncoding=UTF-8 <args>`` — raw UTF-8 paths, no colours, UTF-8 log output;
+* environment: the editor's, minus variables that would redirect git to another repository
+  (``GIT_DIR``, ``GIT_WORK_TREE``, ``GIT_INDEX_FILE`` …), plus ``GIT_TERMINAL_PROMPT=0`` (a
+  credential prompt fails instead of hanging; Git Credential Manager's own windows still
+  work), ``LC_ALL=C`` / ``LANGUAGE=C`` (messages we can recognise), ``GIT_EDITOR=:`` (git
+  never waits for an editor: merge commits from ``pull`` keep their default message),
+  ``GIT_PAGER=cat``; read-only commands also get ``GIT_OPTIONAL_LOCKS=0`` so ``status`` /
+  ``diff`` never take ``index.lock`` while the user runs git in a terminal;
+* processes come from :mod:`untitled3000.services.process` (no console window, job object,
+  whole tree killed on timeout / cancellation);
+* write commands that fail because another git holds a lock (``index.lock``,
+  ``HEAD.lock`` …) are retried a few times;
+* everything is recorded in the :class:`~untitled3000.services.git.commandlog.CommandLog`;
+* repositories inside WSL (``\\wsl.localhost\<distro>\…``) use the distribution's own git
+  through ``wsl.exe`` (setting ``git.wsl_mode``; see :class:`GitRunner`).
+
+Runs on the AsyncRuntime loop (any asyncio loop that supports subprocesses).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import re
+import shutil
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+
+from untitled3000.core import bundled
+from untitled3000.core.paths import wsl_parts
+from untitled3000.core.wsl import (
+    WSL_EXE_ENV,
+    WslMode,
+    decode_wsl_output,
+    git_trust_env,
+    is_service_error,
+    wsl_command,
+)
+from untitled3000.services import process
+from untitled3000.services import wsl as wsl_service
+from untitled3000.services.git.commandlog import BASE_ARGS, CommandLog
+from untitled3000.services.git.errors import GitError, GitNotFound, GitTimeout
+
+log = logging.getLogger(__name__)
+
+DEFAULT_TIMEOUT = 120.0  # s, local commands (status on a huge repo can be slow when cold)
+NETWORK_TIMEOUT = 900.0  # s, fetch / pull / push / commit (hooks, signing prompts)
+LOCK_RETRIES = (0.1, 0.25, 0.5)  # s between attempts when another git holds a lock
+
+# Variables that point git at a different repository / index: a hook or a terminal could
+# have left them in our environment.
+_REPO_ENV = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+    "GIT_NAMESPACE",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+)
+_LOCK_RE = re.compile(r"Unable to create '[^']*\.lock': File exists")
+
+
+@dataclass(frozen=True, slots=True)
+class GitOutput:
+    argv: tuple[str, ...]
+    returncode: int
+    stdout: bytes
+    stderr: bytes
+    duration: float  # seconds
+    # ran inside this WSL distribution: absolute paths in the output are Linux paths
+    # (translate them with core.wsl.host_path)
+    wsl_distro: str | None = None
+
+    @property
+    def text(self) -> str:
+        """stdout decoded as UTF-8 (invalid bytes replaced)."""
+        return self.stdout.decode("utf-8", "replace")
+
+
+@dataclass(frozen=True, slots=True)
+class Progress:
+    """One progress update of fetch / pull / push (parsed from git's stderr)."""
+
+    phase: str  # "Receiving objects", "Resolving deltas", "Counting objects" …
+    percent: int | None  # None for phases that only count ("Enumerating objects: 12")
+    current: int | None
+    total: int | None
+    remote: bool  # reported by the server ("remote: …")
+    done: bool  # the phase finished (", done.")
+    line: str
+
+
+type ProgressCallback = Callable[[Progress], None]
+
+_PROGRESS_RE = re.compile(
+    r"^(?P<remote>remote: )?(?P<phase>[A-Z][A-Za-z ]*?):\s+"
+    r"(?:(?P<pct>\d{1,3})% \((?P<cur>\d+)/(?P<tot>\d+)\)|(?P<count>\d+)(?=,|\s*$))"
+)
+
+
+def parse_progress(line: str) -> Progress | None:
+    """``"Receiving objects:  45% (450/1000), 1.2 MiB | 2 MiB/s"`` → :class:`Progress`."""
+    m = _PROGRESS_RE.match(line.strip())
+    if m is None:
+        return None
+    done = line.rstrip().endswith("done.")
+    if m.group("pct") is not None:
+        return Progress(
+            m.group("phase"),
+            int(m.group("pct")),
+            int(m.group("cur")),
+            int(m.group("tot")),
+            m.group("remote") is not None,
+            done,
+            line.strip(),
+        )
+    return Progress(
+        m.group("phase"),
+        None,
+        int(m.group("count")),
+        None,
+        m.group("remote") is not None,
+        done,
+        line.strip(),
+    )
+
+
+_GIT_ENV = {
+    "GIT_TERMINAL_PROMPT": "0",
+    "LC_ALL": "C",
+    "LANGUAGE": "C",
+    "GIT_PAGER": "cat",
+    "PAGER": "cat",
+    "GIT_EDITOR": ":",
+    "GIT_MERGE_AUTOEDIT": "no",
+}
+
+
+def _base_env(write: bool, extra: Mapping[str, str]) -> dict[str, str]:
+    env = dict(os.environ)
+    for k in _REPO_ENV:
+        env.pop(k, None)
+    env.update(_GIT_ENV)
+    if write:
+        env.pop("GIT_OPTIONAL_LOCKS", None)
+    else:
+        env["GIT_OPTIONAL_LOCKS"] = "0"
+    env.update(extra)
+    return env
+
+
+def wsl_git_env(write: bool, extra: Mapping[str, str]) -> tuple[dict[str, str], list[str]]:
+    """``(variables, names to unset)`` for git inside WSL: the same as :func:`_base_env`
+    minus the Windows environment (it does not cross into Linux anyway). ``LC_ALL`` is
+    ``C.UTF-8`` there: English messages like ``C``, but hooks and tools see UTF-8."""
+    env = {**_GIT_ENV, "LC_ALL": "C.UTF-8"}
+    unset: list[str] = list(_REPO_ENV)
+    if write:
+        unset.append("GIT_OPTIONAL_LOCKS")
+    else:
+        env["GIT_OPTIONAL_LOCKS"] = "0"
+    env.update(extra)
+    return env, unset
+
+
+type NoticeCallback = Callable[[str], None]
+
+
+class GitRunner:
+    r"""Runs git commands for every repository of the app (one instance is enough).
+
+    ``git`` is the ``git.path`` setting (empty / None = look it up on PATH, then use the
+    MinGit bundled with an installed Windows build — :mod:`untitled3000.core.bundled`;
+    a configured ``git.path`` that does not exist is an error, never a fallback). ``env`` adds
+    variables to every command (tests isolate the user's global config with it).
+
+    WSL (``docs/dev/git.md``, "WSL transport"): with ``wsl_mode="inside"`` (setting
+    ``git.wsl_mode``) a command whose cwd is under ``\\wsl.localhost\<distro>\`` runs the
+    distribution's own git through ``wsl.exe`` (:func:`~untitled3000.core.wsl.wsl_command`);
+    ``wsl_env`` holds the variables passed to it (``env`` has Windows values and is not
+    passed). When git is missing in the distribution or ``wsl.exe`` fails, that distribution
+    falls back to Git for Windows over the file share, announced once through
+    ``on_notice`` (called on the loop thread) and the log. ``wsl`` replaces the shared
+    probe cache (tests).
+    """
+
+    def __init__(
+        self,
+        git: str | None = None,
+        *,
+        log_size: int = 200,
+        env: Mapping[str, str] | None = None,
+        wsl_mode: WslMode = "inside",
+        wsl_env: Mapping[str, str] | None = None,
+        wsl: wsl_service.WslPrograms | None = None,
+        on_notice: NoticeCallback | None = None,
+    ) -> None:
+        self._setting = (git or "").strip()
+        self._exe: str | None = None
+        self._extra_env = dict(env or {})
+        self.log = CommandLog(log_size)
+        self._version: tuple[int, ...] | None = None
+        self.wsl_mode: WslMode = wsl_mode
+        self._wsl_env = dict(wsl_env or {})
+        self.wsl = wsl if wsl is not None else wsl_service.PROGRAMS
+        self._fallback: dict[str, str] = {}  # distro (casefolded) → why Windows git is used
+        self.on_notice = on_notice
+
+    def set_git_path(self, git: str | None) -> None:
+        """Change the executable (``git.path`` setting changed)."""
+        self._setting = (git or "").strip()
+        self._exe = None
+        self._version = None
+
+    def set_wsl_mode(self, mode: WslMode) -> None:
+        """``git.wsl_mode`` changed: distributions are probed again on their next command."""
+        if mode != self.wsl_mode:
+            self.wsl_mode = mode
+            self._fallback.clear()
+            self.wsl.forget()
+
+    # ------------------------------------------------------------------ WSL
+
+    async def wsl_target(self, cwd: str | os.PathLike[str] | None) -> tuple[str, str] | None:
+        """``(distro, linux_cwd)`` when a command in ``cwd`` runs inside WSL, else None (not
+        a WSL path, ``wsl_mode="windows"``, or the distribution fell back to Git for
+        Windows). The first call per distribution probes ``git --version`` there (cached)."""
+        if cwd is None or self.wsl_mode != "inside":
+            return None
+        parts = wsl_parts(os.fspath(cwd))
+        if parts is None:
+            return None
+        distro, linux_cwd = parts
+        if distro.casefold() in self._fallback:
+            return None
+        res = await self.wsl.probe(distro, "git", env=self._wsl_env)
+        if not res.ok:
+            self._fall_back(distro, res.detail)
+            return None
+        return distro, linux_cwd
+
+    def fallback_reason(self, distro: str) -> str | None:
+        """Why ``distro`` uses Git for Windows (None: it does not, or was not tried yet)."""
+        return self._fallback.get(distro.casefold())
+
+    def _fall_back(self, distro: str, reason: str) -> None:
+        key = distro.casefold()
+        if key in self._fallback:
+            return
+        self._fallback[key] = reason
+        msg = (
+            f"git inside WSL ({distro}) is not usable: {reason} — using Git for Windows "
+            "over \\\\wsl.localhost instead (slower; setting git.wsl_mode)"
+        )
+        log.warning("%s", msg)
+        if self.on_notice is not None:
+            try:
+                self.on_notice(msg)
+            except Exception:
+                log.exception("git notice callback failed")
+
+    def executable(self) -> str:
+        """Absolute path of the git executable. Raises :class:`GitNotFound`."""
+        if self._exe is not None:
+            return self._exe
+        found: str | None
+        if self._setting:
+            candidate = os.path.expandvars(os.path.expanduser(self._setting))
+            found = candidate if os.path.isfile(candidate) else shutil.which(candidate)
+            searched = f"git.path = {self._setting!r}"
+        else:
+            found = shutil.which("git")
+            searched = "PATH"
+            if not found:  # an installed Windows build ships MinGit (core.bundled)
+                shipped = bundled.program("git")
+                if shipped is not None:
+                    found = shipped[0]
+                    log.info("git: using the bundled %s", found)
+        if not found:
+            raise GitNotFound(searched)
+        self._exe = found
+        return found
+
+    async def version(self) -> tuple[int, ...]:
+        """``(2, 55, 0)`` of Git for Windows — cached."""
+        if self._version is None:
+            out = await self.run(["version"], cwd=None)
+            m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", out.text)
+            self._version = tuple(int(g) for g in m.groups() if g is not None) if m else (0,)
+        return self._version
+
+    async def run(
+        self,
+        args: Sequence[str],
+        *,
+        cwd: str | os.PathLike[str] | None,
+        input: bytes | None = None,
+        write: bool = False,
+        timeout: float | None = DEFAULT_TIMEOUT,
+        ok: Iterable[int] = (0,),
+        env: Mapping[str, str] | None = None,
+        progress: ProgressCallback | None = None,
+    ) -> GitOutput:
+        """Run ``git <args>`` in ``cwd`` and return its output.
+
+        Raises :class:`GitError` when the exit code is not in ``ok``, :class:`GitTimeout`
+        after ``timeout`` seconds (None = no limit), :class:`GitNotFound`. Cancelling the
+        awaiting task kills the process tree. With ``progress``, git's ``--progress`` output
+        on stderr is parsed and reported (the caller adds ``--progress`` to ``args``);
+        the returned / raised stderr then holds the non-progress lines only.
+
+        ``env`` reaches git inside WSL too. Path arguments should be repository-relative
+        (they mean the same on both sides); ``GitOutput.wsl_distro`` tells the caller that
+        absolute paths in the output are Linux paths
+        (:func:`~untitled3000.core.wsl.host_path`).
+        """
+        ok_codes = frozenset(ok)
+        delays = list(LOCK_RETRIES) if write else []
+        while True:
+            out = await self._run_once(args, cwd, input, write, timeout, env, progress)
+            if out.returncode in ok_codes:
+                return out
+            if delays and _LOCK_RE.search(out.stderr.decode("utf-8", "replace")):
+                await asyncio.sleep(delays.pop(0))
+                continue
+            raise GitError(out.argv, out.returncode, out.stdout, out.stderr)
+
+    async def _run_once(
+        self,
+        args: Sequence[str],
+        cwd: str | os.PathLike[str] | None,
+        input: bytes | None,
+        write: bool,
+        timeout: float | None,
+        env: Mapping[str, str] | None,
+        progress: ProgressCallback | None,
+    ) -> GitOutput:
+        cwd_s = os.fspath(cwd) if cwd is not None else os.getcwd()
+        target = await self.wsl_target(cwd)
+        wsl_exe = self.wsl.exe() if target is not None else None
+        distro: str | None = None
+        argv: Sequence[str]
+        if target is not None and wsl_exe is not None:
+            distro, linux_cwd = target
+            shown: tuple[str, ...] = ("git", *BASE_ARGS, *args)
+            inner, unset = wsl_git_env(write, {**self._wsl_env, **(env or {})})
+            argv = wsl_command(wsl_exe, distro, linux_cwd, shown, env=inner, unset=unset)
+            full_env = {**os.environ, **WSL_EXE_ENV}
+            run_cwd: str | None = None  # the Windows cwd does not matter (--cd /)
+            rec = self.log.start(
+                argv,
+                cwd_s,
+                write=write,
+                stdin_size=len(input or b""),
+                display=("git", *args),
+                wsl=(distro, linux_cwd),
+            )
+        else:
+            argv = (self.executable(), *BASE_ARGS, *args)
+            shown = tuple(argv)
+            full_env = _base_env(write, {**self._extra_env, **(env or {})})
+            full_env.update(git_trust_env(cwd_s, full_env))  # WSL repos: "dubious ownership"
+            run_cwd = cwd_s
+            rec = self.log.start(argv, cwd_s, write=write, stdin_size=len(input or b""))
+        t0 = time.perf_counter()
+        try:
+            async with asyncio.timeout(timeout):
+                async with process.running(
+                    argv, cwd=run_cwd, env=full_env, stdin=input is not None
+                ) as proc:
+                    if progress is None:
+                        out, err = await proc.communicate(input)
+                    else:
+                        out, err = await _communicate_progress(proc, input, progress)
+                    rc = proc.returncode if proc.returncode is not None else await proc.wait()
+        except TimeoutError:
+            dur = time.perf_counter() - t0
+            self.log.finish(rec, "timeout", duration=dur)
+            raise GitTimeout(shown, timeout or 0.0) from None
+        except asyncio.CancelledError:
+            self.log.finish(rec, "cancelled", duration=time.perf_counter() - t0)
+            raise
+        except FileNotFoundError as e:
+            self.log.finish(rec, "failed", duration=time.perf_counter() - t0, stderr=str(e))
+            if distro is not None:  # wsl.exe vanished: nothing ran
+                self._fall_back(distro, f"wsl.exe failed: {e}")
+                return await self._run_once(args, cwd, input, write, timeout, env, progress)
+            if not os.path.isfile(argv[0]):
+                self._exe = None
+                raise GitNotFound(argv[0]) from e
+            raise GitError(shown, -1, b"", str(e).encode()) from e
+        except OSError as e:
+            self.log.finish(rec, "failed", duration=time.perf_counter() - t0, stderr=str(e))
+            raise GitError(shown, -1, b"", str(e).encode()) from e
+        dur = time.perf_counter() - t0
+        if distro is not None and is_service_error(rc):
+            # WSL itself failed (distribution unregistered, service broken …): git never
+            # started, so running the command with Git for Windows instead is safe.
+            lines = (decode_wsl_output(out).strip() or decode_wsl_output(err).strip()).splitlines()
+            reason = lines[0] if lines else f"wsl.exe exit code {rc:#x}"
+            self.log.finish(rec, "failed", duration=dur, returncode=rc, stderr=reason)
+            self._fall_back(distro, reason)
+            return await self._run_once(args, cwd, input, write, timeout, env, progress)
+        err_text = err.decode("utf-8", "replace")
+        self.log.finish(
+            rec, "ok" if rc == 0 else "failed", duration=dur, returncode=rc, stderr=err_text
+        )
+        return GitOutput(shown, rc, out, err, dur, distro)
+
+
+async def _communicate_progress(
+    proc: process.Process, input: bytes | None, progress: ProgressCallback
+) -> tuple[bytes, bytes]:
+    """Like ``communicate`` but parses stderr incrementally (``\\r`` / ``\\n`` separated)."""
+    assert proc.stdout is not None and proc.stderr is not None
+    stdout, stderr = proc.stdout, proc.stderr
+
+    async def feed() -> None:
+        if proc.stdin is None:
+            return
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            if input:
+                proc.stdin.write(input)
+                await proc.stdin.drain()
+            proc.stdin.close()
+
+    async def read_err() -> bytes:
+        messages: list[str] = []
+        pending = b""
+        while True:
+            chunk = await stderr.read(4096)
+            if not chunk:
+                break
+            pending += chunk
+            parts = re.split(rb"\r\n|\r|\n", pending)
+            pending = parts.pop()
+            for raw in parts:
+                _handle_err_line(raw, messages, progress)
+        if pending:
+            _handle_err_line(pending, messages, progress)
+        return "".join(f"{m}\n" for m in messages).encode()
+
+    _, out, err = await asyncio.gather(feed(), stdout.read(), read_err())
+    await proc.wait()
+    return out, err
+
+
+def _handle_err_line(raw: bytes, messages: list[str], progress: ProgressCallback) -> None:
+    line = raw.decode("utf-8", "replace")
+    if not line.strip():
+        return
+    p = parse_progress(line)
+    if p is None:
+        messages.append(line.rstrip())
+        return
+    try:
+        progress(p)
+    except Exception:  # a broken UI callback must not break the fetch
+        log.exception("git progress callback failed")

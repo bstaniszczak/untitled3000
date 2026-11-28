@@ -1,0 +1,191 @@
+"""Debug adapters by launch configuration ``type``: how to start one, what to send it.
+
+A :class:`DebugAdapter` knows, for a *resolved* :class:`~untitled3000.core.launch.LaunchConfig`
+(variables substituted):
+
+* :meth:`~DebugAdapter.prepare` — the adapter process command and the ``launch`` / ``attach``
+  arguments (blocking work allowed: it runs in a worker thread);
+* ``adapter_id`` — sent as ``initialize.adapterID``.
+
+Built in: ``python`` = debugpy (:class:`PythonAdapter`). For ``launch`` the adapter process
+is always ``<editor interpreter> -m debugpy.adapter`` (stdio): the debugpy version shipped
+with the editor, whatever the project has. The *debuggee* runs with the project's interpreter
+(the ``"python"`` launch argument, see :mod:`~untitled3000.services.dap.python`); debugpy's
+launcher injects its own copy, so the project does not need debugpy installed. ``attach``
+with ``connect`` talks TCP to the adapter that ``python -m debugpy --listen …`` (or
+``debugpy.listen()``) started next to the debuggee (:class:`AdapterSocket`); debugpy's stdio
+adapter cannot connect out to it.
+
+C/C++: ``lldb-dap`` and ``gdb`` (:mod:`~untitled3000.services.dap.native`, added on first
+use). More adapters: implement the protocol (``adapter_id``, ``prepare``) and
+:func:`register_adapter` it; nothing else in the service is language-specific.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from untitled3000.core.launch import LaunchConfig, LaunchError
+from untitled3000.services.dap.config import DebugSettings
+from untitled3000.services.dap.python import Interpreter, debuggee_env, resolve_interpreter
+
+
+@dataclass(frozen=True, slots=True)
+class AdapterCommand:
+    """Start the adapter as a process and speak DAP over its stdin/stdout."""
+
+    argv: tuple[str, ...]
+    cwd: str | None = None
+    env: Mapping[str, str] | None = None  # full environment; None = the editor's
+
+
+@dataclass(frozen=True, slots=True)
+class AdapterSocket:
+    """Connect to an adapter that is already listening (debugpy's ``--listen``)."""
+
+    host: str
+    port: int
+    connect_timeout: float = 5.0  # keep retrying while the debuggee is starting up
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedLaunch:
+    """Everything a :class:`~untitled3000.services.dap.session.DebugSession` needs."""
+
+    command: AdapterCommand | AdapterSocket
+    request: str  # "launch" | "attach"
+    arguments: dict[str, Any]
+    interpreter: Interpreter | None = None
+    notes: tuple[str, ...] = field(default=())  # e.g. which interpreter was picked
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectContext:
+    root: Path | None = None
+    project_python: Any = None  # project.json "python"
+    search_path: str | None = None  # PATH override (tests)
+
+
+class DebugAdapter(Protocol):
+    type: str
+    adapter_id: str
+    label: str
+
+    def prepare(
+        self, config: LaunchConfig, settings: DebugSettings, project: ProjectContext
+    ) -> PreparedLaunch:
+        """Blocking; raises :class:`LaunchError` for unusable configurations."""
+        ...
+
+
+class PythonAdapter:
+    type = "python"
+    adapter_id = "debugpy"
+    label = "Python (debugpy)"
+
+    def __init__(self, adapter_python: str | None = None) -> None:
+        self.adapter_python = adapter_python or sys.executable
+
+    def command(self) -> AdapterCommand:
+        # An installed build answers ``<editor exe> -m debugpy.adapter`` itself (it bundles
+        # debugpy as plain files): see ``untitled3000.__main__.python_module_request``.
+        if self.adapter_python == sys.executable and importlib.util.find_spec("debugpy") is None:
+            raise LaunchError("debugpy is not installed in the editor's environment")
+        return AdapterCommand((self.adapter_python, "-m", "debugpy.adapter"))
+
+    def prepare(
+        self, config: LaunchConfig, settings: DebugSettings, project: ProjectContext
+    ) -> PreparedLaunch:
+        common: dict[str, Any] = {
+            "name": config.name,
+            "type": "python",
+            "request": config.request,
+            "justMyCode": settings.just_my_code
+            if config.just_my_code is None
+            else config.just_my_code,
+            "showReturnValue": settings.show_return_values,
+            "subProcess": False,  # child processes need a client listener (not supported)
+        }
+        if config.django:
+            common["django"] = True
+        if config.request == "attach":
+            if config.port is None:  # e.g. "processId": a local adapter injects debugpy
+                return PreparedLaunch(self.command(), "attach", {**common, **config.extra})
+            # "connect": `debugpy --listen` started an adapter inside the debuggee's process
+            # tree; we talk to that adapter over TCP (no local adapter process).
+            args = {
+                **common,
+                "connect": {"host": config.host, "port": config.port},
+                **config.extra,
+            }
+            return PreparedLaunch(AdapterSocket(config.host, config.port), "attach", args)
+        command = self.command()
+        interp = resolve_interpreter(
+            project.root,
+            configured=config.python,
+            project_python=project.project_python,
+            search_path=project.search_path,
+        )
+        env: dict[str, str | None] = debuggee_env(interp)
+        env.update(config.env)
+        args = {
+            **common,
+            "python": [interp.path],
+            "console": "internalConsole",
+            "redirectOutput": True,
+            "stopOnEntry": settings.stop_on_entry
+            if config.stop_on_entry is None
+            else config.stop_on_entry,
+            "args": list(config.args),
+            "env": env,
+        }
+        if config.cwd:
+            args["cwd"] = config.cwd
+        if config.module:
+            args["module"] = config.module
+        elif config.program:
+            args["program"] = config.program
+        elif config.pytest:
+            args["module"] = "pytest"
+        else:
+            raise LaunchError('needs "program" or "module"', config=config.name)
+        args.update(config.extra)
+        note = f"interpreter: {interp.path} ({interp.source})"
+        return PreparedLaunch(command, "launch", args, interp, (note,))
+
+
+_ADAPTERS: dict[str, DebugAdapter] = {"python": PythonAdapter()}
+_native_loaded = False
+
+
+def _load_native() -> None:
+    """Add the C/C++ adapters (``lldb-dap``, ``gdb``: ``native.py``) on first use."""
+    global _native_loaded
+    if _native_loaded:
+        return
+    _native_loaded = True
+    from untitled3000.services.dap.native import NATIVE_ADAPTERS
+
+    for adapter in NATIVE_ADAPTERS:
+        _ADAPTERS.setdefault(adapter.type, adapter)
+
+
+def register_adapter(adapter: DebugAdapter) -> None:
+    """Add (or replace) the adapter for ``adapter.type``."""
+    _load_native()
+    _ADAPTERS[adapter.type] = adapter
+
+
+def get_adapter(type_: str) -> DebugAdapter | None:
+    _load_native()
+    return _ADAPTERS.get(type_)
+
+
+def known_types() -> tuple[str, ...]:
+    _load_native()
+    return tuple(_ADAPTERS)

@@ -1,0 +1,416 @@
+/* Untitled 3000 Markdown preview — GitHub-like typography, colours from CSS variables.
+   U3K.setTheme() sets the --u3k-* variables inline on <html>; the defaults below apply
+   when a theme lacks a colour. Code colours: pygments.css (generated). */
+
+:root,
+:root[data-theme="dark"] {
+  --u3k-bg: #1e1f22;
+  --u3k-fg: #d4d4d4;
+  --u3k-muted: #8b8f97;
+  --u3k-border: #3c3f45;
+  --u3k-link: #4fa6ff;
+  --u3k-accent: #4fa6ff;
+  --u3k-code-bg: #2b2d30;
+  --u3k-code-fg: var(--u3k-fg);
+  --u3k-inline-code-bg: #2f3136;
+  --u3k-quote: #3b3d40;
+  --u3k-table-stripe: #25262a;
+  --u3k-selection: #264f78;
+  --u3k-mark: #d7a73b;
+  --u3k-note: #3794ff;
+  --u3k-tip: #89d185;
+  --u3k-important: #c586c0;
+  --u3k-warning: #cca700;
+  --u3k-caution: #f14c4c;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --u3k-bg: #ffffff;
+  --u3k-fg: #1f2328;
+  --u3k-muted: #59636e;
+  --u3k-border: #d1d9e0;
+  --u3k-link: #0969da;
+  --u3k-accent: #0969da;
+  --u3k-code-bg: #f6f8fa;
+  --u3k-inline-code-bg: #eff1f3;
+  --u3k-quote: #d1d9e0;
+  --u3k-table-stripe: #f6f8fa;
+  --u3k-selection: #add6ff;
+  --u3k-mark: #fff8c5;
+  --u3k-note: #0969da;
+  --u3k-tip: #1a7f37;
+  --u3k-important: #8250df;
+  --u3k-warning: #9a6700;
+  --u3k-caution: #d1242f;
+  color-scheme: light;
+}
+
+:root {
+  --u3k-font-family: "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
+  --u3k-font-size: 11pt;
+  --u3k-mono-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  --u3k-mono-size: 0.9em;
+  --u3k-line-height: 1.55;
+}
+
+html {
+  background: var(--u3k-bg);
+}
+
+body {
+  margin: 0;
+  background: var(--u3k-bg);
+  color: var(--u3k-fg);
+  font-family: var(--u3k-font-family);
+  font-size: var(--u3k-font-size);
+  line-height: var(--u3k-line-height);
+  overflow-wrap: break-word;
+}
+
+::selection {
+  background: var(--u3k-selection);
+}
+
+.markdown-body {
+  box-sizing: border-box;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 16px 32px 40vh; /* room to scroll the last lines to the top (scroll sync) */
+}
+
+.markdown-body > :first-child {
+  margin-top: 0 !important;
+}
+
+/* ---- blocks ------------------------------------------------------------------------ */
+
+.markdown-body p,
+.markdown-body blockquote,
+.markdown-body ul,
+.markdown-body ol,
+.markdown-body dl,
+.markdown-body table,
+.markdown-body pre,
+.markdown-body details,
+.markdown-body .markdown-alert {
+  margin-top: 0;
+  margin-bottom: 16px;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  position: relative;
+  margin: 24px 0 16px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.markdown-body h1 { font-size: 2em; padding-bottom: 0.3em; border-bottom: 1px solid var(--u3k-border); }
+.markdown-body h2 { font-size: 1.5em; padding-bottom: 0.3em; border-bottom: 1px solid var(--u3k-border); }
+.markdown-body h3 { font-size: 1.25em; }
+.markdown-body h4 { font-size: 1em; }
+.markdown-body h5 { font-size: 0.875em; }
+.markdown-body h6 { font-size: 0.85em; color: var(--u3k-muted); }
+
+/* Hover anchor links, drawn in the left margin. */
+.markdown-body .header-anchor {
+  position: absolute;
+  left: -1.1em;
+  width: 1em;
+  padding-right: 0.1em;
+  text-align: right;
+  text-decoration: none;
+  color: var(--u3k-muted);
+  opacity: 0;
+}
+
+.markdown-body .header-anchor::before {
+  content: "#";
+}
+
+.markdown-body h1:hover .header-anchor,
+.markdown-body h2:hover .header-anchor,
+.markdown-body h3:hover .header-anchor,
+.markdown-body h4:hover .header-anchor,
+.markdown-body h5:hover .header-anchor,
+.markdown-body h6:hover .header-anchor,
+.markdown-body .header-anchor:focus {
+  opacity: 1;
+}
+
+.markdown-body a {
+  color: var(--u3k-link);
+  text-decoration: none;
+}
+
+.markdown-body a:hover {
+  text-decoration: underline;
+}
+
+.markdown-body hr {
+  height: 0.25em;
+  margin: 24px 0;
+  padding: 0;
+  border: 0;
+  background: var(--u3k-border);
+}
+
+.markdown-body blockquote {
+  margin-left: 0;
+  margin-right: 0;
+  padding: 0 1em;
+  color: var(--u3k-muted);
+  border-left: 0.25em solid var(--u3k-quote);
+}
+
+.markdown-body blockquote > :last-child,
+.markdown-body li > :last-child,
+.markdown-body .markdown-alert > :last-child,
+.markdown-body details > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  padding-left: 2em;
+}
+
+.markdown-body li + li {
+  margin-top: 0.25em;
+}
+
+.markdown-body li > p {
+  margin-top: 16px;
+}
+
+.markdown-body ul ul,
+.markdown-body ul ol,
+.markdown-body ol ol,
+.markdown-body ol ul {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.markdown-body dt {
+  font-weight: 600;
+}
+
+.markdown-body dd {
+  margin-left: 0;
+  padding-left: 1em;
+}
+
+/* Task lists */
+.markdown-body .contains-task-list {
+  padding-left: 1.4em;
+}
+
+.markdown-body .task-list-item {
+  list-style-type: none;
+}
+
+.markdown-body .task-list-item-checkbox {
+  margin: 0 0.35em 0.2em -1.4em;
+  vertical-align: middle;
+}
+
+.markdown-body .task-list-item-checkbox:not([disabled]) {
+  cursor: pointer;
+}
+
+/* Tables */
+.markdown-body table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow: auto;
+  border-spacing: 0;
+  border-collapse: collapse;
+}
+
+.markdown-body th,
+.markdown-body td {
+  padding: 6px 13px;
+  border: 1px solid var(--u3k-border);
+}
+
+.markdown-body th {
+  font-weight: 600;
+}
+
+.markdown-body tbody tr:nth-child(2n) {
+  background: var(--u3k-table-stripe);
+}
+
+/* Front matter (shown as a small muted table) */
+.markdown-body .front-matter {
+  font-size: 0.85em;
+  color: var(--u3k-muted);
+}
+
+.markdown-body table.front-matter th {
+  text-align: left;
+}
+
+.markdown-body pre.front-matter {
+  padding: 8px 12px;
+}
+
+/* Images */
+.markdown-body img {
+  max-width: 100%;
+  box-sizing: content-box;
+  background: transparent;
+}
+
+.markdown-body .u3k-remote-image {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px dashed var(--u3k-border);
+  border-radius: 4px;
+  color: var(--u3k-muted);
+  font-size: 0.9em;
+}
+
+.markdown-body .u3k-remote-image-alt {
+  font-style: italic;
+}
+
+.markdown-body .u3k-remote-image-alt::before {
+  content: "\1F5BC\FE0E  ";
+}
+
+/* ---- code -------------------------------------------------------------------------- */
+
+.markdown-body code,
+.markdown-body kbd,
+.markdown-body pre,
+.markdown-body samp {
+  font-family: var(--u3k-mono-family);
+  font-size: var(--u3k-mono-size);
+}
+
+.markdown-body code {
+  padding: 0.15em 0.35em;
+  border-radius: 4px;
+  background: var(--u3k-inline-code-bg);
+}
+
+.markdown-body pre {
+  padding: 12px 16px;
+  overflow: auto;
+  line-height: 1.45;
+  border-radius: 6px;
+  background: var(--u3k-code-bg);
+  color: var(--u3k-code-fg);
+}
+
+.markdown-body pre code {
+  padding: 0;
+  font-size: 1em;
+  background: transparent;
+  white-space: pre;
+  border-radius: 0;
+}
+
+.markdown-body kbd {
+  display: inline-block;
+  padding: 0.1em 0.4em;
+  font-size: 0.85em;
+  line-height: 1.2;
+  vertical-align: middle;
+  border: 1px solid var(--u3k-border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--u3k-code-bg);
+}
+
+.markdown-body mark {
+  background: var(--u3k-mark);
+  color: inherit;
+}
+
+/* Mermaid: source shown as code until (and if) the renderer replaces it with an SVG. */
+.markdown-body pre.mermaid {
+  white-space: pre-wrap;
+}
+
+.markdown-body pre.mermaid[data-u3k-mermaid="done"] {
+  text-align: center;
+  white-space: normal;
+  background: transparent;
+}
+
+.markdown-body pre.mermaid[data-u3k-mermaid="done"] svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown-body .u3k-mermaid-error {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--u3k-caution);
+  font-family: var(--u3k-font-family);
+  white-space: pre-wrap;
+}
+
+/* ---- alerts (> [!NOTE] …) ---------------------------------------------------------- */
+
+.markdown-body .markdown-alert {
+  padding: 0.5em 1em;
+  color: inherit;
+  border-left: 0.25em solid var(--u3k-alert, var(--u3k-note));
+}
+
+.markdown-body .markdown-alert-title {
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  color: var(--u3k-alert, var(--u3k-note));
+}
+
+.markdown-body .markdown-alert-note { --u3k-alert: var(--u3k-note); }
+.markdown-body .markdown-alert-tip { --u3k-alert: var(--u3k-tip); }
+.markdown-body .markdown-alert-important { --u3k-alert: var(--u3k-important); }
+.markdown-body .markdown-alert-warning { --u3k-alert: var(--u3k-warning); }
+.markdown-body .markdown-alert-caution { --u3k-alert: var(--u3k-caution); }
+
+/* ---- footnotes --------------------------------------------------------------------- */
+
+.markdown-body .footnote-ref a {
+  font-size: 0.75em;
+}
+
+.markdown-body .footnotes-sep {
+  height: 1px;
+  margin-top: 32px;
+}
+
+.markdown-body .footnotes {
+  font-size: 0.85em;
+  color: var(--u3k-muted);
+}
+
+.markdown-body .footnote-backref {
+  font-family: var(--u3k-font-family);
+}
+
+.markdown-body .header-anchor:hover {
+  color: var(--u3k-accent);
+}
+
+.markdown-body a:focus-visible,
+.markdown-body input:focus-visible {
+  outline: 2px solid var(--u3k-accent);
+  outline-offset: 1px;
+}
+
+/* Target flash for #anchor jumps */
+.markdown-body :target {
+  scroll-margin-top: 8px;
+}

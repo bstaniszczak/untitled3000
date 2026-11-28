@@ -1,0 +1,489 @@
+# Untitled 3000 — Architecture
+
+Status: living design document — the current architecture; parts not built yet are marked
+*planned*. The throwaway experiments behind early decisions are in `spikes/`.
+
+## 1. Principles
+
+1. **The GUI thread never blocks.** I/O, indexing, git, LSP, DAP, subprocesses run on a
+   background asyncio loop. Results come back via one tested bridge (`core/async_bridge.py`).
+2. **Everything is a command.** Keys, menus, the palette and plugins all go through one
+   registry of named commands with JSON-serialisable args.
+3. **`core/` and `services/` never import `wx`.** They are unit-tested headless. `ui/` is a thin
+   wx layer that adapts core models to widgets. (Enforced by a test that imports `core`/`services`
+   with `wx` blocked in `sys.modules`.)
+4. **Built-in features are internal plugins** that use the same `untitled3000.api` as user
+   plugins (markdown preview, git gutter, outline, micropython…).
+5. **Measure, don't guess.** Every performance budget has a script in `bench/`.
+
+## 2. Package layout
+
+```
+src/untitled3000/
+  __main__.py            # entry point: parse args, create App, start bridge, open window
+  api.py                 # public plugin API (re-exports a stable, small surface)
+  platform/              # tiny OS-specific helpers (ctypes on Windows) behind portable functions;
+                         # the only place allowed to call win32 APIs
+  core/                  # NO wx imports
+    async_bridge.py      # AsyncRuntime (loop thread) + Dispatcher protocol (GUI marshalling)
+    commands.py          # Command, CommandRegistry, CommandContext, when-clause evaluation
+    keymap.py            # key chords, keymap layering, resolution (pure logic)
+    events.py            # EventBus: typed events, debounce, error isolation
+    settings.py          # JSONC loader, layered Settings, change notifications
+    jsonc.py             # tolerant JSONC parser (comments + trailing commas)
+    selection.py         # multi-selection semantics (Alt+F3, Ctrl+D, skip, undo step)
+    buffer.py            # Buffer metadata (path, encoding, EOL, dirty, version), TextSource protocol
+    project.py           # Project (folder + optional .untitled/), ProjectConfig
+    session.py           # Session model + store (user data dir, keyed by project path), hot exit
+    file_index.py        # background file index (rg / scandir), ignore rules, change tracking
+    fuzzy.py             # subsequence prefilter + scorer, incremental narrowing
+    paths.py             # platformdirs locations, path normalisation, local/remote classification
+    watch.py             # FileWatcher: native (watchdog) + polling backends, per-path choice
+    log.py
+  services/              # NO wx imports; asyncio-based
+    process.py           # async subprocess helper (Windows-safe, no console windows)
+    search/              # find in files: rg backend + Python fallback
+    lsp/                 # generic LSP client, server registry, per-project server pool
+    dap/                 # generic DAP client, debugpy adapter config
+    git/                 # git CLI service (status, diff, hunks, blame, branches)
+    forge/               # PRs/MRs + review threads: github (gh CLI), gitlab (glab CLI)
+    micropython/         # mpremote service (REPL, run, sync, fs)
+  ui/                    # wx layer
+    app.py               # wx.App, WxDispatcher (implements core Dispatcher), theme loading
+    main_frame.py        # single main window, layout, menus generated from commands
+    editor/              # EditorView (STC wrapper), lexer/style mapping, selection adapter
+    minimap.py
+    tabs.py              # editor tabs: owner-drawn tab bar + split groups (core/tab_layout)
+    sidebar.py           # file tree, outline host
+    palette.py           # shared quick-panel widget: command palette, Goto Anything, switcher
+    find_panel.py, results_panel.py, status_bar.py, panels.py (bottom panel host)
+  plugins/               # built-in internal plugins
+    markdown_preview/, git_gutter/, outline/, micropython/, ...
+  data/                  # shipped defaults: default_settings.jsonc, default_keymap.jsonc,
+                         # themes/, mermaid.min.js (later)
+tests/                   # pytest; mirrors src layout; GUI-free except tests/ui (optional)
+bench/                   # perf scripts with budgets
+spikes/                  # throwaway experiments (kept for reference, not imported)
+```
+
+## 3. Threading model
+
+```
+ GUI thread (wx main loop)                 Async thread ("u3k-async")
+ ─────────────────────────                 ──────────────────────────
+ widgets, STC, commands (sync part)  ──►   asyncio loop: LSP/DAP/git/gh/mpremote
+                                    submit  subprocess pipes, file watching,
+                                   (coro)   index building, search
+                                    ◄──    results via Dispatcher.post(channel, fn)
+                                           (coalesced, time-sliced)
+                                           │
+                                           └► ThreadPoolExecutor for blocking/CPU work
+                                              (file reads, fuzzy scoring, ast parsing)
+```
+
+- `AsyncRuntime` owns the loop thread: `submit(coro) -> concurrent.futures.Future`,
+  `call_soon(fn)`, `shutdown()`. Started once in `__main__`.
+- `Dispatcher` (protocol in core, `WxDispatcher` in ui) moves work to the GUI thread:
+  - `post(fn)` — ordered, coalesced into batches; each flush runs ≤ ~6 ms, then reschedules the
+    rest (S4: one `CallAfter` per message drowns the loop; one giant batch stalls it).
+  - `post_latest(key, fn)` — latest-value-wins (diagnostics for a file, blame line, outline).
+  - Tests use a `ManualDispatcher` that runs callbacks on demand.
+- Services are `async` and never touch the GUI; UI code awaits nothing — it submits and receives
+  callbacks. Helper: `api.run_async(coro, on_done=…, on_error=…)`.
+- CPU-bound Python (fuzzy, ast outline) still holds the GIL. Keep each call short
+  (incremental narrowing, cancel on new query). Escalation path if it hurts: a worker process.
+- Cancellation: every request gets a token; new Ctrl+P query / new keystroke cancels stale work.
+
+## 4. Commands and keybindings
+
+```python
+@command("editor.select_all_occurrences", title="Selection: Select All Occurrences")
+def select_all_occurrences(ctx: TextContext, *, whole_word: bool | None = None) -> None: ...
+```
+
+- Command ids: dotted, `area.verb_object` (`editor.*`, `window.*`, `project.*`, `git.*`, …).
+- Three kinds: **application** (no window), **window** (gets `WindowContext`),
+  **text** (gets `TextContext` for the active view; all edits inside one undo group).
+- Registry stores metadata (title, category, args schema, `when` clause, `is_enabled`).
+  Palette = all commands with a title; menus = declarative menu spec referencing command ids.
+- Args are JSON-serialisable → keymaps, macros, palette history, and plugin calls use the same
+  format: `{"command": "editor.select_all_occurrences", "args": {}}`.
+- **Keymap** (`default_keymap.jsonc` → user → project): list of
+  `{"keys": ["ctrl+k", "ctrl+d"], "command": "...", "args": {...}, "when": "editor_focus && has_multiple_selections"}`.
+  Chord state machine and `when` evaluation live in `core/keymap.py` (pure, tested);
+  `ui` only translates wx key events to normalised key strings.
+- Last matching binding with a true `when` wins (later layers override earlier ones).
+
+## 5. Event bus
+
+- `EventBus.emit(event)` with typed dataclass events: `BufferOpened`, `BufferSaved`,
+  `BufferModified`, `SelectionChanged`, `ActiveViewChanged`, `ProjectSwitched`,
+  `SettingsChanged`, `WindowClosing`, …
+- Subscribers: `bus.on(BufferSaved, handler, debounce_ms=None)`. Handlers run on the thread
+  that emits (GUI for editor events). Exceptions are caught, logged, and reported once per
+  plugin (no editor crash).
+- High-frequency events (`BufferModified`, `SelectionChanged`) are debounced per subscriber;
+  LSP `didChange` uses its own change accumulator instead of per-keystroke events.
+
+## 6. Settings
+
+- Format: JSONC (comments + trailing commas). Read with our small `core/jsonc.py` (strip
+  comments/trailing commas, then `json.loads`; keeps error line/column). Written back with
+  stdlib `json` (only for files the app owns: sessions, state).
+- Shape: **nested namespaces** —
+  `{"editor": {"font_size": 11}}`, addressed as `get("editor.font_size")`. Top-level dotted
+  keys (`"editor.font_size": 11`) are accepted and merged into the tree. An object reached by
+  a full key path (e.g. `files.associations`) is a value: higher layers replace it whole.
+- Chain, low → high: default → user → default[syntax] → user[syntax] →
+  project → project[syntax]. Syntax sections: `"syntax": {"python": {"editor": {...}}}`,
+  `<user config>/syntax/python.jsonc`, project `"syntax"`. Views add view-local overrides
+  (toggle commands) on top.
+- `Settings.get(key, syntax=None)` resolves through layers; change notifications report leaf
+  paths (`editor.font_size`).
+- Hot reload: settings files are watched by the shared file watcher (§9a), reparse, diff keys,
+  emit `SettingsChanged(keys)`. Parse error → keep the old values and show an error with
+  line/column.
+
+## 7. Projects, sessions, hot exit
+
+- **Project** = a folder. Optional `.untitled/project.json` (+ `launch.json`). No config →
+  defaults. Recent projects list in user data.
+- **Session** per project, stored in `<user data>/sessions/<slug>-<hash(normalised path)>/`:
+  - `session.json`: layout (groups/splits), tabs (path or untitled id), per-view caret &
+    selections, first visible line, folds, sidebar state, active panel.
+  - `buffers/<id>.txt` (+ meta): content of **unsaved/dirty buffers** (hot exit).
+  - `buffers/<id>.undo`: that buffer's **undo/redo history** — Scintilla 5.0 has no undo
+    export, so `core/undo_journal.py` mirrors it from modification notifications and the view
+    replays it on restore (docs/dev/sessions.md).
+  - Written atomically (temp file + `os.replace`), periodically on idle (dirty buffers) and on
+    project switch / close. Never in the repo.
+- **Global session**: open projects, last active project, window geometry.
+- **Project switch** (target < 200 ms warm; measured ~80 ms, independent of the tab count):
+  every workspace owns its **own `EditorTabs`** (tabs, tab groups/splits, editors). Switching
+  saves the session in the background, *parks* the current workspace (notebook + file tree
+  hidden, not destroyed) and swaps in the target's notebook (`ui/workspace.py`,
+  `MainFrame.park_workspace/resume_workspace`). Parked tabs still receive file-watcher
+  events.
+- **Several projects work at the same time**: switching must
+  **never kill running terminal processes** — above all a Claude Code session in the middle
+  of a conversation. A workspace's resources fall into two classes with different rules:
+  1. **Parked UI + rebuildable caches** — the notebook/editors of a parked workspace, LSP
+     servers, the file index (`Application.indexes`). Governed by `projects.keep_warm`
+     (3, LRU): outside the warm set they may be put to sleep / freed and are rebuilt on
+     return (UI cold from the session on disk, servers restarted, index rebuilt).
+  2. **Pinned processes** — live terminal PTYs (planned; later possibly other long-lived
+     sessions, e.g. a debug session). A workspace with at least one live PTY is **pinned
+     alive**: LRU never frees it, regardless of `keep_warm` and of how many projects are
+     open. Its PTYs keep running in the background while it is parked; output is buffered
+     while the terminal isn't visible and replayed/repainted when the project comes back.
+     Its rebuildable resources (class 1) may still be released.
+  - Terminal processes die **only** on an explicit project close or app exit (with a
+    confirmation when Claude Code is running in it), **never on a switch**.
+  - Current status: no terminals exist yet, so today keep_warm frees whole parked
+    workspaces — correct for class 1 only; the pinning comes with the terminal.
+
+### Startup model
+
+**Skeleton first, progressive fill; nothing on the GUI thread touches the file system during
+restore.** `MainFrame` (no file access) → `Show()` → `workspace.load`: the session file
+(local) → `open_folder(restore=False)` shows the project name and starts a background read of
+`.untitled/project.json` + ignore rules (`ui/project_open.py`) → `restore()` adds **one
+`TabPlaceholder` per tab in a single Freeze/Thaw batch** (no stat, no read) → **first paint**.
+Then, as time-sliced dispatcher callbacks:
+1. the **active tab** is read off the GUI thread and built (`active_tab_editable`);
+2. minimap, outline, Markdown bar and LSP attach follow one turn later;
+3. when project.json arrives: the project settings layer, the project index (built in the
+   background), the file tree (listed in the background, remembered folders expanded) and
+   git status;
+4. hot-exit placeholders are realised one per turn; a background existence check drops tabs
+   whose file is gone (an unreachable location keeps them);
+5. language servers start for the active tab's language, off the GUI thread
+   (starting → initializing → `$/progress` → ready in the status field; LSP features say
+   "starting" meanwhile, the Outline uses its AST fallback);
+6. any other tab is built the first time it is shown (or `open_file` / Goto Anything on its
+   path).
+
+`frame.pages()` / `views()` / `all_views()` list **built** tabs only (LSP, git, debug, forge,
+watcher, minimap, outline never see a placeholder; a placeholder is never dirty); session
+capture (written back unchanged), Goto Anything's open files, tab closing (incl. Reopen
+Closed Tab), file-tree rename / delete and anything asking about unsaved changes also consult
+`frame.lazy`. Measured with `bench/startup.py [--project P --tabs N --expand …]` and
+`core/startup_trace.py` (marks, spans, stalls, `--stacks`); a test guards "no file-system
+call on the GUI thread during restore". A splash screen is not used (first paint ~10 ms
+after `Show()`).
+
+## 8. Buffers, documents, editor views
+
+- Scintilla owns the text (one `Document` per buffer, shared by every view and the minimap via
+  `SetDocPointer`). `core.Buffer` holds metadata and a `TextSource` protocol (implemented by the
+  ui adapter) for reading text/ranges, so core/services never import wx.
+- The ui adapter translates STC modification notifications into core `TextChange(start, end,
+  text, version)` events → LSP incremental sync, git gutter, outline invalidation.
+- **Positions**: Scintilla uses UTF-8 byte offsets. LSP defaults to UTF-16 code units — the
+  LSP layer negotiates `positionEncoding: "utf-8"` when the server supports it, otherwise converts
+  per line (`core/positions.py`, tested with non-BMP characters).
+- **Multi-selection**: `core/selection.py` implements the multi-selection rules over a minimal
+  `SelectionTarget` protocol (text access, list of `(anchor, caret)` ranges, set ranges, main
+  index). It keeps the selection-step history for Ctrl+U and the skip logic for Ctrl+K Ctrl+D.
+  - Alt+F3, empty selection → word under caret, **whole-word + case-sensitive**.
+  - Alt+F3 / Ctrl+D, non-empty selection → **literal, case-sensitive**.
+  - Scintilla is configured for typing/pasting into all carets
+    (`SetAdditionalSelectionTyping(True)`, `SetMultiPaste(EACH)`, rectangular modifier Alt).
+  - Text-editing commands iterate selections in reverse order inside one undo group
+    (`ReplaceSelection` only affects the main selection — S1).
+- **Large files**: above `large_file_threshold` (default 5 MB) — no LSP, no minimap, lexing
+  limited (idle styling `AFTERVISIBLE`); a status-bar badge says so. Loading > 1 MB happens off
+  the GUI thread (read + decode in executor; `SetText` itself is ~150–250 ms for 10 MB and is
+  shown with a progress indicator).
+- Minimap: second STC sharing the document, zoom −10, own style definitions; input swallowed
+  via event handlers — **never `SetReadOnly`** (it is a document flag, S2).
+
+## 9. Services
+
+All are asyncio classes with explicit lifecycle (`start/stop`), owned per project workspace
+where relevant, and exposing results via events/callbacks — never wx.
+
+- **process.py**: `asyncio.create_subprocess_exec` with `CREATE_NO_WINDOW` on Windows, line/
+  framed readers, timeouts, kill-tree on shutdown.
+- **search**: `rg --json` streaming into a results model; fallback: `os.scandir` walk + `re` in
+  the executor. `rg` lookup: `search.rg_path` setting → PATH → fallback (+ one-time notice).
+- **file_index**: initial list via `rg --files` (respects `.gitignore`) or scandir walk with
+  ignore rules; updated incrementally by the file watcher (§9a); feeds Goto Anything.
+- **lsp**: own client over stdio, in layers (decision 2026-11-27; was: "typed with
+  `lsprotocol`"):
+  - `services/lsp/jsonrpc.py` — sans-IO JSON-RPC 2.0: `Content-Length` framing, request id
+    correlation, notifications, server→client requests, batches, `$/cancelRequest`. Knows
+    nothing about LSP types (payloads are plain JSON values).
+  - `services/lsp/types.py` — hand-written `TypedDict`s for the LSP 3.17 subset we use,
+    copied from the spec (lsprotocol is the reference; a dev-only test checks our shapes
+    against it). Plain dicts at runtime: no dependency, no import cost.
+  - client / server registry / per-project pool on top, talking to the types module only
+    through its names, so swapping it for `lsprotocol` stays a one-module change.
+
+  Server definitions by language in settings (basedpyright, ruff server; later clangd). One
+  server pool per project, kept warm with the workspace.
+- **dap**: same JSON-RPC framing, DAP protocol; debugpy adapter; launch configs from
+  `.untitled/launch.json`.
+- **git**: `git` CLI (`status --porcelain=v2 -z`, `diff -U0`, `blame --porcelain`, `apply
+  --cached` for hunk staging). `pygit2` only if status proves too slow.
+- **forge**: one provider interface for code review hosting, picked per repository from
+  the git remote URL — **GitHub** via `gh api` / `gh pr`, **GitLab** (gitlab.com and
+  self-hosted, added 2026-11-27) via `glab api` / `glab mr`. Always the user's existing CLI
+  auth; no tokens stored. Shared model: change request (PR/MR), thread, comment, diff position.
+- **micropython**: `mpremote` subprocesses; REPL as a long-running process.
+
+## 9a. File watching and auto-reload
+
+Externally changed files must auto-reload **also on WSL (`\\wsl.localhost\…`, `\\wsl$\…`),
+UNC paths and network drives** — a watcher that relies on `ReadDirectoryChangesW` alone misses
+these, because it does not deliver notifications across the WSL 9P bridge or network shares.
+
+- `core/watch.py` (no wx): `FileWatcher` facade with two backends, chosen **per path**:
+  - **native** (local disks): `watchdog` observer (ReadDirectoryChangesW on Windows, inotify on
+    Linux). Events are debounced/coalesced, then verified by `stat`.
+  - **polling** (remote paths): `mtime + size` comparison on the async runtime. Interval
+    ~1 s for the active file, slower (e.g. 5 s, configurable) for other open buffers, project
+    tree polling much slower / on focus. Stats run in the executor (network `stat` can block).
+- Path classification `core/paths.classify(path) -> Local | Remote`: UNC prefix (`\\server\`,
+  incl. `\\wsl.localhost\`, `\\wsl$\`), or a drive letter whose `GetDriveType == DRIVE_REMOTE`.
+  The Windows call lives in a small platform package outside core (`untitled3000/platform/windows.py`, `ctypes`), behind
+  a portable function — core logic stays OS-neutral; Linux later: network filesystems from
+  `/proc/mounts` (nfs, cifs, 9p, fuse.sshfs).
+- Settings: `files.watch.poll_active_ms`, `files.watch.poll_background_ms`,
+  `files.watch.force_polling` (glob list).
+- Also on window activation: re-`stat` all open buffers (cheap safety net for both backends).
+- **Manual refresh**, independent of the watcher — for
+  cases the watcher misses (network share, WSL) or to force it:
+  - `sidebar.refresh_folder` (args: `{"path": "<folder>"}`, default = folder selected in the
+    tree): recursive rescan of that folder, rebuild of that tree branch (keeping expansion and
+    selection state), update of the file index for that subtree, re-`stat` of open buffers under
+    it (normal reload/conflict policy applies). Context menu on a folder: **Refresh Folder**.
+  - `project.refresh`: same for the whole project root (whole tree + whole index). Context menu
+    on the project root: **Refresh**.
+  - Both are ordinary named commands → in the palette and bindable; default key `F5` when the
+    sidebar has focus (refreshes the selected folder, or the whole project on the root).
+  - Rescan runs on the async runtime (scandir/rg in the executor), results applied via the
+    Dispatcher; a spinner on the branch while it runs; a new refresh of the same path cancels
+    the previous one.
+- Behaviour (in `core/buffer.py` reload policy, pure and tested):
+  - buffer **clean** + file changed → silent reload preserving carets/selections, scroll and folds
+    (map by line; keep positions clamped);
+  - buffer **dirty** + file changed → **conflict**: non-modal bar "File changed on disk" with
+    *Reload* / *Keep mine* / *Show diff*. **Never silently overwrite** either side;
+    saving while in conflict asks again.
+  - file deleted → mark buffer as "deleted on disk" (keep contents, dirty), never close the tab.
+  - our own saves are ignored (record mtime/size/hash after write).
+- Change detection compares content hash when mtime/size match is ambiguous (coarse mtime
+  resolution on some shares).
+
+## 9b. Claude Code integration (terminal + IDE bridge — planned)
+
+- **We host the real `claude` CLI** in the integrated terminal (planned: xterm.js in WebView2 +
+  ConPTY, a profile next to PowerShell / WSL); subscription auth stays in the CLI, no tokens
+  in the editor, we never call the API ourselves.
+- **The IDE bridge = the bridge Claude Code already looks for**, not a generic MCP server of our own
+  (redesigned 2026-11-28): an MCP server over a **localhost WebSocket** (127.0.0.1, random
+  port, per-session token) announced through Claude Code's lock-file discovery, exactly
+  like the VS Code / JetBrains integrations. Built as an internal plugin on the plugin API.
+  - Layers: `services/claude_bridge/` (wx-free: WebSocket server, MCP JSON-RPC, lock file,
+    protocol shapes — **one module to patch** when Claude Code changes the protocol) →
+    a UI adapter answering tools from the editor (open file, diff tab, selection, open
+    editors, diagnostics from the LSP store) and sending notifications (selection changed,
+    at_mention).
+  - When the editor starts `claude` itself it sets `CLAUDE_CODE_SSE_PORT` /
+    `ENABLE_IDE_INTEGRATION`, so the CLI connects without `/ide`; one bridge per workspace,
+    tied to the project's pinned-alive terminal (§7).
+  - "Ask Claude about this symbol": symbol range from LSP `documentSymbol` → at_mention over
+    the bridge + a preset prompt typed into that project's Claude Code PTY (only when it is
+    idle at its prompt; otherwise queue / warn).
+- **Projects inside WSL (planned):** the project root decides where shells
+  and Claude Code run. A pure resolver (`core/terminal_profiles.py`, wx-free) takes the
+  project root + settings + `.untitled/project.json` overrides and returns the profile to
+  start: for `\\wsl.localhost\<distro>\…` / `\\wsl$\<distro>\…` (`core/paths.wsl_parts` →
+  `(distro, linux_cwd)`) the default is `wsl.exe -d <distro> --cd <linux_cwd>` and Claude
+  Code is `wsl.exe -d <distro> --cd <linux_cwd> --exec <login shell> -lc claude` (the
+  distro's own CLI and auth — a login shell so the user's PATH from `~/.profile` /
+  nvm applies; to verify); for Windows drives PowerShell / the Windows `claude`. The
+  distribution always comes from the path, never from `wsl.exe`'s default. Overrides in
+  `.untitled/project.json` (`terminal.default_profile`, `terminal.claude_profile`) win over
+  the auto-default. Same rule as the git service (git runs inside the distro for WSL
+  repos): one path-translation module (`core/paths`) used by git, terminal and the
+  bridge, both directions, both UNC spellings.
+- **Bridge across WSL2:** a Claude Code inside WSL2 talks to the bridge in the Windows
+  process over the WSL2 ↔ Windows network boundary (NAT `localhostForwarding` or mirrored
+  networking; else the Windows host address) — bind address, lock-file location (the
+  distro's `~/.claude/ide/`) and Linux paths in the protocol are per-distro concerns of the
+  bridge.
+- **The seam terminal ↔ bridge (defined before either side is built).** A pure contract module (`core/claude_target.py`, wx-free):
+  - `ClaudeTarget` — project root, terminal / PTY id, pid, environment kind
+    (`windows` | `wsl` + distro + Linux cwd), bridge host / port / auth token, lock-file
+    path, a `PathMapper`; created by the terminal when it starts a Claude Code profile,
+    registered with the bridge **before** the process is spawned (the bridge runs first,
+    one per workspace, tied to the pinned-alive terminal of §7).
+  - Environment: `bridge.env_for(target)` → `CLAUDE_CODE_SSE_PORT`,
+    `ENABLE_IDE_INTEGRATION`, … — the PTY env block on Windows, `env K=V` / `WSLENV` on the
+    `wsl.exe` command line for WSL.
+  - Lock file: `%USERPROFILE%\.claude\ide\` on Windows; the distro's `~/.claude/ide/`
+    (through `\\wsl.localhost\<distro>\…`) for WSL, workspace folders as Linux paths.
+  - Transport: 127.0.0.1 on Windows and with WSL mirrored networking; with NAT the Windows
+    host address of the WSL VM, bound on that interface only (never 0.0.0.0); auth token
+    always; the host is written into that target's lock file.
+  - `PathMapper` (UNC ↔ Linux, both spellings; `core/paths`) for every protocol path.
+  - `terminal.send_to(target, text)` — prompt injection only when `claude` is idle at its
+    prompt (else queue / warn): the one way the action UI reaches a running `claude`.
+  - Packages: `services/terminal/` + `ui/terminal/` (terminal), `services/claude_bridge/` +
+    `ui/bridge/` (bridge + actions); `main_frame.py` gets extension points (panes, status
+    fields, context keys, project-switch hooks) first so the streams never edit it in
+    parallel.
+
+## 10. Plugin system
+
+- Location: `<user data>/plugins/<name>/` (a git clone of the plugin's repository) with a
+  manifest **`plugin.json`** in the repo root (JSONC tolerated):
+  `{"name", "version" (semver), "entry": "module:activate", "min_editor_version",
+  "activation": ["on_command:x", "on_syntax:python", "on_startup"], "contributes":
+  {"commands": [...], "keymap": [...], "settings": {...}}}`. v1: no external dependencies
+  (see the plugin manager below).
+- Lazy loading: contributions (command titles, keybindings) are read from the manifest
+  without importing the code; the module is imported on the first activation event.
+- `activate(api: PluginContext)`; everything registered through the context is disposed on
+  deactivate/reload (`ctx.subscriptions`).
+- `untitled3000.api` surface (v0, kept small): `command` decorator, `commands.execute`,
+  `events.on`, `settings.get`, `window` (active view, open file, show panel, status item,
+  quick panel), `view` (text, selections, insert/replace via text commands, gutter markers,
+  indicators, annotations), `run_async`, `log`.
+- Built-in plugins live in `untitled3000/plugins/` and use only `api` (enforced by an import
+  lint test).
+- Isolation: every plugin call is wrapped; errors go to a "Plugins" log panel. Plugins run
+  in-process (trusted, it's my editor); no sandbox.
+
+### Plugin manager (designed 2026-11-28 — minimal, git as the mechanism, no marketplace)
+
+- **Installed list**: `<user data>/plugins.json` — `{name: {"repo_url", "ref" (pinned tag or
+  branch), "enabled"}}`; the code lives in `<user data>/plugins/<name>/`. Enable / disable
+  without uninstalling (a disabled plugin's manifest isn't even read for contributions).
+- **Install** (`plugins.install_from_url`): `git clone` of the repo at a **pinned semver
+  tag** (default: the newest tag; a branch only when asked explicitly — never the moving
+  HEAD of the default branch). Fallback without git: download the release / tag **zip**
+  (GitHub / GitLab archive URL) and unpack. Validate the manifest (`name` matches,
+  `min_editor_version` ≤ ours, entry point exists) before enabling; on failure nothing is
+  left behind.
+- **Updates** (`plugins.check_updates`): after startup, **in the background**
+  (AsyncRuntime), `git ls-remote --tags` (or the GitHub API for zip installs) — no change to
+  any working tree — compare with the pinned tag (semver). **Never update silently**: a
+  notification "N plugins have updates" + an *Update* action (fetch + checkout of the new
+  tag, reload the plugin). Auto-update only as an explicit opt-in setting.
+- **Uninstall**: deactivate, remove the directory (to the Recycle Bin), drop the entry.
+- **Dependencies (v1)**: a plugin may import **only the standard library +
+  `untitled3000.api`** — the same rule as built-in plugins (import lint at load time warns).
+  PyPI dependencies (a venv per plugin vs a shared one) are a future extension.
+- **Trust**: a plugin is someone else's code with the editor's full rights → explicit
+  install, a pinned ref, no silent code updates; a permission / capability model later.
+  Optional central catalogue (one JSON in a repo listing available plugins + URLs) for
+  browsing — separate from the installed list; nice-to-have.
+- UI: commands `plugins.install_from_url`, `plugins.list` (pane: installed plugins,
+  enable / disable, update, uninstall), `plugins.check_updates` — palette, docstrings,
+  generated docs.
+
+## 11. UI composition
+
+- One `MainFrame`. **Layout = `wx.aui.AuiManager` with dockable panes**: the *center pane* is the editor area
+  (`ui/tabs.py` `EditorTabs`: our owner-drawn tab bar + tab groups, drag to split —
+  docs/dev/editor-tabs.md) + the find panel; every side panel is a
+  separate AUI pane — **file tree**, **code outline** (classes/methods/fields), **minimap**
+  (follows the active editor), **problems**, **git**, **find results**, **terminal** (planned).
+  Each pane: dockable left / right / bottom, detachable as a floating window, hideable; panes
+  docked on the same side can be stacked as tabs (file tree and outline are independent panes —
+  e.g. files left, outline right, or one tab stack).
+- **Pane layout is saved on two levels** (`ui/layout_keeper.py`, docs/dev/sessions.md):
+  - **Project open → per project**: `AuiManager.SavePerspective()` in the project's session
+    (`misc.pane_layout`), applied with `LoadPerspective()` on project switch / start-up.
+  - **No project → global default**: the layout of the no-project window is saved in the
+    user data dir (`<user data>/layout/default.perspective`), not in the scratch session.
+  - **Inheritance**: a project without its own saved layout is **seeded from the global
+    default** (not from hard-coded defaults); the hard-coded layout (`PaneManager`
+    `remember_default`) is only the seed of the global default itself (first run, or a
+    missing / unreadable file). "View: Reset Pane Layout" → back to the global default
+    (a separate command can reset the global default to the built-in one).
+  - **Full AUI state**: docking side / layer / row / position, sizes, tab stacks, visibility
+    **and floating windows' screen position, size and state** (the perspective string has
+    `floatx/floaty/floatw/floath`). On restore every floating window is validated against
+    the monitors connected *now* (`wx.Display`): a window that isn't on any monitor
+    (disconnected screen, lower resolution) is pulled back onto the primary display —
+    never restored off-screen.
+  - **When**: on every layout change (pane shown/hidden/docked/floated/moved/resized,
+    debounced ~1 s) and on project switch / close / app exit.
+  - Unknown or missing panes in a perspective are ignored, so saved layouts survive new
+    panes being added (new panes keep their default placement).
+- Every pane has a named toggle command (`view.toggle_<pane>`) in the palette with a key
+  binding; pane registration goes through one place (`ui/panes.py`) so plugins can add panes
+  later via the plugin API.
+- Panes built so far: AUI frame layout, file tree, minimap, find results, per-project
+  perspective, outline, problems, git, debugger, code review, MicroPython; the terminal is
+  planned.
+- Quick panel (palette, Goto Anything, project switcher) = one reusable borderless popup with a
+  text field + owner-drawn virtual list.
+- Themes: JSON colour scheme (TextMate-style scopes) mapped to STC styles per lexer; dark default.
+- DirectWrite rendering (`SetTechnology(STC_TECHNOLOGY_DIRECTWRITE)`) on Windows.
+
+## 12. Errors, logging, safety
+
+- `logging` to `<user log dir>/untitled3000.log` (rotating). Unhandled exceptions in wx handlers
+  are logged and shown non-modally, not crashing the app.
+- Hot-exit autosave of dirty buffers on idle (debounced) → even a crash loses at most seconds.
+- No secrets stored anywhere; GitHub through `gh`, GitLab through `glab`.
+
+## 13. Testing
+
+- `pytest` for core/services (no wx). Services tested against fakes (fake LSP server script,
+  temp git repos, fake `mpremote`).
+- A guard test asserts `core`/`services` import without wx.
+- UI features: manual click-test checklists; a few smoke tests that create
+  the frame headlessly where practical.
+- `bench/` scripts print measured values vs budgets.
+
+## 14. Decisions taken (2026-11-27)
+
+1. **wxPython 4.3.2** (wxWidgets 3.3.4, Scintilla 5.0.0); policy: newest stable dependencies.
+2. ripgrep is user-installed; app resolves `search.rg_path` → PATH → Python fallback.
+3. Alt+F3 / Ctrl+D on a non-empty selection: literal, always case-sensitive, not whole-word.

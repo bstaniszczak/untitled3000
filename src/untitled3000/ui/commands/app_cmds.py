@@ -1,0 +1,166 @@
+"""Application-level commands (palette, exit, about, log)."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import wx
+
+from untitled3000.core.commands import CommandContext, CommandSet
+from untitled3000.core.keymap import format_keys
+from untitled3000.core.paths import docs_dir
+from untitled3000.ui.palette import QuickItem
+
+commands = CommandSet(owner="builtin")
+
+
+@commands.command("palette.show_commands", title="Command Palette: Show")
+def show_commands(ctx: CommandContext) -> None:
+    """List every command with a title; Enter runs it."""
+    frame = ctx.window
+    app = ctx.app
+    run_ctx = frame.command_context("palette")
+    infos = app.registry.palette_commands(run_ctx)
+    rank = {cid: i for i, cid in enumerate(app.recent_commands)}
+    infos.sort(key=lambda c: (rank.get(c.id, len(rank)), c.title or ""))
+    items = []
+    for info in infos:
+        keys = app.keymap.keys_for(info.id)
+        items.append(QuickItem(info.title or info.id, format_keys(keys) if keys else "", info.id))
+
+    def run(item: QuickItem) -> None:
+        frame.run_command(item.payload, None, "palette")
+
+    frame.quick_panel().show(items, run, placeholder="Type a command…")
+
+
+@commands.command("app.exit", title="Application: Exit", kind="application")
+def exit_app(ctx: CommandContext) -> None:
+    """Close all windows and quit (asks about unsaved files)."""
+    for w in list(ctx.app.windows):
+        if not w.Close():
+            return
+
+
+@commands.command("app.about", title="Help: About Untitled 3000")
+def about(ctx: CommandContext) -> None:
+    """Show the logo, the author, the version and the versions of Python, wxPython, Scintilla
+    and, in an installed build, the bundled tools (ruff, basedpyright, Node.js, Python,
+    ripgrep, Git), with a button that copies them, e.g. for a bug report."""
+    from untitled3000.ui.about import AboutDialog
+
+    with AboutDialog(ctx.window) as dlg:
+        dlg.ShowModal()
+
+
+def _docs_dir() -> Path:
+    return docs_dir()  # the repository's docs/, or the copy bundled with an installed build
+
+
+@commands.command("help.open_docs", title="Help: Documentation")
+def open_docs(ctx: CommandContext, page: str = "README.md") -> None:
+    """Show a documentation page (default: the index) in the documentation tab: rendered
+    only, links between pages open in the same tab, ← / → (Alt+Left / Alt+Right) go back
+    and forward."""
+    path = _docs_dir() / page
+    if not path.exists():
+        ctx.window.show_error(f"Documentation not found: {path}")
+        return
+    ctx.window.open_docs(path)
+
+
+def _docs_page(ctx: CommandContext):
+    from untitled3000.ui.docs_viewer import DocsPage
+
+    nb = ctx.window.notebook
+    idx = nb.GetSelection()
+    page = nb.GetPage(idx) if idx >= 0 else None
+    return page if isinstance(page, DocsPage) else None
+
+
+@commands.command(
+    "docs.back", title="Help: Documentation Back", is_enabled=lambda c: _docs_page(c) is not None
+)
+def docs_back(ctx: CommandContext) -> None:
+    """Documentation tab: the previous page (like a browser's Back)."""
+    page = _docs_page(ctx)
+    if page is not None:
+        page.go_back()
+
+
+@commands.command(
+    "docs.forward",
+    title="Help: Documentation Forward",
+    is_enabled=lambda c: _docs_page(c) is not None,
+)
+def docs_forward(ctx: CommandContext) -> None:
+    """Documentation tab: the next page after going back."""
+    page = _docs_page(ctx)
+    if page is not None:
+        page.go_forward()
+
+
+@commands.command("help.edit_docs_page", title="Help: Open Documentation Source")
+def edit_docs_page(ctx: CommandContext, page: str = "README.md") -> None:
+    """Open a documentation page's Markdown source in a tab (instead of the rendered view)."""
+    path = _docs_dir() / page
+    if path.exists():
+        ctx.window.open_file(path)
+    else:
+        ctx.window.show_error(f"Documentation not found: {path}")
+
+
+@commands.command("help.command_reference", title="Help: Command Reference")
+def command_reference(ctx: CommandContext) -> None:
+    """Open the list of all commands with their ids, args and default keys."""
+    open_docs(ctx, "user/reference/commands.md")
+
+
+@commands.command("help.keybindings_guide", title="Help: Key Bindings Guide")
+def keybindings_guide(ctx: CommandContext) -> None:
+    """Open the guide explaining how to configure keyboard shortcuts."""
+    open_docs(ctx, "user/keybindings.md")
+
+
+@commands.command("help.settings_reference", title="Help: Settings Reference")
+def settings_reference(ctx: CommandContext) -> None:
+    """Open the list of all settings with defaults and descriptions."""
+    open_docs(ctx, "user/reference/settings.md")
+
+
+@commands.command("help.whats_new", title="Help: What's New")
+def whats_new(ctx: CommandContext) -> None:
+    """Show the changelog (CHANGELOG.md, shipped with the editor) in the documentation tab:
+    what changed in each version, newest first."""
+    ctx.app.updates.show_whats_new(ctx.window)
+
+
+@commands.command("help.check_for_updates", title="Help: Check for Updates…")
+def check_for_updates(ctx: CommandContext) -> None:
+    """Ask GitHub now whether a newer Untitled 3000 release exists (one anonymous request,
+    regardless of updates.check and the interval). Answers "You have the latest version",
+    opens the release notes with a Download button, or says why GitHub could not be
+    reached. Nothing is downloaded or installed."""
+    ctx.app.updates.check_now()
+
+
+@commands.command("app.open_log", title="Help: Open Log File")
+def open_log(ctx: CommandContext) -> None:
+    """Open the application log file in a tab."""
+    path = ctx.app.paths.log_dir / "untitled3000.log"
+    if path.exists():
+        ctx.window.open_file(path)
+    else:
+        ctx.window.show_error(f"No log file yet ({path})")
+
+
+@commands.command("app.open_data_folder", title="Help: Open Data Folder")
+def open_data_folder(ctx: CommandContext) -> None:
+    """Open the data folder (sessions, plugins) in the file manager."""
+    folder = ctx.app.paths.data_dir
+    if sys.platform == "win32":
+        os.startfile(folder)  # type: ignore[attr-defined]
+    else:
+        wx.LaunchDefaultApplication(str(folder))

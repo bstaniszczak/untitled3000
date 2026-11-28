@@ -1,0 +1,124 @@
+# Developer guide
+
+## Setup
+
+Requirements: Windows 10/11 (Linux and macOS too — see [packaging](packaging.md)), Python 3.12+, [uv](https://docs.astral.sh/uv/),
+ripgrep on PATH (optional — a Python fallback exists).
+
+```
+uv sync                                   # create .venv with all deps
+uv run untitled3000 [files|folder]        # run (add --debug for console logging)
+uv run pytest -q                          # all tests (core + GUI smoke, ~10 s)
+uv run ruff format src tests bench tools  # format
+uv run ruff check src tests bench tools   # lint
+uv run basedpyright src tests             # type check (wxPython ships stubs — keep ui/ clean)
+uv run python tools/gen_docs.py           # regenerate docs/user/reference/*
+uv run python tools/gen_preview_css.py    # regenerate data/preview/pygments.css
+uv run python bench/startup.py            # cold start budget (1.5 s)
+uv run python bench/keystroke.py 1        # keystroke budget (p95 < 16 ms)
+uv run python tests/manual/keys_typing.py # real-keyboard e2e check (needs focus)
+```
+
+All four checks (format, lint, types, tests) must be clean before a commit. No CI — run them
+locally. Automated runs must never touch the real config: set `U3K_HOME` to a temp dir (the
+test fixtures and benchmarks do).
+
+## Repository layout
+
+```
+src/untitled3000/
+  __main__.py        entry point (args, logging, wx.App, dark mode, main window)
+  core/              pure Python, NO wx (guard test): settings, jsonc, commands, keymap, when,
+                     events, async_bridge, selection, find, fuzzy, textfile, textops, syntax,
+                     theme, buffer, paths (incl. WSL path canonicalisation), log, session,
+                     undo_journal, markdown/ (preview), wsl (wsl.exe output), folder_choices
+                     (Open Folder entries)
+  services/          background services, NO wx (LSP/DAP/git/search/wsl discovery, plugin
+                     manager…)
+  api/               the plugin API (untitled3000.api) — the only editor module plugins use
+  plugins/           built-in plugins (plugin.json + code on the API only)
+  platform/          the only place allowed to call OS APIs (ctypes), behind portable functions
+                     (drive types, AltGr, job objects, pick_folder → winfolder: IFileOpenDialog
+                     via hand-written COM vtable calls; posixfs: network file systems on
+                     Linux / macOS; the installer's mutex; child environment of frozen
+                     builds)
+  ui/                thin wx layer: app (Application, WxDispatcher), main_frame, panes
+                     (AuiManager panes + per-project perspective), workspace (sessions, hot
+                     exit, warm workspaces), editor/ (view, page, styling, lexers), minimap
+                     (one pane following the active tab), palette (quick panel), goto_anything,
+                     find_panel, find_results, sidebar (file tree), folder_picker (Open
+                     Folder quick list + folder dialog), file_ops + tab_ops
+                     (context menu operations; pure parts in core/fileops), dialogs (modal
+                     questions, monkeypatched in tests), project_index, keys,
+                     context_keys, commands/ (built-ins)
+  data/              shipped defaults: default_settings.jsonc, default_keymap.jsonc,
+                     default_menu.jsonc, themes/, preview/ (Markdown preview page)
+tests/core/          unit tests (no wx)        tests/ui/   GUI smoke tests (real MainFrame)
+tests/manual/        scripts needing a real desktop     bench/   performance budgets
+tools/               gen_docs.py                        spikes/  throwaway experiments
+docs/                user and developer documentation (user/reference is generated)
+```
+
+Design and rationale: [ARCHITECTURE.md](../../ARCHITECTURE.md). Known pitfalls of wx /
+Scintilla / Windows are described next to the code they affect (see [commands](commands.md)
+for keyboard handling, selections and menus) — read those notes before touching them.
+
+## Rules of thumb
+
+1. **GUI thread never blocks** — file I/O, subprocesses, directory listings go through the
+   async runtime ([threading](threading.md)).
+2. **Everything is a command** — a feature without a command is not done
+   ([commands](commands.md)). Commands need a title (if user-facing) and a docstring.
+3. **Core is wx-free** and tested; `ui/` stays thin.
+4. **Docs are part of the change**: new command → docstring; new setting → `// description`
+   in `default_settings.jsonc`; new context key → `ui/context_keys.py`; then
+   `tools/gen_docs.py`. `tests/ui/test_docs.py` fails otherwise. Update the user guide pages
+   when behaviour changes.
+5. Commits: small, imperative subject ≤ 72 chars, the body explains why.
+6. Newest stable dependency versions; record new runtime deps + licence in
+   `THIRD-PARTY-NOTICES.md`.
+
+## Where to start reading
+
+`ui/main_frame.py` (window, key routing, open/save), `ui/editor/view.py` (Scintilla wrapper),
+`core/commands.py` + `core/keymap.py` (command/key model), `core/async_bridge.py`.
+Sessions, hot exit and the persistent undo history: [sessions](sessions.md).
+The editor area (our own tab bar, tab groups / splits, drag & drop):
+[editor-tabs](editor-tabs.md).
+
+Language servers (LSP client stack, positions contract, routing, adding a server):
+[lsp](lsp.md).
+
+Markdown preview (rendering engine, WebView page, JS API, CSP):
+[markdown-preview](markdown-preview.md).
+
+Git (CLI runner, command log, status / diff / staging patches / blame / branches /
+remotes, gutter line changes, conflict markers; the UI side: repository hub, per-window
+bridge, Changes pane): [git](git.md).
+
+Debugger (DAP client, sessions, debugpy, launch.json, breakpoint store, adapter abstraction;
+the UI side: per-window bridge, breakpoint margin, debug panes, keys): [debugger](debugger.md).
+
+C / C++ (clangd options and compile_commands discovery: [lsp → clangd](lsp.md#clangd-c--c);
+lldb-dap / gdb adapters, the Python DLL lldb needs on Windows, PDB vs DWARF, the launch
+`build` step: [debugger → C / C++](debugger.md#c--c-nativepy)).
+
+MicroPython (device thread, raw REPL protocol, operations, sync, tracebacks, fake board,
+the mpremote decision; the UI side: device bridge, REPL terminal, key routing, Device Files,
+edit on device): [micropython](micropython.md).
+
+Code review (forge: GitHub PRs via `gh`, GitLab MRs via `glab`; provider detection, CLI
+runner, shared model, line mapping between the review diff and the editor, the fake CLIs;
+the UI side: hub + per-window bridge, review threads as annotations, the Code Review pane,
+dialogs, status bar): [forge](forge.md).
+
+Plugins (the API `untitled3000.api`, manifests, the host: lazy activation, contributions,
+isolation, the Plugins log; the manager: install from git at a semver tag, update check,
+`plugins.json`; built-in plugins in `untitled3000/plugins/`): [plugins](plugins.md).
+
+Packaging (PyInstaller spec, Windows installer, Linux AppImage, macOS .dmg, updates in
+place, `--self-test`, what is OS-specific and where; releases: changelog, tags,
+`tools/release_check.py`): [packaging](packaging.md).
+
+Update check and What's new (the GitHub Releases request, ETag, interval and state, the
+status-bar notices, the Keep a Changelog parser): [updates](updates.md).

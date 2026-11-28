@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import pytest
+
+from untitled3000.core import jsonc
+from untitled3000.core.jsonc_edit import append_items, find_values, parse, set_member
+from untitled3000.core.settings import normalize_tree
+
+USER = """// my settings
+{
+  // the font
+  "editor": {
+    "font_size": 11, // small
+    "rulers": [80],
+  },
+  "theme": "untitled-dark"
+}
+"""
+
+
+def tree(text: str) -> dict:
+    return normalize_tree(jsonc.loads(text))
+
+
+def test_parse_spans() -> None:
+    root = parse(USER)
+    assert root is not None and root.kind == "object"
+    assert [m.key for m in root.members] == ["editor", "theme"]
+    editor = root.members[0].value
+    assert USER[editor.members[0].value.start : editor.members[0].value.end] == "11"
+    assert root.members[0].comma is not None and root.members[1].comma is None
+
+
+@pytest.mark.parametrize("text", ["", "  \n", "// only a comment\n"])
+def test_parse_empty(text: str) -> None:
+    assert parse(text) is None
+
+
+@pytest.mark.parametrize("bad", ["{", '{"a" 1}', "[1 2]", "{} x", '{"a": tru}', "/* open"])
+def test_parse_errors(bad: str) -> None:
+    with pytest.raises(jsonc.JsoncError):
+        parse(bad)
+
+
+def test_replace_existing_value_keeps_comments() -> None:
+    out = set_member(USER, ["editor", "font_size"], 13, note="ignored for replacements")
+    assert '"font_size": 13, // small' in out
+    assert "// the font" in out and "// my settings" in out
+    assert tree(out)["editor"] == {"font_size": 13, "rulers": [80]}
+
+
+def test_replace_every_spelling() -> None:
+    text = '{\n  "editor": {"tab_size": 2},\n  "editor.tab_size": 3,\n}\n'
+    out = set_member(text, ["editor", "tab_size"], 8)
+    assert len(find_values(out, ["editor", "tab_size"])) == 2
+    assert tree(out)["editor"]["tab_size"] == 8
+
+
+def test_insert_into_existing_namespace_with_note() -> None:
+    out = set_member(USER, ["editor", "word_wrap"], True, note="imported: word_wrap")
+    assert '    "word_wrap": true, // imported: word_wrap\n  },' in out
+    assert tree(out)["editor"]["word_wrap"] is True
+
+
+def test_insert_new_namespace_multiline_then_extend_it() -> None:
+    out = set_member(USER, ["files", "default_eol"], "\n", note="n1")
+    out = set_member(out, ["files", "atomic_save"], False, note="n2")
+    # the last member had no trailing comma: one is added, the new member gets none
+    assert '"theme": "untitled-dark",\n  "files": {\n' in out
+    assert '"default_eol": "\\n", // n1\n    "atomic_save": false, // n2\n  }\n}' in out
+    assert tree(out)["files"] == {"default_eol": "\n", "atomic_save": False}
+
+
+def test_insert_deep_path() -> None:
+    out = set_member("{}", ["a", "b", "c"], [1, 2], note="x")
+    assert jsonc.loads(out) == {"a": {"b": {"c": [1, 2]}}}
+    assert '"c": [1, 2], // x' in out
+
+
+def test_empty_text_becomes_object() -> None:
+    out = set_member("// header only\n", ["theme"], "x")
+    assert out.startswith("// header only\n{")
+    assert jsonc.loads(out) == {"theme": "x"}
+
+
+def test_one_line_object_gets_a_line_break_before_its_bracket() -> None:
+    out = set_member('{"editor": {"rulers": [1]}}', ["editor", "font_size"], 9, note="n")
+    assert jsonc.loads(out) == {"editor": {"rulers": [1], "font_size": 9}}
+
+
+def test_dotted_top_level_key_is_found() -> None:
+    out = set_member('{ "editor.font_size": 10 }', ["editor", "font_size"], 12)
+    assert jsonc.loads(out) == {"editor.font_size": 12}
+
+
+def test_crlf_is_kept() -> None:
+    text = USER.replace("\n", "\r\n")
+    out = set_member(text, ["editor", "word_wrap"], True, note="n")
+    assert "\n" not in out.replace("\r\n", "")
+    assert tree(out)["editor"]["word_wrap"] is True
+
+
+def test_non_object_root_is_refused() -> None:
+    with pytest.raises(jsonc.JsoncError):
+        set_member("[]", ["a"], 1)
+
+
+def test_append_items_after_trailing_comment() -> None:
+    text = '// keys\n[\n  { "keys": ["a"] }, // first\n]\n'
+    out = append_items(text, ['{ "keys": ["b"] }', '{ "keys": ["c"] }'], header="imported")
+    assert out == (
+        '// keys\n[\n  { "keys": ["a"] }, // first\n  // imported\n'
+        '  { "keys": ["b"] },\n  { "keys": ["c"] },\n]\n'
+    )
+    assert len(jsonc.loads(out)) == 3
+
+
+def test_append_items_to_empty_list_and_empty_text() -> None:
+    template = "// header\n[\n]\n"
+    out = append_items(template, ['{ "x": 1 }'], header="h")
+    assert jsonc.loads(out) == [{"x": 1}]
+    assert "// header" in out and "  // h\n" in out
+    assert jsonc.loads(append_items("", ["1", "2"])) == [1, 2]
+    assert jsonc.loads(append_items("[]", ["1"])) == [1]
+    assert append_items("[1]", []) == "[1]"
+
+
+def test_append_items_without_trailing_comma() -> None:
+    out = append_items("[\n  1\n]", ["2"])
+    assert out == "[\n  1,\n  2\n]"

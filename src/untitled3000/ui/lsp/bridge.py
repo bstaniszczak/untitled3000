@@ -1,0 +1,384 @@
+"""Per-window LSP bridge: editor views ↔ the project's ``LspManager`` (via ``LspHub``).
+
+* ``attach(view)`` opens the document on the project's servers when a server handles its
+  syntax (not for untitled tabs, large files or with ``lsp.enabled`` off) and forwards every
+  modification (``EditorView.on_text_changed`` → ``manager.change``); ``detach`` closes it.
+  The frame calls these on open / restore / save / syntax change / close / workspace free.
+* Diagnostics from the project's ``DiagnosticStore`` become squiggles + gutter markers
+  (``ui/editor/decorations.py``), repainted per view shortly after a change.
+* The status bar field ``SB_LSP`` shows the active project's servers through their start
+  (starting → initializing → ``$/progress`` → ready, ``ui/lsp/status.py``); clicking it
+  offers the server details (``show_details``), Problems and a restart.
+* Servers start when the first document of their language is attached — after the first
+  paint, never blocking: requests wait for a starting server inside the manager, the
+  Outline uses the editor's own parser until the server is ready.
+
+Positions to and from the manager are UTF-8 ``(line, byte column)`` (docs/dev/lsp.md).
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from untitled3000.core.disposable import Disposable
+from untitled3000.core.textpos import Pos
+from untitled3000.services.lsp.uris import path_to_uri, uri_key
+from untitled3000.ui.editor import decorations, tips
+
+if TYPE_CHECKING:
+    from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.lsp.features import LspFeatures
+    from untitled3000.ui.lsp.hub import LspHub, ProjectLsp
+    from untitled3000.ui.main_frame import MainFrame
+
+log = logging.getLogger(__name__)
+
+REPAINT_DELAY = 0.12  # s — coalesce diagnostics bursts per view
+
+
+@dataclass
+class ViewDoc:
+    """LSP state of one attached view (``EditorView.lsp_doc``)."""
+
+    project: ProjectLsp
+    uri: str
+    language: str
+    path: Path
+
+    @property
+    def manager(self) -> Any:
+        return self.project.manager
+
+
+def lsp_position(pos: Pos) -> dict[str, int]:
+    return {"line": pos.line, "character": pos.col}
+
+
+class LspBridge:
+    def __init__(self, frame: MainFrame) -> None:
+        self.frame = frame
+        self.hub: LspHub = frame.app.lsp
+        self._store_subs: dict[int, Disposable] = {}  # id(project) → subscription
+        self.hub.listeners.append(self._on_project_state)
+        self._features: LspFeatures | None = None
+        self._status_timer: Any = None  # re-render of the status field (dots, "ready")
+        self._tick = 0
+        self._starting: dict[int, bool] = {}  # id(project) → had servers starting
+        self.hub.edit_handler = lambda proj, req: self.features.apply_edit_request(proj, req)
+        frame.symbols.lsp = self.document_symbols  # Outline pane + Goto "@"
+        from untitled3000.ui.lsp.hub import warm_up
+
+        app = frame.app
+
+        def warm() -> None:
+            if app.runtime.running and self.frame:  # not after shutdown (short test runs)
+                app.runtime.run_blocking(warm_up)  # import the LSP stack off the GUI thread
+
+        app.dispatcher.call_later(1.0, warm)
+
+    @property
+    def features(self) -> LspFeatures:
+        """Completion, hover, navigation … (created on first use: keeps startup lean)."""
+        if self._features is None:
+            from untitled3000.ui.lsp.features import LspFeatures
+
+            self._features = LspFeatures(self.frame, self)
+        return self._features
+
+    def completion_visible(self) -> bool:
+        return self._features is not None and self._features.completion_visible()
+
+    def dismiss(self) -> None:
+        if self._features is not None:
+            self._features.dismiss()
+
+    def caret_moved(self, view: EditorView) -> None:
+        if self._features is not None:
+            self._features.caret_moved(view)
+
+    def hide_popups(self) -> None:
+        """Completion list, signature and hover tips (project switch, window deactivated)."""
+        if self._features is not None:
+            self._features.dismiss()
+            self._features.hide_hover()
+
+    # -- documents --------------------------------------------------------------------------
+    def root_for(self, path: Path) -> Path:
+        root = self.frame.project_root
+        if root is not None:
+            try:
+                path.relative_to(root)
+                return root
+            except ValueError:
+                pass
+        return path.parent
+
+    def wants(self, view: EditorView) -> bool:
+        path = view.buffer.path
+        return (
+            path is not None
+            and self.hub.enabled()
+            and self.hub.handles(view.buffer.syntax)
+            and not view.is_large()
+        )
+
+    def attach(self, view: EditorView) -> None:
+        """Open ``view``'s document on its project's servers (idempotent; re-opens when the
+        path or syntax changed)."""
+        doc: ViewDoc | None = view.lsp_doc
+        path = view.buffer.path
+        if doc is not None and (doc.path != path or doc.language != view.buffer.syntax):
+            self.detach(view)
+            doc = None
+        if doc is not None or not self.wants(view):
+            return
+        assert path is not None
+        proj = self.hub.project(self.root_for(path))
+        uri = path_to_uri(path)
+        doc = ViewDoc(proj, uri, view.buffer.syntax, path)
+        view.lsp_doc = doc
+        self.hub.doc_opened(proj, uri, view)
+        proj.manager.open(uri, doc.language, view.GetText())
+        view.on_text_changed = self._on_text_changed
+        self.features.view_attached(view)
+        self._watch_store(proj)
+        decorations.define(view, self.frame.app.theme)
+        tips.define(view, self.frame.app.theme)
+        self.repaint(view)
+        self.sync_problems()
+        self.update_status()
+
+    def detach(self, view: EditorView) -> None:
+        doc: ViewDoc | None = getattr(view, "lsp_doc", None)
+        if doc is None:
+            return
+        view.lsp_doc = None
+        view.on_text_changed = None
+        self.features.view_detached(view)
+        if view:
+            decorations.clear(view)
+        try:
+            doc.manager.close(doc.uri)
+        finally:
+            self.hub.doc_closed(doc.project, doc.uri)
+        self.sync_problems()
+        self.update_status()
+
+    def saved(self, view: EditorView) -> None:
+        doc: ViewDoc | None = view.lsp_doc
+        if doc is not None and doc.path == view.buffer.path and doc.language == view.buffer.syntax:
+            doc.manager.save(doc.uri)
+        else:
+            self.attach(view)
+
+    def reconfigured(self, view: EditorView) -> None:
+        """Settings / theme / syntax re-applied: re-define styles, re-open on syntax change."""
+        if view.lsp_doc is not None and not self.wants(view):  # lsp.enabled off, large …
+            self.detach(view)
+            return
+        if view.lsp_doc is not None:
+            decorations.define(view, self.frame.app.theme)
+            tips.define(view, self.frame.app.theme)
+        self.attach(view)
+
+    def settings_changed(self) -> None:
+        for view in self.frame.all_views():
+            if view.lsp_doc is not None and not self.wants(view):
+                self.detach(view)
+            else:
+                self.attach(view)
+
+    def _on_text_changed(self, view: EditorView, line: int, col: int, d: str, i: str) -> None:
+        doc: ViewDoc | None = view.lsp_doc
+        if doc is not None:
+            doc.manager.change(doc.uri, line, col, d, i)
+            self.features.text_changed(view)
+
+    def document_symbols(self, view: EditorView) -> concurrent.futures.Future[Any] | None:
+        """Future of ``core.symbols.Symbol`` objects from the server, or None (no server)."""
+        doc: ViewDoc | None = view.lsp_doc
+        if doc is None or doc.project.starting():
+            return None  # still starting: the Outline uses the editor's own parser meanwhile
+        from untitled3000.core.symbols import from_document_symbols
+
+        out: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        raw = doc.manager.document_symbols(doc.uri)
+
+        def done(f: concurrent.futures.Future[Any]) -> None:
+            if f.cancelled():
+                out.cancel()
+            elif f.exception() is not None:
+                out.set_exception(f.exception())  # type: ignore[arg-type]
+            else:
+                try:
+                    out.set_result(from_document_symbols(f.result()))
+                except Exception as e:
+                    out.set_exception(e)
+
+        raw.add_done_callback(done)
+        return out
+
+    # -- diagnostics ------------------------------------------------------------------------
+    def _watch_store(self, proj: ProjectLsp) -> None:
+        if id(proj) in self._store_subs:
+            return
+        self._store_subs[id(proj)] = proj.store.subscribe(
+            lambda uris, p=proj: self._diagnostics_changed(p, uris)
+        )
+
+    def _diagnostics_changed(self, proj: ProjectLsp, uris: frozenset[str]) -> None:
+        keys = {uri_key(u) for u in uris}
+        for view in self.frame.all_views():
+            doc: ViewDoc | None = view.lsp_doc
+            if doc is not None and doc.project is proj and uri_key(doc.uri) in keys:
+                self.frame.app.dispatcher.post_latest(
+                    ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
+                )
+        self.update_status()
+
+    def repaint(self, view: EditorView) -> None:
+        if not view:
+            return
+        doc: ViewDoc | None = view.lsp_doc
+        if doc is None:
+            return
+        marks = [
+            (
+                view.offset_of(d.range.start),
+                view.offset_of(d.range.end),
+                int(d.severity),
+                d.unnecessary,
+            )
+            for d in doc.project.store.get(doc.uri)
+        ]
+        decorations.show(view, marks)
+
+    def diagnostics_at(self, view: EditorView, pos: Pos) -> list[Any]:
+        doc: ViewDoc | None = view.lsp_doc
+        return doc.project.store.at(doc.uri, pos) if doc is not None else []
+
+    def active_project(self) -> ProjectLsp | None:
+        view = self.frame.active_view()
+        if view is not None and view.lsp_doc is not None:
+            return view.lsp_doc.project
+        return self.hub.project_of(self.frame.project_root)
+
+    def sync_problems(self) -> None:
+        proj = self.active_project()
+        pane = self.frame.problems
+        if proj is None:
+            if pane.store is not None and self.frame.project_root is None:
+                pane.set_store(None)
+            return
+        if pane.store is not proj.store:
+            pane.set_store(proj.store, str(proj.root))
+
+    # -- status -----------------------------------------------------------------------------
+    def _on_project_state(self, proj: ProjectLsp) -> None:
+        if self.frame:
+            starting = bool(proj.starting())
+            if self._starting.get(id(proj)) and not starting:
+                self._servers_ready(proj)
+            self._starting[id(proj)] = starting
+            self.update_status()
+            if not proj.docs:  # released: forget its store subscription
+                self._starting.pop(id(proj), None)
+                sub = self._store_subs.pop(id(proj), None)
+                if sub is not None:
+                    sub.dispose()
+
+    def _servers_ready(self, proj: ProjectLsp) -> None:
+        """Every server of ``proj`` is up: the Outline switches to the server's symbols."""
+        view = self.frame.active_view()
+        if view is not None and view.lsp_doc is not None and view.lsp_doc.project is proj:
+            self.frame.symbols.forget(view)
+            self.frame.outline.refresh()
+
+    def update_status(self) -> None:
+        frame = self.frame
+        if not frame or frame.IsBeingDeleted():
+            return
+        proj = self.active_project()
+        st = proj.status(tick=self._tick) if proj is not None else None
+        text = st.text if st is not None else ""
+        if proj is not None:
+            c = proj.store.counts()
+            if c.errors or c.warnings:
+                text = f"✕ {c.errors}  ⚠ {c.warnings}   {text}".rstrip()
+        frame.set_lsp_status(text)
+        if self._status_timer is not None:
+            self._status_timer.cancel()
+            self._status_timer = None
+        if st is not None and st.refresh_in is not None:
+
+            def again() -> None:
+                self._status_timer = None
+                self._tick += 1
+                self.update_status()
+
+            self._status_timer = frame.app.dispatcher.call_later(st.refresh_in, again)
+
+    def status_menu(self) -> list[tuple[str, str]]:
+        """Click on the LSP status field: (label, command id)."""
+        return [
+            ("Language Servers…", "lsp.show_servers"),
+            ("Problems", "view.show_problems"),
+            ("Restart Language Servers", "lsp.restart_servers"),
+        ]
+
+    def show_details(self) -> None:
+        """The active project's servers (state, pid, command, version, log, stderr) in a
+        read-only tab — what to look at when a server does not start or misbehaves."""
+        frame = self.frame
+        proj = self.active_project()
+        if proj is None:
+            frame.set_status_message("No language server runs for this project (yet)")
+            return
+        from untitled3000.ui.lsp.status import details_text
+
+        def arrived(f: concurrent.futures.Future[Any]) -> None:
+            def show() -> None:
+                if not frame:
+                    return
+                try:
+                    servers = f.result()
+                except Exception as e:
+                    frame.show_error(f"Language server details: {e}")
+                    return
+                text = details_text(
+                    str(proj.root),
+                    servers,
+                    progress=list(proj.progress.values()),
+                    logs=proj.logs,
+                    messages={k: v.message for k, v in proj.states.items()},
+                )
+                view = frame.new_file()
+                view.buffer.title = "Language Servers"
+                view.SetText(text)
+                view.SetSavePoint()
+                view.EmptyUndoBuffer()
+                view.SetReadOnly(True)
+                frame._update_tab(view)
+
+            frame.app.dispatcher.post(show)
+
+        proj.manager.describe().add_done_callback(arrived)
+
+    def active_changed(self) -> None:
+        self.hide_popups()
+        self.sync_problems()
+        self.update_status()
+
+    def close(self) -> None:
+        if self._status_timer is not None:
+            self._status_timer.cancel()
+            self._status_timer = None
+        for sub in self._store_subs.values():
+            sub.dispose()
+        self._store_subs.clear()
+        if self._on_project_state in self.hub.listeners:
+            self.hub.listeners.remove(self._on_project_state)

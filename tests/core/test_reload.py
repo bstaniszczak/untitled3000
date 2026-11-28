@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import random
+from pathlib import Path
+
+import pytest
+
+from untitled3000.core.reload import (
+    LineMap,
+    ReloadAction,
+    content_hash,
+    decide,
+    file_hash,
+    map_line,
+    mtime_ambiguous,
+)
+from untitled3000.core.watch import Changed, Created, Deleted
+
+P = Path("f.txt")
+
+
+# --- decide -----------------------------------------------------------------------------------
+
+
+def test_decide_clean_changed_reloads() -> None:
+    assert decide(False, 1, 10, Changed(P, 2, 10)) is ReloadAction.RELOAD
+    assert decide(False, 1, 10, Changed(P, 1, 11)) is ReloadAction.RELOAD
+
+
+def test_decide_dirty_changed_conflicts() -> None:
+    assert decide(True, 1, 10, Changed(P, 2, 12)) is ReloadAction.CONFLICT
+
+
+def test_decide_same_state_is_none() -> None:
+    assert decide(False, 5, 10, Changed(P, 5, 10)) is ReloadAction.NONE
+    assert decide(True, 5, 10, Changed(P, 5, 10)) is ReloadAction.NONE
+
+
+def test_decide_deleted() -> None:
+    assert decide(False, 5, 10, Deleted(P)) is ReloadAction.DELETED
+    assert decide(True, 5, 10, Deleted(P)) is ReloadAction.DELETED
+
+
+def test_decide_created_after_delete() -> None:
+    # buffer kept the text of a deleted file (dirty) → file reappears → conflict
+    assert decide(True, None, None, Created(P, 7, 3)) is ReloadAction.CONFLICT
+    assert decide(False, None, None, Created(P, 7, 3)) is ReloadAction.RELOAD
+
+
+def test_decide_hash_tie_breaker() -> None:
+    a, b = content_hash(b"aaa"), content_hash(b"bbb")
+    # same mtime/size but different content (coarse mtime) → change
+    assert decide(False, 5, 3, Changed(P, 5, 3), known_hash=a, disk_hash=b) is ReloadAction.RELOAD
+    # touched (new mtime) but identical content → nothing to do
+    assert decide(True, 5, 3, Changed(P, 9, 3), known_hash=a, disk_hash=a) is ReloadAction.NONE
+    # only one hash → falls back to mtime/size
+    assert decide(False, 5, 3, Changed(P, 5, 3), known_hash=a) is ReloadAction.NONE
+
+
+def test_mtime_ambiguous() -> None:
+    s = 1_000_000_000
+    assert mtime_ambiguous(100 * s, 101 * s)  # modified 1 s before the snapshot
+    assert not mtime_ambiguous(100 * s, 103 * s)
+    assert mtime_ambiguous(100 * s, 99 * s)  # mtime in the future (clock skew)
+    assert not mtime_ambiguous(100 * s, 100 * s + 10, granularity_ns=1)
+
+
+def test_file_hash_matches_content_hash(tmp_path: Path) -> None:
+    f = tmp_path / "x.bin"
+    data = bytes(range(256)) * 5000
+    f.write_bytes(data)
+    assert file_hash(f, chunk=4096) == content_hash(data)
+
+
+# --- line mapping -----------------------------------------------------------------------------
+
+
+def lines(n: int, prefix: str = "line") -> list[str]:
+    return [f"{prefix} {i}\n" for i in range(n)]
+
+
+def test_identical_text_maps_identity() -> None:
+    old = lines(10)
+    m = LineMap(old, list(old))
+    assert [m(i) for i in range(10)] == list(range(10))
+
+
+def test_insertion_above_caret_shifts_down() -> None:
+    old = lines(10)
+    new = [*old[:2], "new a\n", "new b\n", "new c\n", *old[2:]]
+    assert map_line(old, new, 5) == 8
+    assert map_line(old, new, 1) == 1  # above the insertion: unchanged
+    assert map_line(old, new, 2) == 5
+
+
+def test_deletion_above_caret_shifts_up() -> None:
+    old = lines(10)
+    new = old[:2] + old[5:]
+    assert map_line(old, new, 7) == 4
+    assert map_line(old, new, 0) == 0
+
+
+def test_caret_inside_deleted_block_goes_to_following_line() -> None:
+    old = lines(10)
+    new = old[:3] + old[6:]
+    assert new[map_line(old, new, 4)] == "line 6\n"
+
+
+def test_caret_inside_replaced_block_keeps_offset_clamped() -> None:
+    old = lines(10)
+    new = [*old[:3], "x\n", "y\n", *old[7:]]  # 4 lines (3..6) replaced by 2
+    assert map_line(old, new, 3) == 3
+    assert map_line(old, new, 4) == 4
+    assert map_line(old, new, 6) == 4  # clamped to the replacement
+    assert map_line(old, new, 7) == 5
+
+
+def test_edit_on_caret_line_keeps_line() -> None:
+    old = lines(10)
+    new = list(old)
+    new[4] = "line 4 edited\n"
+    assert map_line(old, new, 4) == 4
+
+
+def test_completely_different_file_clamps() -> None:
+    old = lines(100)
+    new = lines(5, "other")
+    for line in (0, 3, 50, 99):
+        assert 0 <= map_line(old, new, line) < 5
+    assert map_line(old, new, 2) == 2
+
+
+def test_out_of_range_and_empty_inputs() -> None:
+    old = lines(5)
+    assert map_line(old, old, 99) == 4
+    assert map_line(old, old, -3) == 0
+    assert map_line(old, [], 3) == 0
+    assert map_line([], lines(3), 0) == 0
+    assert map_line([], [], 0) == 0
+
+
+def test_truncated_file_clamps_to_last_line() -> None:
+    old = lines(20)
+    new = old[:5]
+    assert map_line(old, new, 15) == 4
+
+
+def test_map_is_monotonic_and_in_range_random() -> None:
+    rnd = random.Random(1234)
+    for _ in range(50):
+        old = [f"{rnd.randrange(20)}\n" for _ in range(rnd.randrange(0, 60))]
+        new = list(old)
+        for _ in range(rnd.randrange(0, 6)):
+            op = rnd.randrange(3)
+            pos = rnd.randrange(len(new) + 1)
+            if op == 0:
+                new.insert(pos, f"ins {rnd.random()}\n")
+            elif op == 1 and new:
+                del new[min(pos, len(new) - 1)]
+            elif new:
+                new[min(pos, len(new) - 1)] = "changed\n"
+        m = LineMap(old, new)
+        mapped = [m(i) for i in range(len(old))]
+        assert all(0 <= x < max(1, len(new)) for x in mapped)
+        assert mapped == sorted(mapped)
+
+
+@pytest.mark.parametrize("n", [20_000])
+def test_large_file_small_edit_is_fast(n: int) -> None:
+    import time
+
+    old = lines(n)
+    new = [*old[:100], "inserted\n", *old[100:]]
+    t = time.perf_counter()
+    m = LineMap(old, new)
+    assert m(n - 1) == n
+    assert time.perf_counter() - t < 0.5

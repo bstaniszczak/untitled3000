@@ -1,0 +1,114 @@
+# Commands, key bindings and menus
+
+## Defining a command
+
+Commands live in `ui/commands/*_cmds.py` (built-ins) and in plugins (through
+`untitled3000.api`, see [plugins](plugins.md)); built-ins are collected in a `CommandSet`:
+
+```python
+from untitled3000.core.commands import CommandContext, CommandSet
+
+commands = CommandSet(owner="builtin")
+
+@commands.command(
+    "editor.sort_lines",               # id: area.verb_object, unique, stable (users bind it)
+    title="Edit: Sort Lines",          # palette/menu text; "Category: Name". None = hidden
+    kind="text",                       # "application" | "window" | "text"
+    when="editor_focus",               # optional when-clause (context keys)
+    is_enabled=lambda c: c.view.GetLength() > 0,   # optional, greys out menu items
+    is_checked=None,                   # optional → menu item becomes a check item
+)
+def sort_lines(ctx: CommandContext, reverse: bool = False) -> None:
+    """Sort the selected lines (or the whole file) alphabetically."""   # REQUIRED: docs
+    ...
+```
+
+- The module's `commands` set must be registered in `ui/commands/__init__.py`.
+- **Arguments** are keyword parameters after `ctx`; they must be JSON-serialisable because
+  keymaps, menus and the palette pass them as JSON (`"args": {"reverse": true}`). Defaults
+  make them optional; wrong/unknown args raise `CommandArgsError` (shown in the status bar).
+- **Kinds**: `application` needs nothing; `window` needs `ctx.window` (the `MainFrame`);
+  `text` needs `ctx.view` (the active `EditorView`) and runs inside
+  `view.undo_group()` — the whole command is **one undo step**.
+- `ctx.source` is `"key"`, `"palette"`, `"menu"` or `"api"`. Palette runs are remembered for
+  the MRU order.
+- Exceptions inside a command are caught, logged and shown in the status bar — they never
+  crash the editor. Don't swallow them yourself unless you can handle them.
+- Pickers: use `ctx.window.quick_panel().show(items, on_select, placeholder=…)` with
+  `QuickItem(text, hint, payload)`; on selection re-run the command with explicit args
+  (see `file.save_with_encoding`) so the command stays scriptable/bindable.
+
+### Editing text from a command
+
+- Positions are **UTF-8 byte offsets** (Scintilla). Text from `GetText()` is `str`; use
+  `GetTextRaw()` (bytes) when computing positions, or the helpers in `core/find.py`.
+- Change selections only via `view.set_selections([(anchor, caret), …], main)` — Scintilla's
+  `SetSelection` alone keeps the other selections.
+- Iterate multiple selections from the **end** of the document backwards when editing, or
+  re-map positions (`core/textops.map_column`) afterwards.
+- Put the actual algorithm in `core/` as a pure function with tests; keep the command thin.
+
+## Key bindings
+
+Add defaults to `data/default_keymap.jsonc` (format: [user guide](../user/keybindings.md)).
+Use a `when` clause for editor-only keys (`"when": "editor_focus"`) so native widgets (text
+fields, the tree) keep their own behaviour.
+
+How keys flow: `MainFrame._on_char_hook` (wx `EVT_CHAR_HOOK`, sees every key first) →
+`ui/keys.key_from_event` (normalised string; AltGr letters → `None`) →
+`core/keymap.KeyResolver.feed` (chords + when) → `registry.execute` via `wx.CallAfter`.
+If nothing matches, the event is skipped to the focused widget.
+
+**Never** put real accelerators into menus: labels carry display-only shortcut text
+(`"Save\tCtrl+S" + U+2060` after the key). A real accelerator would bypass `when` clauses —
+an earlier bug made typing `x` run *Cut*.
+
+## Context keys (`when` clauses)
+
+Provided by `MainFrame.context_keys()`; every key must be documented in
+`ui/context_keys.py` (test-enforced). Keep them cheap to compute — they are evaluated on
+every key press.
+
+## Menus
+
+`data/default_menu.jsonc` lists command ids (and `"-"` separators); labels come from the
+command title without the `Category: ` prefix, shortcuts from the keymap. Enabled/checked
+state is refreshed when a menu opens (`EVT_MENU_OPEN`), not on idle.
+
+### Context menus (tabs, file tree)
+
+The tab menu (`ui/tab_ops.py`, `EditorTabs.on_tab_menu`) and the file tree menu
+(`Sidebar.menu_entries`) run ordinary commands, passing the clicked item as an argument
+(`tab.*`: `index` = page index in the shown notebook; `sidebar.*`: `path`) with
+`source="context_menu"`. Their `is_enabled` looks at the *active* tab / selection (palette,
+File menu), so it returns True for that source — the popup already enabled its items for
+the clicked item. Without the argument the commands fall back to the active tab
+(`tab.*`) or to the selected tree item when the tree has the focus, else the active tab's
+file (`sidebar_cmds.target`).
+
+Where the work lives:
+
+- `core/fileops.py` — pure / blocking helpers: name validation (Windows rules), path
+  remapping for renamed folders, create / rename without overwriting, `count_tree`,
+  `has_recycle_bin` (via `classify_path`), Send2Trash / permanent delete, readable errors.
+- `ui/file_ops.py` (`frame.file_ops`) — orchestration: runs the disk work on the async
+  runtime, then moves open buffers (watcher, LSP `attach` re-opens the new URI, git,
+  breakpoints via `debug.saved`), the file index, the tree and git status along.
+  Folder rename / delete first calls `FileWatcher.release_folder` — Windows refuses to
+  rename or delete a folder while a directory watch handle inside it is open.
+- `ui/tab_ops.py` — tab groups (`EditorTabs.group_pages(page)` → pages in display order,
+  [editor-tabs](editor-tabs.md)), the pure `select` model, batched close.
+- `ui/dialogs.py` — every modal question of these flows (and the frame's Save / Don't Save
+  / Save As), so tests monkeypatch them; call them as `dialogs.ask_…` (module attribute).
+
+Send2Trash on a UNC path (`\\localhost\c$\…` tested on Windows 11) returns success but the
+file is **gone, not in the Recycle Bin** — hence the remote-path branch with a second,
+explicit permanent-delete confirmation.
+
+## Checklist for a new command
+
+1. Pure logic in `core/` + unit tests.
+2. Command with title + docstring; register the set.
+3. Default key (optional) with a `when` clause; menu entry (optional).
+4. GUI smoke test in `tests/ui/test_smoke.py` if it touches the editor.
+5. `uv run python tools/gen_docs.py`; update the user guide page that describes the area.

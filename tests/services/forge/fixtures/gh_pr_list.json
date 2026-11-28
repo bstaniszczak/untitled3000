@@ -1,0 +1,123 @@
+{
+ "data": {
+  "repository": {
+   "pullRequests": {
+    "totalCount": 57,
+    "pageInfo": {
+     "hasNextPage": true,
+     "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0yN1QxODozNzo1N1rPAAAAAUlg0fM="
+    },
+    "nodes": [
+     {
+      "id": "PR_kwDODKw3uc75yy7C",
+      "number": 14044,
+      "title": "Fix the widget",
+      "body": "Comment text.",
+      "state": "OPEN",
+      "isDraft": true,
+      "url": "https://github.com/acme/widgets/pull/14044",
+      "createdAt": "2026-08-03T02:21:12Z",
+      "updatedAt": "2026-11-27T20:30:00Z",
+      "author": {
+       "login": "erin"
+      },
+      "headRefName": "feature/widget",
+      "baseRefName": "trunk",
+      "headRefOid": "1432a0e3c280cf056ced6787886b70f618f5ef88",
+      "baseRefOid": "e83adbc0642994fae7c39a9a012eb34b8c81f4f1",
+      "isCrossRepository": true,
+      "headRepository": {
+       "nameWithOwner": "erin/cli"
+      },
+      "additions": 1,
+      "deletions": 1,
+      "changedFiles": 1,
+      "mergeable": "MERGEABLE",
+      "mergeStateStatus": "BLOCKED",
+      "reviewDecision": "REVIEW_REQUIRED",
+      "labels": {
+       "nodes": [
+        {
+         "name": "needs-triage"
+        },
+        {
+         "name": "external"
+        },
+        {
+         "name": "ready-for-review"
+        }
+       ]
+      },
+      "comments": {
+       "totalCount": 5
+      },
+      "reviewThreads": {
+       "totalCount": 0
+      },
+      "commits": {
+       "nodes": [
+        {
+         "commit": {
+          "oid": "1432a0e3c280cf056ced6787886b70f618f5ef88",
+          "statusCheckRollup": {
+           "state": "SUCCESS"
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "id": "PR_kwDODKw3uc8AAAABSWDR8w",
+      "number": 15178,
+      "title": "Fix the widget",
+      "body": "Comment text.",
+      "state": "OPEN",
+      "isDraft": false,
+      "url": "https://github.com/acme/widgets/pull/15178",
+      "createdAt": "2026-11-27T11:44:06Z",
+      "updatedAt": "2026-11-27T18:37:57Z",
+      "author": {
+       "login": "alice"
+      },
+      "headRefName": "feature/widget",
+      "baseRefName": "trunk",
+      "headRefOid": "a25c62c7829eea8e59ef4216741e1edf707298be",
+      "baseRefOid": "aec38089147ae38264668843fa6126022c56a0e4",
+      "isCrossRepository": false,
+      "headRepository": {
+       "nameWithOwner": "acme/widgets"
+      },
+      "additions": 257,
+      "deletions": 34,
+      "changedFiles": 4,
+      "mergeable": "MERGEABLE",
+      "mergeStateStatus": "BLOCKED",
+      "reviewDecision": "REVIEW_REQUIRED",
+      "labels": {
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 0
+      },
+      "reviewThreads": {
+       "totalCount": 2
+      },
+      "commits": {
+       "nodes": [
+        {
+         "commit": {
+          "oid": "a25c62c7829eea8e59ef4216741e1edf707298be",
+          "statusCheckRollup": {
+           "state": "SUCCESS"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ }
+}

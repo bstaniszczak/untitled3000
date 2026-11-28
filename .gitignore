@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+*.egg
+pip-wheel-metadata/
+
+# virtual environments
+.venv/
+venv/
+env/
+
+# tools and caches
+.cache/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+.basedpyright/
+.tox/
+
+# build output (PyInstaller, installers, wheels)
+build/
+dist/
+
+# spike output
+spikes/_out/
+
+# editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

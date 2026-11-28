@@ -1,0 +1,47 @@
+// Debug configurations for this project (JSONC: comments, trailing commas).
+// Variables: ${workspaceFolder}, ${file}, ${fileDirname}, ${fileBasename},
+// ${relativeFile}, ${env:NAME}, ${input:ID} (asked when the configuration starts).
+// Interpreter: "python" if given, else the project's .venv / venv, else python on PATH.
+{
+  "configurations": [
+    {
+      "name": "Python: Current File",
+      "type": "python",
+      "request": "launch",
+      "program": "${file}",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      // "env": {"MY_VAR": "1"},
+      // "justMyCode": false, // also step into libraries
+      // "stopOnEntry": true, // stop on the first line
+    },
+    {
+      "name": "Python: Module",
+      "type": "python",
+      "request": "launch",
+      "module": "${input:module}",
+    },
+    {
+      "name": "pytest: Current File",
+      "type": "python",
+      "request": "launch",
+      "pytest": true, // runs "python -m pytest" with the args
+      "args": ["${file}"],
+    },
+    {
+      "name": "pytest: All Tests",
+      "type": "python",
+      "request": "launch",
+      "pytest": true,
+    },
+    {
+      "name": "Attach (localhost:5678)", // to "python -m debugpy --listen 5678 app.py"
+      "type": "python",
+      "request": "attach",
+      "connect": {"host": "localhost", "port": 5678},
+    },
+  ],
+  "inputs": [
+    {"id": "module", "description": "Module to run (python -m …)", "default": ""},
+  ],
+}

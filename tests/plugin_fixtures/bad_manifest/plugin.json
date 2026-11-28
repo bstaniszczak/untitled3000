@@ -1,0 +1,7 @@
+{
+  "name": "bad_manifest",
+  "version": "one",
+  "entry": "no colon here",
+  "activation": ["on_tuesday"],
+  "contributes": { "commands": [{ "id": "NotAnId" }] }
+}

@@ -1,0 +1,201 @@
+# MicroPython
+
+Untitled 3000 talks to a MicroPython board (Raspberry Pi Pico, ESP32, pyboard …) connected
+by USB: a REPL pane, running the current file on the board, syncing the project, a file
+browser for the board, resets, clickable tracebacks and a hint for type stubs. It opens the
+board's serial port itself — nothing to install, but no other program (Thonny, a terminal,
+`mpremote`) may have the port open at the same time.
+
+Everything is in the **MicroPython** menu and the command palette (`MicroPython: …`).
+
+## Connecting
+
+- **Status bar** (right end): `○ no board`, `⟳ connecting COM5…`, `⚡ ESP32 · COM5`,
+  `⟳ sync 3/7 · 40%`, `▶ main.py · COM5` (a file runs), `⚠ board disconnected`. Click it
+  for Connect / Disconnect, Select Port…, the panes and the resets.
+- **MicroPython: Connect** uses, in this order: the port picked for this project with
+  **MicroPython: Select Port…**, the project's `.untitled/project.json`
+  (`{"micropython": {"port": "COM7"}}`), your `micropython.port` setting. `"auto"`
+  (default) takes the first connected USB serial port that looks like a MicroPython board
+  (Raspberry Pi, Espressif, MicroPython's own USB IDs, then CP210x / CH340 USB-serial chips).
+- **Select Port…** lists the serial ports, likely MicroPython boards first; "Other port…"
+  takes any name (`COM7`, `/dev/ttyACM0`, `socket://host:port`). The choice is remembered
+  **per project on this computer** (in the editor's data folder, not in `project.json`,
+  which you may commit — COM numbers differ between computers). "Auto-detect" forgets it.
+- Commands that need the board (run, sync, upload, the file browser) connect by themselves.
+- On connect the editor stops the running program (Ctrl+C) to read the board's version and
+  shows its banner in the REPL. `micropython.interrupt_on_connect: false` attaches without
+  disturbing `main.py` (see *Watchdog* below).
+- "the board does not answer Ctrl+C": wrong port, wrong `micropython.baudrate` (boards with
+  a USB-serial chip), not running MicroPython, or a program that disabled interrupts — try a
+  hard reset (reset button / replug). "in use by another program": close Thonny / the other
+  terminal.
+
+## The REPL pane
+
+**MicroPython: Toggle REPL** (`Ctrl+K, Ctrl+R`), **Focus REPL** (`Ctrl+K, R`); it opens by
+itself on connect (`micropython.open_repl_on_connect`). The header shows the connection
+(`Connected: MicroPython 1.24.0 — Generic ESP32 module with ESP32 on COM5`) with
+Connect / Disconnect / Reconnect, Stop, Soft Reset and Clear buttons.
+
+It is a terminal on the board: what you type goes to the board, the board's line editor
+echoes it.
+
+| Key in the REPL | Does |
+|---|---|
+| typing, Enter, Backspace, Delete, ←/→, Home / End | edit the line on the board |
+| ↑ / ↓ | the board's history |
+| Tab | the board's completion |
+| **Ctrl+C** | copy when text is selected, otherwise **interrupt** (KeyboardInterrupt; stops a running file; cancels a transfer / sync) |
+| **Ctrl+D** | soft reset at an empty prompt (runs `boot.py` / `main.py`); ends paste mode |
+| **Ctrl+E** | paste mode at an empty prompt (paste a block, Ctrl+D runs it) |
+| Ctrl+U, other unbound Ctrl+letters | sent to the board (its line editor) |
+| Ctrl+V, Ctrl+Shift+V, Shift+Insert | paste (see below) |
+| Ctrl+Shift+C, Ctrl+Insert | copy |
+| Ctrl+A / Ctrl+L | select all / clear the pane (not sent: Ctrl+A would switch the board to its raw REPL) |
+| Shift+arrows, Page Up / Down | select / scroll in the pane |
+| **Escape** | back to the editor |
+
+All other shortcuts stay global while the REPL has the focus: the command palette
+(`Ctrl+Shift+P`), Goto Anything (`Ctrl+P`), save, tabs (`Ctrl+Tab`, `Alt+1`…), `Ctrl+K`
+chords, F-keys (e.g. F7 runs the current file). Your keymap can use the context keys
+`repl_focus` and `micropython_connected` in `when` clauses.
+
+**Pasting** one line types it. Several lines at a `>>>` prompt use MicroPython's paste
+mode, so indentation survives and the block runs as a whole; very long text (over 4096
+characters) is run like a file instead (flow-controlled, no echo). When a program waits in
+`input()`, pasted lines are typed with Enter.
+
+**Tracebacks** are links: `File "main.py", line 12` → click it (or double-click the line) to
+open that file at that line. `<stdin>` is the file you ran; `main.py`, `/lib/sensor.py` are
+the project files that are copied there (see *Syncing*).
+
+While the editor uses the board for something else (listing files, uploading, syncing) the
+REPL is paused for a moment; what you type meanwhile is sent afterwards. The pane keeps the
+last `micropython.repl_max_lines` lines (5000).
+
+## Running the current file
+
+**MicroPython: Run Current File on the Board** (`F7`) runs the active tab's text on the board
+**without copying it** (like `mpremote run`; unsaved text too). Output streams into the REPL
+pane; the status bar shows `▶ main.py`. **MicroPython: Stop** (`Shift+F7`) or Ctrl+C in the
+REPL stops it; `micropython.run_timeout_s` stops it after a time limit (0 = never);
+`micropython.soft_reset_before_run` starts from a fresh interpreter each time. While it
+runs, what you type in the REPL goes to the program (`input()`). Running stops whatever
+`main.py` was doing first (Ctrl+C).
+
+## Syncing the project
+
+**MicroPython: Sync Project to the Board…** (`Ctrl+F7`) copies the project's
+`micropython.sync_root` to the board folder `micropython.device_root` (default `/`).
+
+For a repository where the board code lives in a subfolder (e.g. `esp32/` next to `rpi/`,
+`pilot/`), set the sync root in the project's `.untitled/project.json`:
+
+```jsonc
+{
+  "micropython": {
+    "sync_root": "esp32",        // only this folder goes to the board
+    // "device_root": "/",       // where it goes (default)
+    // "port": "COM5"            // optional; the port picker is per computer
+  }
+}
+```
+
+The editor first compares (dry run) and shows a **plan**: new and changed files to upload
+and board files to delete, each with a checkbox, plus what stays unchanged and what exists
+only on the board. Files are compared by size and by a SHA-256 the board computes itself, so
+unchanged files are not uploaded again (boards without `hashlib` are compared by size only;
+the plan says so). **Sync** uploads the ticked files with progress (status bar and the
+Device Files pane); Ctrl+C / Stop cancels after the current chunk.
+
+Not copied: files ignored by the project (`exclude`, `.gitignore`) and
+`micropython.sync_exclude` (by default `.venv/`, `.vscode/`, `typings/`, `*.pyc` …). Board
+files that are missing locally are deleted only with `micropython.sync_delete_remote: true`,
+and excluded board files never. Files with secrets (e.g. `config.py` with Wi-Fi passwords)
+are copied to the board like any other file — and nowhere else.
+
+**MicroPython: Upload Current File** (`Ctrl+Shift+F7`) writes just the active tab (saved or
+not) to its place on the board (`esp32/lib/x.py` → `/lib/x.py`); a file outside the sync
+root asks for the board path.
+
+## Files on the board
+
+**MicroPython: Toggle Device Files** (`Ctrl+K, Ctrl+F`): the board's filesystem, folders
+first, with sizes; folders are listed when you expand them.
+
+- **Open** (double-click / Enter) = **edit on the board**: the file is downloaded to the
+  editor's cache (`<user data>/micropython/device-files/<port>/<path>`, the tab's tooltip
+  shows it) and opened; **saving the tab uploads it back** to the board. This also works
+  after a restart (the cache path says which board file it is). Saving while disconnected,
+  or while another port is connected, keeps the local copy and says so — connect and save
+  again. Opening a file again downloads the current version (a tab with unsaved edits is
+  only shown, never overwritten).
+- Context menu / buttons: **Upload Files Here…** (file dialog), **Upload “x” from the Files
+  pane** (the file or folder selected in the project tree; folders are copied like a sync),
+  **New Folder…**, **Rename…** (F2), **Delete…** (Delete key; asks; folders with their
+  contents), **Download to…**, **Refresh**.
+- **MicroPython: Download File…** picks any board file from a list and saves a copy.
+
+## Resets
+
+- **Soft reset** (Ctrl+D in the REPL, the header button, MicroPython: Soft Reset): restarts
+  the interpreter; `boot.py` and `main.py` run, their output appears in the REPL.
+- **Hard reset** (MicroPython: Hard Reset): `machine.reset()` — the board reboots, the editor
+  waits up to `micropython.reconnect_timeout_s` seconds for it and reconnects.
+
+## When the board disconnects
+
+Pulling the cable, a crash or a reset of a board with native USB (Pico, ESP32-S2/S3) closes
+the port: the REPL says `Disconnected: …`, the status bar shows `⚠ board disconnected`.
+The editor then **reconnects by itself** for `micropython.reconnect_auto_s` seconds (30;
+`0` = off) — **without Ctrl+C**, so `main.py` keeps running. If the board does not come back,
+the header button says **Reconnect**.
+
+## Watchdog (`machine.WDT`)
+
+A program that starts the watchdog (`machine.WDT(timeout=60000)`) must keep feeding it. When
+the editor stops the program — Ctrl+C on connect, Stop, Run Current File (it interrupts
+`main.py` first), a sync or a file operation (each starts with Ctrl+C) — nobody feeds it and
+**the board resets** when the timeout expires (on ESP32 the watchdog cannot be stopped once
+started). What you see then:
+
+- boards with a USB-serial chip (classic ESP32 dev boards, CP210x / CH340): the port stays
+  open, the REPL shows the boot messages and `main.py` starts again (servos home, Wi-Fi
+  connects …);
+- native-USB boards: the port disappears → *When the board disconnects* above.
+
+While developing, keep the watchdog off (e.g. a `USE_WDT = False` switch in your config
+module) or set `micropython.interrupt_on_connect: false` to attach without stopping
+`main.py`.
+
+## Type checking with board stubs
+
+**MicroPython: Type Stubs for the Board…** tells you the stub package for the connected
+board (`machine`, `network`, `espnow` … for completion and type checking), the command to
+install it into the project's `typings/` folder and the basedpyright setting, e.g.:
+
+```
+uv pip install --target typings "micropython-esp32-stubs==1.24.*"
+```
+
+basedpyright reads `typings/` by default; `typings/` is never synced to the board. The
+editor installs nothing itself.
+
+## Settings
+
+All under `"micropython"` (reference: [settings](reference/settings.md)); a project can
+override the connection / run / sync keys in `.untitled/project.json`:
+`port`, `baudrate`, `interrupt_on_connect`, `reconnect_timeout_s`, `run_timeout_s`,
+`soft_reset_before_run`, `sync_root`, `device_root`, `sync_exclude`, `sync_delete_remote`;
+editor UI: `repl_max_lines`, `open_repl_on_connect`, `reconnect_auto_s`.
+
+## Trying it without a board
+
+A fake board for experiments (in-memory filesystem, a MicroPython-like REPL):
+
+```
+uv run python -m untitled3000.services.micropython.fake --port 7777 --seed path/to/files
+```
+
+then set `"micropython.port": "socket://127.0.0.1:7777"` (or pick "Other port…").

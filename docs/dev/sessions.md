@@ -1,0 +1,138 @@
+# Sessions, hot exit and the undo journal
+
+## Where things live
+
+- `core/session.py` — wx-free model (`Session`, `ViewState`, …) and `SessionStore`, which
+  writes `<data>/sessions/<slug>-<hash>/` atomically (details in its module docstring).
+- `ui/workspace.py` — `capture()` turns the window into a `Session` + dirty buffer texts +
+  undo histories (GUI thread, cheap); `WorkspaceManager` saves them in the executor
+  (autosave every `session.autosave_seconds`) or synchronously on close / project switch,
+  and `restore()` rebuilds tabs (lazily, see below).
+- `ui/lazy_tabs.py` — `TabPlaceholder` (a restored tab without an editor) and `LazyTabs`
+  (`frame.lazy`): materialisation, hot-exit realisation, dropping vanished files.
+- `ui/project_open.py` — `ProjectOpener` (`frame.opener`): project.json and the ignore
+  rules are read off the GUI thread, then the file tree / index / git appear.
+- `core/undo_journal.py` + `EditorView` — the undo history that survives hot exit.
+
+Per dirty buffer the store keeps `buffers/<id>.txt` (current text, UTF-8), `<id>.json`
+(encoding / BOM / EOL to save with) and optionally `<id>.undo` (history, JSON).
+
+The `<hash>` is of `core.paths.path_key(root)`: `normalize_path` (absolute, normalised, and
+WSL paths in the canonical `\\wsl.localhost\<distro>\…` form — `\\wsl$\…`, forward slashes
+and `\\?\UNC\…` map to it), case-folded on Windows. When a spelling's key changes (so far:
+`\\wsl$` roots, once canonicalisation came in), `SessionStore.adopt_legacy_keys()` renames
+the old folder at startup (`ui/app.py`, fed with the recent-projects file and the global
+state as stored) — never over an existing session, so hot-exit buffers are not lost.
+
+## Restoring: lazy tabs
+
+Building an `EditorPage` (Scintilla + splitter + styles) costs 50-80 ms on the GUI thread
+(more for big files); restoring 15 tabs eagerly took 1.3-1.9 s on a WSL project and painted
+the window in pieces (measured on a big project). So `restore()`:
+
+1. adds one **`TabPlaceholder`** per saved tab in a single `Freeze()/Thaw()` batch with
+   `frame._bulk` set (no page-changed handling per tab) — a plain `wx.Panel` holding the
+   `ViewState` (path, carets, scroll, folds), the tab title and tooltip; **no stat, no read**
+   (duplicates by `path_key`, empty untitled tabs are skipped);
+2. selects the saved active tab and calls `lazy.after_restore()`: the active placeholder is
+   **materialised** (file read in the executor via `frame.read_file_async`, which also does
+   the `is_dir` check off the GUI thread), then hot-exit placeholders are realised one per
+   dispatcher turn, then `check_missing()` stats every other placeholder in the executor and
+   drops those whose file is gone (an unreachable location — `p.anchor` missing — keeps the
+   tab).
+
+**Materialisation** (`LazyTabs.materialise`): a placeholder shown in any tab group
+(`frame._on_page_changed` → `lazy.page_changed()`; after a restore the shown tab of every
+group), `frame.open_file(path)` of its path (`lazy.open`, the caller's `then` runs after the
+saved view state is applied), resuming a parked workspace whose active tab is one.
+`frame._finish_open(..., place=...)` builds the page; `LazyTabs._swap` inserts it at the
+placeholder's index — `EditorTabs.InsertPage` puts it into the placeholder's group — keeps
+it shown there if the placeholder was, and removes the placeholder. A failed read drops the placeholder (missing / binary / now a folder) or keeps it with
+an error (anything else, e.g. an unreachable share — retried on the next activation).
+
+**Hot-exit buffers** keep their text (and undo history) in the placeholder and get a fresh
+`Buffer` up front: its id names the buffer in the next capture (`b<id>`), because the saved
+id came from another process and may equal a live buffer's id. Everything that asks about
+unsaved changes realises them first, synchronously (`lazy.realize_dirty()` /
+`realize_if_dirty(page)`: `close_all`, `save_all`, closing the window without hot exit, the
+tab's × button, `tab_ops.close_pages`).
+
+**Who sees placeholders:** `frame.pages()` / `views()` / `all_views()` list materialised tabs
+only (LSP, git, debug, forge, settings, disk events, minimap, outline never see a
+placeholder — it is never watched, never dirty). Code that needs *every* tab asks
+`frame.lazy`: `capture()` (a placeholder writes its `ViewState` + text back unchanged — a tab
+is never lost), Goto Anything's open files (`lazy.paths()`), file tree rename / delete
+(`lazy.remap`, `lazy.drop_under`, shown and parked notebooks), tab closing (`lazy.close`:
+remembered for *Reopen Closed Tab*), `__main__.ensure_a_tab` (counts notebook pages).
+Parking keeps placeholders in the parked notebook; a read finishing for a parked
+placeholder is ignored (it loads when shown).
+
+Tests: `tests/ui/test_lazy_tabs.py` (incl. a guard that `workspace.load` + `restore` make no
+`Path.exists/is_dir/is_file/stat` call on the project from the GUI thread).
+
+**Tab groups** (a split editor area) are saved too: one `GroupState` per group, the active
+group, `layout` (root orientation + ratios) and the whole split tree in
+`misc["tab_layout"]` — see [editor-tabs](editor-tabs.md#session).
+
+## Undo journal
+
+Scintilla 5.0 can't export or import its undo stack, so every `EditorView` keeps an
+`UndoJournal` that mirrors it from `EVT_STC_MODIFIED` (spike
+`spikes/s08_undo_notifications.py`):
+
+- **User changes** → `journal.record(op, start=...)`. `STC_STARTACTION` on the notification
+  means Scintilla opened a new undo step; this already covers typing coalescing,
+  `BeginUndoAction`/`EndUndoAction` groups (`view.undo_group()`) and the save point. Ops of a
+  step are merged (typing a word = one insert op).
+- **Undo/Redo** (from any source — our commands, Scintilla keys, the context menu) →
+  `journal.performed(...)`. At the notification flagged `STC_LASTSTEPINUNDOREDO` the journal
+  moves one step and checks that Scintilla did exactly what the journal recorded.
+- **Anything unexpected** (mismatch, undo past the oldest kept step, a step bigger than the
+  limit) *rebases* the journal: it drops its steps and starts over from the current text,
+  asking the view whether that text is at the save point. The persisted history can only get
+  shorter, never wrong. `journal.rebases` counts this; tests assert it stays 0.
+- `EmptyUndoBuffer()` (file load, reload) resets the journal; `SetSavePoint()` (save) moves
+  its `save_at`; `mark_restored_dirty()` clears it (no state equals the file).
+- Size: `session.undo_history_mb` (default 4 MB of edited text per buffer, oldest steps
+  dropped first; 0 = off). `view.load()` pauses the journal so a big file's text isn't
+  copied into a Python string.
+
+### Saving and restoring
+
+`view.history_snapshot()` gives an immutable `JournalSnapshot` (O(steps) copy, safe to hand
+to the executor). The store keeps only what restores quickly (`JournalSnapshot.limited`,
+budget ≈ ops × text size ≤ 2e9 bytes moved, redo steps dropped first) and writes a hash of
+the `.txt` into the `.undo` file, so a torn pair after a crash is ignored.
+
+On restore, `view.restore_text(text, history)`:
+
+1. `history.base_text(text)` inverts the done steps from the saved current text (every
+   inverted insert must find its text; redo steps must apply on top) → the base text.
+2. Base text, `EmptyUndoBuffer`, then every step replayed as one undo group; the save point is
+   set after step `save_at`. If `save_at` is `None` the save point is made unreachable the way
+   Scintilla does it itself (save after step 1, undo, redo the step anew).
+3. `Undo()` for every redo step, then an end-to-end check (`GetText() == text`).
+
+Any failure falls back to the old behaviour: text without history, dirty until saved.
+
+Tests: `tests/core/test_undo_journal.py` (a fake document drives the journal through random
+edit/undo/redo sessions and restores them), `tests/ui/test_smoke.py` (the same against real
+Scintilla, plus a full hot exit round-trip).
+
+## Pane layout
+
+AUI perspective strings (docking, sizes, tab stacks, visibility, floating windows'
+`floatx/floaty/floatw/floath`). Two levels (ARCHITECTURE §11):
+
+- **Project** → `session.misc["pane_layout"]` (captured with every session save).
+- **No project** → the global default `AppPaths.default_layout`
+  (`<data>/layout/default.perspective`), which also seeds projects without a layout of their
+  own (`PaneManager.load(None)` → `global_default` → built-in `remember_default`).
+- `ui/layout_keeper.py` compares `SavePerspective()` once a second and saves a change after
+  it has been stable for one tick (AUI has no "layout changed" event): project → session
+  `save_async`, no project → the default file. Also saved when leaving the no-project
+  window and on close.
+- `PaneManager.load` runs `keep_floating_on_screen()`: a floating pane whose title bar is on
+  no connected monitor (`wx.Display`) moves onto the primary display
+  (`core/screen.fit_on_screen`, pure + tested). Windows clamps coordinates to ±32768.
+

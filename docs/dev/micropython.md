@@ -1,0 +1,318 @@
+# MicroPython service
+
+Talks to MicroPython boards over USB serial: REPL, run the current file, filesystem, sync,
+soft / hard reset, tracebacks mapped to project files, board stubs. wx-free
+(`services/micropython/`, pure helpers in `core/mpy_*.py`); the UI (REPL pane, file
+browser, commands) sits on top of `DeviceSession` — see *UI side* below.
+
+## Layers
+
+| Module | Role |
+|---|---|
+| `core/mpy_paths.py` | board paths (`normpath`, `join`, `relative_to`) and `DevicePathMapper` (board path ↔ local file, `<stdin>` → the file being run) |
+| `core/mpy_traceback.py` | `parse_tracebacks` / `parse_traceback` / `parse_frame_line` / `map_traceback` — pure |
+| `core/mpy_sync.py` | `scan_local` (ignore rules), `make_plan` (pure compare), `SyncPlan` / `SyncItem` |
+| `services/micropython/rawrepl.py` | `Link` protocol, `RawRepl`: the raw REPL protocol (blocking, chunked reads, cancel flag, idle timeouts) |
+| `services/micropython/ops.py` | board operations as small MicroPython scripts (probe, ls, walk, stat, hash, read, write, mkdir, rm, rename, hard reset) |
+| `services/micropython/ports.py` | port discovery (`list_ports`, VID/PID → board guess, `resolve_port("auto")`), `open_link` (serial, `socket://`, `fake:`), fake registry |
+| `services/micropython/session.py` | `DeviceSession`: device thread, REPL pump, operation queue, async API |
+| `services/micropython/events.py` | events to the sink |
+| `services/micropython/models.py` | `PortInfo`, `DeviceInfo`, `RemoteEntry`, `ExecResult`, `RunResult`, `SyncResult` |
+| `services/micropython/errors.py` | `MpyError` and subclasses |
+| `services/micropython/config.py` | `MicroPythonSettings` / `settings_from(get, project)` |
+| `services/micropython/stubs.py` | `stub_advice(info)`: stub package + basedpyright wiring (text only, installs nothing) |
+| `services/micropython/fake.py` | `FakeBoard`, `FakeSerial`, `FakeDeviceServer`, CLI |
+
+## Decision: in-process device thread, own protocol client (not mpremote subprocesses)
+
+Measured with `spikes/mpy_transport_bench.py` against the fake board over TCP (same
+"firmware" for all three; medians):
+
+| | ls | exec `print(1)` | upload 64 KiB | download 64 KiB |
+|---|---|---|---|---|
+| `mpremote` CLI, one subprocess per command | 557 ms | 558 ms | 3539 ms | 4108 ms |
+| mpremote `SerialTransport` in-process | 11 ms | 11 ms | 3032 ms | 3651 ms |
+| `DeviceSession` (ours) | 8 ms | 15 ms | 260 ms | 46 ms |
+
+Why not subprocesses: ~0.55 s per command (interpreter start, imports, port open, raw REPL
+entry); the CLI soft-resets the board on its first raw-REPL entry unless `resume` is given;
+the port is exclusive, so a long-running `mpremote repl` process would have to be killed for
+every file operation; and on Windows `mpremote repl` reads keys with `msvcrt` from the
+*console* — it cannot be driven through pipes from a GUI process at all.
+
+Why not mpremote's transport in-process: it reads one byte per call and sleeps 10 ms when
+nothing is waiting, `print()`s on errors, has no cancellation (only timeouts), uploads one
+256-byte `exec` per round trip with a prompt check each, and its API is explicitly
+unstable ("is going to change significantly"). Our `RawRepl` speaks the same protocol
+(including raw-paste flow control and the classic fallback), reads everything available at
+once, checks a cancel flag in every wait and streams downloads in one `exec`.
+
+mpremote stays useful as the **reference**: `tests/.../test_mpy_fake.py` runs mpremote's own
+`SerialTransport` against the fake board, so the fake speaks the real protocol, and our
+client is tested against the same fake. mpremote is also handy on the command line
+(`mpremote connect COM5 ...`) while the editor is disconnected.
+
+## Threading
+
+- One **device thread** per connected session owns the link (pyserial must have a single
+  reader). Idle, it pumps the friendly REPL: queued input (`repl_write`, any thread, never
+  blocks) is written, board output becomes `OutputEvent("repl")`, latency ≤ 10 ms (`POLL`).
+- **Operations** are queued (`queue.Queue`) and run one at a time on that thread —
+  serialisation by construction. Per operation: `BusyEvent(True)`, Ctrl+C + enter the raw
+  REPL (skipped when the previous queued op left it in raw mode), work, back to the friendly
+  REPL when the queue is empty (a fresh `>>> ` is emitted if the REPL showed output since
+  the last op), `BusyEvent(False)`, then the result. Events are queued to the loop before the
+  result, so when `await session.x()` returns, every event of that op has been delivered.
+- The public coroutines run on the AsyncRuntime loop (`run_async(runtime, dispatcher,
+  session.listdir("/"), on_done=…)`). The **sink is called on the loop thread** (wrap with
+  `dispatcher.post`). Opening a port / listing ports happen in `asyncio.to_thread`.
+- **Cancellation**: cancelling the awaiting task sets the op's cancel flag; the thread
+  notices within 10 ms, sends Ctrl+C if code is running (never in the middle of a code
+  transfer: the board would wait for the rest), re-enters the raw REPL and returns to the
+  friendly REPL. The task raises `CancelledError` at once; the clean-up finishes in the
+  background and the next queued op runs after it. `cancel_operation()` does the same
+  without cancelling the task (sync then returns a partial `SyncResult`).
+- **Disconnects**: any `OSError` from the link (pyserial's `SerialException` is one) →
+  `DeviceDisconnected` for the running and queued ops, the link is closed, the thread ends,
+  `ConnectionStateEvent("disconnected", unexpected=True, message=…)`. `connect()` again to
+  reconnect (new thread).
+
+## Protocol notes (pyexec.c)
+
+- Ctrl+C (`\x03`) is handled by the board's USB/UART interrupt handler while code runs
+  (KeyboardInterrupt); at a prompt it is just a character (clears the line).
+- Enter raw: `\x03`, then `\r\x01` → `raw REPL; CTRL-B to exit\r\n>` (retried once with
+  `\x03\x03`; then `DeviceTimeout` "the board does not answer Ctrl+C"). Text printed before
+  the banner (output of the interrupted program) is forwarded to the REPL without our
+  prompt noise.
+- Raw-paste: `\x05A\x01` → `R\x01` + window (u16 LE); host sends ≤ window bytes, `\x01` from
+  the board adds a window; `\x04` ends, the board acks `\x04`. Ctrl+C during the transfer
+  makes the board end it (`\x04`) and report KeyboardInterrupt. `R\x00` / no answer →
+  classic: source in 256-byte chunks, `\x04`, `OK`.
+- Output: `stdout \x04 stderr \x04` then `>`; stdout is "cooked" (`\n` → `\r\n`).
+- `\x04` at an empty raw prompt = soft reset (`OK\r\nMPY: soft reboot\r\n`, comes back in the
+  raw REPL, `main.py` not run); in the friendly REPL Ctrl+D soft-resets and runs
+  `boot.py`/`main.py`. `\r\x02` → friendly REPL, which prints the banner and `>>> `.
+- Scripts in `ops.py`: no f-strings / walrus, `_u3k_` names (the raw REPL shares globals with
+  the user's REPL), `os` falls back to `uos`, `hashlib` objects only have `update`/`digest`,
+  `ilistdir` tuples may lack the size (stat fallback). Downloads print `repr(chunk)` per line
+  in one exec (≤ 4× expansion for binary, ~1× for text); uploads are one exec of
+  `_u3k_w(b'…')` per 512 bytes (raw-paste makes that cheap).
+- Errors: board output `OSError: [Errno 2] ENOENT` or `OSError: 2` → `RemoteOSError` with
+  `errno_name` / `errno` (MicroPython numbers are Linux numbers); other exceptions →
+  `RemoteError(exc_type, message, traceback)`.
+
+## API (what the UI codes against)
+
+```python
+from untitled3000.services.micropython import (
+    DeviceSession, settings_from, list_ports_async, resolve_port, register_fake, stub_advice,
+    ConnectionStateEvent, OutputEvent, BusyEvent, TransferProgressEvent,
+)
+
+s = DeviceSession(port="auto", sink=fn, baudrate=115200, link_factory=None,
+                  interrupt_on_connect=True, reconnect_timeout=10.0)
+s.state            # "disconnected" | "connecting" | "connected" | "resetting"
+s.connected, s.busy, s.info (DeviceInfo | None), s.resolved_port
+
+await s.connect() -> DeviceInfo | None          # PortError, DeviceTimeout
+await s.disconnect()
+s.repl_write(str | bytes)                        # thread-safe, non-blocking
+s.interrupt()                                    # Ctrl+C: stop run() / the REPL program
+s.cancel_operation()                             # stop the running op (sync: partial result)
+
+await s.run(source, *, local_path=None, mapper=None, timeout=None, soft_reset=False) -> RunResult
+await s.exec(code, *, timeout=10.0) -> ExecResult
+await s.eval(expr) -> Any
+await s.probe() -> DeviceInfo
+
+await s.listdir(path="/") -> list[RemoteEntry]   # dirs first, then by name
+await s.walk(path="/") -> list[RemoteEntry]      # recursive, sorted by path
+await s.stat(path) -> RemoteEntry | None
+await s.read_file(path) -> bytes                 # TransferProgressEvent("download")
+await s.write_file(path, data, *, make_dirs=True)  # TransferProgressEvent("upload")
+await s.download(path, local) -> Path            # atomic local write
+await s.upload(local, path)
+await s.mkdir(path, *, parents=False)
+await s.remove(path, *, recursive=False)         # refuses "/"
+await s.rename(src, dst)
+await s.hash_files(paths) -> dict[str, bytes | None] | None   # None: no hashlib
+
+await s.plan_sync(local_root, *, device_root="/", excludes=(), delete_remote=False,
+                  force=False, use_ignore_files=True) -> SyncPlan      # dry run
+await s.apply_sync(plan) -> SyncResult           # TransferProgressEvent("sync")
+
+await s.soft_reset(*, run_main=True)             # Ctrl+D semantics; False: clean raw reset
+await s.hard_reset() -> DeviceInfo | None        # machine.reset(), waits, reopens the port
+```
+
+Events (`events.py`, frozen dataclasses, all carry `port`):
+
+- `ConnectionStateEvent(state, info, message, unexpected)`
+- `OutputEvent(text, stream)` — `stream` is `"repl"` (interactive REPL, `main.py` output),
+  `"stdout"` / `"stderr"` (a `run`). Text is decoded incrementally (no broken UTF-8 across
+  reads) and is **terminal output**: `\r\n`, backspace + `ESC [ K` when the user deletes,
+  other VT100 sequences the board's line editor uses (cursor movement, history recall). The
+  REPL pane needs a small terminal emulation (`\r`, `\b`, `ESC[K`, `ESC[nD`/`C`).
+- `BusyEvent(busy, operation)` — the REPL is paused while busy.
+- `TransferProgressEvent(operation, path, done, total, file_index, file_count,
+  overall_done, overall_total)` — throttled to ~20/s per file.
+
+Models: `DeviceInfo(implementation, version, machine, platform, sys_version, sysname,
+nodename, release, uname_version, has_hashlib, mpy)` + `.version_str`, `.port_name`,
+`.summary` (status bar); `RemoteEntry(path, is_dir, size, mtime)` + `.name`;
+`RunResult(stdout, stderr, interrupted, timed_out, duration, traceback, local_path)` +
+`.ok`; `SyncPlan(local_root, device_root, items, mkdirs, compare, excluded_remote)` with
+`.uploads/.deletes/.unchanged/.kept/.conflicts/.upload_bytes/.is_noop/.summary()`;
+`SyncItem(rel, action, reason, local_path, device_path, size)` (`action`: `upload`,
+`unchanged`, `delete`, `keep`, `conflict`); `SyncResult(uploaded, deleted, created_dirs,
+failed, cancelled, bytes_sent, duration, skipped)`; `PortInfo(device, description, vid, pid,
+serial_number, manufacturer, product, hwid, board, score)` + `.likely_micropython`,
+`.label`.
+
+Errors (`MpyError`): `NotConnected`, `PortError(port, reason)`, `DeviceDisconnected`,
+`DeviceTimeout`, `ProtocolError`, `OperationCancelled`, `RemoteError(traceback, exc_type,
+message)`, `RemoteOSError(errno, errno_name, .not_found, .exists)`.
+
+Tracebacks: `RunResult.traceback` is already mapped. For REPL output use
+`parse_tracebacks(text)` + `map_traceback(tb, settings.mapper(project_root))`, or
+`parse_frame_line(line)` to make single `File "…", line N` lines clickable. `MpyTraceback`
+has `.frames` (outermost first), `.innermost`, `.location` (innermost frame with a local
+file), `.summary`, `first_line`/`last_line` (line indexes in the parsed text).
+
+Settings: `settings_from(settings.get, project.config.micropython)` → `MicroPythonSettings`
+with `.local_root(project_root)` (sync root), `.mapper(project_root, stdin_path)`,
+`.run_timeout` (None = no limit). Project overrides: `.untitled/project.json`
+`{"micropython": {"port": "COM7", "sync_root": "firmware"}}`; an invalid project value keeps
+the user's value.
+
+Ports: `await list_ports_async()` → `list[PortInfo]` (registered fakes first, then most
+likely boards); `resolve_port("auto", ports)`.
+
+Stubs: `stub_advice(info)` → `StubAdvice(port, version, package, requirement,
+board_package, target_dir, install_commands, pyright_settings, text)`. Show `text`; never
+install anything automatically.
+
+## Fake board
+
+`FakeBoard(files={...}, platform="rp2", machine="…", version=(1, 24, 0), has_hashlib=True,
+raw_paste=True, run_main=True, reset_delay=0.3, reset_keeps_port=False)` runs a MicroPython
+"firmware" in a thread: friendly REPL (echo, backspace, continuation lines, Ctrl+C/D/E,
+paste mode), raw REPL + raw-paste exactly as above, CPython `exec` with fake `os`/`uos`
+(in-memory `FakeFS`), `sys`, `machine` (`reset()` drops the connection for `reset_delay`
+s like a native-USB board, or keeps it with `reset_keeps_port`), `time` (interruptible),
+`micropython`, `gc`, optional `hashlib`, `open`/`print`/`input`, imports from the fake
+filesystem (`sys.path = ['', '/lib']`) and a few real stdlib modules (`json`, `struct`,
+`re`, `math`, `random`, `binascii` …). Ctrl+C interrupts any device code (a line tracer),
+tracebacks are MicroPython-formatted (`OSError: [Errno 2] ENOENT`). `board.fs.put/get/
+snapshot`, `board.executed` (raw-REPL sources), `board.soft_resets`, `board.hard_resets`,
+`board.unplug()` / `plug()` for assertions and disconnect tests. Not a security sandbox.
+
+Using it:
+
+```python
+board = FakeBoard(files={"/main.py": "print('hi')\n"})
+s = DeviceSession("fake", sink=events.append, link_factory=board.open)   # unit tests
+
+unregister = register_fake("demo", board)      # GUI tests: port "fake:demo" works
+settings["micropython.port"] = "fake:demo"     # everywhere a port name does, also in
+...                                            # list_ports() (listed first)
+unregister(); board.close()
+```
+
+Over TCP (also for mpremote): `FakeDeviceServer(board)` → `server.url` =
+`socket://127.0.0.1:<port>`. From a shell, to try the UI without hardware:
+
+```
+uv run python -m untitled3000.services.micropython.fake --port 7777 --seed path/to/files
+# then "micropython.port": "socket://127.0.0.1:7777"
+```
+
+## Testing
+
+`tests/core/test_mpy_traceback.py`, `tests/core/test_mpy_sync.py` (pure),
+`tests/services/micropython/`: `test_mpy_rawrepl.py` (protocol: raw mode, raw-paste with
+flow control, classic fallback, interrupts, soft reset, disconnect mid-operation,
+timeouts), `test_mpy_fake.py` (friendly REPL, mpremote's transport against the fake, TCP),
+`test_mpy_session.py` (REPL streaming + Ctrl+C, split UTF-8, serialisation of concurrent
+ops and REPL input, run with streamed output / mapped traceback / interrupt / timeout /
+cancel / stdin, fs round trip incl. binary + Polish names, sync plan/apply/delete/excludes/
+no-hashlib/missing device root/cancel, soft + hard reset, unplug and reconnect, old firmware),
+`test_mpy_ports_config_stubs.py`. Each test gets its own `FakeBoard`; ~10 s in total.
+Helpers: `mpy_helpers.py` (`run(coro)`, `Recorder` sink with `wait_for`, `make_session`).
+
+Only real hardware can verify: timing of real USB-CDC / UART links, CP210x/CH340 DTR/RTS
+behaviour on open/close (ESP32 auto-reset), port re-enumeration after `machine.reset()`,
+Windows `SerialException` texts on unplug, very small boards (ESP8266 RAM with 512-byte
+upload chunks), firmware without raw-paste, real VT100 output of the board's line editor.
+
+## UI side (`ui/micropython/`)
+
+| Module | Role |
+|---|---|
+| `bridge.py` | `DeviceBridge`, one per window (`frame.micropython`): lazy session, settings resolution, event drain, connect / reconnect / port picker, run, sync, file operations, edit on device, traceback links, status field + its menu |
+| `repl.py` | `ReplPane` (pane `repl`, bottom): header + buttons, `ReplView` (read-only Scintilla rendering the terminal model; key handling; links), run spans for `<stdin>` |
+| `terminal.py` | `Terminal`: pure VT100 subset (overwrite, `\r` `\n` `\b` `\t`, `ESC[nD/C/A/B/G`, `ESC[K`/`1K`/`2K`, other sequences swallowed, split across feeds), one style per character, capped scrollback, `Damage` (rows to redraw) |
+| `files.py` | `DeviceFilesPane` (pane `device_files`, left, position 3): lazy tree, actions, progress gauge |
+| `model.py` | pure helpers: REPL key ownership + `KEY_BYTES`, paste payloads, status text, edit cache paths, `PortMemory`, `filter_plan` |
+| `dialogs.py` | every modal question (tests monkeypatch these): confirm, ask_text, file dialogs, `review_sync` (`SyncDialog`), `show_text` |
+| `ui/commands/micropython_cmds.py` | the `micropython.*` commands |
+
+**Lazy.** The window imports only the UI modules (≈ 6 ms; `pathspec`, `mpy_traceback`,
+`mpy_sync` and the service are imported on first use — a test guards it). Both panes are
+plain panels until first shown (`ensure_built` from `MainFrame.after_layout_change`); the
+`Terminal` model exists from the start, so output that arrives before the pane is built is
+rendered when it is.
+
+**Settings per operation.** `_snapshot()` (GUI thread) copies the effective `micropython`
+section and the project root; `_resolve()` (loop) reads `.untitled/project.json`
+(`load_project_config`) and the remembered port (`PortMemory`, `<data>/micropython.json`,
+keyed by `path_key(project root)`), then `settings_from(get, project.micropython)`. Port
+precedence: explicit (picker / command arg) > remembered > settings (project > user).
+`_connect_coro()` creates the one `DeviceSession` of the window lazily (on the loop) or
+updates its `port` / `baudrate` / `interrupt_on_connect` / `reconnect_timeout` while
+disconnected; every operation goes through `_with_session(what, fn)` which connects first
+when needed. Errors land in `report()` (status bar, `MpyError` texts as they are).
+
+**Events.** The session's sink (loop thread) appends to a deque and posts one
+`post_latest(("micropython", id(bridge)), _drain)`; `_drain` processes the events in
+order, joining consecutive output of one stream into a single `ReplPane.write`. Since the
+service queues every event of an operation before its result, the drain always runs before
+the operation's `on_done`.
+
+**Key routing.** `MainFrame._on_char_hook` asks the focused window's `owns_key(key)` (duck
+typed; only `ReplView` has it) before the keymap, unless a chord is pending. The REPL owns
+every key without Ctrl/Alt except F-keys and Escape, plus `model.REPL_CTRL_KEYS` (Ctrl+C/D/E/
+U/A/L/V, copy / paste variants). `ReplView` turns named keys into VT100 bytes
+(`KEY_BYTES`), characters come from `EVT_CHAR` (AltGr letters included), unbound
+Ctrl+letters that reach `EVT_CHAR` are forwarded as control bytes. Context keys:
+`repl_focus`, `micropython_connected`.
+
+**Rendering.** `Terminal.feed()` returns `Damage(first_row, trimmed)`; `ReplView.render`
+deletes `trimmed` lines from the top, replaces the document from `first_row` to the end
+(normally the last line), styles it per character run (`STYLE_OUT`/`ERR`/`INFO`/`LINK`; the
+REPL has its own document, so these numbers do not collide with the editor's registry),
+puts the caret at the terminal cursor unless the user has a selection, and follows the end
+only when the view was already scrolled to the bottom. Lines matching
+`mpy_traceback.FRAME_RE` get the hotspot `STYLE_LINK`; a click maps the frame with
+`settings.mapper(project_root, stdin_path)` where `stdin_path` comes from the run span
+(`begin_run` / `end_run`, absolute rows) that printed the line.
+
+**Reconnect.** On `ConnectionStateEvent(unexpected=True)` the bridge retries
+(`RECONNECT_DELAYS` 0.5 → 5 s) until `micropython.reconnect_auto_s` runs out, attaching with
+`interrupt=False` (a Ctrl+C would stop `main.py` again, e.g. re-arming a watchdog reset
+loop). State events of failed attempts are not echoed into the REPL. Manual connect /
+disconnect stops the loop.
+
+**Edit on device.** `model.cache_path(root, port, device_path)` = `<data>/micropython/
+device-files/<port_slug>/<path…>` (board names Windows cannot store are refused);
+`BufferSaved` of a path under that root → `cache_device_path` → upload if connected to the
+same port slug. Stateless: works for tabs restored after a restart.
+
+**Tests.** `tests/ui/test_micropython_model.py` (terminal, keys, paste, status, cache,
+port memory, plan filter, import guard; < 1 s) and `tests/ui/test_micropython_ui.py`
+(fake board through `register_fake`, one per test; ≈ 20 s): banner / header / status,
+typing, Ctrl+C, key routing, paste mode, run + stop, traceback links (`<stdin>` and a
+synced module), sync with a `sync_root` subfolder + unticked file, upload current file,
+Device Files list / upload / download / mkdir / rename / delete, edit-on-device round trip,
+unplug → auto reconnect / manual reconnect, port picker memory, resets, stub help.

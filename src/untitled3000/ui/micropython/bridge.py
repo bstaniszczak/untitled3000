@@ -1,0 +1,934 @@
+"""Per-window MicroPython bridge: one :class:`DeviceSession` ↔ the REPL pane, the Device
+Files pane, the status bar field and the ``micropython.*`` commands.
+
+* **Lazy**: the service (and pyserial) is imported and the session created on first use
+  (connect, run, sync …), never on the startup path.
+* **Settings** are resolved per operation, off the GUI thread: the user's ``micropython``
+  section, the project's ``.untitled/project.json`` ``"micropython"`` object on top, and the
+  port picked in the port picker (remembered per project on this machine, see
+  :class:`~.model.PortMemory`) on top of that.
+* **Events** of the session (loop thread) are queued and drained on the GUI thread in one
+  coalesced callback (``post_latest``), in order: output → REPL pane, connection state →
+  header / status / panes, busy + progress → status field and the files pane.
+* **Reconnect**: the service does not reconnect by itself. After an *unexpected*
+  disconnect (cable, crash, a watchdog reset of a native-USB board) the bridge retries
+  with a backoff for ``micropython.reconnect_auto_s`` seconds, attaching **without**
+  Ctrl+C (an interrupted ``main.py`` would trip a ``machine.WDT`` watchdog again); the
+  REPL header offers "Reconnect" when it gives up.
+* **Edit on device**: a board file is downloaded to
+  ``<user data>/micropython/device-files/<port>/<board path>`` and opened in a tab; saving
+  that tab uploads it back (the mapping is the path itself, so it survives restarts).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import contextlib
+import logging
+import time
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import wx
+
+from untitled3000.core.async_bridge import Cancellable, run_async
+from untitled3000.core.events import BufferSaved, SettingsChanged
+from untitled3000.core.paths import normalize_path
+from untitled3000.core.textpos import Pos
+from untitled3000.ui.micropython import dialogs, model
+
+if TYPE_CHECKING:
+    from untitled3000.core.mpy_sync import SyncPlan
+    from untitled3000.services.micropython import (
+        DeviceInfo,
+        DeviceSession,
+        MicroPythonSettings,
+        MpyEvent,
+        RemoteEntry,
+        RunResult,
+        SyncResult,
+    )
+    from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.main_frame import MainFrame
+    from untitled3000.ui.micropython.files import DeviceFilesPane
+    from untitled3000.ui.micropython.repl import ReplPane
+
+log = logging.getLogger(__name__)
+
+RECONNECT_DELAYS = (0.5, 1.0, 2.0, 3.0, 5.0)  # s between automatic reconnect attempts
+
+
+class UiError(Exception):
+    """A user-facing problem found by the UI itself (no sync root, nothing to run …)."""
+
+
+@dataclass
+class Resolved:
+    """Settings for one operation (resolved off the GUI thread)."""
+
+    settings: MicroPythonSettings
+    remembered_port: str | None
+    project_root: Path | None
+    project_exclude: list[str]
+
+
+@dataclass
+class _Reconnect:
+    deadline: float
+    port: str
+    attempt: int = 0
+    timer: Cancellable | None = None
+    future: Any = None
+
+
+class DeviceBridge:
+    def __init__(self, frame: MainFrame, repl: ReplPane, files: DeviceFilesPane) -> None:
+        self.frame = frame
+        self.app = frame.app
+        self.repl = repl
+        self.files = files
+        self.session: DeviceSession | None = None
+        self.state = "disconnected"
+        self.info: DeviceInfo | None = None
+        self.port = ""  # resolved port of the current / last connection
+        self.busy = ""  # name of the running operation
+        self.progress = ""
+        self.lost = False  # the last disconnect was unexpected
+        self.lost_reason = ""
+        self.running: Any = None  # concurrent future of micropython.run_current_file
+        self.running_name = ""
+        self.closed = False
+        self.ports = model.PortMemory(self.app.paths.data_dir / "micropython.json")
+        self.cache_root = self.app.paths.data_dir / "micropython" / "device-files"
+        self._events: collections.deque[MpyEvent] = collections.deque()
+        self._reconnect: _Reconnect | None = None
+        self._connecting: Any = None
+        self._status_text = ""
+        self._subs = [
+            self.app.bus.on(BufferSaved, self._on_saved, owner="window"),
+            self.app.bus.on(SettingsChanged, self._on_settings, owner="window"),
+        ]
+        self.update_status()
+
+    # ------------------------------------------------------------------ properties
+
+    @property
+    def connected(self) -> bool:
+        s = self.session
+        return s is not None and s.connected and self.state in ("connected", "resetting")
+
+    @property
+    def reconnecting(self) -> bool:
+        return self._reconnect is not None
+
+    def ui_setting(self, key: str, default: Any) -> Any:
+        """A UI key of the ``micropython`` section (validated by type)."""
+        v = self.app.settings.get(f"micropython.{key}", default)
+        if isinstance(default, bool):
+            return v if isinstance(v, bool) else default
+        if isinstance(default, int):
+            return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else default
+        return v
+
+    # ------------------------------------------------------------------ lifetime
+
+    def close(self) -> None:
+        """The window closes: stop reconnecting, leave the board in its REPL, close the port."""
+        if self.closed:
+            return
+        self.closed = True
+        self._stop_reconnect()
+        for s in self._subs:
+            s.dispose()
+        s = self.session
+        if s is not None and s.connected:
+            with contextlib.suppress(RuntimeError):
+                self.app.runtime.submit(s.disconnect())
+
+    # ------------------------------------------------------------------ settings
+
+    def _on_settings(self, ev: SettingsChanged) -> None:
+        if not self.closed and "micropython.repl_max_lines" in ev.keys:
+            self.repl.set_max_lines(int(self.ui_setting("repl_max_lines", 5000)))
+
+    def _snapshot(self) -> tuple[dict[str, Any], Path | None]:
+        """The user's ``micropython`` section + the project root, read on the GUI thread."""
+        section = self.app.settings.effective().get("micropython")
+        return (dict(section) if isinstance(section, dict) else {}), self.frame.project_root
+
+    async def _resolve(self, snap: dict[str, Any], root: Path | None) -> Resolved:
+        from untitled3000.core.project import load_project_config
+        from untitled3000.services.micropython import settings_from
+
+        project: dict[str, Any] = {}
+        exclude: list[str] = []
+        if root is not None:
+            cfg, _err = await asyncio.to_thread(
+                load_project_config, root / ".untitled" / "project.json"
+            )
+            project = cfg.micropython
+            exclude = cfg.exclude
+        remembered = await asyncio.to_thread(self.ports.get, root)
+
+        def get(key: str, default: Any) -> Any:
+            return snap.get(key.split(".", 1)[1], default)
+
+        return Resolved(settings_from(get, project), remembered, root, exclude)
+
+    # ------------------------------------------------------------------ async plumbing
+
+    def _submit[T](
+        self,
+        coro: Coroutine[Any, Any, T],
+        what: str,
+        on_done: Callable[[T], None] | None = None,
+        on_error: Callable[[BaseException], None] | None = None,
+    ) -> Any:
+        def done(result: T) -> None:
+            if not self.closed and on_done is not None:
+                on_done(result)
+
+        def failed(exc: BaseException) -> None:
+            if self.closed:
+                return
+            if on_error is not None:
+                on_error(exc)
+            else:
+                self.report(what, exc)
+
+        return run_async(self.app.runtime, self.app.dispatcher, coro, on_done=done, on_error=failed)
+
+    def report(self, what: str, exc: BaseException) -> None:
+        from untitled3000.services.micropython import MpyError, OperationCancelled
+
+        if isinstance(exc, OperationCancelled):
+            self.frame.set_status_message(f"{what}: cancelled")
+            return
+        msg = str(exc) if isinstance(exc, (MpyError, UiError, OSError)) else repr(exc)
+        self.frame.show_error(f"{what}: {msg}")
+
+    async def _connect_coro(
+        self,
+        snap: dict[str, Any],
+        root: Path | None,
+        port: str | None = None,
+        interrupt: bool | None = None,
+    ) -> tuple[Resolved, DeviceSession]:
+        """Connected session (connects when needed; ``port`` given → that port)."""
+        r = await self._resolve(snap, root)
+        st = r.settings
+        s = self.session
+        if s is not None and s.connected and (port is None or port in (s.port, s.resolved_port)):
+            return r, s
+        want = port or r.remembered_port or st.port
+        intr = st.interrupt_on_connect if interrupt is None else interrupt
+        if s is None:
+            from untitled3000.services.micropython import DeviceSession
+
+            s = DeviceSession(
+                want,
+                sink=self._sink,
+                baudrate=st.baudrate,
+                interrupt_on_connect=intr,
+                reconnect_timeout=float(st.reconnect_timeout_s),
+            )
+            self.session = s
+        else:
+            if s.connected:
+                await s.disconnect()
+            s.port = want
+            s.baudrate = st.baudrate
+            s.interrupt_on_connect = intr
+            s.reconnect_timeout = float(st.reconnect_timeout_s)
+        await s.connect()
+        return r, s
+
+    def _with_session[T](
+        self,
+        what: str,
+        fn: Callable[[Resolved, DeviceSession], Coroutine[Any, Any, T]],
+        on_done: Callable[[T], None] | None = None,
+        on_error: Callable[[BaseException], None] | None = None,
+    ) -> Any:
+        """Run ``fn(resolved, session)`` on the loop, connecting first if needed."""
+        snap, root = self._snapshot()
+
+        async def go() -> T:
+            r, s = await self._connect_coro(snap, root)
+            return await fn(r, s)
+
+        return self._submit(go(), what, on_done, on_error)
+
+    # ------------------------------------------------------------------ events
+
+    def _sink(self, ev: MpyEvent) -> None:  # loop thread
+        self._events.append(ev)
+        self.app.dispatcher.post_latest(("micropython", id(self)), self._drain)
+
+    def _drain(self) -> None:
+        if self.closed:
+            self._events.clear()
+            return
+        from untitled3000.services.micropython import (
+            BusyEvent,
+            ConnectionStateEvent,
+            OutputEvent,
+            TransferProgressEvent,
+        )
+
+        out: list[str] = []
+        stream = ""
+
+        def flush() -> None:
+            nonlocal stream
+            if out:
+                self.repl.write("".join(out), stream)
+                out.clear()
+
+        while self._events:
+            ev = self._events.popleft()
+            if isinstance(ev, OutputEvent):
+                if ev.stream != stream:
+                    flush()
+                    stream = ev.stream
+                out.append(ev.text)
+                continue
+            flush()
+            if isinstance(ev, ConnectionStateEvent):
+                self._on_state(ev)
+            elif isinstance(ev, BusyEvent):
+                self.busy = ev.operation if ev.busy else ""
+                if not ev.busy:
+                    self.progress = ""
+                    self.files.set_progress(None)
+            elif isinstance(ev, TransferProgressEvent):
+                self.progress = model.progress_text(ev)
+                self.files.set_progress(ev)
+        flush()
+        self.update_status()
+
+    def _on_state(self, ev: Any) -> None:
+        prev = self.state
+        self.state = ev.state
+        if ev.info is not None:
+            self.info = ev.info
+        quiet = self._reconnect is not None
+        s = self.session
+        if ev.state == "connecting":
+            if not quiet:
+                self.repl.info(f"Connecting to {ev.port}…")
+        elif ev.state == "connected":
+            if s is not None:
+                self.port = s.resolved_port
+            was_lost = self.lost or quiet
+            self.lost = False
+            self.lost_reason = ""
+            self._stop_reconnect()
+            if was_lost:
+                self.repl.info(f"Reconnected to {self.port}.")
+            if prev != "resetting" and bool(self.ui_setting("open_repl_on_connect", True)):
+                self.show_repl()
+            self.files.on_connected()
+        elif ev.state == "resetting":
+            self.repl.info("Hard reset: waiting for the board to come back…")
+        elif ev.state == "disconnected":
+            self.busy = ""
+            self.progress = ""
+            self.files.set_progress(None)
+            if ev.unexpected:
+                self.lost = True
+                self.lost_reason = ev.message
+                self.repl.info(f"Disconnected: {ev.message or 'connection lost'}")
+                if not quiet:
+                    self.frame.show_error(f"MicroPython: board disconnected ({ev.message})")
+                    self._start_reconnect()
+            elif not ev.message and prev not in ("disconnected", "connecting"):
+                self.repl.info("Disconnected.")
+            self.files.on_disconnected()
+        self.repl.set_header(self.header_text(), self.state, lost=self.lost)
+
+    def header_text(self) -> str:
+        if self._reconnect is not None:
+            return f"Reconnecting to {self._reconnect.port}… (attempt {self._reconnect.attempt})"
+        if self.state == "connected":
+            what = self.info.summary if self.info is not None else "MicroPython board"
+            return f"Connected: {what} on {self.port}"
+        if self.state == "connecting":
+            return "Connecting…"
+        if self.state == "resetting":
+            return "Resetting the board…"
+        if self.lost:
+            return f"Disconnected: {self.lost_reason or 'connection lost'}"
+        return "Not connected"
+
+    def update_status(self) -> None:
+        if self.closed:
+            return
+        text = model.status_text(
+            self.state,
+            info=self.info,
+            port=self.port,
+            busy=self.busy,
+            progress=self.progress,
+            running=self.running_name if self.running is not None else "",
+            reconnecting=self._reconnect is not None,
+            lost=self.lost,
+        )
+        if text != self._status_text:
+            self._status_text = text
+            self.frame.set_device_status(text)
+        self.repl.set_header(self.header_text(), self.state, lost=self.lost)
+
+    # ------------------------------------------------------------------ panes
+
+    def show_repl(self, *, focus: bool = False) -> None:
+        if not self.frame.panes.is_shown("repl"):
+            self.frame.panes.show("repl", True)
+            self.frame.after_layout_change()
+        self.repl.ensure_built()
+        if focus:
+            self.repl.focus()
+
+    def repl_has_focus(self, focus: wx.Window | None) -> bool:
+        return focus is not None and focus is self.repl.view
+
+    # ------------------------------------------------------------------ connection
+
+    def connect(self, port: str | None = None, *, remember: bool = False) -> None:
+        """Connect (to ``port``, else the remembered / configured port). ``remember``: store
+        ``port`` for this project (the port picker)."""
+        self._stop_reconnect()
+        self.lost = False
+        snap, root = self._snapshot()
+        if self.connected and port is None:
+            self.frame.set_status_message(f"MicroPython: already connected to {self.port}")
+            self.show_repl()
+            return
+        if self._connecting is not None and not self._connecting.done():
+            return
+
+        async def go() -> DeviceInfo | None:
+            if remember:
+                await asyncio.to_thread(self.ports.remember, root, port)
+            _r, s = await self._connect_coro(snap, root, None if port == "auto" else port)
+            return s.info
+
+        def done(info: DeviceInfo | None) -> None:
+            self._connecting = None
+            self.frame.set_status_message(
+                f"MicroPython: connected to {self.port}"
+                + (f" ({info.summary})" if info is not None else "")
+            )
+
+        def failed(exc: BaseException) -> None:
+            self._connecting = None
+            self.repl.info(f"Cannot connect: {exc}")
+            self.report("MicroPython: connect", exc)
+            self.update_status()
+
+        self._connecting = self._submit(go(), "MicroPython: connect", done, failed)
+
+    def disconnect(self) -> None:
+        self._stop_reconnect()
+        self.lost = False
+        s = self.session
+        if s is None or not s.connected:
+            self.update_status()
+            return
+        self._submit(s.disconnect(), "MicroPython: disconnect")
+
+    def reconnect(self) -> None:
+        """Header button / status menu after a lost connection: the same port again."""
+        self.connect(self.port or None)
+
+    def _start_reconnect(self) -> None:
+        limit = int(self.ui_setting("reconnect_auto_s", 30))
+        if limit <= 0 or not self.port:
+            return
+        self._reconnect = _Reconnect(time.monotonic() + limit, self.port)
+        self._schedule_reconnect()
+
+    def _schedule_reconnect(self) -> None:
+        r = self._reconnect
+        if r is None or self.closed:
+            return
+        delay = RECONNECT_DELAYS[min(r.attempt, len(RECONNECT_DELAYS) - 1)]
+        if time.monotonic() + delay > r.deadline:
+            self._reconnect = None
+            self.repl.info("The board did not come back. Reconnect when it is ready.")
+            self.update_status()
+            return
+        r.timer = self.app.dispatcher.call_later(delay, self._try_reconnect)
+        self.update_status()
+
+    def _try_reconnect(self) -> None:
+        r = self._reconnect
+        if r is None or self.closed:
+            return
+        r.attempt += 1
+        snap, root = self._snapshot()
+
+        def failed(exc: BaseException) -> None:
+            if self._reconnect is r:
+                self._schedule_reconnect()
+
+        # attach without Ctrl+C: interrupting main.py again could trip a watchdog again
+        r.future = self._submit(
+            self._connect_coro(snap, root, r.port, interrupt=False),
+            "MicroPython: reconnect",
+            None,
+            failed,
+        )
+        self.update_status()
+
+    def _stop_reconnect(self) -> None:
+        r, self._reconnect = self._reconnect, None
+        if r is not None and r.timer is not None:
+            r.timer.cancel()
+
+    def select_port(self) -> None:
+        """Quick panel over the serial ports (likely MicroPython boards first)."""
+        from untitled3000.ui.palette import QuickItem
+
+        async def ports() -> list[Any]:
+            from untitled3000.services.micropython import list_ports_async
+
+            return await list_ports_async()
+
+        def show(found: list[Any]) -> None:
+            items = [QuickItem("Auto-detect", "first board that looks like MicroPython", "auto")]
+            for p in sorted(found, key=lambda p: not p.likely_micropython):
+                hint = "likely MicroPython" if p.likely_micropython else p.description
+                if self.connected and p.device == self.port:
+                    hint = "connected · " + hint
+                items.append(QuickItem(p.label, hint, p.device))
+            items.append(
+                QuickItem("Other port…", "type a name: COM7, /dev/ttyACM0, socket://…", None)
+            )
+
+            def chosen(it: QuickItem) -> None:
+                port = it.payload
+                if port is None:
+                    port = dialogs.ask_text(self.frame, "Port name:", self.port or "COM")
+                    if not port:
+                        return
+                self.connect(port, remember=True)
+
+            self.frame.quick_panel().show(
+                items, chosen, placeholder="Connect to a MicroPython board…"
+            )
+
+        self._submit(ports(), "MicroPython: list ports", show)
+
+    def status_menu(self) -> list[tuple[str, str]]:
+        """Entries of the status field's popup menu: (label, command id)."""
+        items: list[tuple[str, str]] = []
+        if self.connected:
+            items.append(("Disconnect", "micropython.disconnect"))
+        elif self._reconnect is not None:
+            items.append(("Stop Reconnecting", "micropython.disconnect"))
+        else:
+            items.append(("Reconnect" if self.lost else "Connect", "micropython.connect"))
+        items += [
+            ("Select Port…", "micropython.select_port"),
+            ("Show REPL", "micropython.focus_repl"),
+            ("Device Files", "micropython.toggle_device_files"),
+        ]
+        if self.connected:
+            items += [
+                ("Soft Reset", "micropython.soft_reset"),
+                ("Hard Reset", "micropython.hard_reset"),
+            ]
+        return items
+
+    # ------------------------------------------------------------------ REPL input
+
+    def repl_send(self, data: bytes | str) -> None:
+        s = self.session
+        if s is None or not s.connected:
+            self.frame.set_status_message(
+                "MicroPython: not connected — Connect from the REPL header or the status bar"
+            )
+            return
+        s.repl_write(data)
+
+    def interrupt(self) -> None:
+        """Ctrl+C: stop the running file, cancel a file operation, or KeyboardInterrupt the
+        program running in the REPL (``main.py``)."""
+        s = self.session
+        if s is None or not s.connected:
+            self.frame.set_status_message("MicroPython: not connected")
+            return
+        if self.running is None and s.busy:
+            s.cancel_operation()
+            self.frame.set_status_message(f"MicroPython: cancelling {self.busy or 'operation'}…")
+        else:
+            s.interrupt()
+
+    def paste(self, text: str) -> None:
+        if (
+            len(text) > model.PASTE_RUN_LIMIT
+            and model.prompt_state(self.repl.term.current_line())[0]
+        ):
+            self.run_source(text, None, "paste")  # raw-paste: flow-controlled, no echo
+            return
+        self.repl_send(model.paste_bytes(text, self.repl.term.current_line()))
+
+    # ------------------------------------------------------------------ run
+
+    def run_view(self, view: EditorView) -> None:
+        name = view.buffer.path.name if view.buffer.path is not None else view.buffer.display_name
+        self.run_source(view.get_text(), view.buffer.path, name)
+
+    def run_source(self, source: str, path: Path | None, name: str) -> None:
+        if self.running is not None:
+            self.frame.set_status_message(
+                f"MicroPython: {self.running_name} is still running — stop it first"
+            )
+            return
+        self.show_repl()
+        snap, root = self._snapshot()
+        self.repl.begin_run(path, name)
+        self.running_name = name
+
+        async def go() -> RunResult:
+            from untitled3000.core.mpy_paths import DevicePathMapper
+
+            r, s = await self._connect_coro(snap, root)
+            st = r.settings
+            base = root if root is not None else (path.parent if path is not None else None)
+            mapper = st.mapper(base) if base is not None else DevicePathMapper()
+            return await s.run(
+                source,
+                local_path=path,
+                mapper=mapper,
+                timeout=st.run_timeout,
+                soft_reset=st.soft_reset_before_run,
+            )
+
+        def done(res: RunResult) -> None:
+            self._run_finished()
+            tb = res.traceback
+            if res.timed_out:
+                self.frame.set_status_message(f"MicroPython: {name} stopped (time limit)")
+            elif res.interrupted:
+                self.frame.set_status_message(f"MicroPython: {name} stopped")
+            elif tb is not None:
+                loc = tb.location
+                where = ""
+                if loc is not None:
+                    where = f"{loc.local_path.name if loc.local_path else loc.file}:{loc.line} "
+                self.frame.show_error(f"MicroPython: {where}{tb.summary}")
+            else:
+                self.frame.set_status_message(
+                    f"MicroPython: {name} finished ({res.duration:.1f} s)"
+                )
+
+        def failed(exc: BaseException) -> None:
+            self._run_finished()
+            self.report(f"MicroPython: run {name}", exc)
+
+        self.running = self._submit(go(), f"MicroPython: run {name}", done, failed)
+        self.update_status()
+
+    def _run_finished(self) -> None:
+        self.running = None
+        self.running_name = ""
+        self.repl.end_run()
+        self.update_status()
+
+    def stop(self) -> None:
+        self.interrupt()
+
+    # ------------------------------------------------------------------ resets
+
+    def soft_reset(self) -> None:
+        self.show_repl()
+        self._with_session("MicroPython: soft reset", lambda r, s: s.soft_reset(run_main=True))
+
+    def hard_reset(self) -> None:
+        self.show_repl()
+
+        def done(info: Any) -> None:
+            self.frame.set_status_message("MicroPython: board reset and reconnected")
+
+        self._with_session("MicroPython: hard reset", lambda r, s: s.hard_reset(), done)
+
+    # ------------------------------------------------------------------ sync / upload
+
+    def sync(self) -> None:
+        """Plan (dry run) → review dialog → apply with progress."""
+        snap, root = self._snapshot()
+        if root is None:
+            self.frame.show_error(
+                "MicroPython: open the project folder first (Sync copies its sync_root)"
+            )
+            return
+
+        async def plan() -> SyncPlan:
+            r, s = await self._connect_coro(snap, root)
+            st = r.settings
+            local = st.local_root(root)
+            if not await asyncio.to_thread(local.is_dir):
+                raise UiError(f"the sync root {local} does not exist (micropython.sync_root)")
+            return await s.plan_sync(
+                local,
+                device_root=st.device_root,
+                excludes=[*r.project_exclude, *st.sync_exclude],
+                delete_remote=st.sync_delete_remote,
+            )
+
+        self.frame.set_status_message("MicroPython: comparing files with the board…", timeout=0)
+        self._submit(plan(), "MicroPython: sync", self._review_plan)
+
+    def _review_plan(self, plan: SyncPlan) -> None:
+        self.frame.set_status_message("")
+        if plan.is_noop:
+            self.frame.set_status_message(f"MicroPython: board is up to date ({plan.summary()})")
+            return
+        keep = dialogs.review_sync(self.frame, plan)
+        if keep is None:
+            self.frame.set_status_message("MicroPython: sync cancelled")
+            return
+        self.apply_plan(model.filter_plan(plan, keep))
+
+    def apply_plan(
+        self, plan: SyncPlan, on_done: Callable[[SyncResult], None] | None = None
+    ) -> None:
+        if plan.is_noop:
+            return
+
+        def done(res: SyncResult) -> None:
+            text = model.describe_sync(res)
+            if res.failed:
+                self.frame.show_error(f"MicroPython: {text}")
+            else:
+                self.frame.set_status_message(f"MicroPython: {text}")
+            self.files.refresh()
+            if on_done is not None:
+                on_done(res)
+
+        self._with_session("MicroPython: sync", lambda r, s: s.apply_sync(plan), done)
+
+    def upload_view(self, view: EditorView) -> None:
+        """Upload the tab's text (saved or not) to its board path: the sync mapping for files
+        under ``sync_root``, else asks (default ``/<name>``)."""
+        from untitled3000.core.textfile import encode_text
+
+        path = view.buffer.path
+        if path is None:
+            self.frame.show_error("MicroPython: save the file first (it needs a name on the board)")
+            return
+        data = encode_text(view.get_text(), view.buffer.fmt)
+        snap, root = self._snapshot()
+
+        async def target() -> str | None:
+            r = await self._resolve(snap, root)
+            if root is None:
+                return None
+            return r.settings.mapper(root).to_device(path)
+
+        def chosen(dev: str | None) -> None:
+            if dev is None:
+                dev = dialogs.ask_text(
+                    self.frame,
+                    f"{path.name} is outside the sync root. Board path:",
+                    "/" + path.name,
+                )
+                if not dev:
+                    return
+            self.write_remote(
+                dev,
+                data,
+                then=lambda: self.frame.set_status_message(
+                    f"MicroPython: uploaded {path.name} → {dev}"
+                ),
+            )
+
+        self._submit(target(), "MicroPython: upload", chosen)
+
+    # ------------------------------------------------------------------ files (for the pane)
+
+    def list_dir(
+        self,
+        path: str,
+        on_done: Callable[[list[RemoteEntry]], None],
+        on_error: Callable[[BaseException], None] | None = None,
+    ) -> Any:
+        return self._with_session(
+            f"MicroPython: ls {path}", lambda r, s: s.listdir(path), on_done, on_error
+        )
+
+    def walk(self, path: str, on_done: Callable[[list[RemoteEntry]], None]) -> Any:
+        return self._with_session(f"MicroPython: list {path}", lambda r, s: s.walk(path), on_done)
+
+    def write_remote(
+        self, path: str, data: bytes, *, then: Callable[[], None] | None = None
+    ) -> None:
+        def done(_: None) -> None:
+            self.files.refresh()
+            if then is not None:
+                then()
+
+        self._with_session(
+            f"MicroPython: upload {path}", lambda r, s: s.write_file(path, data), done
+        )
+
+    def upload_files(self, locals_: list[Path], device_dir: str) -> None:
+        from untitled3000.core.mpy_paths import join
+
+        if not locals_:
+            return
+
+        async def up(r: Resolved, s: DeviceSession) -> int:
+            n = 0
+            for p in locals_:
+                if await asyncio.to_thread(p.is_dir):
+                    plan = await s.plan_sync(
+                        p, device_root=join(device_dir, p.name), excludes=r.settings.sync_exclude
+                    )
+                    await s.apply_sync(plan)
+                else:
+                    await s.upload(p, join(device_dir, p.name))
+                n += 1
+            return n
+
+        def done(n: int) -> None:
+            self.frame.set_status_message(f"MicroPython: uploaded {n} item(s) to {device_dir}")
+            self.files.refresh()
+
+        self._with_session("MicroPython: upload", up, done)
+
+    def download(
+        self, device_path: str, local: Path, then: Callable[[Path], None] | None = None
+    ) -> None:
+        def done(p: Path) -> None:
+            self.frame.set_status_message(f"MicroPython: downloaded {device_path} → {p}")
+            if then is not None:
+                then(p)
+
+        async def down(r: Resolved, s: DeviceSession) -> Path:
+            await asyncio.to_thread(local.parent.mkdir, parents=True, exist_ok=True)
+            return await s.download(device_path, local)
+
+        self._with_session(f"MicroPython: download {device_path}", down, done)
+
+    def mkdir(self, path: str) -> None:
+        self._with_session(
+            f"MicroPython: mkdir {path}", lambda r, s: s.mkdir(path), lambda _: self.files.refresh()
+        )
+
+    def remove(self, path: str, *, recursive: bool) -> None:
+        self._with_session(
+            f"MicroPython: delete {path}",
+            lambda r, s: s.remove(path, recursive=recursive),
+            lambda _: self.files.refresh(),
+        )
+
+    def rename(self, src: str, dst: str) -> None:
+        self._with_session(
+            f"MicroPython: rename {src}",
+            lambda r, s: s.rename(src, dst),
+            lambda _: self.files.refresh(),
+        )
+
+    # ------------------------------------------------------------------ edit on device
+
+    def edit_remote(self, device_path: str) -> None:
+        """Download a board file into the edit cache and open it; saving uploads it back."""
+        port = self.port or "board"
+        try:
+            local = model.cache_path(self.cache_root, port, device_path)
+        except ValueError as e:
+            self.frame.show_error(f"MicroPython: {e}")
+            return
+        local = normalize_path(local)
+        view = self.frame.find_view(local)
+        if view is not None and view.dirty:
+            self.frame.focus_view(view)  # unsaved edits: never overwrite them with a download
+            return
+
+        def opened(p: Path) -> None:
+            self.frame.open_file(p)
+
+        self.download(device_path, local, opened)
+
+    def device_path_of(self, path: Path) -> tuple[str, str] | None:
+        """``(port_slug, device_path)`` if ``path`` is an edit-on-device copy."""
+        return model.cache_device_path(self.cache_root, path)
+
+    def _on_saved(self, ev: BufferSaved) -> None:
+        if self.closed:
+            return
+        found = self.device_path_of(Path(ev.path))
+        if found is None:
+            return
+        slug, dev = found
+        if not self.connected:
+            self.frame.show_error(
+                f"MicroPython: {dev} saved locally only — not connected (connect and save again)"
+            )
+            return
+        if slug != model.port_slug(self.port):
+            self.frame.show_error(
+                f"MicroPython: {dev} belongs to the board on {slug}, "
+                f"connected is {self.port} — not uploaded"
+            )
+            return
+        local = Path(ev.path)
+
+        async def up(r: Resolved, s: DeviceSession) -> None:
+            await s.upload(local, dev)
+
+        def done(_: None) -> None:
+            self.frame.set_status_message(f"MicroPython: saved {dev} on the board")
+            self.files.refresh()
+
+        self._with_session(f"MicroPython: upload {dev}", up, done)
+
+    # ------------------------------------------------------------------ tracebacks
+
+    def open_frame(self, file: str, line: int, stdin_path: Path | None) -> None:
+        """A clicked ``File "…", line N`` line → the local file at that line."""
+        snap, root = self._snapshot()
+
+        async def where() -> Path | None:
+            from untitled3000.core.mpy_paths import DevicePathMapper
+
+            r = await self._resolve(snap, root)
+            base = root if root is not None else (stdin_path.parent if stdin_path else None)
+            mapper = (
+                r.settings.mapper(base, stdin_path)
+                if base is not None
+                else DevicePathMapper(None, "/", stdin_path)
+            )
+            local = mapper.to_local(file)
+            if local is not None and not await asyncio.to_thread(local.is_file):
+                return None
+            return local
+
+        def go(local: Path | None) -> None:
+            if local is None:
+                self.frame.set_status_message(f"MicroPython: no local file for {file}")
+                return
+            self.frame.open_at(local, Pos(max(0, line - 1), 0))
+
+        self._submit(where(), "MicroPython: open", go)
+
+    # ------------------------------------------------------------------ stubs
+
+    def stubs_text(self) -> str:
+        if self.info is None:
+            return (
+                "Connect a board first: the stub package depends on its MicroPython port and "
+                "version.\n\nGeneral pattern (from the project root):\n"
+                '    uv pip install --target typings "micropython-<port>-stubs==<major.minor>.*"\n'
+                "e.g. micropython-esp32-stubs==1.24.* or micropython-rp2-stubs==1.24.*\n\n"
+                "basedpyright reads stubs from typings/ by default; typings/ is never synced."
+            )
+        from untitled3000.services.micropython import stub_advice
+
+        return stub_advice(self.info).text

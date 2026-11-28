@@ -1,0 +1,420 @@
+"""Markdown → HTML body fragment for the preview (markdown-it-py, GFM-like).
+
+Every rendered block carries ``data-line`` / ``data-line-end`` (0-based source lines, end
+exclusive, from markdown-it's ``token.map``) so ``preview.js`` can map scroll positions both
+ways. Headings get GitHub-style ids. Fenced code is highlighted with Pygments; ``mermaid``
+fences become ``<pre class="mermaid">`` for the lazily loaded Mermaid renderer.
+
+Raw HTML is allowed (local, trusted content: ``<kbd>``, ``<details>``, ``<br>`` …) but the
+GFM "disallowed raw HTML" tags plus a few document-level tags are neutralised (``<`` →
+``&lt;``) and remote ``src``/``srcset`` attributes are renamed so nothing loads from the
+network. The shell's CSP (no inline scripts, no remote anything) is the second line.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import unicodedata
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
+
+from markdown_it import MarkdownIt
+from markdown_it.common.utils import escapeHtml
+from markdown_it.rules_core import StateCore
+from markdown_it.token import Token
+from mdit_py_plugins.footnote import footnote_plugin
+from mdit_py_plugins.front_matter import front_matter_plugin
+
+from untitled3000.core.markdown.highlight import fence_language, highlight_code
+
+MERMAID_LANG = "mermaid"
+
+
+@dataclass(frozen=True, slots=True)
+class RenderOptions:
+    html: bool = True
+    """Allow raw HTML (filtered, see module docstring); ``False`` escapes it."""
+    linkify: bool = True
+    """Turn bare URLs (``https://…``, ``www.…``) into links."""
+    breaks: bool = False
+    """Single newlines become ``<br>`` (GitHub comments style); off = CommonMark."""
+    typographer: bool = False
+    """Smart quotes and dashes."""
+    highlight: bool = True
+    """Highlight fenced code with Pygments."""
+    highlight_max_chars: int = 200_000
+    """Larger code blocks are shown plain (keeps huge generated files fast)."""
+    front_matter: Literal["table", "hide"] = "table"
+    """YAML front matter: a small muted table (``key: value`` pairs, else raw) or hidden."""
+    task_toggle: bool = False
+    """Task-list checkboxes are clickable (``preview.js`` posts ``toggle_task``); else disabled."""
+
+
+@dataclass(frozen=True, slots=True)
+class Heading:
+    level: int
+    text: str
+    slug: str
+    """The ``id`` of the ``<hN>`` element (GitHub style, unique within the document)."""
+    line: int
+    """0-based source line of the heading."""
+
+
+@dataclass(frozen=True, slots=True)
+class Rendered:
+    html: str
+    """Body fragment for ``U3K.setDocument``."""
+    headings: tuple[Heading, ...] = ()
+    has_mermaid: bool = False
+    line_count: int = 1
+    title: str = ""
+    """Front matter ``title`` or the first ``# h1`` (plain text); may be empty."""
+    base_url: str = ""
+    """``file:///…/`` URL of ``base_dir`` (trailing slash) or ``""``."""
+    front_matter: dict[str, str] = field(default_factory=dict)
+    """Simple ``key: value`` front matter pairs (empty if none or not simple)."""
+
+    def payload(self, *, key: str | None = None) -> dict[str, Any]:
+        """The argument object for ``U3K.setDocument`` (JSON-serialisable)."""
+        return {
+            "html": self.html,
+            "baseUrl": self.base_url,
+            "lineCount": self.line_count,
+            "hasMermaid": self.has_mermaid,
+            "title": self.title,
+            "key": key if key is not None else self.base_url,
+        }
+
+
+# --------------------------------------------------------------------------- slugs
+
+
+def slugify(text: str) -> str:
+    """GitHub heading id: lower case, letters/marks/digits/``_``/``-`` kept, spaces → ``-``.
+
+    ``Zażółć gęślą jaźń!`` → ``zażółć-gęślą-jaźń``; ``A & B`` → ``a--b`` (like GitHub).
+    """
+    out: list[str] = []
+    for ch in text.strip().lower():
+        if ch == " ":
+            out.append("-")
+        elif ch in "-_" or unicodedata.category(ch)[0] in "LMN":
+            out.append(ch)
+    return "".join(out)
+
+
+def unique_slug(base: str, used: set[str]) -> str:
+    """``base``, then ``base-1``, ``base-2`` … (GitHub's duplicate scheme)."""
+    slug = base
+    n = 0
+    while slug in used:
+        n += 1
+        slug = f"{base}-{n}"
+    used.add(slug)
+    return slug
+
+
+# --------------------------------------------------------------------------- raw HTML
+
+# GFM "disallowed raw HTML" + document-level tags that would break the shell.
+_BLOCKED_TAGS = (
+    "title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext"
+    "|base|meta|link|object|embed|frame|frameset|applet|form"
+)
+_BLOCKED_TAG_RE = re.compile(rf"<(?=/?(?:{_BLOCKED_TAGS})(?![\w-]))", re.IGNORECASE)
+_TAG_RE = re.compile(r"<[A-Za-z][^<>]*>")
+_REMOTE_ATTR_RE = re.compile(
+    r"""(\s)(src|srcset|poster|background|data|href|xlink:href)(\s*=\s*["']?\s*)"""
+    r"""(?=(?:[a-z][a-z0-9+.-]*:)?//)""",
+    re.IGNORECASE,
+)
+_HANDLER_ATTR_RE = re.compile(r"(\s)(on[a-z]+\s*=)", re.IGNORECASE)
+_LINK_TAG_RE = re.compile(r"<a\s", re.IGNORECASE)
+
+
+def _filter_tag(m: re.Match[str]) -> str:
+    tag = _HANDLER_ATTR_RE.sub(r"\1data-u3k-blocked-\2", m.group(0))
+    if _LINK_TAG_RE.match(tag):  # links to the web are fine: they never load anything
+        return tag
+    return _REMOTE_ATTR_RE.sub(r"\1data-u3k-blocked-\2\3", tag)
+
+
+def filter_raw_html(html: str) -> str:
+    """Neutralise blocked tags (``<`` → ``&lt;``) and, inside tags, rename event handlers
+    (``onclick=``) and remote resource attributes (``src="https://…"``) to
+    ``data-u3k-blocked-…`` so nothing runs or loads (the CSP would block it, noisily)."""
+    html = _BLOCKED_TAG_RE.sub("&lt;", html)
+    return _TAG_RE.sub(_filter_tag, html)
+
+
+# --------------------------------------------------------------------------- URLs
+
+_SCHEME_RE = re.compile(r"^([a-z][a-z0-9+.-]*):", re.IGNORECASE)
+_DRIVE_RE = re.compile(r"^[a-z]:(?:[\\/]|%5c)", re.IGNORECASE)
+_BAD_PROTO_RE = re.compile(r"^(?:vbscript|javascript):", re.IGNORECASE)
+_GOOD_DATA_RE = re.compile(r"^data:image/(?:gif|png|jpeg|webp|svg\+xml);", re.IGNORECASE)
+
+
+def _validate_link(url: str) -> bool:
+    """markdown-it's validator, but ``file:`` links are fine (local documentation)."""
+    if _BAD_PROTO_RE.match(url):
+        return False
+    return not (url.lower().startswith("data:") and not _GOOD_DATA_RE.match(url))
+
+
+def _is_remote(src: str) -> bool:
+    if src.startswith("//"):
+        return True
+    m = _SCHEME_RE.match(src)
+    if m is None or _DRIVE_RE.match(src):
+        return False
+    return m.group(1).lower() not in ("file", "data")
+
+
+def _drive_to_file_url(src: str) -> str:
+    if _DRIVE_RE.match(src):
+        return "file:///" + src.replace("%5C", "/").replace("%5c", "/").replace("\\", "/")
+    return src
+
+
+# --------------------------------------------------------------------------- front matter
+
+_FM_PAIR_RE = re.compile(r"^([A-Za-z0-9_][\w .-]*?)\s*:\s*(.*?)\s*$")
+
+
+def parse_front_matter(text: str) -> dict[str, str] | None:
+    """Flat ``key: value`` YAML → dict; ``None`` if anything is nested/complex."""
+    pairs: dict[str, str] = {}
+    for raw in text.splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if raw[0] in " \t-":
+            return None
+        m = _FM_PAIR_RE.match(raw)
+        if m is None or m.group(2) in ("|", ">", "|-", ">-"):
+            return None
+        value = m.group(2)
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        pairs[m.group(1)] = value
+    return pairs
+
+
+# --------------------------------------------------------------------------- render rules
+
+
+def _line_attrs(token: Token) -> str:
+    line = token.attrGet("data-line")
+    if line is None:
+        return ""
+    return f' data-line="{line}" data-line-end="{token.attrGet("data-line-end")}"'
+
+
+def _inline_text(children: Sequence[Token] | None) -> str:
+    parts: list[str] = []
+    for child in children or ():
+        if child.type in ("text", "code_inline"):
+            parts.append(child.content)
+        elif child.type in ("softbreak", "hardbreak"):
+            parts.append(" ")
+        elif child.type == "image":
+            parts.append(_inline_text(child.children))
+    return "".join(parts)
+
+
+# Raw HTML is emitted verbatim (no wrapper: <details> may open and close in separate
+# blocks); thead/tbody would only duplicate their first row's line.
+_NO_LINE_ATTRS = frozenset({"inline", "html_block", "thead_open", "tbody_open"})
+
+
+def _core_rule(state: StateCore) -> None:
+    """Source lines on blocks, heading ids + anchors, headings/title collection."""
+    tokens = state.tokens
+    env = state.env
+    used = {str(t.attrGet("id")) for t in tokens if t.type == "heading_open" and t.attrGet("id")}
+    headings: list[Heading] = env.setdefault("u3k_headings", [])
+    footnote_depth = 0
+    for i, token in enumerate(tokens):
+        if token.type == "footnote_block_open":
+            footnote_depth += 1
+        elif token.type == "footnote_block_close":
+            footnote_depth -= 1
+        if (
+            token.map is not None
+            and footnote_depth == 0
+            and token.nesting >= 0
+            and token.type not in _NO_LINE_ATTRS
+        ):
+            token.attrSet("data-line", str(token.map[0]))
+            token.attrSet("data-line-end", str(token.map[1]))
+        if token.type != "heading_open" or i + 1 >= len(tokens):
+            continue
+        inline = tokens[i + 1]
+        text = _inline_text(inline.children).strip()
+        slug = token.attrGet("id")
+        if not slug:
+            slug = unique_slug(slugify(text), used)
+            token.attrSet("id", slug)
+        slug = str(slug)
+        anchor = Token("link_open", "a", 1)
+        anchor.attrSet("class", "header-anchor")
+        anchor.attrSet("href", f"#{slug}")
+        anchor.attrSet("aria-hidden", "true")
+        anchor.attrSet("tabindex", "-1")
+        inline.children = [anchor, Token("link_close", "a", -1), *(inline.children or [])]
+        line = token.map[0] if token.map else 0
+        headings.append(Heading(int(token.tag[1]), text, slug, line))
+
+
+def _render_fence(self: Any, tokens: Sequence[Token], idx: int, options: Any, env: Any) -> str:
+    token = tokens[idx]
+    lang = fence_language(token.info) if token.type == "fence" else ""
+    attrs = _line_attrs(token)
+    code = token.content
+    if lang == MERMAID_LANG:
+        env["u3k_mermaid"] = True
+        return f'<pre class="mermaid"{attrs}>{escapeHtml(code)}</pre>\n'
+    body: str | None = None
+    opts: RenderOptions = env["u3k_options"]
+    if opts.highlight and lang and len(code) <= opts.highlight_max_chars:
+        body = highlight_code(code, lang)
+    if body is None:
+        body = escapeHtml(code)
+    lang_attr = f' data-lang="{escapeHtml(lang)}"' if lang else ""
+    code_cls = f' class="language-{escapeHtml(lang)}"' if lang else ""
+    return f'<pre class="highlight"{attrs}{lang_attr}><code{code_cls}>{body}</code></pre>\n'
+
+
+def _render_image(self: Any, tokens: Sequence[Token], idx: int, options: Any, env: Any) -> str:
+    token = tokens[idx]
+    alt = self.renderInlineAsText(token.children or [], options, env)
+    src = str(token.attrGet("src") or "")
+    if _is_remote(src):
+        url = escapeHtml(src)
+        label = escapeHtml(alt) or "image"
+        return (
+            f'<span class="u3k-remote-image" title="Remote image (not loaded)">'
+            f'<span class="u3k-remote-image-alt">{label}</span> <a href="{url}">{url}</a></span>'
+        )
+    token.attrSet("src", _drive_to_file_url(src))
+    token.attrSet("alt", alt)
+    token.attrSet("loading", "lazy")
+    return self.renderToken(tokens, idx, options, env)
+
+
+def _render_link_open(self: Any, tokens: Sequence[Token], idx: int, options: Any, env: Any) -> str:
+    token = tokens[idx]
+    href = token.attrGet("href")
+    if href and _DRIVE_RE.match(str(href)):
+        token.attrSet("href", _drive_to_file_url(str(href)))
+    return self.renderToken(tokens, idx, options, env)
+
+
+def _render_html_block(self: Any, tokens: Sequence[Token], idx: int, options: Any, env: Any) -> str:
+    return filter_raw_html(tokens[idx].content)
+
+
+def _render_front_matter(
+    self: Any, tokens: Sequence[Token], idx: int, options: Any, env: Any
+) -> str:
+    token = tokens[idx]
+    pairs = parse_front_matter(token.content)
+    env["u3k_front_matter"] = pairs or {}
+    opts: RenderOptions = env["u3k_options"]
+    if opts.front_matter == "hide":
+        return ""
+    attrs = _line_attrs(token)
+    if pairs is None:
+        return f'<pre class="front-matter"{attrs}>{escapeHtml(token.content)}</pre>\n'
+    if not pairs:
+        return ""
+    rows = "".join(
+        f"<tr><th>{escapeHtml(k)}</th><td>{escapeHtml(v)}</td></tr>" for k, v in pairs.items()
+    )
+    return f'<table class="front-matter"{attrs}><tbody>{rows}</tbody></table>\n'
+
+
+def _build(options: RenderOptions) -> MarkdownIt:
+    md = MarkdownIt(
+        "gfm-like2",
+        {
+            "html": options.html,
+            "linkify": options.linkify,
+            "breaks": options.breaks,
+            "typographer": options.typographer,
+            "tasklists_editable": options.task_toggle,
+        },
+    )
+    if options.typographer:
+        md.enable(["replacements", "smartquotes"])
+    md.use(footnote_plugin, inline=False).use(front_matter_plugin)
+    md.validateLink = _validate_link  # type: ignore[method-assign]
+    md.core.ruler.push("u3k_blocks", _core_rule)
+    md.add_render_rule("fence", _render_fence)
+    md.add_render_rule("code_block", _render_fence)
+    md.add_render_rule("image", _render_image)
+    md.add_render_rule("link_open", _render_link_open)
+    md.add_render_rule("html_block", _render_html_block)
+    md.add_render_rule("html_inline", _render_html_block)
+    md.add_render_rule("front_matter", _render_front_matter)
+    return md
+
+
+_BUILD_LOCK = threading.Lock()
+
+
+@lru_cache(maxsize=8)
+def _parser(options: RenderOptions) -> MarkdownIt:
+    with _BUILD_LOCK:
+        return _build(options)
+
+
+def base_url_for(base_dir: Path | None) -> str:
+    """``file:///D:/docs/`` for a folder (trailing slash so relative URLs resolve inside)."""
+    if base_dir is None:
+        return ""
+    try:
+        url = base_dir.absolute().as_uri()
+    except ValueError:
+        return ""
+    return url if url.endswith("/") else url + "/"
+
+
+def render(
+    text: str, *, base_dir: Path | None = None, options: RenderOptions | None = None
+) -> Rendered:
+    """Render Markdown ``text``; ``base_dir`` is the folder relative links/images resolve to."""
+    opts = options or RenderOptions()
+    md = _parser(opts)
+    env: dict[str, Any] = {"u3k_options": opts}
+    html = md.render(text, env)
+    headings: list[Heading] = env.get("u3k_headings", [])
+    front: dict[str, str] = env.get("u3k_front_matter", {})
+    title = front.get("title", "")
+    if not title:
+        title = next((h.text for h in headings if h.level == 1), "")
+    return Rendered(
+        html=html,
+        headings=tuple(headings),
+        has_mermaid=bool(env.get("u3k_mermaid")),
+        line_count=text.count("\n") + 1,
+        title=title,
+        base_url=base_url_for(base_dir),
+        front_matter=front,
+    )
+
+
+_TASK_RE = re.compile(r"^(\s*(?:>\s*)*(?:[-*+]|\d{1,9}[.)])\s+\[)([ xX])(\])(?=\s|$)")
+
+
+def toggle_task(line_text: str) -> tuple[int, str] | None:
+    """For a ``toggle_task`` message: where the task mark of a list-item line is and its
+    toggled value — ``(char index, "x" or " ")`` — or ``None`` if the line has no task box."""
+    m = _TASK_RE.match(line_text)
+    if m is None:
+        return None
+    return m.start(2), " " if m.group(2) in "xX" else "x"

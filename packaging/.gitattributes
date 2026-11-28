@@ -1,0 +1,4 @@
+# Scripts run by bash inside WSL / on macOS from this same checkout: never CRLF.
+*.sh text eol=lf
+linux/AppRun text eol=lf
+linux/*.desktop text eol=lf

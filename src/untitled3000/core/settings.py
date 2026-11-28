@@ -1,0 +1,372 @@
+"""Layered settings (JSONC files, nested namespaces).
+
+Settings are a tree of namespaces: ``{"editor": {"font_size": 11}}``. Keys are addressed with
+dotted paths: ``get("editor.font_size")``. In files, a *top-level* dotted key
+(``"editor.font_size": 11``) is accepted too and merged into the tree, so both styles mix.
+Dotted keys *inside* objects are not split, and an object reached by a full key path is a
+plain value (e.g. ``files.associations = {"*.py": "python"}``): a higher layer replaces it
+as a whole.
+
+Resolution chain for ``get(key, syntax=s)``, lowest to highest priority:
+
+    default  →  plugins  →  user  →  default[syntax]  →  user[syntax]  →  project  →
+    project[syntax]
+
+The ``plugins`` layer holds the setting defaults plugins contribute in their manifests
+(``contributes.settings``, set by the plugin host — never loaded from a file).
+
+File formats
+------------
+* ``data/default_settings.jsonc`` and ``<config>/settings.jsonc``: the settings tree plus an
+  optional ``"syntax": {"python": {...}}`` object (same tree format per syntax).
+* ``<config>/syntax/<name>.jsonc``: settings tree for that syntax (merged over the user
+  file's ``syntax.<name>`` section).
+* ``<project>/.untitled/project.json``: project config; its ``"settings"`` object and
+  ``"syntax"`` object are the project layer. Other keys are project config, not settings.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from untitled3000.core import jsonc
+from untitled3000.core.disposable import Disposable
+
+log = logging.getLogger(__name__)
+
+LAYERS = ("default", "plugins", "user", "project")
+_MISSING = object()
+
+
+Tree = dict[str, Any]
+
+
+def lookup(tree: Tree, key: str) -> Any:
+    """Value at dotted ``key`` in ``tree`` or ``_MISSING``."""
+    node: Any = tree
+    for part in key.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
+
+
+def _set_path(tree: Tree, parts: list[str], value: Any) -> None:
+    node = tree
+    for part in parts[:-1]:
+        nxt = node.get(part)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            node[part] = nxt
+        node = nxt
+    last = parts[-1]
+    if isinstance(value, dict) and isinstance(node.get(last), dict):
+        deep_merge(node[last], value)
+    else:
+        node[last] = value
+
+
+def deep_merge(dst: Tree, src: Tree) -> Tree:
+    """Merge ``src`` into ``dst`` recursively (in place); returns ``dst``."""
+    for k, v in src.items():
+        if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            deep_merge(dst[k], v)
+        else:
+            dst[k] = _copy(v)
+    return dst
+
+
+def _copy(v: Any) -> Any:
+    return deep_merge({}, v) if isinstance(v, dict) else v
+
+
+def normalize_tree(obj: Tree) -> Tree:
+    """Turn top-level dotted keys into nested namespaces, merging with nested objects."""
+    out: Tree = {}
+    for k, v in obj.items():
+        _set_path(out, k.split(".") if "." in k else [k], _copy(v))
+    return out
+
+
+def flatten(tree: Tree, prefix: str = "") -> dict[str, Any]:
+    """Leaf paths → values (objects are expanded; used for change detection)."""
+    out: dict[str, Any] = {}
+    for k, v in tree.items():
+        path = f"{prefix}{k}"
+        if isinstance(v, dict) and v:
+            out.update(flatten(v, path + "."))
+        else:
+            out[path] = v
+    return out
+
+
+@dataclass
+class LayerData:
+    general: Tree = field(default_factory=dict)  # nested settings tree
+    syntax: dict[str, Tree] = field(default_factory=dict)
+
+    def keys(self) -> set[str]:
+        out = set(flatten(self.general))
+        for d in self.syntax.values():
+            out.update(flatten(d))
+        return out
+
+
+def _diff(old: Tree, new: Tree) -> set[str]:
+    o, n = flatten(old), flatten(new)
+    return {k for k in o.keys() | n.keys() if o.get(k, _MISSING) != n.get(k, _MISSING)}
+
+
+def _changed_keys(old: LayerData, new: LayerData) -> set[str]:
+    changed = _diff(old.general, new.general)
+    for s in old.syntax.keys() | new.syntax.keys():
+        changed |= _diff(old.syntax.get(s, {}), new.syntax.get(s, {}))
+    return changed
+
+
+class Settings:
+    def __init__(self) -> None:
+        self._layers: dict[str, LayerData] = {name: LayerData() for name in LAYERS}
+        self._listeners: list[Callable[[set[str]], None]] = []
+
+    # -- reading ---------------------------------------------------------------------------
+    def _chain(self, syntax: str | None) -> list[dict[str, Any]]:
+        d, pl, u, p = (self._layers[n] for n in LAYERS)
+        if syntax is None:
+            return [d.general, pl.general, u.general, p.general]
+        return [
+            d.general,
+            pl.general,
+            u.general,
+            d.syntax.get(syntax, {}),
+            u.syntax.get(syntax, {}),
+            p.general,
+            p.syntax.get(syntax, {}),
+        ]
+
+    def get(self, key: str, default: Any = None, *, syntax: str | None = None) -> Any:
+        for layer in reversed(self._chain(syntax)):
+            v = lookup(layer, key)
+            if v is not _MISSING:
+                return v
+        return default
+
+    def has(self, key: str, *, syntax: str | None = None) -> bool:
+        return any(lookup(layer, key) is not _MISSING for layer in self._chain(syntax))
+
+    def effective(self, *, syntax: str | None = None) -> Tree:
+        """Deep-merged settings tree as seen through the chain."""
+        out: Tree = {}
+        for layer in self._chain(syntax):
+            deep_merge(out, layer)
+        return out
+
+    def layer(self, name: str) -> LayerData:
+        return self._layers[name]
+
+    # -- writing ---------------------------------------------------------------------------
+    def set_layer(self, name: str, data: LayerData) -> set[str]:
+        if name not in self._layers:
+            raise KeyError(name)
+        changed = _changed_keys(self._layers[name], data)
+        self._layers[name] = data
+        if changed:
+            self._notify(changed)
+        return changed
+
+    def subscribe(self, fn: Callable[[set[str]], None]) -> Disposable:
+        self._listeners.append(fn)
+        return Disposable(lambda: self._listeners.remove(fn))
+
+    def _notify(self, changed: set[str]) -> None:
+        for fn in list(self._listeners):
+            try:
+                fn(changed)
+            except Exception:
+                log.exception("settings listener failed")
+
+
+# -- loading from files ----------------------------------------------------------------------
+def parse_settings_object(obj: Any, *, source: str = "<settings>") -> LayerData:
+    if obj is None:
+        return LayerData()
+    if not isinstance(obj, dict):
+        raise jsonc.JsoncError("settings file must contain an object", 1, 1, source)
+    general = normalize_tree({k: v for k, v in obj.items() if k != "syntax"})
+    syntax_obj = obj.get("syntax", {})
+    if not isinstance(syntax_obj, dict) or not all(
+        isinstance(v, dict) for v in syntax_obj.values()
+    ):
+        raise jsonc.JsoncError('"syntax" must map syntax names to objects', 1, 1, source)
+    return LayerData(general=general, syntax={k: normalize_tree(v) for k, v in syntax_obj.items()})
+
+
+@dataclass
+class SettingsError:
+    path: Path
+    message: str
+
+
+class SettingsLoader:
+    """Knows which files make up each layer, (re)loads them into a :class:`Settings`.
+
+    A file that fails to parse keeps the layer's previous values and is reported in
+    :attr:`errors` (the editor shows them; it never falls back to defaults silently).
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        default_file: Path,
+        user_file: Path,
+        user_syntax_dir: Path,
+        project_file: Path | None = None,
+    ) -> None:
+        self.settings = settings
+        self.default_file = default_file
+        self.user_file = user_file
+        self.user_syntax_dir = user_syntax_dir
+        self.project_file = project_file
+        self.errors: list[SettingsError] = []
+
+    def files(self) -> list[Path]:
+        out = [self.default_file, self.user_file]
+        if self.user_syntax_dir.is_dir():
+            out.extend(sorted(self.user_syntax_dir.glob("*.jsonc")))
+        if self.project_file is not None:
+            out.append(self.project_file)
+        return out
+
+    def is_settings_file(self, path: Path) -> bool:
+        p = path.resolve()
+        if p.parent == self.user_syntax_dir.resolve() and p.suffix == ".jsonc":
+            return True
+        return any(p == f.resolve() for f in self._fixed_files())
+
+    def _fixed_files(self) -> Iterable[Path]:
+        yield self.default_file
+        yield self.user_file
+        if self.project_file is not None:
+            yield self.project_file
+
+    def load_all(self) -> set[str]:
+        self.errors.clear()
+        changed: set[str] = set()
+        for name in LAYERS:
+            if name == "plugins":  # set by the plugin host, not from a file
+                continue
+            data = self._load_layer(name)
+            if data is not None:
+                changed |= self.settings.set_layer(name, data)
+        return changed
+
+    def reload_for(self, path: Path) -> set[str] | None:
+        """Reload the layer that ``path`` belongs to; None if it is not a settings file."""
+        if not self.is_settings_file(path):
+            return None
+        return self.load_all()
+
+    def set_project_file(self, project_file: Path | None) -> set[str]:
+        self.project_file = project_file
+        data = self._load_layer("project")
+        return self.settings.set_layer("project", data or LayerData())
+
+    def set_project_layer(self, layer: ProjectLayer | None) -> set[str]:
+        """Like :meth:`set_project_file` with a file already read (:func:`read_project_layer`
+        off the GUI thread); None = no project."""
+        self.project_file = layer.file if layer is not None else None
+        if layer is not None:
+            self.errors.extend(layer.errors)
+        data = layer.data if layer is not None else None
+        return self.settings.set_layer("project", data or LayerData())
+
+    def _read(self, path: Path) -> Any:
+        try:
+            return jsonc.load(path)
+        except FileNotFoundError:
+            return None
+        except (jsonc.JsoncError, OSError, UnicodeDecodeError) as e:
+            self.errors.append(SettingsError(path, str(e)))
+            log.warning("settings: %s", e)
+            raise _LoadFailed from None
+
+    def _load_layer(self, name: str) -> LayerData | None:
+        try:
+            if name == "default":
+                return parse_settings_object(
+                    self._read(self.default_file), source=str(self.default_file)
+                )
+            if name == "user":
+                data = parse_settings_object(self._read(self.user_file), source=str(self.user_file))
+                if self.user_syntax_dir.is_dir():
+                    for f in sorted(self.user_syntax_dir.glob("*.jsonc")):
+                        obj = self._read(f)
+                        if obj is None:
+                            continue
+                        if not isinstance(obj, dict):
+                            self.errors.append(SettingsError(f, "must contain an object"))
+                            raise _LoadFailed
+                        deep_merge(data.syntax.setdefault(f.stem, {}), normalize_tree(obj))
+                return data
+            # project
+            if self.project_file is None:
+                return LayerData()
+            layer = read_project_layer(self.project_file)
+            self.errors.extend(layer.errors)
+            return layer.data
+        except _LoadFailed:
+            return None
+        except jsonc.JsoncError as e:
+            path = Path(e.source) if e.source else Path("?")
+            self.errors.append(SettingsError(path, str(e)))
+            return None
+
+
+@dataclass
+class ProjectLayer:
+    """A project's ``.untitled/project.json`` as read by :func:`read_project_layer`."""
+
+    file: Path
+    data: LayerData | None  # None: unreadable / invalid (see errors) — keep no project layer
+    errors: list[SettingsError]
+    raw: Any = None  # the parsed object (other keys, e.g. "exclude"); None if missing / bad
+
+    @property
+    def excludes(self) -> list[str]:
+        """``exclude`` patterns (names or globs) of the project file."""
+        ex = self.raw.get("exclude", []) if isinstance(self.raw, dict) else []
+        return [str(x) for x in ex] if isinstance(ex, list) else []
+
+
+def read_project_layer(project_file: Path) -> ProjectLayer:
+    """Read and parse a project file; touches no shared state (safe in a worker thread —
+    the GUI applies the result with :meth:`SettingsLoader.set_project_layer`)."""
+    try:
+        obj = jsonc.load(project_file)
+    except FileNotFoundError:
+        return ProjectLayer(project_file, LayerData(), [])
+    except (jsonc.JsoncError, OSError, UnicodeDecodeError) as e:
+        log.warning("settings: %s", e)
+        return ProjectLayer(project_file, None, [SettingsError(project_file, str(e))])
+    if not isinstance(obj, dict):
+        return ProjectLayer(
+            project_file, None, [SettingsError(project_file, "must contain an object")], obj
+        )
+    try:
+        data = parse_settings_object(
+            {**obj.get("settings", {}), "syntax": obj.get("syntax", {})},
+            source=str(project_file),
+        )
+    except jsonc.JsoncError as e:
+        path = Path(e.source) if e.source else Path("?")
+        return ProjectLayer(project_file, None, [SettingsError(path, str(e))], obj)
+    return ProjectLayer(project_file, data, [], obj)
+
+
+class _LoadFailed(Exception):
+    pass

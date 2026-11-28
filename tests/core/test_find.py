@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+import pytest
+
+from untitled3000.core.find import (
+    FindError,
+    FindQuery,
+    expand_replacement,
+    find_all,
+    next_match,
+    replace_all,
+)
+
+TEXT = "Żółw foo FOO foobar\nżółw foo_x foo"
+
+
+def spans(ms) -> list[tuple[int, int]]:
+    return [(m.start, m.end) for m in ms]
+
+
+def b(s: str) -> int:
+    return len(s.encode())
+
+
+def test_literal_case_insensitive_byte_offsets() -> None:
+    ms = find_all(TEXT, FindQuery("foo"))
+    assert len(ms) == 5
+    assert ms[0].start == b("Żółw ")  # byte offset after multi-byte chars
+    assert ms[0].end == b("Żółw foo")
+
+
+def test_case_sensitive_and_whole_word() -> None:
+    assert len(find_all(TEXT, FindQuery("foo", case_sensitive=True))) == 4
+    ww = find_all(TEXT, FindQuery("foo", whole_word=True))
+    assert [m.text for m in ww] == ["foo", "FOO", "foo"]  # not foobar / foo_x
+
+
+def test_unicode_case_folding_and_word_boundaries() -> None:
+    ms = find_all(TEXT, FindQuery("żółw", whole_word=True))
+    assert [m.text for m in ms] == ["Żółw", "żółw"]
+    assert ms[1].start == b("Żółw foo FOO foobar\n")
+
+
+def test_regex_groups_and_errors() -> None:
+    ms = find_all(TEXT, FindQuery(r"(f)(o+)", regex=True, case_sensitive=True))
+    assert ms[0].groups == ("f", "oo")
+    with pytest.raises(FindError):
+        find_all(TEXT, FindQuery("(", regex=True))
+    with pytest.raises(FindError):
+        find_all(TEXT, FindQuery(""))
+
+
+def test_range_restriction_in_bytes() -> None:
+    start = b("Żółw foo ")
+    end = b("Żółw foo FOO foobar")
+    ms = find_all(TEXT, FindQuery("foo"), start=start, end=end)
+    assert [m.text for m in ms] == ["FOO", "foo"]
+
+
+def test_empty_regex_matches_do_not_loop() -> None:
+    ms = find_all("a\nb\n", FindQuery("^", regex=True))
+    assert spans(ms) == [(0, 0), (2, 2), (4, 4)]
+
+
+def test_next_match_wraps_both_ways() -> None:
+    ms = find_all("ab ab ab", FindQuery("ab"))
+
+    def start(pos: int, forward: bool = True) -> int:
+        m = next_match(ms, pos, forward=forward)
+        assert m is not None
+        return m.start
+
+    assert start(0) == 0
+    assert start(1) == 3
+    assert start(7) == 0  # wrap
+    assert next_match(ms, 7, wrap=False) is None
+    assert start(3, forward=False) == 0
+    assert start(0, forward=False) == 6  # wrap back
+
+
+def test_replacement_templates() -> None:
+    q = FindQuery(r"(\w+)@(\w+)", regex=True)
+    m = find_all("x jan@host y", q)[0]
+    assert expand_replacement(q, m, r"\2:\1") == "host:jan"
+    assert expand_replacement(q, m, "$2:$1") == "host:jan"
+    lit = FindQuery("a.b")
+    m2 = find_all("xa.by", lit)[0]
+    assert expand_replacement(lit, m2, r"$1\n") == r"$1\n"  # literal mode: as-is
+
+
+def test_replace_all_pairs() -> None:
+    pairs = replace_all("ółw ółw", FindQuery("ółw"), "X")
+    assert [(m.start, m.end, r) for m, r in pairs] == [(0, 5, "X"), (6, 11, "X")]

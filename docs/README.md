@@ -1,0 +1,70 @@
+# Untitled 3000 — documentation
+
+## For users
+- [Installing and updating](user/install.md) — the Windows installer, the Linux
+  AppImage, the macOS app; updates, uninstalling, where your settings live, keys on macOS
+- [Getting started](user/getting-started.md) — running the editor, the window, tabs, files
+  and folders, projects, Goto Anything, panes and their layout
+- [Editing](user/editing.md) — multi-cursor (Alt+F3, Ctrl+D…), find & replace, line tools,
+  encodings and line endings, **Markdown preview** (Edit / Preview tabs, side by side),
+  minimap, side bar
+- [Key bindings](user/keybindings.md) — how to change shortcuts: key names, chords, `when`
+  clauses, examples
+- [Settings](user/settings.md) — settings files, layering, per-syntax and per-project settings
+- [Code intelligence](user/language-servers.md) — language servers (basedpyright, ruff, clangd):
+  problems, completion, hover, go to definition, references, rename, formatting, code
+  actions, symbols; Django and MicroPython stubs
+- [Git](user/git.md) — change bars, inline blame, file tree colours, the Changes pane
+  (stage / unstage / discard per file, hunk or line, commit, amend), branches, fetch / pull /
+  push, merge conflicts
+- [Debugging](user/debugging.md) — breakpoints (conditions, logpoints), stepping, the debug
+  panes and console, launch configurations (`.untitled/launch.json`), pytest / Django, attach
+- [MicroPython](user/micropython.md) — connecting a board, the REPL, running a file on the
+  board, sync, Device Files (edit on the device), tracebacks, type stubs
+- [Code review](user/code-review.md) — GitHub pull requests and GitLab merge requests
+  (`gh` / `glab`): the Pull Requests pane, files changed + diffs, create (draft), checkout,
+  merge, review comments in the editor, reply / resolve, suggestions, comments on a line or
+  selection, pending reviews and submitting them
+- [Importing settings from other editors](user/importing-settings.md) — from Sublime Text:
+  settings, per-syntax settings, key bindings and colour schemes (`.sublime-color-scheme`,
+  `.tmTheme`), with a preview of every change; mapping tables and limits
+- [Projects inside WSL](user/wsl.md) — opening `\\wsl.localhost\…` folders, git and `glab`
+  running inside the distribution, `gh`, language servers, what is not supported yet
+- [C and C++](user/cpp.md) — clangd (`compile_commands.json`, CMake, ESP-IDF / cross
+  compilers), switch header / source (Alt+O), debugging with lldb-dap (launch, attach,
+  `build` before launch, Python 3.10 for lldb on Windows, PDB / DWARF) and gdb
+- [Plugins](user/plugins.md) — installing plugins from git repositories (pinned version
+  tags), updates, enable / disable / uninstall, the Plugins log, trust
+- [Update notices and what's new](user/updates.md) — the update check (one anonymous
+  request to GitHub, how to turn it off), Help: Check for Updates…, the changelog after an
+  update
+- Reference (generated from the code, always current):
+  - [Commands](user/reference/commands.md) — every command id, title, args and default keys
+  - [Default key bindings](user/reference/keybindings.md) — incl. all `when` context keys
+  - [Settings](user/reference/settings.md) — every setting with its default and description
+
+## For developers
+- [Developer guide](dev/README.md) — setup, repository layout, rules, workflow
+- [Adding commands, keys and menus](dev/commands.md)
+- [Settings, themes and syntaxes](dev/settings-themes.md) — incl. the settings import
+  (`core/importers/`) and editing JSONC files in place (`core/jsonc_edit.py`)
+- [Threading and the async bridge](dev/threading.md)
+- [Testing and benchmarks](dev/testing.md)
+- [Sessions, hot exit, undo history and pane layouts](dev/sessions.md)
+- [Editor tabs and tab groups](dev/editor-tabs.md) — the owner-drawn tab bar, splits, drag
+- [Language servers (LSP client)](dev/lsp.md) — incl. clangd
+- [Markdown preview](dev/markdown-preview.md)
+- [Git service and UI](dev/git.md)
+- [Debugger (DAP client and UI)](dev/debugger.md) — incl. C / C++ (lldb-dap, gdb, `build`)
+- [MicroPython service and UI](dev/micropython.md)
+- [Code review hosting (forge: gh / glab)](dev/forge.md) — incl. `gh` / `glab` inside WSL
+- [Writing plugins](dev/plugins.md) — the plugin API (`untitled3000.api`), `plugin.json`,
+  activation, testing, publishing; the plugin host and manager
+- [Packaging and installers](dev/packaging.md) — PyInstaller, the Windows installer, the
+  Linux AppImage (built in WSL), the macOS .dmg; updates in place, smoke tests, portability;
+  releases (changelog, `tools/release_check.py`, tags, GitHub Releases)
+- [Update check and What's new](dev/updates.md) — the GitHub request (ETag, interval,
+  state), notices, the changelog parser
+- WSL: git transport through `wsl.exe` — [Git service](dev/git.md); path handling —
+  [Sessions](dev/sessions.md); the folder picker — [Developer guide](dev/README.md)
+- Design: [ARCHITECTURE.md](../ARCHITECTURE.md)

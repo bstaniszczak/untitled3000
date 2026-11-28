@@ -1,0 +1,298 @@
+"""App-level owner of the language servers: one ``LspManager`` + ``DiagnosticStore`` per
+project root (``Application.lsp``).
+
+Projects follow ``projects.keep_warm`` (ARCHITECTURE §7): a project's servers live while one
+of its documents is open in some window (shown or parked workspace); when its last document
+closes — e.g. its workspace fell out of the warm set — the servers are stopped and come back
+on the next open. Events from the managers arrive on the GUI thread (``dispatcher.post``).
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import logging
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from untitled3000.services.lsp.uris import uri_key
+
+if TYPE_CHECKING:
+    from untitled3000.core.diagnostics import DiagnosticStore
+    from untitled3000.services.lsp import events as E
+    from untitled3000.services.lsp.manager import LspManager
+    from untitled3000.services.lsp.servers import ServerSpec
+    from untitled3000.ui.app import Application
+    from untitled3000.ui.editor.view import EditorView
+
+log = logging.getLogger(__name__)
+
+STOP_TIMEOUT = 3.0  # s for all servers together at app exit
+LOG_LINES = 30  # recent log / message lines kept per server (details view)
+# The LSP stack is imported on first use (~150 ms): not on the startup path. ``warm_up``
+# imports it in a background thread shortly after the window is shown.
+_LAZY_MODULES = (
+    "untitled3000.services.lsp.manager",
+    "untitled3000.core.diagnostics",
+    "untitled3000.ui.lsp.features",
+)
+
+
+def warm_up() -> None:
+    import importlib
+
+    from untitled3000.core import startup_trace as trace
+
+    trace.mark("lsp_warm_up_start")
+    for name in _LAZY_MODULES:
+        try:
+            with trace.span("lsp_warm_up_import"):
+                importlib.import_module(name)
+        except Exception:
+            log.debug("warm-up import of %s failed", name, exc_info=True)
+    trace.mark("lsp_warm_up_done")
+
+
+def _new_store() -> DiagnosticStore:
+    from untitled3000.core.diagnostics import DiagnosticStore
+
+    return DiagnosticStore()
+
+
+@dataclass
+class ProjectLsp:
+    root: Path
+    manager: LspManager
+    store: DiagnosticStore = field(default_factory=_new_store)
+    docs: dict[str, EditorView] = field(default_factory=dict)  # uri_key → view
+    states: dict[str, E.ServerStateEvent] = field(default_factory=dict)
+    progress: dict[tuple[str, int | str], E.ProgressEvent] = field(default_factory=dict)
+    ready_at: float | None = None  # monotonic time every server was up ("LSP: ready")
+    logs: dict[str, deque[str]] = field(default_factory=dict)  # server → recent lines
+
+    def status(self, now: float | None = None, tick: int = 0) -> Any:
+        """``ui.lsp.status.StatusText`` for the status bar field."""
+        from untitled3000.ui.lsp import status
+
+        return status.status(
+            self.states,
+            list(self.progress.values()),
+            ready_at=self.ready_at,
+            now=time.monotonic() if now is None else now,
+            tick=tick,
+        )
+
+    def status_text(self) -> str:
+        """Short status bar text: start phases, progress, ready, running servers, crashes."""
+        return self.status().text
+
+    def starting(self) -> list[str]:
+        """Servers still starting / initializing."""
+        from untitled3000.ui.lsp.status import starting_servers
+
+        return starting_servers(self.states)
+
+    def log(self, server: str, line: str) -> None:
+        self.logs.setdefault(server, deque(maxlen=LOG_LINES)).append(line)
+
+
+class LspHub:
+    def __init__(self, app: Application) -> None:
+        self.app = app
+        self.projects: dict[str, ProjectLsp] = {}  # casefolded root → project
+        self.listeners: list[Callable[[ProjectLsp], None]] = []  # state / progress changes
+        # server requests that need a window: (project, request) → handled by a bridge
+        self.edit_handler: Callable[[ProjectLsp, E.ApplyEditRequest], None] | None = None
+        self._specs_cache: list[ServerSpec] | None = None
+
+    @property
+    def _specs(self) -> list[ServerSpec]:
+        if self._specs_cache is None:
+            self._specs_cache = self._load_specs()
+        return self._specs_cache
+
+    # -- settings ---------------------------------------------------------------------------
+    def enabled(self) -> bool:
+        return bool(self.app.settings.get("lsp.enabled", True))
+
+    def _load_specs(self) -> list[ServerSpec]:
+        from untitled3000.services.lsp.servers import specs_from_settings
+
+        try:
+            get = self.app.settings.get
+            return specs_from_settings(get("lsp.servers") or {}, clangd=get("lsp.clangd") or {})
+        except Exception as e:  # bad user settings must not break the editor
+            log.warning("invalid lsp.servers: %s", e)
+            self.app.show_error(f"Invalid lsp.servers setting: {e}")
+            return []
+
+    def handles(self, language: str) -> bool:
+        return any(s.enabled and language in s.languages for s in self._specs)
+
+    def servers_for(self, language: str) -> list[str]:
+        """Names of the enabled servers configured for ``language``."""
+        return [s.name for s in self._specs if s.enabled and language in s.languages]
+
+    def _timing(self) -> tuple[float, float]:
+        """(change debounce, request timeout) in seconds."""
+        get = self.app.settings.get
+        return (
+            float(get("lsp.change_debounce_ms", 100) or 0) / 1000.0,
+            float(get("lsp.request_timeout_s", 10) or 10),
+        )
+
+    def settings_changed(self, keys: set[str] | frozenset[str]) -> None:
+        if not any(k == "lsp" or k.startswith("lsp.") for k in keys):
+            return
+        self._specs_cache = None
+        for proj in self.projects.values():
+            proj.manager.update_specs(self._specs)
+            debounce, timeout = self._timing()
+            proj.manager.configure(change_debounce=debounce, request_timeout=timeout)
+
+    # -- projects ---------------------------------------------------------------------------
+    def project(self, root: Path) -> ProjectLsp:
+        key = str(root).casefold()
+        proj = self.projects.get(key)
+        if proj is None:
+            from untitled3000.services.lsp.manager import LspManager
+
+            holder: list[ProjectLsp] = []
+            dispatcher = self.app.dispatcher
+
+            def sink(ev: E.LspEvent) -> None:  # loop thread
+                dispatcher.post(lambda: self._on_event(holder[0], ev))
+
+            debounce, timeout = self._timing()
+            manager = LspManager(
+                self.app.runtime,
+                root,
+                self._specs,
+                sink,
+                change_debounce=debounce,
+                request_timeout=timeout,
+            )
+            proj = ProjectLsp(root, manager)
+            holder.append(proj)
+            self.projects[key] = proj
+        return proj
+
+    def project_of(self, root: Path | None) -> ProjectLsp | None:
+        return self.projects.get(str(root).casefold()) if root is not None else None
+
+    def doc_opened(self, proj: ProjectLsp, uri: str, view: EditorView) -> None:
+        proj.docs[uri_key(uri)] = view
+
+    def doc_closed(self, proj: ProjectLsp, uri: str) -> None:
+        proj.docs.pop(uri_key(uri), None)
+        if not proj.docs:
+            # last document of the project closed (or its workspace was freed): stop servers
+            self.release(proj)
+
+    def release(self, proj: ProjectLsp) -> None:
+        key = str(proj.root).casefold()
+        if self.projects.get(key) is proj:
+            del self.projects[key]
+        proj.store.clear()
+        try:
+            proj.manager.stop()
+        except Exception:
+            log.exception("stopping language servers of %s failed", proj.root)
+        self._notify(proj)
+
+    def shutdown(self) -> None:
+        futures: list[concurrent.futures.Future[Any]] = []
+        for proj in list(self.projects.values()):
+            try:
+                futures.append(proj.manager.stop())
+            except Exception:
+                log.exception("stopping language servers failed")
+        self.projects.clear()
+        if futures:
+            concurrent.futures.wait(futures, timeout=STOP_TIMEOUT)
+
+    # -- events (GUI thread) ----------------------------------------------------------------
+    def _on_event(self, proj: ProjectLsp, ev: E.LspEvent) -> None:
+        from untitled3000.services.lsp import events as E
+
+        if self.projects.get(str(proj.root).casefold()) is not proj:
+            if isinstance(ev, E.ApplyEditRequest | E.ShowMessageRequest):
+                ev.reply(None) if isinstance(ev, E.ShowMessageRequest) else ev.reply(False)
+            return  # released meanwhile
+        if isinstance(ev, E.DiagnosticsEvent):
+            proj.store.set(ev.uri, ev.server, ev.diagnostics, ev.version)
+        elif isinstance(ev, E.ServerStateEvent):
+            proj.states[ev.server] = ev
+            from untitled3000.core import startup_trace as trace
+
+            trace.mark(f"lsp_{ev.state}_{ev.server}")
+            first_line = (ev.message or "").strip().splitlines()[:1]
+            proj.log(ev.server, f"[{ev.state}] {first_line[0] if first_line else ''}".rstrip())
+            if ev.state == "running" and not proj.starting():
+                proj.ready_at = time.monotonic()  # "LSP: ready" for a moment
+            if ev.state == "crashed":
+                more = " (restarting)" if ev.will_restart else ""
+                first = (ev.message or "").strip().splitlines()[-1:] or [""]
+                self.app.flash(f"Language server {ev.server} crashed{more}. {first[0]}")
+            elif ev.state == "missing":
+                self.app.flash(f"Language server {ev.server}: {ev.message}")
+            if ev.state in ("crashed", "stopped", "missing"):
+                for k in [k for k in proj.progress if k[0] == ev.server]:
+                    del proj.progress[k]
+            self._notify(proj)
+        elif isinstance(ev, E.ProgressEvent):
+            key = (ev.server, ev.token)
+            if ev.kind == "end":
+                proj.progress.pop(key, None)
+            else:
+                old = proj.progress.get(key)
+                if old is not None and ev.title is None:  # "report" carries no title
+                    ev = E.ProgressEvent(
+                        ev.server, ev.token, ev.kind, old.title, ev.message, ev.percentage
+                    )
+                proj.progress[key] = ev
+            self._notify(proj)
+        elif isinstance(ev, E.ShowMessageEvent):
+            proj.log(ev.server, ev.message.strip())
+            if ev.type <= 2:  # error / warning
+                self.app.flash(f"{ev.server}: {ev.message}")
+            else:
+                log.info("%s: %s", ev.server, ev.message)
+        elif isinstance(ev, E.LogMessageEvent):
+            log.debug("%s: %s", ev.server, ev.message)
+            for line in ev.message.strip().splitlines()[-3:]:
+                proj.log(ev.server, line)
+        elif isinstance(ev, E.ResyncNeededEvent):
+            view = proj.docs.get(uri_key(ev.uri))
+            if view:
+                log.info("resync %s: %s", ev.uri, ev.reason)
+                proj.manager.resync(ev.uri, view.GetText())
+        elif isinstance(ev, E.ApplyEditRequest):
+            if self.edit_handler is not None:
+                self.edit_handler(proj, ev)
+            else:
+                ev.reply(False, "no window to apply the edit")
+        elif isinstance(ev, E.ShowMessageRequest):
+            self._ask(ev)
+
+    def _ask(self, ev: E.ShowMessageRequest) -> None:
+        import wx
+
+        titles = [a.get("title", "") for a in ev.actions]
+        if not titles:
+            self.app.flash(f"{ev.server}: {ev.message}")
+            ev.reply(None)
+            return
+        parent = self.app.active_window()
+        choice = wx.GetSingleChoice(ev.message, f"{ev.server}", titles, parent=parent)
+        ev.reply(next((a for a in ev.actions if a.get("title") == choice), None))
+
+    def _notify(self, proj: ProjectLsp) -> None:
+        for cb in list(self.listeners):
+            try:
+                cb(proj)
+            except Exception:
+                log.exception("lsp listener failed")

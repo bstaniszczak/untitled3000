@@ -1,0 +1,464 @@
+"""GUI tests of the MicroPython UI against the fake board (``register_fake``): connect +
+banner, REPL typing / Ctrl+C / key routing, run current file, clickable tracebacks, sync
+with a ``sync_root`` subfolder, the Device Files pane (list / upload / download / delete /
+edit on device), unplug → reconnect."""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import wx
+
+from tests.ui.conftest import pump, wait_project
+from untitled3000.services.micropython import register_fake
+from untitled3000.services.micropython.fake import FakeBoard
+
+_names = itertools.count(1)
+
+
+@pytest.fixture
+def board() -> Iterator[FakeBoard]:
+    b = FakeBoard(files={"/boot.py": "", "/data.txt": "hello board\n"}, reset_delay=0.2)
+    b.test_port = f"fake:ui{next(_names)}"  # type: ignore[attr-defined]
+    unregister = register_fake(b.test_port.split(":", 1)[1], b)  # type: ignore[attr-defined]
+    yield b
+    unregister()
+    b.close()
+
+
+def configure(frame: Any, board: FakeBoard, **extra: Any) -> None:
+    from untitled3000.core.settings import parse_settings_object
+
+    mp = {"port": board.test_port, "reconnect_auto_s": 0, **extra}  # type: ignore[attr-defined]
+    frame.app.settings.set_layer("user", parse_settings_object({"micropython": mp}))
+
+
+def connect(frame: Any, board: FakeBoard, **extra: Any) -> Any:
+    configure(frame, board, **extra)
+    assert frame.run_command("micropython.connect")
+    br = frame.micropython
+    assert pump(lambda: br.state == "connected" and not br.busy, timeout=10), br.state
+    return br
+
+
+def text(frame: Any) -> str:
+    return frame.repl_pane.term.text()
+
+
+def wait_text(frame: Any, needle: str, timeout: float = 5.0) -> None:
+    assert pump(lambda: needle in text(frame), timeout=timeout), (
+        f"{needle!r} not in {text(frame)!r}"
+    )
+
+
+def prompt(frame: Any) -> None:
+    assert pump(lambda: frame.repl_pane.term.current_line() == ">>> ", timeout=5), text(frame)
+
+
+def char_hook(frame: Any, code: int, *, ctrl: bool = False, shift: bool = False) -> wx.KeyEvent:
+    evt = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+    evt.SetKeyCode(code)
+    evt.SetControlDown(ctrl)
+    evt.SetShiftDown(shift)
+    frame._on_char_hook(evt)
+    return evt
+
+
+def write(path: Path, content: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content.encode("utf-8"))
+    return path
+
+
+# ------------------------------------------------------------------------------ tests
+
+
+def test_nothing_is_connected_before_first_use(u3k) -> None:
+    assert u3k.micropython.session is None  # created (and the service imported) on first use
+    assert u3k.status.GetStatusText(9) == "○ no board"
+    assert not u3k.panes.is_shown("repl")
+
+
+def test_ui_modules_do_not_import_the_service_or_pyserial() -> None:
+    """Startup budget: the window imports the MicroPython UI, the service comes later."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, untitled3000.ui.main_frame, untitled3000.ui.micropython.bridge, "
+        "untitled3000.ui.micropython.repl, untitled3000.ui.micropython.files, "
+        "untitled3000.ui.commands.micropython_cmds\n"
+        "bad = [m for m in ('serial', 'pathspec', 'untitled3000.services.micropython') "
+        "if m in sys.modules]\n"
+        "print(bad)\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]", out.stdout + out.stderr
+
+
+def test_connect_shows_banner_header_and_status(u3k, board: FakeBoard) -> None:
+    br = connect(u3k, board)
+    assert u3k.panes.is_shown("repl")  # micropython.open_repl_on_connect
+    wait_text(u3k, "MicroPython v1.24.0")
+    prompt(u3k)
+    assert "Connected: MicroPython 1.24.0 — Raspberry Pi Pico" in u3k.repl_pane.label.GetLabel()
+    assert board.test_port in u3k.repl_pane.label.GetLabel()  # type: ignore[attr-defined]
+    assert pump(lambda: u3k.status.GetStatusText(9) == f"⚡ Pico · {board.test_port}")  # type: ignore[attr-defined]
+    assert u3k.context_keys()["micropython_connected"]
+    assert u3k.repl_pane.buttons["connect"].GetLabel() == "Disconnect"
+    labels = [label for label, _ in br.status_menu()]
+    assert labels[0] == "Disconnect" and "Hard Reset" in labels
+    u3k.run_command("micropython.disconnect")
+    assert pump(lambda: br.state == "disconnected")
+    assert u3k.status.GetStatusText(9) == "○ no board"
+    assert not board.connected
+
+
+def test_typing_in_the_repl_evaluates_on_the_board(u3k, board: FakeBoard) -> None:
+    connect(u3k, board)
+    prompt(u3k)
+    view = u3k.repl_pane.view
+    view.type_text("1+1")
+    wait_text(u3k, ">>> 1+1")
+    view.handle_key("backspace")
+    assert pump(lambda: u3k.repl_pane.term.current_line() == ">>> 1+")
+    view.type_text("1")
+    view.handle_key("enter")
+    wait_text(u3k, "1+1\n2\n>>> ")
+    # the view shows the model, caret at the terminal cursor
+    assert pump(lambda: view.GetText() == text(u3k))
+    assert view.GetCurrentPos() == view.GetLength()
+
+
+def test_ctrl_c_interrupts_a_running_loop(u3k, board: FakeBoard) -> None:
+    connect(u3k, board)
+    prompt(u3k)
+    view = u3k.repl_pane.view
+    view.type_text("while True: pass")
+    view.handle_key("enter")
+    view.handle_key("enter")  # end of the compound statement
+    assert pump(lambda: "... " in text(u3k), timeout=5)
+    pump(lambda: False, timeout=0.2)  # let it spin
+    view.handle_key("ctrl+c")  # nothing selected → interrupt
+    wait_text(u3k, "KeyboardInterrupt")
+    prompt(u3k)
+
+
+def test_key_routing_keeps_repl_keys_and_global_shortcuts(
+    u3k, board: FakeBoard, monkeypatch
+) -> None:
+    connect(u3k, board)
+    view = u3k.repl_pane.view
+    monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: view))
+    assert u3k.context_keys()["repl_focus"]
+    assert not u3k.context_keys()["editor_focus"]
+    # REPL keys are skipped by the frame hook (they reach the pane)
+    for code, ctrl in (
+        (ord("C"), True),
+        (ord("D"), True),
+        (wx.WXK_UP, False),
+        (wx.WXK_TAB, False),
+        (ord("A"), False),
+        (wx.WXK_RETURN, False),
+    ):
+        assert char_hook(u3k, code, ctrl=ctrl).GetSkipped(), (code, ctrl)
+    # global shortcuts still run their command (not skipped)
+    before = u3k.notebook.GetPageCount()
+    assert not char_hook(u3k, ord("N"), ctrl=True).GetSkipped()
+    assert pump(lambda: u3k.notebook.GetPageCount() == before + 1)
+    # a chord prefix is global; its second key completes the chord even if the REPL owns it
+    monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: view))
+    assert not char_hook(u3k, ord("K"), ctrl=True).GetSkipped()
+    assert not char_hook(u3k, ord("R"), ctrl=True).GetSkipped()  # ctrl+k, ctrl+r: toggle REPL
+    assert pump(lambda: not u3k.panes.is_shown("repl"))
+
+
+def test_paste_multiline_uses_paste_mode(u3k, board: FakeBoard) -> None:
+    connect(u3k, board)
+    prompt(u3k)
+    u3k.repl_pane.view.paste("for i in range(3):\n    print('n', i)\n")
+    wait_text(u3k, "n 2")
+    prompt(u3k)
+
+
+def test_run_current_file_streams_output(u3k, board: FakeBoard, tmp_path: Path) -> None:
+    path = write(
+        tmp_path / "proj" / "blink.py", "print('start')\nfor i in range(3):\n    print('tick', i)\n"
+    )
+    configure(u3k, board)
+    u3k.open_file(path)
+    assert pump(lambda: u3k.find_view(path) is not None)
+    assert u3k.run_command("micropython.run_current_file")  # connects first
+    wait_text(u3k, "tick 2", timeout=10)
+    br = u3k.micropython
+    assert pump(lambda: br.running is None, timeout=5)
+    assert "run blink.py" in text(u3k)
+    assert "/blink.py" not in board.fs.snapshot()  # run does not copy the file
+    assert "finished" in u3k.status.GetStatusText(0)
+
+
+def test_stop_interrupts_a_run(u3k, board: FakeBoard, tmp_path: Path) -> None:
+    path = write(
+        tmp_path / "loop.py", "import time\nprint('go')\nwhile True:\n    time.sleep(0.01)\n"
+    )
+    connect(u3k, board)
+    u3k.open_file(path)
+    assert pump(lambda: u3k.find_view(path) is not None)
+    u3k.run_command("micropython.run_current_file")
+    wait_text(u3k, "go")
+    assert u3k.status.GetStatusText(9).startswith("▶ loop.py")
+    u3k.run_command("micropython.stop")
+    assert pump(lambda: u3k.micropython.running is None, timeout=5)
+    assert "stopped" in u3k.status.GetStatusText(0)
+
+
+def test_traceback_lines_open_the_local_file(u3k, board: FakeBoard, tmp_path: Path) -> None:
+    root = tmp_path / "proj"
+    util = "def f():\n    x = 1\n    raise ValueError('bad')\n"
+    write(root / "util.py", util)
+    board.fs.put("/util.py", util)  # as if synced
+    main = write(root / "main.py", "import util\n\nutil.f()\n")
+    configure(u3k, board)
+    u3k.open_folder(root)
+    wait_project(u3k)
+    u3k.open_file(main)
+    assert pump(lambda: u3k.find_view(main) is not None)
+    u3k.run_command("micropython.run_current_file")
+    wait_text(u3k, "ValueError: bad", timeout=10)
+    assert pump(lambda: u3k.micropython.running is None)
+    term = u3k.repl_pane.term
+    rows = {i: line for i, line in enumerate(term.lines) if line.strip().startswith("File ")}
+    stdin_row = next(i for i, line in rows.items() if "<stdin>" in line)
+    util_row = next(i for i, line in rows.items() if "util.py" in line)
+    # links are styled as hotspots
+    view = u3k.repl_pane.view
+    pos = view.PositionFromLine(util_row) + 4
+    assert view.GetStyleAt(pos) == 3  # STYLE_LINK
+    assert u3k.repl_pane.open_link(util_row)
+    upath = root / "util.py"
+    assert pump(lambda: (v := u3k.active_view()) is not None and v.buffer.path == upath, timeout=5)
+    assert pump(lambda: u3k.active_view().GetCurrentLine() == 2)
+    assert u3k.repl_pane.open_link(stdin_row)  # <stdin> = the file that was run
+    assert pump(
+        lambda: u3k.active_view().buffer.path == main and u3k.active_view().GetCurrentLine() == 2
+    )
+    assert not u3k.repl_pane.open_link(0)  # the banner is not a link
+
+
+def test_sync_with_sync_root_subfolder(u3k, board: FakeBoard, tmp_path: Path, monkeypatch) -> None:
+    from untitled3000.ui.micropython import dialogs
+
+    root = tmp_path / "dust"
+    write(root / "esp32" / "main.py", "import gates\n")
+    write(root / "esp32" / "gates.py", "G = 1\n")
+    write(root / "esp32" / "lib" / "x.py", "X = 2\n")
+    write(root / "rpi" / "server.py", "print('not for the board')\n")
+    write(root / ".untitled" / "project.json", '{"micropython": {"sync_root": "esp32"}}\n')
+    connect(u3k, board)
+    u3k.open_folder(root)
+    wait_project(u3k)
+    seen: list[Any] = []
+
+    def review(parent: Any, plan: Any) -> set[str]:
+        seen.append(plan)
+        return {i.rel for i in plan.uploads if i.rel != "lib/x.py"}  # untick one
+
+    monkeypatch.setattr(dialogs, "review_sync", review)
+    u3k.run_command("micropython.sync")
+    assert pump(lambda: board.fs.get("/gates.py") == b"G = 1\n", timeout=10)
+    assert pump(lambda: board.fs.get("/main.py") == b"import gates\n")
+    plan = seen[0]
+    assert sorted(i.rel for i in plan.uploads) == ["gates.py", "lib/x.py", "main.py"]
+    assert board.fs.get("/lib/x.py") is None  # unticked
+    assert board.fs.get("/server.py") is None and board.fs.get("/rpi/server.py") is None
+    assert pump(lambda: "Sync: 2 uploaded" in u3k.status.GetStatusText(0), timeout=5)
+    # a second sync: only the unticked file is left
+    seen.clear()
+    u3k.run_command("micropython.sync")
+    assert pump(lambda: bool(seen), timeout=10)
+    assert [i.rel for i in seen[0].uploads] == ["lib/x.py"]
+
+
+def test_upload_current_file_maps_to_the_board_path(u3k, board: FakeBoard, tmp_path: Path) -> None:
+    root = tmp_path / "proj"
+    path = write(root / "fw" / "lib" / "sensor.py", "S = 1\n")
+    write(root / ".untitled" / "project.json", '{"micropython": {"sync_root": "fw"}}\n')
+    connect(u3k, board)
+    u3k.open_folder(root)
+    wait_project(u3k)
+    u3k.open_file(path)
+    assert pump(lambda: u3k.find_view(path) is not None)
+    view = u3k.find_view(path)
+    view.AppendText("S = 2\n")  # unsaved text is uploaded too
+    u3k.run_command("micropython.upload_current_file")
+    assert pump(lambda: board.fs.get("/lib/sensor.py") == b"S = 1\nS = 2\n", timeout=10)
+
+
+def test_device_files_pane_list_upload_download_delete(
+    u3k, board: FakeBoard, tmp_path: Path, monkeypatch
+) -> None:
+    from untitled3000.ui.micropython import dialogs
+
+    board.fs.put("/lib/a.py", "A = 1\n")
+    connect(u3k, board)
+    u3k.run_command("micropython.toggle_device_files")
+    pane = u3k.device_files_pane
+    assert pump(lambda: "/" in pane.loaded, timeout=5)
+    names = [e.path for e in pane.loaded["/"]]
+    assert names[0] == "/lib" and "/data.txt" in names  # folders first
+    # expand a folder → listed lazily
+    pane.tree.Expand(pane.item_for("/lib"))
+    assert pump(lambda: "/lib" in pane.loaded)
+    assert [e.path for e in pane.loaded["/lib"]] == ["/lib/a.py"]
+    # upload into the selected folder
+    local = write(tmp_path / "up.py", "U = 1\n")
+    assert pane.select("/lib")
+    monkeypatch.setattr(dialogs, "choose_files", lambda parent, d: [local])
+    pane.upload_dialog()
+    assert pump(lambda: board.fs.get("/lib/up.py") == b"U = 1\n", timeout=5)
+    assert pump(lambda: any(e.path == "/lib/up.py" for e in pane.loaded.get("/lib", [])), timeout=5)
+    # download
+    target = tmp_path / "down" / "data.txt"
+    target.parent.mkdir()
+    assert pane.select("/data.txt")
+    monkeypatch.setattr(dialogs, "choose_save_path", lambda parent, name, d: target)
+    pane.download_selected()
+    assert pump(lambda: target.exists() and target.read_bytes() == b"hello board\n", timeout=5)
+    # new folder, rename, delete
+    monkeypatch.setattr(dialogs, "ask_text", lambda parent, prompt, value="": "logs")
+    pane.select("/data.txt")
+    pane.new_folder()
+    assert pump(lambda: "/logs" in board.fs.dirs, timeout=5)
+    assert pump(lambda: pane.select("/data.txt"), timeout=5)
+    monkeypatch.setattr(dialogs, "ask_text", lambda parent, prompt, value="": "renamed.txt")
+    pane.rename_selected()
+    assert pump(lambda: board.fs.get("/renamed.txt") == b"hello board\n", timeout=5)
+    asked: list[str] = []
+    monkeypatch.setattr(
+        dialogs, "confirm", lambda parent, msg, action="": asked.append(msg) or True
+    )
+    assert pump(lambda: pane.select("/lib"), timeout=5)
+    pane.delete_selected()
+    assert pump(
+        lambda: board.fs.get("/lib/a.py") is None and "/lib" not in board.fs.dirs, timeout=5
+    )
+    assert "everything in it" in asked[0]
+    # hidden pane: a change is listed when it is shown again
+    u3k.run_command("micropython.toggle_device_files")
+    assert not u3k.panes.is_shown("device_files")
+    u3k.micropython.write_remote("/later.py", b"L = 1\n")
+    assert pump(lambda: board.fs.get("/later.py") is not None, timeout=5)
+    u3k.run_command("micropython.toggle_device_files")
+    assert pump(lambda: any(e.path == "/later.py" for e in pane.loaded.get("/", [])), timeout=5)
+
+
+def test_edit_on_device_round_trip(u3k, board: FakeBoard) -> None:
+    board.fs.put("/main.py", "print('v1')\n")
+    connect(u3k, board)
+    u3k.run_command("micropython.toggle_device_files")
+    pane = u3k.device_files_pane
+    assert pump(lambda: pane.select("/main.py"), timeout=5)
+    pane.open_selected()
+    br = u3k.micropython
+
+    def opened() -> Any:
+        v = u3k.active_view()
+        return (
+            v
+            if v is not None and v.buffer.path is not None and br.device_path_of(v.buffer.path)
+            else None
+        )
+
+    assert pump(lambda: opened() is not None, timeout=5)
+    view = opened()
+    assert br.device_path_of(view.buffer.path)[1] == "/main.py"
+    assert view.GetText() == "print('v1')\n"
+    view.SetText("print('v2')\n")
+    u3k.save_view(view)
+    assert pump(lambda: board.fs.get("/main.py") == b"print('v2')\n", timeout=5)
+    assert pump(lambda: "saved /main.py on the board" in u3k.status.GetStatusText(0), timeout=5)
+
+
+def test_unplug_then_automatic_reconnect(u3k, board: FakeBoard) -> None:
+    br = connect(u3k, board, reconnect_auto_s=20)
+    prompt(u3k)
+    board.unplug()
+    assert pump(lambda: br.lost or br.reconnecting, timeout=5)
+    wait_text(u3k, "Disconnected:")
+    assert pump(lambda: u3k.status.GetStatusText(9).startswith("⟳ reconnecting"), timeout=3)
+    board.plug()
+    assert pump(lambda: br.state == "connected", timeout=10)
+    assert not br.lost and not br.reconnecting
+    wait_text(u3k, "Reconnected to")
+    view = u3k.repl_pane.view
+    view.handle_key("enter")
+    view.type_text("6*7")
+    view.handle_key("enter")
+    wait_text(u3k, "42")
+
+
+def test_unplug_without_auto_reconnect_offers_reconnect(u3k, board: FakeBoard) -> None:
+    br = connect(u3k, board)
+    board.unplug()
+    assert pump(lambda: br.lost, timeout=5)
+    assert not br.reconnecting
+    assert u3k.status.GetStatusText(9) == "⚠ board disconnected"
+    assert u3k.repl_pane.buttons["connect"].GetLabel() == "Reconnect"
+    assert br.status_menu()[0] == ("Reconnect", "micropython.connect")
+    # typing while disconnected only explains
+    u3k.repl_pane.view.type_text("x")
+    assert "not connected" in u3k.status.GetStatusText(0)
+    board.plug()
+    u3k.repl_pane._on_button("connect")
+    assert pump(lambda: br.state == "connected", timeout=10)
+
+
+def test_port_picker_remembers_the_port_per_project(u3k, board: FakeBoard, tmp_path: Path) -> None:
+    root = tmp_path / "proj"
+    root.mkdir()
+    configure(u3k, board, port="COM_DOES_NOT_EXIST")
+    u3k.open_folder(root)
+    wait_project(u3k)
+    br = u3k.micropython
+    br.select_port()
+    assert pump(lambda: u3k.palette is not None and u3k.palette.IsShown(), timeout=5)
+    pal = u3k.palette
+    item = next(it for it in pal.items if it.payload == board.test_port)  # type: ignore[attr-defined]
+    assert pal.items[0].payload == "auto"
+    pal._on_select(item)
+    pal.dismiss(accepted=True)
+    assert pump(lambda: br.state == "connected", timeout=10)
+    assert pump(lambda: br.ports.get(root) == board.test_port, timeout=3)  # type: ignore[attr-defined]
+    # next connect (e.g. after a restart) uses the remembered port, not the setting
+    u3k.run_command("micropython.disconnect")
+    assert pump(lambda: br.state == "disconnected")
+    u3k.run_command("micropython.connect")
+    assert pump(lambda: br.state == "connected", timeout=10)
+
+
+def test_soft_reset_and_hard_reset(u3k, board: FakeBoard) -> None:
+    br = connect(u3k, board)
+    prompt(u3k)
+    u3k.run_command("micropython.soft_reset")
+    assert pump(lambda: board.soft_resets >= 1, timeout=5)
+    u3k.run_command("micropython.hard_reset")
+    assert pump(lambda: board.hard_resets == 1, timeout=5)
+    assert pump(lambda: br.state == "connected" and not br.busy, timeout=10)
+    assert "board reset and reconnected" in u3k.status.GetStatusText(0)
+
+
+def test_stubs_help_text(u3k, board: FakeBoard, monkeypatch) -> None:
+    from untitled3000.ui.micropython import dialogs
+
+    shown: list[str] = []
+    monkeypatch.setattr(dialogs, "show_text", lambda parent, title, t: shown.append(t))
+    u3k.run_command("micropython.stubs_help")
+    assert "Connect a board first" in shown[0]
+    connect(u3k, board)
+    u3k.run_command("micropython.stubs_help")
+    assert "micropython-rp2-stubs==1.24.*" in shown[1]
+    assert "uv pip install --target typings" in shown[1]

@@ -1,0 +1,364 @@
+# Packaging and installers
+
+Three manual builds, one documented script per OS (deliberately no CI). All of them use one
+PyInstaller spec and get their version from one place.
+
+| OS | script | runs on | artefacts in `dist/` |
+|---|---|---|---|
+| Windows x64 | `packaging/build_windows.ps1` | Windows 10/11 | `untitled3000-<v>-win-x64-setup.exe`, `untitled3000-<v>-win-x64-portable.zip` |
+| Linux x86_64 | `packaging/build_linux.sh` | Ubuntu 22.04 (WSL2 `Ubuntu-22.04`) | `untitled3000-<v>-linux-x86_64.AppImage` (+ `.zsync`), `Untitled3000-x86_64.AppImage` |
+| macOS arm64 | `packaging/build_macos.sh` | the Mac | `untitled3000-<v>-macos-arm64.dmg` |
+
+`dist/` and `build/` are git-ignored; never commit artefacts. User-facing instructions:
+[Installing and updating](../user/install.md).
+
+## Building blocks
+
+- **Version**: `[project] version` in `pyproject.toml` (semver) is the only source;
+  `untitled3000.__version__` must match (`tests/test_packaging.py`).
+  `packaging/versions.py` turns it into every installer's spelling: `semver` (file names,
+  Inno `AppVersion`), `windows` (4-part `VersionInfoVersion`: `1.2.3.65535` for a release,
+  `1.2.3.4001` for `-rc.1` — sorts like semver), `debian` (`1.2.3~rc.1`), `mac_short` /
+  `mac_build` (`CFBundleShortVersionString` / `CFBundleVersion`). `U3K_BUILD_VERSION=0.0.2`
+  overrides it for installer tests only.
+- **PyInstaller** (`packaging/untitled3000.spec`, entry `packaging/entry.py`), *onedir*: the
+  app is a folder (`untitled3000[.exe]` + `_internal/`), no unpacking at every start
+  (frozen start ≈ 0.6 s on Windows). Bundled: `untitled3000/data` (defaults, themes,
+  preview page + Mermaid, icons), `docs/`, `CHANGELOG.md` (Help: What's New), the package
+  metadata, our package also as plain `.py` files, **debugpy** as plain files (see below), `WebView2Loader.dll` on Windows
+  (loaded at run time, so PyInstaller would miss it).
+- **Frozen-mode code** (`core/paths.py`): `is_frozen()`, `docs_dir()` (the bundled
+  `_internal/docs`), `package_data_dir()` works unchanged (modules get a `__file__` inside
+  the bundle). `sys.executable` is the editor itself, so:
+  - the debugger's `sys.executable -m debugpy.adapter` is answered by the app
+    (`__main__.python_module_request`, allow-list `debugpy.adapter`); the adapter starts the
+    debuggee's own Python with debugpy's launcher from `_internal/debugpy`;
+  - the debuggee interpreter lookup never falls back to the editor's executable in a
+    frozen build (a clear "no Python interpreter found" instead).
+- **Linux, frozen**: the PyInstaller bootloader sets `LD_LIBRARY_PATH` to the bundle;
+  `platform.restore_child_environment()` gives child processes the user's value back.
+- **Icons**: `tools/gen_icons.py` draws the icon and writes the window PNGs
+  (`data/icons/`), `packaging/icons/untitled3000.ico` and `.icns` (written by hand, no Mac
+  needed). Re-run only when the design changes; the files are committed.
+- **Bundled tools**: ruff, basedpyright + Node.js, a standalone Python, ripgrep and (Windows)
+  MinGit — see [Bundled tools](#bundled-tools-complete-package).
+- **`--self-test`** (`ui/selftest.py`): the installed app checks itself — documentation tab
+  (bundled docs + WebView), a Markdown preview, edit + save, the git gutter in a fresh
+  repository (with the editor's own git lookup), every bundled tool runs, and basedpyright
+  + ruff on a Python file in a folder without a venv (both `running`, a diagnostic from
+  each, a hover answer; the line says `(bundled)` per server) — prints
+  `SELFTEST <check> ok|FAIL|skipped` lines and exits 0 / 1. It uses a temporary `U3K_HOME`
+  unless one is set. `--bench-startup` prints the start time.
+
+## Bundled tools (complete package)
+
+The installed editor needs nothing else for Python: every build carries a `tools` folder
+(`packaging/bundle_tools.py`, run by each build script right after PyInstaller; layout =
+`core/bundled.py`'s table) next to the app's data — Windows / Linux
+`<app>/_internal/tools` (so the Windows setup's `[InstallDelete]` of `_internal` removes the
+previous version's tools on update), macOS `Untitled 3000.app/Contents/Resources/tools`
+(`_MEIPASS` is `Contents/Frameworks`; code signing wants no loose files there).
+
+| tool | from | in the bundle | Windows | Linux |
+|---|---|---|---|---|
+| ruff 0.17.6 | the build venv's `ruff[.exe]` (`uv.lock`) | `ruff/ruff[.exe]` | 27.0 MB | 24.5 MB |
+| basedpyright 1.40.2 | the `basedpyright` wheel (`uv.lock`): `langserver.index.js`, `package.json`, `dist/pyright-langserver.js`, `dist/typeshed-fallback/` — not the CLI (`pyright.js`) or source maps | `basedpyright/` | 22.1 MB | 22.1 MB |
+| Node.js 24.19.0 | `nodejs-wheel-binaries` (basedpyright's dependency, `uv.lock`): only the `node` binary, no npm / corepack | `node/node[.exe]` | 103.7 MB | 126.0 MB |
+| Python 3.12 (3.12.14 / 3.12.13: uv's newest known patch) | python-build-standalone via `uv python install 3.12 --install-dir build/tools-cache/… --no-bin [--no-registry]` (never the user's uv folders, no registry entries); without tkinter / IDLE / turtle / the test suite / static `libpython*.a`; pip + ensurepip kept; uv's `EXTERNALLY-MANAGED` marker kept (pip works in venvs made from it, not in the bundle itself) | `python/` | 50.5 MB | 90.4 MB |
+| ripgrep 16.0.0 | GitHub release archive, pinned SHA-256 | `rg/rg[.exe]` | 4.1 MB | 5.2 MB |
+| MinGit 2.56.1 (Windows) | Git for Windows release `MinGit-2.56.1-64-bit.zip`, pinned SHA-256, unmodified | `git/` (+ `SOURCE.txt`) | 96.2 MB | — |
+| | | **total** | **304 MB** | **269 MB** |
+
+Plus `manifest.json` (versions, licences: *Help: About* lists them via
+`core.bundled.versions()`) and `LICENSES/<tool>/` (ruff's and basedpyright's dist-info
+licences, typeshed's, Node's `LICENSE` from the release tag, CPython's `LICENSE.txt` + a
+note on python-build-standalone's third-party libraries, ripgrep's `COPYING` / `LICENSE-MIT`
+/ `UNLICENSE`, MinGit's `LICENSE.txt` + `SOURCE.txt`). Downloads are cached in
+`build/tools-cache` (Linux: `~/.cache/untitled3000-build/tools-cache`) and verified.
+
+Package sizes (before → with the tools): Windows setup 22 → 92 MB, portable zip 28 → 139 MB,
+installed folder 74 → 364 MB; AppImage 30 → 111 MB (app folder 91 → 377 MB); macOS: not
+measured yet (expect ≈ Linux).
+
+**Resolution** (always the user's / project's choice first, the bundle last; running from
+source `core.bundled.tools_dir()` is `None` and nothing changes; a configured absolute
+command is never replaced):
+
+| what | order |
+|---|---|
+| language servers (`servers.resolve_command`) | path in the command as is → project `.venv` / `venv` → `PATH` → bundle (`ruff` → `ruff/ruff`, `basedpyright-langserver` → `node/node basedpyright/langserver.index.js`) → the editor's own folder → LLVM folders |
+| basedpyright's `python.pythonPath` (`servers.fallback_python`) | setting → project venv → (python on `PATH`: left to the server) → bundled Python |
+| debuggee Python (`dap.python.resolve_interpreter`) | launch `"python"` → `project.json` → project venv → `PATH` → bundled (source `"bundled"`) |
+| ripgrep (`file_index.resolve_rg`) | `search.rg_path` → `PATH` → winget folder → bundled → built-in search |
+| git (`GitRunner.executable`) | `git.path` (missing = error) → `PATH` → bundled MinGit (Windows); WSL repositories keep the distribution's git |
+
+The *Language Servers* details tab shows `source: bundled with the editor`
+(`ServerDetails.bundled`) and the log says `LSP: using the bundled …` / `git: using the
+bundled …`.
+
+`bundle_tools.py` ends with a check of the folder (`--check-only` runs just that): each
+program's `--version`, the Python imports `ssl`, `sqlite3`, `ctypes`, `venv`, `ensurepip`,
+`pip`, and an LSP `initialize` handshake with `ruff server` and the bundled basedpyright.
+`--self-test` of the built app adds the `bundled` and `lsp` checks (see below).
+
+**Updating** the tools: ruff / basedpyright / Node.js = bump them in `uv.lock`
+(`uv lock --upgrade-package ruff` …) and rebuild; ripgrep / MinGit = change the pinned
+version + SHA-256 (from the release's `.sha256` file / release notes) at the top of
+`bundle_tools.py`; Python = `PYTHON_REQUEST` (uv picks the newest patch release it knows —
+update uv for newer ones). `-NoTools` (Windows) / `U3K_NO_TOOLS=1` (Linux, macOS) builds
+without them (quick test builds).
+
+**Still needed from the system**: git on macOS (Xcode Command Line Tools) and Linux
+(distribution package); `gh` / `glab` for code review; clangd, compilers, `lldb-dap` / `gdb`
+for C / C++ (LLDB on Windows also wants its own Python 3.10 DLL); WebView2 (Windows, part of
+the OS), GTK 3 + WebKitGTK 4.1 (Linux). MinGit has no `git-lfs`; ssh comes from MinGit's own
+`usr/bin/ssh.exe`. MinGit's system config (`git/etc/gitconfig`) sets `core.autocrlf=true`
+and the Git Credential Manager like a default Git for Windows install.
+
+## Updates in place (all OSes)
+
+There is always **one** installation; a newer package replaces the older one. User data
+(settings, keymap, sessions, hot exit, plugins) lives only in the platformdirs folders
+(`%APPDATA%\Untitled3000`, `~/.config` + `~/.local/share`, `~/Library/Application Support`)
+and is never touched by an install, update or uninstall.
+
+| | identity that must never change | update | same version | older version |
+|---|---|---|---|---|
+| Windows | Inno `AppGuid` `5DE9F773-1987-4EA1-8451-EA42A1DCD859`, mutex `Untitled3000.Running` | same folder (`UsePreviousAppDir`), old `_internal` deleted first, one uninstall entry | repair | refused (`/ALLOWDOWNGRADE` overrides) |
+| Linux | file name `Untitled3000-x86_64.AppImage`, update info | replace the file; or AppImageUpdate via `.zsync` | — | — (user's choice) |
+| macOS | `CFBundleIdentifier` `com.mstaniszczak.untitled3000`, name `Untitled 3000.app` | drag to Applications → Replace | — | — (Finder replaces) |
+
+## Windows
+
+Prerequisites: [uv](https://docs.astral.sh/uv/), Inno Setup 6
+(`winget install JRSoftware.InnoSetup --scope user` → per user, no admin). The script finds
+`ISCC.exe` through `-Iscc`, `U3K_ISCC`, PATH, `%LOCALAPPDATA%\Programs\Inno Setup 6`,
+`Program Files` or the uninstall registry entry.
+
+```
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1   # ~2 min
+powershell -ExecutionPolicy Bypass -File packaging\smoke_windows.ps1 -Setup dist\untitled3000-0.1.0-win-x64-setup.exe
+```
+
+`build_windows.ps1`: `uv sync --locked` → PyInstaller → bundled tools into
+`_internal\tools` (+ their check) → `--bench-startup` self-check of the built exe
+(temporary `U3K_HOME`) → portable zip (one folder `Untitled 3000`) → `ISCC` (≈ 3 min with
+the tools). Switches: `-SkipInstaller`, `-SkipSelfTest`, `-NoTools`.
+
+The installer (`packaging/windows/untitled3000.iss`): per-user (`PrivilegesRequired=lowest`,
+`{autopf}` = `%LOCALAPPDATA%\Programs\Untitled 3000`; deliberately no all-users option — two
+scopes would be two installations), Start-menu entry, optional desktop icon, optional
+*"Open with Untitled 3000"* for all files (`HKCU\Software\Classes\*\shell\Untitled3000` +
+`Applications\untitled3000.exe`), uninstaller. `AppMutex` makes the setup refuse to run while
+an editor runs (`platform.announce_running()` holds the mutex); `[Code]` compares the
+installed `DisplayVersion` (semver, pre-releases before releases) and refuses downgrades.
+`tests/test_packaging.py` checks that the script deletes nothing outside `{app}`.
+
+**Smoke test** `smoke_windows.ps1 -Setup <vN> [-UpgradeSetup <vN+1>]` (refuses to run when the
+editor is already installed for the user): silent per-user install into a temp folder →
+uninstall entry, Start-menu shortcut, `--bench-startup`, `--self-test`, and `--self-test`
+once more with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
+ruff `(bundled)`, the git gutter with `git: bundled`) → (with
+`-UpgradeSetup`) update without `/DIR` lands in the same folder, stale files gone, one
+entry → the older setup is refused → same-version repair with the *Open with* task → a
+running editor blocks the setup → silent uninstall: entry, shortcut, context menu, files
+gone, `%APPDATA%\Untitled3000` untouched. A test build of a newer version:
+`$env:U3K_BUILD_VERSION="0.0.2"; .\packaging\build_windows.ps1 -SkipSelfTest`.
+
+Silent install by hand: `setup.exe /VERYSILENT /CURRENTUSER [/DIR="…"] [/MERGETASKS="openwith,desktopicon"] [/LOG="…"]`.
+
+## Linux (AppImage, built in WSL Ubuntu 22.04)
+
+The AppImage runs on systems whose glibc is at least the build machine's, so it is built on
+Ubuntu 22.04 (glibc 2.35) — never on anything newer.
+
+**wxPython**: PyPI has no Linux wheels and extras.wxpython.org stops at 4.2.5 for
+ubuntu-22.04, so uv builds wxPython 4.3.x **from the sdist** (no `pyproject.toml` change:
+the universal `uv.lock` already has the sdist). Measured on 32 cores: 343 s; afterwards uv
+reuses the wheel from its cache. wxWidgets' configure picks up GTK 3, WebKitGTK 4.1,
+EGL/GL; GStreamer (wx.media), libnotify, libsecret, gspell are optional and not used.
+
+Prerequisites (apt, once; Ubuntu 22.04):
+
+```
+sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+    libgl-dev libegl-dev libjpeg-dev libpng-dev libtiff-dev libsm-dev libxtst-dev \
+    libexpat1-dev libfuse2
+```
+
+(GTK/WebKitGTK/GL/image headers for the wxPython source build; `libfuse2` to run AppImages
+— appimagetool and the result.) Plus uv (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
+uv brings its own Python 3.12. appimagetool is downloaded on the first run into
+`~/.cache/untitled3000-build/tools` (or set `APPIMAGETOOL`).
+
+```
+wsl -d Ubuntu-22.04 --cd <repo> -- bash packaging/build_linux.sh
+```
+
+The script works from a Windows checkout under `/mnt/<drive>` (the Linux environment and
+the PyInstaller work dir go to `~/.cache/untitled3000-build`, never into the repo's `.venv`,
+which belongs to Windows). Steps: `uv sync --locked` → PyInstaller → AppDir (`AppRun`,
+`untitled3000.desktop`, icon, AppStream file) → appimagetool with update information
+`gh-releases-zsync|mstaniszczak|untitled3000|latest|untitled3000-*-linux-x86_64.AppImage.zsync`
+(override with `U3K_APPIMAGE_UPDATE_INFO`, empty = none) → `--self-test` of the AppImage
+through WSLg, then once more with `PATH=/usr/bin:/bin` requiring the bundled basedpyright
+and ruff (`U3K_SKIP_SELFTEST=1` skips both). After bundling the tools the script checks
+every ELF file in them with `objdump -T` (binutils, part of `build-essential`): none may need
+a glibc newer than 2.35 (measured: Node.js needs 2.28 and the system's `libstdc++` with
+`GLIBCXX_3.4.21`; python-build-standalone targets 2.17; rg is static musl). Never `strip` the python-build-standalone binaries — 22.04's
+binutils breaks their symbol versions.
+
+**What is bundled**: Python, wxPython's own libraries and the less universal image
+libraries. **Not** bundled (the spec filters them): GTK, GLib, Pango/Cairo, WebKitGTK and
+libsoup (WebKit starts helper processes from a fixed system path, a bundled copy breaks
+them), X11/Wayland/GL/EGL, fontconfig/freetype, D-Bus, `libstdc++`/`libgcc_s` (the system's
+GL drivers need the newest). Users need GTK 3 and WebKitGTK 4.1 (without WebKitGTK the
+preview shows a hint, the rest works).
+
+**Updates**: users keep `Untitled3000-x86_64.AppImage` and replace it. The versioned copy
+and its `.zsync` are the release assets: AppImageUpdate reads the embedded update
+information, finds the newest GitHub release's `.zsync` and downloads only the changed
+blocks. Limitation: the repository is private, so AppImageUpdate cannot reach its releases
+(no token support) — until releases are published somewhere public, updating = replacing
+the file.
+
+## macOS (`.app` in a `.dmg`, built on a Mac)
+
+Prerequisites: macOS 11+ on Apple silicon, Xcode Command Line Tools
+(`xcode-select --install`), uv (`curl -LsSf https://astral.sh/uv/install.sh | sh`), git.
+wxPython 4.3 has macOS arm64 wheels on PyPI — nothing is compiled.
+
+Step by step:
+
+```
+git clone <repo> untitled3000 && cd untitled3000      # or git pull in an existing clone
+git checkout main
+mkdir -p build
+bash packaging/build_macos.sh 2>&1 | tee build/macos-build.log
+open dist/untitled3000-*-macos-arm64.dmg              # drag to Applications
+```
+
+The script: checks (arch, Rosetta, Command Line Tools, uv) → `uv sync --locked` →
+PyInstaller (`Untitled 3000.app`: `CFBundleIdentifier com.mstaniszczak.untitled3000`,
+versions from `versions.py`, `.icns`, "Open With" for text files, dark mode allowed) →
+ad-hoc code signature (`codesign --sign -`; Apple silicon refuses unsigned code;
+`U3K_SIGN_IDENTITY` takes a Developer ID) → `--bench-startup` and `--self-test` of the app →
+`hdiutil` `.dmg` with the app and an Applications link. With the tools (before signing): they
+go to `Contents/Resources/tools`; every Mach-O file in there (node, ruff, rg, the Python
+interpreter, `libpython3.12.dylib` and its extension modules) is signed on its own
+(`codesign --force --sign -`, quarantine attributes cleared first) because
+`codesign --deep` does not sign loose code in `Resources`; then the app is signed and
+verified (`--deep --strict`), four tools are verified one by one, `bundle_tools.py
+--check-only` runs each of them, and the self-test runs a second time with
+`PATH=/usr/bin:/bin` (the app adds Homebrew / `~/.local/bin` itself, so a ruff installed
+there legitimately wins; the script then prints a note instead of failing).
+
+**What to look at in the log** (first Mac build with the tools): the `bundle:` lines
+(versions, sizes, `check …` lines incl. both `LSP initialize`), `signed N Mach-O files`
+(at least node, ruff, rg, `python3.12`, `libpython3.12.dylib` and the Python's extension
+modules), no `codesign --verify` error, `SELFTEST bundled ok` and
+`SELFTEST lsp ok — basedpyright running (bundled), ruff running (bundled)`. Gatekeeper: an
+app copied from elsewhere keeps the quarantine flag on everything inside — the
+`xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"` below covers the tools
+too. A Developer ID signature (`U3K_SIGN_IDENTITY`) + notarisation would additionally need
+the hardened runtime and entitlements for Node.js (JIT: `com.apple.security.cs.allow-jit`,
+`allow-unsigned-executable-memory`) and the Python (`disable-library-validation` for
+extension modules in user venvs) — not done yet.
+
+Then click-test the installed app (start it, open a folder, edit and save a file, check
+Help → About and the bundled tools).
+**If anything fails, send back**: `build/macos-build.log`, the output of
+`sw_vers; uname -m; uv --version; xcode-select -p`, and — if the app starts but misbehaves —
+`~/Library/Logs/Untitled3000/untitled3000.log` and the output of
+`"/Applications/Untitled 3000.app/Contents/MacOS/untitled3000" --debug` started from
+Terminal. If Gatekeeper blocks a copy downloaded from elsewhere:
+`xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"`.
+
+Not verified yet (no Mac was available while writing the scripts): the PyInstaller run,
+the WKWebView preview, `MacOpenFiles` (files from Finder), Cmd key handling, the app menu.
+
+## Portability notes
+
+- OS-specific code lives in `untitled3000/platform/`: `windows.py` / `winjob.py` /
+  `winfolder.py` (ctypes) and `posixfs.py` (network file systems from `/proc/self/mounts`
+  or `getmntinfo(MNT_NOWAIT)` — never touches the mounted file system, so a dead NFS server
+  cannot hang the GUI). `drive_type()` uses them: NFS / SMB / sshfs / WSL's `/mnt/c` (9p)
+  count as remote → watched by polling.
+- Process trees: Windows job objects; POSIX `start_new_session` + `killpg`
+  (`services/process.py`).
+- Folder picker: Windows `IFileOpenDialog` (shows *Linux*), elsewhere `wx.DirDialog`.
+- WSL features only appear on Windows (`services/wsl.py` finds no `wsl.exe` elsewhere).
+- Fonts (`ui/fonts.py`): Consolas / Segoe UI on Windows; elsewhere the configured editor
+  face if installed, else the first installed monospace (SF Mono, Menlo, DejaVu Sans Mono,
+  …) and the system GUI font.
+- WebView (`ui/preview.py`): Edge WebView2 on Windows, wx's default backend elsewhere
+  (WebKitGTK, WKWebView). wx's `RunScript[Async]` wraps every script in `eval()`, which the
+  preview page's CSP (no `'unsafe-eval'`) blocks in WebKitGTK / WKWebView, so on Linux and
+  macOS `MarkdownPreview.run_script` hands scripts straight to the engine
+  (`platform/webview.py`: `webkit_web_view_evaluate_javascript` via ctypes;
+  `-[WKWebView evaluateJavaScript:completionHandler:]` via the Objective-C runtime — the
+  macOS path is untested). The page answers every `setDocument` with a `rendered` message.
+- Keys: wx reports **Cmd** as Control on macOS, so `ctrl+…` bindings are Cmd bindings there
+  (menus show ⌘); the physical Control key is `RawControlDown` and is not mapped. `alt` is
+  Option. `super` (Windows / Meta key) is only reported on Linux.
+- Tests on Linux (WSL; the GUI tests need WSLg), in two runs:
+  `export UV_PROJECT_ENVIRONMENT=~/.cache/untitled3000-build/venv`, then
+  `uv run pytest -q tests/core tests/services tests/test_*.py` and `uv run pytest -q tests/ui`.
+  (One run of everything twice ended silently with exit code 1 at ~94 %, inside
+  `test_lsp_ui.py`, after ~200 GUI windows; never in the split runs or in isolation —
+  most likely WSLg running out of something. GUI windows also take the keyboard focus
+  while the tests run.) Windows-only
+  tests (drive letters, UNC / WSL paths, winget) and the three preview tests that read page
+  state through `RunScript` results (blocked by the CSP in WebKitGTK) are skipped there.
+
+## Releases
+
+A release is a git tag `vX.Y.Z` (= `v` + `[project] version` of `pyproject.toml`) and a
+GitHub Release on `github.com/mstaniszczak/untitled3000` with that tag: the `CHANGELOG.md`
+section as its notes and the installers as assets. The editor's update check reads exactly
+that ([update check](updates.md)): `releases/latest` (not a draft, not a pre-release) and
+the asset names `…-win-x64-setup.exe`, `….AppImage`, `….dmg` — keep the names.
+
+1. **Changelog**: everything since the last release is under `## [Unreleased]`
+   (Keep a Changelog: `### Added` / `Changed` / `Fixed` / …).
+2. **Version**: set `[project] version` in `pyproject.toml` and `__version__` in
+   `src/untitled3000/__init__.py` (a test checks they match).
+3. **Stamp** the changelog — `## [Unreleased]` becomes `## [X.Y.Z] - <today>`, a fresh
+   empty `Unreleased` goes above it, GitHub compare links move along:
+   ```
+   uv run python tools/release_check.py vX.Y.Z --stamp
+   ```
+4. **Check** (also run on its own any time): tag = version, a dated, non-empty section;
+   prints the section — the release notes:
+   ```
+   uv run python tools/release_check.py vX.Y.Z --notes-file build/release-notes.md
+   ```
+5. Commit ("Release X.Y.Z"), tag, push: `git tag -a vX.Y.Z -m "Untitled 3000 X.Y.Z"`,
+   `git push origin main vX.Y.Z`.
+6. Build the three packages (sections above) and publish — by hand for now:
+   ```
+   gh release create vX.Y.Z --title "Untitled 3000 X.Y.Z" --notes-file build/release-notes.md \
+       dist/untitled3000-X.Y.Z-win-x64-setup.exe dist/untitled3000-X.Y.Z-win-x64-portable.zip \
+       dist/untitled3000-X.Y.Z-linux-x86_64.AppImage dist/untitled3000-X.Y.Z-linux-x86_64.AppImage.zsync \
+       dist/untitled3000-X.Y.Z-macos-arm64.dmg
+   ```
+   A pre-release (`X.Y.Z-rc.1`) gets `--prerelease`: only users with
+   `updates.include_prereleases` are told about it. Later the GitHub Actions release
+   pipeline (public repository only) runs steps 4 and 6 on the pushed tag.
+
+`CHANGELOG.md` is also shipped inside every build (the spec's `datas`, next to `docs/`) for
+**Help: What's New** — the spec prints a warning when it is missing.
+
+## Troubleshooting
+
+- *PyInstaller: module not found at run time* — add it to `hiddenimports` in the spec (only
+  modules imported dynamically need that); run the built exe from a console with `--debug`.
+- *Windows: setup says Untitled 3000 is running* — close every editor window (the mutex
+  belongs to the process).
+- *Linux: `dlopen(): error loading libfuse.so.2`* — install `libfuse2` or run with
+  `--appimage-extract-and-run`.
+- *Linux: preview says WebKitGTK is missing* — install `libwebkit2gtk-4.1-0`.
+- *Linux: `GLIBC_2.xx not found`* — the AppImage was built on a newer system than the one
+  running it; build on Ubuntu 22.04.
+- *macOS: "is damaged and can't be opened"* — quarantine on an ad-hoc signed app:
+  `xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"`.

@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Build Untitled 3000 for macOS: "Untitled 3000.app" in a .dmg (unsigned, ad-hoc code signature).
+#
+#   bash packaging/build_macos.sh 2>&1 | tee build/macos-build.log
+#
+# Run on the Mac itself (Apple silicon first; an Intel Mac produces an x86_64 build). The
+# whole procedure, prerequisites and what to send back when it fails:
+# docs/dev/packaging.md, section "macOS".
+#
+# Steps: checks -> uv sync (wxPython has macOS arm64 wheels on PyPI) -> PyInstaller (.app with
+# Info.plist, icon, bundle id) -> bundled tools (ruff, basedpyright + Node.js, standalone
+# Python, ripgrep: packaging/bundle_tools.py) into Contents/Resources/tools -> ad-hoc code
+# signature of every Mach-O file in them, then of the app -> each tool runs -> --self-test of
+# the built app (once more with PATH=/usr/bin:/bin: the language servers must be the bundled
+# ones) -> hdiutil .dmg (the app + an Applications link) ->
+# dist/untitled3000-<version>-macos-<arch>.dmg
+#
+# Environment:
+#   U3K_SKIP_SELFTEST=1   do not start the built app
+#   U3K_NO_TOOLS=1        leave the bundled tools out (quick test build)
+#   U3K_SIGN_IDENTITY     a "Developer ID Application: ..." identity instead of ad-hoc ("-")
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+step() { printf '\n\033[36m==> %s\033[0m\n' "$*"; }
+die() { printf '\033[31merror: %s\033[0m\n' "$*" >&2; exit 1; }
+
+step "Checks"
+[ "$(uname -s)" = Darwin ] || die "run this on macOS"
+ARCH="$(uname -m)"  # arm64 or x86_64
+case "$ARCH" in arm64 | x86_64) ;; *) die "unsupported architecture $ARCH" ;; esac
+if [ "$ARCH" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
+    die "this shell runs under Rosetta: open a native (arm64) terminal"
+fi
+sw_vers
+xcode-select -p >/dev/null 2>&1 || die "Xcode Command Line Tools missing: run  xcode-select --install"
+export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"  # uv's installer puts it there
+command -v uv >/dev/null || die "uv not found: curl -LsSf https://astral.sh/uv/install.sh | sh"
+command -v hdiutil >/dev/null || die "hdiutil not found"
+echo "arch $ARCH, uv $(uv --version)"
+
+step "uv sync"
+uv sync --locked --python 3.12
+PY="$ROOT/.venv/bin/python"
+"$PY" -c "import platform, wx, wx.stc, wx.html2; print('wxPython', wx.version(), platform.machine())"
+
+VERSION="$("$PY" packaging/versions.py semver)"
+echo "version $VERSION"
+
+BUILD="$ROOT/build/macos"
+APP="$BUILD/dist/Untitled 3000.app"
+
+step "PyInstaller"
+rm -rf "$BUILD"
+"$PY" -m PyInstaller --noconfirm --clean --log-level WARN \
+    --distpath "$BUILD/dist" --workpath "$BUILD/work" packaging/untitled3000.spec
+[ -x "$APP/Contents/MacOS/untitled3000" ] || die "PyInstaller did not produce $APP"
+/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" -c "Print :CFBundleShortVersionString" \
+    "$APP/Contents/Info.plist"
+
+TOOLS="$APP/Contents/Resources/tools"
+if [ "${U3K_NO_TOOLS:-}" != 1 ]; then
+    step "Bundled tools (ruff, basedpyright, Node.js, Python, ripgrep)"
+    BEFORE="$(du -sm "$APP" | cut -f1)"
+    # Contents/Resources: _MEIPASS is Contents/Frameworks, core.bundled looks next to it
+    "$PY" packaging/bundle_tools.py "$TOOLS" --cache "$ROOT/build/tools-cache" --no-check
+    echo "app ${BEFORE} MB -> $(du -sm "$APP" | cut -f1) MB with the tools"
+fi
+
+step "Code signature (${U3K_SIGN_IDENTITY:-ad-hoc})"
+# Apple silicon refuses to run unsigned code; an ad-hoc signature is enough on the Mac that
+# built it (other Macs: Gatekeeper asks once, see the docs).
+if [ -d "$TOOLS" ]; then
+    # The bundled programs (node, ruff, rg, the Python interpreter and every .so / .dylib of
+    # it) are loose Mach-O files in Contents/Resources: `codesign --deep` does not look
+    # there, so each one is signed by itself first (the app's seal then covers them).
+    xattr -cr "$TOOLS"  # no quarantine / Finder attributes from the downloads
+    signed=0
+    while IFS= read -r -d '' f; do
+        case "$(file -b "$f")" in
+            *Mach-O*)
+                codesign --force --sign "${U3K_SIGN_IDENTITY:--}" "$f"
+                signed=$((signed + 1))
+                ;;
+        esac
+    done < <(find "$TOOLS" -type f -print0)
+    echo "signed $signed Mach-O files in $TOOLS"
+    [ "$signed" -gt 0 ] || die "no Mach-O files found in the bundled tools"
+fi
+codesign --force --deep --sign "${U3K_SIGN_IDENTITY:--}" "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
+if [ -d "$TOOLS" ]; then
+    for exe in node/node ruff/ruff rg/rg python/bin/python3; do
+        codesign --verify --strict --verbose=1 "$TOOLS/$exe" || die "bad signature: $exe"
+    done
+    step "Bundled tools: run each one (ruff, node, python, rg, LSP handshakes)"
+    "$PY" packaging/bundle_tools.py "$TOOLS" --check-only
+fi
+
+if [ "${U3K_SKIP_SELFTEST:-}" != 1 ]; then
+    step "Self-test of the built app (temporary U3K_HOME)"
+    HOME3K="$(mktemp -d)"
+    U3K_HOME="$HOME3K" "$APP/Contents/MacOS/untitled3000" --bench-startup
+    U3K_HOME="$HOME3K" "$APP/Contents/MacOS/untitled3000" --self-test || die "self-test failed"
+    rm -rf "$HOME3K"
+    if [ -d "$TOOLS" ]; then
+        step "Self-test with PATH=/usr/bin:/bin (as started from Finder)"
+        # The app adds Homebrew / ~/.local/bin itself (platform.extend_tool_path): a ruff or
+        # basedpyright installed there wins over the bundled one, which is correct.
+        HOME3K="$(mktemp -d)"
+        LOG="$HOME3K.log"
+        env PATH=/usr/bin:/bin U3K_HOME="$HOME3K" "$APP/Contents/MacOS/untitled3000" --self-test \
+            | tee "$LOG" || die "self-test with a minimal PATH failed"
+        if grep -qE 'SELFTEST lsp ok .*basedpyright running \(bundled\).*ruff running \(bundled\)' "$LOG"; then
+            echo "language servers: the bundled basedpyright + ruff"
+        else
+            echo "note: the language servers above are not the bundled ones (installed in Homebrew or ~/.local/bin?)"
+        fi
+        rm -rf "$HOME3K" "$LOG"
+    fi
+fi
+
+step "DMG"
+mkdir -p "$ROOT/dist"
+DMG="$ROOT/dist/untitled3000-$VERSION-macos-$ARCH.dmg"
+STAGE="$BUILD/dmg"
+rm -rf "$STAGE" "$DMG"
+mkdir -p "$STAGE"
+ditto "$APP" "$STAGE/Untitled 3000.app"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname "Untitled 3000" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+hdiutil verify "$DMG"
+
+step "Done"
+ls -lh "$DMG"
+echo "Install: open the .dmg and drag \"Untitled 3000\" onto Applications (replaces an older copy)."

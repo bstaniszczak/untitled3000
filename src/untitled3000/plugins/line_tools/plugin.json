@@ -1,0 +1,43 @@
+{
+  "name": "line_tools",
+  "display_name": "Line Tools",
+  "version": "1.0.0",
+  "description": "Sort, reverse and remove duplicate lines of the selections or the whole file.",
+  "author": "Untitled 3000",
+  "entry": "commands:activate",
+  "min_editor_version": "0.0.1",
+  "activation": [],
+  "contributes": {
+    "commands": [
+      {
+        "id": "line_tools.sort_lines",
+        "title": "Edit: Sort Lines",
+        "kind": "text",
+        "description": "Sort the lines of each selection (or of the whole file when nothing is selected) alphabetically; `reverse: true` sorts descending. Comparison follows the setting `line_tools.case_sensitive`."
+      },
+      {
+        "id": "line_tools.reverse_lines",
+        "title": "Edit: Reverse Lines",
+        "kind": "text",
+        "description": "Reverse the order of the lines of each selection (or of the whole file when nothing is selected)."
+      },
+      {
+        "id": "line_tools.unique_lines",
+        "title": "Edit: Remove Duplicate Lines",
+        "kind": "text",
+        "description": "Keep only the first of equal lines in each selection (or in the whole file when nothing is selected); comparison follows `line_tools.case_sensitive`."
+      }
+    ],
+    "settings": {
+      "case_sensitive": {
+        "default": true,
+        "description": "Edit: Sort Lines and Remove Duplicate Lines compare case-sensitively (false: \"apple\" and \"Apple\" count as equal)"
+      }
+    },
+    "menu": [
+      { "menu": "Edit", "command": "line_tools.sort_lines" },
+      { "menu": "Edit", "command": "line_tools.reverse_lines" },
+      { "menu": "Edit", "command": "line_tools.unique_lines" }
+    ]
+  }
+}
