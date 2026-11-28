@@ -11,13 +11,17 @@ timeouts and error texts are the same everywhere.
   :class:`DockerError` with the CLI's message on a non-zero exit unless ``check=False``).
 * :meth:`DockerCli.config` / :meth:`DockerCli.ps` — parsed compose config / containers.
 * :meth:`DockerCli.stream` — a long-running command (``logs -f``, ``events``, ``build``)
-  as batches of decoded lines; leaving the ``async for`` (or cancelling) kills the tree.
+  as batches of decoded lines (``merge_stderr`` for compose's progress output, ``check``
+  for the exit code); leaving the ``async for`` (or cancelling) kills the tree.
+* :meth:`DockerCli.for_project` — with the project.json ``"docker"`` compose files and
+  profiles.
 
 Never starts, stops or changes anything by itself — callers decide.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -28,6 +32,7 @@ from untitled3000.core.docker import (
     ComposeProject,
     ContainerState,
     DockerPlace,
+    ProjectDocker,
     docker_argv,
     docker_place,
     parse_compose_config,
@@ -63,6 +68,33 @@ class DockerInfo:
         return self.cli and self.engine and bool(self.compose_version)
 
 
+async def _merged(*streams: asyncio.StreamReader) -> AsyncIterator[list[bytes]]:
+    """Line batches of several streams in arrival order, until all of them ended."""
+    # unbounded: the sentinel must never wait for a consumer that is gone
+    queue: asyncio.Queue[list[bytes] | None] = asyncio.Queue()
+
+    async def pump(stream: asyncio.StreamReader) -> None:
+        try:
+            async for batch in process.iter_lines(stream):
+                queue.put_nowait(batch)
+        finally:
+            queue.put_nowait(None)
+
+    tasks = [asyncio.create_task(pump(s)) for s in streams]
+    try:
+        open_streams = len(tasks)
+        while open_streams:
+            batch = await queue.get()
+            if batch is None:
+                open_streams -= 1
+            elif batch:
+                yield batch
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def _first_line(text: str) -> str:
     for line in text.splitlines():
         line = line.strip()
@@ -89,6 +121,22 @@ class DockerCli:
         self.env = dict(env or {})
         self.compose_files = tuple(compose_files)  # extra -f files (settings / overrides)
         self.profiles = tuple(profiles)
+
+    @classmethod
+    def for_project(
+        cls,
+        root: str | os.PathLike[str],
+        config: ProjectDocker | None = None,
+        *,
+        docker: Sequence[str] | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> DockerCli:
+        """The CLI for a project with its ``.untitled/project.json`` ``"docker"`` options
+        (:func:`~untitled3000.core.docker.project_docker`: compose files, profiles)."""
+        cfg = config or ProjectDocker()
+        return cls(
+            root, docker=docker, env=env, compose_files=cfg.compose_files, profiles=cfg.profiles
+        )
 
     # -- argv ------------------------------------------------------------------------------
     def compose_args(self, *args: str) -> list[str]:
@@ -145,14 +193,36 @@ class DockerCli:
     ) -> process.CompletedProcess:
         return await self.run(self.compose_args(*args), timeout=timeout, check=check)
 
-    async def stream(self, args: Sequence[str]) -> AsyncIterator[list[str]]:
-        """Batches of output lines (stdout and stderr merged in arrival order is not
-        guaranteed: stderr goes to the same pipe only for commands that print there)."""
+    async def stream(
+        self, args: Sequence[str], *, merge_stderr: bool = False, check: bool = False
+    ) -> AsyncIterator[list[str]]:
+        """Batches of output lines of a long-running command; leaving the ``async for``
+        (or cancelling) kills the process tree.
+
+        ``merge_stderr`` also yields stderr lines, interleaved per batch as they arrive —
+        compose prints its progress (``up``, ``build``, ``pull``, ``stop``) there. ``check``
+        raises :class:`DockerError` (with ``returncode``) when the command ends with a
+        non-zero exit code; a CLI that cannot start raises :class:`DockerError` either way.
+        """
         argv, cwd = self.argv(args)
-        async with process.running(argv, cwd=cwd, env=self._env(), stderr=False) as proc:
-            assert proc.stdout is not None
-            async for batch in process.iter_lines(proc.stdout):
-                yield [b.decode("utf-8", "replace") for b in batch]
+        if not self.place.in_wsl and shutil.which(argv[0]) is None:
+            raise DockerError("docker not found — is Docker installed?")
+        try:
+            running = process.running(argv, cwd=cwd, env=self._env(), stderr=merge_stderr)
+            async with running as proc:
+                assert proc.stdout is not None
+                if not merge_stderr:
+                    async for batch in process.iter_lines(proc.stdout):
+                        yield [b.decode("utf-8", "replace") for b in batch]
+                else:
+                    assert proc.stderr is not None
+                    async for batch in _merged(proc.stdout, proc.stderr):
+                        yield [b.decode("utf-8", "replace") for b in batch]
+                rc = await proc.wait()
+        except OSError as e:
+            raise DockerError(f"docker could not start: {e}") from None
+        if check and rc != 0:
+            raise DockerError(f"docker {' '.join(args[:2])} failed: exit code {rc}", returncode=rc)
 
     # -- queries ---------------------------------------------------------------------------
     async def detect(self) -> DockerInfo:

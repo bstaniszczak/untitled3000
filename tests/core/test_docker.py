@@ -14,11 +14,15 @@ from untitled3000.core.docker import (
     ComposeService,
     ContainerMapper,
     DockerPlace,
+    ProjectDocker,
+    compose_file_present,
     docker_argv,
     docker_place,
     find_compose_file,
     parse_compose_config,
+    parse_event,
     parse_ps,
+    project_docker,
 )
 
 IS_WINDOWS = sys.platform == "win32"
@@ -178,3 +182,89 @@ def test_mapper_posix_project() -> None:
 def test_mapper_without_binds() -> None:
     m = ContainerMapper.for_service(ComposeService("db"), DockerPlace(None, "/x"))
     assert m.empty and m.path_mappings() == [] and m.to_container("/x/a.py") is None
+
+
+@pytest.mark.skipif(IS_WINDOWS, reason="POSIX paths")
+def test_mapper_macos_project() -> None:
+    """Docker Desktop for Mac reports the bind source as the /Users/… host path."""
+    m = ContainerMapper.for_service(_web("/Users/me/shop"), docker_place("/Users/me/shop"))
+    assert m.to_container("/Users/me/shop/catalog") == "/app/catalog"
+    assert m.to_editor("/app/catalog/views.py") == Path("/Users/me/shop/catalog/views.py")
+
+
+# ------------------------------------------------------------------- events / project.json
+def test_parse_event_measured_shape() -> None:
+    line = json.dumps(
+        {
+            "action": "kill",
+            "attributes": {"image": "shop-worker", "name": "shop-worker-1", "signal": "15"},
+            "id": "e5224ae83ef5",
+            "service": "worker",
+            "time": "2026-11-28T22:39:06.833522399+01:00",
+            "type": "container",
+        }
+    )
+    ev = parse_event(line)
+    assert ev is not None
+    assert (ev.type, ev.verb, ev.service, ev.container) == (
+        "container",
+        "kill",
+        "worker",
+        "shop-worker-1",
+    )
+    assert ev.changes_state
+    health = parse_event(
+        json.dumps({"action": "health_status: healthy", "service": "web", "type": "container"})
+    )
+    assert health is not None and health.verb == "health_status" and health.detail == "healthy"
+    assert health.changes_state
+    exec_ = parse_event(json.dumps({"action": "exec_create: sh", "type": "container"}))
+    assert exec_ is not None and not exec_.changes_state
+    image = parse_event(json.dumps({"action": "pull", "type": "image"}))
+    assert image is not None and not image.changes_state
+
+
+def test_parse_event_ignores_noise() -> None:
+    assert parse_event("") is None
+    assert parse_event("WARN[0000] something") is None
+    assert parse_event("{not json") is None
+    assert parse_event("[1, 2]") is None
+    assert parse_event(b'{"type": "container"}') is None  # no action
+
+
+def test_project_docker() -> None:
+    assert project_docker(None) == ProjectDocker()
+    assert project_docker({"docker": "web"}) == ProjectDocker()
+    cfg = project_docker(
+        {
+            "docker": {
+                "service": " web ",
+                "compose_files": ["compose.yaml", 3, "", "dev.yaml"],
+                "profiles": "dev",
+                "test_command": "pytest -q",
+            }
+        }
+    )
+    assert cfg == ProjectDocker("web", ("compose.yaml", "dev.yaml"), ("dev",), "pytest -q")
+
+
+def test_compose_file_present(tmp_path: Path) -> None:
+    assert not compose_file_present(tmp_path)
+    assert compose_file_present(tmp_path, environ={"COMPOSE_FILE": "x.yaml"})
+    (tmp_path / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    assert compose_file_present(tmp_path)
+    # configured files replace compose's own choice
+    cfg = ProjectDocker(compose_files=("deploy/compose.dev.yaml",))
+    assert not compose_file_present(tmp_path, cfg)
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy" / "compose.dev.yaml").write_text("services: {}\n", encoding="utf-8")
+    assert compose_file_present(tmp_path, cfg)
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="UNC paths are Windows paths")
+def test_compose_file_env_does_not_reach_wsl(monkeypatch: pytest.MonkeyPatch) -> None:
+    import untitled3000.core.docker as docker_mod
+
+    monkeypatch.setattr(docker_mod, "find_compose_file", lambda root: None)
+    root = r"\\wsl.localhost\Ubuntu-22.04\home\me\proj"
+    assert not compose_file_present(root, environ={"COMPOSE_FILE": "x.yaml"})
