@@ -19,6 +19,7 @@ dependencies = [
     "debugpy>=1.8.22",
     "mpremote>=1.29.0",
     "send2trash>=2.2.0",
+    "pywinpty>=3.1.2 ; sys_platform == 'win32'",
 ]
 
 [project.scripts]
