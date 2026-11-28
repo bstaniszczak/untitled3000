@@ -294,7 +294,9 @@ def test_settings_defaults_match_default_settings_file() -> None:
         "focus_on_stop",
         "breakpoint_margin",
     }
-    assert set(section) - set(service) == ui_keys | {"hover"}
+    # debugging in a container (ui/docker_debug/controller.py reads them directly)
+    docker_keys = {"docker_port", "docker_start_timeout_s", "docker_after_stop"}
+    assert set(section) - set(service) == ui_keys | docker_keys | {"hover"}
 
 
 # == C / C++ adapters (native.py) ==============================================================

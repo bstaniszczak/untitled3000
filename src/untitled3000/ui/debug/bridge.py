@@ -25,6 +25,7 @@ import concurrent.futures
 import dataclasses
 import functools
 import logging
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -53,7 +54,7 @@ from untitled3000.ui.editor.styling import MARGIN_DEBUG
 
 if TYPE_CHECKING:
     from untitled3000.core.breakpoints import BreakpointStore
-    from untitled3000.core.launch import LaunchConfig, LaunchFile
+    from untitled3000.core.launch import LaunchConfig, LaunchFile, LaunchVariables
     from untitled3000.core.watches import WatchList
     from untitled3000.services.dap import (
         DebugManager,
@@ -75,6 +76,7 @@ SEND_DELAY = 0.3  # s: breakpoints moved by typing are re-sent to the session af
 STALE_DELAY = 0.25  # s after "running" before the stack / variables are cleared (steps)
 STACK_PAGE = 20
 STATUS_FIELD = "debug"  # the session field of the status bar (ui/extensions.py)
+DOCKER_KEY = "docker"  # = core.docker_debug.DOCKER_KEY (not imported at startup)
 
 
 @dataclasses.dataclass
@@ -152,6 +154,8 @@ class DebugBridge:
         self._pending_evals: list[str] = []  # console input waiting for the stopped frame
         self._hover_gen = 0
         self._hover: tuple[EditorView, str] | None = None  # (view, text) of our call tip
+        # read-only tabs with sources only the adapter has (container libraries), by path
+        self._ref_views: dict[str, EditorView] = {}
         from untitled3000.ui.debug.panes import DebugPanes
 
         self.panes: DebugPanes = DebugPanes(frame, self)
@@ -807,25 +811,43 @@ class DebugBridge:
             on_error=lambda e: self.frame.show_error(f"Cannot create {path}: {e}"),
         )
 
-    def _launch(self, config: LaunchConfig, python: Any, *, no_debug: bool = False) -> None:
+    def _launch(
+        self,
+        config: LaunchConfig,
+        python: Any,
+        *,
+        no_debug: bool = False,
+        variables: LaunchVariables | None = None,
+    ) -> None:
+        """Start ``config``; ``variables`` given (a restart of a Docker session): no input
+        prompts, the same values again."""
         from untitled3000.core.launch import LaunchVariables
 
         if self.alive or self.closed:
             return
         frame = self.frame
-        view = frame.active_view()
-        file = view.buffer.path if view is not None else None
-        if config.needs_file and file is None:
-            frame.show_error(f'"{config.name}" debugs the active tab\'s file: open (and save) one')
-            return
-        inputs: dict[str, str] = {}
-        for inp in config.inputs:
-            value = dialogs.ask_text(
-                frame, inp.description or inp.id, inp.default, title=config.name
-            )
-            if value is None:
+        if variables is None:
+            view = frame.active_view()
+            file = view.buffer.path if view is not None else None
+            if config.needs_file and file is None:
+                frame.show_error(
+                    f'"{config.name}" debugs the active tab\'s file: open (and save) one'
+                )
                 return
-            inputs[inp.id] = value
+            inputs: dict[str, str] = {}
+            for inp in config.inputs:
+                value = dialogs.ask_text(
+                    frame, inp.description or inp.id, inp.default, title=config.name
+                )
+                if value is None:
+                    return
+                inputs[inp.id] = value
+            root = frame.project_root
+            variables = LaunchVariables(
+                workspace_folder=str(root) if root is not None else None,
+                file=str(file) if file is not None else None,
+                inputs=inputs,
+            )
         if self.setting("save_before_start", True):
             for v in frame.views():
                 if v.dirty and v.buffer.path is not None and not frame.save_view(v, sync=True):
@@ -833,11 +855,6 @@ class DebugBridge:
         if no_debug:
             config = dataclasses.replace(config, extra={**config.extra, "noDebug": True})
         root = frame.project_root
-        variables = LaunchVariables(
-            workspace_folder=str(root) if root is not None else None,
-            file=str(file) if file is not None else None,
-            inputs=inputs,
-        )
         self.state.last_config = config.name
         from untitled3000.services.dap import settings_from
 
@@ -849,7 +866,34 @@ class DebugBridge:
         self.panes.console.begin(f"{config.name}" + (" (without debugging)" if no_debug else ""))
         self._open_panes()
         self._update_status()
-        fut = m.start(config, variables)
+        docker = self.docker_debug if DOCKER_KEY in config.extra else None
+        if DOCKER_KEY in config.extra and docker is None:
+            from untitled3000.core.launch import LaunchError
+
+            self._start_failed(LaunchError("Docker debugging is not available in this window"))
+            return
+        if docker is not None:  # start the container under debugpy first, then attach
+            launch_vars = variables
+            docker.prepare(
+                config,
+                variables,
+                ready=lambda cfg: self._start_session(cfg, launch_vars),
+                failed=self._start_failed,
+            )
+            return
+        self._start_session(config, variables)
+
+    @property
+    def docker_debug(self) -> Any:
+        """The window's Docker debug controller (``ui/docker_debug``), if installed."""
+        ext = self.frame.ext
+        return ext.get("docker_debug") if ext.has("docker_debug") else None
+
+    def _start_session(self, config: LaunchConfig, variables: LaunchVariables) -> None:
+        if not self._open or self.closed:
+            return  # stopped while the container was starting
+        self._check_mappings(config, variables)
+        fut = self.manager.start(config, variables)
 
         def started(sid: int) -> None:
             self._starting = False
@@ -857,17 +901,45 @@ class DebugBridge:
                 self.sid = sid
             self._update_status()
 
-        def failed(exc: BaseException) -> None:
-            self._starting = False
-            if not self._open:
-                return  # the "terminated" event told it already
-            msg = start_error_text(exc)
-            self.panes.console.error(f"Could not start: {msg}\n")
-            self.frame.show_error(f"Debug: {msg}")
-            self.sstate = "terminated"
-            self._ended()
+        _when_done(self.app.dispatcher, fut, started, self._start_failed)
 
-        _when_done(self.app.dispatcher, fut, started, failed)
+    def _start_failed(self, exc: BaseException) -> None:
+        self._starting = False
+        if not self._open:
+            return  # the "terminated" event told it already
+        msg = start_error_text(exc)
+        self.panes.console.error(f"Could not start: {msg}\n")
+        self.frame.show_error(f"Debug: {msg}")
+        self.sstate = "terminated"
+        self._ended()
+
+    def _check_mappings(self, config: LaunchConfig, variables: LaunchVariables) -> None:
+        """Attach with ``pathMappings`` (a container, another machine): warn about
+        breakpoints in files no ``localRoot`` covers — they can never bind there."""
+        if config.request != "attach" or not isinstance(config.extra.get("pathMappings"), list):
+            return
+        from untitled3000.core.docker_debug import NOT_MOUNTED, unmapped_files
+        from untitled3000.core.launch import LaunchError, resolve
+
+        try:
+            mappings = resolve(config, variables).extra.get("pathMappings")
+        except LaunchError:
+            return  # the manager reports the configuration's problem
+        if not isinstance(mappings, list):
+            return
+        files = [p for p, bps in self.store.snapshot().items() if any(b.enabled for b in bps)]
+        bad = unmapped_files(files, mappings)
+        if not bad:
+            return
+        root = self.frame.project_root
+        for path in bad:
+            self.panes.console.error(f"{_shown_path(path, root)}: {NOT_MOUNTED}\n")
+        n = len(bad)
+        self.frame.set_status_message(
+            f"{n} file{'s' if n != 1 else ''} with breakpoints {'are' if n != 1 else 'is'} "
+            "not mounted into the container: those breakpoints can't bind",
+            timeout=10,
+        )
 
     def _reset_session(self, name: str) -> None:
         self.sid = None
@@ -963,11 +1035,19 @@ class DebugBridge:
         if not self.alive:
             self.frame.set_status_message("No debug session")
             return
+        docker = self.docker_debug
+        if docker is not None and docker.preparing:
+            docker.cancel()  # the container is still starting: stop that
+            return
         self._control("stop", lambda m: m.terminate())
 
     def restart(self) -> None:
         if not self.alive or self._manager is None:
             self.start()
+            return
+        docker = self.docker_debug
+        if docker is not None and docker.owns(self.sname):
+            docker.restart()  # restart the container (new code), then attach again
             return
         name = self.sname
         self.panes.console.info(f"Restarting {name}…\n")
@@ -1087,6 +1167,9 @@ class DebugBridge:
         self._update_status()
         # a run that failed keeps the console up to show why
         self._hide_panes(keep_console=self.exit_code not in (None, 0))
+        docker = self.docker_debug
+        if docker is not None:
+            docker.session_ended(self.sname)
         after, self._after_end = self._after_end, None
         if after is not None:
             wx.CallAfter(after)
@@ -1224,7 +1307,7 @@ class DebugBridge:
             mark = (frame.path, frame.line)
             self.frame_mark = None if mark == top_path else mark
             if reveal:
-                self._reveal(frame.path, frame.line)
+                self._reveal_frame(frame)
         else:
             self.frame_mark = None
         self.repaint_all()
@@ -1241,6 +1324,73 @@ class DebugBridge:
         from untitled3000.core.textpos import Pos
 
         self.frame.open_at(path, Pos(line, 0), focus=True)
+
+    def _reveal_frame(self, frame: StackFrame) -> None:
+        """Show a frame's line: its file; for a source the adapter holds (``sourceReference``
+        — e.g. a library inside a container) a local copy when one is known
+        (``frame.ext.get("docker_sitepackages")``), else the content from the adapter in a
+        read-only tab."""
+        src = frame.source
+        if src is None or src.source_reference <= 0:
+            if frame.path is not None:
+                self._reveal(frame.path, frame.line)
+            return
+        from untitled3000.core.docker_debug import container_path
+
+        where = container_path(src.path) if src.path else ""
+        ext = self.frame.ext
+        if where and ext.has("docker_sitepackages"):
+            try:
+                local = ext.get("docker_sitepackages").local_source(self.frame.project_root, where)
+            except Exception:
+                log.debug("docker_sitepackages lookup failed for %s", where, exc_info=True)
+                local = None
+            if local is not None:
+                self._reveal(str(local), frame.line)
+                return
+        key = where or f"<source {src.source_reference}>"
+        view = self._ref_views.get(key)
+        if view is not None and view and view in self.frame.views():
+            self._show_ref_line(view, frame.line)
+            return
+        m = self._manager
+        if m is None:
+            return
+        gen = self._gen
+        name = src.name or (where.rsplit("/", 1)[-1] if where else "source")
+
+        def got(text: str) -> None:
+            if self.closed or not self.frame:
+                return
+            view = self._open_ref_tab(f"{name} (container, read-only)", text, where or name)
+            self._ref_views[key] = view
+            if gen == self._gen:
+                self._show_ref_line(view, frame.line)
+
+        def failed(exc: BaseException) -> None:
+            self.panes.console.error(f"{where or name}: source not available ({exc})\n")
+
+        _when_done(self.app.dispatcher, m.source(src.source_reference, src.path), got, failed)
+
+    def _open_ref_tab(self, title: str, text: str, name: str) -> EditorView:
+        view = self.frame.new_file()
+        view.buffer.title = title
+        view.SetText(text)
+        if name.endswith(".py") and view.buffer.syntax != "python":
+            view.set_syntax("python")
+        view.EmptyUndoBuffer()
+        view.SetSavePoint()
+        view.SetReadOnly(True)
+        self.frame._update_tab(view)  # pyright: ignore[reportPrivateUsage]
+        return view
+
+    def _show_ref_line(self, view: EditorView, line: int) -> None:
+        ln = max(0, min(line, view.GetLineCount() - 1))
+        start, end = view.PositionFromLine(ln), view.GetLineEndPosition(ln)
+        self.frame.focus_view(view)
+        view.EnsureVisibleEnforcePolicy(ln)
+        view.set_selections([(end, start)])
+        view.VerticalCentreCaret()
 
     def refresh_inspection(self) -> None:
         """Variables + watches of the selected frame (after a stop, frame change, evaluate)."""
@@ -1555,6 +1705,17 @@ def _shift_line(mark: int, line: int, added: int, col: int) -> int:
     if mark > last:
         return mark + added
     return line if mark > line else mark
+
+
+def _shown_path(path: str, root: Path | None) -> str:
+    """``path`` relative to the project when inside it (for messages)."""
+    if root is None:
+        return path
+    try:
+        rel = os.path.relpath(path, root)
+    except ValueError:  # another drive
+        return path
+    return path if rel.startswith("..") else rel
 
 
 __all__ = ["DebugBridge"]

@@ -68,6 +68,15 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `debug.toggle_breakpoint` | Debug: Toggle Breakpoint | `F9` |  | window | Add or remove a breakpoint on the caret's line (also: click in the margin left of the line numbers). |
 | `debug.toggle_breakpoint_enabled` | Debug: Enable / Disable Breakpoint |  |  | window | Disable the breakpoint on the caret's line (it stays, grey) or enable it again. |
 
+## `docker.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `docker.debug_service` | Docker: Run Service in Debug Mode… |  | `service`: str | None = `None` | window | Run a compose service under debugpy and attach the debugger: a Docker configuration from launch.json, or a service with its own command. A generated compose override (in the user cache, never in the project) replaces the command and publishes the debug port on 127.0.0.1 only; `docker compose -f <yours> -f <override> up -d <service>` starts it. |
+| `docker.new_debug_config` | Docker: New Debug Configuration… |  | `template`: str | None = `None`<br>`service`: str | None = `None` | window | Add a configuration for debugging Python inside a docker compose container to `.untitled/launch.json`: pick a template — Django `runserver` (with `--noreload`), the service's own command, pytest or the active script in a one-off container — and the service. The `pathMappings` come from the service's bind mounts; what cannot be mapped (named volumes, code baked into the image) is listed. `template`: `django`, `service`, `pytest` or `script`. |
+| `docker.restart_debug_service` | Docker: Restart Debug Service |  |  | window | Restart the service that runs in debug mode and attach again — needed after changing code, because Django's autoreloader is off under the debugger (`--noreload`). Same as Debug: Restart during a Docker debug session. |
+| `docker.restore_service` | Docker: Run Service Normally Again |  | `service`: str | None = `None` | window | Run a service that is in debug mode normally again: `docker compose up -d <service>` with your compose files only (the debug override is left out, the debug port closed). |
+
 ## `docs.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
