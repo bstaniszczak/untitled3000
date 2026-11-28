@@ -52,6 +52,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -98,7 +99,8 @@ class FakeForgeCli:
     def save(self) -> None:
         tmp = self.state_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
-        os.replace(tmp, self.state_path)
+        # Windows: replacing a file another (fake CLI) process is reading fails briefly
+        _retry_sharing(lambda: os.replace(tmp, self.state_path))
 
     # ------------------------------------------------------------------ scripting
 
@@ -636,6 +638,17 @@ def _subset(want: Any, have: Any) -> bool:
     return want == have
 
 
+def _retry_sharing[T](fn: Callable[[], T]) -> T:
+    """Run ``fn``, retrying a Windows sharing violation (PermissionError) for up to
+    about a second — a state file replaced while another process reads it."""
+    for _ in range(100):
+        try:
+            return fn()
+        except PermissionError:
+            time.sleep(0.01)
+    return fn()
+
+
 class _Lock:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -798,7 +811,9 @@ def _next_response(state: dict[str, Any], state_path: Path, idx: int) -> dict[st
 def main(argv: list[str]) -> int:
     state_path = Path(argv[0])
     args = argv[1:]
-    state: dict[str, Any] = json.loads(state_path.read_text(encoding="utf-8"))
+    state: dict[str, Any] = json.loads(
+        _retry_sharing(lambda: state_path.read_text(encoding="utf-8"))
+    )
     stdin_text = ""
     try:
         if not sys.stdin.isatty():
