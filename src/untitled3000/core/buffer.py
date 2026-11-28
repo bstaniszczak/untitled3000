@@ -33,7 +33,7 @@ class Buffer:
     untitled_index: int | None = None
     deleted_on_disk: bool = False  # the file vanished while open (text kept, save recreates it)
     conflict: bool = False  # changed on disk while the buffer had unsaved edits
-    title: str | None = None  # tab title of an untitled buffer ("a.py (diff)"); not saved
+    title: str | None = None  # tab title of an untitled buffer ("a.py (diff)"); hot exit keeps it
 
     def __post_init__(self) -> None:
         if self.path is None and self.untitled_index is None:

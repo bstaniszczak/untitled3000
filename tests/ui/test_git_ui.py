@@ -496,6 +496,98 @@ def test_git_disabled_runs_nothing(u3k, repo: Path) -> None:
     assert u3k.app.git.repos == {}
 
 
+def test_git_not_found_reports_once_and_turns_git_off(
+    u3k, repo: Path, tmp_path: Path, monkeypatch
+) -> None:
+    from untitled3000.core.settings import parse_settings_object
+
+    errors: list[str] = []
+    monkeypatch.setattr(u3k.app, "show_error", errors.append)
+    missing = str(tmp_path / "no-such-git.exe")
+    u3k.app.settings.set_layer("user", parse_settings_object({"git": {"path": missing}}))
+    assert pump(lambda: u3k.git.started, timeout=10)
+    u3k.open_file(repo / "a.txt")
+    assert pump(lambda: u3k.app.git.missing, timeout=10)
+    assert len(errors) == 1 and "git executable not found" in errors[0]
+    assert "git.path" in errors[0]
+    u3k.open_file(repo / "src" / "b.txt")  # git is off now: no second message, nothing runs
+    assert pump(lambda: u3k.find_view(repo / "src" / "b.txt") is not None)
+    pump(lambda: False, timeout=0.3)
+    assert len(errors) == 1
+    assert u3k.find_view(repo / "a.txt").git_doc is None
+    assert not u3k.app.git.enabled()
+    # a working git.path turns everything on again
+    u3k.app.settings.set_layer("user", parse_settings_object({"git": {"path": GIT}}))
+    assert pump(lambda: not u3k.app.git.missing and u3k.app.git.enabled())
+    write(repo / "c.txt", "c\n")
+    sh(repo, "add", "c.txt")
+    sh(repo, "commit", "-q", "-m", "c")
+    open_doc(u3k, repo / "c.txt")  # tracked again: index text loaded, gutter computed
+    assert len(errors) == 1
+
+
+def _fast_fetch_timer(frame: Any, monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The periodic fetch timer fires after 50 ms instead of minutes; returns the delays
+    it was armed with."""
+    dispatcher = frame.app.dispatcher
+    real = dispatcher.call_later
+    armed: list[float] = []
+
+    def call_later(delay: float, fn: Any) -> Any:
+        if getattr(fn, "__name__", "") == "_fetch_all":
+            armed.append(delay)
+            delay = 0.05
+        return real(delay, fn)
+
+    monkeypatch.setattr(dispatcher, "call_later", call_later)
+    return armed
+
+
+def test_periodic_fetch(u3k, repo: Path, tmp_path: Path, monkeypatch) -> None:
+    from untitled3000.core.settings import parse_settings_object
+
+    remote = tmp_path / "remote.git"
+    sh(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
+    sh(repo, "remote", "add", "origin", str(remote))
+    sh(repo, "push", "-q", "-u", "origin", "main")
+    other = tmp_path / "other"
+    sh(tmp_path, "clone", "-q", str(remote), str(other))
+    write(other / "a.txt", TEXT + "from elsewhere\n")
+    sh(other, "-c", "user.name=O", "-c", "user.email=o@o", "commit", "-q", "-am", "elsewhere")
+    sh(other, "push", "-q")
+    armed = _fast_fetch_timer(u3k, monkeypatch)
+    errors: list[str] = []
+    monkeypatch.setattr(u3k.app, "show_error", errors.append)
+    open_doc(u3k, repo / "a.txt")  # (sets the user layer: the interval comes after it)
+    st = state_of(u3k, repo)
+    assert armed == []  # off by default
+    u3k.app.settings.set_layer(
+        "user",
+        parse_settings_object({"git": {"status_debounce_ms": 20, "fetch_interval_minutes": 2}}),
+    )
+    # fetched in the background (nobody ran git.fetch), then armed again
+    assert pump(lambda: st.status is not None and st.status.branch.behind == 1, timeout=15)
+    assert pump(lambda: len(armed) >= 2, timeout=5)
+    assert armed[:2] == [120.0, 120.0]
+    # a failing periodic fetch stays quiet (log only, no error message)
+    sh(repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    log = u3k.app.git.runner.log
+
+    def fetches() -> int:
+        return sum(r.command_line.startswith("git fetch") for r in log.entries())
+
+    seen = fetches()
+    assert pump(lambda: fetches() > seen + 1, timeout=15)
+    assert errors == []
+    # 0 = off: the timer is not armed again
+    off = parse_settings_object({"git": {"fetch_interval_minutes": 0}})
+    u3k.app.settings.set_layer("user", off)
+    assert pump(lambda: u3k.app.git._fetch_timer is None)
+    count = len(armed)
+    pump(lambda: False, timeout=0.3)
+    assert len(armed) == count and u3k.app.git._fetch_timer is None
+
+
 def test_push_fetch_pull(u3k, repo: Path, tmp_path: Path) -> None:
     from untitled3000.ui.main_frame import SB_GIT
 

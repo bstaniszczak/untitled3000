@@ -60,7 +60,8 @@ How keys flow: `MainFrame._on_char_hook` (wx `EVT_CHAR_HOOK`, sees every key fir
 If nothing matches, the event is skipped to the focused widget.
 
 **Never** put real accelerators into menus: labels carry display-only shortcut text
-(`"Save\tCtrl+S" + U+2060` after the key). A real accelerator would bypass `when` clauses —
+(`"Save\tCtrl+S" + U+200B` after the key — a zero-width space; U+2060 was drawn as a visible
+"·" in the owner-drawn dark-mode menus on Windows). A real accelerator would bypass `when` clauses —
 an earlier bug made typing `x` run *Cut*.
 
 ## Context keys (`when` clauses)

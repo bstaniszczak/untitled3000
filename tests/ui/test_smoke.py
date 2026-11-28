@@ -10,6 +10,7 @@ from tests.ui.conftest import pump, wait_project
 from untitled3000.core import jsonc
 from untitled3000.core.paths import package_data_dir
 from untitled3000.core.settings import parse_settings_object
+from untitled3000.ui.main_frame import DIRTY_MARK
 
 
 def test_keymap_and_menu_reference_existing_commands(u3k) -> None:
@@ -507,6 +508,33 @@ def test_hot_exit_restores_unsaved_tabs_carets_and_project(u3k, tmp_path: Path) 
     restored = next(v for v in w2.views() if v.buffer.path is not None)
     assert restored.dirty
     assert restored.LineFromPosition(restored.GetCurrentPos()) == 2
+
+
+def test_hot_exit_keeps_the_title_of_untitled_tabs(u3k, tmp_path: Path) -> None:
+    from tests.ui.conftest import new_window
+
+    root = tmp_path / "hxt"
+    root.mkdir()
+    u3k.workspace.load(root)
+    wait_project(u3k)
+    diff = u3k.new_file()  # like a git diff tab: an untitled buffer with its own title
+    diff.buffer.title = "one.py (diff)"
+    diff.SetText("@@ -1 +1 @@\n")
+    plain = u3k.new_file()
+    plain.SetText("notes")
+    plain_name = plain.buffer.display_name
+    app = u3k.app
+    assert u3k.Close()
+    pump(lambda: False, timeout=0.1)
+
+    w2 = new_window(app)
+    w2.workspace.load(app.state.last_active_project)
+    wait_project(w2)
+    assert pump(lambda: w2.notebook.GetPageCount() == 2)
+    tabs = [w2.notebook.GetPageText(i).removesuffix(DIRTY_MARK) for i in range(2)]
+    assert tabs == ["one.py (diff)", plain_name]
+    names = sorted(v.buffer.display_name for v in w2.views())  # built: the title stays
+    assert names == sorted(["one.py (diff)", plain_name])
 
 
 def test_hot_exit_keeps_undo_history(u3k, tmp_path: Path) -> None:

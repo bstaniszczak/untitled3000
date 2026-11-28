@@ -197,8 +197,16 @@ sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.
 
 (GTK/WebKitGTK/GL/image headers for the wxPython source build; `libfuse2` to run AppImages
 — appimagetool and the result.) Plus uv (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
-uv brings its own Python 3.12. appimagetool is downloaded on the first run into
-`~/.cache/untitled3000-build/tools` (or set `APPIMAGETOOL`).
+uv brings its own Python 3.12. appimagetool and the AppImage type2 runtime are downloaded
+on the first run into `~/.cache/untitled3000-build/tools` — pinned releases
+(`APPIMAGETOOL_VERSION`, `RUNTIME_VERSION` at the top of the appimagetool step), each
+checked against its SHA-256 (a cached copy too) and the runtime passed with
+`--runtime-file`, so appimagetool never fetches a moving "continuous" build. To update:
+take the asset digests from the GitHub release (`gh api
+repos/AppImage/appimagetool/releases/tags/<tag> --jq '.assets[] | [.name, .digest]'`,
+the same for `AppImage/type2-runtime`), check them against a download, and change the
+version + SHA-256 pairs. `APPIMAGETOOL` points to a different appimagetool (the pinned
+runtime is still used).
 
 ```
 wsl -d Ubuntu-22.04 --cd <repo> -- bash packaging/build_linux.sh

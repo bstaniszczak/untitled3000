@@ -129,7 +129,7 @@ def _fill(frame: MainFrame, menu: wx.Menu, items: Sequence[Entry | None], ctx: A
     """Append ``items`` to ``menu``; separators only between shown items (entries of
     unknown commands and empty submenus are left out)."""
     from untitled3000.core.keymap import format_keys
-    from untitled3000.ui.main_frame import WORD_JOINER
+    from untitled3000.ui.main_frame import SHORTCUT_GUARD
 
     reg = frame.app.registry
     separate = False
@@ -158,7 +158,7 @@ def _fill(frame: MainFrame, menu: wx.Menu, items: Sequence[Entry | None], ctx: A
         args = dict(entry.args)
         keys = frame.app.keymap.keys_for(entry.command, args)
         if keys:
-            label = f"{label}\t{format_keys(keys)}{WORD_JOINER}"
+            label = f"{label}\t{format_keys(keys)}{SHORTCUT_GUARD}"
         item = menu.Append(wx.ID_ANY, label, info.description or "")
         item.Enable(entry.enabled and reg.is_available(info, ctx))
         # bound on the menu that holds the item (a submenu handles its own items)

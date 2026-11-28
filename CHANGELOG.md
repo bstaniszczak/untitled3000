@@ -8,6 +8,18 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-28
+
+### Added
+- Screenshots in the user guide, and a tool that regenerates them from a sample project.
+
+### Fixed
+- Menu shortcuts no longer end with a stray "·" in dark mode on Windows.
+- Diff tabs keep their title (e.g. "a.py (diff)") after the editor restarts with unsaved tabs.
+- Review-comment bubbles in the margin scale with the editor zoom.
+
+## [0.1.0] - 2026-11-28
+
 Initial public release.
 
 ### Added

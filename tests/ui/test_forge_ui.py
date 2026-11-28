@@ -453,6 +453,29 @@ def test_threads_at_mapped_lines_of_the_buffer(u3k, tmp_path: Path) -> None:
     assert pump(lambda: decor.thread_lines(view) == [], timeout=5)
 
 
+def test_thread_bubbles_follow_the_zoom(u3k, tmp_path: Path) -> None:
+    from untitled3000.ui.editor.styling import MARGIN_SYMBOLS
+
+    r, fake = github(tmp_path)
+    loaded(u3k, r, gh=fake)
+    view = open_app(u3k, r)
+    assert decor.thread_lines(view) == [2, 11, 16]
+    normal = view.GetMarginWidth(MARGIN_SYMBOLS)
+    assert normal == decor.margin_width(view)
+    view.SetZoom(10)  # bigger font: bigger bubbles, a wider margin
+    assert pump(lambda: view.GetMarginWidth(MARGIN_SYMBOLS) == decor.margin_width(view) > normal)
+    view.SetZoom(0)
+    assert pump(lambda: view.GetMarginWidth(MARGIN_SYMBOLS) == normal)
+    # no threads any more: the margin gets its old width back
+    from untitled3000.core.settings import parse_settings_object
+
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({"forge": {"threads_in_editor": "off"}})
+    )
+    assert pump(lambda: decor.thread_lines(view) == [], timeout=5)
+    assert view.GetMarginWidth(MARGIN_SYMBOLS) < normal
+
+
 def test_reply_and_resolve(u3k, tmp_path: Path, dlg: Dlg) -> None:
     r, fake = github(tmp_path)
     loaded(u3k, r, gh=fake)

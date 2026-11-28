@@ -400,7 +400,7 @@ def restored_buffer(state: ViewState, fmt: TextFormat) -> Buffer:
     untitled = None
     if state.path is None and state.untitled_id and state.untitled_id.isdigit():
         untitled = int(state.untitled_id)
-    return Buffer(
+    buffer = Buffer(
         path=state.path,
         fmt=fmt,
         syntax=state.syntax,
@@ -408,3 +408,7 @@ def restored_buffer(state: ViewState, fmt: TextFormat) -> Buffer:
         disk_size=state.disk_size,
         untitled_index=untitled,
     )
+    # an untitled tab with its own title (a diff tab: "a.py (diff)") keeps it
+    if buffer.path is None and state.display_name and state.display_name != buffer.display_name:
+        buffer.title = state.display_name
+    return buffer
