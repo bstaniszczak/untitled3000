@@ -8,6 +8,20 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Integrated terminal** (Ctrl+`): several terminals per project with profiles
+  (PowerShell, WSL, your shell, Claude Code, your own); a project inside WSL opens its own
+  distribution in the project's Linux folder. A project with a running terminal stays alive
+  when you switch projects, and closing the window asks first while Claude Code runs.
+- **Claude Code IDE bridge**: Claude Code started in the editor's terminal connects to the
+  editor — it sees your selection and the open files, opens files at a line, reports the
+  Problems pane's diagnostics, and shows proposed edits as a diff with **Accept / Reject**.
+  Works for projects inside WSL too (see the user guide for the Windows firewall prompt).
+- **Claude actions**: a *Claude* submenu in the editor's right-click menu with prompt
+  presets (Explain, Where is it used, Write tests, Refactor, Document — your own in
+  `claude.prompt_presets`), *Ask Claude…* (Ctrl+Shift+A) with a prompt box, and *Mention
+  Selection*; prompts go to Claude Code when it is waiting for input.
+
 ## [0.1.1] - 2026-11-28
 
 ### Added
