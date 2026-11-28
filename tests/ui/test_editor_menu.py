@@ -79,3 +79,34 @@ def test_context_menu_event_reaches_our_menu(u3k: Any, monkeypatch: Any) -> None
     assert len(calls) == 1
     got: Any = calls[0]  # (no narrowing left over from calls[0] is None above)
     assert tuple(got) == (7, 3)
+
+
+def test_subsystems_add_groups(u3k: Any) -> None:
+    """frame.ext.add_editor_menu: a group after the built-in ones, entries with a label /
+    args, submenus (an empty one is left out); disposing removes it."""
+    view = u3k.new_file()
+    before = editor_menu.entries(u3k, view)
+    Entry = editor_menu.Entry
+    group = [
+        Entry("editor.copy", label="Copy It"),
+        Entry.submenu("More", [Entry("editor.select_all"), None, Entry("no.such_command")]),
+        Entry.submenu("Empty", [Entry("no.such_command")]),
+    ]
+    handle = u3k.ext.add_editor_menu(lambda v: group)
+    empty = u3k.ext.add_editor_menu(lambda v: None)
+    blank = u3k.ext.add_editor_menu(lambda v: [None])
+    items = editor_menu.entries(u3k, view)
+    assert items[: len(before)] == before
+    assert items[len(before) :] == [None, *group]
+    menu = wx.Menu()
+    editor_menu._fill(u3k, menu, items[len(before) :], u3k.command_context("context_menu"))
+    labels = [i.GetItemLabelText() for i in menu.GetMenuItems()]
+    assert labels == ["Copy It", "More"]  # no leading separator, no empty submenu
+    sub = menu.FindItemByPosition(1).GetSubMenu()
+    assert sub is not None
+    texts = [i.GetItemLabelText() for i in sub.GetMenuItems()]
+    assert len(texts) == 1 and texts[0].startswith("Select All")  # no trailing separator
+    menu.Destroy()
+    for h in (handle, empty, blank):
+        h.dispose()
+    assert editor_menu.entries(u3k, view) == before

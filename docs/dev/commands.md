@@ -79,6 +79,10 @@ state is refreshed when a menu opens (`EVT_MENU_OPEN`), not on idle.
 
 ### Context menus (tabs, file tree)
 
+The editor's right-click menu (`ui/editor_menu.py`: `entries` decides, `show` builds it)
+lists commands by id in groups; a subsystem adds a group — commands with args and labels,
+submenus — with `frame.ext.add_editor_menu` ([extension points](extensions.md)).
+
 The tab menu (`ui/tab_ops.py`, `EditorTabs.on_tab_menu`) and the file tree menu
 (`Sidebar.menu_entries`) run ordinary commands, passing the clicked item as an argument
 (`tab.*`: `index` = page index in the shown notebook; `sidebar.*`: `path`) with
