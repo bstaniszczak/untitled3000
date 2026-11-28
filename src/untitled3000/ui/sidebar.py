@@ -620,7 +620,7 @@ class Sidebar(wx.Panel):
             return
         self.tree.SelectItem(item)
         from untitled3000.core.keymap import format_keys
-        from untitled3000.ui.main_frame import WORD_JOINER
+        from untitled3000.ui.main_frame import SHORTCUT_GUARD
 
         path = node.path
         menu = wx.Menu()
@@ -632,7 +632,7 @@ class Sidebar(wx.Panel):
                 label, action = entry
                 keys = self.app.keymap.keys_for(action, {}) if "." in action else None
                 if keys:
-                    label = f"{label}\t{format_keys(keys)}{WORD_JOINER}"
+                    label = f"{label}\t{format_keys(keys)}{SHORTCUT_GUARD}"
                 mi = menu.Append(wx.ID_ANY, label)
                 # after the menu closed: commands start inline edits or open dialogs
                 menu.Bind(

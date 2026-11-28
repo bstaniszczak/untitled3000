@@ -191,7 +191,7 @@ def close_deleted(frame: MainFrame, index: int | None = None) -> None:
 # -- context menu -------------------------------------------------------------------------------
 def show_tab_menu(frame: MainFrame, index: int) -> None:
     from untitled3000.core.keymap import format_keys
-    from untitled3000.ui.main_frame import WORD_JOINER
+    from untitled3000.ui.main_frame import SHORTCUT_GUARD
 
     menu = wx.Menu()
     reg = frame.app.registry
@@ -207,7 +207,7 @@ def show_tab_menu(frame: MainFrame, index: int) -> None:
             label = info.short_title or cid
             keys = frame.app.keymap.keys_for(cid, {})
             if keys:
-                label = f"{label}\t{format_keys(keys)}{WORD_JOINER}"
+                label = f"{label}\t{format_keys(keys)}{SHORTCUT_GUARD}"
             item = menu.Append(wx.ID_ANY, label, info.description or "")
             if kind != "close":
                 item.Enable(bool(candidates(frame, kind, index)))

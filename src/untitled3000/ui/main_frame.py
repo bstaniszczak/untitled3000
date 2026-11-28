@@ -56,7 +56,10 @@ from untitled3000.ui.tabs import EditorTabs
 
 log = logging.getLogger(__name__)
 
-WORD_JOINER = chr(0x2060)  # makes menu shortcut text unparseable as an accelerator (S7)
+# Appended to the shortcut text of menu labels so wx never parses it as an accelerator
+# (keys go through our keymap). A zero-width space: U+2060 (word joiner) was drawn as a
+# visible "·" in the owner-drawn dark-mode menus on Windows.
+SHORTCUT_GUARD = chr(0x200B)
 DIRTY_MARK = " " + chr(0x25CF)  # " ●"
 
 STATUS_FIELDS = (-1, 120, 120, 100, 120, 50, 100, 230, 160, 170, 0)
@@ -378,7 +381,7 @@ class MainFrame(wx.Frame):
             # Trailing word joiner makes the *key* unrecognisable, so wx drops the whole
             # accelerator. (A joiner before a modifier is worse: wx ignores just the modifier
             # and registers the bare key — typing "x" would trigger Cut.)
-            label = f"{label}\t{format_keys(keys)}{WORD_JOINER}"
+            label = f"{label}\t{format_keys(keys)}{SHORTCUT_GUARD}"
         wid = wx.NewIdRef()
         kind = wx.ITEM_CHECK if info.is_checked is not None else wx.ITEM_NORMAL
         menu.Append(wid, label, info.description or "", kind)

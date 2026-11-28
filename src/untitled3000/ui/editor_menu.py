@@ -98,7 +98,7 @@ def show(frame: MainFrame, view: EditorView, point: wx.Point | None) -> None:
     """Pop the menu up at ``point`` (client coordinates; None: the keyboard menu key → at
     the caret)."""
     from untitled3000.core.keymap import format_keys
-    from untitled3000.ui.main_frame import WORD_JOINER
+    from untitled3000.ui.main_frame import SHORTCUT_GUARD
 
     if point is not None:
         place_caret(view, point)
@@ -119,7 +119,7 @@ def show(frame: MainFrame, view: EditorView, point: wx.Point | None) -> None:
             label = info.short_title or info.title or entry.command
             keys = frame.app.keymap.keys_for(entry.command, {})
             if keys:
-                label = f"{label}\t{format_keys(keys)}{WORD_JOINER}"
+                label = f"{label}\t{format_keys(keys)}{SHORTCUT_GUARD}"
             item = menu.Append(wx.ID_ANY, label, info.description or "")
             item.Enable(entry.enabled and reg.is_available(info, ctx))
             menu.Bind(
