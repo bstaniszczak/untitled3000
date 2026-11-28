@@ -72,7 +72,7 @@ def install(frame: MainFrame) -> None:
         lazy.cancel(frame.project_root)  # the field shows only while a copy runs
 
     ext.add_status_field(
-        StatusField(STATUS_FIELD, 300, order=20, collapse_when_empty=True, on_click=clicked)
+        StatusField(STATUS_FIELD, 300, order=25, collapse_when_empty=True, on_click=clicked)
     )
 
     def shown(root: Any, _warm: bool) -> None:
