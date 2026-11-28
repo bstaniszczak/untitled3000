@@ -74,7 +74,7 @@ def _web(source: str, **kw: object) -> ComposeService:
 def test_spec_from_extra_and_back() -> None:
     assert spec_from_extra({"pathMappings": []}) is None
     spec = spec_from_extra({"docker": {"service": " web "}})
-    assert spec == DockerDebugSpec("web")
+    assert spec is not None and spec == DockerDebugSpec("web")
     assert spec.to_json() == {"service": "web", "mode": "service"}
     full = {
         "service": "web",
@@ -84,6 +84,7 @@ def test_spec_from_extra_and_back() -> None:
         "installDebugpy": True,
     }
     spec = spec_from_extra({"docker": full})
+    assert spec is not None
     assert spec == DockerDebugSpec("web", "run", ("python", "-m", "pytest"), 5690, True)
     assert spec.to_json() == full
     assert without_docker({"docker": full, "pathMappings": [1]}) == {"pathMappings": [1]}
