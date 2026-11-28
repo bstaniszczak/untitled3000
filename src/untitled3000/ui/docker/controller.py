@@ -237,6 +237,17 @@ class DockerController:
 
         return docker_command(str(self.setting("docker_path", "") or ""))
 
+    def cli_for(self, root: Path) -> DockerCli | None:
+        """The configured :class:`DockerCli` of ``root`` once the pane has detected it
+        (``docker.docker_path`` + the project.json compose files / profiles), else None —
+        the debugging and container-packages features use it so all three agree."""
+        st = self.states.get(path_key(root))
+        return st.cli if st is not None else None
+
+    def docker_prefix(self) -> list[str] | None:
+        """The docker command prefix from the settings (``docker.docker_path``; None = PATH)."""
+        return self._docker()
+
     def max_lines(self) -> int:
         try:
             return max(100, int(self.setting("max_lines", 10000)))
@@ -600,6 +611,13 @@ class DockerController:
                 self.pane.set_busy(st)
             self.frame.set_status_message(f"Docker: {op.label} — {result}")
             self.refresh(st)
+            # a new image: the copied container packages (LSP) may be stale
+            if (
+                result == "done"
+                and op.action in ("rebuild", "pull")
+                and self.frame.ext.has("docker_sitepackages")
+            ):
+                self.frame.ext.get("docker_sitepackages").image_changed(st.root)
 
         def failed(e: BaseException) -> None:
             code = getattr(e, "returncode", None)

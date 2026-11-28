@@ -119,10 +119,16 @@ class PackagesController:
         from untitled3000.services.docker.cli import DockerCli
 
         docker = self.docker_argv
-        if docker is None:
-            path = str(self.setting("path", "") or "")
-            docker = [path] if path else None
-        return DockerCli(root, docker=docker)
+        if docker is not None:  # tests: the fake
+            return DockerCli(root, docker=docker)
+        for window in [w for w in self.app.windows if w]:  # app-wide: any window's pane
+            pane = window.ext.get("docker") if window.ext.has("docker") else None
+            known = pane.cli_for(root) if pane is not None else None
+            if known is not None:  # docker_path + project.json files / profiles
+                return known
+        from untitled3000.services.docker import docker_command
+
+        return DockerCli(root, docker=docker_command(str(self.setting("docker_path", "") or "")))
 
     def info(self, root: Path) -> ProjectPackages:
         key = path_key(root)

@@ -372,6 +372,34 @@ def test_failed_operation_and_all_services(u3k: Any, docker: Any, fake: Fake, sa
     assert "pull access denied" in out.text()
 
 
+def test_rebuild_tells_the_container_packages(
+    u3k: Any, docker: Any, fake: Fake, sample: Path
+) -> None:
+    """A finished rebuild / pull means a new image: the container packages (LSP) are
+    checked; a stop is not a new image."""
+    ready_docker(fake, sample)
+    fake.put(f"{ANSI_NEVER} up -d --build web", {"stdout": "built\n"})
+    fake.put(f"{ANSI_NEVER} stop worker", {"stdout": "stopped\n"})
+    seen: list[Path] = []
+
+    class Packages:
+        def image_changed(self, root: Path) -> None:
+            seen.append(root)
+
+    if u3k.ext.has("docker_sitepackages"):
+        u3k.ext._services.pop("docker_sitepackages")
+    u3k.ext.provide("docker_sitepackages", Packages())
+    open_project(u3k, sample)
+    show(u3k, docker)
+    out = docker.pane.output
+    u3k.run_command("docker.stop_service", {"service": "worker"})
+    assert pump(lambda: "✔ Stopping worker: done" in out.text(), timeout=10), out.text()
+    assert seen == []
+    u3k.run_command("docker.rebuild_service", {"service": "web"})
+    assert pump(lambda: "✔ Rebuilding web: done" in out.text(), timeout=10), out.text()
+    assert seen == [sample]
+
+
 # == logs ====================================================================================
 def test_logs_are_live_plain_and_bounded(u3k: Any, docker: Any, fake: Fake, sample: Path) -> None:
     settings(u3k, {"docker": {"max_lines": 100, "log_tail": 50}})

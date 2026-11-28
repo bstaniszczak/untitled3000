@@ -107,7 +107,14 @@ class DockerDebugController:
         from untitled3000.services.docker import DockerCli
         from untitled3000.services.docker.debug import DockerDebugRunner
 
-        return DockerDebugRunner(DockerCli(root, docker=self.docker_command), cache_root())
+        if self.docker_command is not None:  # tests: the fake
+            return DockerDebugRunner(DockerCli(root, docker=self.docker_command), cache_root())
+        if self.frame.ext.has("docker"):
+            pane = self.frame.ext.get("docker")
+            known = pane.cli_for(root)  # docker_path + project.json files / profiles
+            cli = known if known is not None else DockerCli(root, docker=pane.docker_prefix())
+            return DockerDebugRunner(cli, cache_root())
+        return DockerDebugRunner(DockerCli(root), cache_root())
 
     def _console(self) -> Any:
         return self.bridge.panes.console
