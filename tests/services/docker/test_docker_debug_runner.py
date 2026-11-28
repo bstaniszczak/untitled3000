@@ -97,7 +97,13 @@ def test_service_mode_writes_the_override_and_waits_for_debugpy(tmp_path: Path) 
         },
     )
     lines: list[str] = []
-    target = _run(runner.start(DockerDebugSpec("web"), host_port=5678, emit=lines.append))
+    ups: list[int] = []
+    target = _run(
+        runner.start(
+            DockerDebugSpec("web"), host_port=5678, emit=lines.append, on_up=lambda: ups.append(1)
+        )
+    )
+    assert ups == [1]
     assert (target.host, target.port, target.mode, target.service) == (
         "127.0.0.1",
         5678,
@@ -211,14 +217,16 @@ def test_missing_cat_falls_back_to_python(tmp_path: Path) -> None:
 
 
 def test_unknown_service_and_unwrappable_command(tmp_path: Path) -> None:
+    ups: list[int] = []
     runner = _runner(tmp_path, {})
     with pytest.raises(DockerError, match=r'no service "api".*web'):
-        _run(runner.start(DockerDebugSpec("api"), host_port=5678))
+        _run(runner.start(DockerDebugSpec("api"), host_port=5678, on_up=lambda: ups.append(1)))
     root = tmp_path / "shop"
     shell = _config(root, command=["sh", "-c", "python manage.py runserver"])
     runner = _runner(tmp_path, {"compose config --format json": {"stdout": shell}})
     with pytest.raises(DockerDebugError, match="shell"):
-        _run(runner.start(DockerDebugSpec("web"), host_port=5678))
+        _run(runner.start(DockerDebugSpec("web"), host_port=5678, on_up=lambda: ups.append(1)))
+    assert ups == []  # never switched to debug mode: nothing to restore
 
 
 def test_compose_published_port_wins(tmp_path: Path) -> None:

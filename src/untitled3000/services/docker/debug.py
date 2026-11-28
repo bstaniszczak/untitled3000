@@ -146,10 +146,13 @@ class DockerDebugRunner:
         project: ComposeProject | None = None,
         emit: Emit = _quiet,
         timeout: float = 120.0,
+        on_up: Callable[[], None] | None = None,
     ) -> DebugTarget:
         """Start ``spec`` and return once debugpy listens. ``host_port``: the configuration's
-        ``connect`` port (the published port). Raises :class:`DockerError` (incl.
-        :class:`DebugpyMissing`, :class:`ContainerExited`) or :class:`DockerDebugError`."""
+        ``connect`` port (the published port); ``on_up``: called right before the service is
+        switched to debug mode (from then on it may need restoring). Raises
+        :class:`DockerError` (incl. :class:`DebugpyMissing`, :class:`ContainerExited`) or
+        :class:`DockerDebugError`."""
         if project is None:
             project = await self.cli.config()
         svc = project.service(spec.service)
@@ -176,6 +179,8 @@ class DockerDebugRunner:
         await asyncio.to_thread(_write, path, text)
         dcli = await self._files(path)
         emit(f"> docker compose … -f {path.name} up -d {svc.name}\n")
+        if on_up is not None:
+            on_up()
         await dcli.compose("up", "-d", svc.name, timeout=UP_TIMEOUT)
         published = await self._wait(dcli, svc.name, None, spec.port, emit, timeout)
         port = plan.port if plan.port is not None else published
