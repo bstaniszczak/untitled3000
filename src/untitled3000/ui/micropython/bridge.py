@@ -379,7 +379,7 @@ class DeviceBridge:
         )
         if text != self._status_text:
             self._status_text = text
-            self.frame.set_device_status(text)
+            self.frame.ext.status.set("device", text)  # ui/micropython/subsystem.py
         self.repl.set_header(self.header_text(), self.state, lost=self.lost)
 
     # ------------------------------------------------------------------ panes

@@ -8,7 +8,7 @@ import functools
 import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import wx
 import wx.aui as aui
@@ -54,12 +54,19 @@ from untitled3000.ui.palette import QuickPanel
 from untitled3000.ui.sidebar import DEFAULT_IGNORED
 from untitled3000.ui.tabs import EditorTabs
 
+if TYPE_CHECKING:
+    from untitled3000.ui.micropython.bridge import DeviceBridge
+    from untitled3000.ui.micropython.files import DeviceFilesPane
+    from untitled3000.ui.micropython.repl import ReplPane
+
 log = logging.getLogger(__name__)
 
 WORD_JOINER = chr(0x2060)  # makes menu shortcut text unparseable as an accelerator (S7)
 DIRTY_MARK = " " + chr(0x25CF)  # " ●"
 
-STATUS_FIELDS = (-1, 120, 120, 100, 120, 50, 100, 230, 160, 170, 0)
+# the built-in fields; subsystems add theirs after them (frame.ext.status: MicroPython board,
+# debug session …; ui/extensions.py)
+STATUS_FIELDS = (-1, 120, 120, 100, 120, 50, 100, 230, 160)
 (
     SB_MESSAGE,
     SB_POSITION,
@@ -70,10 +77,7 @@ STATUS_FIELDS = (-1, 120, 120, 100, 120, 50, 100, 230, 160, 170, 0)
     SB_SYNTAX,
     SB_LSP,
     SB_GIT,
-    SB_DEVICE,  # MicroPython board (ui/micropython/bridge.py)
-    SB_DEBUG,  # debug session state; 0 wide until a session starts (set_debug_status)
-) = range(11)
-DEBUG_FIELD_WIDTH = 260
+) = range(len(STATUS_FIELDS))
 REVIEW_SEPARATOR = "  ·  "  # between the git branch and the pull / merge request (SB_GIT)
 
 
@@ -95,6 +99,10 @@ class MainFrame(wx.Frame):
         from untitled3000.ui.project_open import ProjectOpener
 
         self.opener = ProjectOpener(self)  # project.json / ignore rules read off the GUI thread
+        from untitled3000.ui.extensions import FrameExtensions
+
+        # where subsystems plug in: panes, status fields, context keys, workspace hooks …
+        self.ext = FrameExtensions(self, fixed_status_fields=len(STATUS_FIELDS))
 
         # Layout (ARCHITECTURE §11): AuiManager with the editor area as the center pane and
         # dockable/floating side panes (files, minimap, …); pane layout saved per project.
@@ -175,19 +183,9 @@ class MainFrame(wx.Frame):
         from untitled3000.ui.git.bridge import GitBridge
 
         self.git = GitBridge(self, self.git_pane)  # gutter, blame, file tree status, pane
-        from untitled3000.ui.micropython.files import DeviceFilesPane
-        from untitled3000.ui.micropython.repl import ReplPane
+        from untitled3000.ui.subsystems import install_all
 
-        self.repl_pane = ReplPane(self, self)
-        self.panes.add(
-            PaneSpec("repl", "MicroPython REPL", "bottom", (600, 240), visible=False),
-            self.repl_pane,
-        )
-        self.device_files_pane = DeviceFilesPane(self, self)
-        self.panes.add(
-            PaneSpec("device_files", "Device Files", "left", (280, 360), visible=False, position=3),
-            self.device_files_pane,
-        )
+        install_all(self)  # MicroPython, … (ui/subsystems.py)
         from untitled3000.ui.debug.bridge import DebugBridge
 
         self.debug = DebugBridge(self)  # breakpoints, debug panes; DebugManager on first use
@@ -209,14 +207,14 @@ class MainFrame(wx.Frame):
 
         self._git_text = ""  # SB_GIT = branch (+ the branch's pull / merge request)
         self._review_text = ""
-        self._status_widths: list[int] = list(STATUS_FIELDS)
-        self.status = self.CreateStatusBar(len(STATUS_FIELDS))
-        self.status.SetStatusWidths(list(STATUS_FIELDS))
+        self._status_widths: list[int] = []
+        self.status = self.CreateStatusBar(self.ext.status.count())
+        self.ext.status.attach(
+            self.status,
+            relayout=self._apply_status_widths,
+            run_command=lambda cid: self.run_command(cid, None, "menu"),
+        )
         self.status.Bind(wx.EVT_LEFT_UP, self._on_status_click)
-        from untitled3000.ui.micropython.bridge import DeviceBridge
-
-        # MicroPython board: session created on first use (connect / run / sync)
-        self.micropython = DeviceBridge(self, self.repl_pane, self.device_files_pane)
 
         self.build_menu()
         self.apply_chrome_theme()
@@ -263,6 +261,20 @@ class MainFrame(wx.Frame):
         self.center.Layout()
         return old
 
+    # -- subsystems (ui/subsystems.py) -------------------------------------------------------
+    @property
+    def micropython(self) -> DeviceBridge:
+        """The MicroPython board of this window (ui/micropython/subsystem.py)."""
+        return self.ext.get("micropython")
+
+    @property
+    def repl_pane(self) -> ReplPane:
+        return self.micropython.repl
+
+    @property
+    def device_files_pane(self) -> DeviceFilesPane:
+        return self.micropython.files
+
     # == commands & context ===================================================================
     def context_keys(self) -> dict[str, Any]:
         view = self.active_view()
@@ -278,9 +290,8 @@ class MainFrame(wx.Frame):
             "has_open_views": view is not None,
             "completion_visible": self.lsp.completion_visible(),
             "docs_active": self._docs_active(),
-            "repl_focus": self.micropython.repl_has_focus(focus),
-            "micropython_connected": self.micropython.connected,
             **self.debug.context_keys(),
+            **self.ext.context_keys(focus),  # the subsystems' keys (MicroPython, …)
         }
         if view is not None:
             keys["syntax"] = view.buffer.syntax
@@ -346,6 +357,7 @@ class MainFrame(wx.Frame):
         except (OSError, ValueError) as e:
             self.show_error(f"Menu error: {e}")
             return
+        spec = self.ext.extend_menu(spec)  # menu entries of the subsystems
         plugins = getattr(self.app, "plugins", None)
         if plugins is not None:
             spec = plugins.extend_menu(spec)  # menu entries from plugin manifests
@@ -973,27 +985,14 @@ class MainFrame(wx.Frame):
 
     def _apply_status_widths(self, git_text: str | None = None) -> None:
         widths: list[int] = list(STATUS_FIELDS)
-        if self.status.GetStatusText(SB_DEBUG):
-            widths[SB_DEBUG] = DEBUG_FIELD_WIDTH
         text = git_text if git_text is not None else self.status.GetStatusText(SB_GIT)
         if self._review_text and text:
             need = self.status.GetTextExtent(text)[0] + 24
             widths[SB_GIT] = max(STATUS_FIELDS[SB_GIT], min(need, 520))
+        widths += self.ext.status.widths()  # the subsystems' fields
         if widths != self._status_widths:
             self._status_widths = widths
             self.status.SetStatusWidths(widths)
-
-    def set_device_status(self, text: str) -> None:
-        """MicroPython board field of the status bar (click → connect / port menu)."""
-        if self.status.GetStatusText(SB_DEVICE) != text:
-            self.status.SetStatusText(text, SB_DEVICE)
-
-    def set_debug_status(self, text: str) -> None:
-        """Debug session field (click → Call Stack); takes no room without a session."""
-        if self.status.GetStatusText(SB_DEBUG) == text:
-            return
-        self.status.SetStatusText(text, SB_DEBUG)
-        self._apply_status_widths()
 
     def _attach_lsp_later(self, view: EditorView) -> None:
         from untitled3000.core import startup_trace as trace
@@ -1023,10 +1022,7 @@ class MainFrame(wx.Frame):
             self.git_pane.ensure_built()
             self.git_pane.sync()
         self.forge.after_layout_change()
-        if self.panes.is_shown("repl"):
-            self.repl_pane.ensure_built()
-        if self.panes.is_shown("device_files"):
-            self.device_files_pane.ensure_built()
+        self.ext.after_layout_change()  # the subsystems' panes
         self.debug.after_layout_change()
 
     def _on_pane_close(self, evt: aui.AuiManagerEvent) -> None:
@@ -1276,6 +1272,14 @@ class MainFrame(wx.Frame):
             tab_ops.show_tab_menu(self, index)
 
     def _on_close(self, evt: wx.CloseEvent) -> None:
+        warnings = self.ext.close_warnings()  # e.g. live terminal processes (workspace hooks)
+        if warnings and evt.CanVeto():
+            from untitled3000.ui import dialogs
+
+            text = "\n".join(warnings) + "\n\nClose the window anyway?"
+            if not dialogs.confirm(self, text, action="Close"):
+                evt.Veto()
+                return
         hot_exit = bool(self.app.settings.get("session.hot_exit", True))
         if hot_exit:
             # hot exit: unsaved tabs survive in the session, no prompt
@@ -1307,7 +1311,7 @@ class MainFrame(wx.Frame):
         self.lsp.close()
         self.git.close()
         self.forge.close()
-        self.micropython.close()
+        self.ext.close()  # the subsystems (MicroPython board, …)
         self.debug.close()  # ends a running debug session
         self.panes.uninit()  # AuiManager must be uninitialised before the frame dies
         self.Destroy()
@@ -1398,18 +1402,15 @@ class MainFrame(wx.Frame):
             elif self.status.GetStatusText(SB_GIT):
                 wx.CallAfter(self.run_command, "git.checkout_branch", None, "menu")
             return
-        lsp_field = self.status.GetFieldRect(SB_LSP).Contains(pos)
-        if lsp_field or self.status.GetFieldRect(SB_DEVICE).Contains(pos):
+        if self.status.GetFieldRect(SB_LSP).Contains(pos):
             menu = wx.Menu()
-            entries = self.lsp.status_menu() if lsp_field else self.micropython.status_menu()
-            for label, cmd in entries:
+            for label, cmd in self.lsp.status_menu():
                 item = menu.Append(wx.ID_ANY, label)
                 menu.Bind(wx.EVT_MENU, lambda e, c=cmd: self.run_command(c, None, "menu"), item)
             self.status.PopupMenu(menu, pos)
             menu.Destroy()
             return
-        if self.status.GetStatusText(SB_DEBUG) and self.status.GetFieldRect(SB_DEBUG).Contains(pos):
-            wx.CallAfter(self.debug.panes.show, "debug_stack", True)
+        if self.ext.status.click(pos):  # the subsystems' fields (board, debug session …)
             return
         for field in (SB_ENCODING, SB_EOL, SB_SYNTAX, SB_INDENT):
             # wxPython returns a Rect here (not the C++ (bool, rect) pair)
@@ -1606,9 +1607,8 @@ class MainFrame(wx.Frame):
             return  # AUI fires page-changed while tearing down; the status bar is gone
         view = self.active_view()
         if view is None:
-            for i in range(1, len(STATUS_FIELDS)):
-                if i not in (SB_DEVICE, SB_DEBUG):  # board / session: not per tab
-                    self.status.SetStatusText("", i)
+            for i in range(1, len(STATUS_FIELDS)):  # the subsystems' fields are not per tab
+                self.status.SetStatusText("", i)
             return
         pos = view.GetCurrentPos()
         line = view.LineFromPosition(pos) + 1
@@ -1685,8 +1685,7 @@ class MainFrame(wx.Frame):
         self.problems.apply_theme(t)
         self.git.apply_theme()
         self.forge.apply_theme()
-        self.repl_pane.apply_theme(t)
-        self.device_files_pane.apply_theme(t)
+        self.ext.apply_theme(t)
         self.debug.apply_theme()
         if self.lsp._features is not None:
             self.lsp._features.apply_theme(t)

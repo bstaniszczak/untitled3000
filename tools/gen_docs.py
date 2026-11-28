@@ -159,10 +159,10 @@ def keybindings_md() -> str:
         lines.append(
             f"| `{format_keys(b.keys)}` | {_md(title)} (`{b.command}`) | {args} | {_md(when)} |\n"
         )
-    from untitled3000.ui.context_keys import CONTEXT_KEYS
+    from untitled3000.ui.context_keys import all_context_keys
 
     lines.append("\n## Context keys for `when` clauses\n\n| Key | Meaning |\n|---|---|\n")
-    for key, desc in CONTEXT_KEYS.items():
+    for key, desc in all_context_keys().items():
         lines.append(f"| `{key}` | {_md(desc)} |\n")
     return "".join(lines)
 

@@ -1,6 +1,8 @@
 """Context keys available in ``when`` clauses (keymap entries and commands).
 
-This dict is the documentation source (tools/gen_docs.py) and a test checks that
+:data:`CONTEXT_KEYS` documents the window's own keys; a subsystem documents the keys it
+provides in its module's ``CONTEXT_KEYS`` (``ui/subsystems.py``). :func:`all_context_keys`
+is the documentation source (tools/gen_docs.py) and a test checks that
 ``MainFrame.context_keys()`` provides exactly these keys.
 """
 
@@ -24,8 +26,16 @@ CONTEXT_KEYS: dict[str, str] = {
     "debug_active": "true while a debug session is starting or running (paused or not)",
     "debug_stopped": "true while the debugged program is paused (breakpoint, step, pause)",
     "debug_running": "true while the debugged program runs (not paused)",
-    # micropython
-    "repl_focus": "true when the focus is in the MicroPython REPL pane (it keeps typing, "
-    "arrows, Tab, Ctrl+C / Ctrl+D / Ctrl+E …; other shortcuts stay global)",
-    "micropython_connected": "true while this window is connected to a MicroPython board",
 }
+
+
+def all_context_keys() -> dict[str, str]:
+    """The window's keys followed by those of every subsystem."""
+    from untitled3000.ui.subsystems import documented_context_keys
+
+    keys = dict(CONTEXT_KEYS)
+    for key, desc in documented_context_keys().items():
+        if key in keys:
+            raise ValueError(f"context key {key!r} is defined twice")
+        keys[key] = desc
+    return keys

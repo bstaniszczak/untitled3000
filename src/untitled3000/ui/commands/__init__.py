@@ -50,4 +50,8 @@ def register_builtin_commands(registry: CommandRegistry) -> Disposable:
         import_cmds,
     ):
         group.add(registry.register_set(mod.commands))
+    from untitled3000.ui.subsystems import command_sets
+
+    for cs in command_sets():  # commands a subsystem module carries itself (ui/subsystems.py)
+        group.add(registry.register_set(cs))
     return group
