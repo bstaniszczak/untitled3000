@@ -15,8 +15,9 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
-        "docker_integration: talks to a real Docker engine, read-only (opt-in: set "
-        "U3K_TEST_DOCKER=1; never starts, stops or builds anything)",
+        "docker_integration: talks to a real Docker engine (opt-in: set U3K_TEST_DOCKER=1); "
+        "only a temp copy of tests/fixtures/docker_sample is built and run, under a unique "
+        "compose project name, and removed afterwards — nothing else is touched",
     )
 
 
