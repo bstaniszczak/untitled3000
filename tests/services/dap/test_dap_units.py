@@ -233,6 +233,25 @@ def test_python_adapter_overrides_pytest_django_attach(tmp_path: Path) -> None:
     assert "python" not in att.arguments and "program" not in att.arguments
 
 
+def test_python_attach_tells_debugpy_the_client_os_and_normalizes_mappings(
+    tmp_path: Path,
+) -> None:
+    """A debuggee in a Linux container reads a Windows client's paths only with
+    ``clientOS: windows`` (else every breakpoint is "in a file that does not exist");
+    ``${workspaceFolder}/src`` must not keep mixed separators."""
+    a = PythonAdapter()
+    maps = [{"localRoot": "${workspaceFolder}/src", "remoteRoot": "/app/src"}, "junk"]
+    cfg = LaunchConfig("a", request="attach", port=5678, extra={"pathMappings": maps})
+    args = a.prepare(resolve(cfg, _vars(tmp_path)), DebugSettings(), ProjectContext()).arguments
+    assert args["clientOS"] == ("windows" if IS_WINDOWS else "unix")
+    assert args["pathMappings"] == [
+        {"localRoot": str(tmp_path / "src"), "remoteRoot": "/app/src"},
+        "junk",
+    ]
+    own = LaunchConfig("b", request="attach", port=5678, extra={"clientOS": "unix"})
+    assert a.prepare(own, DebugSettings(), ProjectContext()).arguments["clientOS"] == "unix"
+
+
 def test_adapter_registry() -> None:
     assert known_types()[:3] == ("python", "lldb-dap", "gdb")
     assert isinstance(get_adapter("python"), PythonAdapter)
