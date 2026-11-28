@@ -82,16 +82,33 @@ def _rgb(c: str) -> tuple[int, int, int]:
     return w.Red(), w.Green(), w.Blue()
 
 
-def define(ed: stc.StyledTextCtrl, theme: Theme) -> None:
-    """Marker image, margin mask, annotation styles of ``ed`` (again after theme / zoom /
-    font changes: ``StyleClearAll`` resets the extended styles)."""
-    bg = theme.color("background")
-    fg = theme.color("foreground")
-    size = max(9, min(32, ed.TextHeight(0) - 4))
+def icon_size(ed: stc.StyledTextCtrl) -> int:
+    """The bubble's size in pixels for the current font size and zoom."""
+    return max(9, min(32, ed.TextHeight(0) - 4))
+
+
+def margin_width(ed: stc.StyledTextCtrl) -> int:
+    """The symbols margin width the bubbles need (``MARGIN_WIDTH`` at the normal zoom)."""
+    return max(MARGIN_WIDTH, icon_size(ed) + 1)
+
+
+def define_marker(ed: stc.StyledTextCtrl, theme: Theme) -> None:
+    """The bubble image at the current zoom (Scintilla does not scale marker images)."""
+    size = icon_size(ed)
     ed.RGBAImageSetWidth(size)
     ed.RGBAImageSetHeight(size)
     mark = theme.color("review_marker", _DEFAULTS["review_marker"])
     ed.MarkerDefineRGBAImage(THREAD_MARKER, _render(size, _rgb(mark), _bubble))
+
+
+def define(ed: stc.StyledTextCtrl, theme: Theme) -> None:
+    """Marker image, margin mask, annotation styles of ``ed`` (again after theme / font
+    changes: ``StyleClearAll`` resets the extended styles; a zoom needs only
+    :func:`define_marker`)."""
+    bg = theme.color("background")
+    fg = theme.color("foreground")
+    define_marker(ed, theme)
+    mark = theme.color("review_marker", _DEFAULTS["review_marker"])
     ed.MarkerDefine(ANCHOR_MARKER, stc.STC_MARK_EMPTY)
     ed.SetMarginMask(MARGIN_SYMBOLS, ed.GetMarginMask(MARGIN_SYMBOLS) | MARKER_MASK)
     ed.ReleaseAllExtendedStyles()
@@ -124,16 +141,22 @@ def define(ed: stc.StyledTextCtrl, theme: Theme) -> None:
 
 def show_margin(ed: stc.StyledTextCtrl, keep: int | None) -> int | None:
     """Make the symbols margin wide enough for the bubbles; returns the width to restore
-    later (None: it was wide enough). ``keep`` = the width saved by an earlier call."""
+    later (None: it was wide enough). ``keep`` = the width saved by an earlier call: the
+    margin is ours then and follows the zoom both ways."""
     width = ed.GetMarginWidth(MARGIN_SYMBOLS)
-    if width >= MARGIN_WIDTH:
-        return keep
-    ed.SetMarginWidth(MARGIN_SYMBOLS, MARGIN_WIDTH)
+    want = margin_width(ed)
+    if keep is not None:
+        want = max(want, keep)  # never narrower than it was before us
+    elif width >= want:
+        return None
+    if width != want:
+        ed.SetMarginWidth(MARGIN_SYMBOLS, want)
     return width if keep is None else keep
 
 
 def restore_margin(ed: stc.StyledTextCtrl, width: int | None) -> None:
-    if width is not None and ed.GetMarginWidth(MARGIN_SYMBOLS) == MARGIN_WIDTH:
+    """Back to the width saved by :func:`show_margin`, unless someone else changed it."""
+    if width is not None and ed.GetMarginWidth(MARGIN_SYMBOLS) == max(margin_width(ed), width):
         ed.SetMarginWidth(MARGIN_SYMBOLS, width)
 
 
