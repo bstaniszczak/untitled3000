@@ -195,6 +195,20 @@ def test_for_project_takes_files_and_profiles(tmp_path: Path) -> None:
     assert DockerCli.for_project(tmp_path).compose_args("ps") == ["compose", "ps"]
 
 
+def test_configured_cli_from_settings_and_project_json(tmp_path: Path) -> None:
+    from untitled3000.services.docker import configured_cli, docker_command
+
+    assert docker_command("") is None and docker_command("  ") is None
+    assert docker_command(" C:/Docker/docker.exe ") == ["C:/Docker/docker.exe"]
+    project = {"docker": {"service": "web", "compose_files": ["a.yaml"], "profiles": ["dev"]}}
+    cli = configured_cli(tmp_path, docker_path="/usr/local/bin/docker", project=project)
+    assert cli.docker == ("/usr/local/bin/docker",)
+    assert cli.compose_args("ps") == ["compose", "-f", "a.yaml", "--profile", "dev", "ps"]
+    fake_cmd = configured_cli(tmp_path, docker_path="/x/docker", docker=["py", "fake.py"])
+    assert fake_cmd.docker == ("py", "fake.py")  # an explicit command wins (tests)
+    assert configured_cli(tmp_path).docker == ("docker",)
+
+
 REAL_COMPOSE = """services:
   web:
     image: python:3.12-slim

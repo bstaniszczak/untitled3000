@@ -27,6 +27,7 @@ import os
 import shutil
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from untitled3000.core.docker import (
     ComposeProject,
@@ -66,6 +67,31 @@ class DockerInfo:
     @property
     def ok(self) -> bool:
         return self.cli and self.engine and bool(self.compose_version)
+
+
+def docker_command(docker_path: str | None) -> list[str] | None:
+    """The setting ``docker.docker_path`` → the host docker command (``None`` = ``docker``
+    on PATH). Projects inside WSL always use the distribution's docker."""
+    path = (docker_path or "").strip()
+    return [path] if path else None
+
+
+def configured_cli(
+    root: str | os.PathLike[str],
+    *,
+    docker_path: str | None = "",
+    project: Mapping[str, Any] | None = None,
+    docker: Sequence[str] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> DockerCli:
+    """The :class:`DockerCli` every Docker feature should use for a project: the
+    ``.untitled/project.json`` ``"docker"`` object (``project``: ``ProjectConfig.raw`` —
+    compose files, profiles) and the setting ``docker.docker_path``; ``docker`` (a command
+    prefix, the fake in tests) wins over the setting."""
+    from untitled3000.core.docker import project_docker
+
+    cmd = list(docker) if docker is not None else docker_command(docker_path)
+    return DockerCli.for_project(root, project_docker(project), docker=cmd, env=env)
 
 
 async def _merged(*streams: asyncio.StreamReader) -> AsyncIterator[list[bytes]]:
