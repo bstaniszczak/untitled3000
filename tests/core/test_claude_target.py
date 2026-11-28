@@ -11,9 +11,12 @@ import pytest
 from untitled3000.core.claude_target import (
     AUTH_HEADER,
     ENV_ENABLE,
+    ENV_HOST_OVERRIDE,
     ENV_PORT,
+    LOCK_RUNNING_IN_WINDOWS,
     LOGIN_SCRIPT,
     LOOPBACK,
+    WS_SUBPROTOCOL,
     BridgeEndpoint,
     ClaudeTarget,
     PathMapper,
@@ -103,6 +106,29 @@ def test_wsl_relative_paths_need_a_cwd() -> None:
     assert str(UBU.to_host("../b", cwd="/home/me/p")) == r"\\wsl.localhost\Ubuntu-22.04\home\me\b"
     with pytest.raises(PathNotMappable):
         UBU.to_host("src/a.py")
+
+
+@pytest.mark.parametrize(
+    ("sent", "host"),
+    [
+        # claude in WSL sends openDiff paths through `wslpath -w` for a runningInWindows lock
+        (
+            r"\\wsl.localhost\Ubuntu-22.04\home\me\a.py",
+            r"\\wsl.localhost\Ubuntu-22.04\home\me\a.py",
+        ),
+        (r"\\wsl$\ubuntu-22.04\home\me\x\..\a.py", r"\\wsl.localhost\Ubuntu-22.04\home\me\a.py"),
+        ("//wsl.localhost/Ubuntu-22.04/home/me/a.py", r"\\wsl.localhost\Ubuntu-22.04\home\me\a.py"),
+        (r"C:\Work\x\..\a.py", r"C:\Work\a.py"),
+        ("c:/Work/a.py", r"C:\Work\a.py"),
+    ],
+)
+def test_wsl_to_host_accepts_host_paths(sent: str, host: str) -> None:
+    assert str(UBU.to_host(sent)) == host
+
+
+def test_wsl_to_host_refuses_another_distribution() -> None:
+    with pytest.raises(PathNotMappable):
+        UBU.to_host(r"\\wsl.localhost\Debian\home\me\a.py")
 
 
 @pytest.mark.parametrize(
@@ -247,10 +273,16 @@ def test_registry() -> None:
 def test_bridge_env() -> None:
     t = wsl_target()
     assert bridge_env(t) == {}
-    t = t.with_bridge(BridgeEndpoint(41234, "secret-token"), None)
+    t = t.with_bridge(BridgeEndpoint(41234, "secret-token", "172.29.128.1", "172.29.128.1"), None)
     env = bridge_env(t)
-    assert env == {ENV_PORT: "41234", ENV_ENABLE: "true"}
+    # a WSL target is told the host: claude's own guess may be the LAN router (mirrored)
+    assert env == {ENV_PORT: "41234", ENV_ENABLE: "true", ENV_HOST_OVERRIDE: "172.29.128.1"}
     assert "secret-token" not in json.dumps(env)
+
+
+def test_bridge_env_native_has_no_host_override(tmp_path: Path) -> None:
+    t = make_target(tmp_path, "n1").with_bridge(BridgeEndpoint(5, "tok"), None)
+    assert bridge_env(t) == {ENV_PORT: "5", ENV_ENABLE: "true"}
 
 
 def test_wsl_launch_env_on_the_command_line() -> None:
@@ -269,6 +301,7 @@ def test_wsl_launch_env_on_the_command_line() -> None:
         "FOO=a b",
         f"{ENV_PORT}=41234",
         f"{ENV_ENABLE}=true",
+        f"{ENV_HOST_OVERRIDE}=127.0.0.1",
         "sh",
         "-c",
         LOGIN_SCRIPT,
@@ -292,14 +325,17 @@ def test_wsl_launch_via_wslenv_and_without_login_shell() -> None:
     )
     assert spec.argv[-3:] == ("/home/marcin/my proj", "--exec", "claude")
     assert spec.env[ENV_PORT] == "5000" and spec.env[ENV_ENABLE] == "true"
-    assert spec.env["WSLENV"] == "USERPROFILE/p:CLAUDE_CODE_SSE_PORT/u:ENABLE_IDE_INTEGRATION/u"
+    assert spec.env["WSLENV"] == (
+        "USERPROFILE/p:CLAUDE_CODE_SSE_PORT/u:ENABLE_IDE_INTEGRATION/u"
+        ":CLAUDE_CODE_IDE_HOST_OVERRIDE/u"
+    )
 
 
 def test_wsl_shell_profile_is_the_login_shell() -> None:
     t = wsl_target().with_bridge(BridgeEndpoint(5000, "tok"), None)
     spec = launch_spec(t, None, base_env={})
     assert spec.argv == ("wsl.exe", "-d", "Ubuntu-22.04", "--cd", "/home/marcin/my proj")
-    assert spec.env["WSLENV"] == f"{ENV_PORT}/u:{ENV_ENABLE}/u"
+    assert spec.env["WSLENV"] == f"{ENV_PORT}/u:{ENV_ENABLE}/u:{ENV_HOST_OVERRIDE}/u"
     # no bridge, no extra variables: WSLENV is left alone
     assert "WSLENV" not in launch_spec(wsl_target(), None, base_env={}).env
 
@@ -365,11 +401,22 @@ def test_lock_file_content_uses_target_paths() -> None:
         "ideName": "Untitled 3000",
         "transport": "ws",
         "authToken": "ab" * 16,
+        LOCK_RUNNING_IN_WINDOWS: True,  # WSL claude: keep the lock despite the Windows pid
     }
     assert json.loads(lock_file_text(t, editor_pid=999)) == data
+    off = lock_file_content(t, editor_pid=999, running_in_windows=False)
+    assert LOCK_RUNNING_IN_WINDOWS not in off
     with pytest.raises(ValueError):
         lock_file_content(wsl_target(), editor_pid=1)  # no bridge yet
     assert AUTH_HEADER == "x-claude-code-ide-authorization"
+    assert WS_SUBPROTOCOL == "mcp"
+
+
+def test_lock_file_content_native_has_no_windows_flag(tmp_path: Path) -> None:
+    t = make_target(tmp_path, "n1").with_bridge(BridgeEndpoint(5, "tok"), None)
+    data = lock_file_content(t, editor_pid=1)
+    assert LOCK_RUNNING_IN_WINDOWS not in data
+    assert lock_file_content(t, editor_pid=1, running_in_windows=True)[LOCK_RUNNING_IN_WINDOWS]
 
 
 # == transport =================================================================================
