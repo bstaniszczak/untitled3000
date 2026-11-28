@@ -1,0 +1,80 @@
+# Window extension points
+
+`ui/main_frame.py` is the place everything meets, which makes it the place where parallel
+work collides. A feature area that needs panes, status-bar fields, context keys, menu
+entries or per-project processes therefore plugs into the window as a **subsystem**
+instead of being wired into `main_frame.py`. MicroPython is built this way
+(`ui/micropython/subsystem.py`) and serves as the example.
+
+## A subsystem
+
+A module listed in `SUBSYSTEMS` (`ui/subsystems.py`) — adding one is a new package plus
+one line there:
+
+```python
+CONTEXT_KEYS = {"terminal_focus": "true when the focus is in a terminal"}  # documented keys
+COMMANDS = commands  # optional: a CommandSet registered with the built-in commands
+
+def install(frame: MainFrame) -> None:  # once per window, while the window is built
+    ext = frame.ext
+    view = TerminalPane(frame)
+    ext.add_pane(PaneSpec("terminal", "Terminal", "bottom", (700, 260), visible=False),
+                 view, on_shown=view.ensure_built)
+    ext.add_status_field(StatusField("terminal", 140, order=30,
+                                     menu=lambda: [("New Terminal", "terminal.new")]))
+    ext.add_context_keys(lambda focus: {"terminal_focus": view.has_focus(focus)})
+    ext.add_workspace_hook(WorkspaceHook(keep_alive=terminals.has_live_process,
+                                         close_warnings=terminals.running_claude))
+    ext.add_menu([MenuContribution("View", "terminal.toggle", caption="Terminal")])
+    ext.on_theme(view.apply_theme)
+    ext.on_close(terminals.kill_all)
+    ext.provide("terminal", terminals)  # commands: ctx.window.ext.get("terminal")
+```
+
+Keep the module light (it is imported at startup and by `tools/gen_docs.py`); import the
+heavy parts inside `install`. `install` runs after the built-in panes and before the
+status bar, menus and the built-in default layout are made, in `SUBSYSTEMS` order.
+
+## The extension points (`frame.ext`, `ui/extensions.py`)
+
+| Point | API | Notes |
+|---|---|---|
+| Panes | `add_pane(spec, window, on_shown=…)` | `PaneSpec` (`ui/panes.py`) = default dock side, size, layer / row / position. The layout is saved per project with every other pane (AUI perspective; a pane missing from an old layout keeps its default placement). `on_shown` runs after each layout change while the pane is visible — build the content lazily there. Toggle command: `frame.panes.toggle(name)` + `frame.after_layout_change()`. |
+| Status fields | `add_status_field(StatusField(name, width, order, collapse_when_empty, on_click, menu))`, `frame.ext.status.set(name, text)` | After the built-in fields (message … git), sorted by `order` (MicroPython board 10, debug session 20). A click on a non-empty field calls `on_click(pos)` or pops up `menu()` = `[(label, command id)]`. Texts may be set before the status bar exists. |
+| Context keys | `add_context_keys(provider)` | `provider(focus) -> dict` for `when` clauses; evaluated on every key press — keep it cheap. Document every key in the module's `CONTEXT_KEYS` (`tests/ui/test_docs.py`; the generated key reference lists them). |
+| Workspace hooks | `add_workspace_hook(WorkspaceHook(shown, parked, discarded, keep_alive, close_warnings))` | `shown(root, warm)` after a project became visible (warm = resumed, else restored from disk); `parked(root)` on a switch away; `discarded(root)` when a parked workspace is freed; `keep_alive(root)` pins it (parked even with `projects.keep_warm` 0, never freed, not counted against `keep_warm` — ARCHITECTURE §7); `close_warnings()` → reasons to confirm before the window closes. `root` is `None` for the no-project window. |
+| Menus | `add_menu([MenuContribution(menu, command, args, caption)])` | Merged like a plugin manifest's `menu` (`core/plugin_manifest.merge_menu`): appended after a separator to that top-level menu, or a new menu before Help. |
+| Theme, layout, close | `on_theme(fn)`, `on_layout_change(fn)`, `on_close(fn)` | `on_close` runs once while the window is destroyed (after the session was saved). |
+| Services | `provide(name, obj)`, `get(name)`, `has(name)` | The subsystem's per-window object for its commands and for other subsystems. |
+
+Every registration returns a `Disposable` (except panes, which live as long as the
+window). Everything runs on the GUI thread; exceptions propagate like any other wx handler.
+
+Tests: `tests/ui/test_extensions.py` installs `tests/ui/dummy_subsystem.py` (a pane, a
+status field with a menu, a context key, a workspace hook, a menu entry, a command) and
+drives park / resume / eviction / close through it.
+
+## The terminal ↔ Claude Code seam (`core/claude_target.py`)
+
+The integrated terminal starts the real `claude` CLI; the IDE bridge is the MCP server it
+talks to. They share one wx-free contract (ARCHITECTURE §9b):
+
+- `make_target(project_root, terminal_id, cwd=…, kind=…, distro=…)` → `ClaudeTarget`
+  (kind `windows` / `wsl` / `posix`; for WSL the distribution and the Linux cwd **from the
+  project path**); `with_pid`, `with_bridge(BridgeEndpoint(port, token, bind, connect),
+  lock_file)`; a `TargetRegistry` per window where the bridge and the action UI find them.
+- `PathMapper` — `to_target` / `to_host` for every protocol path (UNC `\\wsl.localhost\…`
+  and `\\wsl$\…` ↔ Linux, drive paths ↔ `/mnt/<drive>`; identity elsewhere).
+- `bridge_env(target)` (`CLAUDE_CODE_SSE_PORT`, `ENABLE_IDE_INTEGRATION`; never the token)
+  and `launch_spec(target, argv, base_env=…, env_via="argv" | "wslenv", login=True)` → the
+  PTY's argv / environment block / cwd (WSL: `wsl.exe -d <distro> --cd <cwd> --exec …`,
+  through the login shell).
+- `lock_dir` / `lock_file_path` / `lock_file_content` — `~/.claude/ide/<port>.lock`
+  (Windows `%USERPROFILE%`, WSL the distribution's `$HOME` through `\\wsl.localhost`).
+- `choose_transport(kind, networking_mode=…, host_ip=…)` — loopback, or the Windows host
+  address for a NAT-mode WSL VM; never `0.0.0.0`.
+- `PromptSink.send_when_idle(target, text, queue=True) -> SendResult` (`sent` / `queued` /
+  `refused`) — implemented by the terminal; `RefusingPromptSink` until then.
+
+What is known about Claude Code's side and what is marked `UNVERIFIED` is listed in the
+module docstring — re-check it against the pinned CLI version before relying on it.

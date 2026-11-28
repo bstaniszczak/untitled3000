@@ -72,7 +72,8 @@ for keyboard handling, selections and menus) — read those notes before touchin
    ([commands](commands.md)). Commands need a title (if user-facing) and a docstring.
 3. **Core is wx-free** and tested; `ui/` stays thin.
 4. **Docs are part of the change**: new command → docstring; new setting → `// description`
-   in `default_settings.jsonc`; new context key → `ui/context_keys.py`; then
+   in `default_settings.jsonc`; new context key → `ui/context_keys.py` (a subsystem's:
+   its module's `CONTEXT_KEYS`); then
    `tools/gen_docs.py`. `tests/ui/test_docs.py` fails otherwise. Update the user guide pages
    when behaviour changes.
 5. Commits: small, imperative subject ≤ 72 chars, the body explains why.
@@ -83,6 +84,9 @@ for keyboard handling, selections and menus) — read those notes before touchin
 
 `ui/main_frame.py` (window, key routing, open/save), `ui/editor/view.py` (Scintilla wrapper),
 `core/commands.py` + `core/keymap.py` (command/key model), `core/async_bridge.py`.
+A new feature area with panes, status fields, context keys or per-project processes plugs
+into the window as a *subsystem* instead of editing `main_frame.py`:
+[extension points](extensions.md).
 Sessions, hot exit and the persistent undo history: [sessions](sessions.md).
 The editor area (our own tab bar, tab groups / splits, drag & drop):
 [editor-tabs](editor-tabs.md).

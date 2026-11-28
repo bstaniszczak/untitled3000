@@ -250,6 +250,7 @@ upload chunks), firmware without raw-paste, real VT100 output of the board's lin
 
 | Module | Role |
 |---|---|
+| `subsystem.py` | plugs MicroPython into the window through its [extension points](extensions.md): both panes, the `device` status field (+ its menu), the context keys `repl_focus` / `micropython_connected`, theme and shutdown; provides the bridge as `frame.ext.get("micropython")` |
 | `bridge.py` | `DeviceBridge`, one per window (`frame.micropython`): lazy session, settings resolution, event drain, connect / reconnect / port picker, run, sync, file operations, edit on device, traceback links, status field + its menu |
 | `repl.py` | `ReplPane` (pane `repl`, bottom): header + buttons, `ReplView` (read-only Scintilla rendering the terminal model; key handling; links), run spans for `<stdin>` |
 | `terminal.py` | `Terminal`: pure VT100 subset (overwrite, `\r` `\n` `\b` `\t`, `ESC[nD/C/A/B/G`, `ESC[K`/`1K`/`2K`, other sequences swallowed, split across feeds), one style per character, capped scrollback, `Damage` (rows to redraw) |

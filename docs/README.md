@@ -46,6 +46,8 @@
 ## For developers
 - [Developer guide](dev/README.md) — setup, repository layout, rules, workflow
 - [Adding commands, keys and menus](dev/commands.md)
+- [Window extension points](dev/extensions.md) — subsystems: panes, status fields, context
+  keys, workspace hooks, menus; the terminal ↔ Claude Code seam (`core/claude_target.py`)
 - [Settings, themes and syntaxes](dev/settings-themes.md) — incl. the settings import
   (`core/importers/`) and editing JSONC files in place (`core/jsonc_edit.py`)
 - [Threading and the async bridge](dev/threading.md)
