@@ -9,6 +9,8 @@ wxPython and the Scintilla editing component. Everything it does is a named comm
 find in the command palette and bind to a key; settings and key bindings are plain JSONC
 files that apply the moment you save them.
 
+![The editor window: the file tree and the Outline pane on the left, a Python file with git change bars, the minimap on the right](docs/user/images/editor-overview.png)
+
 ## Features
 
 - **Editing**: multiple selections and carets (add the next occurrence, select all

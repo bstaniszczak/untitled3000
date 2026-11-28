@@ -59,6 +59,8 @@ the program folder (`…\_internal\tools\python\python.exe -m venv .venv` on Win
 works inside that venv (the bundled Python itself refuses `pip install`, so updates of the
 editor never lose your packages).
 
+![Help: About Untitled 3000 — the logo, the version, the versions of Python, wxPython and Scintilla (an installed build also lists its bundled tools) and Copy Version Info](images/about.png)
+
 Still needed from your system: **git** on macOS and Linux, the **gh** / **glab** CLIs for
 [code review](code-review.md), **clangd** / a C/C++ toolchain and debugger for
 [C and C++](cpp.md), and on Linux GTK 3 / WebKitGTK 4.1.

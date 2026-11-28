@@ -19,6 +19,8 @@ typing is never slowed down by it. `git.enabled: false` turns all of it off.
 | Whole file | *Git: Stage File*, *Unstage File*, *Discard File Changes…* (Git menu / palette) |
 | Diff | *Git: Diff File* opens the unified diff of the saved file (index → file) in a read-only tab; *Git: Diff File (Staged)* shows what is staged (last commit → index) |
 
+![A diff tab opened by Git: Diff File: added lines in green, removed lines in red, hunk headers with the enclosing class](images/git-diff.png)
+
 ## File tree
 
 Files and folders in the Files pane are coloured by their status: **modified** (yellow),
@@ -33,6 +35,8 @@ so changed files are easy to find even in collapsed folders. The colours are the
 **Ctrl+Shift+G** (*View: Toggle Changes Pane*) shows the pane for the repository of the
 active tab (or of the open folder). Like every pane it can be docked anywhere, floated or
 stacked as a tab.
+
+![The Changes pane below the file tree: the branch with Fetch / Pull / Push, staged, changed and untracked files, the commit message box; the file tree colours the changed files and the editor shows change bars](images/git-changes.png)
 
 - **Header**: repository and branch with ahead ↑ / behind ↓ counts (and `MERGING`,
   `REBASING 2/5` … during an operation); click the branch to switch. Buttons **Fetch**,
