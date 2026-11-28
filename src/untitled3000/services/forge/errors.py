@@ -108,7 +108,12 @@ class ForgeError(ForgeException):
     ``status`` is the HTTP status when the CLI reported one, ``api_message`` the host's own
     message (REST ``message`` / ``errors[].message``, GraphQL ``errors[].message``),
     ``error_type`` a GraphQL error type (``NOT_FOUND``, ``FORBIDDEN`` …) when present.
+    ``retry_after`` (seconds) is set from the response headers by
+    :meth:`~untitled3000.services.forge.runner.ForgeCli.api_conditional` when the host sent
+    ``Retry-After`` / an exhausted ``X-RateLimit-Reset``.
     """
+
+    retry_after: float | None = None
 
     def __init__(
         self,

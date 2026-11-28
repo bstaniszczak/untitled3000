@@ -11,6 +11,9 @@ from untitled3000.core.wsl import WSL_MODES
 
 log = logging.getLogger(__name__)
 
+REVIEW_POLL_MIN = 60  # s, the shortest interval of the review request poll
+REVIEW_NOTIFY = ("off", "status", "desktop")
+
 
 @dataclass(frozen=True, slots=True)
 class ForgeSettings:
@@ -23,6 +26,10 @@ class ForgeSettings:
     list_limit: int = 30
     gh_wsl_mode: str = "windows"  # WSL repositories: "inside" | "windows" (core.wsl)
     glab_wsl_mode: str = "inside"
+    # review requests waiting for me (services/forge/reviews.py)
+    review_poll_seconds: int = 300  # 0 = off; less than REVIEW_POLL_MIN counts as the minimum
+    review_team_requests: bool = True  # GitHub: also requests to my teams
+    review_notify: str = "off"  # "off" | "status" | "desktop" (REVIEW_NOTIFY)
 
 
 def settings_from(get: Callable[[str, Any], Any]) -> ForgeSettings:
@@ -54,4 +61,7 @@ def settings_from(get: Callable[[str, Any], Any]) -> ForgeSettings:
                 "forge.%s: invalid value %r, using %r", key, values[key], getattr(defaults, key)
             )
             values[key] = getattr(defaults, key)
+    if values["review_notify"] not in REVIEW_NOTIFY:
+        log.warning("forge.review_notify: invalid value %r, using 'off'", values["review_notify"])
+        values["review_notify"] = "off"
     return ForgeSettings(**values)

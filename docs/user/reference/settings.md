@@ -215,6 +215,9 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `forge.status_bar` | `true` | *editor and status bar.* show the current branch's pull / merge request after the branch in the status bar (loads it in the background when a project opens; false = only when you open the Code Review pane or run a command) |
 | `forge.threads_in_editor` | `"full"` | *editor and status bar.* review threads of the current branch's pull / merge request in the editor, below their lines: "full" (comments and replies), "compact" (one line per thread) or "off" |
 | `forge.show_resolved_threads` | `false` | *editor and status bar.* also show resolved threads in the editor (one line each); toggle per window with "Code Review: Show Resolved Threads" |
+| `forge.review_poll_seconds` | `300` | *review requests waiting for me.* how often to look for pull / merge requests waiting for your review, on every GitHub / GitLab host your gh / glab is logged in to (in the background; at least 60; 0 = never) |
+| `forge.review_team_requests` | `true` | *review requests waiting for me.* GitHub: also count review requests to a team you are in ("review-requested:@me"); false = only requests to you personally ("user-review-requested:@me") |
+| `forge.review_notify` | `"off"` | *review requests waiting for me.* when a new one starts waiting for you: "off" (only the counter in the status bar), "status" (a clickable status-bar notice) or "desktop" (also a desktop notification) |
 
 ## `terminal`
 

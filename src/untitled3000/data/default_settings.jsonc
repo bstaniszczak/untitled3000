@@ -239,6 +239,10 @@
     "status_bar": true, // show the current branch's pull / merge request after the branch in the status bar (loads it in the background when a project opens; false = only when you open the Code Review pane or run a command)
     "threads_in_editor": "full", // review threads of the current branch's pull / merge request in the editor, below their lines: "full" (comments and replies), "compact" (one line per thread) or "off"
     "show_resolved_threads": false, // also show resolved threads in the editor (one line each); toggle per window with "Code Review: Show Resolved Threads"
+    // --- review requests waiting for me ---
+    "review_poll_seconds": 300, // how often to look for pull / merge requests waiting for your review, on every GitHub / GitLab host your gh / glab is logged in to (in the background; at least 60; 0 = never)
+    "review_team_requests": true, // GitHub: also count review requests to a team you are in ("review-requested:@me"); false = only requests to you personally ("user-review-requested:@me")
+    "review_notify": "off", // when a new one starts waiting for you: "off" (only the counter in the status bar), "status" (a clickable status-bar notice) or "desktop" (also a desktop notification)
   },
 
   "terminal": {
