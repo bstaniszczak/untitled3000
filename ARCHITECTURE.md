@@ -357,11 +357,21 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   the auto-default. Same rule as the git service (git runs inside the distro for WSL
   repos): one path-translation module (`core/paths`) used by git, terminal and the
   bridge, both directions, both UNC spellings.
-- **Bridge across WSL2:** a Claude Code inside WSL2 talks to the bridge in the Windows
-  process over the WSL2 ↔ Windows network boundary (NAT `localhostForwarding` or mirrored
-  networking; else the Windows host address) — bind address, lock-file location (the
-  distro's `~/.claude/ide/`) and Linux paths in the protocol are per-distro concerns of the
-  bridge.
+- **Bridge across WSL2** (measured, details and evidence in `docs/dev/wsl-networking.md`):
+  a Claude Code inside WSL2 talks to the bridge in the Windows process over the WSL2 ↔
+  Windows network boundary. **NAT mode** (WSL's default): 127.0.0.1 does *not* cross
+  WSL → Windows (`localhostForwarding` is Windows → WSL only); the Windows host address is
+  the VM's default gateway (= the `vEthernet (WSL …)` adapter's address) and a listener
+  there is reachable only through an **inbound Windows firewall allow rule** for the editor
+  (no rule → the SYN is dropped; the first `listen()` shows Windows' firewall prompt).
+  **Mirrored mode**: 127.0.0.1 both ways. Detection is wx-free and async:
+  `services/wsl_env.ENVIRONMENT.detect(distro)` → `core/wsl_env.WslNetwork` (`$HOME`,
+  mode from `wslinfo` / `.wslconfig` / default, gateway, "gateway is a local address"
+  bind test; one `wsl.exe` call, cached per run, never boots a stopped distribution
+  unless asked) → `.transport()`; `probe_from_distro` tests a listener from inside the
+  distribution (`open` / `refused` / `timeout` = firewall). Lock file in the distro's
+  `~/.claude/ide/` with `runningInWindows: true`, Linux paths in the protocol,
+  `CLAUDE_CODE_IDE_HOST_OVERRIDE` in the launch environment.
 - **The seam terminal ↔ bridge** — written before either side is built, so neither has to
   reopen the other's design. The contract is `core/claude_target.py` (wx-free, unit-tested
   in `tests/core/test_claude_target.py`):
@@ -381,7 +391,8 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
     identity (normalisation only) for Windows / Linux / macOS targets. Built on
     `core/paths.wsl_parts` / `wsl_path` like the git transport.
   - **Environment.** `bridge_env(target)` → `CLAUDE_CODE_SSE_PORT=<port>`,
-    `ENABLE_IDE_INTEGRATION=true`; `launch_spec(target, argv, base_env, env, env_via,
+    `ENABLE_IDE_INTEGRATION=true`, for WSL targets also
+    `CLAUDE_CODE_IDE_HOST_OVERRIDE=<connect_host>`; `launch_spec(target, argv, base_env, env, env_via,
     login)` → `LaunchSpec(argv, env block, cwd, display)`: the PTY environment block for
     Windows / posix; for WSL `wsl.exe -d <distro> --cd <linux cwd> --exec …` with the
     variables either as `env K=V …` on the command line (`env_via="argv"`, as the git
@@ -392,28 +403,38 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
     config_dir)` → `<home>/.claude/ide/<port>.lock`: `%USERPROFILE%` on Windows, `~` on
     Linux / macOS, the distribution's `$HOME` through `\\wsl.localhost\<distro>\…` for WSL
     (the `$HOME` lookup itself boots the distro, so it is the caller's async job).
-    `lock_file_content(target, editor_pid)` writes only the known fields — `pid`,
-    `workspaceFolders` (target paths: Linux for WSL), `ideName`, `transport: "ws"`,
-    `authToken`; the WebSocket handshake carries the token in
-    `x-claude-code-ide-authorization`.
+    `lock_file_content(target, editor_pid, running_in_windows=None)` writes the fields
+    Claude Code reads — `pid`, `workspaceFolders` (target paths: Linux for WSL), `ideName`,
+    `transport: "ws"`, `authToken`, and `runningInWindows: true` for WSL targets; the
+    WebSocket handshake (path `/`, subprotocol `mcp`) carries the token in
+    `X-Claude-Code-Ide-Authorization`.
   - **Transport.** `choose_transport(kind, networking_mode, host_ip)` → `Transport(bind,
     connect, reason)`: 127.0.0.1 for Windows / posix targets and WSL mirrored networking;
     for NAT (and unknown modes) the Windows host address on the WSL virtual network, bound
     on that interface only; unspecified (`0.0.0.0`, `::`), loopback, multicast and
     broadcast addresses are refused, as is a distribution without networking. The auth
     token is mandatory in every case. Detecting the mode and the address is not part of the
-    contract.
+    contract (`services/wsl_env`, above).
   - **Prompt injection.** `PromptSink.send_when_idle(target, text, queue=True) ->
     SendResult("sent" | "queued" | "refused", reason)` — implemented by the terminal (type
     into the PTY only while `claude` is idle at its prompt, as one bracketed paste); the
     only way the action UI reaches a running `claude`. `RefusingPromptSink` stands in until
     a terminal exists.
-  - **Unknowns** (marked `UNVERIFIED` in the module, to be checked against the pinned CLI):
-    whether the lock directory follows `CLAUDE_CONFIG_DIR`; further lock-file fields (a
-    host for a non-loopback bridge, a "running in Windows" flag); whether a `claude` inside
-    WSL scans the Windows user's lock directory and how it picks the host; whether it
-    drops locks whose `pid` it cannot see (an editor pid inside WSL); the `-i` login shell
-    and non-POSIX login shells.
+  - **Claude Code's side, verified against 2.1.332** (its bundled JavaScript + end-to-end
+    probes with a throwaway WebSocket server and a credential-less temporary
+    `CLAUDE_CONFIG_DIR`; the module docstring and `docs/dev/wsl-networking.md` have the
+    details): lock directories `$CLAUDE_CONFIG_DIR/ide` **and** `~/.claude/ide`; a WSL
+    `claude` also scans `$USERPROFILE/.claude/ide` and `/mnt/c/Users/*/.claude/ide`. No
+    host field: the host is `CLAUDE_CODE_IDE_HOST_OVERRIDE`, else 127.0.0.1, except a WSL
+    `claude` reading a `runningInWindows` lock (default gateway if it answers in 500 ms).
+    Stale locks are *deleted* by `claude` (dead `pid` outside WSL; inside WSL only when the
+    port does not answer either) — so the bridge re-creates a vanished lock file (a NAT
+    distribution's `claude` deletes Windows-side locks whose bridge is loopback-only).
+    After the handshake: MCP `initialize`, `notifications/initialized`, `ide_connected`
+    `{pid}`, `tools/list`. `ENABLE_IDE_INTEGRATION` is not read. With `runningInWindows`
+    `openDiff` paths arrive as Windows paths (`PathMapper.to_host` accepts host paths).
+  - **Unknowns** (marked `UNVERIFIED` in the module): the `-i` login shell and non-POSIX
+    login shells; mirrored networking end to end (derived from the code only).
   - **Packages.** `services/terminal/` + `ui/terminal/` (terminal),
     `services/claude_bridge/` + `ui/bridge/` (bridge, action UI); both join the window as
     subsystems through its extension points (§11) — panes, status fields, context keys,
