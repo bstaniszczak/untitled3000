@@ -29,9 +29,12 @@ type ForgeStatus = Literal[
     "idle", "opening", "ok", "disabled", "no_remote", "tool_missing", "not_logged_in", "error"
 ]
 type ThreadsMode = Literal["full", "compact", "off"]
+# the pane's filters: the service's list filters + "waiting" (the review inbox, no request)
+type PaneFilter = ListFilter | Literal["waiting"]
 
-FILTERS: tuple[tuple[ListFilter, str], ...] = (
+FILTERS: tuple[tuple[PaneFilter, str], ...] = (
     ("open", "Open"),
+    ("waiting", "Waiting for my review"),
     ("mine", "Mine"),
     ("review_requested", "Review requested"),
     ("assigned", "Assigned to me"),
@@ -55,12 +58,15 @@ def noun(kind: str | None) -> str:
     return "merge request" if kind == "gitlab" else "pull request"
 
 
-def pane_title(kind: str | None) -> str:
+def pane_title(kind: str | None, waiting: int = 0) -> str:
+    """The pane caption; ``waiting`` = review requests waiting for me in this repository."""
     if kind == "github":
-        return "Pull Requests"
-    if kind == "gitlab":
-        return "Merge Requests"
-    return "Code Review"
+        title = "Pull Requests"
+    elif kind == "gitlab":
+        title = "Merge Requests"
+    else:
+        return "Code Review"
+    return f"{title} ({waiting} to review)" if waiting else title
 
 
 def provider_name(kind: str | None) -> str:

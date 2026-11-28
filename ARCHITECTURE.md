@@ -278,6 +278,10 @@ where relevant, and exposing results via events/callbacks — never wx.
   the git remote URL — **GitHub** via `gh api` / `gh pr`, **GitLab** (gitlab.com and
   self-hosted, added 2026-11-27) via `glab api` / `glab mr`. Always the user's existing CLI
   auth; no tokens stored. Shared model: change request (PR/MR), thread, comment, diff position.
+  Review inbox (M9, `services/forge/reviews.py`): one background query per logged-in host
+  (GitHub search, GitLab `merge_requests?scope=all`) for the requests waiting for my review,
+  conditional (ETag) where the API allows, back-off per host; shown as a status-bar counter
+  and at the top of the Pull / Merge Requests list.
 - **micropython**: `mpremote` subprocesses; REPL as a long-running process.
 
 ## 9a. File watching and auto-reload

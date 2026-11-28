@@ -3,11 +3,13 @@ Requests" by provider): the repository's pull / merge requests and the selected 
 details.
 
 Header (provider · repository, or why code review is not available with the CLI's hint),
-filter (open / mine / review requested / assigned / closed / merged), refresh, Create…;
-the list (the **current branch's** pull / merge request first, marked ●, then the page;
-"Load more" for the next page); actions (Open in Browser, Check Out, Ready / Draft,
-Merge…); the details page (``wx.html``): state, branches, reviewers and approvals,
-checks / pipeline with links, the description rendered from Markdown, every review
+filter (open / waiting for my review / mine / review requested / assigned / closed /
+merged), refresh, Create…; the list (the **current branch's** pull / merge request first,
+marked ●, then the ones **waiting for my review** — bold, marked ◆, from the review inbox
+``ui/forge/inbox.py`` — then the rest of the page; "Load more" for the next page);
+actions (Open in Browser, Check Out, Ready / Draft, Merge…); the details page
+(``wx.html``): state, branches, reviewers and approvals, checks / pipeline with links, the
+description rendered from Markdown, every review
 thread (also outdated ones: *open* goes to the line they were made on) with reply /
 resolve links, and the conversation with "add a comment".
 
@@ -18,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import wx
 
@@ -29,10 +31,11 @@ from untitled3000.ui.forge import LazyModule
 if TYPE_CHECKING:
     from untitled3000.services.forge import ChangedFile, ChangeRequest, Comment, ReviewThread
     from untitled3000.services.forge.models import ListFilter
+    from untitled3000.services.forge.reviews import WaitingReview
     from untitled3000.ui.forge import dialogs, model
     from untitled3000.ui.forge.bridge import ForgeBridge
     from untitled3000.ui.forge.hub import ForgeState
-    from untitled3000.ui.forge.model import Colours
+    from untitled3000.ui.forge.model import Colours, PaneFilter
     from untitled3000.ui.main_frame import MainFrame
 
 else:
@@ -54,8 +57,9 @@ class ReviewPane(wx.Panel):
         self.frame = frame
         self._built = False
         self._theme: Theme | None = None
-        self.filter: ListFilter = "open"
-        self.rows: list[ChangeRequest] = []  # what the list shows, in order
+        self.filter: PaneFilter = "open"
+        self.rows: list[ChangeRequest] = []  # the loaded page (shown_rows() orders it)
+        self.waiting: set[int] = set()  # numbers shown as waiting for my review
         self.cursor: str | None = None  # next page
         self.selected: ChangeRequest | None = None  # with full details once loaded
         self.threads: list[ReviewThread] = []  # of ``selected``
@@ -178,7 +182,8 @@ class ReviewPane(wx.Panel):
 
     def update_caption(self) -> None:
         fs = self.fs
-        title = model.pane_title(fs.kind if fs is not None else None)
+        waiting = len(self.bridge.inbox.waiting_here()) if fs is not None and fs.ok else 0
+        title = model.pane_title(fs.kind if fs is not None else None, waiting)
         if title != self._caption:
             self._caption = title
             p = self.frame.panes.pane("review")
@@ -268,7 +273,17 @@ class ReviewPane(wx.Panel):
             self.reload()
 
     # -- list -------------------------------------------------------------------------------
-    def set_filter(self, name: ListFilter) -> None:
+    def inbox_changed(self) -> None:
+        """The review inbox has a new answer: caption, waiting rows."""
+        if not self._built:
+            return
+        self.update_caption()
+        if self.filter == "waiting":
+            self.load_list()
+        else:
+            self._fill_list()
+
+    def set_filter(self, name: PaneFilter) -> None:
         idx = next((i for i, (f, _) in enumerate(model.FILTERS) if f == name), 0)
         if self._built:
             self.choice.SetSelection(idx)
@@ -289,6 +304,16 @@ class ReviewPane(wx.Panel):
         self.loading_list = True
         cursor = self.cursor if more else None
         filt = self.filter
+        if filt == "waiting":  # the review inbox's answer: no request
+            self.loading_list = False
+            self.list_loaded = True
+            self.rows = [w.change_request() for w in self.bridge.inbox.waiting_here()]
+            self.cursor = None
+            self._fill_list()
+            if self._want is not None:
+                want, self._want = self._want, None
+                self.select_number(want)
+            return
 
         def done(page: Any) -> None:
             if gen != self._list_gen or not self:
@@ -319,20 +344,32 @@ class ReviewPane(wx.Panel):
 
         self.bridge.hub.run(
             fs,
-            repo.list_change_requests(filt, cursor=cursor),
+            repo.list_change_requests(cast("ListFilter", filt), cursor=cursor),
             on_done=done,
             on_error=failed,
             reload=False,
         )
 
+    def waiting_here(self) -> list[WaitingReview]:
+        return self.bridge.inbox.waiting_here()
+
     def shown_rows(self) -> list[tuple[ChangeRequest, bool]]:
-        """(change request, is the current branch's) in list order: the current one first."""
+        """(change request, is the current branch's) in list order: the current one first,
+        then the ones waiting for my review (newest update first; with the *Open* / *Review
+        requested* filters also those the page lacks), then the rest of the page."""
+        from untitled3000.services.forge.reviews import merge_items
+
         fs = self.fs
         cur = fs.current if fs is not None and fs.ok else None
+        waiting = self.waiting_here()
+        rows, numbers = merge_items(
+            self.rows, waiting, add_missing=self.filter in ("open", "review_requested")
+        )
+        self.waiting = numbers
         out: list[tuple[ChangeRequest, bool]] = []
         if cur is not None:
             out.append((cur, True))
-        out.extend((c, False) for c in self.rows if cur is None or c.number != cur.number)
+        out.extend((c, False) for c in rows if cur is None or c.number != cur.number)
         return out
 
     def _fill_list(self) -> None:
@@ -344,12 +381,14 @@ class ReviewPane(wx.Panel):
         bold = lst.GetFont().Bold()
         sel_index = -1
         for i, (cr, current) in enumerate(self.shown_rows()):
-            lst.InsertItem(i, ("● " if current else "") + cr.ref)
+            waiting = cr.number in self.waiting
+            mark = "● " if current else "◆ " if waiting else ""
+            lst.InsertItem(i, mark + cr.ref)
             lst.SetItem(i, 1, model.list_label(cr).removeprefix(cr.ref + " "))
             lst.SetItem(i, 2, cr.author)
             lst.SetItem(i, 3, model.relative_time(cr.updated))
             lst.SetItemData(i, cr.number)
-            if current:
+            if current or waiting:
                 lst.SetItemFont(i, bold)
             if self.selected is not None and cr.number == self.selected.number:
                 sel_index = i
@@ -360,7 +399,7 @@ class ReviewPane(wx.Panel):
         self.Layout()
 
     def list_texts(self) -> list[str]:
-        """What the list shows (tests): ``"● #7 Title"``."""
+        """What the list shows (tests): ``"● #7 Title"``, ``"◆ #9 Title"`` (waiting)."""
         if not self._built:
             return []
         n = self.list.GetItemCount()
