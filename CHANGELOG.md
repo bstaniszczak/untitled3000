@@ -27,6 +27,25 @@ minor versions may still change settings, commands and the plugin API.
   any command inside a container in the terminal (`compose exec`, or `run --rm` when the
   service is not running) — also for projects inside WSL (docker runs in the distribution).
   Dockerfiles are highlighted.
+- **Review requests waiting for you**: pull / merge requests waiting for your review on
+  every GitHub and GitLab host your `gh` / `glab` is logged in to, checked in the
+  background (every 5 minutes by default). A status-bar counter covers all repositories
+  (click for a quick panel); in the Pull / Merge Requests pane they come first, in bold,
+  with a *Waiting for my review* filter. A notification for new ones is available
+  (`forge.review_notify`, off by default).
+- **Debugging in a docker compose container**: *Docker: New Debug Configuration…* adds an
+  attach configuration from a template (Django `runserver --noreload`, the service's own
+  command, pytest or a script in a one-off container) with `pathMappings` taken from the
+  service's bind mounts; F5 (or *Docker: Run Service in Debug Mode…*) starts the service
+  under debugpy through a generated compose override — the debug port on 127.0.0.1 only,
+  your compose files untouched — and attaches. Restart reloads your code; Stop offers to run
+  the service normally again. Breakpoints in files that are not mounted are pointed out,
+  library code inside the container opens read-only, and a missing debugpy is explained
+  (with a one-off install). Works for projects on Windows, inside WSL, on Linux and macOS.
+
+### Fixed
+- Attaching to debugpy on another OS (a Linux container from Windows): breakpoints no longer
+  stay unverified with "Breakpoint in file that does not exist".
 
 ## [0.1.1] - 2026-11-28
 

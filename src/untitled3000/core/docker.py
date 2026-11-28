@@ -76,6 +76,8 @@ class ComposeService:
     binds: tuple[BindMount, ...] = ()
     ports: tuple[PortBinding, ...] = ()
     profiles: tuple[str, ...] = ()
+    # container paths of named volumes (no host side: code there cannot be mapped / debugged)
+    volume_targets: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +156,7 @@ def parse_compose_config(text: str | bytes) -> ComposeProject:
         if not isinstance(svc, dict):
             continue
         binds: list[BindMount] = []
+        volumes: list[str] = []
         for v in svc.get("volumes") or ():
             if isinstance(v, dict) and v.get("type") == "bind" and v.get("source"):
                 binds.append(
@@ -161,6 +164,8 @@ def parse_compose_config(text: str | bytes) -> ComposeProject:
                         str(v["source"]), str(v.get("target") or ""), bool(v.get("read_only"))
                     )
                 )
+            elif isinstance(v, dict) and v.get("type") == "volume" and v.get("target"):
+                volumes.append(str(v["target"]))
         services.append(
             ComposeService(
                 name=str(name),
@@ -172,6 +177,7 @@ def parse_compose_config(text: str | bytes) -> ComposeProject:
                 binds=tuple(binds),
                 ports=_ports(svc.get("ports")),
                 profiles=_str_list(svc.get("profiles")),
+                volume_targets=tuple(volumes),
             )
         )
     return ComposeProject(str(data.get("name") or ""), tuple(services))
@@ -366,6 +372,63 @@ def compose_file_present(
     if environ is not None and environ.get("COMPOSE_FILE") and wsl_parts(root) is None:
         return True
     return find_compose_file(root) is not None
+
+
+def _dotenv_value(root: Path, key: str) -> str | None:
+    """``key`` from the project's ``.env`` (compose reads ``COMPOSE_FILE`` there too)."""
+    try:
+        text = (root / ".env").read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        name, sep, value = line.partition("=")
+        if sep and name.strip() == key:
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            return value
+    return None
+
+
+def default_compose_files(
+    root: str | os.PathLike[str],
+    *,
+    env: dict[str, str] | None = None,
+    separator: str | None = None,
+) -> list[str]:
+    """The files ``docker compose`` loads in ``root`` when no ``-f`` is given, as ``-f``
+    arguments (relative to ``root`` unless configured as absolute paths).
+
+    Adding an own ``-f`` (e.g. a generated override) switches compose's discovery off, so
+    the caller passes these first: ``COMPOSE_FILE`` (environment, else the project's
+    ``.env``; separated by ``COMPOSE_PATH_SEPARATOR``, default ``;`` on Windows and ``:``
+    elsewhere — ``separator`` overrides it) wins; else the first of :data:`COMPOSE_FILES`
+    plus its ``*.override.*`` file when one exists. Empty when there is no compose file."""
+    base = Path(root)
+    environ = os.environ if env is None else env
+    listed = environ.get("COMPOSE_FILE") or _dotenv_value(base, "COMPOSE_FILE")
+    if listed:
+        sep = (
+            separator
+            or environ.get("COMPOSE_PATH_SEPARATOR")
+            or _dotenv_value(base, "COMPOSE_PATH_SEPARATOR")
+            or (";" if os.name == "nt" else ":")
+        )
+        return [f for f in (p.strip() for p in listed.split(sep)) if f]
+    found = find_compose_file(base)
+    if found is None:
+        return []
+    out = [found.name]
+    stem = found.name.rsplit(".", 1)[0]
+    for ext in ("yaml", "yml"):
+        override = f"{stem}.override.{ext}"
+        if (base / override).is_file():
+            out.append(override)
+            break
+    return out
 
 
 # --------------------------------------------------------------------------- placement

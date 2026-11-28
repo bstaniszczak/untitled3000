@@ -24,6 +24,7 @@ use). More adapters: implement the protocol (``adapter_id``, ``prepare``) and
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -83,6 +84,18 @@ class DebugAdapter(Protocol):
         ...
 
 
+def normalize_path_mappings(mappings: list[Any]) -> list[Any]:
+    """``pathMappings`` with each ``localRoot`` in the editor's own spelling
+    (``${workspaceFolder}/src`` → ``D:\\proj\\src`` on Windows): debugpy matches client paths
+    by prefix, so mixed separators would never match a breakpoint path."""
+    out: list[Any] = []
+    for m in mappings:
+        if isinstance(m, Mapping) and isinstance(m.get("localRoot"), str) and m["localRoot"]:
+            m = {**m, "localRoot": os.path.normpath(m["localRoot"])}
+        out.append(m)
+    return out
+
+
 class PythonAdapter:
     type = "python"
     adapter_id = "debugpy"
@@ -117,12 +130,18 @@ class PythonAdapter:
             if config.port is None:  # e.g. "processId": a local adapter injects debugpy
                 return PreparedLaunch(self.command(), "attach", {**common, **config.extra})
             # "connect": `debugpy --listen` started an adapter inside the debuggee's process
-            # tree; we talk to that adapter over TCP (no local adapter process).
+            # tree; we talk to that adapter over TCP (no local adapter process). The debuggee
+            # may run on another OS (a container, WSL): "clientOS" tells debugpy how to read
+            # our paths in "pathMappings" and breakpoints (without it a Windows client's
+            # paths never match inside a Linux container: "file does not exist").
             args = {
                 **common,
                 "connect": {"host": config.host, "port": config.port},
+                "clientOS": "windows" if os.name == "nt" else "unix",
                 **config.extra,
             }
+            if isinstance(args.get("pathMappings"), list):
+                args["pathMappings"] = normalize_path_mappings(args["pathMappings"])
             return PreparedLaunch(AdapterSocket(config.host, config.port), "attach", args)
         command = self.command()
         interp = resolve_interpreter(

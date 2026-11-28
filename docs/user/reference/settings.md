@@ -180,6 +180,9 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `debug.lldb_dap_path` | `""` | *C / C++.* lldb-dap executable for launch configurations with "type": "lldb-dap"; empty = PATH, then the LLVM install folder (C:/Program Files/LLVM/bin, Homebrew llvm, Xcode) |
 | `debug.lldb_python_dir` | `""` | *C / C++.* Windows: folder with the python3XY.dll that LLVM's lldb is built against (LLVM 21: python310.dll from Python 3.10); empty = PATH and the usual Python install folders |
 | `debug.gdb_path` | `""` | *C / C++.* gdb executable for "type": "gdb" (GDB 14 or newer, built with Python; e.g. a cross gdb such as "xtensa-esp32-elf-gdb"); empty = gdb on PATH |
+| `debug.docker_port` | `5678` | *Docker (debugging Python inside docker compose containers).* debugpy's port in the container for new Docker debug configurations; published on 127.0.0.1 with the same number (one-off pytest / script runs use the next one, 5679) |
+| `debug.docker_start_timeout_s` | `120` | *Docker (debugging Python inside docker compose containers).* after starting the debug container, wait this long for debugpy to listen in it (the first start may also build the image: that time does not count) |
+| `debug.docker_after_stop` | `"ask"` | *Docker (debugging Python inside docker compose containers).* when debugging a compose service in debug mode stops: "ask" whether to run it normally again, "restore" (always run it normally again: docker compose up -d without the debug override), "keep" (it stays in debug mode; Docker: Run Service Normally Again later) |
 
 ## `micropython`
 
@@ -215,6 +218,9 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `forge.status_bar` | `true` | *editor and status bar.* show the current branch's pull / merge request after the branch in the status bar (loads it in the background when a project opens; false = only when you open the Code Review pane or run a command) |
 | `forge.threads_in_editor` | `"full"` | *editor and status bar.* review threads of the current branch's pull / merge request in the editor, below their lines: "full" (comments and replies), "compact" (one line per thread) or "off" |
 | `forge.show_resolved_threads` | `false` | *editor and status bar.* also show resolved threads in the editor (one line each); toggle per window with "Code Review: Show Resolved Threads" |
+| `forge.review_poll_seconds` | `300` | *review requests waiting for me.* how often to look for pull / merge requests waiting for your review, on every GitHub / GitLab host your gh / glab is logged in to (in the background; at least 60; 0 = never) |
+| `forge.review_team_requests` | `true` | *review requests waiting for me.* GitHub: also count review requests to a team you are in ("review-requested:@me"); false = only requests to you personally ("user-review-requested:@me") |
+| `forge.review_notify` | `"off"` | *review requests waiting for me.* when a new one starts waiting for you: "off" (only the counter in the status bar), "status" (a clickable status-bar notice) or "desktop" (also a desktop notification) |
 
 ## `terminal`
 

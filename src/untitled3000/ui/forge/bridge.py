@@ -17,7 +17,8 @@
   selection, replies, resolve, edit / delete, suggestions (one undo step), pending reviews
   (start / submit with a verdict / discard), GitLab un-approve.
 * The status bar: the current branch's pull / merge request after the git branch
-  (``MainFrame.set_review_status``).
+  (``MainFrame.set_review_status``), and the review requests waiting for me (``inbox``,
+  ``ui/forge/inbox.py``: a counter of its own, the pane's waiting rows).
 """
 
 from __future__ import annotations
@@ -103,6 +104,9 @@ class ForgeBridge:
         self._status = ""
         self._timer: Cancellable | None = self.app.dispatcher.call_later(START_DELAY, self._tick)
         self.hub.listeners.append(self._on_state)
+        from untitled3000.ui.forge.inbox import InboxView
+
+        self.inbox = InboxView(frame, self)  # review requests waiting for me (counter, pane)
 
     # -- settings ---------------------------------------------------------------------------
     def threads_mode(self) -> model.ThreadsMode:
@@ -132,12 +136,14 @@ class ForgeBridge:
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
+        self.inbox.close()
 
     def _tick(self) -> None:
         self._timer = None
         if self.closed or not self.frame:
             return
         self._timer = self.app.dispatcher.call_later(TICK, self._tick)
+        self.hub.inbox.start()  # the first poll follows a few seconds later (once per app)
         self.sync_repo()
         fs = self.fs
         if fs is None or fs.loading:
@@ -205,6 +211,7 @@ class ForgeBridge:
 
     def settings_changed(self) -> None:
         self.sync_repo()
+        self.inbox.update_status()
         for doc in list(self.docs.values()):
             if doc.view:
                 self.paint(doc)
@@ -1270,6 +1277,18 @@ class ForgeBridge:
     def toggle_pane(self) -> None:
         self.frame.panes.toggle("review")
         self.frame.after_layout_change()
+
+    def show_in_pane(self, number: int) -> None:
+        """Show the pane with ``number`` of the window's repository selected."""
+        self.frame.panes.show("review", True)
+        self.frame.after_layout_change()
+        self.pane.select_number(number, reload=True)
+
+    def show_waiting(self) -> None:
+        """Show the pane filtered to the ones waiting for my review."""
+        self.frame.panes.show("review", True)
+        self.frame.after_layout_change()
+        self.pane.set_filter("waiting")
 
     def report(self, exc: BaseException) -> None:
         self.hub.report(self.fs, exc)

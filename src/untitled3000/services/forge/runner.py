@@ -33,7 +33,7 @@ import shutil
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from untitled3000.core.paths import wsl_parts
 from untitled3000.core.wsl import (
@@ -106,6 +106,58 @@ class CliOutput:
         if not values:
             return None
         return values[0] if len(values) == 1 else values
+
+
+@dataclass(frozen=True, slots=True)
+class ApiResponse:
+    """The answer of :meth:`ForgeCli.api_conditional`."""
+
+    status: int  # 200 …, 304 = not modified (``data`` is None then)
+    headers: Mapping[str, str]  # lower-case names
+    data: Any
+
+    @property
+    def not_modified(self) -> bool:
+        return self.status == 304
+
+    @property
+    def etag(self) -> str | None:
+        return self.headers.get("etag") or None
+
+
+_STATUS_LINE_RE = re.compile(r"^HTTP/\S+\s+(\d{3})\b")
+
+
+def parse_include(text: str) -> tuple[int | None, dict[str, str], str]:
+    """``<tool> api --include`` output → (HTTP status, headers with lower-case names, body).
+    Without a status line (an error before any response) → ``(None, {}, text)``."""
+    m = _STATUS_LINE_RE.match(text)
+    if m is None:
+        return None, {}, text
+    norm = text.replace("\r\n", "\n")
+    head, sep, body = norm.partition("\n\n")
+    if not sep:
+        head, body = norm, ""
+    headers: dict[str, str] = {}
+    for line in head.split("\n")[1:]:
+        name, colon, value = line.partition(":")
+        if colon and name.strip():
+            headers[name.strip().lower()] = value.strip()
+    return int(m.group(1)), headers, body
+
+
+def retry_after(headers: Mapping[str, str], now: float) -> float | None:
+    """Seconds to wait from ``Retry-After`` (seconds) or an exhausted rate limit
+    (``X-RateLimit-Remaining: 0`` / GitLab ``RateLimit-Remaining`` + the reset epoch)."""
+    ra = headers.get("retry-after", "").strip()
+    if ra.isdigit():
+        return float(ra)
+    for prefix in ("x-ratelimit-", "ratelimit-"):
+        remaining = headers.get(prefix + "remaining", "").strip()
+        reset = headers.get(prefix + "reset", "").strip()
+        if remaining == "0" and reset.isdigit():
+            return max(0.0, float(reset) - now)
+    return None
 
 
 def _merge_pages(values: list[Any]) -> Any:
@@ -416,6 +468,51 @@ class ForgeCli:
             return None
         return _merge_pages(values)
 
+    async def api_conditional(
+        self,
+        endpoint: str,
+        *,
+        host: str | None = None,
+        etag: str | None = None,
+        cwd: str | os.PathLike[str] | None = None,
+        timeout: float | None = API_TIMEOUT,
+    ) -> ApiResponse:
+        """A conditional GET: ``<tool> api --include [--hostname H] [--header "If-None-Match:
+        <etag>"] <endpoint>``. ``304 Not Modified`` (both CLIs exit with 1 and print
+        ``<tool>: HTTP 304``) → ``ApiResponse(304, headers, None)``; 2xx → the parsed JSON
+        and the new ``ETag``; anything else raises like :meth:`api` (with ``retry_after``
+        from ``Retry-After`` / ``X-RateLimit-Reset`` on 403 / 429)."""
+        args = ["api", "--include"]
+        if host:
+            args += ["--hostname", host]
+        if etag:
+            args += ["--header", f"If-None-Match: {etag}"]
+        args.append(endpoint)
+        display = (self.tool, *args)
+        out = await self.run(args, cwd=cwd, timeout=timeout, ok=(0, 1))
+        status, headers, body = parse_include(out.text)
+        if status == 304:
+            return ApiResponse(304, headers, None)
+        if out.returncode != 0 or (status is not None and status >= 400):
+            err = map_error(self.tool, display, out.returncode, body.encode("utf-8"), out.stderr)
+            if err.status is None and status is not None:
+                err.status = status
+            err.retry_after = retry_after(headers, time.time())
+            raise err
+        try:
+            values = parse_json_values(body)
+        except ValueError as e:
+            raise ForgeError(
+                display,
+                out.returncode,
+                out.stdout,
+                out.stderr,
+                tool=self.tool,
+                message=f"{self.tool} api {endpoint}: unexpected output ({e})",
+            ) from e
+        data = None if not values else values[0] if len(values) == 1 else values
+        return ApiResponse(status or 200, headers, data)
+
     async def graphql(
         self,
         query: str,
@@ -489,6 +586,23 @@ class ForgeCli:
         text = (out.stdout + out.stderr).decode("utf-8", "replace")
         return parse_auth_text("glab", host, out.returncode, text)
 
+    async def logged_in_hosts(self) -> list[AuthStatus]:
+        """Every host the CLI knows (its own config: ``gh auth status --json hosts``, the
+        text of ``glab auth status``) with its login state. Raises
+        :class:`ForgeToolNotFound` / timeouts, never for "not logged in"."""
+        if self.tool == "gh":
+            try:
+                out = await self.run(["auth", "status", "--json", "hosts"], ok=(0, 1))
+                data = out.json()
+            except (ForgeError, ValueError):
+                data = None
+            if isinstance(data, dict) and isinstance(data.get("hosts"), dict):
+                hosts = cast(dict[str, Any], data["hosts"])
+                return [parse_gh_auth_json(data, h) for h in hosts]
+        out = await self.run(["auth", "status"], ok=range(256))
+        text = (out.stdout + out.stderr).decode("utf-8", "replace")
+        return parse_auth_hosts_text(self.tool, text)
+
 
 def parse_gh_auth_json(data: Mapping[str, Any], host: str) -> AuthStatus:
     """``gh auth status --json hosts`` → the active account on ``host``."""
@@ -532,6 +646,24 @@ def parse_auth_text(tool: str, host: str, returncode: int, text: str) -> AuthSta
     ok = user is not None and returncode == 0
     detail = "" if ok else _first_problem(text)
     return AuthStatus(tool, host, ok, user, scopes, detail)
+
+
+def parse_auth_hosts_text(tool: str, text: str) -> list[AuthStatus]:
+    """The text of ``glab auth status`` / old ``gh auth status`` without ``--hostname``:
+    every host block (a line without indentation names the host) → its login state."""
+    out: list[AuthStatus] = []
+    blocks: list[tuple[str, list[str]]] = []
+    for line in text.splitlines():
+        if line.strip() and not line[0].isspace():
+            name = line.strip().rstrip(":")
+            if " " not in name and "." in name:
+                blocks.append((name, []))
+                continue
+        if blocks:
+            blocks[-1][1].append(line)
+    for host, lines in blocks:
+        out.append(parse_auth_text(tool, host, 0, "\n".join(lines)))
+    return out
 
 
 # status marks in front of auth status lines: "X", ballot x, multiplication sign, "!"

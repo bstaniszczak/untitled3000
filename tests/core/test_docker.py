@@ -16,6 +16,7 @@ from untitled3000.core.docker import (
     DockerPlace,
     ProjectDocker,
     compose_file_present,
+    default_compose_files,
     docker_argv,
     docker_place,
     find_compose_file,
@@ -268,3 +269,36 @@ def test_compose_file_env_does_not_reach_wsl(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(docker_mod, "find_compose_file", lambda root: None)
     root = r"\\wsl.localhost\Ubuntu-22.04\home\me\proj"
     assert not compose_file_present(root, environ={"COMPOSE_FILE": "x.yaml"})
+
+
+def test_named_volume_targets_are_kept() -> None:
+    web = parse_compose_config(_config("/home/me/shop")).service("web")
+    assert web is not None and web.volume_targets == ("/data",)
+
+
+def test_default_compose_files(tmp_path: Path) -> None:
+    assert default_compose_files(tmp_path, env={}) == []
+    (tmp_path / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    assert default_compose_files(tmp_path, env={}) == ["docker-compose.yml"]
+    (tmp_path / "docker-compose.override.yml").write_text("services: {}\n", encoding="utf-8")
+    assert default_compose_files(tmp_path, env={}) == [
+        "docker-compose.yml",
+        "docker-compose.override.yml",
+    ]
+    (tmp_path / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
+    assert default_compose_files(tmp_path, env={}) == ["compose.yaml"]  # its own override only
+    (tmp_path / "compose.override.yaml").write_text("services: {}\n", encoding="utf-8")
+    assert default_compose_files(tmp_path, env={}) == ["compose.yaml", "compose.override.yaml"]
+
+
+def test_default_compose_files_from_compose_file_variable(tmp_path: Path) -> None:
+    (tmp_path / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
+    env = {"COMPOSE_FILE": "a.yaml:b/c.yaml"}
+    assert default_compose_files(tmp_path, env=env, separator=":") == ["a.yaml", "b/c.yaml"]
+    env = {"COMPOSE_FILE": "a.yaml|b.yaml", "COMPOSE_PATH_SEPARATOR": "|"}
+    assert default_compose_files(tmp_path, env=env) == ["a.yaml", "b.yaml"]
+    (tmp_path / ".env").write_text(
+        '# comment\nexport COMPOSE_FILE="x.yaml,y.yaml"\nCOMPOSE_PATH_SEPARATOR=,\n',
+        encoding="utf-8",
+    )
+    assert default_compose_files(tmp_path, env={}) == ["x.yaml", "y.yaml"]
