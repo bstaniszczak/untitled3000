@@ -270,10 +270,13 @@ class ClaudeActions:
         if bridge is None or scope.path is None:
             return False
         try:
-            bridge.at_mention(target, scope.path, scope.line_start, scope.line_end)
+            status = bridge.at_mention(target, scope.path, scope.line_start, scope.line_end)
         except Exception as e:
             log.exception("at_mention failed")
             self.frame.show_error(f"Could not mention the code in Claude Code: {e}")
+            return False
+        if status == "no_bridge":  # the bridge service's MentionStatus ("sent" / "queued")
+            self.frame.show_error("Claude Code is not connected to the editor (no IDE bridge)")
             return False
         return True
 

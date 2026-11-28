@@ -50,9 +50,6 @@ def install(frame: MainFrame) -> None:
     ext.add_context_keys(keys)
     ext.add_menu(
         [
-            MenuContribution(
-                "Claude", "claude.mention_selection", caption="Add Selection to Context"
-            ),
             MenuContribution("Claude", "claude.accept_diff", caption="Accept Proposed Changes"),
             MenuContribution("Claude", "claude.reject_diff", caption="Reject Proposed Changes"),
             MenuContribution("Claude", "claude.close_all_diffs", caption="Close All Diff Tabs"),

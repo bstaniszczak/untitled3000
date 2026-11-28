@@ -90,6 +90,13 @@ def _open(frame: Any, path: Path) -> Any:
     return frame.find_view(normalize_path(path))
 
 
+def replace_service(frame: Any, name: str, service: Any) -> None:
+    """Provide a fake in place of a real subsystem's service (the bridge subsystem provides
+    ``claude_targets`` and ``claude_bridge`` itself)."""
+    frame.ext._services.pop(name, None)
+    frame.ext.provide(name, service)
+
+
 @pytest.fixture
 def env(u3k: Any, tmp_path: Path) -> Env:
     root = tmp_path / "proj"
@@ -103,9 +110,9 @@ def env(u3k: Any, tmp_path: Path) -> Env:
     target = make_target(root, "t1")
     targets.add(target)
     terminal, bridge = FakeTerminal(), FakeBridge()
-    u3k.ext.provide("claude_targets", targets)
-    u3k.ext.provide("terminal", terminal)
-    u3k.ext.provide("claude_bridge", bridge)
+    replace_service(u3k, "claude_targets", targets)
+    replace_service(u3k, "terminal", terminal)
+    replace_service(u3k, "claude_bridge", bridge)
     return Env(u3k, view, normalize_path(path), root, targets, target, terminal, bridge)
 
 
@@ -257,7 +264,7 @@ def test_no_terminal_sink_and_no_bridge(u3k: Any, tmp_path: Path) -> None:
     view = _open(u3k, root / "a.py")
     targets = TargetRegistry()
     targets.add(make_target(root, "x"))
-    u3k.ext.provide("claude_targets", targets)
+    replace_service(u3k, "claude_targets", targets)
     view.GotoPos(view.PositionFromLine(1))
     assert u3k.run_command("claude.run_preset", {"name": "Explain this"})
     assert pump(lambda: "Not sent" in u3k.status.GetStatusText(0))
