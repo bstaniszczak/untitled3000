@@ -23,6 +23,10 @@ key basedpyright reads (``workspace/configuration`` section ``python``); servers
 know it ignore it. Without a project venv and without ``python`` on ``PATH`` (which the
 server finds itself) the bundled Python is used, so the standard library resolves.
 
+**Overlays** (:func:`effective_settings` ``overlays``, :func:`merge_overlay`): settings the
+editor adds for one project — e.g. Docker support's ``extraPaths`` for the packages copied
+out of a container — merged over the spec settings without overriding the user's values.
+
 **clangd** (C / C++): a spec whose program is ``clangd`` gets the options of the ``lsp.clangd``
 settings section (:func:`apply_clangd_options`: program path, ``--background-index``,
 ``--header-insertion``, ``--clang-tidy``, ``--query-driver``, ``--compile-commands-dir``,
@@ -286,21 +290,67 @@ def fallback_python(
 
 
 def effective_settings(
-    spec: ServerSpec, root: Path, *, search_path: str | None = None, tools: Path | None = None
+    spec: ServerSpec,
+    root: Path,
+    *,
+    search_path: str | None = None,
+    tools: Path | None = None,
+    overlays: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Spec settings plus ``python.pythonPath`` for Python servers (see module doc)."""
+    """Spec settings plus ``python.pythonPath`` for Python servers (see module doc), then the
+    ``overlays`` (settings the editor adds for this project, e.g. the container packages of
+    Docker support) merged in with :func:`merge_overlay`."""
     settings: dict[str, Any] = _deep_copy(spec.settings)
     if "python" in spec.languages:
         section = settings.get("python")
-        if isinstance(section, dict) and "pythonPath" in section:
-            return settings
-        py = fallback_python(root, search_path=search_path, tools=tools)
-        if py is not None:
-            if not isinstance(section, dict):
-                section = {}
-                settings["python"] = section
-            section["pythonPath"] = str(py)
+        if not (isinstance(section, dict) and "pythonPath" in section):
+            py = fallback_python(root, search_path=search_path, tools=tools)
+            if py is not None:
+                if not isinstance(section, dict):
+                    section = {}
+                    settings["python"] = section
+                section["pythonPath"] = str(py)
+    for overlay in overlays:
+        merge_overlay(settings, _analysis_alias(settings, overlay))
     return settings
+
+
+def merge_overlay(settings: dict[str, Any], overlay: Mapping[str, Any]) -> dict[str, Any]:
+    """Merge ``overlay`` into ``settings`` in place: objects recursively, lists concatenated
+    (the settings' items first, duplicates dropped), and for anything else the value already
+    in ``settings`` wins — the user's own configuration is never overridden."""
+    for key, value in overlay.items():
+        have = settings.get(key)
+        if key not in settings:
+            settings[key] = _deep_copy(value)
+        elif isinstance(have, dict) and isinstance(value, Mapping):
+            merge_overlay(have, value)
+        elif isinstance(have, list) and isinstance(value, list):
+            have.extend(_deep_copy(v) for v in value if v not in have)
+    return settings
+
+
+def _analysis_alias(settings: Mapping[str, Any], overlay: Mapping[str, Any]) -> Mapping[str, Any]:
+    """basedpyright reads ``basedpyright.analysis`` and only without that section the older
+    ``python.analysis``: an overlay's ``basedpyright.analysis`` goes to ``python.analysis``
+    when the settings use only that one (a new ``basedpyright`` section would hide it)."""
+    based = overlay.get("basedpyright")
+    py = settings.get("python")
+    if (
+        not isinstance(based, Mapping)
+        or "analysis" not in based
+        or "basedpyright" in settings
+        or not (isinstance(py, Mapping) and isinstance(py.get("analysis"), Mapping))
+    ):
+        return overlay
+    rest = {k: v for k, v in overlay.items() if k != "basedpyright"}
+    based_rest = {k: v for k, v in based.items() if k != "analysis"}
+    if based_rest:
+        rest["basedpyright"] = based_rest
+    py_overlay = dict(rest.get("python") or {})
+    py_overlay["analysis"] = based["analysis"]
+    rest["python"] = py_overlay
+    return rest
 
 
 def _deep_copy(v: Any) -> Any:

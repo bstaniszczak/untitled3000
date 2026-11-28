@@ -42,7 +42,7 @@ import functools
 import logging
 import time
 from collections import OrderedDict, deque
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -180,6 +180,8 @@ class LspManager:
         # Snapshots readable from any thread (replaced, never mutated).
         self._states: dict[str, ServerState] = {s.name: "stopped" for s in specs}
         self._triggers: dict[str, Triggers] = {}
+        # settings overlays (name → (language, settings tree)), see set_overlay
+        self._overlays: dict[str, tuple[str, Mapping[str, Any]]] = {}
 
     # == GUI-thread API: document sync (non-blocking, ordered) ================================
     def open(self, uri: str, language_id: str, text: str) -> None:
@@ -216,6 +218,16 @@ class LspManager:
         ``workspace/didChangeConfiguration``; command/env/init option changes restart the
         server; removed or disabled servers are stopped."""
         self._post(self._update_specs, list(specs))
+
+    def set_overlay(
+        self, name: str, settings: Mapping[str, Any] | None, *, language: str = "python"
+    ) -> None:
+        """Settings the editor adds for this project to every server of ``language`` (e.g.
+        Docker support's ``extraPaths`` for the container's packages), merged over the
+        spec settings by :func:`~untitled3000.services.lsp.servers.merge_overlay` (the
+        user's values win). ``None`` removes the overlay ``name``. Running servers get
+        ``workspace/didChangeConfiguration`` when their settings change — no restart."""
+        self._post(self._set_overlay, name, settings, language)
 
     def configure(
         self, *, change_debounce: float | None = None, request_timeout: float | None = None
@@ -456,7 +468,7 @@ class LspManager:
             srv.gave_up = True
             self._set_state(srv, "missing", missing_message(srv.name, srv.spec.command[0]))
             return
-        settings = effective_settings(srv.spec, self.root, search_path=self._search_path)
+        settings = self._settings_for(srv.spec)
         client = LanguageClient(srv.spec, argv, self.root, self, settings=settings)
         srv.client = client
         srv.opened = set()
@@ -566,6 +578,39 @@ class LspManager:
         for t in list(self._tasks):
             t.cancel()
 
+    def _settings_for(self, spec: ServerSpec) -> dict[str, Any]:
+        overlays = [
+            tree
+            for _name, (language, tree) in sorted(self._overlays.items())
+            if language in spec.languages
+        ]
+        return effective_settings(spec, self.root, search_path=self._search_path, overlays=overlays)
+
+    @staticmethod
+    def _send_settings(c: LanguageClient, settings: dict[str, Any]) -> None:
+        c.settings = settings
+        params: T.DidChangeConfigurationParams = {"settings": dict(settings)}
+        c.notify("workspace/didChangeConfiguration", params)
+
+    def _set_overlay(self, name: str, settings: Mapping[str, Any] | None, language: str) -> None:
+        old = self._overlays.get(name)
+        if settings is None:
+            self._overlays.pop(name, None)
+        else:
+            self._overlays[name] = (language, settings)
+        affected = {language} | ({old[0]} if old is not None else set())
+        for srv in self._servers.values():
+            c = srv.client
+            if c is None or not affected & set(srv.spec.languages):
+                continue  # not started: the overlay is applied when it starts
+            new = self._settings_for(srv.spec)
+            if new == c.settings:
+                continue
+            if c.running:
+                self._send_settings(c, new)
+            else:  # still starting: its workspace/configuration requests get the new tree
+                c.settings = new
+
     def _update_specs(self, specs: list[ServerSpec]) -> None:
         new = {s.name: s for s in specs}
         for name in list(self._servers):
@@ -592,9 +637,7 @@ class LspManager:
                 old_spec, srv.spec = srv.spec, spec
                 c = srv.ready_client()
                 if c is not None and dict(old_spec.settings) != dict(spec.settings):
-                    c.settings = effective_settings(spec, self.root, search_path=self._search_path)
-                    params: T.DidChangeConfigurationParams = {"settings": dict(c.settings)}
-                    c.notify("workspace/didChangeConfiguration", params)
+                    self._send_settings(c, self._settings_for(spec))
                 if "diagnostics" in spec.disabled_features - old_spec.disabled_features:
                     self._clear_diagnostics(srv)
             servers[spec.name] = srv

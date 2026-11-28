@@ -81,6 +81,7 @@ save(uri, text=None)
 close(uri)
 files_changed([(uri, FileChangeType), ...])   # → didChangeWatchedFiles (registered globs)
 update_specs(specs)                     # settings changed (see below)
+set_overlay(name, settings | None, language="python")  # editor-added settings
 configure(change_debounce=None, request_timeout=None)
 server_states() -> dict[str, ServerState]
 trigger_characters(language_id) -> (completion chars, signature chars)
@@ -188,6 +189,17 @@ routing), `window/workDoneProgress/create`, `workspace/workspaceFolders`; anythi
   when running from source) → the editor's own environment (directory of `sys.executable`)
   → LLVM folders (clangd). Not found → `missing`, no retries. `ServerDetails.bundled` marks
   a server that runs from the bundle (details tab: `source: bundled with the editor`).
+- **Settings overlays** (`set_overlay(name, tree, language=…)`): settings the editor
+  adds for one project on top of the spec — Docker support puts the copied container
+  packages into `basedpyright.analysis.extraPaths` this way (Docker support, `docs/dev/docker.md`).
+  `servers.merge_overlay`: objects merge recursively, lists are concatenated (the
+  spec's items first, no duplicates), for anything else the spec's value wins. An
+  overlay's `basedpyright.analysis` goes to `python.analysis` when the spec uses only
+  that older section (basedpyright reads `python.analysis` only without a
+  `basedpyright.analysis`). Several overlays apply in name order. A change re-sends
+  the settings with `workspace/didChangeConfiguration` (a server still starting gets
+  them in its `workspace/configuration` answers) — no restart; basedpyright re-reads
+  its configuration and re-resolves the imports.
 - Python servers get `python.pythonPath` in their settings (unless set) — the key
   basedpyright reads via `workspace/configuration`: the project venv's interpreter; without
   one nothing when `python` is on `PATH` (the server finds it), else the bundled Python
