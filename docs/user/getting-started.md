@@ -142,8 +142,9 @@ after big changes made outside the editor.
   when you switch back. **Project: Close Folder** returns to the scratch workspace (no project).
 - **Hot exit** (`session.hot_exit`, on by default): closing the window doesn't ask about
   unsaved files — they are kept in the session and restored, still marked ●, next time.
-  The disk files are not touched. With hot exit off you get the usual *Save / Don't Save*
-  question.
+  The disk files are not touched. Untitled tabs come back with their text and their name
+  (a git diff tab stays *a.py (diff)*). With hot exit off you get the usual *Save / Don't
+  Save* question.
 - Restored tabs keep their **undo history**: Ctrl+Z after a restart takes back the edits made
   before it (and Ctrl+Y redoes what you had undone); undo back to the saved state and the ●
   disappears. Up to `session.undo_history_mb` (4 MB) of edits per tab are kept, oldest

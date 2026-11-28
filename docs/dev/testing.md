@@ -17,6 +17,15 @@
 - Keyboard focus is unreliable in tests (the window may not be in the foreground) —
   monkeypatch `frame.context_keys` to force `editor_focus` (see `_editor_focused`), or call
   commands directly with `frame.run_command(...)`.
+- Window **activation** is not the test's either: the quick panel closes when it is
+  deactivated and the focus is elsewhere, and under load a late activation (the new main
+  frame's own) can close it at a random point. Don't `pump` for state that is set
+  synchronously (`palette.IsShown()` right after a command) — `pump` dispatches pending
+  events before it checks — and when a test needs the panel to stay open, neutralise
+  `QuickPanel._maybe_dismiss` (see `tests/ui/test_folder_picker.py`).
+- Background results that a test wants to arrive *late* come from a gated fake (a
+  `threading.Event` the fake waits on in an executor), released by the test, then
+  `pump(until the result was handled)` — never a fixed `pump(lambda: False, timeout=…)`.
 - Feed synthetic key events with `wx.KeyEvent(wx.wxEVT_CHAR_HOOK)` +
   `frame._on_char_hook(evt)` to test routing; real typing (incl. AltGr) only in
   `tests/manual/keys_typing.py`.

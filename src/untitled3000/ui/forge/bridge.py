@@ -86,6 +86,7 @@ class ReviewDoc:
     mapping_key: tuple[str, int, int] | None = None  # what the running mapping is for
     margin_keep: int | None = None
     handler: Callable[[stc.StyledTextEvent], None] | None = None
+    zoom_handler: Callable[[stc.StyledTextEvent], None] | None = None
     defined: bool = False
 
 
@@ -328,12 +329,27 @@ class ForgeBridge:
         def on_margin(evt: stc.StyledTextEvent, d: ReviewDoc = doc) -> None:
             self._on_margin(d, evt)
 
+        def on_zoom(evt: stc.StyledTextEvent, d: ReviewDoc = doc) -> None:
+            evt.Skip()
+            self.app.dispatcher.post(lambda: self._zoomed(d))
+
         doc.handler = on_margin
+        doc.zoom_handler = on_zoom
         view.Bind(stc.EVT_STC_MARGINCLICK, on_margin)
+        view.Bind(stc.EVT_STC_ZOOM, on_zoom)
         decor.define(view, self.app.theme)
         doc.defined = True
         self.docs[id(view)] = doc
         return doc
+
+    def _zoomed(self, doc: ReviewDoc) -> None:
+        """Bubbles + margin at the new zoom (Scintilla does not scale marker images)."""
+        view = doc.view
+        if not view or self.docs.get(id(view)) is not doc:
+            return
+        decor.define_marker(view, self.app.theme)
+        if doc.margin_keep is not None:
+            doc.margin_keep = decor.show_margin(view, doc.margin_keep)
 
     def _drop(self, doc: ReviewDoc) -> None:
         self.docs.pop(id(doc.view), None)
@@ -346,6 +362,8 @@ class ForgeBridge:
         view.SetMarginSensitive(MARGIN_SYMBOLS, False)
         if doc.handler is not None:
             view.Unbind(stc.EVT_STC_MARGINCLICK, handler=doc.handler)
+        if doc.zoom_handler is not None:
+            view.Unbind(stc.EVT_STC_ZOOM, handler=doc.zoom_handler)
 
     def _map(
         self,

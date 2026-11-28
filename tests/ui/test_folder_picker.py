@@ -7,7 +7,9 @@ existence check is replaced where paths don't exist.
 
 from __future__ import annotations
 
+import asyncio
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,7 @@ from untitled3000.core.settings import parse_settings_object
 from untitled3000.core.wsl import Distro
 from untitled3000.services import wsl as wsl_service
 from untitled3000.ui import folder_picker
+from untitled3000.ui.palette import QuickPanel
 
 UBUNTU = Distro("Ubuntu-22.04", running=True, homes=("me",))
 
@@ -44,10 +47,21 @@ def distros(monkeypatch: pytest.MonkeyPatch) -> list[Distro]:
     return found
 
 
+@pytest.fixture(autouse=True)
+def _panel_keeps_focus(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The quick panel closes when it is deactivated and the focus is elsewhere
+    (``QuickPanel._maybe_dismiss``). Activation is the desktop's, not the test's: under load
+    the new main frame's own activation can arrive after the panel was shown and close it
+    at a random point (the pump dispatches it before checking anything). These tests are
+    about the picker's entries, so focus loss leaves the panel open here."""
+    monkeypatch.setattr(QuickPanel, "_maybe_dismiss", lambda self: None)
+
+
 def _show_picker(u3k: Any) -> Any:
     assert u3k.run_command("project.open_folder")
-    assert pump(lambda: u3k.palette is not None and u3k.palette.IsShown())
-    return u3k.palette
+    panel = u3k.palette
+    assert panel is not None and panel.IsShown()  # shown synchronously: nothing to wait for
+    return panel
 
 
 def _choose(panel: Any, kind: str, title_part: str = "") -> None:
@@ -198,12 +212,24 @@ def test_open_folder_with_path_opens_the_project(u3k: Any, tmp_path: Path) -> No
 
 
 def test_late_wsl_results_do_not_touch_a_reused_panel(
-    u3k: Any, monkeypatch: pytest.MonkeyPatch, distros: list[Distro]
+    u3k: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    panel = _show_picker(u3k)
-    # another picker takes the panel over before the WSL results arrive
-    panel.show([], lambda it: None)
-    assert not panel.replace_items([], owner=lambda it: None)
-    pump(lambda: False, timeout=0.2)
-    assert panel.items == []
+    release = threading.Event()
+
+    async def late(**kw: Any) -> list[Distro]:  # answers only when the test says so
+        await asyncio.get_running_loop().run_in_executor(None, release.wait, 10)
+        return [UBUNTU]
+
+    monkeypatch.setattr(wsl_service, "list_distros", late)
+    try:
+        panel = _show_picker(u3k)
+        assert [it.payload.kind for it in panel.items] == ["browse"]  # discovery running
+        # another picker takes the panel over before the WSL results arrive
+        panel.show([], lambda it: None)
+        assert not panel.replace_items([], owner=lambda it: None)
+    finally:
+        release.set()  # (a failed assertion must not leave the fake waiting)
+    # the results arrive (they are cached for the next picker) but the panel is left alone
+    assert pump(lambda: u3k.app.wsl_distros == [UBUNTU])
+    assert panel.IsShown() and panel.items == []
     panel.dismiss()

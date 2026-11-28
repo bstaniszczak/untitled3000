@@ -408,8 +408,11 @@ text, so `MarkerLineFromHandle` is the thread's line after edits, without remapp
 `paint(doc)` groups the visible items (resolved ones only with `show_resolved()`) by anchor
 line and builds one annotation per line (`model.thread_lines` → `model.annotation` = text +
 a styles string, one style byte per UTF-8 byte, lines padded to one width) plus the bubble
-marker (23) in `MARGIN_SYMBOLS` (widened to 14 px when narrower, restored afterwards; made
-sensitive — a click on a line without a thread still selects the line).
+marker (23) in `MARGIN_SYMBOLS` (widened to `decor.margin_width` — 14 px at the normal
+zoom — when narrower, restored afterwards; made sensitive — a click on a line without a
+thread still selects the line). Scintilla does not scale marker images, so
+`EVT_STC_ZOOM` re-renders the bubble at the new text height (`decor.define_marker`) and
+the widened margin follows the zoom both ways.
 `ReviewDoc.key = (repository, version, number)` avoids remapping when nothing changed;
 `remap(view)` forces it (after Apply Suggestion).
 

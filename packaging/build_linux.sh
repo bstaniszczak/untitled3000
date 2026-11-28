@@ -13,7 +13,8 @@
 # builds it from the sdist once, ~6 min, then reuses its cache) -> PyInstaller onedir ->
 # bundled tools (ruff, basedpyright + Node.js, standalone Python, ripgrep:
 # packaging/bundle_tools.py) into _internal/tools + a glibc check of every ELF file in them ->
-# AppDir (AppRun, .desktop, icon) -> appimagetool (downloaded once into the tools dir) ->
+# AppDir (AppRun, .desktop, icon) -> appimagetool + type2 runtime (pinned versions, SHA-256
+# checked, downloaded once into the tools dir) ->
 # dist/:
 #   untitled3000-<version>-linux-x86_64.AppImage        release copy (+ .zsync for updates)
 #   Untitled3000-x86_64.AppImage                        the same file under the name users keep
@@ -22,7 +23,8 @@
 #   U3K_LINUX_BUILD_DIR      work dir on a Linux file system (default ~/.cache/untitled3000-build)
 #   U3K_LINUX_VENV           virtual environment (default <build dir>/venv); never the repo's
 #                            .venv, which belongs to Windows when the repo lives on /mnt/<drive>
-#   APPIMAGETOOL             an appimagetool to use instead of downloading one
+#   APPIMAGETOOL             an appimagetool to use instead of downloading the pinned one
+#                            (the pinned type2 runtime is used either way)
 #   U3K_APPIMAGE_UPDATE_INFO update information embedded in the AppImage (default: GitHub
 #                            releases of mstaniszczak/untitled3000; empty = none)
 #   U3K_SKIP_SELFTEST=1      do not run the built AppImage's --self-test (needs a display)
@@ -112,20 +114,44 @@ sed "s/@VERSION@/$VERSION/; s/@DATE@/$(date +%Y-%m-%d)/" packaging/linux/untitle
     > "$APPDIR/usr/share/metainfo/untitled3000.appdata.xml"
 
 step "appimagetool"
-TOOL="${APPIMAGETOOL:-$TOOLS/appimagetool-x86_64.AppImage}"
-if [ ! -x "$TOOL" ]; then
-    echo "downloading appimagetool into $TOOLS"
-    curl -fL --retry 3 -o "$TOOL.part" \
-        https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-    chmod +x "$TOOL.part"
-    mv "$TOOL.part" "$TOOL"
+# Pinned releases, verified by SHA-256 (GitHub's asset digests, checked against a download):
+# never the moving "continuous" builds. appimagetool would download the newest type2 runtime
+# on every run, so the runtime is pinned too and passed with --runtime-file.
+APPIMAGETOOL_VERSION=1.9.1
+APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+RUNTIME_VERSION=20251108
+RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+
+# fetch URL FILE SHA256: download once into the tools dir; a cached copy is re-verified
+fetch() {
+    local url="$1" file="$2" sha="$3"
+    if [ -f "$file" ] && echo "$sha  $file" | sha256sum --check --status; then
+        return
+    fi
+    echo "downloading $url"
+    curl -fL --retry 3 -o "$file.part" "$url"
+    echo "$sha  $file.part" | sha256sum --check --status \
+        || { rm -f "$file.part"; die "SHA-256 mismatch for $url"; }
+    mv "$file.part" "$file"
+}
+
+if [ -n "${APPIMAGETOOL:-}" ]; then
+    TOOL="$APPIMAGETOOL"
+else
+    TOOL="$TOOLS/appimagetool-$APPIMAGETOOL_VERSION-x86_64.AppImage"
+    fetch "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage" \
+        "$TOOL" "$APPIMAGETOOL_SHA256"
+    chmod +x "$TOOL"
 fi
+RUNTIME="$TOOLS/runtime-$RUNTIME_VERSION-x86_64"
+fetch "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_VERSION/runtime-x86_64" \
+    "$RUNTIME" "$RUNTIME_SHA256"
 RELEASE_NAME="untitled3000-$VERSION-linux-x86_64.AppImage"
 UPDATE_INFO="${U3K_APPIMAGE_UPDATE_INFO-gh-releases-zsync|mstaniszczak|untitled3000|latest|untitled3000-*-linux-x86_64.AppImage.zsync}"
 OUT="$BUILD/out"
 rm -rf "$OUT"
 mkdir -p "$OUT"
-args=(--no-appstream)
+args=(--no-appstream --runtime-file "$RUNTIME")
 [ -n "$UPDATE_INFO" ] && args+=(-u "$UPDATE_INFO")
 # FUSE is not needed to *build*: let the tool extract itself when libfuse2 is missing
 if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
