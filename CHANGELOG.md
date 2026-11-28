@@ -21,6 +21,13 @@ minor versions may still change settings, commands and the plugin API.
   presets (Explain, Where is it used, Write tests, Refactor, Document — your own in
   `claude.prompt_presets`), *Ask Claude…* (Ctrl+Shift+A) with a prompt box, and *Mention
   Selection*; prompts go to Claude Code when it is waiting for input.
+- **Docker: container packages for code intelligence**: in a docker compose project whose
+  Python packages live only in the image, *Docker: Refresh Container Python Packages*
+  copies them (site-packages without bytecode) to a local cache and basedpyright uses them
+  at once — imports resolve and go to definition opens the library's files. The copy is
+  refreshed by itself when the service's image changes (after you copied once) and by hand
+  after a `pip install` into a running container; a one-time hint offers it when imports do
+  not resolve. Works for projects on Windows, inside WSL, on Linux and macOS.
 
 ## [0.1.1] - 2026-11-28
 

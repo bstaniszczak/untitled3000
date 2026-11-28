@@ -18,6 +18,7 @@
 16. [Claude actions: ask Claude Code about the code at the caret](claude-actions.md)
 17. [Terminal and Claude Code](terminal.md)
 18. [Claude Code: the IDE bridge (selection, diffs, diagnostics)](claude-code.md)
+19. [Docker: container packages for code intelligence](docker.md)
 
 Reference (generated): [commands](reference/commands.md) ·
 [default key bindings](reference/keybindings.md) · [settings](reference/settings.md)

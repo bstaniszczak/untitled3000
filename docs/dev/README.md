@@ -103,7 +103,8 @@ The editor area (our own tab bar, tab groups / splits, drag & drop):
 [editor-tabs](editor-tabs.md).
 
 Language servers (LSP client stack, positions contract, routing, adding a server):
-[lsp](lsp.md).
+[lsp](lsp.md). Docker support's container packages for basedpyright (discovery, copy,
+cache, overlay, the debugger's lookup): [docker](docker.md).
 
 Markdown preview (rendering engine, WebView page, JS API, CSP):
 [markdown-preview](markdown-preview.md).

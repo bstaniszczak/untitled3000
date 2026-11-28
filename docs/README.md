@@ -31,6 +31,8 @@
 - [Importing settings from other editors](user/importing-settings.md) — from Sublime Text:
   settings, per-syntax settings, key bindings and colour schemes (`.sublime-color-scheme`,
   `.tmTheme`), with a preview of every change; mapping tables and limits
+- [Docker](user/docker.md) — docker compose projects: the container's Python packages
+  copied for code intelligence (refreshing the copy, disk space, the cache folder)
 - [Projects inside WSL](user/wsl.md) — opening `\\wsl.localhost\…` folders, git and `glab`
   running inside the distribution, `gh`, language servers, what is not supported yet
 - [C and C++](user/cpp.md) — clangd (`compile_commands.json`, CMake, ESP-IDF / cross
@@ -67,6 +69,9 @@
 - [Sessions, hot exit, undo history and pane layouts](dev/sessions.md)
 - [Editor tabs and tab groups](dev/editor-tabs.md) — the owner-drawn tab bar, splits, drag
 - [Language servers (LSP client)](dev/lsp.md) — incl. clangd
+- [Docker support](dev/docker.md) — the container's packages for the language servers:
+  discovery, the copy (`docker cp … -`), the cache, overlays, the `docker_sitepackages`
+  service
 - [Markdown preview](dev/markdown-preview.md)
 - [Git service and UI](dev/git.md)
 - [Debugger (DAP client and UI)](dev/debugger.md) — incl. C / C++ (lldb-dap, gdb, `build`)

@@ -153,5 +153,14 @@ from there:
 A `[tool.basedpyright]` section in `pyproject.toml` (or `pyrightconfig.json`) in the project
 takes precedence over these editor settings.
 
+## Packages that live in a Docker container
+
+A docker compose project whose packages exist only in its image (no local `.venv`) can
+have them copied to a local cache: **Docker: Refresh Container Python Packages**.
+basedpyright then resolves the imports and go to definition opens the library files. The
+copy has to be refreshed when the packages change — automatically after a rebuild, by hand
+after a `pip install` into a running container. Details, disk space and where the cache
+lives: [Docker → Language servers and container packages](docker.md#language-servers-and-container-packages).
+
 **LSP: Restart Language Servers** restarts the current project's servers (after installing
 packages or changing their configuration files).
