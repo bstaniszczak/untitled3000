@@ -12,12 +12,15 @@ timeouts and error texts are the same everywhere.
 * :meth:`DockerCli.config` / :meth:`DockerCli.ps` — parsed compose config / containers.
 * :meth:`DockerCli.stream` — a long-running command (``logs -f``, ``events``, ``build``)
   as batches of decoded lines; leaving the ``async for`` (or cancelling) kills the tree.
+* :meth:`DockerCli.stream_bytes` — the same for binary output (``cp <ctr>:<path> -`` = a tar
+  archive on stdout), raw chunks.
 
 Never starts, stops or changes anything by itself — callers decide.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -153,6 +156,38 @@ class DockerCli:
             assert proc.stdout is not None
             async for batch in process.iter_lines(proc.stdout):
                 yield [b.decode("utf-8", "replace") for b in batch]
+
+    async def stream_bytes(
+        self, args: Sequence[str], *, chunk_size: int = 1 << 16
+    ) -> AsyncIterator[bytes]:
+        """Raw stdout chunks of ``docker <args>`` (binary: ``cp <ctr>:<path> -`` writes a tar
+        archive), stderr collected on the side. After the last chunk a non-zero exit raises
+        :class:`DockerError` with the CLI's first stderr line. Leaving the ``async for``
+        early (or cancelling) kills the process tree."""
+        argv, cwd = self.argv(args)
+        if not self.place.in_wsl and shutil.which(argv[0]) is None:
+            raise DockerError("docker not found — is Docker installed?")
+        try:
+            async with process.running(argv, cwd=cwd, env=self._env()) as proc:
+                assert proc.stdout is not None and proc.stderr is not None
+                err_task = asyncio.ensure_future(proc.stderr.read())  # never let it fill up
+                try:
+                    while True:
+                        chunk = await proc.stdout.read(chunk_size)
+                        if not chunk:
+                            break
+                        yield chunk
+                    err = (await err_task).decode("utf-8", "replace")
+                    rc = await proc.wait()
+                finally:
+                    err_task.cancel()
+        except OSError as e:
+            raise DockerError(f"docker could not start: {e}") from None
+        if rc != 0:
+            reason = _first_line(err) or f"exit code {rc}"
+            raise DockerError(
+                f"docker {' '.join(args[:2])} failed: {reason}", returncode=rc, stderr=err
+            )
 
     # -- queries ---------------------------------------------------------------------------
     async def detect(self) -> DockerInfo:

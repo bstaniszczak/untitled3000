@@ -10,7 +10,9 @@ The state file (written by the test) maps a command key to a response::
 The key is the arguments joined by spaces, after dropping ``-f <file>`` / ``--profile <p>``
 pairs; a missing key answers rc 1 "unknown command". ``lines`` + ``delay`` stream output
 line by line (``"forever": true`` keeps the last line repeating — for ``-f`` streams that
-must be killed). Used by the Docker support tests; never talks to a real engine.
+must be killed); ``"stdout_file": <path>`` writes that file's bytes unchanged (binary output
+such as ``cp <ctr>:<path> -``, a tar archive). Used by the Docker support tests; never
+talks to a real engine.
 """
 
 from __future__ import annotations
@@ -54,6 +56,10 @@ def main(argv: list[str]) -> int:
             if not resp.get("forever"):
                 break
             lines = lines[-1:]
+    if "stdout_file" in resp:
+        sys.stdout.flush()
+        sys.stdout.buffer.write(Path(resp["stdout_file"]).read_bytes())
+        sys.stdout.buffer.flush()
     sys.stdout.write(resp.get("stdout", ""))
     sys.stderr.write(resp.get("stderr", ""))
     return int(resp.get("rc", 0))
