@@ -19,6 +19,10 @@
   push, merge conflicts
 - [Debugging](user/debugging.md) — breakpoints (conditions, logpoints), stepping, the debug
   panes and console, launch configurations (`.untitled/launch.json`), pytest / Django, attach
+- [Docker](user/docker.md) — debugging Python in a docker compose container: templates
+  (Django `runserver --noreload`, pytest, a script), "Run Service in Debug Mode" (a
+  generated override, the debug port on 127.0.0.1 only), `pathMappings` from the bind
+  mounts, WSL projects, library code, a missing debugpy
 - [Terminal and Claude Code](user/terminal.md) — terminals in a pane (PowerShell, WSL, your
   shell, your own profiles), keys and copy / paste, Claude Code, WSL projects (shell and
   Claude Code inside the distribution), terminals that keep running across project switches
@@ -70,6 +74,9 @@
 - [Markdown preview](dev/markdown-preview.md)
 - [Git service and UI](dev/git.md)
 - [Debugger (DAP client and UI)](dev/debugger.md) — incl. C / C++ (lldb-dap, gdb, `build`)
+- [Docker support](dev/docker.md) — debugging in a container: the `"docker"` launch block,
+  the override, waiting for debugpy (`/proc/net/tcp`), `clientOS`, the bridge hooks, the
+  optional `docker_sitepackages` lookup, tests (fake docker, opt-in real engine)
 - [Integrated terminal](dev/terminal.md) — PTYs (ConPTY / openpty, job objects), xterm.js
   view, profiles and launches, keys, pinned terminals, Claude Code targets, PromptSink
 - [MicroPython service and UI](dev/micropython.md)
