@@ -86,6 +86,56 @@ change), with the threads shown inline (see *Review comments in the editor*).
 version of the code) opens at the line it was made on, mapped to today's file, with a note
 in the status bar.
 
+## Review requests waiting for you
+
+The editor looks for pull / merge requests **waiting for your review** in the background —
+on every GitHub and GitLab host your `gh` / `glab` is logged in to, across **all**
+repositories, not just the open one. *Waiting* means: it is open, you are a requested
+reviewer, and you have no current review or approval of your own. When the author asks you
+again (a re-request, e.g. after new commits), it is waiting again.
+
+- **The counter** in the status bar, `3 to review`, counts them across all repositories (it
+  takes no room while nothing waits). Click it for a menu: *Show the N Waiting Here* (the
+  ones of this repository in the pane), *All Waiting for My Review…*, *Refresh Review
+  Requests*.
+- **In the Pull / Merge Requests pane**, the ones of this repository come right after the
+  current branch's, **bold** and marked ◆ — also when they are not on the loaded page (with
+  the *Open* and *Review requested* filters). The filter **Waiting for my review** shows only
+  them, and the caption says how many (`Pull Requests (2 to review)`).
+- **Code Review: Go to Review Request Waiting for Me…** — a quick panel with all of them
+  (repository, number, title; author, why, when). One of this repository opens in the pane,
+  one of another repository in the browser. **Code Review: Show Pull Requests Waiting for
+  My Review** shows the pane with the filter; **Code Review: Refresh Review Requests**
+  looks now.
+- **A notification** when a new one starts waiting is off by default:
+  `forge.review_notify: "status"` shows a notice in the status bar (click it for the quick
+  panel), `"desktop"` also a desktop notification. The first look after the editor starts
+  only learns what is there and announces nothing.
+
+How it decides, per host:
+
+- **GitHub**: one search, `review-requested:@me` — requests to **you and to your teams**
+  (`forge.review_team_requests: false` = only requests to you personally,
+  `user-review-requested:@me`). A request to you personally always counts (GitHub removes
+  it when you submit a review and adds it again when you are re-requested). A request only
+  through a team does not count once your latest review (approve, request changes or
+  comment) is at the pull request's current commit.
+- **GitLab** (gitlab.com and self-hosted, the hosts `glab` is logged in to): the merge
+  requests that list you as a reviewer, then your reviewer state (*reviewed*, *requested
+  changes* and *approved* = done; a re-request makes it *unreviewed* again) and your
+  approval — an approval that a push reset counts as waiting again. Older GitLab versions
+  without reviewer states: waiting until you approve.
+
+It runs every `forge.review_poll_seconds` (default 300 = 5 minutes, at least 60; 0 = never),
+starting a few seconds after the window opens — never while it starts. It uses your CLI
+login only. GitLab answers *not modified* to an unchanged list, so a quiet inbox costs one
+small request per host. When a host fails (offline, rate limited, server error) the editor
+waits longer before trying it again (twice as long each time, at most an hour) and keeps the
+last answer. When `gh` / `glab` is missing or not logged in, it simply does not look there:
+no error dialog; **Code Review: Go to Review Request Waiting for Me…** says why in the
+status bar. For a project inside WSL, the
+distribution's `glab` (and `gh` with `forge.gh_wsl_mode: "inside"`) is used too.
+
 ## Creating a pull / merge request
 
 **Code Review: Create Pull Request…** (or *Create…* in the pane) opens a dialog for the
@@ -194,6 +244,9 @@ not what reviewers see) — the status bar says why. Comments on the pull reques
 | `forge.status_bar` | `true` | show the current branch's pull / merge request in the status bar (loads it in the background) |
 | `forge.threads_in_editor` | `"full"` | review threads below their lines: `"full"`, `"compact"`, `"off"` |
 | `forge.show_resolved_threads` | `false` | also show resolved threads in the editor |
+| `forge.review_poll_seconds` | `300` | how often to look for review requests waiting for you (at least 60; 0 = never) |
+| `forge.review_team_requests` | `true` | GitHub: also requests to your teams; `false` = only to you personally |
+| `forge.review_notify` | `"off"` | announce a new one: `"off"`, `"status"` (status bar) or `"desktop"` (also a desktop notification) |
 
 Every `gh` / `glab` command the editor runs is listed with the git commands
 ("Git: Show Git Commands"), so you can see exactly what was done.

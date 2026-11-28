@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     )
     from untitled3000.ui.app import Application
     from untitled3000.ui.forge import model
+    from untitled3000.ui.forge.inbox import InboxController
     from untitled3000.ui.forge.model import ForgeStatus, Problem
     from untitled3000.ui.git.hub import RepoState
 
@@ -91,6 +92,7 @@ class ForgeHub:
         self.states: dict[str, ForgeState] = {}
         self.listeners: list[Listener] = []
         self._service: ForgeService | None = None
+        self._inbox: InboxController | None = None
         # tests: the fake gh / glab (services/forge/fake.py) instead of the real CLIs
         self.gh_argv: Sequence[str] | None = None
         self.glab_argv: Sequence[str] | None = None
@@ -123,12 +125,23 @@ class ForgeHub:
             )
         return self._service
 
+    @property
+    def inbox(self) -> InboxController:
+        """Review requests waiting for me, across repositories (``ui/forge/inbox.py``)."""
+        if self._inbox is None:
+            from untitled3000.ui.forge.inbox import InboxController
+
+            self._inbox = InboxController(self)
+        return self._inbox
+
     def use_cli(
         self, *, gh_argv: Sequence[str] | None = None, glab_argv: Sequence[str] | None = None
     ) -> None:
         """Replace the CLIs (tests: the fakes); forgets every opened repository."""
         self.gh_argv, self.glab_argv = gh_argv, glab_argv
         self._service = None
+        if self._inbox is not None:
+            self._inbox.service_reset()
         for fs in self.states.values():
             self._reset(fs)
 
@@ -148,6 +161,8 @@ class ForgeHub:
             return
         if self._service is not None:
             self._service.update_settings(self.settings())
+        if self._inbox is not None:
+            self._inbox.settings_changed()
         for fs in self.states.values():
             if fs.status != "ok" or not self.enabled():
                 self._reset(fs)
@@ -238,6 +253,8 @@ class ForgeHub:
             if changed or repo0 is None:
                 fs.version += 1
             self._notify(fs)
+            if repo0 is None and self._inbox is not None:
+                self._inbox.logged_in()  # e.g. logged in since the inbox found no host
             if on_done is not None:
                 on_done(fs)
             self._again_check(fs)
@@ -322,3 +339,5 @@ class ForgeHub:
     def shutdown(self) -> None:
         self.closed = True
         self.listeners.clear()
+        if self._inbox is not None:
+            self._inbox.shutdown()

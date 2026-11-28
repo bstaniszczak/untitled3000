@@ -21,6 +21,12 @@ minor versions may still change settings, commands and the plugin API.
   presets (Explain, Where is it used, Write tests, Refactor, Document — your own in
   `claude.prompt_presets`), *Ask Claude…* (Ctrl+Shift+A) with a prompt box, and *Mention
   Selection*; prompts go to Claude Code when it is waiting for input.
+- **Review requests waiting for you**: pull / merge requests waiting for your review on
+  every GitHub and GitLab host your `gh` / `glab` is logged in to, checked in the
+  background (every 5 minutes by default). A status-bar counter covers all repositories
+  (click for a quick panel); in the Pull / Merge Requests pane they come first, in bold,
+  with a *Waiting for my review* filter. A notification for new ones is available
+  (`forge.review_notify`, off by default).
 
 ## [0.1.1] - 2026-11-28
 
