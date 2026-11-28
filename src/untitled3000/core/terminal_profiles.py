@@ -12,7 +12,14 @@ variables, a name and an icon. ``kind`` adds behaviour:
 * ``claude`` — Claude Code: the real ``claude`` CLI, a
   :class:`~untitled3000.core.claude_target.ClaudeTarget` the IDE bridge can find; for a
   project inside WSL the distribution's own ``claude`` through the login shell (so an npm /
-  nvm / native install on the login ``PATH`` is found).
+  nvm / native install on the login ``PATH`` is found);
+* ``compose`` — a shell (or ``args``: a command) inside a docker compose service:
+  ``docker compose exec -w <container folder> <service> bash`` (``sh`` when the image has
+  no bash; ``compose run --rm`` when the service is not running). The service and folder
+  are only known after asking docker (``compose config`` / ``ps``), so the Docker support
+  resolves such a profile into a :class:`ComposeLaunch` (:func:`compose_command`) before
+  :func:`plan_launch`; it runs where the project lives (inside the project's distribution
+  for a project inside WSL), in the project folder (the compose project).
 
 ``run_in`` overrides where a profile runs: ``auto`` (above), ``windows`` (a Windows program
 even for a WSL project) or ``wsl`` (inside ``distro`` even for a project on a Windows drive,
@@ -29,19 +36,31 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from untitled3000.core.claude_target import ClaudeTarget, LaunchSpec, launch_spec, make_target
 from untitled3000.core.paths import wsl_parts
 from untitled3000.platform import IS_MACOS, IS_WINDOWS
 
-type ProfileKind = Literal["shell", "wsl", "claude"]
-type RunIn = Literal["auto", "windows", "wsl"]
+if TYPE_CHECKING:
+    from untitled3000.core.docker import ContainerMapper
 
-KINDS: tuple[ProfileKind, ...] = ("shell", "wsl", "claude")
+type ProfileKind = Literal["shell", "wsl", "claude", "compose"]
+type RunIn = Literal["auto", "windows", "wsl"]
+type ComposeMode = Literal["exec", "run"]
+
+KINDS: tuple[ProfileKind, ...] = ("shell", "wsl", "claude", "compose")
+
+#: What a compose terminal runs without ``args``: bash, or sh when the image has no bash
+#: (``python:*-slim`` has bash, ``alpine`` only sh).
+SHELL_FALLBACK = (
+    "sh",
+    "-c",
+    "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi",
+)
 PLATFORMS = ("windows", "linux", "macos")
 _ID = re.compile(r"^[a-z0-9_]+$")
 
@@ -81,6 +100,7 @@ class Profile:
     run_in: RunIn = "auto"
     distro: str = ""
     enabled: bool = True
+    service: str = ""  # compose: the service ("" = the project's default service)
 
     def available_on(self, platform: str) -> bool:
         return self.enabled and (not self.platforms or platform in self.platforms)
@@ -142,6 +162,7 @@ def parse_profiles(obj: Any) -> tuple[dict[str, Profile], list[str]]:
             run_in=run_in,
             distro=str(raw.get("distro") or ""),
             enabled=raw.get("enabled", True) is not False,
+            service=str(raw.get("service") or "").strip(),
         )
     return out, errors
 
@@ -192,7 +213,7 @@ def default_profile_id(
     for pid in ("powershell",) if plat == "windows" else ("shell",):
         if ok(pid):
             return pid
-    shells = [p for p in available(profiles, plat) if p.kind != "claude"]
+    shells = [p for p in available(profiles, plat) if p.kind not in ("claude", "compose")]
     first = shells[0] if shells else next(iter(available(profiles, plat)), None)
     return first.id if first is not None else None
 
@@ -255,6 +276,59 @@ def resolve_cwd(profile: Profile, folder: Path, project_root: Path | None) -> Pa
     return p
 
 
+# == compose =================================================================================
+@dataclass(frozen=True, slots=True)
+class ComposeLaunch:
+    """A ``compose`` profile resolved for one terminal: ``program`` + ``args`` is the whole
+    command line (``docker compose … exec -w /app web sh -c …``)."""
+
+    service: str
+    args: tuple[str, ...]  # everything after the program
+    program: str = "docker"  # looked up on PATH for host projects; "docker" inside WSL
+    workdir: str = ""  # the container folder ("" = the service's own)
+    mode: ComposeMode = "exec"
+    title: str = ""  # the terminal tab's label
+
+
+def compose_command(
+    compose_args: Sequence[str],
+    service: str,
+    command: Sequence[str] = (),
+    *,
+    workdir: str = "",
+    mode: ComposeMode = "exec",
+    env: Mapping[str, str] | None = None,
+) -> list[str]:
+    """The docker arguments of a compose terminal (after the ``docker`` program).
+
+    ``compose_args`` is the ``compose [-f …] [--profile …]`` head
+    (``DockerCli.compose_args()``); ``mode`` ``exec`` runs in the service's running
+    container, ``run`` in a new one removed afterwards (``run --rm``: the service is not
+    running); ``command`` defaults to :data:`SHELL_FALLBACK`; ``env`` goes into the
+    container (``-e NAME=value``); ``workdir`` = ``-w`` (``""`` = the service's
+    ``working_dir``)."""
+    if not service:
+        raise ValueError("a compose terminal needs a service")
+    out = [*compose_args, "exec"] if mode == "exec" else [*compose_args, "run", "--rm"]
+    if workdir:
+        out += ["-w", workdir]
+    for k, v in (env or {}).items():
+        out += ["-e", f"{k}={v}"]
+    return [*out, service, *(command or SHELL_FALLBACK)]
+
+
+def compose_workdir(
+    mapper: ContainerMapper | None, folder: str | os.PathLike[str] | None, working_dir: str = ""
+) -> str:
+    """``-w`` of a compose terminal: the container path of ``folder`` (the current folder)
+    when a bind mount covers it, else the service's ``working_dir`` (``""`` = none)."""
+    if mapper is not None and folder is not None:
+        inside = mapper.to_container(folder)
+        if inside:
+            return inside
+    return working_dir
+
+
 @dataclass(frozen=True, slots=True)
 class LaunchPlan:
     """How one terminal starts: its target (where it runs) and the PTY launch."""
@@ -279,6 +353,7 @@ def plan_launch(
     target: ClaudeTarget | None = None,
     env_via: Literal["argv", "wslenv"] = "argv",
     is_windows: bool = IS_WINDOWS,
+    compose: ComposeLaunch | None = None,
 ) -> LaunchPlan:
     """The launch of ``profile``.
 
@@ -286,9 +361,15 @@ def plan_launch(
     the file system); without it the first alternative is used. ``target`` is the latest
     version of a Claude Code target (completed by the IDE bridge: its environment is merged
     in by :func:`~untitled3000.core.claude_target.launch_spec`); otherwise the target is
-    made here (:func:`plan_target`). Raises ``ValueError`` for impossible combinations
-    (e.g. ``run_in: "wsl"`` without a distribution on a Windows drive).
+    made here (:func:`plan_target`). ``compose`` is the resolved command of a ``compose``
+    profile (required for that kind; ``program`` is then its looked-up docker). Raises
+    ``ValueError`` for impossible combinations (e.g. ``run_in: "wsl"`` without a
+    distribution on a Windows drive).
     """
+    if profile.kind == "compose" and compose is None:
+        raise ValueError(
+            f"profile {profile.id!r}: no compose service chosen — use Docker: Open Shell…"
+        )
     if target is None:
         target = plan_target(
             profile,
@@ -297,9 +378,15 @@ def plan_launch(
             folder=folder,
             is_windows=is_windows,
         )
+    env = {**terminal_env(base_env)}
+    if compose is not None and profile.kind == "compose":
+        # the profile's env went into the container (compose_command's -e)
+        exe = compose.program if target.kind == "wsl" else (program or compose.program)
+        argv_c = [exe, *compose.args]
+        spec = launch_spec(target, argv_c, base_env=env, env_via=env_via)
+        return LaunchPlan(profile, target, spec)
     candidates = program_candidates(profile, base_env)
     exe = program or (candidates[0] if candidates else None)
-    env = {**terminal_env(base_env)}
     if target.kind == "wsl":
         if profile.kind == "wsl" and not profile.args:
             argv: list[str] | None = None  # the distribution's login shell
@@ -327,7 +414,11 @@ def plan_target(
     folder: Path,
     is_windows: bool = IS_WINDOWS,
 ) -> ClaudeTarget:
-    """Where ``profile`` runs for this project (``make_target``; module docstring)."""
+    """Where ``profile`` runs for this project (``make_target``; module docstring). A
+    ``compose`` terminal starts in the project folder — the compose project — whatever
+    folder it was opened from (that one becomes the container's ``-w``)."""
+    if profile.kind == "compose" and project_root is not None and not profile.cwd:
+        folder = project_root
     cwd = resolve_cwd(profile, folder, project_root)
     root = project_root or folder
     distro = profile.distro or None

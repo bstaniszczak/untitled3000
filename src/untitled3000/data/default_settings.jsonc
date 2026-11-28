@@ -249,7 +249,7 @@
     "profiles": {
       "powershell": {
         "name": "PowerShell", // shown in the profile list and on the terminal's tab
-        "kind": "shell", // "shell" = run the command; "wsl" = a shell inside WSL (for a project inside WSL: in its own distribution and Linux folder); "claude" = Claude Code (the IDE bridge can find it)
+        "kind": "shell", // "shell" = run the command; "wsl" = a shell inside WSL (for a project inside WSL: in its own distribution and Linux folder); "claude" = Claude Code (the IDE bridge can find it); "compose" = a shell inside a docker compose service (see the compose profile)
         "command": ["pwsh.exe", "powershell.exe"], // the program; with several, the first one found on PATH ($VAR / ${VAR} are expanded) — here PowerShell 7 when installed, else Windows PowerShell
         "args": ["-NoLogo"], // the program's arguments
         "cwd": "", // folder the terminal starts in; empty = the project folder (relative paths are relative to it, ~ = your home folder)
@@ -296,6 +296,19 @@
         "icon": "", // short text shown before the name on the tab
         "platforms": [], // where the profile is offered ([] = everywhere)
         "run_in": "auto", // "auto" (inside the project's distribution for a project inside WSL), "windows" (always the Windows claude), "wsl" (always inside WSL — "distro" for projects on Windows drives)
+        "distro": "", // WSL distribution for "run_in": "wsl" on a project outside WSL
+        "enabled": true, // false = hide this profile
+      },
+      "compose": {
+        "name": "Compose Shell", // shown in the profile list; the tab shows the service, e.g. "web (compose)"
+        "kind": "compose", // a shell inside a docker compose service of the project: docker compose exec -w <the current folder inside the container> <service> bash (sh when the image has no bash; compose run --rm when the service is not running); docker comes from docker.docker_path (docs/user/docker.md)
+        "service": "", // the service; empty = the project's .untitled/project.json "docker": {"service": "…"}, else the only service, else the first running one, else the first one
+        "args": [], // a command to run instead of the shell, e.g. ["python", "manage.py", "shell"]
+        "cwd": "", // not used: a compose terminal starts in the project folder (the compose project); the folder inside the container follows the current file
+        "env": {}, // extra environment variables inside the container (docker compose exec -e NAME=value)
+        "icon": "", // short text shown before the name in the profile list
+        "platforms": [], // where the profile is offered ([] = everywhere)
+        "run_in": "auto", // "auto" = where the project lives (inside its distribution for a project inside WSL, else the host's docker), "windows", "wsl"
         "distro": "", // WSL distribution for "run_in": "wsl" on a project outside WSL
         "enabled": true, // false = hide this profile
       },

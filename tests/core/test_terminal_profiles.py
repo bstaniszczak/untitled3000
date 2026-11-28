@@ -12,9 +12,13 @@ from untitled3000.core import jsonc
 from untitled3000.core.claude_target import LOGIN_SCRIPT, BridgeEndpoint
 from untitled3000.core.paths import package_data_dir
 from untitled3000.core.terminal_profiles import (
+    SHELL_FALLBACK,
+    ComposeLaunch,
     Profile,
     available,
     claude_profile_id,
+    compose_command,
+    compose_workdir,
     default_profile_id,
     parse_profiles,
     plan_launch,
@@ -38,10 +42,12 @@ def _defaults() -> dict[str, Profile]:
 
 def test_default_profiles() -> None:
     p = _defaults()
-    assert [x.id for x in available(p, "windows")] == ["powershell", "wsl", "claude"]
-    assert [x.id for x in available(p, "linux")] == ["shell", "claude"]
+    assert [x.id for x in available(p, "windows")] == ["powershell", "wsl", "claude", "compose"]
+    assert [x.id for x in available(p, "linux")] == ["shell", "claude", "compose"]
+    assert [x.id for x in available(p, "macos")] == ["shell", "claude", "compose"]
     assert p["powershell"].command == ("pwsh.exe", "powershell.exe")
     assert p["claude"].kind == "claude" and p["wsl"].kind == "wsl"
+    assert p["compose"].kind == "compose" and p["compose"].service == ""
 
 
 def test_parse_reports_and_skips_broken_entries() -> None:
@@ -216,3 +222,134 @@ def test_posix_launch() -> None:
     )
     assert plan.target.kind == "posix" and plan.spec.argv == ("/bin/zsh", "-l")
     assert plan.spec.env["TERM"] == "xterm-256color"
+
+
+# == compose ================================================================================
+def test_compose_command() -> None:
+    head = ["compose", "-f", "compose.yaml"]
+    assert compose_command(head, "web", workdir="/app/catalog") == [
+        *head,
+        "exec",
+        "-w",
+        "/app/catalog",
+        "web",
+        *SHELL_FALLBACK,
+    ]
+    assert compose_command(["compose"], "web", ["pytest", "-q"], mode="run") == [
+        "compose",
+        "run",
+        "--rm",
+        "web",
+        "pytest",
+        "-q",
+    ]
+    assert compose_command(["compose"], "web", ["env"], env={"A": "1"}) == [
+        "compose",
+        "exec",
+        "-e",
+        "A=1",
+        "web",
+        "env",
+    ]
+    with pytest.raises(ValueError):
+        compose_command(["compose"], "")
+    assert "exec bash" in SHELL_FALLBACK[2] and "exec sh" in SHELL_FALLBACK[2]
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows / WSL paths")
+def test_compose_workdir_windows_and_wsl() -> None:
+    from untitled3000.core.docker import BindMount, ComposeService, ContainerMapper, docker_place
+
+    svc = ComposeService("web", working_dir="/srv", binds=(BindMount(r"D:\work\proj", "/app"),))
+    m = ContainerMapper.for_service(svc, docker_place(WIN_ROOT))
+    assert compose_workdir(m, r"D:\Work\Proj\catalog", svc.working_dir) == "/app/catalog"
+    assert compose_workdir(m, r"D:\elsewhere", svc.working_dir) == "/srv"
+    assert compose_workdir(None, r"D:\work\proj", "") == ""
+    wsl = ComposeService("web", binds=(BindMount("/home/me/proj", "/app"),))
+    mw = ContainerMapper.for_service(wsl, docker_place(WSL_ROOT))
+    assert compose_workdir(mw, WSL_ROOT + r"\catalog") == "/app/catalog"
+    assert compose_workdir(mw, r"\\wsl$\Ubuntu-22.04\home\me\proj") == "/app"
+
+
+@pytest.mark.skipif(IS_WINDOWS, reason="POSIX paths")
+def test_compose_workdir_linux_and_macos() -> None:
+    from untitled3000.core.docker import BindMount, ComposeService, ContainerMapper, docker_place
+
+    for root in ("/home/me/proj", "/Users/me/proj"):
+        svc = ComposeService("web", binds=(BindMount(root, "/app"),))
+        m = ContainerMapper.for_service(svc, docker_place(root))
+        assert compose_workdir(m, root + "/catalog") == "/app/catalog"
+
+
+def _compose(**kw: Any) -> ComposeLaunch:
+    args = compose_command(["compose"], "web", workdir="/app/catalog")
+    return ComposeLaunch("web", tuple(args), workdir="/app/catalog", **kw)
+
+
+def test_compose_profile_needs_a_resolved_launch() -> None:
+    with pytest.raises(ValueError, match="Open Shell"):
+        _plan("compose", WIN_ROOT)
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows / WSL paths")
+def test_compose_launch_windows_project_starts_in_the_project_folder() -> None:
+    plan = plan_launch(
+        _defaults()["compose"],
+        terminal_id="t1",
+        project_root=Path(WIN_ROOT),
+        folder=Path(WIN_ROOT) / "catalog",
+        base_env={"PATH": r"C:\Windows", "U3K_HOME": "x"},
+        program=r"C:\Docker\docker.exe",
+        is_windows=True,
+        compose=_compose(),
+    )
+    assert plan.target.kind == "windows"
+    assert PureWindowsPath(plan.spec.cwd) == PureWindowsPath(WIN_ROOT)  # the compose project
+    assert plan.spec.argv[:3] == (r"C:\Docker\docker.exe", "compose", "exec")
+    assert plan.spec.argv[3:6] == ("-w", "/app/catalog", "web")
+    assert "U3K_HOME" not in plan.spec.env
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows / WSL paths")
+def test_compose_launch_wsl_project_runs_docker_inside_the_distro() -> None:
+    plan = plan_launch(
+        _defaults()["compose"],
+        terminal_id="t1",
+        project_root=Path(WSL_ROOT),
+        folder=Path(WSL_ROOT) / "catalog",
+        base_env={"PATH": r"C:\Windows"},
+        program=r"C:\Docker\docker.exe",  # ignored: inside WSL it is the distribution's docker
+        is_windows=True,
+        compose=_compose(),
+    )
+    assert plan.target.kind == "wsl" and plan.target.linux_cwd == "/home/me/proj"
+    head = ("wsl.exe", "-d", "Ubuntu-22.04", "--cd", "/home/me/proj", "--exec")
+    assert plan.spec.argv[:10] == (*head, "sh", "-c", LOGIN_SCRIPT, "u3k")
+    assert plan.spec.argv[10:13] == ("docker", "compose", "exec")
+
+
+def test_compose_launch_posix() -> None:
+    for root in ("/home/me/proj", "/Users/me/proj"):
+        plan = plan_launch(
+            _defaults()["compose"],
+            terminal_id="t1",
+            project_root=Path(root),
+            folder=Path(root),
+            base_env={"PATH": "/usr/bin"},
+            program="/usr/local/bin/docker",
+            is_windows=False,
+            compose=_compose(),
+        )
+        assert plan.target.kind == "posix"
+        assert plan.spec.argv[:4] == ("/usr/local/bin/docker", "compose", "exec", "-w")
+
+
+def test_compose_is_never_the_automatic_default() -> None:
+    only = {
+        "compose": Profile("compose", "Compose", "compose"),
+        "py": Profile("py", "Py", "shell", ("python",)),
+    }
+    assert default_profile_id(only, project_root=WIN_ROOT, platform="windows") == "py"
+    proj = {"terminal": {"default_profile": "compose"}}
+    got = default_profile_id(only, project_root=WIN_ROOT, project=proj, platform="windows")
+    assert got == "compose"  # chosen explicitly by the project

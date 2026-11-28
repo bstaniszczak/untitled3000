@@ -53,6 +53,7 @@ The built-in ones:
 | WSL (`wsl`) | Windows | a WSL shell — see [Projects inside WSL](#projects-inside-wsl) |
 | Shell (`shell`) | Linux, macOS | your login shell (`$SHELL -l`) |
 | Claude Code (`claude`) | everywhere | the `claude` CLI — see [Claude Code](#claude-code) |
+| Compose Shell (`compose`) | everywhere | a shell inside a docker compose service of the project — see [Docker](docker.md#a-shell-in-a-container) |
 
 Add your own in your settings (*Preferences: Open User Settings*); they are merged with the
 built-in ones, and changing a field of a built-in profile changes only that field:
@@ -70,7 +71,7 @@ built-in ones, and changing a field of a built-in profile changes only that fiel
 ```
 
 Every field (`name`, `kind`, `command`, `args`, `cwd`, `env`, `icon`, `platforms`, `run_in`,
-`distro`, `enabled`) is described in the [settings reference](reference/settings.md) under
+`distro`, `enabled`; `service` for compose profiles) is described in the [settings reference](reference/settings.md) under
 `terminal.profiles.powershell.*`. `command` may list several programs — the first one found
 on `PATH` is used (`$VAR` / `${VAR}` are expanded).
 
