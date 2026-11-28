@@ -26,7 +26,10 @@ if TYPE_CHECKING:
     from untitled3000.ui.main_frame import MainFrame
 
 #: Installed in this order (it decides e.g. the order of panes on one dock side).
-SUBSYSTEMS: tuple[str, ...] = ("untitled3000.ui.micropython.subsystem",)
+SUBSYSTEMS: tuple[str, ...] = (
+    "untitled3000.ui.micropython.subsystem",
+    "untitled3000.ui.terminal.subsystem",
+)
 
 
 def modules() -> list[ModuleType]:

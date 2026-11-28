@@ -1,0 +1,321 @@
+"""The integrated terminal in a real window: the pane, xterm.js in the web view, real
+processes (Python one-liners), several terminals, the profile picker, parking / resuming a
+project with a live terminal, the close warning, the Claude Code target and the
+PromptSink with a fake PTY."""
+
+from __future__ import annotations
+
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.ui.conftest import pump, wait_project
+from untitled3000.core.claude_target import TargetRegistry
+from untitled3000.core.paths import normalize_path
+from untitled3000.core.settings import parse_settings_object
+from untitled3000.services.terminal.prompt import PASTE_END, PASTE_START
+from untitled3000.ui.preview import webview_available
+
+pytestmark = pytest.mark.skipif(not webview_available(), reason="no web view runtime")
+
+PY = sys.executable
+ECHO = (
+    "import sys\n"
+    "print('ready', flush=True)\n"
+    "for line in sys.stdin:\n"
+    "    print('echo:' + line.strip(), flush=True)\n"
+)
+
+
+def _settings(frame: Any, extra: dict[str, Any] | None = None) -> None:
+    """Test profiles (Python instead of real shells), never the real claude."""
+    data: dict[str, Any] = {
+        "terminal": {
+            "default_profile": "py",
+            "start_on_show": False,
+            "close_on_exit": "never",
+            "profiles": {
+                "py": {"name": "Py", "command": [PY], "args": ["-c", ECHO]},
+                "once": {"name": "Once", "command": [PY], "args": ["-c", "print('bye')"]},
+                "fakeclaude": {
+                    "name": "Fake Claude",
+                    "kind": "claude",
+                    "command": [PY],
+                    "args": ["-c", ECHO],
+                },
+                "claude": {"enabled": False},
+                "wsl": {"enabled": False},
+                "powershell": {"enabled": False},
+                "shell": {"enabled": False},
+            },
+        }
+    }
+    if extra:
+        data["terminal"].update(extra)
+    frame.app.settings.set_layer("user", parse_settings_object(data))
+
+
+@pytest.fixture
+def term(u3k: Any) -> Any:
+    _settings(u3k)
+    u3k.SetSize((1400, 900))
+    return u3k.ext.get("terminal")
+
+
+def started(t: Any, timeout: float = 15.0) -> None:
+    assert pump(lambda: t.process is not None and "ready" in t.process.transcript, timeout), (
+        t.state,
+        t.error,
+    )
+
+
+def _screen(term: Any, tid: str) -> list[str]:
+    """The xterm.js screen of a terminal, read back through a page → host message."""
+    got: list[dict[str, Any]] = []
+    orig = term.page_screen
+    term.page_screen = lambda i, msg: got.append(msg) if i == tid else orig(i, msg)
+    try:
+        term.view.call("report", tid)
+        assert pump(lambda: bool(got), timeout=5)
+    finally:
+        term.page_screen = orig
+    return got[-1]["lines"]
+
+
+def test_pane_is_registered_and_lazy(u3k: Any) -> None:
+    term = u3k.ext.get("terminal")
+    assert not u3k.panes.is_shown("terminal")
+    assert term.view is None  # no web view until the first terminal
+    assert isinstance(u3k.ext.get("claude_targets"), TargetRegistry)
+    bar = u3k.GetMenuBar()
+    labels = [bar.GetMenuLabelText(i) for i in range(bar.GetMenuCount())]
+    assert "Terminal" in labels
+    assert u3k.context_keys()["terminal_focus"] is False
+
+
+def test_terminal_runs_a_python_one_liner_and_the_view_shows_it(term: Any, u3k: Any) -> None:
+    u3k.run_command("terminal.toggle")
+    assert u3k.panes.is_shown("terminal")
+    t: Any = term.current()
+    assert t is not None
+    started(t)
+    assert t.profile.id == "py" and t.target.kind in ("windows", "posix")
+    term.page_input(t.id, "hello terminal\r")
+    assert pump(lambda: "echo:hello terminal" in t.process.transcript, timeout=10)
+    assert pump(lambda: any("echo:hello terminal" in ln for ln in _screen(term, t.id)), timeout=5)
+    assert t.size is not None and t.process.cols == t.size[0]
+    # the strip shows it
+    assert [it.id for it in term.pane.strip.items] == [t.id]
+
+
+def test_several_terminals_and_kill(term: Any, u3k: Any) -> None:
+    a = term.new_terminal("py")
+    b = term.new_terminal("py")
+    started(a)
+    started(b)
+    assert [it.id for it in term.pane.strip.items] == [a.id, b.id]
+    assert term.current() is b
+    term.select(a.id)
+    assert term.current() is a
+    u3k.run_command("terminal.kill")
+    assert pump(lambda: a.state == "exited", timeout=10)
+    assert b.state == "running"
+    assert [it.running for it in term.pane.strip.items] == [False, True]
+    u3k.run_command("terminal.kill")  # an exited terminal is closed
+    assert [it.id for it in term.pane.strip.items] == [b.id]
+    u3k.run_command("terminal.clear")
+
+
+def test_exit_code_and_close_on_exit(term: Any, u3k: Any) -> None:
+    t = term.new_terminal("once")
+    assert pump(lambda: t.state == "exited", timeout=15)
+    assert t.exit_code == 0 and "bye" in t.process.transcript
+    assert t.id in term.terminals  # close_on_exit "never" in these tests
+    _settings(u3k, {"close_on_exit": "clean"})
+    t2 = term.new_terminal("once")
+    assert pump(lambda: t2.id not in term.terminals, timeout=15)
+
+
+def test_missing_program_fails_readably(term: Any, u3k: Any) -> None:
+    _settings(u3k)
+    raw = {"terminal": {"profiles": {"nope": {"name": "Nope", "command": ["no-such-u3k-x"]}}}}
+    layer = u3k.app.settings.layer("user")
+    from untitled3000.core.settings import deep_merge
+
+    merged = deep_merge(deep_merge({}, layer.general), raw)
+    u3k.app.settings.set_layer("user", parse_settings_object(merged))
+    t = term.new_terminal("nope")
+    assert pump(lambda: t.state == "failed", timeout=10)
+    assert "not found" in (t.error or "")
+
+
+def test_profile_picker(term: Any, u3k: Any) -> None:
+    u3k.run_command("terminal.new")
+    panel = u3k.palette
+    assert pump(lambda: panel is not None and panel.IsShown())
+    names = [it.text for it in panel.items]
+    assert names == ["Py", "Once", "Fake Claude"]
+    panel.input.SetValue("Once")
+    assert pump(lambda: bool(panel.results) and panel.results[0][0].payload == "once")
+    panel._accept()
+    assert pump(lambda: any(t.profile and t.profile.id == "once" for t in term.terminals.values()))
+
+
+def test_park_and_resume_keep_the_process_alive(term: Any, u3k: Any, tmp_path: Path) -> None:
+    a, b = tmp_path / "pa", tmp_path / "pb"
+    a.mkdir()
+    b.mkdir()
+    u3k.app.settings.set_layer(
+        "user",
+        parse_settings_object(
+            {**u3k.app.settings.layer("user").general, "projects": {"keep_warm": 0}}
+        ),
+    )
+    u3k.workspace.load(a)
+    wait_project(u3k)
+    t = term.new_terminal()
+    started(t)
+    assert t.root == normalize_path(a)
+    assert t.process.cwd and Path(t.process.cwd) == normalize_path(a)
+    assert term.has_live_process(normalize_path(a))
+    u3k.workspace.switch(b)
+    wait_project(u3k)
+    assert [ws.root for ws in u3k.workspace.warm.values()] == [normalize_path(a)]  # pinned
+    assert term.pane.strip.items == []  # b has no terminals
+    term.page_input(t.id, "while parked\r")  # output keeps arriving while parked
+    assert pump(lambda: "echo:while parked" in t.process.transcript, timeout=10)
+    assert t.state == "running"
+    # the switcher marks the project
+    assert term.project_badge(normalize_path(a)) == "● 1 terminal running"
+    u3k.workspace.switch(a)
+    wait_project(u3k)
+    assert [it.id for it in term.pane.strip.items] == [t.id]
+    assert pump(lambda: any("echo:while parked" in ln for ln in _screen(term, t.id)), timeout=5)
+
+
+def test_close_warning_while_claude_runs(term: Any, u3k: Any, answers: Any) -> None:
+    t = term.new_terminal("fakeclaude")
+    started(t)
+    assert t.is_claude
+    target = u3k.ext.get("claude_targets").get(t.id)
+    assert target is not None and target.pid == t.process.pid
+    assert term.running_claude() == ["Claude Code is running in the scratch window"]
+    answers.confirms = [False]
+    u3k.Close()
+    pump(lambda: False, timeout=0.05)
+    assert u3k and u3k in u3k.app.windows
+    assert "Claude Code is running" in answers.calls[0][1]
+    assert t.state == "running"
+    pid_proc = t.process
+    answers.confirms = [True]
+    u3k.Close()
+    assert pump(lambda: not u3k)
+    assert pump(lambda: pid_proc.state == "exited", timeout=10)
+
+
+def test_launch_hook_runs_before_claude_starts(term: Any, u3k: Any) -> None:
+    from untitled3000.core.claude_target import BridgeEndpoint
+
+    calls: list[Any] = []
+    targets = u3k.ext.get("claude_targets")
+
+    def hook(target: Any, proceed: Any) -> None:
+        calls.append(target)
+        targets.update(target.with_bridge(BridgeEndpoint(45678, "tok"), None))
+        u3k.app.dispatcher.call_later(0.3, proceed)
+
+    term.add_launch_hook(hook)
+    t: Any = term.start_claude()
+    assert pump(lambda: bool(calls), timeout=10)
+    assert t.process is None  # waits for proceed()
+    started(t)
+    proc: Any = t.process
+    assert proc.env["CLAUDE_CODE_SSE_PORT"] == "45678"
+    assert "tok" not in str(proc.env)
+    term.kill(t)
+    assert pump(lambda: targets.get(t.id) is None, timeout=10)
+
+
+# == PromptSink with a fake PTY ==============================================================
+class FakePty:
+    """A PTY whose output the test scripts and whose input it records."""
+
+    def __init__(self) -> None:
+        self.pid = 4242
+        self.writes: list[str] = []
+        self._out: list[str | None] = []
+        self._cv = threading.Condition()
+
+    def emit(self, text: str | None) -> None:
+        with self._cv:
+            self._out.append(text)
+            self._cv.notify()
+
+    def read(self) -> str | None:
+        with self._cv:
+            while not self._out:
+                self._cv.wait()
+            return self._out.pop(0)
+
+    def write(self, data: str) -> None:
+        self.writes.append(data)
+
+    def resize(self, cols: int, rows: int) -> None:
+        pass
+
+    def alive(self) -> bool:
+        return True
+
+    def exit_code(self) -> int | None:
+        return 0
+
+    def kill(self) -> None:
+        self.emit(None)
+
+    def close(self) -> None:
+        pass
+
+
+def test_prompt_sink_waits_for_an_idle_prompt(term: Any, u3k: Any, monkeypatch: Any) -> None:
+    fake = FakePty()
+    monkeypatch.setattr(term, "spawner", lambda: lambda *a, **kw: fake)
+    now = [100.0]
+    term.clock = lambda: now[0]
+    t = term.start_claude()
+    assert pump(lambda: t.state == "running" and t.process.state == "running", timeout=10)
+    target = u3k.ext.get("claude_targets").get(t.id)
+    assert target.pid == 4242
+    fake.emit("\x1b[?2004h✻ Working… (esc to interrupt)\r\n")
+    assert pump(lambda: t.modes.bracketed_paste, timeout=5)
+    r = term.send_when_idle(target, "Explain foo\n")
+    assert r.status == "queued" and r.reason == "Claude Code is printing output"
+    assert term.send_when_idle(target, "x", queue=False).status == "refused"
+    now[0] += 5  # quiet now; the screen still says it is busy
+    term.page_screen(t.id, {"lines": ["esc to interrupt", "> "], "solid": [], "seen": t.seq})
+    assert fake.writes == []
+    idle = {"lines": ["", "─" * 10, '> Try "x"', "─" * 10], "solid": ["", "─" * 10, ">", "─" * 10]}
+    term.page_screen(t.id, {**idle, "seen": t.seq})
+    first = f"{PASTE_START}Explain foo{PASTE_END}"
+    assert pump(lambda: fake.writes == [first, "\r"], timeout=3), fake.writes  # + Enter
+    # right after typing, the next prompt waits (Claude Code is about to work)
+    r = term.send_when_idle(target, "second")
+    assert r.status == "queued"
+    now[0] += 5
+    term.page_screen(t.id, {**idle, "seen": t.seq})
+    second = f"{PASTE_START}second{PASTE_END}"
+    assert pump(lambda: fake.writes[-1] == second, timeout=3), fake.writes
+    # an ended process refuses and drops the queue
+    fake.emit(None)
+    assert pump(lambda: t.state == "exited", timeout=5)
+    assert term.send_when_idle(target, "late").status == "refused"
+    assert u3k.ext.get("claude_targets").get(t.id) is None
+
+
+def test_prompt_sink_refuses_unknown_targets(term: Any) -> None:
+    from untitled3000.core.claude_target import make_target
+
+    r = term.send_when_idle(make_target(Path.home(), "nope"), "hi")
+    assert r.status == "refused"

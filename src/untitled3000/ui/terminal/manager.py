@@ -1,0 +1,934 @@
+"""The terminals of one window (``frame.ext.get("terminal")``) — docs/dev/terminal.md.
+
+:class:`TerminalManager` owns every terminal of the window, of every project:
+
+* **creating** one (:meth:`~TerminalManager.new_terminal`): the profile is resolved off the
+  GUI thread (``.untitled/project.json`` overrides, the program looked up on ``PATH``,
+  ``core/terminal_profiles``), the xterm.js instance is created, and the process starts
+  once the page reported its size — so the program starts at the right size;
+* **Claude Code terminals** get a :class:`~untitled3000.core.claude_target.ClaudeTarget`
+  in the window's shared :class:`~untitled3000.core.claude_target.TargetRegistry`
+  (``frame.ext.get("claude_targets")``) *before* the process is spawned; launch hooks
+  (:meth:`~TerminalManager.add_launch_hook`, the IDE bridge) may complete the target first
+  (``with_bridge``) — the environment of the bridge then goes into the launch
+  (``claude_target.launch_spec``); the pid follows with ``with_pid``; the target is removed
+  when the process ends;
+* **pinned alive** (ARCHITECTURE §7): a project with a live terminal is never freed by
+  ``projects.keep_warm`` (workspace hook ``keep_alive``); switching projects only hides its
+  terminals (their xterm.js instances keep receiving output); closing the window asks first
+  while Claude Code runs (``close_warnings``) and then kills every process tree;
+* **typing a prompt into Claude Code** — :meth:`~TerminalManager.send_when_idle` implements
+  the :class:`~untitled3000.core.claude_target.PromptSink` (heuristic:
+  ``services/terminal/prompt.py``): sent at once when Claude Code is idle at its prompt,
+  else queued (or refused) and sent when it is.
+
+GUI thread only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import wx
+
+from untitled3000.core.async_bridge import Cancellable, run_async
+from untitled3000.core.claude_target import ClaudeTarget, SendResult, TargetRegistry
+from untitled3000.core.disposable import Disposable
+from untitled3000.core.paths import display_name, path_key
+
+if TYPE_CHECKING:
+    from untitled3000.core.terminal_profiles import LaunchPlan, Profile
+    from untitled3000.core.theme import Theme
+    from untitled3000.services.terminal.prompt import IdleTracker, ModeTracker
+    from untitled3000.services.terminal.session import TerminalProcess
+    from untitled3000.ui.main_frame import MainFrame
+    from untitled3000.ui.terminal.pane import TerminalPane
+    from untitled3000.ui.terminal.view import TerminalView
+
+log = logging.getLogger(__name__)
+
+PANE = "terminal"
+TARGETS_SERVICE = "claude_targets"
+DEFAULT_SIZE = (100, 30)
+PUMP_INTERVAL = 0.25  # s between checks while prompts are queued
+
+#: ``launch hook(target, proceed)``: called before a Claude Code process is spawned; call
+#: ``proceed()`` once (synchronously or later) when the target is complete.
+type LaunchHook = Callable[[ClaudeTarget, Callable[[], None]], None]
+
+_CURRENT: Any = object()  # new_terminal(root=…) default: the window's current project
+
+
+def _mode_tracker() -> ModeTracker:
+    # imported with the first terminal, not at startup
+    from untitled3000.services.terminal.prompt import ModeTracker
+
+    return ModeTracker()
+
+
+@dataclass(eq=False)
+class Terminal:
+    """One terminal tab (``state``: resolving → waiting → running → exited / failed)."""
+
+    id: str
+    root: Path | None
+    folder: Path
+    want_claude: bool = False
+    profile: Profile | None = None
+    program: str | None = None
+    target: ClaudeTarget | None = None
+    plan: LaunchPlan | None = None
+    process: TerminalProcess | None = None
+    state: str = "resolving"
+    exit_code: int | None = None
+    error: str | None = None
+    size: tuple[int, int] | None = None
+    shell_title: str = ""
+    seq: int = 0  # output deliveries (the page reports the last one it has written)
+    idle: IdleTracker | None = None
+    modes: ModeTracker = field(default_factory=_mode_tracker)
+    prompts: deque[str] = field(default_factory=deque)
+    hooks_pending: int = 0
+    hook_timer: Cancellable | None = None
+
+    @property
+    def alive(self) -> bool:
+        return self.state in ("resolving", "waiting", "running")
+
+    @property
+    def is_claude(self) -> bool:
+        return self.profile.kind == "claude" if self.profile is not None else self.want_claude
+
+    @property
+    def label(self) -> str:
+        if self.profile is not None:
+            return self.profile.label
+        return "Claude Code" if self.want_claude else "Terminal"
+
+    @property
+    def pid(self) -> int | None:
+        return self.process.pid if self.process is not None else None
+
+
+class TerminalManager:
+    def __init__(self, frame: MainFrame, pane: TerminalPane) -> None:
+        self.frame = frame
+        self.app = frame.app
+        self.dispatcher = frame.app.dispatcher
+        self.pane = pane
+        self.view: TerminalView | None = None
+        self.terminals: dict[str, Terminal] = {}
+        self.active: dict[str, str] = {}  # project key → terminal id shown for it
+        self.closed = False
+        self.clock: Callable[[], float] = time.monotonic
+        self._n = 0
+        self._hooks: list[LaunchHook] = []
+        self._pump_timer: Cancellable | None = None
+        self._last_report_request: dict[str, float] = {}
+        self._auto_started: set[str] = set()
+        # font / colours / key settings apply to open terminals at once
+        self._settings_sub = self.app.settings.subscribe(self._settings_changed)
+        ext = frame.ext
+        if ext.has(TARGETS_SERVICE):
+            self.targets: TargetRegistry = ext.get(TARGETS_SERVICE)
+        else:
+            self.targets = TargetRegistry()
+            ext.provide(TARGETS_SERVICE, self.targets)
+
+    # == settings ==========================================================================
+    def setting(self, key: str, default: Any) -> Any:
+        v = self.app.settings.get(f"terminal.{key}", default)
+        return default if v is None else v
+
+    def profiles(self) -> dict[str, Profile]:
+        from untitled3000.core.terminal_profiles import parse_profiles
+
+        section = self.app.settings.effective().get("terminal", {})
+        raw = section.get("profiles", {}) if isinstance(section, dict) else {}
+        profiles, errors = parse_profiles(raw)
+        for e in errors:
+            log.warning("settings: %s", e)
+        return profiles
+
+    def available_profiles(self) -> list[Profile]:
+        from untitled3000.core.terminal_profiles import available
+
+        return available(self.profiles())
+
+    def _settings_changed(self, keys: set[str]) -> None:
+        if self.closed or self.view is None or self.view.web is None:
+            return
+        if any(k.startswith(("terminal.", "editor.font")) for k in keys):
+            self._configure_view()
+            self.apply_theme(self.app.theme)
+
+    # == queries ===========================================================================
+    def _key(self, root: Path | None) -> str:
+        return path_key(root) if root is not None else ""
+
+    def of_project(self, root: Path | None) -> list[Terminal]:
+        key = self._key(root)
+        return [t for t in self.terminals.values() if self._key(t.root) == key]
+
+    def current(self) -> Terminal | None:
+        """The terminal shown for the current project."""
+        root = self.frame.project_root
+        tid = self.active.get(self._key(root))
+        t = self.terminals.get(tid) if tid else None
+        if t is None:
+            mine = self.of_project(root)
+            t = mine[-1] if mine else None
+        return t
+
+    def has_live_process(self, root: Path | None) -> bool:
+        return any(t.alive for t in self.of_project(root))
+
+    def running_claude(self) -> list[str]:
+        """Close warnings: one line per project where Claude Code runs."""
+        names: list[str] = []
+        for t in self.terminals.values():
+            if t.is_claude and t.alive:
+                name = display_name(t.root) if t.root is not None else "the scratch window"
+                line = f"Claude Code is running in {name}"
+                if line not in names:
+                    names.append(line)
+        return names
+
+    def project_badge(self, root: Path | None) -> str:
+        """A short marker for the project switcher: running terminals / Claude Code."""
+        live = [t for t in self.of_project(root) if t.alive]
+        if not live:
+            return ""
+        if any(t.is_claude for t in live):
+            return "● Claude Code running"
+        return f"● {len(live)} terminal{'s' if len(live) > 1 else ''} running"
+
+    def claude_targets(self, root: Path | None = _CURRENT) -> list[ClaudeTarget]:
+        """Live Claude Code targets of a project (default: the current one), oldest first."""
+        if root is _CURRENT:
+            root = self.frame.project_root
+        return self.targets.for_project(root) if root is not None else []
+
+    def terminal_for_target(self, target: ClaudeTarget) -> Terminal | None:
+        return self.terminals.get(target.terminal_id)
+
+    # == pane / view =======================================================================
+    def pane_shown(self) -> bool:
+        return self.frame.panes.is_shown(PANE)
+
+    def show_pane(self, show: bool = True) -> None:
+        if self.pane_shown() != show:
+            self.frame.panes.show(PANE, show)
+            self.frame.after_layout_change()
+
+    def on_pane_shown(self) -> None:
+        """The pane became visible (layout change): refresh; with ``terminal.start_on_show``
+        start the project's default terminal when it has none (once per project)."""
+        self.refresh()
+        root = self.frame.project_root
+        key = self._key(root)
+        if self.of_project(root) or key in self._auto_started:
+            return
+        if not bool(self.setting("start_on_show", True)):
+            return
+        self._auto_started.add(key)
+        # after the layout settled (and after the first paint at startup)
+        self.dispatcher.call_later(0.2, lambda: self._auto_start(root))
+
+    def _auto_start(self, root: Path | None) -> None:
+        if self.closed or self.frame.project_root != root or self.of_project(root):
+            return
+        if self.pane_shown():
+            self.new_terminal(focus=False)
+
+    def ensure_view(self) -> TerminalView | None:
+        if self.view is not None:
+            return self.view if self.view.web is not None else None
+        from untitled3000.ui.terminal.view import TerminalView
+
+        view = TerminalView(self.pane, self, self.dispatcher)
+        self.view = view
+        self.pane.attach_view(view)
+        dev = bool(self.setting("dev_tools", False))
+        if not view.ensure_built(dev_tools=dev):
+            return None
+        self._configure_view()
+        self.apply_theme(self.app.theme)
+        return view
+
+    def _configure_view(self) -> None:
+        view = self.view
+        if view is None:
+            return
+        from untitled3000.services.terminal.keys import editor_keys
+
+        firsts = [b.keys[0] for b in self.app.keymap.bindings() if b.keys]
+        extra = [str(k) for k in self.setting("editor_keys", []) if isinstance(k, str)]
+        view.call(
+            "configure",
+            {
+                "editorKeys": editor_keys(firsts, always=extra),
+                "forwardKeys": wx.Platform == "__WXMSW__",
+                "quietMs": int(float(self.setting("claude.quiet_ms", 700))),
+                "emptyText": "No terminal in this project — press + to start one",
+            },
+        )
+
+    def apply_theme(self, theme: Theme) -> None:
+        self.pane.apply_theme(theme)
+        view = self.view
+        if view is None or view.web is None:
+            return
+        from untitled3000.services.terminal.theme import xterm_theme
+
+        face = str(self.setting("font_face", "") or "") or str(
+            self.app.settings.get("editor.font_face", "Consolas")
+        )
+        size = float(self.setting("font_size", 0) or 0) or float(
+            self.app.settings.get("editor.font_size", 11)
+        )
+        family = f'"{face}", Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace'
+        view.call(
+            "setTheme",
+            {
+                "theme": xterm_theme(theme),
+                "fontFamily": family,
+                "fontSize": round(size * 4 / 3, 1),  # points → CSS pixels
+                "cursorBlink": bool(self.setting("cursor_blink", True)),
+                "cursorStyle": str(self.setting("cursor_style", "block")),
+                "scrollback": int(self.setting("scrollback", 10000)),
+                "lineHeight": float(self.setting("line_height", 1.0) or 1.0),
+            },
+        )
+
+    def refresh(self) -> None:
+        """Show the current project's terminals in the strip and its active one."""
+        if self.closed:
+            return
+        from untitled3000.ui.terminal.pane import TabItem
+
+        root = self.frame.project_root
+        mine = self.of_project(root)
+        cur = self.current()
+        items = [TabItem(t.id, t.label, t.alive, t.is_claude) for t in mine]
+        self.pane.strip.set_items(items, cur.id if cur else None)
+        view = self.view
+        if view is not None and view.web is not None:
+            view.call("show", cur.id if cur else None, False)
+
+    def select(self, tid: str, *, focus: bool = True) -> None:
+        t = self.terminals.get(tid)
+        if t is None:
+            return
+        self.active[self._key(t.root)] = tid
+        self.refresh()
+        if focus and self.view is not None:
+            self.view.call("show", tid, True)
+            self._focus_web()
+
+    def focus(self) -> None:
+        t = self.current()
+        if t is not None and self.view is not None:
+            self.view.call("focus", t.id)
+            self._focus_web()
+
+    def _focus_web(self) -> None:
+        view = self.view
+        if view is not None and view.web is not None and self.pane_shown():
+            view.web.SetFocus()
+
+    def reveal(self, terminal_id: str, *, focus: bool = False) -> bool:
+        """Show the pane with this terminal (its project must be the current one)."""
+        t = self.terminals.get(terminal_id)
+        if t is None or self._key(t.root) != self._key(self.frame.project_root):
+            return False
+        self.show_pane(True)
+        self.select(terminal_id, focus=focus)
+        return True
+
+    # == creating ==========================================================================
+    def new_terminal(
+        self,
+        profile_id: str | None = None,
+        *,
+        root: Path | None = _CURRENT,
+        folder: Path | None = None,
+        focus: bool = True,
+        claude: bool = False,
+    ) -> Terminal | None:
+        """Start a terminal with ``profile_id`` (default: the project's default profile, or
+        its Claude Code profile with ``claude``) in ``folder`` (default: the project)."""
+        if self.closed:
+            return None
+        if root is _CURRENT:
+            root = self.frame.project_root
+        here = self._key(root) == self._key(self.frame.project_root)
+        self._n += 1
+        tid = f"t{self._n}"
+        t = Terminal(tid, root, folder or root or Path.home(), want_claude=claude)
+        if profile_id is not None:
+            prof = self.profiles().get(profile_id)
+            if prof is not None:
+                t.profile = prof
+        self.terminals[tid] = t
+        if here:
+            self.active[self._key(root)] = tid
+            self.show_pane(True)
+        view = self.ensure_view()
+        if view is None:
+            self._fail(t, "no web view engine is available for the terminal")
+            return t
+        if here:
+            view.call("create", tid, {})
+            view.call("show", tid, focus)
+            if focus:
+                self._focus_web()
+        else:
+            cols, rows = self._size_hint()
+            view.call("create", tid, {"cols": cols, "rows": rows})
+        self.refresh()
+        self._resolve(t, profile_id)
+        return t
+
+    def start_claude(self, root: Path | None = _CURRENT, *, focus: bool = True) -> Terminal | None:
+        """A new Claude Code terminal (the project's Claude Code profile)."""
+        return self.new_terminal(None, root=root, focus=focus, claude=True)
+
+    def _size_hint(self) -> tuple[int, int]:
+        for t in self.terminals.values():
+            if t.size is not None:
+                return t.size
+        return DEFAULT_SIZE
+
+    def _resolve(self, t: Terminal, profile_id: str | None) -> None:
+        profiles = self.profiles()
+        user_default = str(self.setting("default_profile", "") or "")
+        user_claude = str(self.setting("claude_profile", "claude") or "claude")
+        env = dict(os.environ)
+        root, folder = t.root, t.folder
+
+        def work() -> tuple[Profile, ClaudeTarget, str | None]:
+            from untitled3000.core.project import load_project_config
+            from untitled3000.core.terminal_profiles import (
+                claude_profile_id,
+                default_profile_id,
+                plan_target,
+                program_candidates,
+            )
+            from untitled3000.services.terminal.pty import find_program
+
+            project: dict[str, Any] = {}
+            if root is not None:
+                cfg, _err = load_project_config(root / ".untitled" / "project.json")
+                project = cfg.raw
+            if profile_id is not None:
+                pid: str | None = profile_id
+            elif t.want_claude:
+                pid = claude_profile_id(profiles, project=project, user_default=user_claude)
+            else:
+                pid = default_profile_id(
+                    profiles, project_root=root, project=project, user_default=user_default
+                )
+            if pid is None or pid not in profiles:
+                raise ValueError(f"no terminal profile {pid or ''!r}".replace(" ''", ""))
+            profile = profiles[pid]
+            target = plan_target(profile, terminal_id=t.id, project_root=root, folder=folder)
+            program = None
+            if target.kind != "wsl":
+                for cand in program_candidates(profile, env):
+                    program = find_program(cand, env)
+                    if program is not None:
+                        break
+            return profile, target, program
+
+        async def job() -> tuple[Profile, ClaudeTarget, str | None]:
+            return await asyncio.to_thread(work)
+
+        run_async(
+            self.app.runtime,
+            self.dispatcher,
+            job(),
+            on_done=lambda r: self._resolved(t, *r),
+            on_error=lambda e: self._fail(t, str(e) or type(e).__name__),
+        )
+
+    def _resolved(
+        self, t: Terminal, profile: Profile, target: ClaudeTarget, program: str | None
+    ) -> None:
+        if self.closed or t.id not in self.terminals or t.state != "resolving":
+            return
+        t.profile, t.target, t.program = profile, target, program
+        if target.kind != "wsl" and program is None and profile.kind != "wsl":
+            names = ", ".join(profile.command) or profile.name
+            hint = (
+                " — install Claude Code (https://docs.claude.com/claude-code) or set the "
+                f"profile's command (terminal.profiles.{profile.id}.command)"
+                if profile.kind == "claude"
+                else ""
+            )
+            self._fail(t, f"{names}: not found on PATH{hint}")
+            return
+        t.state = "waiting"
+        if profile.kind == "claude":
+            from untitled3000.services.terminal.prompt import (
+                DEFAULT_BUSY_PATTERN,
+                DEFAULT_PROMPT_PATTERN,
+                IdleTracker,
+            )
+
+            t.idle = IdleTracker(
+                quiet=float(self.setting("claude.quiet_ms", 700)) / 1000.0,
+                busy_pattern=str(self.setting("claude.busy_pattern", DEFAULT_BUSY_PATTERN)),
+                prompt_pattern=str(self.setting("claude.prompt_pattern", DEFAULT_PROMPT_PATTERN)),
+            )
+            if self.view is not None:
+                self.view.call("create", t.id, {"watch": True})
+            if self.targets.get(t.id) is None:
+                self.targets.add(target)
+            hooks = list(self._hooks)
+            t.hooks_pending = len(hooks)
+            if hooks:
+                timeout = float(self.setting("claude.bridge_timeout_s", 5))
+                t.hook_timer = self.dispatcher.call_later(timeout, lambda: self._hooks_done(t))
+            for hook in hooks:
+                done = [False]
+
+                def proceed(t: Terminal = t, done: list[bool] = done) -> None:
+                    if done[0]:
+                        return
+                    done[0] = True
+                    t.hooks_pending -= 1
+                    if t.hooks_pending <= 0:
+                        self._hooks_done(t)
+
+                try:
+                    hook(self.targets.get(t.id) or target, proceed)
+                except Exception:
+                    log.exception("terminal: launch hook failed")
+                    proceed()
+        self.refresh()
+        self._maybe_spawn(t)
+
+    def _hooks_done(self, t: Terminal) -> None:
+        t.hooks_pending = 0
+        if t.hook_timer is not None:
+            t.hook_timer.cancel()
+            t.hook_timer = None
+        self._maybe_spawn(t)
+
+    def _maybe_spawn(self, t: Terminal) -> None:
+        if self.closed or t.state != "waiting" or t.size is None or t.hooks_pending > 0:
+            return
+        profile = t.profile
+        assert profile is not None
+        from untitled3000.core.terminal_profiles import plan_launch
+        from untitled3000.services.terminal.session import TerminalProcess
+
+        target = t.target
+        if profile.kind == "claude":
+            target = self.targets.get(t.id) or target  # completed by the bridge
+        try:
+            plan = plan_launch(
+                profile,
+                terminal_id=t.id,
+                project_root=t.root,
+                folder=t.folder,
+                base_env=dict(os.environ),
+                program=t.program,
+                target=target,
+                env_via="wslenv" if self.setting("claude.env_via", "argv") == "wslenv" else "argv",
+            )
+        except ValueError as e:
+            self._fail(t, str(e))
+            return
+        t.plan = plan
+        cols, rows = t.size
+        spec = plan.spec
+        log.info("terminal %s: %s", t.id, spec.display)
+        t.process = TerminalProcess(
+            spec.argv,
+            env=spec.env,
+            cwd=str(spec.cwd) if spec.cwd is not None else None,
+            post=self.dispatcher.post,
+            cols=cols,
+            rows=rows,
+            on_started=lambda pid: self._started(t, pid),
+            on_output=lambda text: self._output(t, text),
+            on_exit=lambda code, err: self._exited(t, code, err),
+            spawner=self.spawner(),
+        )
+        t.state = "running"
+        t.process.start()
+        self.refresh()
+
+    def spawner(self) -> Any:
+        """The PTY factory (tests replace it with a fake PTY)."""
+        from untitled3000.services.terminal.pty import spawn_pty
+
+        return spawn_pty
+
+    # == process events ====================================================================
+    def _started(self, t: Terminal, pid: int | None) -> None:
+        if t.is_claude:
+            cur = self.targets.get(t.id)
+            if cur is not None:
+                self.targets.update(cur.with_pid(pid))
+
+    def _output(self, t: Terminal, text: str) -> None:
+        if self.closed:
+            return
+        t.seq += 1
+        if t.idle is not None:
+            t.idle.output(self.clock())
+            t.idle.output_seq = t.seq
+        t.modes.feed(text)
+        if self.view is not None:
+            self.view.write(t.id, text, t.seq)
+
+    def _exited(self, t: Terminal, code: int | None, error: str | None) -> None:
+        if self.closed:
+            return
+        t.exit_code, t.error = code, error
+        if error:
+            self._fail(t, error)
+            return
+        t.state = "exited"
+        self._ended(t)
+        msg = f"process exited with code {code}" if code is not None else "process ended"
+        if t.is_claude and code == 127 and t.target is not None and t.target.kind == "wsl":
+            msg += (
+                f" — is Claude Code installed in {t.target.distro}? Install it there "
+                "(npm install -g @anthropic-ai/claude-code, or the native installer)"
+            )
+        self._note(t, msg)
+        policy = str(self.setting("close_on_exit", "clean"))
+        if policy == "always" or (policy == "clean" and code == 0):
+            self.close(t)
+        else:
+            self.refresh()
+
+    def _fail(self, t: Terminal, error: str) -> None:
+        t.state = "failed"
+        t.error = error
+        self._ended(t)
+        self._note(t, f"could not start: {error}")
+        self.refresh()
+
+    def _ended(self, t: Terminal) -> None:
+        if t.hook_timer is not None:
+            t.hook_timer.cancel()
+            t.hook_timer = None
+        if t.prompts:
+            log.info("terminal %s ended: %d queued prompt(s) dropped", t.id, len(t.prompts))
+            t.prompts.clear()
+        if self.targets.get(t.id) is not None:
+            self.targets.remove(t.id)
+
+    def _note(self, t: Terminal, text: str) -> None:
+        if self.view is not None:
+            t.seq += 1
+            self.view.write(t.id, f"\r\n\x1b[2m[{text}]\x1b[0m\r\n", t.seq)
+
+    # == commands ==========================================================================
+    def kill(self, t: Terminal | None = None) -> None:
+        """Kill the terminal's process tree; a terminal that already ended is closed."""
+        t = t or self.current()
+        if t is None:
+            return
+        if t.process is not None and t.process.alive:
+            t.process.kill()
+        elif t.alive:  # not started yet
+            self._fail(t, "killed")
+        else:
+            self.close(t)
+
+    def close(self, t: Terminal) -> None:
+        """Remove a terminal (its process must have ended — :meth:`kill` first)."""
+        if t.process is not None and t.process.alive:
+            t.process.kill()
+        self._ended(t)
+        self.terminals.pop(t.id, None)
+        key = self._key(t.root)
+        if self.active.get(key) == t.id:
+            mine = self.of_project(t.root)
+            if mine:
+                self.active[key] = mine[-1].id
+            else:
+                self.active.pop(key, None)
+        if self.view is not None:
+            self.view.drop(t.id)
+            self.view.call("dispose", t.id)
+        self.refresh()
+
+    def clear(self, t: Terminal | None = None) -> None:
+        t = t or self.current()
+        if t is not None and self.view is not None:
+            self.view.call("clear", t.id)
+
+    def kill_all(self) -> None:
+        """The window closes: every process tree dies (also via the job objects)."""
+        self.closed = True
+        self._settings_sub.dispose()
+        if self._pump_timer is not None:
+            self._pump_timer.cancel()
+        for t in list(self.terminals.values()):
+            if t.hook_timer is not None:
+                t.hook_timer.cancel()
+            if t.process is not None and t.process.alive:
+                t.process.kill()
+
+    # == workspace hooks ===================================================================
+    def workspace_shown(self, root: Path | None, warm: bool) -> None:
+        self.refresh()
+
+    def workspace_discarded(self, root: Path | None) -> None:
+        for t in self.of_project(root):
+            if not t.alive:
+                self.close(t)
+
+    # == the page (ViewHost) ===============================================================
+    def page_ready(self) -> None:
+        self.refresh()
+
+    def page_created(self, tid: str, cols: int, rows: int) -> None:
+        t = self.terminals.get(tid)
+        if t is not None:
+            t.size = (cols, rows)
+            self._maybe_spawn(t)
+
+    def page_input(self, tid: str, data: str) -> None:
+        t = self.terminals.get(tid)
+        if t is None or t.process is None:
+            return
+        if t.idle is not None:
+            t.idle.input(self.clock())
+        t.process.write(data)
+
+    def page_resized(self, tid: str, cols: int, rows: int) -> None:
+        t = self.terminals.get(tid)
+        if t is None:
+            return
+        t.size = (cols, rows)
+        if t.process is not None:
+            t.process.resize(cols, rows)
+
+    def page_title(self, tid: str, title: str) -> None:
+        t = self.terminals.get(tid)
+        if t is not None:
+            t.shell_title = title
+
+    def page_key(self, key: str) -> None:
+        """An editor shortcut pressed inside the terminal (the page forwarded it)."""
+        from untitled3000.core.keymap import format_keys
+
+        frame = self.frame
+        if not key:
+            return
+        res = frame.resolver.feed(key, frame.context_keys())
+        view = self.view
+        if res.kind == "pending":
+            frame.set_status_message(
+                f"{format_keys(res.sequence)} was pressed. Waiting for second key...", timeout=0
+            )
+            if view is not None:
+                view.call("capture", True)
+            return
+        if view is not None:
+            view.call("capture", False)
+        if res.kind == "command" and res.binding is not None:
+            b = res.binding
+            frame.set_status_message("")
+            cmd, args = b.command, dict(b.args)
+
+            def run() -> None:
+                frame.run_command(cmd, args, "key")
+
+            self.dispatcher.post(run)  # after the message handler unwinds (modal dialogs)
+        elif res.kind == "cancelled":
+            frame.set_status_message("")
+
+    def page_copy(self, text: str) -> None:
+        if text and wx.TheClipboard.Open():
+            try:
+                wx.TheClipboard.SetData(wx.TextDataObject(text))
+            finally:
+                wx.TheClipboard.Close()
+
+    def page_paste(self, tid: str) -> None:
+        text = ""
+        if wx.TheClipboard.Open():
+            try:
+                data = wx.TextDataObject()
+                if wx.TheClipboard.GetData(data):
+                    text = data.GetText()
+            finally:
+                wx.TheClipboard.Close()
+        if text and self.view is not None:
+            self.view.call("paste", tid, text)
+
+    def page_menu(self, tid: str, has_selection: bool) -> None:
+        t = self.terminals.get(tid)
+        view = self.view
+        if t is None or view is None:
+            return
+        entries: list[tuple[str, Any]] = [
+            ("Copy", (lambda: view.call("copy", tid)) if has_selection else None),
+            ("Paste", lambda: self.page_paste(tid)),
+            ("Select All", lambda: view.call("selectAll", tid)),
+            ("Clear", lambda: self.clear(t)),
+            ("-", None),
+            ("New Terminal", lambda: self.new_terminal()),
+            ("Kill Terminal" if t.alive else "Close Terminal", lambda: self.kill(t)),
+        ]
+        self.pane.popup(entries)
+
+    def page_focus(self, tid: str, on: bool) -> None:
+        if on:
+            t = self.terminals.get(tid)
+            if t is not None:
+                self.active[self._key(t.root)] = tid
+
+    def page_screen(self, tid: str, msg: dict[str, Any]) -> None:
+        t = self.terminals.get(tid)
+        if t is None or t.idle is None:
+            return
+        from untitled3000.services.terminal.prompt import ScreenReport
+
+        lines = tuple(str(x) for x in msg.get("lines", []) if isinstance(x, str))
+        solid = tuple(str(x) for x in msg.get("solid", []) if isinstance(x, str))
+        t.idle.screen(
+            ScreenReport(lines, solid, int(msg.get("cursor", -1)), int(msg.get("seen", 0)))
+        )
+        if t.prompts:
+            self._pump()
+
+    # == the strip =========================================================================
+    def strip_action(self, action: str, tid: str | None) -> None:
+        t = self.terminals.get(tid) if tid else None
+        if action == "select" and t is not None:
+            self.select(t.id)
+        elif action == "close" and t is not None:
+            self.kill(t)
+        elif action == "menu" and t is not None:
+            self.select(t.id, focus=False)
+            self.page_menu(t.id, False)
+        elif action == "new":
+            self.new_terminal()
+        elif action == "profiles" or action == "pane_menu":
+            self.pane.popup(self.profile_menu())
+        elif action == "kill":
+            self.kill()
+
+    def profile_menu(self) -> list[tuple[str, Any]]:
+        out: list[tuple[str, Any]] = [
+            (f"New {p.label}", lambda pid=p.id: self.new_terminal(pid))
+            for p in self.available_profiles()
+        ]
+        return out or [("No terminal profiles (setting terminal.profiles)", None)]
+
+    # == launch hooks (the IDE bridge) =====================================================
+    def add_launch_hook(self, hook: LaunchHook) -> Disposable:
+        """``hook(target, proceed)`` runs before every Claude Code process is spawned (after
+        its target was added to the registry); the spawn waits until every hook called
+        ``proceed()`` — at most ``terminal.claude.bridge_timeout_s`` seconds."""
+        self._hooks.append(hook)
+
+        def remove() -> None:
+            if hook in self._hooks:
+                self._hooks.remove(hook)
+
+        return Disposable(remove)
+
+    # == PromptSink ========================================================================
+    def send_when_idle(self, target: ClaudeTarget, text: str, *, queue: bool = True) -> SendResult:
+        """Type ``text`` into the Claude Code terminal of ``target`` as one bracketed paste
+        when it is idle at its prompt (a trailing line break = press Enter after it); else
+        queue it (``queue``) or refuse (services/terminal/prompt.py)."""
+        t = self.terminals.get(target.terminal_id)
+        if t is None or not t.is_claude:
+            return SendResult("refused", "no Claude Code terminal for this target")
+        if not t.alive:
+            return SendResult("refused", "Claude Code is not running any more")
+        if t.state != "running" or t.idle is None or t.process is None:
+            if queue:
+                t.prompts.append(text)
+                self._schedule_pump()
+                return SendResult("queued", "Claude Code is starting")
+            return SendResult("refused", "Claude Code is starting")
+        st = t.idle.state(self.clock())
+        if st.idle and not t.prompts:
+            self._type(t, text)
+            return SendResult("sent")
+        if not queue:
+            return SendResult("refused", st.reason or "Claude Code is busy")
+        t.prompts.append(text)
+        self._request_report(t)
+        self._schedule_pump()
+        return SendResult("queued", st.reason)
+
+    def _type(self, t: Terminal, text: str) -> None:
+        proc = t.process
+        if proc is None:
+            return
+        from untitled3000.services.terminal.prompt import paste_payload
+
+        data, submit = paste_payload(text, bracketed=t.modes.bracketed_paste)
+        if data:
+            proc.write(data)
+        if t.idle is not None:
+            t.idle.input(self.clock())  # the next prompt waits until Claude Code settles
+        if submit:
+            delay = float(self.setting("claude.submit_delay_ms", 150)) / 1000.0
+
+            def enter() -> None:
+                if t.state == "running" and t.process is proc:
+                    proc.write("\r")
+
+            self.dispatcher.call_later(delay, enter)
+
+    def _schedule_pump(self) -> None:
+        if self._pump_timer is None and not self.closed:
+            self._pump_timer = self.dispatcher.call_later(PUMP_INTERVAL, self._pump_tick)
+
+    def _pump_tick(self) -> None:
+        self._pump_timer = None
+        self._pump()
+
+    def _pump(self) -> None:
+        if self.closed:
+            return
+        waiting = False
+        for t in list(self.terminals.values()):
+            if not t.prompts:
+                continue
+            if not t.alive:
+                t.prompts.clear()
+                continue
+            if t.state != "running" or t.idle is None:
+                waiting = True
+                continue
+            st = t.idle.state(self.clock())
+            if st.idle:
+                self._type(t, t.prompts.popleft())
+            elif st.reason == "waiting for the terminal screen":
+                self._request_report(t)
+            waiting = waiting or bool(t.prompts)
+        if waiting:
+            self._schedule_pump()
+
+    def _request_report(self, t: Terminal) -> None:
+        now = self.clock()
+        if self.view is None or now - self._last_report_request.get(t.id, -1e9) < 0.5:
+            return
+        if t.idle is not None and now - t.idle.last_output < t.idle.quiet:
+            return  # the page reports by itself once the output settles
+        self._last_report_request[t.id] = now
+        self.view.call("report", t.id)
