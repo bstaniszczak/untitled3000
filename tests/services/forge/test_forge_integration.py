@@ -1,4 +1,5 @@
-"""Read-only checks against the real ``gh`` (skipped without gh or a login).
+"""Read-only checks against the real ``gh`` — opt-in: set ``U3K_TEST_REAL_FORGE=1`` (they
+use the developer's own GitHub login; skipped without gh or a login).
 
 Nothing here writes: auth status, the viewer, and listing pull requests of the user's
 repository (which may have none). Deselect with ``-m "not forge_integration"``.
@@ -6,6 +7,7 @@ repository (which may have none). Deselect with ``-m "not forge_integration"``.
 
 from __future__ import annotations
 
+import os
 import shutil
 from typing import Any, cast
 
@@ -21,6 +23,8 @@ REPO = RepoRef("github", "github.com", "mstaniszczak/untitled3000", "origin", ""
 
 @pytest.fixture(scope="module")
 def real_gh() -> ForgeCli:
+    if os.environ.get("U3K_TEST_REAL_FORGE") != "1":
+        pytest.skip("set U3K_TEST_REAL_FORGE=1 to read from your real GitHub login")
     if shutil.which("gh") is None:
         pytest.skip("gh not installed")
     cli = ForgeCli("gh")

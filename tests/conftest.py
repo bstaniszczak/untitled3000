@@ -15,6 +15,35 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
+_FORGE_TOKENS = (
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GITLAB_TOKEN",
+    "GLAB_TOKEN",
+    "OAUTH_TOKEN",
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_forge_login(
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Never the developer's GitHub / GitLab login in tests: a real gh / glab reached by
+    mistake finds an empty config directory and no token (the fakes ignore all of this).
+    Only the opt-in ``forge_integration`` tests (U3K_TEST_REAL_FORGE=1) keep the login."""
+    if request.node.get_closest_marker("forge_integration") is not None:
+        return
+    home = tmp_path_factory.mktemp("forge-cli-home")
+    monkeypatch.setenv("GH_CONFIG_DIR", str(home / "gh"))
+    monkeypatch.setenv("GLAB_CONFIG_DIR", str(home / "glab"))
+    for name in _FORGE_TOKENS:
+        monkeypatch.delenv(name, raising=False)
+
+
 def find_rg() -> str | None:
     """ripgrep for tests: ``U3K_TEST_RG`` → PATH → a winget install (not always on PATH)."""
     env = os.environ.get("U3K_TEST_RG")
