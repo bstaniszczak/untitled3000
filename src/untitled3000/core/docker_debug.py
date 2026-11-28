@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from untitled3000.core.docker import ComposeService, ContainerMapper, DockerPlace, PortBinding
-from untitled3000.core.paths import APP_NAME, path_key, wsl_parts
+from untitled3000.core.paths import cache_dir, path_key, wsl_parts
 
 DEBUGPY_PORT = 5678  # debugpy's port inside the container (and the default host port)
 LISTEN_HOST = "0.0.0.0"  # inside: the published port arrives from the bridge network
@@ -314,13 +314,9 @@ def override_text(doc: Mapping[str, Any]) -> str:
 
 
 def cache_root() -> Path:
-    """The user cache (``U3K_HOME/cache`` in tests)."""
-    home = os.environ.get("U3K_HOME")
-    if home:
-        return Path(home) / "cache"
-    import platformdirs
-
-    return Path(platformdirs.user_cache_dir(APP_NAME, appauthor=False))
+    """The user cache (``U3K_HOME/cache`` in tests): :func:`untitled3000.core.paths.cache_dir`,
+    shared with the container packages for the language servers."""
+    return cache_dir()
 
 
 def _slug(text: str) -> str:

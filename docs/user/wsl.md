@@ -55,7 +55,9 @@ The language servers (basedpyright, ruff) run **on Windows** and read the projec
 project is slower than on a Windows drive. A virtual environment created inside WSL (its
 `bin/python` is a Linux program the Windows side cannot run) may not be picked up, so
 imports of installed packages can show as unresolved; stubs and settings: [Code
-intelligence](language-servers.md).
+intelligence](language-servers.md). For a docker compose project the container's packages
+can be copied for the language servers (docker runs inside the distribution, the copy is
+kept on Windows): [Docker](docker.md#container-packages-for-projects-inside-wsl).
 
 ## Terminal and Claude Code
 

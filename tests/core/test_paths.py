@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from untitled3000.core.paths import (
+    cache_dir,
     classify_path,
     display_name,
     is_wsl_path,
@@ -176,3 +179,10 @@ def test_display_name() -> None:
     assert display_name(wsl_path("Ubuntu-22.04", "/home/me")) == "me"
     assert display_name("C:\\") == "C:\\"
     assert display_name(r"\\server\share") == "\\\\server\\share\\"
+
+
+def test_cache_dir_follows_u3k_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("U3K_HOME", str(tmp_path))
+    assert cache_dir() == tmp_path / "cache"
+    monkeypatch.delenv("U3K_HOME")
+    assert cache_dir().name.lower() in ("cache", "untitled3000")

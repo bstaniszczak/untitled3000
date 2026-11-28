@@ -140,6 +140,43 @@ def test_stream_and_kill_on_leave(tmp_path: Path) -> None:
     assert got[:3] == ["one", "two", "three"] and all(x == "three" for x in got[3:])
 
 
+def test_stream_bytes_is_binary_safe(tmp_path: Path) -> None:
+    blob = bytes(range(256)) * 1000 + b"\r\n\x00\x1a end"  # CR LF, NUL, ^Z survive unchanged
+    (tmp_path / "blob.bin").write_bytes(blob)
+    cli = fake(tmp_path, {"cp c1:/x -": {"stdout_file": str(tmp_path / "blob.bin")}})
+
+    async def read() -> bytes:
+        return b"".join([c async for c in cli.stream_bytes(["cp", "c1:/x", "-"], chunk_size=4096)])
+
+    assert run(read()) == blob
+
+
+def test_stream_bytes_failure_carries_stderr(tmp_path: Path) -> None:
+    msg = "Error response from daemon: Could not find the file /nope in container c1\n"
+    cli = fake(tmp_path, {"cp c1:/nope -": {"stderr": msg, "rc": 1}})
+
+    async def read() -> list[bytes]:
+        return [c async for c in cli.stream_bytes(["cp", "c1:/nope", "-"])]
+
+    with pytest.raises(DockerError) as e:
+        run(read())
+    assert str(e.value) == f"docker cp c1:/nope failed: {msg.strip()}" and e.value.returncode == 1
+
+
+def test_stream_bytes_kills_on_leave(tmp_path: Path) -> None:
+    cli = fake(tmp_path, {"logs -f c1": {"lines": ["x" * 100], "delay": 0.01, "forever": True}})
+
+    async def take() -> int:
+        n = 0
+        async for chunk in cli.stream_bytes(["logs", "-f", "c1"]):
+            n += len(chunk)
+            if n > 1000:
+                break  # the endless process is killed
+        return n
+
+    assert run(asyncio.wait_for(take(), 20)) > 1000
+
+
 REAL_COMPOSE = """services:
   web:
     image: python:3.12-slim

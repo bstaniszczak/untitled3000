@@ -5,6 +5,12 @@ Projects follow ``projects.keep_warm`` (ARCHITECTURE §7): a project's servers l
 of its documents is open in some window (shown or parked workspace); when its last document
 closes — e.g. its workspace fell out of the warm set — the servers are stopped and come back
 on the next open. Events from the managers arrive on the GUI thread (``dispatcher.post``).
+
+Other features add to a project's servers without knowing the LSP stack:
+:meth:`LspHub.set_overlay` (settings for the project's servers, kept across server
+restarts and applied when the project's manager is created later), ``detail_providers``
+(lines for the *Language Servers* tab) and ``menu_providers`` (entries of the LSP status
+field menu) — Docker support's container packages use all three.
 """
 
 from __future__ import annotations
@@ -107,6 +113,12 @@ class LspHub:
         # server requests that need a window: (project, request) → handled by a bridge
         self.edit_handler: Callable[[ProjectLsp, E.ApplyEditRequest], None] | None = None
         self._specs_cache: list[ServerSpec] | None = None
+        # casefolded root → overlay name → (language, settings): LspManager.set_overlay
+        self._overlays: dict[str, dict[str, tuple[str, dict[str, Any]]]] = {}
+        #: ``provider(root)`` → extra lines for the Language Servers tab of that project
+        self.detail_providers: list[Callable[[Path], list[str]]] = []
+        #: ``provider(root)`` → extra (label, command id) entries of the LSP status menu
+        self.menu_providers: list[Callable[[Path], list[tuple[str, str]]]] = []
 
     @property
     def _specs(self) -> list[ServerSpec]:
@@ -178,7 +190,54 @@ class LspHub:
             proj = ProjectLsp(root, manager)
             holder.append(proj)
             self.projects[key] = proj
+            for name, (language, tree) in self._overlays.get(key, {}).items():
+                manager.set_overlay(name, tree, language=language)
         return proj
+
+    def set_overlay(
+        self,
+        root: Path,
+        name: str,
+        settings: dict[str, Any] | None,
+        *,
+        language: str = "python",
+    ) -> None:
+        """Settings added to the servers of ``language`` in the project ``root`` (``None``
+        removes them); see ``LspManager.set_overlay``. Remembered for the project, so a
+        manager created later (first Python file opened) starts with them."""
+        key = str(root).casefold()
+        overlays = self._overlays.setdefault(key, {})
+        if settings is None:
+            overlays.pop(name, None)
+            if not overlays:
+                self._overlays.pop(key, None)
+        else:
+            overlays[name] = (language, settings)
+        proj = self.projects.get(key)
+        if proj is not None:
+            proj.manager.set_overlay(name, settings, language=language)
+
+    def overlay(self, root: Path, name: str) -> dict[str, Any] | None:
+        entry = self._overlays.get(str(root).casefold(), {}).get(name)
+        return entry[1] if entry is not None else None
+
+    def extra_details(self, root: Path) -> list[str]:
+        lines: list[str] = []
+        for provider in list(self.detail_providers):
+            try:
+                lines += provider(root)
+            except Exception:
+                log.exception("language server details provider failed")
+        return lines
+
+    def extra_menu(self, root: Path) -> list[tuple[str, str]]:
+        entries: list[tuple[str, str]] = []
+        for provider in list(self.menu_providers):
+            try:
+                entries += provider(root)
+            except Exception:
+                log.exception("LSP status menu provider failed")
+        return entries
 
     def project_of(self, root: Path | None) -> ProjectLsp | None:
         return self.projects.get(str(root).casefold()) if root is not None else None

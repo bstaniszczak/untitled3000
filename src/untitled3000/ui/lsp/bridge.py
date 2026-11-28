@@ -324,11 +324,16 @@ class LspBridge:
 
     def status_menu(self) -> list[tuple[str, str]]:
         """Click on the LSP status field: (label, command id)."""
-        return [
+        entries = [
             ("Language Servers…", "lsp.show_servers"),
             ("Problems", "view.show_problems"),
             ("Restart Language Servers", "lsp.restart_servers"),
         ]
+        proj = self.active_project()
+        root = proj.root if proj is not None else self.frame.project_root
+        if root is not None:
+            entries += self.hub.extra_menu(root)
+        return entries
 
     def show_details(self) -> None:
         """The active project's servers (state, pid, command, version, log, stderr) in a
@@ -355,6 +360,7 @@ class LspBridge:
                     progress=list(proj.progress.values()),
                     logs=proj.logs,
                     messages={k: v.message for k, v in proj.states.items()},
+                    extra=self.hub.extra_details(proj.root),
                 )
                 view = frame.new_file()
                 view.buffer.title = "Language Servers"

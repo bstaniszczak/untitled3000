@@ -24,6 +24,7 @@ from untitled3000.services.lsp.servers import (
     find_venv,
     is_clangd,
     lookup_section,
+    merge_overlay,
     resolve_command,
     specs_from_settings,
     venv_python,
@@ -168,6 +169,39 @@ def test_effective_settings_add_the_venv_interpreter(tmp_path: Path) -> None:
     assert effective_settings(own, tmp_path)["python"]["pythonPath"] == "/my/py"
     rust = ServerSpec("r", ("x",), ("rust",))
     assert effective_settings(rust, tmp_path) == {}
+
+
+def test_merge_overlay_keeps_the_users_values() -> None:
+    base: dict[str, Any] = {"a": {"x": 1, "paths": ["typings"]}, "b": 2}
+    merge_overlay(base, {"a": {"x": 9, "y": 3, "paths": ["/cache/0", "typings"]}, "b": 5, "c": [1]})
+    assert base == {"a": {"x": 1, "y": 3, "paths": ["typings", "/cache/0"]}, "b": 2, "c": [1]}
+
+
+def test_effective_settings_with_overlays(tmp_path: Path) -> None:
+    overlay = {"basedpyright": {"analysis": {"extraPaths": ["/c/0", "/c/1"]}}}
+    spec = ServerSpec(
+        "p",
+        ("x",),
+        ("python",),
+        settings={"basedpyright": {"analysis": {"extraPaths": ["typings/mp"], "mode": "s"}}},
+    )
+    s = effective_settings(spec, tmp_path, overlays=[overlay])
+    assert s["basedpyright"]["analysis"] == {
+        "extraPaths": ["typings/mp", "/c/0", "/c/1"],
+        "mode": "s",
+    }
+    assert spec.settings["basedpyright"]["analysis"]["extraPaths"] == ["typings/mp"]  # unchanged
+    assert overlay["basedpyright"]["analysis"]["extraPaths"] == ["/c/0", "/c/1"]
+    # settings that use only the older python.analysis section: the overlay goes there
+    old = ServerSpec("p", ("x",), ("python",), settings={"python": {"analysis": {"m": 1}}})
+    s = effective_settings(old, tmp_path, overlays=[overlay])
+    assert "basedpyright" not in s
+    assert s["python"]["analysis"] == {"m": 1, "extraPaths": ["/c/0", "/c/1"]}
+    # no analysis section at all: basedpyright's own section is created
+    bare = ServerSpec("p", ("x",), ("python",))
+    assert effective_settings(bare, tmp_path, overlays=[overlay])["basedpyright"] == {
+        "analysis": {"extraPaths": ["/c/0", "/c/1"]}
+    }
 
 
 def test_lookup_section() -> None:

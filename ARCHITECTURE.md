@@ -466,8 +466,13 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   Docker support adds launch templates, mapping proposals / checks and an optional generated
   compose override (in the user cache, never the project's compose file).
 - **Terminal**: a `compose` profile kind in `core/terminal_profiles`.
-- **Language servers**: first option — the container's site-packages copied to a per-image
-  cache and passed to basedpyright as `extraPaths`; the LSP manager stays on the host.
+- **Language servers**: the container's site-packages copied to a per-image cache
+  (`core/docker_packages.py` rules, `services/docker/sitepackages.py` copy through
+  `docker cp <ctr>:<dir> -`, `ui/docker_packages/` controller) and passed to basedpyright as
+  `extraPaths` through an LSP settings overlay (`LspManager.set_overlay`, no restart); the
+  LSP manager stays on the host — for WSL projects too (docker runs in the distribution,
+  the cache is on Windows). The cache also maps container library paths to local files for
+  the debugger (`frame.ext.get("docker_sitepackages").local_path`).
 - **UI**: a `ui/docker/` subsystem (dockable pane, `docker.*` commands, context keys) through
   the window extension points.
 

@@ -36,6 +36,13 @@ minor versions may still change settings, commands and the plugin API.
   the service normally again. Breakpoints in files that are not mounted are pointed out,
   library code inside the container opens read-only, and a missing debugpy is explained
   (with a one-off install). Works for projects on Windows, inside WSL, on Linux and macOS.
+- **Docker: container packages for code intelligence**: in a docker compose project whose
+  Python packages live only in the image, *Docker: Refresh Container Python Packages*
+  copies them (site-packages without bytecode) to a local cache and basedpyright uses them
+  at once — imports resolve and go to definition opens the library's files. The copy is
+  refreshed by itself when the service's image changes (after you copied once) and by hand
+  after a `pip install` into a running container; a one-time hint offers it when imports do
+  not resolve. Works for projects on Windows, inside WSL, on Linux and macOS.
 
 ### Fixed
 - Attaching to debugpy on another OS (a Linux container from Windows): breakpoints no longer

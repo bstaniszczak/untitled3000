@@ -32,6 +32,7 @@ SUBSYSTEMS: tuple[str, ...] = (
     "untitled3000.ui.bridge.actions.subsystem",
     "untitled3000.ui.terminal.subsystem",
     "untitled3000.ui.docker_debug.subsystem",
+    "untitled3000.ui.docker_packages.subsystem",
 )
 
 

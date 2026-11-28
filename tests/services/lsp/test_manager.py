@@ -659,6 +659,38 @@ def test_update_specs_settings_and_restart(
     assert m.server_states() == {}
 
 
+def test_settings_overlay_without_restart(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    spec = fake_spec(settings={"basedpyright": {"analysis": {"extraPaths": ["typings"]}}})
+    other = fake_spec("other", languages=("cpp",))
+    m = make_manager(spec, other)
+    m.set_overlay("docker", {"basedpyright": {"analysis": {"extraPaths": ["/cache/0"]}}})
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "error")  # started after the overlay: it is there from the start
+    wait_diags(recorder, uri, n=1)
+    got = m.execute_command("fake.configuration", ["basedpyright.analysis"]).result(TIMEOUT)
+    assert got == [{"extraPaths": ["typings", "/cache/0"]}]
+    runs = len([e for e in recorder.of(ServerStateEvent) if e.state == "running"])
+    m.set_overlay("docker", {"basedpyright": {"analysis": {"extraPaths": ["/cache/1"]}}})
+    got = m.execute_command("fake.configuration", ["basedpyright.analysis"]).result(TIMEOUT)
+    assert got == [{"extraPaths": ["typings", "/cache/1"]}]
+    m.set_overlay("docker", None)
+    got = m.execute_command("fake.configuration", ["basedpyright.analysis"]).result(TIMEOUT)
+    assert got == [{"extraPaths": ["typings"]}]
+    changes = [
+        x["params"]["settings"]["basedpyright"]["analysis"]["extraPaths"]
+        for x in read_log(tmp_path / "fake.jsonl")
+        if x.get("method") == "workspace/didChangeConfiguration"
+    ]
+    assert changes == [["typings", "/cache/1"], ["typings"]]
+    assert len([e for e in recorder.of(ServerStateEvent) if e.state == "running"]) == runs
+    assert not (tmp_path / "other.jsonl").exists()  # a C++ server: never started, untouched
+
+
 def test_switch_source_header_and_c_language_id(
     make_manager: Callable[..., LspManager],
     fake_spec: Callable[..., ServerSpec],
