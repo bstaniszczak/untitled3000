@@ -91,6 +91,17 @@ def default_paths() -> AppPaths:
     )
 
 
+def cache_dir() -> Path:
+    r"""Rebuildable caches (e.g. the Python packages copied out of Docker containers):
+    ``<U3K_HOME>/cache``, else the platform's user cache folder —
+    ``%LOCALAPPDATA%\Untitled3000\Cache``, ``~/.cache/Untitled3000``,
+    ``~/Library/Caches/Untitled3000``. Deleting it loses nothing that cannot be rebuilt."""
+    home = os.environ.get("U3K_HOME")
+    if home:
+        return Path(home) / "cache"
+    return Path(platformdirs.user_cache_dir(APP_NAME, appauthor=False))
+
+
 def package_data_dir() -> Path:
     """Directory with shipped defaults (settings, keymap, menus, themes).
 

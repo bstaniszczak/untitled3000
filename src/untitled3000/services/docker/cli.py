@@ -24,7 +24,7 @@ import asyncio
 import json
 import os
 import shutil
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from untitled3000.core.docker import (
@@ -159,7 +159,7 @@ class DockerCli:
 
     async def stream_bytes(
         self, args: Sequence[str], *, chunk_size: int = 1 << 16
-    ) -> AsyncIterator[bytes]:
+    ) -> AsyncGenerator[bytes]:
         """Raw stdout chunks of ``docker <args>`` (binary: ``cp <ctr>:<path> -`` writes a tar
         archive), stderr collected on the side. After the last chunk a non-zero exit raises
         :class:`DockerError` with the CLI's first stderr line. Leaving the ``async for``

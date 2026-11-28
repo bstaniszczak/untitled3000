@@ -11,8 +11,8 @@ The key is the arguments joined by spaces, after dropping ``-f <file>`` / ``--pr
 pairs; a missing key answers rc 1 "unknown command". ``lines`` + ``delay`` stream output
 line by line (``"forever": true`` keeps the last line repeating — for ``-f`` streams that
 must be killed); ``"stdout_file": <path>`` writes that file's bytes unchanged (binary output
-such as ``cp <ctr>:<path> -``, a tar archive). Used by the Docker support tests; never
-talks to a real engine.
+such as ``cp <ctr>:<path> -``, a tar archive; with ``"chunk": n, "delay": s`` slowly). Used
+by the Docker support tests; never talks to a real engine.
 """
 
 from __future__ import annotations
@@ -58,8 +58,12 @@ def main(argv: list[str]) -> int:
             lines = lines[-1:]
     if "stdout_file" in resp:
         sys.stdout.flush()
-        sys.stdout.buffer.write(Path(resp["stdout_file"]).read_bytes())
-        sys.stdout.buffer.flush()
+        data = Path(resp["stdout_file"]).read_bytes()
+        step = int(resp.get("chunk", 0)) or len(data) or 1
+        for i in range(0, len(data), step):  # "chunk" + "delay": a slow binary stream
+            sys.stdout.buffer.write(data[i : i + step])
+            sys.stdout.buffer.flush()
+            time.sleep(float(resp.get("delay", 0)))
     sys.stdout.write(resp.get("stdout", ""))
     sys.stderr.write(resp.get("stderr", ""))
     return int(resp.get("rc", 0))
