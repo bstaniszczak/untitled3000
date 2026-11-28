@@ -33,7 +33,7 @@ import json
 import logging
 import secrets
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -42,6 +42,7 @@ from untitled3000.core.async_bridge import AsyncRuntime, Dispatcher
 from untitled3000.core.claude_target import (
     AUTH_HEADER,
     IDE_NAME,
+    WS_SUBPROTOCOL,
     BridgeEndpoint,
     ClaudeTarget,
     PathMapper,
@@ -55,6 +56,7 @@ if TYPE_CHECKING:
     from websockets.asyncio.server import Server, ServerConnection
     from websockets.http11 import Request as HttpRequest
     from websockets.http11 import Response as HttpResponse
+    from websockets.typing import Subprotocol
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +64,8 @@ log = logging.getLogger(__name__)
 TOOL_TIMEOUT = 30.0
 #: Largest WebSocket message accepted (openDiff carries a whole file).
 MAX_MESSAGE = 64 * 1024 * 1024
+#: Seconds between checks that the lock file is still there.
+LOCK_CHECK = 2.0
 
 type ToolReply = Callable[[dict[str, Any] | P.ToolError], None]
 
@@ -139,6 +143,7 @@ class Endpoint:
     server: Server | None = None
     connections: dict[int, _Conn] = field(default_factory=dict)
     closed: bool = False
+    keeper: asyncio.Task[None] | None = None
 
     @property
     def key(self) -> str:
@@ -293,6 +298,7 @@ class Bridge:
                 functools.partial(self._serve_connection, ep),
                 sock=ep.sock,
                 process_request=self._check_auth,
+                select_subprotocol=_select_subprotocol,
                 max_size=MAX_MESSAGE,
                 ping_interval=30,
                 ping_timeout=60,
@@ -326,9 +332,32 @@ class Bridge:
             log.error("cannot write the Claude Code lock file %s: %s", ep.lock_path, e)
         if ep.closed:
             await self._remove_lock(ep)
+            return
+        ep.keeper = asyncio.create_task(self._keep_lock(ep))
+
+    async def _keep_lock(self, ep: Endpoint) -> None:
+        """Re-create the lock file when it disappears: ``claude`` deletes lock files it
+        thinks are stale (e.g. a ``claude`` in a NAT-mode distribution deletes a Windows
+        lock whose bridge only listens on 127.0.0.1 — verified, 2.1.332)."""
+        loop = asyncio.get_running_loop()
+        while not ep.closed:
+            await asyncio.sleep(LOCK_CHECK)
+            if ep.closed:
+                return
+            try:
+                there = await loop.run_in_executor(None, ep.lock_path.exists)
+                if not there and not ep.closed:
+                    log.info("Claude Code lock file %s vanished: writing it again", ep.lock_path)
+                    await loop.run_in_executor(
+                        None, lockfile.write_lock, ep.lock_path, ep.lock_text
+                    )
+            except OSError as e:
+                log.warning("cannot check the Claude Code lock file %s: %s", ep.lock_path, e)
 
     async def _close(self, ep: Endpoint) -> None:
         ep.closed = True
+        if ep.keeper is not None:
+            ep.keeper.cancel()
         await self._shutdown_server(ep)
         await self._remove_lock(ep)
 
@@ -505,6 +534,14 @@ class Bridge:
         known = self._clients.pop(info.id, None)
         self.host.client_gone(self, known or info)
         self.host.clients_changed(self)
+
+
+def _select_subprotocol(
+    connection: ServerConnection, offered: Sequence[Subprotocol]
+) -> Subprotocol | None:
+    """``mcp`` when the client offers it (Claude Code does), else none — a client that
+    offers no subprotocol is accepted too."""
+    return next((s for s in offered if s == WS_SUBPROTOCOL), None)
 
 
 def _family(host: str) -> socket.AddressFamily:

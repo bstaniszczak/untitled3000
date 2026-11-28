@@ -17,7 +17,7 @@ import threading
 from collections.abc import Callable, Hashable
 from typing import Any
 
-from untitled3000.core.claude_target import AUTH_HEADER
+from untitled3000.core.wsl_env import WslNetwork
 
 
 class _Loop:
@@ -51,16 +51,28 @@ class FakeClaude:
 
     # -- connection -------------------------------------------------------------------------
     def connect(
-        self, port: int, token: str | None, *, host: str = "127.0.0.1", timeout: float = 5.0
+        self,
+        port: int,
+        token: str | None,
+        *,
+        host: str = "127.0.0.1",
+        timeout: float = 5.0,
+        subprotocol: str | None = "mcp",
     ) -> None:
-        """Open the WebSocket (raises ``websockets.InvalidStatus`` when refused)."""
+        """Open the WebSocket like Claude Code 2.1.332 (``/``, subprotocol ``mcp``, the
+        auth header); raises ``websockets.InvalidStatus`` when refused."""
         from websockets.asyncio.client import connect
+        from websockets.typing import Subprotocol
 
-        headers = {AUTH_HEADER: token} if token is not None else {}
+        headers = {"X-Claude-Code-Ide-Authorization": token} if token is not None else {}
+        offered = [Subprotocol(subprotocol)] if subprotocol else None
 
         async def go() -> None:
             self.ws = await connect(
-                f"ws://{host}:{port}", additional_headers=headers, max_size=None
+                f"ws://{host}:{port}/",
+                additional_headers=headers,
+                subprotocols=offered,
+                max_size=None,
             )
 
         self._io.run(go(), timeout)
@@ -130,7 +142,7 @@ class FakeClaude:
         r = self.rpc(
             "initialize",
             {
-                "protocolVersion": "2025-06-18",
+                "protocolVersion": "2025-11-25",
                 "capabilities": {"roots": {}},
                 "clientInfo": {"name": "claude-code", "version": "2.1.332"},
             },
@@ -231,3 +243,21 @@ class ThreadDispatcher:
     def close(self) -> None:
         self._q.put(None)
         self.thread.join(2)
+
+
+class FakeEnvironment:
+    """``services.wsl_env.WslEnvironment`` with scripted results (no wsl.exe)."""
+
+    def __init__(self, net: WslNetwork) -> None:
+        self.net = net
+        self.detected: list[tuple[str, bool]] = []
+        self.cache: dict[str, WslNetwork] = {}
+
+    def cached(self, distro: str) -> WslNetwork | None:
+        return self.cache.get(distro.casefold())
+
+    async def detect(self, distro: str, *, boot: bool = False) -> WslNetwork:
+        self.detected.append((distro, boot))
+        if self.net.ok:
+            self.cache[distro.casefold()] = self.net
+        return self.net

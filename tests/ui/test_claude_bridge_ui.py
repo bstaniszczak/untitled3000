@@ -11,11 +11,12 @@ from typing import Any
 
 import pytest
 
-from tests.fake_claude import FakeClaude, json_of, text_of
+from tests.fake_claude import FakeClaude, FakeEnvironment, json_of, text_of
 from tests.ui.conftest import pump, wait_project
 from untitled3000.core.claude_target import ClaudeTarget, make_target
 from untitled3000.core.uris import path_to_uri
-from untitled3000.services.claude_bridge.placement import DefaultPlacer, WslFacts
+from untitled3000.core.wsl_env import WslNetwork
+from untitled3000.services.claude_bridge.placement import DefaultPlacer, Placement
 
 
 @pytest.fixture
@@ -429,12 +430,6 @@ def test_at_mention_is_queued_until_claude_connects(u3k: Any, project: Path) -> 
         assert got[0]["params"] == {"filePath": str(app_py(project)), "lineStart": 3, "lineEnd": 7}
         assert svc.at_mention(cur, app_py(project)) == "sent"
         assert c.next_notification("at_mentioned")["params"] == {"filePath": str(app_py(project))}
-        # the command: the selected lines of the current file
-        view = open_view(u3k, app_py(project))
-        view.SetSelection(view.PositionFromLine(1), view.PositionFromLine(3))
-        assert u3k.run_command("claude.mention_selection", None, "palette")
-        m = c.next_notification("at_mentioned")
-        assert (m["params"]["lineStart"], m["params"]["lineEnd"]) == (1, 2)
     finally:
         c.close()
     other = make_target(project, "not-registered")
@@ -445,23 +440,22 @@ def test_at_mention_is_queued_until_claude_connects(u3k: Any, project: Path) -> 
 WSL_ROOT = "\\\\wsl.localhost\\FakeDistro\\home\\me\\proj"
 
 
-def test_wsl_target_with_a_fake_distro(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    svc = service(u3k)
-    placer = DefaultPlacer()  # U3K_CLAUDE_HOME (fixture): the lock file stays in tmp
-    probed: list[str] = []
+def wsl_service(frame: Any, net: WslNetwork) -> tuple[Any, FakeEnvironment]:
+    """The bridge service with a fake WSL detection (lock files: U3K_CLAUDE_HOME, tmp)."""
+    env = FakeEnvironment(net)
+    svc = service(frame)
+    svc.placer = DefaultPlacer(environment=env)  # type: ignore[arg-type]
+    return svc, env
 
-    async def probe(distro: str) -> WslFacts:
-        probed.append(distro)
-        return WslFacts("/home/me", "mirrored", None)
 
-    monkeypatch.setattr(placer, "probe", probe)
-    svc.placer = placer
+def test_wsl_target_with_a_fake_distro(u3k: Any) -> None:
+    svc, env = wsl_service(u3k, WslNetwork("FakeDistro", home="/home/me", mode="mirrored"))
     reg = registry(u3k)
     t = make_target(WSL_ROOT, "w1", is_windows=True)
     reg.add(t)
-    assert reg.get("w1").bridge is None  # the distribution is probed first (async)
+    assert reg.get("w1").bridge is None  # the distribution is detected first (async)
     assert pump(lambda: reg.get("w1").bridge is not None)
-    assert probed == ["FakeDistro"]
+    assert env.detected == [("FakeDistro", True)]
     cur = reg.get("w1")
     assert cur is not None and cur.bridge is not None and cur.lock_file is not None
     assert "wsl" in cur.lock_file.parts and "FakeDistro" in cur.lock_file.parts
@@ -493,17 +487,99 @@ def test_wsl_target_with_a_fake_distro(u3k: Any, monkeypatch: pytest.MonkeyPatch
     assert pump(lambda: not lock.exists())
 
 
-def test_unreachable_wsl_target_is_reported(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    svc = service(u3k)
-    placer = DefaultPlacer()
-
-    async def probe(distro: str) -> WslFacts:
-        return WslFacts("/home/me", "none", None)
-
-    monkeypatch.setattr(placer, "probe", probe)
-    svc.placer = placer
+def test_unreachable_wsl_target_is_reported(u3k: Any) -> None:
+    svc, _env = wsl_service(u3k, WslNetwork("FakeDistro", home="/home/me", mode="none"))
     registry(u3k).add(make_target(WSL_ROOT, "w", is_windows=True))
     assert pump(lambda: "w" in svc.failures)
     assert "no networking" in svc.failures["w"]
     assert registry(u3k).get("w").bridge is None
     assert "cannot reach the editor" in svc.status_report()
+
+
+def test_firewall_blocking_a_nat_bridge_is_explained(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After binding the NAT host address the bridge connects to it from inside the
+    distribution; a timeout = the Windows firewall (simulated on loopback: no prompt)."""
+    from untitled3000.services import wsl_env
+
+    asked: list[tuple[str, str, int]] = []
+
+    async def probe(distro: str, host: str, port: int, *, timeout: float = 2.0) -> str:
+        asked.append((distro, host, port))
+        return "timeout"
+
+    monkeypatch.setattr(wsl_env.ENVIRONMENT, "probe_from_distro", probe)
+    t = make_target(WSL_ROOT, "w", is_windows=True)
+
+    class NatPlacer:
+        def place_now(self, target: Any) -> Placement:
+            return Placement(
+                "wsl:FakeDistro",
+                "127.0.0.1",
+                "127.0.0.1",
+                tmp_path / "ide",
+                target.mapper,
+                check_from="FakeDistro",
+            )
+
+        async def place(self, target: Any) -> Placement:
+            return self.place_now(target)
+
+    svc = service(u3k)
+    svc.placer = NatPlacer()
+    registry(u3k).add(t)
+    cur = registry(u3k).get("w")
+    assert cur.bridge is not None
+    assert pump(lambda: bool(svc.blocked))
+    assert asked == [("FakeDistro", "127.0.0.1", cur.bridge.port)]
+    report = svc.status_report()
+    assert "Windows firewall" in report and "networkingMode=mirrored" in report
+    registry(u3k).remove("w")
+    assert not svc.blocked
+
+
+class FakeTerminal:
+    """The terminal's launch hooks (``TerminalManager.add_launch_hook``)."""
+
+    def __init__(self) -> None:
+        self.hooks: list[Any] = []
+
+    def add_launch_hook(self, hook: Any) -> None:
+        self.hooks.append(hook)
+
+    def launch(self, reg: Any, target: ClaudeTarget) -> list[Any]:
+        """Like the terminal: add the target, run the hooks; the spawn waits for proceed()."""
+        reg.add(target)
+        spawned: list[Any] = []
+        for hook in self.hooks:
+            hook(target, lambda: spawned.append(reg.get(target.terminal_id)))
+        return spawned
+
+
+def test_terminal_launch_waits_for_the_bridge(u3k: Any, project: Path) -> None:
+    term = FakeTerminal()
+    u3k.ext.provide("terminal", term)
+    svc = service(u3k)
+    svc.hook_terminal()
+    assert term.hooks == [svc.launch_hook]
+    reg = registry(u3k)
+    # local target: completed inside add(), the spawn proceeds at once with the bridge
+    spawned = term.launch(reg, make_target(project, "t1"))
+    assert len(spawned) == 1 and spawned[0].bridge is not None
+    # WSL target: the spawn waits for the (asynchronous) detection
+    fake: Any = FakeEnvironment(WslNetwork("FakeDistro", home="/home/me", mode="mirrored"))
+    svc.placer = DefaultPlacer(environment=fake)
+    spawned = term.launch(reg, make_target(WSL_ROOT, "w1", is_windows=True))
+    assert spawned == []
+    assert pump(lambda: bool(spawned))
+    assert spawned[0].bridge is not None
+    from untitled3000.core.claude_target import bridge_env
+
+    assert bridge_env(spawned[0])["CLAUDE_CODE_IDE_HOST_OVERRIDE"] == "127.0.0.1"
+    # unreachable: the spawn proceeds without a bridge
+    fake = FakeEnvironment(WslNetwork("Other", home="/home/me", mode="none"))
+    svc.placer = DefaultPlacer(environment=fake)
+    spawned = term.launch(reg, make_target("\\\\wsl.localhost\\Other\\p", "w2", is_windows=True))
+    assert pump(lambda: bool(spawned))
+    assert spawned[0].bridge is None

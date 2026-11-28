@@ -110,7 +110,8 @@ def test_handshake_lock_file_and_tools_list(env: Any, tmp_path: Path) -> None:
         c.connect(ep.port, bridge.token)
         r = c.initialize()
         assert r["result"]["serverInfo"]["name"] == "untitled3000"
-        assert r["result"]["protocolVersion"] == "2025-06-18"
+        assert r["result"]["protocolVersion"] == "2025-11-25"
+        assert c.ws.subprotocol == "mcp"
         tools = c.rpc("tools/list")["result"]["tools"]
         assert "openDiff" in [t["name"] for t in tools]
         assert c.rpc("prompts/list")["result"] == {"prompts": []}
@@ -140,6 +141,31 @@ def test_wrong_or_missing_token_is_refused(env: Any, tmp_path: Path, token: str 
         c.close()
     assert not bridge.clients()
     env[1].run(bridge.stop).result(5)
+
+
+def test_client_without_subprotocol_is_accepted(env: Any, tmp_path: Path) -> None:
+    bridge, ep = start(env, tmp_path)
+    c = FakeClaude()
+    try:
+        c.connect(ep.port, bridge.token, subprotocol=None)
+        assert c.initialize()["result"]["serverInfo"]["name"] == "untitled3000"
+    finally:
+        c.close()
+    env[1].run(bridge.stop).result(5)
+
+
+def test_lock_file_is_recreated_when_deleted(
+    env: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(S, "LOCK_CHECK", 0.05)
+    bridge, ep = start(env, tmp_path)
+    assert wait(lambda: ep.keeper is not None)
+    ep.lock_path.unlink()  # what a claude that thinks the lock is stale does
+    assert wait(ep.lock_path.exists)
+    assert json.loads(ep.lock_path.read_text(encoding="utf-8"))["authToken"] == bridge.token
+    env[1].run(bridge.stop).result(5)
+    time.sleep(0.2)
+    assert not ep.lock_path.exists()
 
 
 def test_tool_calls_reach_the_host_with_mapped_paths(env: Any, tmp_path: Path) -> None:
@@ -308,6 +334,7 @@ def test_wsl_endpoint_maps_paths_and_writes_linux_folders(env: Any, tmp_path: Pa
     lock = json.loads(ep.lock_path.read_text(encoding="utf-8"))
     assert lock["workspaceFolders"] == ["/home/me/proj"]
     assert lock["note"] == "test"
+    assert lock["runningInWindows"] is True  # claude in WSL keeps a lock with a Windows pid
     assert ep.cwd == "/home/me/proj"
     c = FakeClaude()
     try:

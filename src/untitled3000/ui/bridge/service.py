@@ -52,6 +52,15 @@ SELECTION_POLL = 0.15  # seconds between selection checks while a client is conn
 MENTION_TTL = 60.0  # seconds a queued at-mention waits for its claude to connect
 MAX_SELECTION_TEXT = 1_000_000  # characters of selected text sent with selection_changed
 
+FIREWALL_HINT = """\
+Claude Code in WSL ({distro}) cannot reach the bridge at {host}:{port}: the Windows firewall
+drops the connection (WSL NAT networking). Fix one of these ways:
+  - allow Untitled 3000 in the Windows firewall prompt (tick public networks too), or add an
+    inbound rule for the program (docs: Claude Code → Projects inside WSL);
+  - or switch WSL to mirrored networking (.wslconfig: [wsl2] networkingMode=mirrored, then
+    wsl --shutdown).
+Then run Claude: Restart Bridge."""
+
 type MentionStatus = Literal["sent", "queued", "no_bridge"]
 
 
@@ -89,8 +98,43 @@ class ClaudeBridgeService:
         self._last_sent: dict[str, tuple[Any, ...]] = {}  # bridge key → selection state sent
         self.latest: dict[str, HostSelection] = {}  # bridge key → last selection sent
         self._mentions: dict[tuple[str, str], list[_Mention]] = {}  # (bridge, endpoint)
+        self._checked: set[tuple[str, str]] = set()  # endpoints checked from their distro
+        self.blocked: dict[tuple[str, str], str] = {}  # (bridge, endpoint) → how to fix
         self._closed = False
         self._sub = registry.on_change(self._targets_changed)
+        self._waiting: dict[str, list[Callable[[], None]]] = {}  # terminal id → proceed()
+        self._hooked = False
+        # after every subsystem is installed: the terminal may come after us
+        frame.app.dispatcher.post(self.hook_terminal)
+
+    def hook_terminal(self) -> None:
+        """Register :meth:`launch_hook` with the terminal (``frame.ext.get("terminal")``),
+        so a Claude Code spawn waits until its target has a bridge (WSL: the detection)."""
+        if self._hooked or self._closed or not self.frame or not self.frame.ext.has("terminal"):
+            return
+        add = getattr(self.frame.ext.get("terminal"), "add_launch_hook", None)
+        if add is not None:
+            add(self.launch_hook)
+            self._hooked = True
+
+    def launch_hook(self, target: ClaudeTarget, proceed: Callable[[], None]) -> None:
+        """The terminal is about to spawn ``claude`` for ``target``: ``proceed()`` once
+        the target has its bridge (``registry.update`` done) or cannot get one."""
+        current = self.registry.get(target.terminal_id)
+        if self._closed or current is None or current.bridge is not None:
+            proceed()
+            return
+        if target.terminal_id in self.failures:
+            proceed()
+            return
+        self._waiting.setdefault(target.terminal_id, []).append(proceed)
+
+    def _release_waiting(self, terminal_id: str) -> None:
+        for proceed in self._waiting.pop(terminal_id, []):
+            try:
+                proceed()
+            except Exception:
+                log.exception("terminal launch hook proceed() failed")
 
     # -- configuration ------------------------------------------------------------------
     @property
@@ -171,6 +215,7 @@ class ClaudeBridgeService:
         if self.frame:
             self.frame.set_status_message(f"Claude Code cannot reach the editor: {reason}", 10)
         self._update_status()
+        self._release_waiting(target.terminal_id)  # claude starts without the bridge
 
     def _attach(self, target: ClaudeTarget, placement: Any) -> None:
         key = path_key(target.project_root)
@@ -184,9 +229,45 @@ class ClaudeBridgeService:
             self._placement_failed(target, e)
             return
         self.failures.pop(target.terminal_id, None)
+        new_endpoint = (key, ep.key) not in self._checked
         self.registry.update(target.with_bridge(bridge.bridge_endpoint(ep), ep.lock_path))
         self._ensure_status_field()
         self._update_status()
+        self._release_waiting(target.terminal_id)
+        if placement.check_from and new_endpoint:
+            self._checked.add((key, ep.key))
+            self._check_reachable(bridge, ep, placement.check_from)
+
+    def _check_reachable(self, bridge: Bridge, ep: Endpoint, distro: str) -> None:
+        """NAT-mode WSL: connect to the bound address from inside the distribution; a
+        timeout means the Windows firewall drops the connections — tell the user how to
+        allow the editor (never change the firewall or .wslconfig ourselves)."""
+        from untitled3000.core.async_bridge import run_async
+        from untitled3000.services.wsl_env import ENVIRONMENT
+
+        host, port = ep.placement.bind_host, ep.port
+        key = (self.bridge_key(bridge), ep.key)
+
+        def done(result: str) -> None:
+            if self._closed or not self.frame:
+                return
+            if result == "timeout":
+                self.blocked[key] = FIREWALL_HINT.format(host=host, port=port, distro=distro)
+                self.frame.set_status_message(
+                    f"Claude Code in {distro} cannot reach the editor: the Windows firewall "
+                    "blocks it — see Claude: Show Bridge Status",
+                    30,
+                )
+            else:
+                self.blocked.pop(key, None)
+            self._update_status()
+
+        run_async(
+            self.frame.app.runtime,
+            self.frame.app.dispatcher,
+            ENVIRONMENT.probe_from_distro(distro, host, port),
+            on_done=done,
+        )
 
     def _new_bridge(self, root: Path, *, token: str | None = None) -> Bridge:
         from untitled3000 import __version__
@@ -207,12 +288,15 @@ class ClaudeBridgeService:
 
     def _target_removed(self, target: ClaudeTarget) -> None:
         self.failures.pop(target.terminal_id, None)
+        self._release_waiting(target.terminal_id)
         key = path_key(target.project_root)
         bridge = self.bridges.get(key)
         if bridge is None:
             return
         for ep_key in bridge.release(target.terminal_id):
             self._mentions.pop((key, ep_key), None)
+            self._checked.discard((key, ep_key))
+            self.blocked.pop((key, ep_key), None)
         if not bridge.endpoints:
             self.bridges.pop(key, None)
             bridge.stop()
@@ -318,33 +402,6 @@ class ClaudeBridgeService:
         for m in mentions:
             bridge.broadcast(lambda e, m=m: build(e, m))
 
-    def mention_view(self, view: EditorView) -> None:
-        """``claude.mention_selection``: the selected lines of ``view`` → the project's
-        newest Claude Code target."""
-        path = view.buffer.path
-        frame = self.frame
-        if path is None:
-            frame.set_status_message("Save the file first: Claude Code needs a file to mention")
-            return
-        targets = self.registry.for_project(frame.project_root)
-        if not targets:
-            frame.set_status_message("No Claude Code is running for this project")
-            return
-        a, b = view.GetSelectionStart(), view.GetSelectionEnd()
-        first, last = view.LineFromPosition(a), view.LineFromPosition(b)
-        if last > first and b == view.PositionFromLine(last):
-            last -= 1  # a selection ending at a line start does not include that line
-        status = self.at_mention(targets[-1], path, first, last)
-        lines = f"line {first + 1}" if first == last else f"lines {first + 1}-{last + 1}"
-        if status == "sent":
-            frame.set_status_message(f"Added {path.name} {lines} to Claude Code's context")
-        elif status == "queued":
-            frame.set_status_message(
-                f"{path.name} {lines} will be added once Claude Code is connected"
-            )
-        else:
-            frame.set_status_message("Claude Code is not connected to this project")
-
     # -- selection tracking -------------------------------------------------------------
     def _sync_timer(self) -> None:
         want = not self._closed and any(b.connected for b in self.bridges.values())
@@ -443,6 +500,9 @@ class ClaudeBridgeService:
             return ""
         clients = [c for c in bridge.clients() if c.initialized or c.name]
         if not clients:
+            key = self.bridge_key(bridge)
+            if any(k[0] == key for k in self.blocked):
+                return "Claude: blocked"
             return "Claude: waiting"
         return "Claude: connected" if len(clients) == 1 else f"Claude: {len(clients)} connected"
 
@@ -496,6 +556,8 @@ class ClaudeBridgeService:
                     pid = f", pid {c.pid}" if c.pid is not None else ""
                     lines.append(f"    connected: {who}{pid}")
             lines.append("")
+        for hint in self.blocked.values():
+            lines.append(hint)
         for tid, reason in self.failures.items():
             lines.append(f"Terminal {tid}: Claude Code cannot reach the editor — {reason}")
         return "\n".join(lines).rstrip() + "\n"
@@ -539,6 +601,9 @@ class ClaudeBridgeService:
                 for t in targets:
                     ep.targets.add(t.terminal_id)
                     self.registry.update(t.with_bridge(fresh.bridge_endpoint(ep), ep.lock_path))
+                self.blocked.pop((key, ep.key), None)
+                if placement.check_from:  # the user may have allowed the editor meanwhile
+                    self._check_reachable(fresh, ep, placement.check_from)
             if not fresh.endpoints:
                 self.bridges.pop(key, None)
             self._update_status()
@@ -579,6 +644,8 @@ class ClaudeBridgeService:
             self._diffs.close_all(None, destroying=True)
         self._closed = True
         self._sub.dispose()
+        for tid in list(self._waiting):
+            self._release_waiting(tid)
         if self._timer is not None:
             self._timer.Stop()
             self._timer = None

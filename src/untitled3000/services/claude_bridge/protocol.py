@@ -4,7 +4,9 @@ Claude Code talks to an editor over a local WebSocket: JSON-RPC 2.0 messages car
 WebSocket variant of MCP (``initialize`` / ``tools/list`` / ``tools/call`` plus a few
 notifications of its own). The protocol is not documented for third-party editors; this
 module follows the open-source re-implementation **coder/claudecode.nvim**, ``PROTOCOL.md``
-and its tool modules at commit :data:`REFERENCE_COMMIT` (2026-11-10), checked against
+and its tool modules at commit :data:`REFERENCE_COMMIT` (2026-11-10); the handshake (``/``,
+subprotocol ``mcp``, the auth header), ``initialize`` (``2025-11-25``),
+``notifications/initialized``, ``ide_connected`` and ``tools/list`` were checked against
 Claude Code :data:`CHECKED_CLI_VERSION`. When Claude Code changes the protocol, this is
 the one file to patch (``docs/dev/claude-bridge.md``).
 
@@ -38,12 +40,13 @@ from urllib.parse import quote, unquote
 #: The claudecode.nvim commit whose PROTOCOL.md / tool schemas this module follows.
 REFERENCE = "https://github.com/coder/claudecode.nvim/blob/{commit}/PROTOCOL.md"
 REFERENCE_COMMIT = "c9fcdcd973571e6c53e5b44346da91dc4c954963"
-#: The Claude Code version the bridge was checked against (tests/services/test_claude_e2e.py).
+#: The Claude Code version the handshake and the lock file were checked against
+#: (``core/claude_target.VERIFIED_CLAUDE_VERSION``, ``docs/dev/wsl-networking.md``).
 CHECKED_CLI_VERSION = "2.1.332"
 
 #: MCP protocol versions we answer ``initialize`` with (the client's if listed, else the
-#: first). claudecode.nvim answers 2024-11-05; PROTOCOL.md says "based on 2025-03-26".
-MCP_VERSIONS: tuple[str, ...] = ("2025-03-26", "2024-11-05", "2025-06-18")
+#: first). Claude Code 2.1.332 asks for 2025-11-25; claudecode.nvim answers 2024-11-05.
+MCP_VERSIONS: tuple[str, ...] = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 SERVER_NAME = "untitled3000"
 
 # -- JSON-RPC error codes -----------------------------------------------------------------
