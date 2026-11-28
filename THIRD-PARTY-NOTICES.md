@@ -27,6 +27,7 @@ frozen into the installers.
 | mpremote | 1.29.0 | MIT | https://github.com/micropython/micropython |
 | pyserial (required by mpremote) | 3.5 | BSD-3-Clause | https://github.com/pyserial/pyserial |
 | Send2Trash | 2.2.0 | BSD-3-Clause | https://github.com/arsenetar/send2trash |
+| websockets (the Claude Code bridge's WebSocket server) | 17.4 | BSD-3-Clause | https://github.com/python-websockets/websockets |
 
 ## Shipped inside the editor
 
