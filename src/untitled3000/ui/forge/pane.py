@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any, cast
 
 import wx
@@ -44,11 +45,28 @@ else:
 
 log = logging.getLogger(__name__)
 
+LIST_CACHE_SIZE = 32  # (repository, filter) lists kept for showing at once
+
 
 def _render_markdown(text: str) -> str:
     from untitled3000.core.markdown.render import render
 
     return render(text).html if text.strip() else ""
+
+
+async def _together(*aws: Awaitable[Any]) -> list[Any]:
+    """Await ``aws`` concurrently; the first failure cancels the rest and is raised as is
+    (not as an exception group: the error reporting classifies it)."""
+    try:
+        async with asyncio.TaskGroup() as tg:
+            tasks = [tg.create_task(_awaited(a)) for a in aws]
+    except BaseExceptionGroup as eg:
+        raise eg.exceptions[0] from None
+    return [t.result() for t in tasks]
+
+
+async def _awaited(a: Awaitable[Any]) -> Any:
+    return await a
 
 
 class ReviewPane(wx.Panel):
@@ -68,7 +86,12 @@ class ReviewPane(wx.Panel):
         self.html = ""  # the details page shown (tests)
         self._body_html = ""  # the selected one's description as HTML
         self.loading_list = False
-        self.list_loaded = False  # the list was loaded for the shown repository
+        self.list_loaded = False  # the list was loaded for the shown repository and filter
+        self.list_error: str | None = None  # why loading the shown filter failed
+        self._error_more = False  # the failed load was "Load more"
+        # (repository key, filter) -> (rows, next page, generation): shown at once when the
+        # filter is chosen again while a fresh answer loads (stale-while-revalidate)
+        self._cache: dict[tuple[str, str], tuple[list[ChangeRequest], str | None, int]] = {}
         self.loading_details = False
         self._fs_key: str | None = None
         self._fs_version = -1
@@ -116,6 +139,14 @@ class ReviewPane(wx.Panel):
         ):
             self.list.InsertColumn(i, title, width=width)
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_selected)
+        self.note = wx.StaticText(self, label="")
+        self.retry = wx.Button(self, label="Retry", style=wx.BU_EXACTFIT)
+        self.retry.SetToolTip("Load this list again")
+        self.retry.Bind(wx.EVT_BUTTON, lambda e: self.retry_list())
+        self.retry.Hide()
+        note_row = wx.BoxSizer(wx.HORIZONTAL)
+        note_row.Add(self.note, 1, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        note_row.Add(self.retry, 0, wx.ALIGN_CENTER_VERTICAL)
         self.more = wx.Button(self, label="Load more", style=wx.BU_EXACTFIT)
         self.more.Bind(wx.EVT_BUTTON, lambda e: self.load_list(more=True))
         self.more.Hide()
@@ -133,6 +164,7 @@ class ReviewPane(wx.Panel):
         s.Add(self.header, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 6)
         s.Add(self.hint, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 6)
         s.Add(top, 0, wx.EXPAND | wx.ALL, 3)
+        s.Add(note_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
         s.Add(self.list, 1, wx.EXPAND)
         s.Add(self.more, 0, wx.ALL, 2)
         s.Add(acts, 0, wx.EXPAND | wx.ALL, 3)
@@ -167,9 +199,10 @@ class ReviewPane(wx.Panel):
         if not self._built:
             return
         self.SetBackgroundColour(colour(bg))
-        for w in (self.header, self.hint):
+        for w in (self.header, self.hint, self.note):
             w.SetBackgroundColour(colour(bg))
             w.SetForegroundColour(colour(fg))
+        self._show_note()
         tree_bg = theme.color("sidebar_background", bg)
         self.list.SetBackgroundColour(colour(tree_bg))
         self.list.SetForegroundColour(colour(theme.color("sidebar_foreground", fg)))
@@ -204,6 +237,7 @@ class ReviewPane(wx.Panel):
             self._fs_version = fs.version if fs is not None else -1
             self.rows, self.cursor, self.selected = [], None, None
             self.list_loaded = False
+            self.list_error = None
             self.threads, self.comments, self.files = [], [], None
             self._fill_list()
             if key is not None and self.bridge.pane_shown():
@@ -258,7 +292,13 @@ class ReviewPane(wx.Panel):
             return
         self.state_changed()
         fs = self.fs
-        if fs is not None and fs.ok and not self.list_loaded and not self.loading_list:
+        if (
+            fs is not None
+            and fs.ok
+            and not self.list_loaded
+            and not self.loading_list
+            and self.list_error is None  # no retry loop: Retry / the refresh / the filter
+        ):
             self.load_list()
 
     def reload(self) -> None:
@@ -295,15 +335,19 @@ class ReviewPane(wx.Panel):
         self.load_list()
 
     def load_list(self, *, more: bool = False) -> None:
+        """Load the list for the filter (``more``: the next page). A filter loaded before
+        shows its last rows at once, marked "Updating…", until the fresh answer comes; a
+        failed load empties the list and says why, with Retry. Answers of a request that
+        is no longer the latest are not shown (``_list_gen``)."""
         fs = self.fs
         if not self._built or fs is None or not fs.ok or fs.repo is None:
             return
         repo = fs.repo
         self._list_gen += 1
         gen = self._list_gen
-        self.loading_list = True
-        cursor = self.cursor if more else None
         filt = self.filter
+        key = (fs.key, filt)
+        self.list_error = None
         if filt == "waiting":  # the review inbox's answer: no request
             self.loading_list = False
             self.list_loaded = True
@@ -314,16 +358,32 @@ class ReviewPane(wx.Panel):
                 want, self._want = self._want, None
                 self.select_number(want)
             return
+        cursor = self.cursor if more else None
+        if not more:
+            cached = self._cache.get(key)
+            self.rows, self.cursor = (list(cached[0]), cached[1]) if cached else ([], None)
+            self.list_loaded = cached is not None
+        self.loading_list = True
+        self._fill_list()
 
         def done(page: Any) -> None:
-            if gen != self._list_gen or not self:
+            if not self:
+                return
+            items = list(page.items)
+            if not more:
+                old = self._cache.get(key)
+                if old is None or old[2] < gen:  # a newer answer for the filter wins
+                    self._remember(key, items, page.next_cursor, gen)
+            if gen != self._list_gen:
                 return
             self.loading_list = False
             self.list_loaded = True
-            items = list(page.items)
-            self.rows = (self.rows if more else []) + [
-                c for c in items if all(r.number != c.number for r in self.rows if more)
-            ]
+            if more:
+                known = {r.number for r in self.rows}
+                self.rows = self.rows + [c for c in items if c.number not in known]
+                self._remember(key, self.rows, page.next_cursor, gen)
+            else:
+                self.rows = items
             self.cursor = page.next_cursor
             self._fill_list()
             want = self._want
@@ -336,10 +396,17 @@ class ReviewPane(wx.Panel):
                     self.select_number(cur.number)
 
         def failed(exc: BaseException) -> None:
-            if gen != self._list_gen:
+            if gen != self._list_gen or not self:
                 return
             self.loading_list = False
-            self.list_loaded = True  # no retry loop: ↻ / the filter load it again
+            problem = model.classify_error(exc)
+            self.list_error = " ".join(t for t in (problem.message, problem.hint) if t)
+            self._error_more = more
+            if not more:  # never the rows of another filter or an older answer
+                self._cache.pop(key, None)
+                self.rows, self.cursor = [], None
+                self.list_loaded = False
+            self._fill_list()
             self.bridge.report(exc)
 
         self.bridge.hub.run(
@@ -349,6 +416,47 @@ class ReviewPane(wx.Panel):
             on_error=failed,
             reload=False,
         )
+
+    def _remember(
+        self, key: tuple[str, str], rows: list[ChangeRequest], cursor: str | None, gen: int
+    ) -> None:
+        self._cache.pop(key, None)
+        self._cache[key] = (list(rows), cursor, gen)
+        while len(self._cache) > LIST_CACHE_SIZE:
+            del self._cache[next(iter(self._cache))]
+
+    def retry_list(self) -> None:
+        """The note's Retry: load the failed list (or its next page) again."""
+        self.load_list(more=self._error_more and self.cursor is not None)
+
+    def note_text(self) -> str:
+        """The line above the list (tests): "Loading…", "Updating…", an error, "No …"."""
+        return self.note.GetLabel() if self._built and self.note.IsShown() else ""
+
+    def _show_note(self) -> None:
+        if not self._built:
+            return
+        fs = self.fs
+        ok = fs is not None and fs.ok
+        text = ""
+        if fs is not None and fs.ok and (self.list_loaded or self.loading_list or self.list_error):
+            text = model.list_note(
+                fs.kind,
+                self.filter,
+                loading=self.loading_list,
+                # the filter's own rows: the current branch's one is always shown
+                shown=sum(not current for _, current in self.shown_rows()),
+                error=self.list_error,
+            )
+        if self.note.GetLabel() != text:
+            self.note.SetLabel(text)
+            self.note.Wrap(max(120, self.GetClientSize().width - 70))
+        if self._theme is not None:
+            name = "diagnostic_error" if self.list_error is not None else "palette_hint"
+            self.note.SetForegroundColour(colour(self._theme.color(name, "#8b949e")))
+        self.note.Show(bool(text))
+        self.retry.Show(ok and self.list_error is not None)
+        self.Layout()
 
     def waiting_here(self) -> list[WaitingReview]:
         return self.bridge.inbox.waiting_here()
@@ -396,7 +504,7 @@ class ReviewPane(wx.Panel):
             lst.SetItemState(sel_index, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED)
         lst.Thaw()
         self.more.Show(self.cursor is not None)
-        self.Layout()
+        self._show_note()
 
     def list_texts(self) -> list[str]:
         """What the list shows (tests): ``"● #7 Title"``, ``"◆ #9 Title"`` (waiting)."""
@@ -448,10 +556,13 @@ class ReviewPane(wx.Panel):
 
         async def work() -> tuple[Any, ...]:
             full = await repo.get(number)
-            threads = await repo.threads(full)
-            comments = await repo.comments(full)
-            files = await repo.files(full)
-            body = await asyncio.to_thread(_render_markdown, full.body)
+            # side by side: each CLI call costs a process start (inside WSL a wsl.exe one)
+            threads, comments, files, body = await _together(
+                repo.threads(full),
+                repo.comments(full),
+                repo.files(full),
+                asyncio.to_thread(_render_markdown, full.body),
+            )
             return full, threads, comments, body, files
 
         def done(result: tuple[Any, ...]) -> None:

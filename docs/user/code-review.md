@@ -65,8 +65,13 @@ command).
 on GitHub, *Merge Requests* on GitLab; dockable like every pane (by default on the right):
 
 - the repository (or why code review is not available, with the CLI's hint);
-- a filter: *Open*, *Mine*, *Review requested*, *Assigned to me*, *Closed*, *Merged*; ↻
-  reloads; *Create…*; *Load more* for the next page;
+- a filter: *Open*, *Waiting for my review*, *Mine*, *Review requested*, *Assigned to me*,
+  *Closed*, *Merged*; ↻ reloads; *Create…*; *Load more* for the next page;
+- a line above the list says what is going on: *Loading…* the first time a filter is
+  chosen; *Updating…* when you come back to a filter — its last list shows at once while
+  the fresh one loads (GitLab answers "unchanged" cheaply then); *No merge requests
+  match …* for an empty answer; and when loading fails, **why** (with the CLI's hint) and
+  **Retry** — the list is empty then, never the rows of the filter before;
 - the list — the current branch's one is first, bold, marked ●;
 - buttons for the selected one: *Browser*, *Check Out*, *Ready* / *Draft*, *Merge…*;
 - its details: state, author, branches, labels, reviewers and their verdicts, approvals

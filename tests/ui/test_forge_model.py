@@ -217,3 +217,19 @@ def test_patch_range_label() -> None:
     assert model.patch_range_label(m.selection(3, 3)) == "new line 1 (unchanged)"
     assert model.patch_range_label(m.selection(5, 6)) == "new lines 2-3"
     assert model.patch_range_label(m.selection(4, 5)) == "old line 2 to new line 2"
+
+
+def test_list_note() -> None:
+    note = model.list_note
+    assert note("gitlab", "assigned", loading=True, shown=0) == "Loading…"
+    assert note("gitlab", "assigned", loading=True, shown=3) == "Updating…"
+    assert note("gitlab", "assigned", loading=False, shown=3) == ""
+    assert note("gitlab", "assigned", loading=False, shown=0) == (
+        "No merge requests match “Assigned to me”."
+    )
+    assert note("github", "waiting", loading=False, shown=0) == (
+        "No pull requests of this repository are waiting for your review."
+    )
+    failed = note("gitlab", "assigned", loading=False, shown=1, error="HTTP 500")
+    assert failed == "Could not load “Assigned to me”: HTTP 500"
+    assert model.filter_label("review_requested") == "Review requested"

@@ -28,6 +28,16 @@ minor versions may still change settings, commands and the plugin API.
   shown, and the mouse on an entry shows the whole command, folder, exit code, duration
   and error output. Copying still gives the command a user would type, never the
   environment the editor passes.
+- **Code Review pane: a failed list no longer looks like the previous filter's.** When
+  loading a filter failed (e.g. *Assigned to me*), the pane kept the rows of the filter
+  before and only the status bar said why. Now the list is emptied, the reason is shown in
+  the pane with **Retry**, and the list counts as not loaded.
+- **Code Review pane: switching filters feels instant**, also for GitLab projects inside
+  WSL where every `glab` call starts `wsl.exe`: a filter chosen again shows its last list
+  at once (*Updating…*) while the fresh one loads; GitLab lists are asked for
+  conditionally (an unchanged list is a cheap `304`); the details of the selected one load
+  their parts side by side, and GitLab's threads and comments share one request (6
+  requests in 3 rounds instead of 7 in 5).
 
 ## [0.2.0] - 2026-11-29
 
