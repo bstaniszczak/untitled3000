@@ -39,6 +39,10 @@ minor versions may still change settings, commands and the plugin API.
   conditionally (an unchanged list is a cheap `304`); the details of the selected one load
   their parts side by side, and GitLab's threads and comments share one request (6
   requests in 3 rounds instead of 7 in 5).
+- **Code Review pane: *Waiting for my review* no longer says "nothing is waiting" too
+  early.** Its list is the review inbox's answer; until the first one arrives (many seconds
+  for a GitLab project inside WSL) the pane shows *Loading…*, and a failed check of the
+  repository's host is shown with its reason instead of an empty list.
 
 ## [0.2.1] - 2026-11-29
 
