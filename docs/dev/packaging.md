@@ -356,14 +356,26 @@ section as its notes and the installers as assets. The editor's update check rea
 that ([update check](updates.md)): `releases/latest` (not a draft, not a pre-release) and
 the asset names `…-win-x64-setup.exe`, `….AppImage`, `….dmg` — keep the names.
 
+**Versions between releases.** After a release the version moves on to the next PEP 440
+*development release*, e.g. `0.2.0.dev0` after `0.1.1` (`[project] version` in
+`pyproject.toml`, then `uv lock`; commit "Start 0.2.0.dev0"). `untitled3000.__version__`
+comes from the package metadata, so it follows after `uv sync`. About (and *Copy Version
+Info*) shows *0.2.0.dev0 (development build)*; the update check reads it as the
+pre-release `0.2.0-dev.0` (`core/semver.py`), which sorts before `0.2.0` — an installed
+development build is offered the release. Installer spellings (`packaging/versions.py`):
+`0.2.0-dev.0` in file names, Windows `0.2.0.1000`, Debian `0.2.0~dev.0`. A development
+version is never tagged: `release_check.py` reports it (the dry run of the workflow only
+warns).
+
 1. **Changelog**: everything since the last release is under `## [Unreleased]`
    (Keep a Changelog: `### Added` / `Changed` / `Fixed` / …).
-2. **Version**: set `[project] version` in `pyproject.toml` and `__version__` in
-   `src/untitled3000/__init__.py` (a test checks they match).
-3. **Stamp** the changelog — `## [Unreleased]` becomes `## [X.Y.Z] - <today>`, a fresh
-   empty `Unreleased` goes above it, GitHub compare links move along:
+2. **Version and stamp** — `pyproject.toml` holds `X.Y.Z.devN`; this sets it (and the
+   project's entry in `uv.lock`) to `X.Y.Z`, and `## [Unreleased]` becomes
+   `## [X.Y.Z] - <today>` with a fresh empty `Unreleased` above it (GitHub compare links
+   move along). With a version that is already `X.Y.Z` only the changelog is stamped:
    ```
    uv run python tools/release_check.py vX.Y.Z --stamp
+   uv sync        # the installed version (About, __version__) becomes X.Y.Z
    ```
 4. **Check** (also run on its own any time): tag = version, a dated, non-empty section;
    prints the section — the release notes:
@@ -376,6 +388,8 @@ the asset names `…-win-x64-setup.exe`, `….AppImage`, `….dmg` — keep the 
    git tag -a vX.Y.Z -m "Untitled 3000 X.Y.Z"
    git push origin main vX.Y.Z
    ```
+   Then bump to the next development version — `X.Y.(Z+1).dev0` or `X.(Y+1).0.dev0` in
+   `pyproject.toml`, `uv lock`, `uv sync` — and commit that ("Start X.Y.Z.dev0").
 6. **GitHub Actions** does the rest (*Actions → Release*): it builds Windows, Linux and
    macOS and publishes the GitHub Release with the changelog section as its notes and the
    installers as assets. Watch the run; when it is green, check the release page.

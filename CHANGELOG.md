@@ -92,6 +92,9 @@ minor versions may still change settings, commands and the plugin API.
   and adds that `"docker"` section to an existing file that has none (comments and
   formatting kept; undoable when the file is open), opening the file at it.
   Every project.json key is described on one page of the user guide.
+- Builds between releases carry a development version (`0.2.0.dev0`): About and *Copy
+  Version Info* say *(development build)*, and the update check offers such a build the
+  release (`0.2.0.dev0` is older than `0.2.0`).
 
 ### Fixed
 - Switching the theme (or `ui.dark_mode`) now switches the native scroll bars, title bar,

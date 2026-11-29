@@ -139,3 +139,15 @@ def test_installer_identity_is_fixed() -> None:
     from untitled3000 import platform
 
     assert f'#define AppMutexName "{platform.APP_MUTEX}"' in text
+
+
+def test_development_version_spellings() -> None:
+    v = _versions().parse("0.2.0.dev0")  # PEP 440, the version between releases
+    assert v.fields() == {
+        "semver": "0.2.0-dev.0",
+        "windows": "0.2.0.1000",
+        "debian": "0.2.0~dev.0",
+        "mac_short": "0.2.0",
+        "mac_build": "0.2.0",
+    }
+    assert _versions().parse("0.2.0.dev0").quad < _versions().parse("0.2.0").quad
