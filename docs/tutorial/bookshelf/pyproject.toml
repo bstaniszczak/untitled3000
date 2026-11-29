@@ -23,3 +23,4 @@ select = ["E", "F", "W", "I", "B", "UP", "DJ"]
 DJANGO_SETTINGS_MODULE = "config.settings"
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "-q"

@@ -4,7 +4,7 @@ VAT_RATE = 0.05  # books have a reduced rate
 
 
 def with_vat(cents: int, rate: float = VAT_RATE) -> int:
-    """The gross price in cents, rounded to the nearest cent."""
+    """The gross price: the net price plus VAT, rounded to the nearest cent."""
     return round(cents * (1 + rate))
 
 
