@@ -1,0 +1,717 @@
+{
+  "description": "when clauses: identifiers are context keys (missing → null, falsy); ! && || and parentheses; == / != compare with a literal ('str', \"str\", number, true, false). ! applies to the comparison after it (!a == 1 is !(a == 1)). Truthiness: false, null, 0, \"\" and empty arrays / objects are false. Empty or null clause → true. Result: true / false, or {error: syntax}.",
+  "cases": [
+    {
+      "id": "empty",
+      "input": {
+        "when": "",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "whitespace",
+      "input": {
+        "when": "   ",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "ident_true",
+      "input": {
+        "when": "editor_focus",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "ident_false",
+      "input": {
+        "when": "sidebar_focus",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "missing_key",
+      "input": {
+        "when": "missing_key",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "not",
+      "input": {
+        "when": "!sidebar_focus",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "double_not",
+      "input": {
+        "when": "!!editor_focus",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "and",
+      "input": {
+        "when": "editor_focus && !sidebar_focus",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "or",
+      "input": {
+        "when": "sidebar_focus || editor_focus",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "or_both_false",
+      "input": {
+        "when": "sidebar_focus || missing",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "eq_single_quotes",
+      "input": {
+        "when": "syntax == 'python'",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "eq_double_quotes",
+      "input": {
+        "when": "syntax == \"markdown\"",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "neq",
+      "input": {
+        "when": "syntax != 'markdown'",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "eq_number",
+      "input": {
+        "when": "selections == 2",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "neq_and",
+      "input": {
+        "when": "selections != 1 && editor_focus",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "not_group",
+      "input": {
+        "when": "!(editor_focus && syntax == 'python')",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "group_and",
+      "input": {
+        "when": "(sidebar_focus || editor_focus) && syntax == 'python'",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "null_eq_string",
+      "input": {
+        "when": "panel == 'find'",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "null_neq_string",
+      "input": {
+        "when": "panel != 'find'",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "literal_true",
+      "input": {
+        "when": "true",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "literal_false",
+      "input": {
+        "when": "false",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "false_or",
+      "input": {
+        "when": "false || editor_focus",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "dotted_ident",
+      "input": {
+        "when": "a.b.c",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "and_binds_tighter",
+      "input": {
+        "when": "editor_focus || sidebar_focus && false",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "not_applies_to_comparison",
+      "input": {
+        "when": "!syntax == 'markdown'",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "eq_true",
+      "input": {
+        "when": "editor_focus == true",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "eq_false",
+      "input": {
+        "when": "sidebar_focus == false",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "string_is_not_bool",
+      "input": {
+        "when": "editor_focus == 'true'",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "number_is_not_string",
+      "input": {
+        "when": "selections == '2'",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "float_equals_int",
+      "input": {
+        "when": "selections == 2.0",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "negative_number",
+      "input": {
+        "when": "selections != -1",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "no_spaces",
+      "input": {
+        "when": "editor_focus&&!sidebar_focus",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "string_with_spaces",
+      "input": {
+        "when": "syntax == 'py thon'",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "error_dangling_and",
+      "input": {
+        "when": "a &&",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": {
+        "error": "syntax"
+      }
+    },
+    {
+      "id": "error_only_and",
+      "input": {
+        "when": "&&",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": {
+        "error": "syntax"
+      }
+    },
+    {
+      "id": "error_open_paren",
+      "input": {
+        "when": "(a",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": {
+        "error": "syntax"
+      }
+    },
+    {
+      "id": "error_close_paren",
+      "input": {
+        "when": "a)",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": {
+        "error": "syntax"
+      }
+    },
+    {
+      "id": "error_missing_literal",
+      "input": {
+        "when": "a == ",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": {
+        "error": "syntax"
+      }
+    },
+    {
+      "id": "error_ident_as_literal",
+      "input": {
+        "when": "a == b",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": {
+        "error": "syntax"
+      }
+    },
+    {
+      "id": "error_bad_char",
+      "input": {
+        "when": "a $ b",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": {
+        "error": "syntax"
+      }
+    },
+    {
+      "id": "error_two_idents",
+      "input": {
+        "when": "a b",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": {
+        "error": "syntax"
+      }
+    },
+    {
+      "id": "error_single_equals",
+      "input": {
+        "when": "a = 1",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": {
+        "error": "syntax"
+      }
+    },
+    {
+      "id": "error_unterminated_string",
+      "input": {
+        "when": "a == 'x",
+        "context": {
+          "editor_focus": true,
+          "sidebar_focus": false,
+          "syntax": "python",
+          "selections": 2,
+          "panel": null
+        }
+      },
+      "expected": {
+        "error": "syntax"
+      }
+    },
+    {
+      "id": "null_clause",
+      "input": {
+        "when": null,
+        "context": {}
+      },
+      "expected": true
+    },
+    {
+      "id": "truthy_string",
+      "input": {
+        "when": "name",
+        "context": {
+          "name": "x"
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "empty_string_falsy",
+      "input": {
+        "when": "name",
+        "context": {
+          "name": ""
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "zero_falsy",
+      "input": {
+        "when": "n",
+        "context": {
+          "n": 0
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "number_truthy",
+      "input": {
+        "when": "n",
+        "context": {
+          "n": 3
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "empty_list_falsy",
+      "input": {
+        "when": "items",
+        "context": {
+          "items": []
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "list_truthy",
+      "input": {
+        "when": "items",
+        "context": {
+          "items": [
+            1
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "key_with_dots",
+      "description": "A dotted identifier is one flat key",
+      "input": {
+        "when": "config.flag",
+        "context": {
+          "config.flag": true
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "string_literal_alone",
+      "description": "A literal operand stands for its own truth value",
+      "input": {
+        "when": "'x'",
+        "context": {}
+      },
+      "expected": true
+    }
+  ]
+}

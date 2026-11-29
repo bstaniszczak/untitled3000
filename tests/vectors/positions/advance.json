@@ -1,0 +1,174 @@
+{
+  "description": "The (0-based line, column) right after text inserted at (line, column); \\n, \\r\\n and \\r break lines; column in units of encoding. Encodings name the unit: utf-8 = bytes, utf-16 = code units (the LSP default), utf-32 = code points.",
+  "cases": [
+    {
+      "id": "empty",
+      "input": {
+        "line": 3,
+        "column": 5,
+        "text": "",
+        "encoding": "utf-8"
+      },
+      "expected": {
+        "line": 3,
+        "column": 5
+      }
+    },
+    {
+      "id": "ascii",
+      "input": {
+        "line": 3,
+        "column": 5,
+        "text": "abc",
+        "encoding": "utf-8"
+      },
+      "expected": {
+        "line": 3,
+        "column": 8
+      }
+    },
+    {
+      "id": "two_bytes",
+      "input": {
+        "line": 3,
+        "column": 5,
+        "text": "ż",
+        "encoding": "utf-8"
+      },
+      "expected": {
+        "line": 3,
+        "column": 7
+      }
+    },
+    {
+      "id": "lf",
+      "input": {
+        "line": 3,
+        "column": 5,
+        "text": "a\nbc",
+        "encoding": "utf-8"
+      },
+      "expected": {
+        "line": 4,
+        "column": 2
+      }
+    },
+    {
+      "id": "crlf",
+      "input": {
+        "line": 3,
+        "column": 5,
+        "text": "a\r\nbc",
+        "encoding": "utf-8"
+      },
+      "expected": {
+        "line": 4,
+        "column": 2
+      }
+    },
+    {
+      "id": "cr",
+      "input": {
+        "line": 3,
+        "column": 5,
+        "text": "a\rbc",
+        "encoding": "utf-8"
+      },
+      "expected": {
+        "line": 4,
+        "column": 2
+      }
+    },
+    {
+      "id": "two_crlf",
+      "input": {
+        "line": 3,
+        "column": 5,
+        "text": "\r\n\r\n",
+        "encoding": "utf-8"
+      },
+      "expected": {
+        "line": 5,
+        "column": 0
+      }
+    },
+    {
+      "id": "lf_cr_is_two_breaks",
+      "input": {
+        "line": 3,
+        "column": 5,
+        "text": "x\n\rż",
+        "encoding": "utf-8"
+      },
+      "expected": {
+        "line": 5,
+        "column": 2
+      }
+    },
+    {
+      "id": "ends_with_break",
+      "input": {
+        "line": 3,
+        "column": 5,
+        "text": "abc\n",
+        "encoding": "utf-8"
+      },
+      "expected": {
+        "line": 4,
+        "column": 0
+      }
+    },
+    {
+      "id": "emoji_utf16",
+      "input": {
+        "line": 0,
+        "column": 1,
+        "text": "😀",
+        "encoding": "utf-16"
+      },
+      "expected": {
+        "line": 0,
+        "column": 3
+      }
+    },
+    {
+      "id": "emoji_utf32",
+      "input": {
+        "line": 0,
+        "column": 1,
+        "text": "😀",
+        "encoding": "utf-32"
+      },
+      "expected": {
+        "line": 0,
+        "column": 2
+      }
+    },
+    {
+      "id": "emoji_utf8",
+      "input": {
+        "line": 0,
+        "column": 1,
+        "text": "😀",
+        "encoding": "utf-8"
+      },
+      "expected": {
+        "line": 0,
+        "column": 5
+      }
+    },
+    {
+      "id": "break_then_utf16",
+      "input": {
+        "line": 0,
+        "column": 1,
+        "text": "a\n😀ż",
+        "encoding": "utf-16"
+      },
+      "expected": {
+        "line": 1,
+        "column": 3
+      }
+    }
+  ]
+}

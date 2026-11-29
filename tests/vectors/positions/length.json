@@ -1,0 +1,125 @@
+{
+  "description": "Length of a text in units of an encoding. Encodings name the unit: utf-8 = bytes, utf-16 = code units (the LSP default), utf-32 = code points.",
+  "cases": [
+    {
+      "id": "mixed_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "encoding": "utf-8"
+      },
+      "expected": 17
+    },
+    {
+      "id": "mixed_utf16",
+      "input": {
+        "text": "zażółć 😀 x",
+        "encoding": "utf-16"
+      },
+      "expected": 11
+    },
+    {
+      "id": "mixed_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "encoding": "utf-32"
+      },
+      "expected": 10
+    },
+    {
+      "id": "ascii_utf8",
+      "input": {
+        "text": "abc",
+        "encoding": "utf-8"
+      },
+      "expected": 3
+    },
+    {
+      "id": "ascii_utf16",
+      "input": {
+        "text": "abc",
+        "encoding": "utf-16"
+      },
+      "expected": 3
+    },
+    {
+      "id": "ascii_utf32",
+      "input": {
+        "text": "abc",
+        "encoding": "utf-32"
+      },
+      "expected": 3
+    },
+    {
+      "id": "empty_utf8",
+      "input": {
+        "text": "",
+        "encoding": "utf-8"
+      },
+      "expected": 0
+    },
+    {
+      "id": "empty_utf16",
+      "input": {
+        "text": "",
+        "encoding": "utf-16"
+      },
+      "expected": 0
+    },
+    {
+      "id": "empty_utf32",
+      "input": {
+        "text": "",
+        "encoding": "utf-32"
+      },
+      "expected": 0
+    },
+    {
+      "id": "emoji_utf8",
+      "input": {
+        "text": "😀",
+        "encoding": "utf-8"
+      },
+      "expected": 4
+    },
+    {
+      "id": "emoji_utf16",
+      "input": {
+        "text": "😀",
+        "encoding": "utf-16"
+      },
+      "expected": 2
+    },
+    {
+      "id": "emoji_utf32",
+      "input": {
+        "text": "😀",
+        "encoding": "utf-32"
+      },
+      "expected": 1
+    },
+    {
+      "id": "cjk_utf8",
+      "input": {
+        "text": "日本",
+        "encoding": "utf-8"
+      },
+      "expected": 6
+    },
+    {
+      "id": "cjk_utf16",
+      "input": {
+        "text": "日本",
+        "encoding": "utf-16"
+      },
+      "expected": 2
+    },
+    {
+      "id": "cjk_utf32",
+      "input": {
+        "text": "日本",
+        "encoding": "utf-32"
+      },
+      "expected": 2
+    }
+  ]
+}

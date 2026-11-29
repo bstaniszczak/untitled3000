@@ -1,0 +1,849 @@
+{
+  "description": "Chord resolution. layers: default, plugins, user, project (later layers and later entries in a layer win); steps: normalised keys fed one by one with the context of that moment. The highest-priority binding whose when holds and whose keys equal or extend the typed sequence decides: equal → command, longer → pending. A key that continues no chord, or escape while pending, → cancelled; nothing bound → none. Per step: kind, the command / args / layer of the binding (null unless kind is command) and the sequence.",
+  "cases": [
+    {
+      "id": "single_and_chord",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+s"
+              ],
+              "command": "file.save"
+            },
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+d"
+              ],
+              "command": "selection.skip_next"
+            },
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+u"
+              ],
+              "command": "text.upper_case"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "ctrl+s"
+          },
+          {
+            "key": "ctrl+k"
+          },
+          {
+            "key": "ctrl+d"
+          },
+          {
+            "key": "x"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "command",
+          "command": "file.save",
+          "args": {},
+          "layer": "default",
+          "sequence": [
+            "ctrl+s"
+          ]
+        },
+        {
+          "kind": "pending",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+k"
+          ]
+        },
+        {
+          "kind": "command",
+          "command": "selection.skip_next",
+          "args": {},
+          "layer": "default",
+          "sequence": [
+            "ctrl+k",
+            "ctrl+d"
+          ]
+        },
+        {
+          "kind": "none",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "x"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chord_cancelled_by_unknown_key",
+      "description": "After a cancel the next key starts afresh",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+s"
+              ],
+              "command": "file.save"
+            },
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+d"
+              ],
+              "command": "selection.skip_next"
+            },
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+u"
+              ],
+              "command": "text.upper_case"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "ctrl+k"
+          },
+          {
+            "key": "q"
+          },
+          {
+            "key": "ctrl+s"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "pending",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+k"
+          ]
+        },
+        {
+          "kind": "cancelled",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+k",
+            "q"
+          ]
+        },
+        {
+          "kind": "command",
+          "command": "file.save",
+          "args": {},
+          "layer": "default",
+          "sequence": [
+            "ctrl+s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chord_cancelled_by_escape",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+s"
+              ],
+              "command": "file.save"
+            },
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+d"
+              ],
+              "command": "selection.skip_next"
+            },
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+u"
+              ],
+              "command": "text.upper_case"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "ctrl+k"
+          },
+          {
+            "key": "escape"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "pending",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+k"
+          ]
+        },
+        {
+          "kind": "cancelled",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+k",
+            "escape"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "escape_alone_unbound",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+s"
+              ],
+              "command": "file.save"
+            },
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+d"
+              ],
+              "command": "selection.skip_next"
+            },
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+u"
+              ],
+              "command": "text.upper_case"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "escape"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "none",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "escape"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "later_entry_and_layer_win",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+d"
+              ],
+              "command": "a"
+            },
+            {
+              "keys": [
+                "ctrl+d"
+              ],
+              "command": "b"
+            }
+          ],
+          "user": [
+            {
+              "keys": [
+                "ctrl+d"
+              ],
+              "command": "user"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "ctrl+d"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "command",
+          "command": "user",
+          "args": {},
+          "layer": "user",
+          "sequence": [
+            "ctrl+d"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "later_entry_in_default",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+d"
+              ],
+              "command": "a"
+            },
+            {
+              "keys": [
+                "ctrl+d"
+              ],
+              "command": "b"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "ctrl+d"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "command",
+          "command": "b",
+          "args": {},
+          "layer": "default",
+          "sequence": [
+            "ctrl+d"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "layer_priority",
+      "description": "default < plugins < user < project",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "f1"
+              ],
+              "command": "default"
+            },
+            {
+              "keys": [
+                "f2"
+              ],
+              "command": "default"
+            },
+            {
+              "keys": [
+                "f3"
+              ],
+              "command": "default"
+            }
+          ],
+          "plugins": [
+            {
+              "keys": [
+                "f1"
+              ],
+              "command": "plugin"
+            },
+            {
+              "keys": [
+                "f2"
+              ],
+              "command": "plugin"
+            },
+            {
+              "keys": [
+                "f3"
+              ],
+              "command": "plugin"
+            }
+          ],
+          "user": [
+            {
+              "keys": [
+                "f2"
+              ],
+              "command": "user"
+            },
+            {
+              "keys": [
+                "f3"
+              ],
+              "command": "user"
+            }
+          ],
+          "project": [
+            {
+              "keys": [
+                "f3"
+              ],
+              "command": "project"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "f1"
+          },
+          {
+            "key": "f2"
+          },
+          {
+            "key": "f3"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "command",
+          "command": "plugin",
+          "args": {},
+          "layer": "plugins",
+          "sequence": [
+            "f1"
+          ]
+        },
+        {
+          "kind": "command",
+          "command": "user",
+          "args": {},
+          "layer": "user",
+          "sequence": [
+            "f2"
+          ]
+        },
+        {
+          "kind": "command",
+          "command": "project",
+          "args": {},
+          "layer": "project",
+          "sequence": [
+            "f3"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "when_selects_binding",
+      "description": "When both hold, the later entry wins",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "escape"
+              ],
+              "command": "editor.single_selection",
+              "when": "editor_focus && has_multiple_selections"
+            },
+            {
+              "keys": [
+                "escape"
+              ],
+              "command": "palette.close",
+              "when": "palette_visible"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "escape",
+            "context": {}
+          },
+          {
+            "key": "escape",
+            "context": {
+              "palette_visible": true
+            }
+          },
+          {
+            "key": "escape",
+            "context": {
+              "editor_focus": true,
+              "has_multiple_selections": true
+            }
+          },
+          {
+            "key": "escape",
+            "context": {
+              "editor_focus": true,
+              "has_multiple_selections": true,
+              "palette_visible": true
+            }
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "none",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "escape"
+          ]
+        },
+        {
+          "kind": "command",
+          "command": "palette.close",
+          "args": {},
+          "layer": "default",
+          "sequence": [
+            "escape"
+          ]
+        },
+        {
+          "kind": "command",
+          "command": "editor.single_selection",
+          "args": {},
+          "layer": "default",
+          "sequence": [
+            "escape"
+          ]
+        },
+        {
+          "kind": "command",
+          "command": "palette.close",
+          "args": {},
+          "layer": "default",
+          "sequence": [
+            "escape"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "failing_when_falls_through",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "tab"
+              ],
+              "command": "editor.indent"
+            }
+          ],
+          "user": [
+            {
+              "keys": [
+                "tab"
+              ],
+              "command": "snippet.next_field",
+              "when": "in_snippet"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "tab",
+            "context": {}
+          },
+          {
+            "key": "tab",
+            "context": {
+              "in_snippet": true
+            }
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "command",
+          "command": "editor.indent",
+          "args": {},
+          "layer": "default",
+          "sequence": [
+            "tab"
+          ]
+        },
+        {
+          "kind": "command",
+          "command": "snippet.next_field",
+          "args": {},
+          "layer": "user",
+          "sequence": [
+            "tab"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "user_single_key_overrides_default_chord",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+d"
+              ],
+              "command": "selection.skip_next"
+            }
+          ],
+          "user": [
+            {
+              "keys": [
+                "ctrl+k"
+              ],
+              "command": "user.kill"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "ctrl+k"
+          },
+          {
+            "key": "ctrl+d"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "command",
+          "command": "user.kill",
+          "args": {},
+          "layer": "user",
+          "sequence": [
+            "ctrl+k"
+          ]
+        },
+        {
+          "kind": "none",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+d"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "user_chord_overrides_default_single_key",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+k"
+              ],
+              "command": "line.delete"
+            }
+          ],
+          "user": [
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+k"
+              ],
+              "command": "line.delete_to_end"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "ctrl+k"
+          },
+          {
+            "key": "ctrl+k"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "pending",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+k"
+          ]
+        },
+        {
+          "kind": "command",
+          "command": "line.delete_to_end",
+          "args": {},
+          "layer": "user",
+          "sequence": [
+            "ctrl+k",
+            "ctrl+k"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chord_when_checked_on_every_key",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+c"
+              ],
+              "command": "comment.add",
+              "when": "editor_focus"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "ctrl+k",
+            "context": {
+              "editor_focus": true
+            }
+          },
+          {
+            "key": "ctrl+c",
+            "context": {}
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "pending",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+k"
+          ]
+        },
+        {
+          "kind": "cancelled",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+k",
+            "ctrl+c"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "args_reported",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "alt+1"
+              ],
+              "command": "view.focus_tab",
+              "args": {
+                "index": 0
+              }
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "alt+1"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "command",
+          "command": "view.focus_tab",
+          "args": {
+            "index": 0
+          },
+          "layer": "default",
+          "sequence": [
+            "alt+1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "three_key_chord",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+k",
+                "ctrl+k",
+                "x"
+              ],
+              "command": "deep"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "key": "ctrl+k"
+          },
+          {
+            "key": "ctrl+k"
+          },
+          {
+            "key": "x"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "kind": "pending",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+k"
+          ]
+        },
+        {
+          "kind": "pending",
+          "command": null,
+          "args": null,
+          "layer": null,
+          "sequence": [
+            "ctrl+k",
+            "ctrl+k"
+          ]
+        },
+        {
+          "kind": "command",
+          "command": "deep",
+          "args": {},
+          "layer": "default",
+          "sequence": [
+            "ctrl+k",
+            "ctrl+k",
+            "x"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -3,8 +3,9 @@
 | Kind | Where | Notes |
 |---|---|---|
 | Unit (no wx) | `tests/core/` | pure logic; fast; write tricky logic test-first |
-| Test vectors | `tests/vectors/<area>/<name>.json` | language-neutral cases for pure logic: plain JSON any implementation or tool can run (the Python suite runs them through `test_vectors.py`); schema and loader: [`tests/vectors/README.md`](../../tests/vectors/README.md) — new / changed pure-logic behaviour gets vectors in the same commit |
+| Test vectors | `tests/vectors/<area>/<name>.json` | language-neutral JSON test cases for pure logic (fuzzy, jsonc, keymap, when, selection, semver, ignore, positions, textpos, plugin manifests, find, settings, diff rows): plain data any tool or language can run (the Python suite runs them through `test_vectors.py`); schema, units and loader: [`tests/vectors/README.md`](../../tests/vectors/README.md) — new / changed pure-logic behaviour gets vectors in the same commit |
 | Architecture guard | `tests/test_no_wx.py` | imports every `core`/`services` module with wx blocked |
+| API purity guard | `tests/test_api_purity.py` | the plugin API stays dependency-free and self-contained: `api/**` and `core/disposable.py` (plus the package `__init__`s on the way) import only the standard library and each other — every import read with `ast`, nested and relative ones included |
 | GUI smoke | `tests/ui/test_smoke.py` | real `MainFrame` via the `u3k` fixture (isolated `U3K_HOME`) |
 | Docs guard | `tests/ui/test_docs.py` | commands/settings/context keys documented; generated docs current |
 | Manual e2e | `tests/manual/*.py` | real OS input (needs a focused window); run by hand |

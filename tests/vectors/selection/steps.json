@@ -1,0 +1,1101 @@
+{
+  "description": "Multi-cursor commands applied in order to a start state (sels_utf8: [anchor, caret] pairs, main: index of the main one). After each step: the selections, the main index and whole_word (the Ctrl+D mode set when it started from an empty caret). Steps: add_next (Ctrl+D), skip_next (Ctrl+K Ctrl+D), undo_step (Ctrl+U), find_all_under (Alt+F3), add_caret_down / add_caret_up (Ctrl+Alt+Down / Up, keeping the goal column in characters). Offsets are UTF-8 byte offsets into text (the editor's native unit), hence the _utf8 field names. Word characters: ASCII letters, digits, _ and every non-ASCII byte.",
+  "cases": [
+    {
+      "id": "ctrl_d_from_caret_is_whole_word",
+      "description": "Selects the word, then skips foobar (whole word) and Foo (case); all found → unchanged",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            1,
+            1
+          ]
+        ],
+        "steps": [
+          "add_next",
+          "add_next",
+          "add_next",
+          "add_next"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ]
+          ],
+          "main": 0,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              15,
+              18
+            ]
+          ],
+          "main": 1,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              15,
+              18
+            ],
+            [
+              25,
+              28
+            ]
+          ],
+          "main": 2,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              15,
+              18
+            ],
+            [
+              25,
+              28
+            ]
+          ],
+          "main": 2,
+          "whole_word": true
+        }
+      ]
+    },
+    {
+      "id": "ctrl_d_from_selection_is_literal_and_wraps",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            15,
+            18
+          ]
+        ],
+        "steps": [
+          "add_next",
+          "add_next",
+          "add_next",
+          "add_next",
+          "add_next"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              15,
+              18
+            ],
+            [
+              19,
+              22
+            ]
+          ],
+          "main": 1,
+          "whole_word": false
+        },
+        {
+          "sels_utf8": [
+            [
+              15,
+              18
+            ],
+            [
+              19,
+              22
+            ],
+            [
+              25,
+              28
+            ]
+          ],
+          "main": 2,
+          "whole_word": false
+        },
+        {
+          "sels_utf8": [
+            [
+              15,
+              18
+            ],
+            [
+              19,
+              22
+            ],
+            [
+              25,
+              28
+            ],
+            [
+              0,
+              3
+            ]
+          ],
+          "main": 3,
+          "whole_word": false
+        },
+        {
+          "sels_utf8": [
+            [
+              15,
+              18
+            ],
+            [
+              19,
+              22
+            ],
+            [
+              25,
+              28
+            ],
+            [
+              0,
+              3
+            ],
+            [
+              4,
+              7
+            ]
+          ],
+          "main": 4,
+          "whole_word": false
+        },
+        {
+          "sels_utf8": [
+            [
+              15,
+              18
+            ],
+            [
+              19,
+              22
+            ],
+            [
+              25,
+              28
+            ],
+            [
+              0,
+              3
+            ],
+            [
+              4,
+              7
+            ]
+          ],
+          "main": 4,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "ctrl_d_reversed_selection",
+      "description": "Anchor after caret: the region is the same",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            18,
+            15
+          ]
+        ],
+        "steps": [
+          "add_next"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              18,
+              15
+            ],
+            [
+              19,
+              22
+            ]
+          ],
+          "main": 1,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "ctrl_d_expands_every_caret",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            1,
+            1
+          ],
+          [
+            16,
+            16
+          ]
+        ],
+        "steps": [
+          "add_next",
+          "add_next"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              15,
+              18
+            ]
+          ],
+          "main": 0,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              15,
+              18
+            ],
+            [
+              25,
+              28
+            ]
+          ],
+          "main": 2,
+          "whole_word": true
+        }
+      ]
+    },
+    {
+      "id": "ctrl_d_dedupes_carets_in_one_word",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            0,
+            0
+          ],
+          [
+            2,
+            2
+          ]
+        ],
+        "steps": [
+          "add_next"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ]
+          ],
+          "main": 0,
+          "whole_word": true
+        }
+      ]
+    },
+    {
+      "id": "ctrl_d_caret_not_on_word",
+      "description": "Nothing to expand: unchanged",
+      "input": {
+        "text": "a  b",
+        "sels_utf8": [
+          [
+            2,
+            2
+          ]
+        ],
+        "steps": [
+          "add_next"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              2,
+              2
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "ctrl_d_no_other_occurrence",
+      "input": {
+        "text": "only one",
+        "sels_utf8": [
+          [
+            0,
+            4
+          ]
+        ],
+        "steps": [
+          "add_next"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              4
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "skip_replaces_last_added",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            1,
+            1
+          ]
+        ],
+        "steps": [
+          "add_next",
+          "add_next",
+          "skip_next"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ]
+          ],
+          "main": 0,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              15,
+              18
+            ]
+          ],
+          "main": 1,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              25,
+              28
+            ]
+          ],
+          "main": 1,
+          "whole_word": true
+        }
+      ]
+    },
+    {
+      "id": "skip_on_single_selection_moves_it",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            0,
+            3
+          ]
+        ],
+        "steps": [
+          "skip_next"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              4,
+              7
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "skip_on_caret_acts_like_ctrl_d",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            1,
+            1
+          ]
+        ],
+        "steps": [
+          "skip_next"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ]
+          ],
+          "main": 0,
+          "whole_word": true
+        }
+      ]
+    },
+    {
+      "id": "undo_steps_back",
+      "description": "The last undo has nothing left to revert",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            1,
+            1
+          ]
+        ],
+        "steps": [
+          "add_next",
+          "add_next",
+          "skip_next",
+          "undo_step",
+          "undo_step",
+          "undo_step",
+          "undo_step"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ]
+          ],
+          "main": 0,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              15,
+              18
+            ]
+          ],
+          "main": 1,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              25,
+              28
+            ]
+          ],
+          "main": 1,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              15,
+              18
+            ]
+          ],
+          "main": 1,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ]
+          ],
+          "main": 0,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              1,
+              1
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        },
+        {
+          "sels_utf8": [
+            [
+              1,
+              1
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "alt_f3_from_caret",
+      "description": "Whole word, case-sensitive; main stays where the caret was",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            1,
+            1
+          ]
+        ],
+        "steps": [
+          "find_all_under"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              15,
+              18
+            ],
+            [
+              25,
+              28
+            ]
+          ],
+          "main": 0,
+          "whole_word": true
+        }
+      ]
+    },
+    {
+      "id": "alt_f3_from_selection_is_literal",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            0,
+            3
+          ]
+        ],
+        "steps": [
+          "find_all_under"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              4,
+              7
+            ],
+            [
+              15,
+              18
+            ],
+            [
+              19,
+              22
+            ],
+            [
+              25,
+              28
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "alt_f3_main_follows_selection",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            15,
+            18
+          ]
+        ],
+        "steps": [
+          "find_all_under"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              4,
+              7
+            ],
+            [
+              15,
+              18
+            ],
+            [
+              19,
+              22
+            ],
+            [
+              25,
+              28
+            ]
+          ],
+          "main": 2,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "alt_f3_then_undo",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "sels_utf8": [
+          [
+            1,
+            1
+          ]
+        ],
+        "steps": [
+          "find_all_under",
+          "undo_step"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              3
+            ],
+            [
+              15,
+              18
+            ],
+            [
+              25,
+              28
+            ]
+          ],
+          "main": 0,
+          "whole_word": true
+        },
+        {
+          "sels_utf8": [
+            [
+              1,
+              1
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "alt_f3_no_word",
+      "input": {
+        "text": "a  b",
+        "sels_utf8": [
+          [
+            2,
+            2
+          ]
+        ],
+        "steps": [
+          "find_all_under"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              2,
+              2
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "column_down_keeps_goal_column",
+      "description": "Column 4 → clamped to 2 on the short line → back to 4 on the long one",
+      "input": {
+        "text": "abcdef\nab\nabcdefgh\n",
+        "sels_utf8": [
+          [
+            4,
+            4
+          ]
+        ],
+        "steps": [
+          "add_caret_down",
+          "add_caret_down"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              4,
+              4
+            ],
+            [
+              9,
+              9
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        },
+        {
+          "sels_utf8": [
+            [
+              4,
+              4
+            ],
+            [
+              9,
+              9
+            ],
+            [
+              14,
+              14
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "column_up",
+      "input": {
+        "text": "abcdef\nab\nabcdefgh\n",
+        "sels_utf8": [
+          [
+            14,
+            14
+          ]
+        ],
+        "steps": [
+          "add_caret_up",
+          "add_caret_up"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              14,
+              14
+            ],
+            [
+              9,
+              9
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        },
+        {
+          "sels_utf8": [
+            [
+              14,
+              14
+            ],
+            [
+              9,
+              9
+            ],
+            [
+              4,
+              4
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "column_up_at_top",
+      "input": {
+        "text": "abcdef\nab\nabcdefgh\n",
+        "sels_utf8": [
+          [
+            1,
+            1
+          ]
+        ],
+        "steps": [
+          "add_caret_up"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              1,
+              1
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "column_down_into_last_empty_line",
+      "description": "A trailing line break makes an empty last line",
+      "input": {
+        "text": "abc\n",
+        "sels_utf8": [
+          [
+            2,
+            2
+          ]
+        ],
+        "steps": [
+          "add_caret_down",
+          "add_caret_down"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              2,
+              2
+            ],
+            [
+              4,
+              4
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        },
+        {
+          "sels_utf8": [
+            [
+              2,
+              2
+            ],
+            [
+              4,
+              4
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "column_counts_characters",
+      "description": "Byte 4 is character column 2 on the first line",
+      "input": {
+        "text": "żółw\nabcd\n",
+        "sels_utf8": [
+          [
+            4,
+            4
+          ]
+        ],
+        "steps": [
+          "add_caret_down"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              4,
+              4
+            ],
+            [
+              10,
+              10
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "column_crlf",
+      "description": "The \\r is not a column",
+      "input": {
+        "text": "abcd\r\nab\r\n",
+        "sels_utf8": [
+          [
+            4,
+            4
+          ]
+        ],
+        "steps": [
+          "add_caret_down"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              4,
+              4
+            ],
+            [
+              8,
+              8
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    },
+    {
+      "id": "column_then_undo",
+      "input": {
+        "text": "a\nb\nc",
+        "sels_utf8": [
+          [
+            0,
+            0
+          ]
+        ],
+        "steps": [
+          "add_caret_down",
+          "add_caret_down",
+          "undo_step"
+        ]
+      },
+      "expected": [
+        {
+          "sels_utf8": [
+            [
+              0,
+              0
+            ],
+            [
+              2,
+              2
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              0
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              4,
+              4
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        },
+        {
+          "sels_utf8": [
+            [
+              0,
+              0
+            ],
+            [
+              2,
+              2
+            ]
+          ],
+          "main": 0,
+          "whole_word": false
+        }
+      ]
+    }
+  ]
+}

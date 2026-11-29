@@ -1,0 +1,163 @@
+{
+  "description": "Selections to show after Undo / Redo, from the modifications in the order they were reported (each position valid at that moment): re-inserted text becomes a selected region, a deletion leaves a caret; sorted [start, end) in the final document. Offsets are UTF-8 byte offsets into text (the editor's native unit), hence the _utf8 field names. Word characters: ASCII letters, digits, _ and every non-ASCII byte.",
+  "cases": [
+    {
+      "id": "none",
+      "input": {
+        "changes": []
+      },
+      "expected": []
+    },
+    {
+      "id": "undo_multi_caret_typing",
+      "description": "Typed X at three carets, undone last to first",
+      "input": {
+        "changes": [
+          {
+            "kind": "delete",
+            "pos_utf8": 8,
+            "length_utf8": 1
+          },
+          {
+            "kind": "delete",
+            "pos_utf8": 4,
+            "length_utf8": 1
+          },
+          {
+            "kind": "delete",
+            "pos_utf8": 0,
+            "length_utf8": 1
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          0
+        ],
+        [
+          3,
+          3
+        ],
+        [
+          6,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "undo_restores_replaced_words",
+      "input": {
+        "changes": [
+          {
+            "kind": "delete",
+            "pos_utf8": 6,
+            "length_utf8": 1
+          },
+          {
+            "kind": "insert",
+            "pos_utf8": 6,
+            "length_utf8": 3
+          },
+          {
+            "kind": "delete",
+            "pos_utf8": 0,
+            "length_utf8": 1
+          },
+          {
+            "kind": "insert",
+            "pos_utf8": 0,
+            "length_utf8": 3
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          3
+        ],
+        [
+          8,
+          11
+        ]
+      ]
+    },
+    {
+      "id": "inserts_shift_later_regions",
+      "input": {
+        "changes": [
+          {
+            "kind": "insert",
+            "pos_utf8": 0,
+            "length_utf8": 2
+          },
+          {
+            "kind": "insert",
+            "pos_utf8": 5,
+            "length_utf8": 2
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          2
+        ],
+        [
+          5,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "insert_before_shifts_earlier_region",
+      "input": {
+        "changes": [
+          {
+            "kind": "insert",
+            "pos_utf8": 5,
+            "length_utf8": 2
+          },
+          {
+            "kind": "insert",
+            "pos_utf8": 0,
+            "length_utf8": 3
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          3
+        ],
+        [
+          8,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "delete_swallows_region",
+      "input": {
+        "changes": [
+          {
+            "kind": "insert",
+            "pos_utf8": 2,
+            "length_utf8": 2
+          },
+          {
+            "kind": "delete",
+            "pos_utf8": 0,
+            "length_utf8": 6
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          0
+        ]
+      ]
+    }
+  ]
+}

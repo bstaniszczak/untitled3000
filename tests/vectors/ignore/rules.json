@@ -1,0 +1,601 @@
+{
+  "description": "Ignore decisions for root-relative paths (/ separators). files: the ignore files to create, relative to the top of a git work tree (an empty .git folder is always there); root: the project root inside it (\"\" = the top). Built-in names (.git, __pycache__, .mypy_cache, .ruff_cache, .pytest_cache) match any path component; excludes are gitignore patterns anchored at the root (negations dropped); .gitignore, .ignore and .rgignore (increasing precedence) apply in their own folder and below, the deepest file with a matching pattern decides, the last matching line wins, ! re-includes, nothing inside an ignored folder can be re-included; then ignore files of parent folders up to the work tree top and .git/info/exclude. Case-sensitive. One boolean per query.",
+  "cases": [
+    {
+      "id": "builtins_at_any_depth",
+      "input": {
+        "queries": [
+          {
+            "path": ".git",
+            "is_dir": true
+          },
+          {
+            "path": ".git/config",
+            "is_dir": false
+          },
+          {
+            "path": "src/__pycache__",
+            "is_dir": true
+          },
+          {
+            "path": "src/__pycache__/a.cpython-312.pyc",
+            "is_dir": false
+          },
+          {
+            "path": "a/.ruff_cache/x",
+            "is_dir": false
+          },
+          {
+            "path": ".pytest_cache",
+            "is_dir": true
+          },
+          {
+            "path": "src/main.py",
+            "is_dir": false
+          },
+          {
+            "path": "src/git/main.py",
+            "is_dir": false
+          },
+          {
+            "path": "",
+            "is_dir": true
+          },
+          {
+            "path": "src/.gitignore",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "id": "project_excludes",
+      "description": "build/ matches only folders, /out only at the root; negated and comment entries are dropped",
+      "input": {
+        "excludes": [
+          "node_modules",
+          "*.min.js",
+          "build/",
+          "/out",
+          " .venv ",
+          "!keep",
+          "# comment"
+        ],
+        "queries": [
+          {
+            "path": "node_modules",
+            "is_dir": true
+          },
+          {
+            "path": "web/node_modules/react/index.js",
+            "is_dir": false
+          },
+          {
+            "path": "static/app.min.js",
+            "is_dir": false
+          },
+          {
+            "path": "static/app.js",
+            "is_dir": false
+          },
+          {
+            "path": "build",
+            "is_dir": true
+          },
+          {
+            "path": "build/x.o",
+            "is_dir": false
+          },
+          {
+            "path": "build",
+            "is_dir": false
+          },
+          {
+            "path": "out",
+            "is_dir": true
+          },
+          {
+            "path": "src/out",
+            "is_dir": true
+          },
+          {
+            "path": ".venv/Lib/site.py",
+            "is_dir": false
+          },
+          {
+            "path": "keep",
+            "is_dir": false
+          },
+          {
+            "path": "# comment",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false
+      ]
+    },
+    {
+      "id": "root_gitignore",
+      "input": {
+        "files": {
+          ".gitignore": "# comment\n*.log\n!keep.log\nbuild/\n/root_only.txt\n"
+        },
+        "queries": [
+          {
+            "path": "x.log",
+            "is_dir": false
+          },
+          {
+            "path": "deep/er/x.log",
+            "is_dir": false
+          },
+          {
+            "path": "keep.log",
+            "is_dir": false
+          },
+          {
+            "path": "build",
+            "is_dir": true
+          },
+          {
+            "path": "a/build/out.o",
+            "is_dir": false
+          },
+          {
+            "path": "build",
+            "is_dir": false
+          },
+          {
+            "path": "root_only.txt",
+            "is_dir": false
+          },
+          {
+            "path": "sub/root_only.txt",
+            "is_dir": false
+          },
+          {
+            "path": ".gitignore",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false
+      ]
+    },
+    {
+      "id": "nested_gitignore",
+      "description": "A deeper file's pattern is relative to its folder and overrides the parent's",
+      "input": {
+        "files": {
+          ".gitignore": "*.tmp\ndata/\n",
+          "pkg/.gitignore": "/local.txt\n!important.tmp\n"
+        },
+        "queries": [
+          {
+            "path": "pkg/local.txt",
+            "is_dir": false
+          },
+          {
+            "path": "local.txt",
+            "is_dir": false
+          },
+          {
+            "path": "pkg/sub/local.txt",
+            "is_dir": false
+          },
+          {
+            "path": "pkg/x.tmp",
+            "is_dir": false
+          },
+          {
+            "path": "pkg/important.tmp",
+            "is_dir": false
+          },
+          {
+            "path": "important.tmp",
+            "is_dir": false
+          },
+          {
+            "path": "pkg/data/a.csv",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        false,
+        false,
+        true,
+        false,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "no_reinclude_inside_ignored_folder",
+      "input": {
+        "files": {
+          ".gitignore": "logs/\n!logs/keep.txt\n",
+          "logs/.gitignore": "!keep2.txt\n"
+        },
+        "queries": [
+          {
+            "path": "logs",
+            "is_dir": true
+          },
+          {
+            "path": "logs/keep.txt",
+            "is_dir": false
+          },
+          {
+            "path": "logs/keep2.txt",
+            "is_dir": false
+          },
+          {
+            "path": "logs/sub/x",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "ignore_files_precedence",
+      "input": {
+        "files": {
+          ".gitignore": "*.gen\n",
+          ".ignore": "!a.gen\n",
+          ".rgignore": "b.txt\n"
+        },
+        "queries": [
+          {
+            "path": "x.gen",
+            "is_dir": false
+          },
+          {
+            "path": "a.gen",
+            "is_dir": false
+          },
+          {
+            "path": "b.txt",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        false,
+        true
+      ]
+    },
+    {
+      "id": "last_matching_line_wins",
+      "input": {
+        "files": {
+          ".gitignore": "*.txt\n!*.txt\nlater.txt\n"
+        },
+        "queries": [
+          {
+            "path": "a.txt",
+            "is_dir": false
+          },
+          {
+            "path": "later.txt",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        false,
+        true
+      ]
+    },
+    {
+      "id": "info_exclude_and_parent_gitignore",
+      "description": "The project root is a subfolder of the work tree",
+      "input": {
+        "files": {
+          ".git/info/exclude": "secret.txt\n",
+          ".gitignore": "proj/generated/\n*.bak\n",
+          "proj/a.py": ""
+        },
+        "root": "proj",
+        "queries": [
+          {
+            "path": "secret.txt",
+            "is_dir": false
+          },
+          {
+            "path": "sub/secret.txt",
+            "is_dir": false
+          },
+          {
+            "path": "x.bak",
+            "is_dir": false
+          },
+          {
+            "path": "generated",
+            "is_dir": true
+          },
+          {
+            "path": "generated/x.py",
+            "is_dir": false
+          },
+          {
+            "path": "a.py",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+      ]
+    },
+    {
+      "id": "root_ignore_file_beats_parent",
+      "input": {
+        "files": {
+          ".gitignore": "*.bak\n",
+          "proj/.gitignore": "!keep.bak\n"
+        },
+        "root": "proj",
+        "queries": [
+          {
+            "path": "x.bak",
+            "is_dir": false
+          },
+          {
+            "path": "keep.bak",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        false
+      ]
+    },
+    {
+      "id": "directory_patterns",
+      "input": {
+        "files": {
+          ".gitignore": "cache/\ndocs/*.html\n**/tmp\nsrc/**/gen\n"
+        },
+        "queries": [
+          {
+            "path": "cache",
+            "is_dir": true
+          },
+          {
+            "path": "cache",
+            "is_dir": false
+          },
+          {
+            "path": "a/cache",
+            "is_dir": true
+          },
+          {
+            "path": "docs/x.html",
+            "is_dir": false
+          },
+          {
+            "path": "docs/sub/x.html",
+            "is_dir": false
+          },
+          {
+            "path": "a/b/tmp",
+            "is_dir": true
+          },
+          {
+            "path": "tmp",
+            "is_dir": false
+          },
+          {
+            "path": "src/a/b/gen",
+            "is_dir": true
+          },
+          {
+            "path": "src/gen",
+            "is_dir": true
+          },
+          {
+            "path": "lib/gen",
+            "is_dir": true
+          }
+        ]
+      },
+      "expected": [
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false
+      ]
+    },
+    {
+      "id": "anchored_with_middle_slash",
+      "description": "A slash inside a pattern anchors it",
+      "input": {
+        "files": {
+          ".gitignore": "a/b\n"
+        },
+        "queries": [
+          {
+            "path": "a/b",
+            "is_dir": false
+          },
+          {
+            "path": "x/a/b",
+            "is_dir": false
+          },
+          {
+            "path": "a/b/c",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        false,
+        true
+      ]
+    },
+    {
+      "id": "case_sensitive",
+      "input": {
+        "files": {
+          ".gitignore": "Thumbs.db\n"
+        },
+        "queries": [
+          {
+            "path": "Thumbs.db",
+            "is_dir": false
+          },
+          {
+            "path": "thumbs.db",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        false
+      ]
+    },
+    {
+      "id": "escaped_and_trailing_spaces",
+      "input": {
+        "files": {
+          ".gitignore": "\\#notes\n\\!bang\nspaced   \n"
+        },
+        "queries": [
+          {
+            "path": "#notes",
+            "is_dir": false
+          },
+          {
+            "path": "!bang",
+            "is_dir": false
+          },
+          {
+            "path": "spaced",
+            "is_dir": false
+          },
+          {
+            "path": "spaced   ",
+            "is_dir": false
+          }
+        ]
+      },
+      "expected": [
+        true,
+        true,
+        true,
+        false
+      ]
+    },
+    {
+      "id": "use_ignore_files_false",
+      "description": "Only built-in names and excludes",
+      "input": {
+        "files": {
+          ".gitignore": "*.o\n"
+        },
+        "excludes": [
+          "x"
+        ],
+        "use_ignore_files": false,
+        "queries": [
+          {
+            "path": "a.o",
+            "is_dir": false
+          },
+          {
+            "path": "x",
+            "is_dir": true
+          },
+          {
+            "path": ".git",
+            "is_dir": true
+          }
+        ]
+      },
+      "expected": [
+        false,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "crlf_ignore_file",
+      "input": {
+        "files": {
+          ".gitignore": "*.o\r\nbin/\r\n"
+        },
+        "queries": [
+          {
+            "path": "a.o",
+            "is_dir": false
+          },
+          {
+            "path": "bin",
+            "is_dir": true
+          }
+        ]
+      },
+      "expected": [
+        true,
+        true
+      ]
+    }
+  ]
+}

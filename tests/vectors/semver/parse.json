@@ -1,0 +1,388 @@
+{
+  "description": "Semantic versions (semver.org): x.y.z with optional -pre and +build, an optional leading v / V, surrounding whitespace ignored; the PEP 440 development spelling x.y.z.devN reads as x.y.z-dev.N. Result: the parts, the flags and the canonical text, or {error}: invalid, or leading_zero (a numeric pre-release identifier like 01).",
+  "cases": [
+    {
+      "id": "plain",
+      "input": {
+        "text": "1.2.3"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 2,
+        "patch": 3,
+        "pre": [],
+        "build": [],
+        "is_prerelease": false,
+        "is_development": false,
+        "text": "1.2.3"
+      }
+    },
+    {
+      "id": "v_prefix",
+      "input": {
+        "text": "v1.2.3"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 2,
+        "patch": 3,
+        "pre": [],
+        "build": [],
+        "is_prerelease": false,
+        "is_development": false,
+        "text": "1.2.3"
+      }
+    },
+    {
+      "id": "upper_v_prefix",
+      "input": {
+        "text": "V1.2.3"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 2,
+        "patch": 3,
+        "pre": [],
+        "build": [],
+        "is_prerelease": false,
+        "is_development": false,
+        "text": "1.2.3"
+      }
+    },
+    {
+      "id": "zeros",
+      "input": {
+        "text": "0.0.0"
+      },
+      "expected": {
+        "major": 0,
+        "minor": 0,
+        "patch": 0,
+        "pre": [],
+        "build": [],
+        "is_prerelease": false,
+        "is_development": false,
+        "text": "0.0.0"
+      }
+    },
+    {
+      "id": "whitespace",
+      "input": {
+        "text": "  1.2.3\n"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 2,
+        "patch": 3,
+        "pre": [],
+        "build": [],
+        "is_prerelease": false,
+        "is_development": false,
+        "text": "1.2.3"
+      }
+    },
+    {
+      "id": "pre_and_build",
+      "input": {
+        "text": "2.0.0-rc.1+build.5"
+      },
+      "expected": {
+        "major": 2,
+        "minor": 0,
+        "patch": 0,
+        "pre": [
+          "rc",
+          "1"
+        ],
+        "build": [
+          "build",
+          "5"
+        ],
+        "is_prerelease": true,
+        "is_development": false,
+        "text": "2.0.0-rc.1+build.5"
+      }
+    },
+    {
+      "id": "build_only",
+      "input": {
+        "text": "1.0.0+20240101"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 0,
+        "patch": 0,
+        "pre": [],
+        "build": [
+          "20240101"
+        ],
+        "is_prerelease": false,
+        "is_development": false,
+        "text": "1.0.0+20240101"
+      }
+    },
+    {
+      "id": "hyphen_in_pre",
+      "input": {
+        "text": "1.0.0-x-y.1"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 0,
+        "patch": 0,
+        "pre": [
+          "x-y",
+          "1"
+        ],
+        "build": [],
+        "is_prerelease": true,
+        "is_development": false,
+        "text": "1.0.0-x-y.1"
+      }
+    },
+    {
+      "id": "pre_zero",
+      "input": {
+        "text": "1.0.0-0"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 0,
+        "patch": 0,
+        "pre": [
+          "0"
+        ],
+        "build": [],
+        "is_prerelease": true,
+        "is_development": false,
+        "text": "1.0.0-0"
+      }
+    },
+    {
+      "id": "large_numbers",
+      "input": {
+        "text": "10.200.3000"
+      },
+      "expected": {
+        "major": 10,
+        "minor": 200,
+        "patch": 3000,
+        "pre": [],
+        "build": [],
+        "is_prerelease": false,
+        "is_development": false,
+        "text": "10.200.3000"
+      }
+    },
+    {
+      "id": "dev_semver",
+      "input": {
+        "text": "v1.0.0-dev.3"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 0,
+        "patch": 0,
+        "pre": [
+          "dev",
+          "3"
+        ],
+        "build": [],
+        "is_prerelease": true,
+        "is_development": true,
+        "text": "1.0.0-dev.3"
+      }
+    },
+    {
+      "id": "dev_pep440",
+      "input": {
+        "text": "0.2.0.dev0"
+      },
+      "expected": {
+        "major": 0,
+        "minor": 2,
+        "patch": 0,
+        "pre": [
+          "dev",
+          "0"
+        ],
+        "build": [],
+        "is_prerelease": true,
+        "is_development": true,
+        "text": "0.2.0-dev.0"
+      }
+    },
+    {
+      "id": "dev_pep440_v",
+      "input": {
+        "text": "v0.2.0.dev12"
+      },
+      "expected": {
+        "major": 0,
+        "minor": 2,
+        "patch": 0,
+        "pre": [
+          "dev",
+          "12"
+        ],
+        "build": [],
+        "is_prerelease": true,
+        "is_development": true,
+        "text": "0.2.0-dev.12"
+      }
+    },
+    {
+      "id": "devel_is_not_dev",
+      "input": {
+        "text": "1.0.0-devel"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 0,
+        "patch": 0,
+        "pre": [
+          "devel"
+        ],
+        "build": [],
+        "is_prerelease": true,
+        "is_development": false,
+        "text": "1.0.0-devel"
+      }
+    },
+    {
+      "id": "err_two_parts",
+      "input": {
+        "text": "1.2"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_four_parts",
+      "input": {
+        "text": "1.2.3.4"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_leading_zero_core",
+      "input": {
+        "text": "01.2.3"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_empty_pre",
+      "input": {
+        "text": "1.2.3-"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_empty_build",
+      "input": {
+        "text": "1.2.3+"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_prefix",
+      "input": {
+        "text": "x1.2.3"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_leading_zero_pre",
+      "input": {
+        "text": "1.2.3-01"
+      },
+      "expected": {
+        "error": "leading_zero"
+      }
+    },
+    {
+      "id": "err_empty",
+      "input": {
+        "text": ""
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_pep440_no_number",
+      "input": {
+        "text": "0.2.0.dev"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_pep440_two_parts",
+      "input": {
+        "text": "0.2.dev0"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_pep440_garbage",
+      "input": {
+        "text": "0.2.0.dev01x"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_pep440_no_dot",
+      "input": {
+        "text": "0.2.0dev0"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_pep440_leading_zero",
+      "input": {
+        "text": "0.2.0.dev01"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_text",
+      "input": {
+        "text": "latest"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "err_underscore_pre",
+      "input": {
+        "text": "1.0.0-a_b"
+      },
+      "expected": {
+        "error": "invalid"
+      }
+    }
+  ]
+}

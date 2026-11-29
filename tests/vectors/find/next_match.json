@@ -1,0 +1,283 @@
+{
+  "description": "Which match Find Next / Previous goes to from a caret at pos_utf8: forward → the first match that starts at or after pos and does not end at it (or starts after it); backward → the last match that ends at or before pos and starts before it; with wrap the first / last match when there is none. Result: the index into matches_utf8 (sorted [start, end) pairs), or null. Offsets are UTF-8 byte offsets (start_utf8 / end_utf8, the editor's native unit); matching itself works on characters: \\w, word boundaries and case folding are Unicode-aware (Polish letters are word characters). Regex patterns use the common subset (classes, groups, quantifiers, anchors, \\w, \\d, \\s, \\b); ^ and $ match at every line. Errors: empty_pattern, invalid_regex, bad_replacement.",
+  "cases": [
+    {
+      "id": "forward_at_match",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            2
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            6,
+            8
+          ]
+        ],
+        "pos_utf8": 0,
+        "forward": true,
+        "wrap": true
+      },
+      "expected": 0
+    },
+    {
+      "id": "forward_inside_match",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            2
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            6,
+            8
+          ]
+        ],
+        "pos_utf8": 1,
+        "forward": true,
+        "wrap": true
+      },
+      "expected": 1
+    },
+    {
+      "id": "forward_at_match_end",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            2
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            6,
+            8
+          ]
+        ],
+        "pos_utf8": 2,
+        "forward": true,
+        "wrap": true
+      },
+      "expected": 1
+    },
+    {
+      "id": "forward_wraps",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            2
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            6,
+            8
+          ]
+        ],
+        "pos_utf8": 7,
+        "forward": true,
+        "wrap": true
+      },
+      "expected": 0
+    },
+    {
+      "id": "forward_no_wrap",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            2
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            6,
+            8
+          ]
+        ],
+        "pos_utf8": 7,
+        "forward": true,
+        "wrap": false
+      },
+      "expected": null
+    },
+    {
+      "id": "backward_at_match_start",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            2
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            6,
+            8
+          ]
+        ],
+        "pos_utf8": 3,
+        "forward": false,
+        "wrap": true
+      },
+      "expected": 0
+    },
+    {
+      "id": "backward_after_match",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            2
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            6,
+            8
+          ]
+        ],
+        "pos_utf8": 5,
+        "forward": false,
+        "wrap": true
+      },
+      "expected": 1
+    },
+    {
+      "id": "backward_wraps",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            2
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            6,
+            8
+          ]
+        ],
+        "pos_utf8": 0,
+        "forward": false,
+        "wrap": true
+      },
+      "expected": 2
+    },
+    {
+      "id": "backward_no_wrap",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            2
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            6,
+            8
+          ]
+        ],
+        "pos_utf8": 0,
+        "forward": false,
+        "wrap": false
+      },
+      "expected": null
+    },
+    {
+      "id": "backward_inside_match",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            2
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            6,
+            8
+          ]
+        ],
+        "pos_utf8": 7,
+        "forward": false,
+        "wrap": true
+      },
+      "expected": 1
+    },
+    {
+      "id": "empty_list",
+      "input": {
+        "matches_utf8": [],
+        "pos_utf8": 0,
+        "forward": true,
+        "wrap": true
+      },
+      "expected": null
+    },
+    {
+      "id": "forward_empty_match_at_pos",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            0
+          ],
+          [
+            2,
+            2
+          ]
+        ],
+        "pos_utf8": 2,
+        "forward": true,
+        "wrap": true
+      },
+      "expected": 0
+    },
+    {
+      "id": "backward_empty_match_at_pos",
+      "input": {
+        "matches_utf8": [
+          [
+            0,
+            0
+          ],
+          [
+            2,
+            2
+          ]
+        ],
+        "pos_utf8": 2,
+        "forward": false,
+        "wrap": true
+      },
+      "expected": 0
+    }
+  ]
+}

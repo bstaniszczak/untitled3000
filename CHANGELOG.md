@@ -8,6 +8,14 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **A legend of the code review marks** in the user guide
+  ([Code review → Legend](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/code-review.md#legend-marks-and-statuses)):
+  what ● (the current branch's pull / merge request, always first), ◆ and bold rows
+  (waiting for your review), 💬, the thread marks ● ○ ✓ ↳, the *Loading…* / *Updating…* /
+  *Could not load …* + Retry lines, the status bar's `N to review` and the ✗ and
+  `time · duration · result` of *Git: Show Git Commands* mean.
+
 ### Fixed
 - **macOS: the physical Control key works in key bindings** as `super` (`super+r` is ⌃R).
   wxPython 4.3 reports it only as a raw Control key, so it was dropped and Control+R ran
@@ -15,6 +23,12 @@ minor versions may still change settings, commands and the plugin API.
 - **macOS: a proper app icon**: the Dock and Finder showed the bare artwork shrunk inside the
   system's grey placeholder plate (macOS 26+ does that to icons that aren't a rounded square).
   The macOS icon now has its own plate on Apple's icon grid with the artwork large on it.
+
+### Development
+- Language-neutral JSON test cases for the pure logic of fuzzy matching, JSONC, keymaps,
+  `when` clauses, multi-cursor selection, versions, ignore rules, positions, plugin
+  manifests, find / replace and settings (`tests/vectors/`), and a guard that keeps the
+  plugin API dependency-free.
 
 ## [0.2.2] - 2026-11-29
 

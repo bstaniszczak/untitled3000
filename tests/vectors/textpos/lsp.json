@@ -1,0 +1,148 @@
+{
+  "description": "From LSP Position / Range objects whose character is already a UTF-8 byte column: missing or null → line 0 column 0, negative numbers → 0, a reversed range is swapped. Positions are (0-based line, UTF-8 byte column) — col_utf8 — and offsets are UTF-8 byte offsets into the whole text (offset_utf8); \\n, \\r\\n and \\r break lines, a trailing break starts a last, empty line.",
+  "cases": [
+    {
+      "id": "position",
+      "input": {
+        "position": {
+          "line": 3,
+          "character": 5
+        }
+      },
+      "expected": {
+        "line": 3,
+        "col_utf8": 5
+      }
+    },
+    {
+      "id": "position_null",
+      "input": {
+        "position": null
+      },
+      "expected": {
+        "line": 0,
+        "col_utf8": 0
+      }
+    },
+    {
+      "id": "position_missing_fields",
+      "input": {
+        "position": {
+          "line": 2
+        }
+      },
+      "expected": {
+        "line": 2,
+        "col_utf8": 0
+      }
+    },
+    {
+      "id": "position_negative",
+      "input": {
+        "position": {
+          "line": -1,
+          "character": -4
+        }
+      },
+      "expected": {
+        "line": 0,
+        "col_utf8": 0
+      }
+    },
+    {
+      "id": "range",
+      "input": {
+        "range": {
+          "start": {
+            "line": 1,
+            "character": 0
+          },
+          "end": {
+            "line": 3,
+            "character": 5
+          }
+        }
+      },
+      "expected": {
+        "start": {
+          "line": 1,
+          "col_utf8": 0
+        },
+        "end": {
+          "line": 3,
+          "col_utf8": 5
+        },
+        "empty": false
+      }
+    },
+    {
+      "id": "range_reversed",
+      "input": {
+        "range": {
+          "start": {
+            "line": 3,
+            "character": 5
+          },
+          "end": {
+            "line": 1,
+            "character": 0
+          }
+        }
+      },
+      "expected": {
+        "start": {
+          "line": 1,
+          "col_utf8": 0
+        },
+        "end": {
+          "line": 3,
+          "col_utf8": 5
+        },
+        "empty": false
+      }
+    },
+    {
+      "id": "range_null",
+      "input": {
+        "range": null
+      },
+      "expected": {
+        "start": {
+          "line": 0,
+          "col_utf8": 0
+        },
+        "end": {
+          "line": 0,
+          "col_utf8": 0
+        },
+        "empty": true
+      }
+    },
+    {
+      "id": "range_empty",
+      "input": {
+        "range": {
+          "start": {
+            "line": 2,
+            "character": 2
+          },
+          "end": {
+            "line": 2,
+            "character": 2
+          }
+        }
+      },
+      "expected": {
+        "start": {
+          "line": 2,
+          "col_utf8": 2
+        },
+        "end": {
+          "line": 2,
+          "col_utf8": 2
+        },
+        "empty": true
+      }
+    }
+  ]
+}

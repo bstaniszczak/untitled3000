@@ -1,0 +1,302 @@
+{
+  "description": "Fuzzy match of one candidate: the query's characters must appear in order, case-insensitively (spaces in the query are ignored unless path is true). Result: the matched character positions (0-based code point indices into the candidate, ascending) of the best-scoring alignment, or null when the query is not a subsequence. An empty query matches with no positions.",
+  "cases": [
+    {
+      "id": "word_starts",
+      "description": "Word starts win over inner letters",
+      "input": {
+        "query": "fs",
+        "candidate": "File: Save"
+      },
+      "expected": {
+        "positions": [
+          0,
+          6
+        ]
+      }
+    },
+    {
+      "id": "order_matters",
+      "input": {
+        "query": "sf",
+        "candidate": "File: Save"
+      },
+      "expected": null
+    },
+    {
+      "id": "missing_letters",
+      "input": {
+        "query": "xyz",
+        "candidate": "File: Save"
+      },
+      "expected": null
+    },
+    {
+      "id": "empty_query",
+      "input": {
+        "query": "",
+        "candidate": "anything"
+      },
+      "expected": {
+        "positions": []
+      }
+    },
+    {
+      "id": "query_of_spaces",
+      "description": "Only spaces: an empty query",
+      "input": {
+        "query": "   ",
+        "candidate": "anything"
+      },
+      "expected": {
+        "positions": []
+      }
+    },
+    {
+      "id": "empty_candidate",
+      "input": {
+        "query": "a",
+        "candidate": ""
+      },
+      "expected": null
+    },
+    {
+      "id": "spaces_ignored",
+      "input": {
+        "query": "tog com",
+        "candidate": "Toggle Comment"
+      },
+      "expected": {
+        "positions": [
+          0,
+          1,
+          2,
+          7,
+          8,
+          9
+        ]
+      }
+    },
+    {
+      "id": "acronym",
+      "input": {
+        "query": "tcom",
+        "candidate": "Toggle Comment"
+      },
+      "expected": {
+        "positions": [
+          0,
+          7,
+          8,
+          9
+        ]
+      }
+    },
+    {
+      "id": "inner_word",
+      "input": {
+        "query": "pal",
+        "candidate": "Command Palette"
+      },
+      "expected": {
+        "positions": [
+          8,
+          9,
+          10
+        ]
+      }
+    },
+    {
+      "id": "case_insensitive",
+      "input": {
+        "query": "SAVE",
+        "candidate": "file: save"
+      },
+      "expected": {
+        "positions": [
+          6,
+          7,
+          8,
+          9
+        ]
+      }
+    },
+    {
+      "id": "repeated_letters",
+      "input": {
+        "query": "ab",
+        "candidate": "aXbab"
+      },
+      "expected": {
+        "positions": [
+          0,
+          2
+        ]
+      }
+    },
+    {
+      "id": "camel_case",
+      "input": {
+        "query": "mf",
+        "candidate": "MainFrame.py"
+      },
+      "expected": {
+        "positions": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "id": "camel_case_lower",
+      "input": {
+        "query": "mf",
+        "candidate": "manifest.json"
+      },
+      "expected": {
+        "positions": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "id": "after_separators",
+      "input": {
+        "query": "abc",
+        "candidate": "x_a-b.c"
+      },
+      "expected": {
+        "positions": [
+          2,
+          4,
+          6
+        ]
+      }
+    },
+    {
+      "id": "consecutive_run",
+      "input": {
+        "query": "save",
+        "candidate": "s_a_v_e_x savex"
+      },
+      "expected": {
+        "positions": [
+          0,
+          2,
+          4,
+          6
+        ]
+      }
+    },
+    {
+      "id": "unicode",
+      "description": "Non-ASCII letters, case folded",
+      "input": {
+        "query": "żół",
+        "candidate": "Żółw.txt"
+      },
+      "expected": {
+        "positions": [
+          0,
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "path_basename",
+      "input": {
+        "query": "editor",
+        "candidate": "src/view/editor.py",
+        "path": true
+      },
+      "expected": {
+        "positions": [
+          9,
+          10,
+          11,
+          12,
+          13,
+          14
+        ]
+      }
+    },
+    {
+      "id": "path_dir_and_basename",
+      "input": {
+        "query": "veditor",
+        "candidate": "src/view/editor.py",
+        "path": true
+      },
+      "expected": {
+        "positions": [
+          4,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14
+        ]
+      }
+    },
+    {
+      "id": "path_exact_stem",
+      "input": {
+        "query": "goto",
+        "candidate": "src/core/goto.py",
+        "path": true
+      },
+      "expected": {
+        "positions": [
+          9,
+          10,
+          11,
+          12
+        ]
+      }
+    },
+    {
+      "id": "path_backslashes",
+      "input": {
+        "query": "view",
+        "candidate": "ui\\views\\x\\view.py",
+        "path": true
+      },
+      "expected": {
+        "positions": [
+          11,
+          12,
+          13,
+          14
+        ]
+      }
+    },
+    {
+      "id": "path_spaces_kept",
+      "description": "Path mode: a space is a character to match",
+      "input": {
+        "query": "a b",
+        "candidate": "a b.txt",
+        "path": true
+      },
+      "expected": {
+        "positions": [
+          0,
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "path_spaces_missing",
+      "input": {
+        "query": "a b",
+        "candidate": "ab.txt",
+        "path": true
+      },
+      "expected": null
+    }
+  ]
+}

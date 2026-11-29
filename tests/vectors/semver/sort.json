@@ -1,0 +1,71 @@
+{
+  "description": "Versions sorted ascending (the order of semver/compare; equal versions keep their order).",
+  "cases": [
+    {
+      "id": "spec_chain",
+      "description": "The example chain of semver §11 plus releases, shuffled",
+      "input": {
+        "versions": [
+          "2.0.0",
+          "1.0.0-rc.1",
+          "1.0.0",
+          "1.10.0",
+          "1.0.0-beta.11",
+          "1.0.0-alpha.1",
+          "1.0.1",
+          "1.0.0-beta",
+          "1.0.0-alpha.beta",
+          "1.0.0-beta.2",
+          "1.0.0-alpha"
+        ]
+      },
+      "expected": [
+        "1.0.0-alpha",
+        "1.0.0-alpha.1",
+        "1.0.0-alpha.beta",
+        "1.0.0-beta",
+        "1.0.0-beta.2",
+        "1.0.0-beta.11",
+        "1.0.0-rc.1",
+        "1.0.0",
+        "1.0.1",
+        "1.10.0",
+        "2.0.0"
+      ]
+    },
+    {
+      "id": "dev_first",
+      "input": {
+        "versions": [
+          "1.0.0",
+          "1.0.0-rc.1",
+          "1.0.0-alpha",
+          "1.0.0.dev3",
+          "0.9.9"
+        ]
+      },
+      "expected": [
+        "0.9.9",
+        "1.0.0.dev3",
+        "1.0.0-alpha",
+        "1.0.0-rc.1",
+        "1.0.0"
+      ]
+    },
+    {
+      "id": "equal_keep_order",
+      "input": {
+        "versions": [
+          "1.0.0+b",
+          "v1.0.0",
+          "1.0.0+a"
+        ]
+      },
+      "expected": [
+        "1.0.0+b",
+        "v1.0.0",
+        "1.0.0+a"
+      ]
+    }
+  ]
+}
