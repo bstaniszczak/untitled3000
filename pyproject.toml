@@ -67,3 +67,6 @@ typeCheckingMode = "standard"
 [tool.pytest.ini_options]
 testpaths = ["tests"]  # docs/tutorial (the tutorial's Django project) has its own tests
 norecursedirs = ["fixtures"]  # sample projects (e.g. the Docker one) are data, not tests
+# logic only by default: GUI tests (marker "gui", tests/conftest.py) open hundreds of windows;
+# run them on purpose with -m gui, everything with -m "gui or not gui" (CI does)
+addopts = "-m 'not gui'"

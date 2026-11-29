@@ -1,0 +1,197 @@
+# Tests: the whole suite, GUI tests included, on GitHub-hosted runners.
+#
+# * push of a branch, pull request: lint (ruff, basedpyright), Windows, Linux (Xvfb);
+# * push of a tag v*: macOS only (slower runners, at most 5 at a time; Windows and Linux
+#   already ran on the tagged commit when it was pushed);
+# * workflow_dispatch: Windows and Linux, plus macOS when asked for.
+#
+# Locally `uv run pytest` runs only the logic tests (pyproject.toml: -m "not gui"); here
+# every job runs everything with -m "gui or not gui" (docs/dev/testing.md). Pull requests
+# from first-time contributors wait for approval in the Actions tab. No secrets; every
+# action pinned to a commit SHA (the comment names its release), uv as in release.yml.
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also run the macOS job (otherwise only on release tags)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.13.10"
+  UV_PYTHON: "3.12"
+  # python-build-standalone everywhere, never a Python of the runner image
+  UV_PYTHON_PREFERENCE: only-managed
+  # a test that needs a web view fails instead of skipping (tests/ui/conftest.py)
+  U3K_TEST_REQUIRE_WEBVIEW: "1"
+  # hang diagnostics: tracebacks of every thread when a test runs longer than this (seconds)
+  PYTEST_ADDOPTS: "-o faulthandler_timeout=600 -ra --durations=20"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: Lint (ruff, basedpyright)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # Windows: wxPython wheels (Linux would build it from source) and the platform the
+    # type checker runs on locally
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out with LF line endings (like the local checkouts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: ruff check
+        run: uv run ruff check .
+      - name: ruff format --check
+        if: ${{ !cancelled() }}
+        run: uv run ruff format --check .
+      - name: basedpyright
+        if: ${{ !cancelled() }}
+        run: uv run basedpyright
+
+  windows:
+    name: Tests (Windows)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: windows-latest
+    # the logic tests alone take ~9 min on a desktop; the GUI tests come on top
+    timeout-minutes: 90
+    steps:
+      - name: Check out with LF line endings (like the local checkouts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Edge WebView2 runtime (preview, terminal, documentation viewer)
+        shell: pwsh
+        run: ./.github/scripts/ensure-webview2.ps1
+      - name: ripgrep (Find in Files tests; skipped without it)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command rg -ErrorAction SilentlyContinue)) {
+              choco install ripgrep --no-progress -y
+              if ($LASTEXITCODE -ne 0) { throw "choco install ripgrep failed ($LASTEXITCODE)" }
+          }
+      - run: uv sync --locked
+      - name: All tests (GUI included; quiet windows, the local default on Windows)
+        env:
+          U3K_HOME: ${{ runner.temp }}/u3k-home
+        run: uv run pytest -m "gui or not gui"
+
+  linux:
+    name: Tests (Linux, Xvfb)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # the release builds' system (release.yml): Ubuntu 22.04, wxPython built from its sdist
+    runs-on: ubuntu-22.04
+    # a cold cache builds wxPython first (tens of minutes on 4 cores)
+    timeout-minutes: 150
+    env:
+      NO_AT_BRIDGE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System packages (wxPython source build, virtual display, ripgrep)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+              libgl-dev libegl-dev libjpeg-dev libpng-dev libtiff-dev libsm-dev libxtst-dev \
+              libexpat1-dev xvfb xauth dbus ripgrep
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          # the uv cache is handled below: keyed on wxPython + Python + uv, not on uv.lock
+          enable-cache: false
+      - name: wxPython version and uv cache folder
+        id: wx
+        run: |
+          version="$(uv run --no-project python -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("uv.lock", "rb"))["package"] if p["name"] == "wxpython"))')"
+          echo "wxPython $version, uv cache $(uv cache dir)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-dir=$(uv cache dir)" >> "$GITHUB_OUTPUT"
+      - name: Restore the wxPython build
+        id: wx-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wx.outputs.cache-dir }}
+          key: wxpython-${{ steps.wx.outputs.version }}-py${{ env.UV_PYTHON }}-uv${{ env.UV_VERSION }}-ubuntu-22.04
+      - name: uv sync (builds wxPython from source on a cache miss)
+        timeout-minutes: 120
+        run: |
+          uv sync --locked
+          uv run python -c "import wx, wx.stc, wx.html2; print('wxPython', wx.version())"
+      # saved right away, not at the end of the job: a failing test must not throw the build away
+      - name: Keep only the wheels built from source
+        if: steps.wx-cache.outputs.cache-hit != 'true'
+        run: uv cache prune --ci
+      - name: Save the wxPython build
+        if: steps.wx-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wx.outputs.cache-dir }}
+          key: ${{ steps.wx-cache.outputs.cache-primary-key }}
+      # two runs, as on WSL (docs/dev/packaging.md): one run of everything once ended silently
+      # after ~200 GUI windows
+      - name: Logic tests
+        env:
+          U3K_HOME: ${{ runner.temp }}/u3k-home
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m "not gui"
+      - name: GUI tests (Xvfb)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
+        env:
+          U3K_HOME: ${{ runner.temp }}/u3k-home
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m gui
+
+  macos:
+    name: Tests (macOS)
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.macos
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: ripgrep (Find in Files tests; skipped without it)
+        run: command -v rg || brew install ripgrep
+      - run: uv sync --locked
+      - name: All tests (GUI included)
+        env:
+          U3K_HOME: ${{ runner.temp }}/u3k-home
+        run: uv run pytest -m "gui or not gui"

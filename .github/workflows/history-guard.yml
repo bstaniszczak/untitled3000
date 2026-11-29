@@ -1,5 +1,5 @@
 # History guard: no co-author / attribution trailers and no tool identities in the history.
-# The only workflow besides the release builds; it runs no tests (tests stay local).
+# It runs no tests: those are the Tests workflow (tests.yml).
 name: History guard
 
 on:

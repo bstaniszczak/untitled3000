@@ -329,7 +329,8 @@ uv run untitled3000 path/to/folder-or-file
 Run the tests:
 
 ```bash
-uv run pytest
+uv run pytest           # the logic tests (no windows)
+uv run pytest -m gui    # the GUI tests (they open windows)
 ```
 
 Because optimism is not a testing strategy.

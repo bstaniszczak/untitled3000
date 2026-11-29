@@ -8,7 +8,9 @@ ripgrep on PATH (optional — a Python fallback exists).
 ```
 uv sync                                   # create .venv with all deps
 uv run untitled3000 [files|folder]        # run (add --debug for console logging)
-uv run pytest -q                          # all tests (core + GUI smoke, ~10 s)
+uv run pytest -q                          # logic tests only: no window opens
+uv run pytest -q -m gui                   # GUI tests, on purpose (quiet windows)
+uv run pytest -q -m "gui or not gui"      # everything (what CI runs)
 uv run ruff format src tests bench tools  # format
 uv run ruff check src tests bench tools   # lint
 uv run basedpyright src tests             # type check (wxPython ships stubs — keep ui/ clean)
@@ -20,9 +22,14 @@ uv run python bench/keystroke.py 1        # keystroke budget (p95 < 16 ms)
 uv run python tests/manual/keys_typing.py # real-keyboard e2e check (needs focus)
 ```
 
-All four checks (format, lint, types, tests) must be clean before a commit. No CI — run them
-locally (GitHub Actions only builds release packages —
-[Packaging → Releases](packaging.md#releases) — and runs the history guard below).
+All four checks (format, lint, types, tests) must be clean before a commit. Locally the
+default `pytest` run is the logic tests; run the GUI tests (`-m gui`) when you touch the UI —
+their windows stay off-screen, off the taskbar and don't take the focus (Windows; see
+[testing](testing.md#running-the-tests)). The **Tests** workflow
+(`.github/workflows/tests.yml`) runs everything, GUI tests included, plus ruff and
+basedpyright, on Windows and Linux (Xvfb) for every push and pull request, and on macOS for
+release tags ([testing → CI](testing.md#ci)). Besides it GitHub Actions builds the release
+packages ([Packaging → Releases](packaging.md#releases)) and runs the history guard below.
 
 **History guard** — enable it once in your clone: `git config core.hooksPath .githooks`. The
 `commit-msg` hook refuses a commit whose message has a co-author / attribution trailer
@@ -65,7 +72,7 @@ src/untitled3000/
                      context_keys, commands/ (built-ins)
   data/              shipped defaults: default_settings.jsonc, default_keymap.jsonc,
                      default_menu.jsonc, themes/, preview/ (Markdown preview page)
-tests/core/          unit tests (no wx)        tests/ui/   GUI smoke tests (real MainFrame)
+tests/core/          unit tests (no wx)        tests/ui/   GUI tests (real MainFrame, -m gui)
 tests/manual/        scripts needing a real desktop     bench/   performance budgets
 tools/               gen_docs.py                        spikes/  throwaway experiments
 docs/                user and developer documentation (user/reference is generated)
