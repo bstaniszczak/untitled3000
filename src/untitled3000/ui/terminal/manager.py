@@ -362,11 +362,19 @@ class TerminalManager:
         root = self.frame.project_root
         mine = self.of_project(root)
         cur = self.current()
-        items = [TabItem(t.id, t.label, t.alive, t.is_claude) for t in mine]
+        items = [TabItem(t.id, t.label, t.alive, t.is_claude, self.tooltip(t)) for t in mine]
         self.pane.strip.set_items(items, cur.id if cur else None)
         view = self.view
         if view is not None and view.web is not None:
             view.call("show", cur.id if cur else None, False)
+
+    def tooltip(self, t: Terminal) -> str:
+        """The tab's tool tip: for Claude Code its configuration folder."""
+        if not t.is_claude or t.target is None:
+            return ""
+        from untitled3000.core.claude_target import config_dir_label
+
+        return f"Claude Code · {config_dir_label(t.target)}"
 
     def select(self, tid: str, *, focus: bool = True) -> None:
         t = self.terminals.get(tid)
@@ -571,7 +579,7 @@ class TerminalManager:
             self.app.runtime,
             self.dispatcher,
             job(),
-            on_done=lambda r: self._resolved(t, *r),
+            on_done=lambda r: self._resolved(t, *r, config_dir=config_dir[0]),
             on_error=lambda e: self._fail(t, str(e) or type(e).__name__),
         )
 
@@ -582,9 +590,21 @@ class TerminalManager:
         target: ClaudeTarget,
         program: str | None,
         compose: ComposeLaunch | None = None,
+        *,
+        config_dir: str = "",
     ) -> None:
         if self.closed or t.id not in self.terminals or t.state != "resolving":
             return
+        if profile.kind == "claude":  # for the tab's tool tip and the bridge status
+            from dataclasses import replace
+
+            from untitled3000.core.terminal_profiles import CONFIG_DIR_ENV
+
+            inherited = "" if target.kind == "wsl" else os.environ.get(CONFIG_DIR_ENV, "")
+            shown = config_dir or inherited
+            target = replace(
+                target, config_dir=shown, config_inherited=bool(shown) and not config_dir
+            )
         t.profile, t.target, t.program, t.compose = profile, target, program, compose
         if compose is not None and not t.title:
             t.title = compose.title

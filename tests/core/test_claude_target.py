@@ -503,3 +503,16 @@ def test_registry_active_target() -> None:
     assert len(changes) == 2
     reg.remove("b")
     assert reg.active_for(root) is None
+
+
+def test_config_dir_label() -> None:
+    from dataclasses import replace
+
+    from untitled3000.core.claude_target import config_dir_label, make_target
+
+    t = make_target(Path.home(), "t1")
+    assert config_dir_label(t) == "config: default (~/.claude)"
+    t = replace(t, config_dir="~/.claude-cp")
+    assert config_dir_label(t) == "config: ~/.claude-cp"
+    assert config_dir_label(t.with_pid(7)) == "config: ~/.claude-cp"  # kept by the copies
+    assert config_dir_label(replace(t, config_inherited=True)) == "config: ~/.claude-cp (inherited)"

@@ -95,6 +95,9 @@ minor versions may still change settings, commands and the plugin API.
 - Builds between releases carry a development version (`0.2.0.dev0`): About and *Copy
   Version Info* say *(development build)*, and the update check offers such a build the
   release (`0.2.0.dev0` is older than `0.2.0`).
+- A Claude Code terminal's tab tool tip — and *Claude: Show Bridge Status* — shows which
+  configuration folder (login) that Claude Code uses: *Claude Code · config:
+  ~/.claude-cp*, or *default (~/.claude)*.
 
 ### Fixed
 - Switching the theme (or `ui.dark_mode`) now switches the native scroll bars, title bar,

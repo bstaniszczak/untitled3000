@@ -105,7 +105,11 @@ markers of a parent Claude Code session (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`,
 `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_MESSAGING_*`,
 `CLAUDE_PID` …) and `WEBVIEW2_USER_DATA_FOLDER`; the user's own `CLAUDE_CONFIG_DIR`,
 provider switches (`CLAUDE_CODE_USE_BEDROCK` …) stay. It sets
-`TERM=xterm-256color`, `COLORTERM=truecolor`. Looking programs up on `PATH` reads the file
+`TERM=xterm-256color`, `COLORTERM=truecolor`. A Claude Code terminal's `ClaudeTarget`
+carries the `CLAUDE_CONFIG_DIR` of its launch as configured (`config_dir`, unexpanded;
+the editor's own variable with `config_inherited`, not for WSL) — the tab's tool tip
+(`TerminalManager.tooltip`, `TabItem.tooltip`) and *Claude: Show Bridge Status* show it
+with `claude_target.config_dir_label`. Looking programs up on `PATH` reads the file
 system, so `TerminalManager` does it in the executor.
 
 ## The view (`ui/terminal/view.py`, `data/terminal/`)

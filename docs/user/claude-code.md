@@ -64,6 +64,13 @@ project, the Linux home inside the distribution for a project inside WSL. Claude
 finds the editor either way: it also looks into `~/.claude/ide` when `CLAUDE_CONFIG_DIR`
 is set, which is where the editor announces itself.
 
+**Which folder (and login) a terminal uses**: hover over its tab — *Claude Code · config:
+~/.claude-cp*, *config: default (~/.claude)* when nothing is set, *(inherited)* when it
+comes from the editor's own environment. **Claude: Show Bridge Status** lists the same
+line for every Claude Code terminal. In Claude Code itself, `/status` shows the account
+and the login method, and `!echo $CLAUDE_CONFIG_DIR` the folder it was started with
+(empty = `~/.claude`).
+
 ## The status bar
 
 Right end of the status bar, for the project shown in the window:
@@ -75,8 +82,9 @@ Right end of the status bar, for the project shown in the window:
 | `Claude: blocked` | WSL (NAT): the Windows firewall drops Claude Code's connection — see [Projects inside WSL](#projects-inside-wsl) |
 | `Claude: unreachable` | Claude Code cannot reach the editor (a WSL distribution without networking …) |
 
-Click it for **Bridge Status…** (where the bridge listens, its lock file, who is
-connected), **Restart Bridge** and **Close All Diff Tabs**.
+Click it for **Bridge Status…** (where the bridge listens, its lock file, which
+configuration folder each Claude Code terminal uses, who is connected), **Restart
+Bridge** and **Close All Diff Tabs**.
 
 ## What Claude Code sees
 
@@ -175,8 +183,8 @@ connect to when the editor starts it.
 
 - **Claude Code says the IDE is disconnected** — **Claude: Restart Bridge** (same port
   and token; Claude Code reconnects), or `/ide` in Claude Code.
-- **Bridge Status…** shows where the bridge listens, its lock file and the connected
-  Claude Code version.
+- **Bridge Status…** shows where the bridge listens, its lock file, each terminal's
+  configuration folder and the connected Claude Code version.
 - **WSL: `Claude: unreachable`** — the reason is in Bridge Status… (e.g. the distribution
   has no network). Mirrored networking avoids most WSL problems.
 - **WSL: `Claude: blocked`** — the Windows firewall; see [Projects inside WSL](#projects-inside-wsl).

@@ -33,6 +33,7 @@ class TabItem:
     label: str
     running: bool
     claude: bool = False
+    tooltip: str = ""  # shown while the mouse is over the tab
 
 
 class TabStrip(wx.Panel):
@@ -59,6 +60,9 @@ class TabStrip(wx.Panel):
         self.Bind(wx.EVT_LEFT_DOWN, lambda e: self._click(e, "select"))
         self.Bind(wx.EVT_MIDDLE_DOWN, lambda e: self._click(e, "close"))
         self.Bind(wx.EVT_RIGHT_DOWN, lambda e: self._click(e, "menu"))
+        self.Bind(wx.EVT_MOTION, self._on_motion)
+        self.Bind(wx.EVT_LEAVE_WINDOW, lambda e: self._show_tip(""))
+        self._tip = ""
 
     def set_items(self, items: list[TabItem], active: str | None) -> None:
         self.items, self.active = items, active
@@ -124,6 +128,24 @@ class TabStrip(wx.Panel):
             dc.DrawText(glyph, rect.x + 8, (h - th) // 2)
             self._rects.append((rect, "button", action))
             bx = rect.x
+
+    def tooltip_at(self, pos: wx.Point) -> str:
+        for rect, kind, ref in self._rects:
+            if kind == "tab" and rect.Contains(pos):
+                return next((it.tooltip for it in self.items if it.id == ref), "")
+        return ""
+
+    def _on_motion(self, evt: wx.MouseEvent) -> None:
+        self._show_tip(self.tooltip_at(evt.GetPosition()))
+        evt.Skip()
+
+    def _show_tip(self, tip: str) -> None:
+        if tip != self._tip:
+            self._tip = tip
+            if tip:
+                self.SetToolTip(tip)
+            else:
+                self.UnsetToolTip()
 
     def _click(self, evt: wx.MouseEvent, action: str) -> None:
         pos = evt.GetPosition()

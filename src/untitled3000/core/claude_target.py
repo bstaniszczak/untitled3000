@@ -274,7 +274,11 @@ class ClaudeTarget:
       ``linux_cwd`` (the cwd as the distribution sees it);
     * ``pid`` — of the spawned process, once known;
     * ``bridge`` / ``lock_file`` — filled in by the bridge before the spawn;
-    * ``mapper`` — translates every protocol path (:class:`PathMapper`).
+    * ``mapper`` — translates every protocol path (:class:`PathMapper`);
+    * ``config_dir`` — ``CLAUDE_CONFIG_DIR`` of the launch as configured (the profile's env
+      → ``.untitled/project.json`` → ``claude.config_dir``, unexpanded: ``~/.claude-cp``),
+      or the editor's own variable when ``config_inherited``; ``""`` = Claude Code's
+      default folder (:func:`config_dir_label`).
 
     Immutable: ``with_pid`` / ``with_bridge`` return updated copies; the
     :class:`TargetRegistry` holds the current one.
@@ -290,6 +294,8 @@ class ClaudeTarget:
     pid: int | None = None
     bridge: BridgeEndpoint | None = None
     lock_file: Path | None = None
+    config_dir: str = ""
+    config_inherited: bool = False
 
     def __post_init__(self) -> None:
         if self.kind == "wsl":
@@ -313,6 +319,15 @@ class ClaudeTarget:
 
     def with_bridge(self, bridge: BridgeEndpoint | None, lock_file: Path | None) -> ClaudeTarget:
         return replace(self, bridge=bridge, lock_file=lock_file)
+
+
+def config_dir_label(target: ClaudeTarget) -> str:
+    """Which configuration folder (login, settings) that ``claude`` uses, for the tab's
+    tool tip and *Claude: Show Bridge Status*: ``config: ~/.claude-cp``,
+    ``config: D:\\cc (inherited)``, ``config: default (~/.claude)``."""
+    if not target.config_dir:
+        return "config: default (~/.claude)"
+    return f"config: {target.config_dir}" + (" (inherited)" if target.config_inherited else "")
 
 
 def make_target(

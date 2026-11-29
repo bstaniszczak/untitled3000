@@ -298,6 +298,11 @@ def test_claude_config_dir_from_settings_and_the_project(
     t = term.start_claude()
     started(t)
     assert t.process.env["CLAUDE_CONFIG_DIR"] == str(Path.home() / ".claude-cp")
+    # the tab's tool tip says which folder (login) this Claude Code uses, as configured
+    assert term.tooltip(t) == "Claude Code · config: ~/.claude-cp"
+    assert pump(lambda: any(it.tooltip == term.tooltip(t) for it in term.pane.strip.items))
+    reg = u3k.ext.get("claude_targets")
+    assert reg.get(t.id).config_dir == "~/.claude-cp"
     term.kill(t)
     # the project's .untitled/project.json wins
     (root / ".untitled" / "project.json").write_text(
@@ -311,7 +316,48 @@ def test_claude_config_dir_from_settings_and_the_project(
     t3 = term.new_terminal("py")
     started(t3)
     assert t3.process.env.get("CLAUDE_CONFIG_DIR") == os.environ.get("CLAUDE_CONFIG_DIR")
+    assert term.tooltip(t3) == ""
     term.kill(t3)
+
+
+def test_claude_tab_tooltip_without_a_config_dir(
+    term: Any, u3k: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    root = tmp_path / "proj"
+    root.mkdir()
+    u3k.workspace.load(root)
+    wait_project(u3k)
+    _settings(u3k)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    t = term.start_claude()
+    started(t)
+    assert term.tooltip(t) == "Claude Code · config: default (~/.claude)"
+    term.kill(t)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))  # the editor's own
+    t2 = term.start_claude()
+    started(t2)
+    assert term.tooltip(t2) == f"Claude Code · config: {tmp_path / 'cc'} (inherited)"
+    term.kill(t2)
+
+
+def test_tab_strip_shows_the_tooltip_of_the_tab_under_the_mouse(term: Any) -> None:
+    from untitled3000.ui.terminal.pane import TabItem
+
+    strip = term.pane.strip
+    strip.set_items(
+        [TabItem("a", "t1", True, True, "Claude Code · config: x"), TabItem("b", "t2", True)],
+        "a",
+    )
+    import wx
+
+    strip._rects = [(wx.Rect(0, 0, 50, 20), "tab", "a"), (wx.Rect(60, 0, 50, 20), "tab", "b")]
+    assert strip.tooltip_at(wx.Point(10, 5)) == "Claude Code · config: x"
+    assert strip.tooltip_at(wx.Point(70, 5)) == ""
+    assert strip.tooltip_at(wx.Point(55, 5)) == ""
+    strip._show_tip("Claude Code · config: x")
+    assert strip.GetToolTipText() == "Claude Code · config: x"
+    strip._show_tip("")
+    assert strip.GetToolTipText() == ""
 
 
 # == PromptSink with a fake PTY ==============================================================

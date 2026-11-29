@@ -572,6 +572,14 @@ class ClaudeBridgeService:
                 if p.connect_host != p.bind_host:
                     lines.append(f"    Claude Code connects to {p.connect_host}")
                 lines.append(f"    lock file: {ep.lock_path}")
+                from untitled3000.core.claude_target import config_dir_label
+
+                for tid in sorted(ep.targets):
+                    target = self.registry.get(tid)
+                    if target is not None:
+                        lines.append(
+                            f"    terminal {tid}: Claude Code · {config_dir_label(target)}"
+                        )
                 clients = [c for c in bridge.clients() if c.endpoint == ep.key]
                 if not clients:
                     lines.append("    no Claude Code connected (waiting)")

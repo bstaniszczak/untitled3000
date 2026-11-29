@@ -109,7 +109,9 @@ def test_bridge_follows_the_targets(u3k: Any, project: Path, tmp_path: Path) -> 
         c.initialize()
         assert pump(lambda: st.text("claude") == "Claude: connected")
         assert u3k.context_keys()["claude_connected"] is True
-        assert "connected: claude-code 2.1.332, pid 4242" in service(u3k).status_report()
+        report = service(u3k).status_report()
+        assert "connected: claude-code 2.1.332, pid 4242" in report
+        assert "terminal term-1: Claude Code · config: default (~/.claude)" in report
         reg.remove("term-1")
         assert pump(lambda: not lock.exists())  # term-1's endpoint closes with it
         assert pump(lambda: c.closed)
