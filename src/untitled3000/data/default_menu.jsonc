@@ -9,6 +9,7 @@
     { "command": "project.switch" },
     { "command": "project.close_folder" },
     { "command": "project.remove_recent" },
+    { "command": "project.open_settings" },
     { "command": "file.reopen_closed" },
     "-",
     { "command": "file.save" },

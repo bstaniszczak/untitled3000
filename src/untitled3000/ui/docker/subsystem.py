@@ -66,6 +66,7 @@ def install(frame: MainFrame) -> None:
         [
             MenuContribution("Docker", "docker.toggle_pane", caption="Docker Pane"),
             MenuContribution("Docker", "docker.refresh", caption="Refresh"),
+            MenuContribution("Docker", "docker.configure_project", caption="Configure Project…"),
             MenuContribution("Docker", "docker.open_shell", caption="Open Shell…"),
             MenuContribution("Docker", "docker.run_in_service", caption="Run Command…"),
             MenuContribution("Docker", "docker.run_tests", caption="Run Tests in Container"),

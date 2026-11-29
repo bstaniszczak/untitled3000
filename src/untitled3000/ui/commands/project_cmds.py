@@ -36,6 +36,21 @@ def browse_folder(ctx: CommandContext) -> None:
     folder_picker.browse(ctx.window)
 
 
+@commands.command(
+    "project.open_settings",
+    title="Project: Open Project Settings",
+    is_enabled=lambda c: c.window.project_root is not None,
+)
+def open_project_settings(ctx: CommandContext) -> None:
+    """Open the project's `.untitled/project.json` (name, exclude, python, settings,
+    syntax, terminal, micropython, docker). When it does not exist yet it is created with a
+    commented template listing every key — with a `"docker"` section when the project has
+    a compose file. Saving it applies it at once."""
+    from untitled3000.ui.project_settings import open_project_settings as open_settings
+
+    open_settings(ctx.window)
+
+
 def _reindex(ctx: CommandContext, folder: Path | None) -> None:
     idx = ctx.window.project_index
     if idx is not None:

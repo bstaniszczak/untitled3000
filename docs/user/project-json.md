@@ -1,0 +1,105 @@
+# Project configuration (`.untitled/project.json`)
+
+A project is just a folder. The optional file `.untitled/project.json` inside it holds what
+is specific to this project. It is JSON with comments (`//`, `/* */`) and trailing commas,
+and **every key is optional**.
+
+- **Project: Open Project Settings** (File menu) opens the file. When it does not exist
+  yet, the editor creates it with a commented template that lists every key. Uncomment what
+  you need.
+- **Docker: Configure Project…** (Docker menu) does the same, and fills the `"docker"`
+  section from your compose file: the services to choose from, a default service and the
+  test command.
+- **Saving applies it at once.** This also works for changes made outside the editor (a
+  `git pull`, another editor): the file is watched while the project is open. For a project
+  inside WSL, an outside change is noticed within about five seconds.
+- An existing file is never overwritten.
+
+## All keys
+
+```jsonc
+{
+  "name": "shop",                       // shown in the title bar and the project list
+  "exclude": ["node_modules", "dist"],  // hidden from the Files pane, Goto Anything, Find in Files
+  "python": ".venv",                    // the Python that runs and debugs the project
+  "settings": { "editor": { "tab_size": 2 } },           // project settings
+  "syntax": { "python": { "editor": { "rulers": [88] } } }, // per-syntax project settings
+  "terminal": { "default_profile": "wsl", "claude_profile": "claude" },
+  "micropython": { "sync_root": "esp32" },
+  "docker": {
+    "service": "web",
+    "test_command": "pytest -q",
+    "compose_files": ["../deploy/docker-compose.yml"],
+    "project_directory": "../deploy",
+    "env_files": ["../deploy/.env"],
+    "project_name": "shop",
+    "profiles": ["dev"],
+  },
+}
+```
+
+| Key | What it does | More |
+|---|---|---|
+| `name` | The display name (default: the folder name). | |
+| `exclude` | gitignore-style patterns hidden from the Files pane, the file index and search. `.gitignore` is used anyway. | [Settings](settings.md#per-project-settings) |
+| `python` | The project's interpreter for running and debugging: a venv folder, a path or a command. Default: `.venv` / `venv`, then `python` on `PATH`. | [Debugging](debugging.md#which-python) |
+| `settings` | Any setting, for this project only. It wins over your user settings. | [Settings](settings.md#precedence) |
+| `syntax` | Per-syntax settings for this project. | [Settings](settings.md) |
+| `terminal` | `default_profile`: the profile new terminals start with. `claude_profile`: the one Claude Code uses. | [Terminal](terminal.md) |
+| `micropython` | `port`, `baudrate`, `sync_root`, `device_root`, `sync_exclude` … for this project. | [MicroPython](micropython.md#settings) |
+| `docker` | docker compose options, see below. | [Docker](docker.md) |
+
+### `"docker"`
+
+| Key | What it does | Default |
+|---|---|---|
+| `service` | The project's main service. *Open Shell*, *Run Tests in Container*, the container packages for the language server and the debug pickers use it first. | the only service, else the first running one |
+| `test_command` | What *Docker: Run Tests in Container* runs, in the project's folder inside the container. | setting `docker.test_command` (`pytest`) |
+| `compose_files` | The compose files to use instead of compose's own choice. Several files are merged in order. A path can be relative to the project, absolute, or `~/…`. **It may point outside the project**, for example to a separate deployment repository. | `compose.yaml` / `docker-compose.yml` (plus its `*.override.*`) in the project |
+| `project_directory` | `docker compose --project-directory`: the folder that relative paths in the compose file start from. | the first compose file's folder |
+| `env_files` | `docker compose --env-file`: variables for the compose file itself (not for the containers; those are `env_file:` in the compose file). | `.env` in the project directory |
+| `project_name` | `docker compose -p`. Set it to the name your own scripts use, so you see the same containers. | the project directory's name |
+| `profiles` | Compose profiles to enable. | none |
+
+Paths in `compose_files`, `project_directory` and `env_files`:
+
+- On Windows, Linux and macOS a relative path is relative to the project folder.
+- For a project **inside WSL** (`\\wsl.localhost\<distro>\…`) docker runs in the
+  distribution, so the paths are Linux paths there: `../deploy/compose.yml`,
+  `/home/you/deploy/compose.yml` or `~/deploy/compose.yml`. A `\\wsl.localhost\…` path of
+  the same distribution and a `C:\…` path (as `/mnt/c/…`) work too. `~` is the home folder
+  the project lies in (`/home/<you>`). For a project outside `/home/<user>`, write the full
+  path.
+
+### Example: compose files in a separate repository
+
+The code is in `~/projects/acme/api`. The compose file, its env files and the build
+scripts live in a deployment repository. The compose file is used from
+`~/projects/acme/stack/docker-compose.yml`, and that compose file mounts the code with
+`../api:/app`. Open `~/projects/acme/api` as the project and write:
+
+```jsonc
+// ~/projects/acme/api/.untitled/project.json
+{
+  "docker": {
+    "compose_files": ["../stack/docker-compose.yml"],
+    "service": "api",
+    "test_command": "python manage.py test",
+  },
+}
+```
+
+How the parts fit together:
+
+- Compose resolves the compose file's relative paths (`../api`, build contexts) against
+  the compose file's folder, as it does when you run `docker compose` there.
+- The default project name is that folder's name (`stack`), so the editor sees the same
+  containers as your `make` / `docker compose` commands in that folder. If your scripts use
+  `-p` or `COMPOSE_PROJECT_NAME`, set `project_name` to the same value.
+- The editor maps paths through the bind mount (`../api` → `/app`). Shell, Run Tests,
+  debugging (`pathMappings`) and the container packages therefore work for the project's
+  files, although the compose file is elsewhere.
+- One-time setup scripts of the deployment repository (copying files, cloning) stay yours
+  to run. The editor only runs `docker compose` commands.
+
+If the named file does not exist, the Docker pane says which path it tried.

@@ -614,6 +614,41 @@ def test_project_json_changes_apply_at_once(
     assert st.config.service == "web"
 
 
+def test_configure_project_creates_project_json_from_compose(
+    u3k: Any, docker: Any, fake: Fake, sample: Path
+) -> None:
+    from untitled3000.core import jsonc
+
+    ready_docker(fake, sample)
+    open_project(u3k, sample)
+    cfg = sample / ".untitled" / "project.json"
+    assert not cfg.exists()
+    u3k.run_command("docker.configure_project")
+    assert pump(lambda: u3k.find_view(cfg) is not None, timeout=15)
+    text = cfg.read_text(encoding="utf-8")
+    assert "services in the compose file: web, worker" in text
+    data = jsonc.loads(text)
+    # web and worker both build: the first candidate; the sample has pytest.ini
+    assert data == {"docker": {"service": "web", "test_command": "pytest"}}
+    assert "\r\n" not in text
+    # it exists now: the command only opens it, never overwrites
+    cfg.write_text('{"docker": {"service": "worker"}}', encoding="utf-8")
+    u3k.run_command("docker.configure_project")
+    pump(lambda: False, timeout=0.5)
+    assert cfg.read_text(encoding="utf-8") == '{"docker": {"service": "worker"}}'
+
+
+def test_open_project_settings_without_docker(u3k: Any, tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    open_project(u3k, plain)
+    cfg = normalize_path(plain) / ".untitled" / "project.json"
+    u3k.run_command("project.open_settings")
+    assert pump(lambda: u3k.find_view(cfg) is not None, timeout=15)
+    text = cfg.read_text(encoding="utf-8")
+    assert '// "exclude"' in text and '// "docker"' in text
+
+
 def test_window_close_stops_everything(u3k: Any, docker: Any, fake: Fake, sample: Path) -> None:
     ready_docker(fake, sample)
     open_project(u3k, sample)
