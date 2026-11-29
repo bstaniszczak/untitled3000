@@ -40,10 +40,11 @@ def test_normalize_errors(bad: str) -> None:
 
 
 def test_format() -> None:
-    assert format_keys(("ctrl+k", "ctrl+d")) == "Ctrl+K, Ctrl+D"
-    assert format_keys(("ctrl+shift+pageup",)) == "Ctrl+Shift+PageUp"
-    assert format_keys(("alt+f3",)) == "Alt+F3"
-    assert format_keys(("ctrl++",)) == "Ctrl++"
+    # the Windows / Linux labels (``mac=False``: the default follows the platform)
+    assert format_keys(("ctrl+k", "ctrl+d"), mac=False) == "Ctrl+K, Ctrl+D"
+    assert format_keys(("ctrl+shift+pageup",), mac=False) == "Ctrl+Shift+PageUp"
+    assert format_keys(("alt+f3",), mac=False) == "Alt+F3"
+    assert format_keys(("ctrl++",), mac=False) == "Ctrl++"
 
 
 def test_format_keys_mac_style() -> None:
