@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
 ### Added
 - **A tutorial** — *A tour of Untitled 3000*, the first page of the documentation (Help ▸
   Tutorial): step by step through the editor's main features on a small Django project,
