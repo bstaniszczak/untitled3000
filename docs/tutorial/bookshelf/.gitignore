@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+db.sqlite3
+.pytest_cache/
+.ruff_cache/
+# a real project commits uv.lock; the tutorial leaves it out to keep the Changes pane short
+uv.lock

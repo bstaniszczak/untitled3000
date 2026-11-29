@@ -47,8 +47,9 @@ line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
 # spikes/: early throwaway experiments, kept for reference, not maintained;
-# tests/fixtures/docker_sample: a sample Django project that runs inside a container
-extend-exclude = ["spikes", "tests/fixtures/docker_sample"]
+# tests/fixtures/docker_sample: a sample Django project that runs inside a container;
+# docs/tutorial: the tutorial's Django project (data; it has a ruff warning on purpose)
+extend-exclude = ["spikes", "tests/fixtures/docker_sample", "docs/tutorial"]
 
 [tool.ruff.format]
 # ruff also formats code blocks in Markdown: the docs' examples are hand-aligned on purpose
@@ -60,9 +61,9 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 [tool.basedpyright]
 pythonVersion = "3.12"
 include = ["src", "tests"]
-exclude = ["tests/fixtures/docker_sample"]  # runs in a container (Django)
+exclude = ["tests/fixtures/docker_sample", "docs/tutorial"]  # Django samples (data)
 typeCheckingMode = "standard"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests"]  # docs/tutorial (the tutorial's Django project) has its own tests
 norecursedirs = ["fixtures"]  # sample projects (e.g. the Docker one) are data, not tests
