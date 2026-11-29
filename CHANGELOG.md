@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-29
+
 ### Fixed
 - `"python": ".venv"` in `.untitled/project.json` (a venv folder name without a path) is
   found again; it was looked up as a command on PATH and failed.
