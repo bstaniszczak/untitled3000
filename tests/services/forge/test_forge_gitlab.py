@@ -174,6 +174,55 @@ def test_list_filters_and_paging(gl_fake: FakeForgeCli, gl_repo: ForgeRepo) -> N
     assert all(c["host"] == "gitlab.com" for c in gl_fake.calls(f"GET {MR}?"))
 
 
+def test_list_is_conditional(gl_fake: FakeForgeCli, gl_repo: ForgeRepo) -> None:
+    gl_fake.rest("GET", f"{MR}?*", [gl_mr(1), gl_mr(2)], etag='W/"p1"')
+    first = run(gl_repo.list_change_requests("assigned"))
+    # unchanged: GitLab answers 304, the page is the one kept from the last answer
+    again = run(gl_repo.list_change_requests("assigned"))
+    assert again is first and [c.number for c in again.items] == [1, 2]
+    calls = gl_fake.calls(f"GET {MR}?")
+    assert len(calls) == 2 and "If-None-Match" not in " ".join(calls[0]["headers"])
+    assert 'If-None-Match: W/"p1"' in calls[1]["headers"]
+    # another filter is another endpoint: no If-None-Match of the first one
+    run(gl_repo.list_change_requests("mine"))
+    assert "If-None-Match" not in " ".join(gl_fake.calls(f"GET {MR}?")[-1]["headers"])
+    # changed: the new page and its ETag
+    gl_fake.rest("GET", f"{MR}?*", [gl_mr(4)], etag='W/"p2"')
+    page = run(gl_repo.list_change_requests("assigned"))
+    assert [c.number for c in page.items] == [4]
+    # without an ETag nothing is kept (no If-None-Match next time)
+    gl_fake.rest("GET", f"{MR}?*", [gl_mr(5)])
+    run(gl_repo.list_change_requests("closed"))
+    run(gl_repo.list_change_requests("closed"))
+    assert "If-None-Match" not in " ".join(gl_fake.calls(f"GET {MR}?")[-1]["headers"])
+
+
+def test_threads_and_comments_share_one_discussions_request(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    import asyncio
+
+    cr = parse_merge_request(gl_mr(3))
+    gl_fake.rest(
+        "GET",
+        f"{MR}/3/discussions?per_page=100",
+        None,
+        pages=[[gl_discussion("D1", notes=(gl_note(1, body="general"),), individual=True)]],
+    )
+    gl_fake.rest("GET", f"{MR}/3/draft_notes?per_page=100", None, pages=[[]])
+
+    async def both() -> tuple[object, object]:
+        t, c = await asyncio.gather(gl_repo.threads(cr), gl_repo.comments(cr))
+        return t, c
+
+    _threads, comments = run(both())
+    assert [c.body for c in comments] == ["general"]  # type: ignore[attr-defined]
+    assert len(gl_fake.calls(f"GET {MR}/3/discussions")) == 1
+    # one after the other: asked again (never an old answer)
+    run(gl_repo.comments(cr))
+    assert len(gl_fake.calls(f"GET {MR}/3/discussions")) == 2
+
+
 def test_get_current_files(gl_fake: FakeForgeCli, gl_repo: ForgeRepo) -> None:
     gl_fake.rest(
         "GET",

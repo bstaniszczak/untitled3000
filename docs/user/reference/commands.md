@@ -232,7 +232,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `git.pull` | Git: Pull |  |  | window | Pull the current branch from its upstream (merge or rebase as configured in git). |
 | `git.push` | Git: Push |  |  | window | Push the current branch (the first push of a new branch sets its upstream). |
 | `git.refresh` | Git: Refresh Status |  |  | window | Re-read the repository status now (it also refreshes by itself after saves, git commands and every few seconds while the window is active). |
-| `git.show_commands` | Git: Show Git Commands |  |  | window | List the git commands the editor ran (newest first) with time, duration and result; choosing one copies the command line to the clipboard. |
+| `git.show_commands` | Git: Show Git Commands |  |  | window | List the git (and gh / glab) commands the editor ran, newest first: the command, when, how long, the result and exit code; below it the first error line and where it ran (``WSL <distro> · <folder>`` inside WSL). Failed ones are marked ✗; the mouse on a row shows everything about it. Choosing one copies its command line to the clipboard (inside WSL as ``wsl.exe -d <distro> --cd <folder> …``; never the environment). |
 | `git.stage_file` | Git: Stage File |  |  | window | Stage the active tab's file as saved on disk (`git add`; also marks a conflicted file resolved). |
 | `git.stage_hunk` | Git: Stage Hunk at Caret | `Ctrl+K, Ctrl+S` |  | window | Stage the change (hunk) under the caret — the saved file's version of it. |
 | `git.unstage_file` | Git: Unstage File |  |  | window | Take the active tab's file out of the index (back to the committed version; the file itself is not touched). |

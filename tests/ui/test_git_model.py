@@ -187,9 +187,88 @@ def test_command_hint_and_codecs() -> None:
     rec = CommandRecord(1, ("git", "status"), ".", NOW, False, "ok", 0.0123, 0)
     assert m.command_hint(rec).endswith("12 ms · ok")
     failed = CommandRecord(2, ("git", "push"), ".", NOW, True, "failed", 1.5, 128)
-    assert m.command_hint(failed).endswith("1500 ms · failed (128)")
+    assert m.command_hint(failed).endswith("1500 ms · failed · exit 128")
     running = CommandRecord(3, ("git", "fetch"), ".", NOW, True)
     assert m.command_hint(running) == "running…"
     assert m.decode_blob("﻿zażółć".encode(), "utf-8") == "zażółć"
     assert m.decode_blob("x".encode("cp1250"), "no-such-codec") == "x"
     assert m.encode_text("ą", "cp1250") == "ą".encode("cp1250")
+
+
+def test_command_log_rows_show_the_command_first() -> None:
+    import shlex
+
+    from untitled3000.core.wsl import wsl_command
+    from untitled3000.services.git.commandlog import BASE_ARGS
+
+    endpoint = (
+        "projects/acme%2Fpayment/merge_requests?per_page=30&page=1&order_by=updated_at"
+        "&sort=desc&state=opened&scope=assigned_to_me"
+    )
+    display = ("glab", "api", "--hostname", "gitlab.com", endpoint)
+    raw = wsl_command(
+        r"C:\Windows\System32\wsl.exe",
+        "Ubuntu-22.04",
+        "/home/marcin/work/payment",
+        display,
+        env={"NO_PROMPT": "1", "SECRET_TOKEN": "s3cr3t"},
+        unset=("GH_REPO",),
+    )
+    rec = CommandRecord(
+        1,
+        tuple(raw),
+        r"\\wsl.localhost\Ubuntu-22.04\home\marcin\work\payment",
+        NOW,
+        False,
+        "failed",
+        0.8,
+        1,
+        stderr_tail="\nglab: 404 Not Found (HTTP 404)\nmore\n",
+        display=display,
+        wsl=("Ubuntu-22.04", "/home/marcin/work/payment"),
+    )
+    # the meaningful command first; where it ran on the second line
+    assert m.command_text(rec) == "✗ glab api --hostname gitlab.com " + shlex.quote(endpoint)
+    assert m.command_detail(rec) == (
+        "glab: 404 Not Found (HTTP 404) · WSL Ubuntu-22.04 · /home/…/payment"
+    )
+    assert m.command_failed(rec) and m.command_hint(rec).endswith("800 ms · failed · exit 1")
+    # the copy / the details: what a user would type, never the environment or the wrapper
+    assert rec.command_line.startswith(
+        "wsl.exe -d Ubuntu-22.04 --cd /home/marcin/work/payment glab api"
+    )
+    details = m.command_details(rec, width=60)
+    assert all(len(line) <= 60 for line in details.splitlines())
+    assert "exit code 1" in details and "glab: 404 Not Found" in details and "more" in details
+    assert "(WSL Ubuntu-22.04)" in details
+    assert "scope=assigned_to_me" in details.replace("\n    ", "")
+    for text in (m.command_text(rec), m.command_detail(rec), details, rec.command_line):
+        assert "s3cr3t" not in text and "--exec" not in text and "setsid" not in text
+    # a Windows git command: git first, without the runner's -c options
+    git = CommandRecord(
+        2,
+        (r"C:\Git\cmd\git.exe", *BASE_ARGS, "status", "--porcelain=v2"),
+        r"D:\work\clients\payment",
+        NOW,
+        False,
+        "ok",
+        0.012,
+        0,
+        stderr_tail="warning: ignored\n",
+    )
+    assert m.command_text(git) == "git status --porcelain=v2"
+    assert m.command_detail(git) == "D:\\…\\payment"  # no stderr line for a success
+    assert not m.command_failed(git)
+    assert r"in D:\work\clients\payment" in m.command_details(git)
+
+
+def test_abbreviate_path() -> None:
+    from untitled3000.services.git.commandlog import abbreviate_path
+
+    assert abbreviate_path("/home/me/work/payment") == "/home/…/payment"
+    assert abbreviate_path("/home/me/payment") == "/home/me/payment"
+    assert abbreviate_path("D:\\untitled") == "D:\\untitled"
+    assert abbreviate_path("D:\\a\\b\\payment\\") == "D:\\…\\payment"
+    assert abbreviate_path(r"\\wsl.localhost\Ubuntu\home\me\p") == r"\\wsl.localhost\…\p"
+    assert abbreviate_path("a/b/c/d") == "…/c/d"
+    assert abbreviate_path("") == ""

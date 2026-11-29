@@ -1024,6 +1024,108 @@ def test_review_inbox_gitlab_conditional_poll_and_bold_row(u3k, tmp_path: Path) 
     assert [w.ref for w in inbox.snapshot.items] == ["!5"]
 
 
+ASSIGNED = f"{GL}?*scope=assigned_to_me*"
+
+
+def list_calls(fake: FakeForgeCli) -> list[dict[str, Any]]:
+    """The pane's list requests (not the current branch's lookup ``?source_branch=…``)."""
+    return fake.calls(f"GET {GL}?per_page=")
+
+
+def test_pane_filters_waiting_assigned_cache_and_stale_answers(u3k, tmp_path: Path) -> None:
+    r, fake = gitlab(tmp_path)
+    inbox_list = (
+        "merge_requests?scope=all&state=opened&reviewer_username=alice&per_page=100"
+        "&order_by=updated_at&sort=desc"
+    )
+    fake.rest("GET", inbox_list, [gl_mr(5, title="Please look", reviewers=("alice",))])
+    fake.rest("GET", "projects/42/merge_requests/5/reviewers", [gl_reviewer("alice")])
+    fake.rest("GET", ASSIGNED, [gl_mr(11, title="Assigned one", author="dave")], etag='W/"as1"')
+    loaded(u3k, r, glab=fake)
+    inbox = u3k.app.forge.inbox
+    inbox.start()
+    inbox.poll(force=True)
+    wait_inbox(u3k, 1)
+    u3k.run_command("forge.toggle_pane")
+    pane = u3k.review_pane
+    assert pump(lambda: pane.built and pane.list_loaded and not pane.loading_list, timeout=TIMEOUT)
+    u3k.run_command("forge.show_waiting_reviews")
+    assert pump(lambda: pane.filter == "waiting", timeout=TIMEOUT)
+    assert pump(lambda: [c.number for c in pane.rows] == [5], timeout=5)
+    assert any(t.startswith("◆ !5 Please look") for t in pane.list_texts())
+    # waiting → assigned: one list request, its own rows; the waiting one is not mixed in
+    n = len(list_calls(fake))
+    pane.set_filter("assigned")
+    assert pane.rows == [] and pane.note_text() == "Loading…"  # never the waiting rows
+    assert pump(lambda: [c.number for c in pane.rows] == [11], timeout=TIMEOUT)
+    assert len(list_calls(fake)) == n + 1
+    assert "scope=assigned_to_me" in list_calls(fake)[-1]["endpoint"]
+    texts = pane.list_texts()
+    assert texts[0].startswith("● !3 ") and texts[1].startswith("!11 Assigned one")
+    assert not any("!5" in t for t in texts)
+    assert pane.note_text() == ""
+    assert not fake.calls(f"GET {GL}/11")  # drawing the list asks for no details
+    # back to "Open" and to "Assigned to me" again: its last rows at once, "Updating…",
+    # then a conditional request (304: the rows stay)
+    pane.set_filter("open")
+    assert pump(lambda: not pane.loading_list, timeout=TIMEOUT)
+    pane.set_filter("assigned")
+    assert [c.number for c in pane.rows] == [11] and pane.note_text() == "Updating…"
+    assert pump(lambda: not pane.loading_list, timeout=TIMEOUT)
+    assert [c.number for c in pane.rows] == [11] and pane.note_text() == ""
+    last = list_calls(fake)[-1]
+    assert "scope=assigned_to_me" in last["endpoint"]
+    assert 'If-None-Match: W/"as1"' in last["headers"]
+    # a slow answer of a filter left meanwhile is never shown
+    fake.rest("GET", f"{GL}?*scope=created_by_me*", [gl_mr(21, title="Mine")], sleep=1.0)
+    n = len(list_calls(fake))
+    pane.set_filter("mine")
+    pane.set_filter("assigned")
+    assert pump(lambda: len(list_calls(fake)) >= n + 2 and not pane.loading_list, timeout=TIMEOUT)
+    pump(lambda: False, timeout=1.5)  # the slow "mine" answer arrives meanwhile
+    assert pane.filter == "assigned" and [c.number for c in pane.rows] == [11]
+    # …but it is kept for that filter: "Mine" shows it at once
+    pane.set_filter("mine")
+    assert [c.number for c in pane.rows] == [21] and pane.note_text() == "Updating…"
+
+
+def test_pane_failed_list_clears_rows_shows_why_and_retries(u3k, tmp_path: Path) -> None:
+    r, fake = gitlab(tmp_path)
+    fake.rest("GET", ASSIGNED, [gl_mr(11, title="Assigned one")])
+    loaded(u3k, r, glab=fake)
+    u3k.run_command("forge.toggle_pane")
+    pane = u3k.review_pane
+    assert pump(lambda: pane.built and pane.list_loaded and not pane.loading_list, timeout=TIMEOUT)
+    pane.set_filter("assigned")
+    assert pump(lambda: [c.number for c in pane.rows] == [11], timeout=TIMEOUT)
+    pane.set_filter("open")
+    assert pump(lambda: not pane.loading_list, timeout=TIMEOUT)
+    # the request for "Assigned to me" fails now: no rows of the last answer (nor of
+    # "Open"), the reason in the pane with Retry, not loaded
+    fake.rest("GET", ASSIGNED, {"message": "500 Internal Server Error"}, status=500)
+    pane.set_filter("assigned")
+    assert pump(lambda: pane.list_error is not None, timeout=TIMEOUT)
+    assert pane.rows == [] and not pane.list_loaded
+    assert [t.split(" ")[1] for t in pane.list_texts()] == ["!3"]  # only the current branch's
+    assert pane.note_text().startswith("Could not load “Assigned to me”:")
+    assert "500" in pane.note_text() and pane.retry.IsShown()
+    assert "500" in status(u3k)
+    # the pane being shown again does not retry by itself
+    n = len(list_calls(fake))
+    pane.sync()
+    assert len(list_calls(fake)) == n
+    # Retry loads it again
+    fake.rest("GET", ASSIGNED, [gl_mr(12, title="Back again")])
+    pane.retry_list()
+    assert pump(lambda: [c.number for c in pane.rows] == [12], timeout=TIMEOUT)
+    assert pane.list_error is None and pane.note_text() == "" and not pane.retry.IsShown()
+    # an empty answer says so
+    fake.rest("GET", ASSIGNED, [])
+    pane.reload()
+    assert pump(lambda: not pane.loading_list and pane.rows == [], timeout=TIMEOUT)
+    assert pane.note_text() == "No merge requests match “Assigned to me”."
+
+
 # ------------------------------------------------------------------------------- diff tab
 
 

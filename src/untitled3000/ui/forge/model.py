@@ -74,6 +74,32 @@ def provider_name(kind: str | None) -> str:
     return {"github": "GitHub", "gitlab": "GitLab"}.get(kind or "", "")
 
 
+def filter_label(name: str) -> str:
+    return next((label for f, label in FILTERS if f == name), name)
+
+
+def list_note(
+    kind: str | None,
+    filter: str,
+    *,
+    loading: bool,
+    shown: int,
+    error: str | None = None,
+) -> str:
+    """The pane's line above the list: ``Loading…`` (nothing to show yet), ``Updating…``
+    (the rows shown are the last answer for this filter), why loading failed, or that the
+    filter has nothing; ``""`` when the rows speak for themselves."""
+    if error is not None:
+        return f"Could not load “{filter_label(filter)}”: {error}"
+    if loading:
+        return "Updating…" if shown else "Loading…"
+    if shown:
+        return ""
+    if filter == "waiting":
+        return f"No {noun(kind)}s of this repository are waiting for your review."
+    return f"No {noun(kind)}s match “{filter_label(filter)}”."
+
+
 def relative_time(when: datetime | None, now: datetime | None = None) -> str:
     if when is None:
         return ""

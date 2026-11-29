@@ -203,7 +203,7 @@ service.update_settings(new_settings)        # paths / hosts / list limit change
 |---|---|
 | `auth_status() -> AuthStatus`, `ensure_auth()` | `ensure_auth` raises `ForgeNotLoggedIn`; cached until `auth_status()` is called again (do that after a `ForgeAuthError`) |
 | `viewer() -> str`, `default_branch() -> str` | viewer cached |
-| `list_change_requests(filter="open", *, limit=None, cursor=None) -> Page[ChangeRequest]` | `filter`: `open` `mine` `review_requested` `assigned` `closed` `merged` `all`; newest updated first; `limit` default `forge.list_limit` (max 100); `cursor = page.next_cursor`. GitHub: `repository.pullRequests` / search (`author:@me`, `review-requested:@me`, `assignee:@me`); GitLab: `state` + `scope=created_by_me` / `assigned_to_me` / `reviewer_username=<viewer>`, page numbers as cursors |
+| `list_change_requests(filter="open", *, limit=None, cursor=None) -> Page[ChangeRequest]` | `filter`: `open` `mine` `review_requested` `assigned` `closed` `merged` `all`; newest updated first; `limit` default `forge.list_limit` (max 100); `cursor = page.next_cursor`. GitHub: `repository.pullRequests` / search (`author:@me`, `review-requested:@me`, `assignee:@me`); GitLab: `state` + `scope=created_by_me` / `assigned_to_me` / `reviewer_username=<viewer>`, page numbers as cursors, conditional (`If-None-Match` with the endpoint's last `ETag`; `304` → the kept page) |
 | `get(number) -> ChangeRequest` | full: reviewers, reviews, checks (GitHub one GraphQL query; GitLab MR + approvals + pipeline jobs) |
 | `find_by_branch(branch, *, source_path=None)`, `current()` | `current()` = the checked-out branch's open change request (else the latest closed / merged one) via `get()`; None when detached / none |
 | `files(cr) -> list[ChangedFile]`, `file(cr, path)` | `file` uses a per-head-commit cache |
@@ -572,8 +572,23 @@ selected one is the current branch's and the state version changed. The list is
 the page lacks, as minimal `WaitingReview.change_request()` rows), then the page; *Load
 more* uses the page cursor. The filter `"waiting"` (`model.PaneFilter`, not a service
 filter) shows the inbox's ones of this repository without a request; `inbox_changed()`
-refreshes rows and caption when the inbox has a new answer. Details = `get` + `threads` + `comments` + the description rendered with
-`core.markdown.render` in a worker thread → `model.details_html` (links
+refreshes rows and caption when the inbox has a new answer.
+
+`load_list()` is stale-while-revalidate: the last answer per `(fs.key, filter)` is kept in
+memory (`_cache`, 32 entries) and shown at once when the filter is chosen again, while the
+request runs (`model.list_note` → *Updating…*; without one the list is empty, *Loading…*).
+Only the answer of the latest request is shown (`_list_gen`); a late answer still updates
+its own filter's cache entry unless a newer one is there. A failure empties the rows (and
+drops the cache entry), sets `list_error` / `list_loaded = False`, shows the reason in the
+note line with **Retry** (`retry_list()`), and `sync()` does not retry by itself. One filter
+switch = **one** list request (first page only; no per-row requests); GitLab's is
+conditional (`GitLabRepo` keeps `(ETag, page)` per list endpoint → `If-None-Match`, `304` =
+the kept page). Inside WSL every request costs a `wsl.exe` start (0.3–1 s).
+
+Details = `get`, then `threads` + `comments` + `files` + the description rendered with
+`core.markdown.render` (worker thread) **side by side** (`_together`, a TaskGroup that
+re-raises the first error as is; GitLab's `threads` and `comments` share one running
+`…/discussions` request) → `model.details_html` (links
 `u3k:thread:<i>:open|reply|resolve`, `u3k:comment:<i>:edit|delete`, `u3k:general`; other
 links → `dialogs.open_url`). The caption follows the provider and the waiting count
 (`model.pane_title(kind, waiting)` → `Pull Requests (2 to review)`; `update_caption`,

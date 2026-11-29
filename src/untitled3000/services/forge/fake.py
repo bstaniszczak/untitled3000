@@ -753,7 +753,8 @@ class _Lock:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 os.close(fd)
                 return
-            except FileExistsError:
+            except (FileExistsError, PermissionError):
+                # Windows: PermissionError while the last holder's unlink is still pending
                 time.sleep(0.005)
         raise TimeoutError("fake cli lock")
 

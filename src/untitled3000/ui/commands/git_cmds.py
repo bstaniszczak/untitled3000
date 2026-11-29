@@ -249,11 +249,20 @@ def refresh(ctx: CommandContext) -> None:
 # -- transparency ---------------------------------------------------------------------------
 @commands.command("git.show_commands", title="Git: Show Git Commands")
 def show_commands(ctx: CommandContext) -> None:
-    """List the git commands the editor ran (newest first) with time, duration and result;
-    choosing one copies the command line to the clipboard."""
+    """List the git (and gh / glab) commands the editor ran, newest first: the command, when,
+    how long, the result and exit code; below it the first error line and where it ran
+    (``WSL <distro> · <folder>`` inside WSL). Failed ones are marked ✗; the mouse on a row
+    shows everything about it. Choosing one copies its command line to the clipboard (inside
+    WSL as ``wsl.exe -d <distro> --cd <folder> …``; never the environment)."""
     import wx
 
-    from untitled3000.ui.git.model import command_hint
+    from untitled3000.ui.git.model import (
+        command_detail,
+        command_details,
+        command_failed,
+        command_hint,
+        command_text,
+    )
     from untitled3000.ui.palette import QuickItem
 
     hub = _git(ctx).hub
@@ -261,7 +270,17 @@ def show_commands(ctx: CommandContext) -> None:
     if not records:
         ctx.window.set_status_message("No git commands yet")
         return
-    items = [QuickItem(r.command_line, command_hint(r), r) for r in records]
+    items = [
+        QuickItem(
+            command_text(r),
+            command_hint(r),
+            r,
+            detail=command_detail(r),
+            tooltip=command_details(r),
+            alert=command_failed(r),
+        )
+        for r in records
+    ]
 
     def chosen(it: QuickItem) -> None:
         if wx.TheClipboard.Open():
