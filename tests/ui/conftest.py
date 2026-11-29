@@ -168,11 +168,17 @@ def pump(until: Callable[[], bool], timeout: float = 3.0) -> bool:
             # bounded: a WebView2 child keeps the queue non-empty (it posts messages all the
             # time), so "while Pending()" would never end
             for _ in range(200):
-                # DispatchTimeout, not Dispatch: on macOS Pending() can be true while no event
-                # is ready, and Dispatch() then blocks until the next OS event (a test or its
-                # teardown hung for minutes)
-                if not loop.Pending() or loop.DispatchTimeout(1) <= 0:
+                if not loop.Pending():
                     break
+                if sys.platform == "darwin":
+                    # on macOS Pending() can be true while no event is ready, and Dispatch()
+                    # then blocks until the next OS event (a test or its teardown hung for
+                    # minutes); elsewhere Dispatch(): with DispatchTimeout GTK crashed
+                    # (SIGSEGV) in a multiline text control's SetValue
+                    if loop.DispatchTimeout(1) <= 0:
+                        break
+                else:
+                    loop.Dispatch()
             app.ProcessPendingEvents()
             loop.ProcessIdle()
             if until():
