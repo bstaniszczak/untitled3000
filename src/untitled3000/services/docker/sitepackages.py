@@ -114,7 +114,7 @@ class PackagesCache:
                 try:
                     data = json.loads(Path(it.path, dp.MANIFEST_FILE).read_text(encoding="utf-8"))
                     manifest = Manifest.from_json(data, it.name)
-                except (OSError, ValueError, PackagesError):
+                except OSError, ValueError, PackagesError:
                     manifest = None
             try:
                 mtime = it.stat(follow_symlinks=False).st_mtime

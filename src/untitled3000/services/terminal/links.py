@@ -148,7 +148,7 @@ def host_paths(
     for cwd in [*cwds] or [None]:
         try:
             host = mapper.to_host(path, cwd=cwd)
-        except (PathNotMappable, ValueError):
+        except PathNotMappable, ValueError:
             continue
         if host not in out:
             out.append(host)

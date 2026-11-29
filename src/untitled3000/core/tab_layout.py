@@ -281,7 +281,7 @@ def from_json(data: Any, count: int) -> Node | None:
 
     try:
         node = walk(data)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return None
     if len(seen) != count:
         return None

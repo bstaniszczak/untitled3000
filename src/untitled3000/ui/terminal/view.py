@@ -182,7 +182,7 @@ class TerminalView(wx.Panel):
     def _on_message(self, evt: Any) -> None:
         try:
             msg = json.loads(evt.GetString())
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return
         if not isinstance(msg, dict):
             return

@@ -162,7 +162,7 @@ async def kill_tree(proc: Process, *, tree: bool = True) -> None:
         elif tree:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)  # pyright: ignore[reportAttributeAccessIssue]
-            except (ProcessLookupError, PermissionError):
+            except ProcessLookupError, PermissionError:
                 proc.kill()
         else:
             proc.kill()
@@ -195,7 +195,7 @@ async def _taskkill(pid: int) -> None:
             **_creation_kwargs(),  # pyright: ignore[reportArgumentType]
         )
         await asyncio.wait_for(asyncio.shield(tk.wait()), 5.0)
-    except (OSError, TimeoutError):
+    except OSError, TimeoutError:
         log.debug("taskkill failed for pid %s", pid, exc_info=True)
 
 

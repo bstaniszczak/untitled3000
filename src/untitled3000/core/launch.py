@@ -457,7 +457,7 @@ class _Positions:
                 if found is None:
                     break
                 best, i = found
-        except (ValueError, IndexError):
+        except ValueError, IndexError:
             pass
         if best is None:
             return None, None

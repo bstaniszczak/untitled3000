@@ -215,7 +215,7 @@ def clamp_interval(hours: Any) -> float:
     """``updates.check_interval_hours`` as a number, never below the minimum."""
     try:
         h = float(hours)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         h = DEFAULT_INTERVAL_HOURS
     if h != h:  # NaN
         h = DEFAULT_INTERVAL_HOURS
@@ -280,7 +280,7 @@ def _ssl_context() -> Any:
             try:
                 ctx.load_verify_locations(cafile=bundle)
                 break
-            except (OSError, ssl.SSLError):
+            except OSError, ssl.SSLError:
                 continue
     return ctx
 

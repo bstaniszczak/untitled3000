@@ -854,7 +854,7 @@ class FakeBoard:
                     if codeop.compile_command(line, "<stdin>", "single") is None:
                         pending.append(line)
                         continue
-                except (SyntaxError, ValueError, OverflowError):
+                except SyntaxError, ValueError, OverflowError:
                     pass
                 src = line
             self._interactive(src)
@@ -954,7 +954,7 @@ class FakeBoard:
                 else compile(src, filename, "exec", dont_inherit=True)
             )
             return eval(code, self._ns), ""
-        except (_PowerOff, _HardReset, _SoftReset):
+        except _PowerOff, _HardReset, _SoftReset:
             raise
         except SystemExit:
             return None, ""
@@ -1302,7 +1302,7 @@ class FakeDeviceServer:
                 if not data:
                     break
                 conn.write(data)
-        except (OSError, SerialException):
+        except OSError, SerialException:
             pass
         finally:
             conn.close()
@@ -1316,7 +1316,7 @@ class FakeDeviceServer:
                 data = conn.read_some(0.1)
                 if data:
                     client.sendall(data)
-        except (OSError, SerialException):
+        except OSError, SerialException:
             pass
         finally:
             with contextlib.suppress(OSError):

@@ -96,7 +96,7 @@ def _process_alive(pid: int) -> bool:
             return True
         try:  # a zombie (exited, not reaped yet) is not alive
             return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-        except (OSError, IndexError):
+        except OSError, IndexError:
             return True
     kernel32 = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION

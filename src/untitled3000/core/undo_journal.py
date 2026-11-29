@@ -224,7 +224,7 @@ class JournalSnapshot:
     def loads(cls, data: bytes, text_hash: str) -> JournalSnapshot | None:
         try:
             raw = json.loads(data.decode("utf-8", errors="surrogatepass"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        except UnicodeDecodeError, json.JSONDecodeError, RecursionError:
             return None
         return cls.from_json(raw, text_hash)
 

@@ -386,7 +386,7 @@ def _wsl_distro() -> str | None:
             timeout=30,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     return distro if out.returncode == 0 and out.stdout.strip() else None
 

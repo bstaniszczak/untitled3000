@@ -95,7 +95,7 @@ def expand_in_session(home: Path, dirs: list[str]) -> None:
     for f in home.rglob("session.json"):
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             continue
         sidebar = data.setdefault("sidebar", {})
         sidebar["expanded"] = sorted(set(sidebar.get("expanded", [])) | set(dirs))

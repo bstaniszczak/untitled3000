@@ -160,7 +160,7 @@ def drive_type(path: str) -> DriveType:
 
     try:
         t = windows.get_drive_type(path)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return "unknown"
     if t in (windows.DRIVE_FIXED, windows.DRIVE_RAMDISK):
         return "local"
@@ -264,7 +264,7 @@ def capture_web_view(native: object, done: Callable[[bytes | None], None]) -> bo
         return False
     try:
         handle = int(native)  # pyright: ignore[reportArgumentType]  (sip.voidptr)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     from untitled3000.platform import wincapture
 
