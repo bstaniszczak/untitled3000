@@ -151,10 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     app.plugins.start()  # manifests only: no plugin code runs before the window is up
     trace.mark("app_ready")
 
-    from untitled3000.ui.app import apply_native_appearance, native_appearance
-
-    mode = str(app.settings.get("ui.dark_mode", "auto"))
-    apply_native_appearance(wx_app, native_appearance(mode, app.theme.dark))
+    app.sync_native_appearance(live=False)
 
     from untitled3000.ui.main_frame import MainFrame
 

@@ -101,7 +101,9 @@ Two themes are built in:
 The theme applies at once to the editor, the tab bar, the panes, the minimap, the
 terminal (with a light set of ANSI colours), the Markdown preview, the Docker and Code
 Review panes. With `ui.dark_mode` `"auto"` (default) the native controls — scroll bars,
-buttons, menus, dialogs — follow the theme too; that part needs a restart.
+buttons, menus, dialogs, the title bar — follow the theme too, at once in both directions.
+On Windows set to light while the Windows colour mode is dark, the menu bar itself stays
+dark until a restart (`ui.dark_mode` `"off"` from the start gives a light one).
 
 `"theme": "<name>"` also loads your own `<name>.jsonc` from
 `%APPDATA%\Untitled3000\themes\`. Copy a built-in theme file to start one; saving a theme

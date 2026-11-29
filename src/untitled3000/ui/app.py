@@ -62,14 +62,27 @@ def native_appearance(mode: str, theme_dark: bool) -> str:
     return "dark" if theme_dark else "light"
 
 
-def apply_native_appearance(wx_app: wx.App, appearance: str) -> None:
-    """Dark / light native controls (scroll bars, buttons, fields, menus, dialogs) before the
-    first window: ``MSWEnableDarkMode`` on Windows (light is the default there),
-    ``SetAppearance`` on macOS and GTK (on Linux it needs a GTK theme with a dark variant —
-    Adwaita, Yaru, …)."""
+def apply_native_appearance(wx_app: wx.App, appearance: str, *, live: bool = False) -> None:
+    """Dark / light native controls (scroll bars, buttons, fields, menus, dialogs).
+
+    Before the first window (``live=False``): ``MSWEnableDarkMode`` on Windows (light is the
+    default there), ``SetAppearance`` on macOS and GTK (on Linux it needs a GTK theme with a
+    dark variant — Adwaita, Yaru, …).
+
+    After a theme / ``ui.dark_mode`` change (``live=True``): on Windows wx only themes new
+    windows, so the switch of wx's own mode (custom-drawn menu bar, system colours, windows
+    created later) is followed by :func:`platform.set_native_dark_mode` for every existing
+    window. Light re-enables wx's "follow the system" mode — wx cannot be told "force light",
+    so on a dark Windows desktop the menu bar stays dark while the rest turns light. macOS
+    and GTK apply ``SetAppearance`` to the open windows themselves."""
     dark = appearance == "dark"
     if wx.Platform == "__WXMSW__":
-        if dark:
+        if live:
+            wx_app.MSWEnableDarkMode(wx.App.DarkMode_Always if dark else wx.App.DarkMode_Auto)
+            from untitled3000 import platform
+
+            platform.set_native_dark_mode(dark)
+        elif dark:
             wx_app.MSWEnableDarkMode(wx.App.DarkMode_Always)
         return
     want = wx.App.Appearance.Dark if dark else wx.App.Appearance.Light
@@ -148,6 +161,7 @@ class Application:
         self.recent_commands: list[str] = []
         self.wsl_distros: list[Distro] = []  # last WSL discovery (Open Folder picker cache)
         self.error_sink: Callable[[str], None] | None = None
+        self.applied_appearance: str | None = None  # native controls: dark / light
 
         self.settings.subscribe(self._on_settings_changed)
         from untitled3000.ui.settings_problems import SettingsProblems
@@ -298,9 +312,29 @@ class Application:
         except (ThemeError, OSError, ValueError) as e:
             self.show_error(f"Theme error: {e}")
 
+    def wanted_appearance(self) -> str:
+        """``"dark"`` / ``"light"``: what the native controls should look like now."""
+        mode = str(self.settings.get("ui.dark_mode", "auto"))
+        return native_appearance(mode, self.theme.dark)
+
+    def sync_native_appearance(self, *, live: bool = True) -> None:
+        """Make the native controls match :meth:`wanted_appearance` — at startup before the
+        first window (``live=False``), later whenever the theme or ``ui.dark_mode`` changes
+        it (every open window switches at once)."""
+        appearance = self.wanted_appearance()
+        if live and appearance == self.applied_appearance:
+            return
+        wx_app = wx.GetApp()
+        if not isinstance(wx_app, wx.App):
+            return
+        self.applied_appearance = appearance
+        apply_native_appearance(wx_app, appearance, live=live)
+
     def _on_settings_changed(self, keys: set[str]) -> None:
         if "theme" in keys:
             self.load_theme()
+        if keys & {"theme", "ui.dark_mode"} and self.applied_appearance is not None:
+            self.sync_native_appearance()
         if any(k.startswith("files.watch.") for k in keys) and hasattr(self, "watcher"):
             self.watcher.configure(**self._watch_options())
         if hasattr(self, "lsp"):
@@ -338,6 +372,8 @@ class Application:
             return
         if any(resolved.parent == d.resolve() for d in self.theme_dirs()):
             self.load_theme()
+            if self.applied_appearance is not None:
+                self.sync_native_appearance()  # e.g. "dark": true → false
             self.bus.emit(SettingsChanged(frozenset({"theme"})))
 
     def flash(self, message: str) -> None:

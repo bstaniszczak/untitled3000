@@ -82,7 +82,7 @@
   },
 
   "ui": {
-    "dark_mode": "auto", // dark or light native controls (scroll bars, buttons, fields, menus, dialogs) on Windows, macOS and Linux (a GTK theme with a dark variant, e.g. Adwaita / Yaru): "auto" (follow the editor theme) | "on" | "off"; needs restart
+    "dark_mode": "auto", // dark or light native controls (scroll bars, buttons, fields, menus, dialogs) on Windows, macOS and Linux (a GTK theme with a dark variant, e.g. Adwaita / Yaru): "auto" (follow the editor theme) | "on" | "off"; a change applies at once to the open windows
   },
 
   "syntax": {

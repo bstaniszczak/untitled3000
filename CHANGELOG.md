@@ -94,6 +94,9 @@ minor versions may still change settings, commands and the plugin API.
   Every project.json key is described on one page of the user guide.
 
 ### Fixed
+- Switching the theme (or `ui.dark_mode`) now switches the native scroll bars, title bar,
+  menus, status bar and other native controls of the open windows at once, in both
+  directions — before, they kept the old mode until a restart.
 - Claude actions put only the at-mention into Claude Code's input and left the prompt
   queued; clearing the input later released the queued prompts one by one. One action is
   now one submitted prompt; a non-empty Claude Code input asks *replace / append /

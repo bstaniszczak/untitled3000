@@ -35,8 +35,8 @@ A shot whose requirement is missing is skipped; its old image stays.
   (`project=`: `shapes`, the default, or `bookshelf`, the tutorial's) and may name a theme
   (`theme="light"`). The tool groups the chosen shots by both; the first group runs in its
   own process, each other group in a further run of the tool (`--theme …` and the group's
-  shot names), so every editor starts with its project and theme — the native controls
-  follow the theme only from the start.
+  shot names), so every editor starts with its project and theme (a live switch re-themes
+  the native controls too, but a fresh start is the look a user gets).
 - **The work folder** (`work_folder()`): on Windows `%PUBLIC%\Documents\u3k-screenshots`
   — paths inside it appear in some images (Find in Files, the Claude diff bar, the Problems
   pane), and unlike the temporary folder it names no user. It is emptied at the start of a

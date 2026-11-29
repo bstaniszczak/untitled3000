@@ -1697,7 +1697,7 @@ def t_settings(s: Studio) -> wx.Image:
 
 # -- running ------------------------------------------------------------------------------------
 def start_editor(project: Path) -> tuple[wx.App, Application, MainFrame]:
-    from untitled3000.ui.app import Application, apply_native_appearance, configure_wx
+    from untitled3000.ui.app import Application, configure_wx
     from untitled3000.ui.commands import register_builtin_commands
     from untitled3000.ui.main_frame import MainFrame
 
@@ -1709,7 +1709,7 @@ def start_editor(project: Path) -> tuple[wx.App, Application, MainFrame]:
     app = Application(default_paths())
     register_builtin_commands(app.registry)
     app.plugins.start()
-    apply_native_appearance(wx_app, "light" if not app.theme.dark else "dark")
+    app.sync_native_appearance(live=False)
     frame = MainFrame(app)
     area = wx.Display(0).GetClientArea()  # the primary monitor
     frame.SetPosition(_add(area.GetTopLeft(), wx.Point(16, 16)))

@@ -91,6 +91,22 @@ def extend_tool_path(
     return added
 
 
+def set_native_dark_mode(dark: bool) -> int:
+    """Switch the existing native windows of the GUI thread (scroll bars, trees, lists,
+    buttons, fields, title bars, popup menus) to dark or light at once — a live theme
+    change. Windows only (:mod:`untitled3000.platform.windark`): returns the number of
+    windows themed, 0 elsewhere (macOS / GTK switch through ``wx.App.SetAppearance``) or
+    on failure. Call on the GUI thread."""
+    if not IS_WINDOWS:
+        return 0
+    from untitled3000.platform import windark
+
+    try:
+        return windark.apply(dark)
+    except OSError:
+        return 0
+
+
 class FolderPickerUnavailable(RuntimeError):
     """No native folder picker here (other OS, COM failure) — use the toolkit's dialog."""
 

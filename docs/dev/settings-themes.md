@@ -88,6 +88,22 @@ both themes. Keys whose code fallbacks are tuned for dark backgrounds (`review_*
   The importer only writes `selection_foreground` when the Sublime scheme sets it.
   `tests/core/test_theme.py` checks the selection and current-match (find highlight drawn
   over the selection) contrast.
+- **Native controls** (`ui.dark_mode`, `ui/app.py`): `native_appearance(mode, theme.dark)`
+  decides dark / light; `Application.sync_native_appearance` applies it — at startup
+  (`live=False`, before the first window: `wx.App.MSWEnableDarkMode` on Windows,
+  `SetAppearance` on macOS / GTK) and on every change of `theme` / `ui.dark_mode` (also a
+  saved theme file) that flips it (`live=True`). wx on Windows themes a window only when it
+  is created, so the live switch first changes wx's mode (`MSWEnableDarkMode(Always)` /
+  `(Auto)` — wx has no "force light"; that is why a dark Windows desktop keeps wx's
+  custom-drawn dark menu bar) and then calls `platform.set_native_dark_mode`
+  (`platform/windark.py`): `SetPreferredAppMode` + `FlushMenuThemes` (popup menus), then
+  for every window of the GUI thread (`EnumThreadWindows` + `EnumChildWindows`, hidden and
+  non-wx children included, WebView2 / menu windows skipped) `AllowDarkModeForWindow` +
+  `SetWindowTheme` with the class's theme (`theme_for_class`: `DarkMode_Explorer`,
+  `DarkMode_CFD` for combo boxes, `ExplorerStatusBar` as the status bar's id …, the
+  defaults in light) and `SWP_FRAMECHANGED` for windows with scroll bars, the title bar
+  (`DWMWA_USE_IMMERSIVE_DARK_MODE`), `DrawMenuBar` and a redraw. The terminal's xterm.js
+  draws its own scroll bar from the theme. Tests: `tests/ui/test_native_appearance.py`.
 - `scopes`: style = `fg`, `bg`, `bold`, `italic`, `underline`. Dotted scope names fall back
   to their parent (`string.doc` → `string` → `default`).
 

@@ -89,7 +89,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 
 | Key | Default | Description |
 |---|---|---|
-| `ui.dark_mode` | `"auto"` | *editing.* dark or light native controls (scroll bars, buttons, fields, menus, dialogs) on Windows, macOS and Linux (a GTK theme with a dark variant, e.g. Adwaita / Yaru): "auto" (follow the editor theme) \| "on" \| "off"; needs restart |
+| `ui.dark_mode` | `"auto"` | *editing.* dark or light native controls (scroll bars, buttons, fields, menus, dialogs) on Windows, macOS and Linux (a GTK theme with a dark variant, e.g. Adwaita / Yaru): "auto" (follow the editor theme) \| "on" \| "off"; a change applies at once to the open windows |
 
 ## `markdown`
 
