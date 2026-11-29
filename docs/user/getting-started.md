@@ -1,5 +1,8 @@
 # Getting started
 
+New here? The [tutorial](tutorial.md) shows the highlights step by step on a sample
+project; this page explains the window, files, projects and panes in detail.
+
 ## Running
 
 The installed editor starts from the Start menu, the AppImage or Applications (see

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Bookshelf</title>
+</head>
+<body>
+  <h1>Bookshelf</h1>
+  <table>
+    <tr><th>Title</th><th>Author</th><th>Price</th></tr>
+    {% for book, price in rows %}
+    <tr>
+      <td><a href="{{ book.get_absolute_url }}">{{ book.title }}</a></td>
+      <td>{{ book.author.name }}</td>
+      <td>{{ price }}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="3">No books in stock.</td></tr>
+    {% endfor %}
+  </table>
+</body>
+</html>

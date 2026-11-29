@@ -11,8 +11,10 @@ The key is the arguments joined by spaces, after dropping compose's own ``-f <fi
 ``--profile <p>`` / ``--project-directory <d>`` / ``--env-file <e>`` / ``-p <name>`` pairs;
 a missing key answers rc 1 "unknown command". ``lines`` + ``delay`` stream output line by
 line (``"forever": true`` keeps the last line repeating — for ``-f`` streams that
-must be killed); ``"stdout_file": <path>`` writes that file's bytes unchanged (binary output
-such as ``cp <ctr>:<path> -``, a tar archive; with ``"chunk": n, "delay": s`` slowly). Used
+must be killed; ``"hold": s`` keeps the stream open that long after the lines, like a
+``logs -f`` waiting for more); ``"stdout_file": <path>`` writes that file's bytes unchanged
+(binary output such as ``cp <ctr>:<path> -``, a tar archive; with ``"chunk": n,
+"delay": s`` slowly). Used
 by the Docker support tests; never talks to a real engine.
 """
 
@@ -59,6 +61,7 @@ def main(argv: list[str]) -> int:
             if not resp.get("forever"):
                 break
             lines = lines[-1:]
+        time.sleep(float(resp.get("hold", 0)))
     if "stdout_file" in resp:
         sys.stdout.flush()
         data = Path(resp["stdout_file"]).read_bytes()

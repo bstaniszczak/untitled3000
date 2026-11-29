@@ -339,6 +339,8 @@ Yes, there is documentation.
 
 Actual documentation. With words, explanations and everything.
 
+- [A tour of Untitled 3000](docs/user/tutorial.md) — the tutorial: an hour, a small Django
+  project, the best bits. Start here.
 - [Documentation index](docs/README.md)
 - [Developer guide](docs/dev/README.md)
 - [Architecture](ARCHITECTURE.md)
@@ -350,7 +352,8 @@ Actual documentation. With words, explanations and everything.
 
 The documentation also includes references for commands, settings and key bindings.
 
-You can access it directly from the editor's **Help** menu.
+You can access it directly from the editor's **Help** menu — **Help ▸ Tutorial** for the
+tour, and **Help ▸ Create Tutorial Project…** for the project it uses.
 
 ## Found a bug?
 

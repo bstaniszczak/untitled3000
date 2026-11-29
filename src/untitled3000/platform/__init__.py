@@ -218,6 +218,16 @@ def popup_menu_windows() -> list[tuple[int, ScreenRect]]:
     return wincapture.menu_windows()
 
 
+def press_popup_menu_key(hwnd: int, key: str) -> None:
+    """Press ``key`` (``up``, ``down``, ``left``, ``right``, ``enter``) in the open native
+    popup menu ``hwnd`` (from :func:`popup_menu_windows`), e.g. Right opens the highlighted
+    item's submenu. Windows only; a no-op elsewhere."""
+    if IS_WINDOWS:
+        from untitled3000.platform import wincapture
+
+        wincapture.post_key(hwnd, key)
+
+
 def close_popup_menu() -> None:
     """Close the native popup menu this thread shows (Windows ``EndMenu``); no-op elsewhere."""
     if IS_WINDOWS:

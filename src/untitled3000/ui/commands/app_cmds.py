@@ -71,6 +71,23 @@ def open_docs(ctx: CommandContext, page: str = "README.md") -> None:
     ctx.window.open_docs(path)
 
 
+@commands.command("help.tutorial", title="Help: Tutorial")
+def tutorial(ctx: CommandContext) -> None:
+    """Show the tutorial — a tour of the editor's main features on a small Django project —
+    in the documentation tab (the first page of the user guide)."""
+    open_docs(ctx, "user/tutorial.md")
+
+
+@commands.command("help.create_tutorial_project", title="Help: Create Tutorial Project…")
+def create_tutorial_project(ctx: CommandContext) -> None:
+    """Copy the tutorial's sample project (Bookshelf, a small Django app with tests, a README
+    and a docker compose file) into a new folder ``bookshelf`` inside a folder you pick, give
+    it a short git history and open it as the project, with the tutorial beside it."""
+    from untitled3000.ui.tutorial import create_project
+
+    create_project(ctx.window)
+
+
 def _docs_page(ctx: CommandContext):
     from untitled3000.ui.docs_viewer import DocsPage
 

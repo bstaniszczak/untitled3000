@@ -10,8 +10,8 @@ leave the mouse and keyboard alone meanwhile)::
 
 What it does (docs/dev/screenshots.md):
 
-* copies the sample project ``docs/sample/`` to a temporary folder and gives it a git
-  history with a fixed author and fixed dates, then changes a few files (modified, staged,
+* copies the sample project ``docs/sample/`` to a work folder (:func:`work_folder`) and gives
+  it a git history with a fixed author and fixed dates, then changes a few files (modified, staged,
   untracked) so the git gutter and the Changes pane always show the same thing;
 * starts the editor in this process like the GUI tests do: a temporary ``U3K_HOME`` (your
   own settings are never read or touched), the dark theme (``--theme light``: the light
@@ -34,8 +34,9 @@ images are made at 100 %.
 Shots that need something missing (git, a WebView2 runtime, the Python language servers)
 are skipped with a message; their old image stays.
 
-TODO: a terminal shot once the editor has a terminal pane (xterm.js in a WebView2 — the
-``CapturePreview`` path above covers it).
+The tutorial's shots (``tutorial-*``) are made in its Django project, created like
+*Help: Create Tutorial Project…* does, in a run of their own (one editor per sample project
+and theme — a full run starts further runs of this tool for the other groups).
 """
 
 from __future__ import annotations
@@ -80,6 +81,21 @@ SETTINGS: dict[str, Any] = {
     "updates": {"check": False},
     "help": {"show_whats_new": False},
     "projects": {"wsl": {"enabled": False}},
+    # PowerShell with a short prompt: the temporary folder's path (and the user name in it)
+    # stays out of the terminal shot
+    "terminal": {
+        "profiles": {
+            "powershell": {
+                "args": [
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NoExit",
+                    "-Command",
+                    "function prompt {'PS bookshelf> '}",
+                ]
+            }
+        }
+    },
 }
 
 # -- the sample repository -------------------------------------------------------------------
@@ -134,6 +150,10 @@ UNTRACKED: dict[str, str] = {
 
 #: typed into report.py for the Problems shot (a misspelt name: an error from both servers)
 PROBLEM_LINE = "    print(totl_area(shapes))\n"
+
+
+#: panes of subsystems, without a view.toggle_<name> command
+PANES_WITHOUT_TOGGLE = ("terminal", "docker")
 
 
 class Skip(Exception):
@@ -307,6 +327,8 @@ class Studio:
         self.project = project
         self.has_git = has_git
         self.lsp_ready = False
+        self.current = PROJECT_NAME  # which sample project is open
+        self.django = False  # the tutorial project has a .venv with Django
 
     # -- editor helpers -------------------------------------------------------------------
     def path(self, rel: str) -> Path:
@@ -335,8 +357,12 @@ class Studio:
         self.frame._on_caret_moved(view)  # pyright: ignore[reportPrivateUsage]
 
     def show_pane(self, name: str, show: bool = True) -> None:
-        if self.frame.panes.is_shown(name) != show:
-            self.frame.run_command(f"view.toggle_{name}")
+        panes = self.frame.panes
+        if panes.is_shown(name) != show:
+            if name in PANES_WITHOUT_TOGGLE:
+                panes.show(name, show)
+            else:
+                self.frame.run_command(f"view.toggle_{name}")
         wait(lambda: self.frame.panes.is_shown(name) == show, f"pane {name}")
 
     def run(self, command: str, args: dict[str, Any] | None = None) -> None:
@@ -425,20 +451,23 @@ class Studio:
         if is_blank(part):
             print("  warning: the web view came out blank (no CapturePreview here)")
 
-    def grab_window(self, win: wx.TopLevelWindow) -> wx.Image:
+    def grab_window(self, win: wx.Window) -> wx.Image:
         """A top-level window of its own (dialog, popup panel) incl. its frame."""
         return grab_hwnd(int(win.GetHandle()), win.GetSize(), client_only=False, fallback=win)
 
-    def paste_window(self, img: wx.Image, win: wx.TopLevelWindow) -> wx.Rect:
+    def paste_window(self, img: wx.Image, win: wx.Window) -> wx.Rect:
         """Paste a popup window into a client-area capture where it is on screen."""
         rect = self.rect_of(win)
         img.Paste(self.grab_window(win), rect.x, rect.y)
         return rect
 
-    def grab_with_menu(self, open_menu: Callable[[], None]) -> tuple[wx.Image, wx.Rect]:
+    def grab_with_menu(
+        self, open_menu: Callable[[], None], keys: tuple[str, ...] = ()
+    ) -> tuple[wx.Image, wx.Rect]:
         """Open a native popup menu (``open_menu`` returns when it closes) and capture the
         window with the menu on top. A timer does the work while the menu's modal loop
-        runs, then closes the menu."""
+        runs, then closes the menu. ``keys`` are pressed in the open menu first (``up``,
+        ``right``: the last item's submenu opens and is captured too)."""
         from untitled3000 import platform
 
         if not platform.IS_WINDOWS:
@@ -466,8 +495,11 @@ class Studio:
                 platform.close_popup_menu()
 
         def look() -> None:
-            if platform.popup_menu_windows():
-                wx.CallLater(400, capture)  # let the menu's fade-in finish
+            menus = platform.popup_menu_windows()
+            if menus:
+                for key in keys:
+                    platform.press_popup_menu_key(menus[0][0], key)
+                wx.CallLater(400 + 400 * bool(keys), capture)  # let the fade-ins finish
             elif time.monotonic() < deadline:
                 wx.CallLater(100, look)
 
@@ -542,15 +574,19 @@ class Shot:
     name: str  # docs/user/images/<name>.png
     what: str
     make: Callable[[Studio], wx.Image]
-    needs: tuple[str, ...] = ()  # "git", "webview", "lsp", "menus"
+    needs: tuple[str, ...] = ()  # "git", "webview", "lsp", "menus", "django"
+    project: str = PROJECT_NAME  # the sample it is made in: shapes or the tutorial's bookshelf
+    theme: str | None = None  # made in this theme only (a second run of the tool for it)
 
 
 SHOTS: list[Shot] = []
 
 
-def shot(name: str, what: str, *needs: str) -> Callable[[Callable[[Studio], wx.Image]], Any]:
+def shot(
+    name: str, what: str, *needs: str, project: str = PROJECT_NAME, theme: str | None = None
+) -> Callable[[Callable[[Studio], wx.Image]], Any]:
     def register(fn: Callable[[Studio], wx.Image]) -> Callable[[Studio], wx.Image]:
-        SHOTS.append(Shot(name, what, fn, needs))
+        SHOTS.append(Shot(name, what, fn, needs, project, theme))
         return fn
 
     return register
@@ -868,6 +904,797 @@ def about(s: Studio) -> wx.Image:
         dlg.Destroy()
 
 
+# -- the tutorial (docs/user/tutorial.md) on its Bookshelf project ------------------------------
+# The shots follow the tutorial's steps in order; the steps that change files (Ctrl+D, the ruff
+# fix, the rename, the commit) are replayed on disk by idempotent helpers, so a single shot
+# made on its own shows the same state too.
+TUTORIAL = "bookshelf"  # services.tutorial.PROJECT_NAME
+COMMIT_MESSAGE = "Rename with_vat to gross_price, drop an unused import"
+
+#: what Claude Code proposes in the diff shot (Claude ▸ Document on books/views.py)
+CLAUDE_VIEWS = '''from django.shortcuts import get_object_or_404, render
+
+from books.models import Book
+from books.pricing import format_price, gross_price
+
+
+def book_list(request):
+    """The books in stock, each with its gross price, for books/book_list.html."""
+    books = Book.objects.filter(in_stock=True).select_related("author")
+    rows = [(book, format_price(gross_price(book.price_cents))) for book in books]
+    return render(request, "books/book_list.html", {"rows": rows})
+
+
+def book_detail(request, pk: int):
+    """One book with its gross price; 404 when there is no book ``pk``."""
+    book = get_object_or_404(Book, pk=pk)
+    price = format_price(gross_price(book.price_cents))
+    return render(request, "books/book_detail.html", {"book": book, "price": price})
+'''
+
+#: what `docker compose logs` prints for the web service in the Docker shot (fake docker)
+WEB_LOG = [
+    "web-1  | Watching for file changes with StatReloader",
+    "web-1  | Performing system checks...",
+    "web-1  | ",
+    "web-1  | System check identified no issues (0 silenced).",
+    "web-1  | November 29, 2026 - 10:15:02",
+    "web-1  | Django version 6.1.3, using settings 'config.settings'",
+    "web-1  | Starting development server at http://0.0.0.0:8000/",
+    "web-1  | Quit the server with CONTROL-C.",
+    "web-1  | ",
+    'web-1  | [29/Nov/2026 10:15:09] "GET / HTTP/1.1" 200 812',
+    'web-1  | [29/Nov/2026 10:15:11] "GET /books/1/ HTTP/1.1" 200 431',
+]
+
+
+def make_venv(root: Path) -> bool:
+    """``root/.venv`` with the project's requirements (Django, pytest, django-stubs …), made
+    with uv — what the tutorial's reader makes with ``python -m venv`` and pip. False (and
+    the shots that need Django are skipped) without uv or when the install fails."""
+    uv = shutil.which("uv")
+    if uv is None:
+        print("  no uv on PATH: the tutorial project gets no .venv")
+        return False
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    venv = str(root / ".venv")
+    for argv in (
+        [uv, "venv", "-q", "--python", "3.12", venv],
+        [uv, "pip", "install", "-q", "--python", venv, "-r", str(root / "requirements.txt")],
+    ):
+        r = subprocess.run(
+            argv,
+            env=env,
+            capture_output=True,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if r.returncode != 0:
+            print(f"  uv {argv[1]} failed: {r.stderr.decode(errors='replace').strip()}")
+            return False
+    return True
+
+
+def work_folder() -> Path:
+    """The run's folder: the sample projects and ``U3K_HOME``. Paths inside it show up in the
+    images (Find in Files, the diff bar, the Problems pane), so on Windows it is
+    ``%PUBLIC%\\Documents\\u3k-screenshots`` — unlike the temporary folder it names no user —
+    emptied first (what a previous run could not delete); elsewhere a temporary folder."""
+    public = os.environ.get("PUBLIC")
+    if public and (Path(public) / "Documents").is_dir():
+        folder = Path(public) / "Documents" / "u3k-screenshots"
+        remove_tree(folder)
+        if not folder.exists():
+            folder.mkdir()
+            return folder
+    return Path(tempfile.mkdtemp(prefix="u3k-shots-"))
+
+
+def remove_tree(folder: Path) -> None:
+    """Delete ``folder`` incl. read-only files (git objects); what is in use stays."""
+    import stat
+
+    def force(fn: Callable[..., Any], path: str, _exc: BaseException) -> None:
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            fn(path)
+        except OSError:
+            pass
+
+    if folder.exists():
+        shutil.rmtree(folder, onexc=force)
+
+
+def make_tutorial_project(home: Path, git: str | None) -> tuple[Path, bool]:
+    """The tutorial project, made the way Help: Create Tutorial Project… makes it, with a
+    .venv: ``(folder, Django installed)``."""
+    import asyncio
+
+    from untitled3000.core.paths import normalize_path
+    from untitled3000.services import tutorial
+    from untitled3000.services.git import GitRunner
+
+    runner = GitRunner(git) if git else None
+    created = asyncio.run(tutorial.create_tutorial_project(home, runner))
+    if created.git_error:
+        print(f"  the tutorial project has no git history: {created.git_error}")
+    root = normalize_path(created.root)
+    return root, make_venv(root)
+
+
+def _find(view: EditorView, needle: str, nth: int = 0) -> tuple[int, int]:
+    """(line, byte column) of the ``nth`` occurrence of ``needle`` in the view's text."""
+    text = view.GetText()
+    i = -1
+    for _ in range(nth + 1):
+        i = text.index(needle, i + 1)
+    start = text.rfind("\n", 0, i) + 1
+    return text.count("\n", 0, i), len(text[start:i].encode("utf-8"))
+
+
+def _at(s: Studio, view: EditorView, needle: str, offset: int = 0, *, top: int = 0) -> int:
+    """Caret ``offset`` bytes into the first ``needle``, the view scrolled to ``top``;
+    returns the line."""
+    line, col = _find(view, needle)
+    pos = view.PositionFromLine(line) + col + offset
+    view.SetSelection(pos, pos)
+    view.SetFirstVisibleLine(top)
+    s.frame._on_caret_moved(view)  # pyright: ignore[reportPrivateUsage]
+    return line
+
+
+def _edit_on_disk(s: Studio, rel: str, changes: list[tuple[str, str]]) -> None:
+    """Replace text in a project file on disk (every occurrence; skipped when already done)
+    and wait until an open tab of it has reloaded."""
+    path = s.path(rel)
+    text = path.read_text(encoding="utf-8")
+    new = text
+    for old, repl in changes:
+        new = new.replace(old, repl)
+    if new == text:
+        return
+    path.write_bytes(new.encode("utf-8"))
+    view = s.frame.find_view(path)
+    if view is not None:
+        wait(lambda: view.GetText() == new, f"{rel} to reload", 10)
+
+
+def _step_net(s: Studio) -> None:
+    """Multiple cursors: ``cents`` → ``net`` in with_vat (Ctrl+D twice, type, save)."""
+    _edit_on_disk(
+        s,
+        "books/pricing.py",
+        [("def with_vat(cents: int", "def with_vat(net: int"), ("round(cents *", "round(net *")],
+    )
+
+
+def _step_ruff_fix(s: Studio) -> None:
+    """Code actions: ruff's *Remove unused import* in books/views.py (then save)."""
+    _edit_on_disk(s, "books/views.py", [("from django.http import HttpResponse\n", "")])
+
+
+def _step_rename(s: Studio) -> None:
+    """F2 on with_vat → gross_price: the definition and every use (tests included)."""
+    _step_net(s)
+    _step_ruff_fix(s)
+    _edit_on_disk(s, "books/pricing.py", [("def with_vat(", "def gross_price(")])
+    _edit_on_disk(s, "books/views.py", [("with_vat", "gross_price")])
+    _edit_on_disk(
+        s,
+        "tests/test_pricing.py",
+        [
+            ("format_price, with_vat", "format_price, gross_price"),
+            ("assert with_vat(", "assert gross_price("),
+        ],
+    )
+
+
+def _git_pane(s: Studio, rels: list[str]) -> Any:
+    """Show the Changes pane and wait until git reported ``rels``."""
+    s.show_pane("outline", False)
+    s.show_pane("git")
+    pane = s.frame.git_pane
+    wait(lambda: pane.built and pane.state is not None, "the Changes pane", 15)
+
+    def listed() -> bool:
+        st = pane.state
+        status = st.status if st is not None else None
+        return status is not None and all(status.get(rel) is not None for rel in rels)
+
+    wait(listed, "git status", 15)
+    return pane
+
+
+def _commit(s: Studio) -> None:
+    """The Git chapter ends with a commit (stage every file, Ctrl+Enter in the pane)."""
+    pane = s.frame.git_pane
+    st = pane.state if pane.built else None
+    if st is None or st.status is None or not any(st.status.get(r) for r in _CHANGED):
+        return
+    for rel in _CHANGED:
+        s.open(rel)
+        s.run("git.stage_file")
+    wait(lambda: all(_staged(pane, r) for r in _CHANGED), "everything staged", 15)
+    pane.message.SetValue(COMMIT_MESSAGE)
+    pane.commit()
+
+    def committed() -> bool:
+        st = pane.state
+        return (
+            st is not None and st.status is not None and not any(st.status.get(r) for r in _CHANGED)
+        )
+
+    wait(committed, "the commit", 15)
+
+
+_CHANGED = ["books/pricing.py", "books/views.py", "tests/test_pricing.py"]
+
+
+def _staged(pane: Any, rel: str) -> bool:
+    st = pane.state
+    entry = st.status.get(rel) if st is not None and st.status is not None else None
+    return entry is not None and getattr(entry, "index", " ") not in (" ", ".", "?")
+
+
+@shot(
+    "tutorial-project",
+    "the Bookshelf project: Files tree, Outline, books/models.py",
+    project=TUTORIAL,
+)
+def t_project(s: Studio) -> wx.Image:
+    view = s.open("books/models.py")
+    _at(s, view, "class Book", 6)
+    wait(lambda: bool(s.frame.outline.symbols), "the outline")
+    s.ready()
+    return s.grab()
+
+
+@shot("tutorial-goto-symbol", "Goto Anything with @: the symbols of models.py", project=TUTORIAL)
+def t_goto_symbol(s: Studio) -> wx.Image:
+    view = s.open("books/models.py")
+    s.caret(view, 0)
+    s.run("goto.anything", {"initial": "@"})
+    panel = s.frame.quick_panel()
+    wait(lambda: panel.IsShown() and len(panel.results) >= 5, "the symbols")
+    s.ready(0.6)
+    try:
+        img = s.grab()
+        rect = s.paste_window(img, panel)
+    finally:
+        panel.dismiss()
+    settle(0.3)
+    return crop(img, rect, s.frame.FromDIP(24))
+
+
+@shot("tutorial-multi-cursor", "two selections of cents made with Ctrl+D", project=TUTORIAL)
+def t_multi_cursor(s: Studio) -> wx.Image:
+    view = s.open("books/pricing.py")
+    if "with_vat(cents" not in view.GetText():
+        raise Skip("books/pricing.py was changed already (run the tutorial shots in order)")
+    _at(s, view, "cents: int, rate", 2)
+    s.run("editor.add_next_occurrence")
+    s.run("editor.add_next_occurrence")
+    wait(lambda: view.GetSelections() == 2, "two selections")
+    try:
+        s.ready()
+        region = s.rect_of(s.frame.center)
+        region.height = min(region.height, s.frame.FromDIP(300))
+        return crop(s.grab(), region)
+    finally:
+        s.run("editor.single_selection")
+        _step_net(s)
+
+
+@shot("tutorial-find-in-files", "Find in Files: with_vat in three files", project=TUTORIAL)
+def t_find_in_files(s: Studio) -> wx.Image:
+    frame = s.frame
+    view = s.open("books/views.py")
+    s.caret(view, 0)
+    s.run("find.in_files")
+    panel = frame.find_panel
+    try:
+        panel.find_text.SetValue("with_vat")
+        panel.where_text.SetValue("")
+        panel.find_in_files()
+        wait(lambda: "matches in" in frame.find_results.GetText(), "the search", 20)
+        s.ready()
+        results = s.pane_rect("find_results")
+        top = s.rect_of(panel).y
+        return crop(s.grab(), wx.Rect(0, top, results.Right + 1, results.Bottom - top + 1))
+    finally:
+        s.run("find.close")
+        s.show_pane("find_results", False)
+        settle()
+
+
+@shot(
+    "tutorial-completion",
+    "completion after book. in a Django view",
+    "lsp",
+    "django",
+    project=TUTORIAL,
+)
+def t_completion(s: Studio) -> wx.Image:
+    frame = s.frame
+    view = s.open("books/views.py")
+    if not s.wait_lsp(view):
+        raise Skip("no Python language server running")
+    line, _ = _find(view, "    price = format_price")
+    pos = view.GetLineEndPosition(line)
+    view.SetSelection(pos, pos)
+    view.AddText("\n    book.")
+    feats = frame.lsp.features
+    try:
+        s.run("lsp.complete")
+        wait(feats.completion_visible, "the completion list", 30)
+        popup = feats.popup()
+        settle(1.0)  # the documentation box of the first entry
+        s.ready()
+        img = s.grab()
+        rect = s.paste_window(img, popup)
+        center = s.rect_of(frame.center)
+        region = wx.Rect(center.x, center.y, 1, 1).Union(rect)
+        region.width = max(region.width, frame.FromDIP(640))
+        return crop(img, region, frame.FromDIP(12))
+    finally:
+        feats.dismiss()
+        while view.dirty and view.CanUndo():
+            view.Undo()
+
+
+def _popup_child(win: wx.Window) -> wx.Window | None:
+    """A shown popup window among ``win``'s children (Scintilla's call tip)."""
+    for child in win.GetChildren():
+        if child.IsShown() and isinstance(child, wx.PopupWindow | wx.TopLevelWindow):
+            return child
+    return None
+
+
+@shot(
+    "tutorial-hover",
+    "the hover tip of gross_price's predecessor with_vat",
+    "lsp",
+    "django",
+    project=TUTORIAL,
+)
+def t_hover(s: Studio) -> wx.Image:
+    frame = s.frame
+    _step_net(s)
+    view = s.open("books/views.py")
+    if not s.wait_lsp(view):
+        raise Skip("no Python language server running")
+    _at(s, view, "with_vat(book", 3)
+    for _ in range(4):  # the server may still be busy with the files changed on disk
+        s.run("lsp.hover")
+        if pump(view.CallTipActive, 8.0):
+            break
+    wait(view.CallTipActive, "the hover tip", 1)
+    wait(lambda: _popup_child(view) is not None, "the tip window", 5)
+    tip = _popup_child(view)
+    assert tip is not None
+    s.ready(0.6)
+    try:
+        img = s.grab()
+        rect = s.rect_of(tip)
+        img.Paste(
+            grab_hwnd(int(tip.GetHandle()), tip.GetSize(), client_only=False, fallback=tip),
+            rect.x,
+            rect.y,
+        )
+        center = s.rect_of(frame.center)
+        region = wx.Rect(center.x, center.y, 1, 1).Union(rect)
+        region.width = max(region.width, frame.FromDIP(640))
+        return crop(img, region, frame.FromDIP(12))
+    finally:
+        view.CallTipCancel()
+
+
+@shot(
+    "tutorial-code-action",
+    "ruff's quick fix for an unused import (Ctrl+.)",
+    "lsp",
+    project=TUTORIAL,
+)
+def t_code_action(s: Studio) -> wx.Image:
+    frame = s.frame
+    view = s.open("books/views.py")
+    if "import HttpResponse" not in view.GetText():
+        raise Skip("books/views.py was fixed already (run the tutorial shots in order)")
+    if not s.wait_lsp(view):
+        raise Skip("no Python language server running")
+    _at(s, view, "HttpResponse", 4)
+    doc = view.lsp_doc
+    assert doc is not None
+    store = doc.project.store
+    wait(lambda: any("HttpResponse" in d.message for d in store.get(doc.uri)), "ruff's warning", 30)
+    s.run("lsp.code_actions")
+    panel = frame.quick_panel()
+    try:
+        wait(lambda: panel.IsShown() and bool(panel.results), "the code actions", 20)
+        s.ready(0.6)
+        img = s.grab()
+        rect = s.paste_window(img, panel)
+        center = s.rect_of(frame.center)
+        region = wx.Rect(center.x, center.y, center.width, 1).Union(rect)
+        region.height = max(region.height, frame.FromDIP(260))
+        return crop(img, region)
+    finally:
+        panel.dismiss()
+        settle(0.3)
+        _step_ruff_fix(s)
+
+
+@shot(
+    "tutorial-git",
+    "the Changes pane, change bars and inline blame after the rename",
+    "git",
+    project=TUTORIAL,
+)
+def t_git(s: Studio) -> wx.Image:
+    frame = s.frame
+    _step_rename(s)
+    s.run("git.blame_toggle")
+    try:
+        s.open("books/pricing.py")
+        pane = _git_pane(s, _CHANGED)
+        s.run("git.stage_file")
+        wait(lambda: _staged(pane, "books/pricing.py"), "pricing.py staged", 15)
+        view = s.open("books/views.py")
+        _at(s, view, "    price = ", 4)  # a short changed line: its blame fits beside it
+        wait(
+            lambda: view.git_doc is not None and view.git_doc.computed == view.change_counter,
+            "the gutter",
+        )
+        settle(2.0)  # the blame of the caret line, the file tree's colours
+        s.ready()
+        files, git = s.pane_rect("files"), s.pane_rect("git")
+        center = s.rect_of(frame.center)
+        right = center.x + min(center.width, frame.FromDIP(820))
+        top = min(files.y, git.y)
+        return crop(s.grab(), wx.Rect(0, top, right, git.Bottom - top + 1))
+    finally:
+        s.run("git.blame_toggle")
+        _commit(s)
+        s.show_pane("git", False)
+        s.show_pane("outline")
+
+
+@shot(
+    "tutorial-debug",
+    "paused at a breakpoint in a view while pytest runs",
+    "django",
+    project=TUTORIAL,
+)
+def t_debug(s: Studio) -> wx.Image:
+    frame = s.frame
+    _step_rename(s)
+    view = s.open("books/views.py")
+    _at(s, view, "    rows = ", 4)
+    s.run("debug.toggle_breakpoint")
+    dbg = frame.debug
+    try:
+        s.open("tests/test_views.py")
+        s.run("debug.start", {"name": "pytest: Current File"})
+        wait(lambda: dbg.stopped, "the breakpoint", 120)
+        wait(lambda: frame.active_view() is view, "views.py at the breakpoint", 10)
+        tree = dbg.panes.variables.vt.tree
+
+        def has_locals() -> bool:
+            root = tree.GetRootItem()
+            return root.IsOk() and tree.GetCount() > 3
+
+        wait(has_locals, "the variables", 20)
+        settle(1.5)
+        s.ready()
+        return s.grab()
+    finally:
+        if dbg.alive:
+            s.run("debug.stop")
+            wait(lambda: not dbg.alive, "the debug session to end", 20)
+        v = s.open("books/views.py")
+        _at(s, v, "    rows = ", 4)
+        s.run("debug.toggle_breakpoint")
+        settle(0.5)
+
+
+def _plain(text: str) -> str:
+    import re
+
+    return re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07", "", text)
+
+
+@shot(
+    "tutorial-terminal",
+    "PowerShell in the Terminal pane running the tests",
+    "django",
+    project=TUTORIAL,
+)
+def t_terminal(s: Studio) -> wx.Image:
+    from untitled3000 import platform
+
+    if not platform.IS_WINDOWS:
+        raise Skip("the shot uses PowerShell")
+    mgr = s.frame.ext.get("terminal")
+    out: list[str] = []
+    original = mgr._output  # pyright: ignore[reportPrivateUsage]
+
+    def tap(t: Any, text: str) -> None:
+        out.append(text)
+        original(t, text)
+
+    mgr._output = tap  # pyright: ignore[reportPrivateUsage]
+    term = None
+    try:
+        term = mgr.new_terminal("powershell", focus=False)
+        assert term is not None
+        wait(lambda: _plain("".join(out)).count("PS bookshelf>") >= 1, "the prompt", 40)
+        mgr.page_input(term.id, ".venv\\Scripts\\python -m pytest\r")
+        wait(lambda: " passed" in _plain("".join(out)), "the tests", 90)
+        wait(lambda: _plain("".join(out)).count("PS bookshelf>") >= 2, "the prompt again", 20)
+        settle(1.0)
+        s.ready()
+        return crop(s.grab(), s.pane_rect("terminal"))
+    finally:
+        del mgr._output  # pyright: ignore[reportPrivateUsage]
+        if term is not None:
+            s.run("terminal.kill")
+            settle(0.5)
+        s.show_pane("terminal", False)
+
+
+def _docker_state(s: Studio) -> list[str]:
+    """A fake docker (tests/fake_docker.py) answering for the Bookshelf services."""
+    import json
+
+    root = str(s.project)
+    bind = [{"type": "bind", "source": root, "target": "/app", "bind": {}}]
+    config = {
+        "name": "bookshelf",
+        "services": {
+            "web": {
+                "build": {"context": root},
+                "image": "bookshelf-web",
+                "working_dir": "/app",
+                "command": ["python", "manage.py", "runserver", "0.0.0.0:8000"],
+                "volumes": bind,
+                "ports": [
+                    {
+                        "mode": "ingress",
+                        "host_ip": "127.0.0.1",
+                        "target": 8000,
+                        "published": "8000",
+                        "protocol": "tcp",
+                    }
+                ],
+            },
+            "db": {"image": "postgres:18-alpine"},
+        },
+    }
+    rows = [
+        {
+            "Name": "bookshelf-web-1",
+            "Service": "web",
+            "State": "running",
+            "Health": "",
+            "ExitCode": 0,
+            "Status": "Up 2 minutes",
+            "Publishers": [
+                {"URL": "127.0.0.1", "TargetPort": 8000, "PublishedPort": 8000, "Protocol": "tcp"}
+            ],
+        },
+        {
+            "Name": "bookshelf-db-1",
+            "Service": "db",
+            "State": "running",
+            "Health": "healthy",
+            "ExitCode": 0,
+            "Status": "Up 2 minutes (healthy)",
+            "Publishers": [],
+        },
+    ]
+    version = {"Client": {"Version": "28.4.0"}, "Server": {"Version": "28.4.0"}}
+    responses = {
+        "version --format json": {"stdout": json.dumps(version)},
+        "compose version --short": {"stdout": "2.39.4\n"},
+        "compose config --format json": {"stdout": json.dumps(config)},
+        "compose ps --all --format json": {"stdout": "".join(json.dumps(r) + "\n" for r in rows)},
+        "compose events --json": {"lines": ["noise"], "delay": 0.2, "forever": True},
+        "compose logs -f --tail 500 --no-color web": {
+            "lines": WEB_LOG,
+            "delay": 0.01,
+            "hold": 600,
+        },
+    }
+    state = s.project.parent / "docker-state.json"
+    state.write_text(json.dumps({"responses": responses}), encoding="utf-8")
+    return [sys.executable, str(ROOT / "tests" / "fake_docker.py"), str(state)]
+
+
+@shot("tutorial-docker", "the Docker pane: services, and the web service's logs", project=TUTORIAL)
+def t_docker(s: Studio) -> wx.Image:
+    d = s.frame.ext.get("docker")
+    d.docker_command = _docker_state(s)
+    try:
+        if not d.pane_shown():
+            s.run("docker.toggle_pane")
+        st = d.current()
+        wait(lambda: st is not None and st.state == "ready", "the Docker pane", 20)
+        info = s.frame.panes.pane("docker")  # taller: room for the log
+        info.MinSize(s.frame.FromDIP(wx.Size(700, 400)))
+        s.frame.panes.mgr.Update()
+        info.MinSize(wx.Size(-1, -1))
+        s.run("docker.show_logs", {"service": "web"})
+        wait(lambda: "web" in d.pane.logs, "the log tab", 10)
+        settle(1.5)
+        s.ready()
+        return crop(s.grab(), s.pane_rect("docker"))
+    finally:
+        if d.pane_shown():
+            s.run("docker.toggle_pane")
+        settle(0.5)
+
+
+@contextmanager
+def _claude(s: Studio) -> Iterator[Any]:
+    """A Claude Code target of the project with a connected fake client (tests/fake_claude.py,
+    no real Claude Code, no model): the editor's side of the bridge is real."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from tests.fake_claude import FakeClaude
+
+    from untitled3000.core.claude_target import make_target
+
+    registry = s.frame.ext.get("claude_targets")
+    registry.add(make_target(s.project, "t1"))
+    current = registry.get("t1")
+    assert current is not None and current.bridge is not None
+    client = FakeClaude()
+    client.connect(current.bridge.port, current.bridge.auth_token)
+    client.initialize()
+    service = s.frame.ext.get("claude_bridge")
+    wait(service.connected_here, "the fake Claude Code to connect", 10)
+    try:
+        yield client
+    finally:
+        client.close()
+        registry.remove("t1")
+        settle(0.5)
+
+
+@shot("tutorial-claude-menu", "right-click ▸ Claude: the prompt presets", "menus", project=TUTORIAL)
+def t_claude_menu(s: Studio) -> wx.Image:
+    from untitled3000.ui import editor_menu
+
+    frame = s.frame
+    _step_rename(s)
+    view = s.open("books/views.py")
+    line = _at(s, view, "    books = ", 8)
+    s.ready()
+    with _claude(s):
+        p = view.PointFromPosition(view.PositionFromLine(line) + 12)
+        pos = wx.Point(p.x, p.y + view.TextHeight(line) // 2)
+        with menu_at(view, pos):
+            img, menu = s.grab_with_menu(
+                lambda: editor_menu.show(frame, view, pos), keys=("up", "right")
+            )
+        center = s.rect_of(frame.center)
+        region = wx.Rect(center.x, center.y, 1, 1).Union(menu)
+        return crop(img, region, frame.FromDIP(12))
+
+
+@shot("tutorial-claude-diff", "a change proposed by Claude Code in a diff tab", project=TUTORIAL)
+def t_claude_diff(s: Studio) -> wx.Image:
+    _step_rename(s)
+    path = s.path("books/views.py")
+    s.open("books/views.py")
+    service = s.frame.ext.get("claude_bridge")
+    with _claude(s) as client:
+        fut = client.call_async(
+            "openDiff",
+            {
+                "old_file_path": str(path),
+                "new_file_path": str(path),
+                "new_file_contents": CLAUDE_VIEWS,
+                "tab_name": "✻ [Claude Code] views.py (4f2a1c) ⧉",
+            },
+        )
+        try:
+            wait(lambda: service.active_diff() is not None, "the diff tab", 10)
+            s.ready(0.8)
+            return s.grab()
+        finally:
+            if service.active_diff() is not None:
+                service.reject_active_diff()
+            pump(fut.done, 5)
+
+
+@shot(
+    "tutorial-markdown",
+    "README.md side by side with its Mermaid diagram",
+    "webview",
+    project=TUTORIAL,
+)
+def t_markdown(s: Studio) -> wx.Image:
+    page = _readme(s)
+    if page.md_shown != "preview":
+        s.run("markdown.toggle_preview")
+    try:
+        _wait_preview(s, page)
+        page.preview.scroll_to_fragment("how-a-request-flows")
+        settle(0.8)
+        s.ready()
+        return crop(s.grab(), s.rect_of(s.frame.center))
+    finally:
+        s.run("markdown.toggle_preview")
+        settle()
+
+
+@shot("tutorial-light-theme", "the light theme", project=TUTORIAL, theme="light")
+def t_light(s: Studio) -> wx.Image:
+    view = s.open("books/models.py")
+    _at(s, view, "class Book", 6)
+    wait(lambda: bool(s.frame.outline.symbols), "the outline", 20)
+    s.ready(1.0)
+    return s.grab()
+
+
+def _settings_tab(frame: Any) -> Callable[[], bool]:
+    def shown() -> bool:
+        v = frame.active_view()
+        return (
+            v is not None and v.buffer.path is not None and v.buffer.path.name == "settings.jsonc"
+        )
+
+    return shown
+
+
+@shot("tutorial-settings", "a misspelt setting reported in the Problems pane", project=TUTORIAL)
+def t_settings(s: Studio) -> wx.Image:
+    frame = s.frame
+    s.run("preferences.open_user_settings")
+    wait(_settings_tab(frame), "the settings file")
+    view = frame.active_view()
+    assert view is not None
+    line, _ = _find(view, '"editor": {')
+    pos = view.GetLineEndPosition(line)
+    view.SetSelection(pos, pos)
+    view.AddText('\n    "font_sise": 13,')
+    try:
+        s.run("file.save")
+        store = s.app.settings_problems.store
+        wait(
+            lambda: any("font_sise" in d.message for uri in store.uris() for d in store.get(uri)),
+            "the settings problem",
+            20,
+        )
+        s.run("view.show_problems")
+        wait(lambda: bool(frame.problems.rows), "the Problems pane")
+        s.caret(view, line + 1, 6)
+        s.ready(1.0)
+        center = s.rect_of(frame.center)
+        problems = s.pane_rect("problems")
+        top = center.y
+        y = s.rect_of(view).y + view.PointFromPosition(view.PositionFromLine(line + 8)).y
+        img = s.grab()
+        top_part = crop(img, wx.Rect(0, top, problems.Right + 1, y - top))
+        bottom = crop(img, wx.Rect(0, problems.y, problems.Right + 1, problems.height))
+        out = wx.Image(top_part.GetWidth(), top_part.GetHeight() + bottom.GetHeight())
+        out.Paste(top_part, 0, 0)
+        out.Paste(bottom, 0, top_part.GetHeight())
+        return out
+    finally:
+        while view.dirty and view.CanUndo():
+            view.Undo()
+        line_text = view.GetLine(line + 1)
+        if "font_sise" in line_text:
+            view.SetSelection(view.PositionFromLine(line + 1), view.PositionFromLine(line + 2))
+            view.ReplaceSelection("")
+        s.run("file.save")
+        s.show_pane("problems", False)
+        s.run("tab.close")
+        settle()
+
+
 # -- running ------------------------------------------------------------------------------------
 def start_editor(project: Path) -> tuple[wx.App, Application, MainFrame]:
     from untitled3000.ui.app import Application, apply_native_appearance, configure_wx
@@ -894,16 +1721,27 @@ def start_editor(project: Path) -> tuple[wx.App, Application, MainFrame]:
     return wx_app, app, frame
 
 
-def prepare_tree(s: Studio) -> None:
-    sb = s.frame.sidebar
-    wait(lambda: sb is not None and sb.find_item(s.path("shapes")) is not None, "the file tree")
-    assert sb is not None
-    for rel in ("shapes", "tests"):
-        item = sb.find_item(s.path(rel))
-        assert item is not None
-        sb.tree.Expand(item)
-    wait(lambda: sb.find_item(s.path("shapes/geometry.py")) is not None, "shapes/ expanded")
-    wait(lambda: sb.find_item(s.path("tests/test_geometry.py")) is not None, "tests/ expanded")
+def prepare_tree(
+    s: Studio,
+    folders: tuple[str, ...] = ("shapes", "tests"),
+    files: tuple[str, ...] = ("shapes/geometry.py", "tests/test_geometry.py"),
+) -> None:
+    """Expand ``folders`` of the file tree (in order: a sub-folder after its parent) and wait
+    until ``files`` are listed."""
+
+    def tree() -> Any:
+        return s.frame.sidebar
+
+    wait(
+        lambda: tree() is not None and tree().find_item(s.path(folders[0])) is not None,
+        "the file tree",
+    )
+    for rel in folders:
+        wait(lambda rel=rel: tree().find_item(s.path(rel)) is not None, f"{rel} in the tree")
+        item = tree().find_item(s.path(rel))
+        tree().tree.Expand(item)
+    for rel in files:
+        wait(lambda rel=rel: tree().find_item(s.path(rel)) is not None, f"{rel} in the tree")
 
 
 def run(names: list[str], *, theme: str = "dark", out: Path = IMAGES) -> int:
@@ -912,13 +1750,37 @@ def run(names: list[str], *, theme: str = "dark", out: Path = IMAGES) -> int:
     if unknown:
         print(f"unknown shots: {', '.join(sorted(unknown))} (see --list)")
         return 2
+    # one editor per theme and sample project, each started with that project and theme
+    # (the native controls follow the theme only from the start): the first group here,
+    # the others in further runs of this tool
+    groups: dict[tuple[str, str], list[Shot]] = {}
+    for sh in chosen:
+        groups.setdefault((sh.theme or theme, sh.project), []).append(sh)
+    failed = 0
+    for i, ((group_theme, project), shots) in enumerate(groups.items()):
+        if i == 0 and group_theme == theme:
+            failed |= run_shots(shots, theme=theme, out=out) != 0
+            continue
+        names = [sh.name for sh in shots]
+        print(f"-- {project}, theme {group_theme}: a further run")
+        argv = [sys.executable, __file__, "--theme", group_theme, "--out", str(out), *names]
+        failed |= subprocess.run(argv, check=False).returncode != 0
+    return 1 if failed else 0
+
+
+def run_shots(chosen: list[Shot], *, theme: str, out: Path) -> int:
     from untitled3000 import platform
 
-    home = Path(tempfile.mkdtemp(prefix="u3k-shots-"))
+    home = work_folder()
     os.environ["U3K_HOME"] = str(home / "home")
     os.environ.update(git_env(home))
     git = shutil.which("git")
-    project = make_project(home, git)
+    tutorial = chosen[0].project == TUTORIAL
+    django = False
+    if tutorial:
+        project, django = make_tutorial_project(home, git)
+    else:
+        project = make_project(home, git)
     SETTINGS["theme"] = f"untitled-{theme}"
     SETTINGS["ui"] = {"dark_mode": "on" if theme == "dark" else "off"}
     write_settings(home / "home" / "config")
@@ -926,11 +1788,13 @@ def run(names: list[str], *, theme: str = "dark", out: Path = IMAGES) -> int:
 
     wx_app, app, frame = start_editor(project)
     s = Studio(app, frame, project, has_git=git is not None)
+    s.current, s.django = chosen[0].project, django
     have = {
         "git": git is not None,
         "webview": webview_available(),
         "menus": platform.IS_WINDOWS,
         "lsp": True,  # decided by the shot (the servers must answer)
+        "django": django,  # the tutorial project's .venv
     }
     scale = frame.GetDPIScaleFactor()
     print(f"display scale {scale:.2f} ({round(96 * scale)} dpi); images in physical pixels")
@@ -938,8 +1802,16 @@ def run(names: list[str], *, theme: str = "dark", out: Path = IMAGES) -> int:
         print("  note: the committed images are made at 100 % scaling")
     failed = 0
     try:
-        prepare_tree(s)
-        view = _geometry(s)
+        if tutorial:
+            prepare_tree(
+                s, ("books", "config", "tests"), ("books/models.py", "tests/test_views.py")
+            )
+            view = s.open("books/models.py")
+            s.caret(view, 0)
+            print(f"tutorial project: Django {'installed' if django else 'missing'}")
+        else:
+            prepare_tree(s)
+            view = _geometry(s)
         if s.has_git:
             wait(lambda: s.frame.git.started, "git", 15)
         s.lsp_ready = s.wait_lsp(view)
@@ -976,7 +1848,7 @@ def run(names: list[str], *, theme: str = "dark", out: Path = IMAGES) -> int:
         settle(0.3)
         app.shutdown()
         wx_app.ExitMainLoop()
-        shutil.rmtree(home, ignore_errors=True)  # WebView2 may still hold its profile
+        remove_tree(home)  # WebView2 may still hold its profile: the next run removes it
     return 1 if failed else 0
 
 
@@ -994,7 +1866,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         for sh in SHOTS:
             needs = f"  [needs {', '.join(sh.needs)}]" if sh.needs else ""
-            print(f"{sh.name:24} {sh.what}{needs}")
+            where = f"  ({sh.project}{', ' + sh.theme if sh.theme else ''})"
+            print(f"{sh.name:24} {sh.what}{needs}{where}")
         return 0
     return run(args.shots, theme=args.theme, out=args.out)
 

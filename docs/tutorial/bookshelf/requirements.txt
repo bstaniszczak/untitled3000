@@ -1,0 +1,8 @@
+# What the Docker image installs (pinned). Locally: python -m venv .venv, then
+# pip install -r requirements.txt inside it, or `uv sync` (reads pyproject.toml).
+django==6.1.3
+psycopg[binary]==3.3.9
+debugpy==1.8.22
+pytest==9.2.0
+pytest-django==4.14.0
+django-stubs==6.1.2  # types for the language server (basedpyright)
