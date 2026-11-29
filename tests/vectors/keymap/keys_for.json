@@ -1,0 +1,230 @@
+{
+  "description": "Reverse lookup for menus: the highest-priority key sequence bound to the command with exactly these args (missing args = {}), or null.",
+  "cases": [
+    {
+      "id": "user_wins",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+shift+p"
+              ],
+              "command": "palette.show"
+            },
+            {
+              "keys": [
+                "ctrl+1"
+              ],
+              "command": "view.focus_group",
+              "args": {
+                "group": 0
+              }
+            },
+            {
+              "keys": [
+                "ctrl+2"
+              ],
+              "command": "view.focus_group",
+              "args": {
+                "group": 1
+              }
+            }
+          ],
+          "user": [
+            {
+              "keys": [
+                "f1"
+              ],
+              "command": "palette.show"
+            }
+          ]
+        },
+        "command": "palette.show"
+      },
+      "expected": [
+        "f1"
+      ]
+    },
+    {
+      "id": "exact_args",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+shift+p"
+              ],
+              "command": "palette.show"
+            },
+            {
+              "keys": [
+                "ctrl+1"
+              ],
+              "command": "view.focus_group",
+              "args": {
+                "group": 0
+              }
+            },
+            {
+              "keys": [
+                "ctrl+2"
+              ],
+              "command": "view.focus_group",
+              "args": {
+                "group": 1
+              }
+            }
+          ],
+          "user": [
+            {
+              "keys": [
+                "f1"
+              ],
+              "command": "palette.show"
+            }
+          ]
+        },
+        "command": "view.focus_group",
+        "args": {
+          "group": 1
+        }
+      },
+      "expected": [
+        "ctrl+2"
+      ]
+    },
+    {
+      "id": "args_required",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+shift+p"
+              ],
+              "command": "palette.show"
+            },
+            {
+              "keys": [
+                "ctrl+1"
+              ],
+              "command": "view.focus_group",
+              "args": {
+                "group": 0
+              }
+            },
+            {
+              "keys": [
+                "ctrl+2"
+              ],
+              "command": "view.focus_group",
+              "args": {
+                "group": 1
+              }
+            }
+          ],
+          "user": [
+            {
+              "keys": [
+                "f1"
+              ],
+              "command": "palette.show"
+            }
+          ]
+        },
+        "command": "view.focus_group"
+      },
+      "expected": null
+    },
+    {
+      "id": "args_must_match",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+shift+p"
+              ],
+              "command": "palette.show"
+            },
+            {
+              "keys": [
+                "ctrl+1"
+              ],
+              "command": "view.focus_group",
+              "args": {
+                "group": 0
+              }
+            },
+            {
+              "keys": [
+                "ctrl+2"
+              ],
+              "command": "view.focus_group",
+              "args": {
+                "group": 1
+              }
+            }
+          ],
+          "user": [
+            {
+              "keys": [
+                "f1"
+              ],
+              "command": "palette.show"
+            }
+          ]
+        },
+        "command": "view.focus_group",
+        "args": {
+          "group": 7
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "unbound",
+      "input": {
+        "layers": {
+          "default": [
+            {
+              "keys": [
+                "ctrl+shift+p"
+              ],
+              "command": "palette.show"
+            },
+            {
+              "keys": [
+                "ctrl+1"
+              ],
+              "command": "view.focus_group",
+              "args": {
+                "group": 0
+              }
+            },
+            {
+              "keys": [
+                "ctrl+2"
+              ],
+              "command": "view.focus_group",
+              "args": {
+                "group": 1
+              }
+            }
+          ],
+          "user": [
+            {
+              "keys": [
+                "f1"
+              ],
+              "command": "palette.show"
+            }
+          ]
+        },
+        "command": "nope"
+      },
+      "expected": null
+    }
+  ]
+}

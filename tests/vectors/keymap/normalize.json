@@ -1,0 +1,203 @@
+{
+  "description": "Key normalisation: lower case, aliases resolved, modifiers in the order ctrl, alt, shift, super; the last part is the key ('ctrl++' is Ctrl and the + key). Result: {key} or {error} (empty_key, bad_key, unknown_modifier).",
+  "cases": [
+    {
+      "id": "upper_case",
+      "input": {
+        "key": "Ctrl+Shift+P"
+      },
+      "expected": {
+        "key": "ctrl+shift+p"
+      }
+    },
+    {
+      "id": "modifier_order",
+      "input": {
+        "key": "shift+ctrl+p"
+      },
+      "expected": {
+        "key": "ctrl+shift+p"
+      }
+    },
+    {
+      "id": "modifier_order_alt",
+      "input": {
+        "key": "alt+ctrl+up"
+      },
+      "expected": {
+        "key": "ctrl+alt+up"
+      }
+    },
+    {
+      "id": "all_modifiers",
+      "input": {
+        "key": "super+shift+alt+ctrl+x"
+      },
+      "expected": {
+        "key": "ctrl+alt+shift+super+x"
+      }
+    },
+    {
+      "id": "duplicate_modifier",
+      "input": {
+        "key": "ctrl+ctrl+x"
+      },
+      "expected": {
+        "key": "ctrl+x"
+      }
+    },
+    {
+      "id": "function_key",
+      "input": {
+        "key": "F5"
+      },
+      "expected": {
+        "key": "f5"
+      }
+    },
+    {
+      "id": "plus_key",
+      "input": {
+        "key": "ctrl++"
+      },
+      "expected": {
+        "key": "ctrl++"
+      }
+    },
+    {
+      "id": "plus_alone",
+      "input": {
+        "key": "+"
+      },
+      "expected": {
+        "key": "+"
+      }
+    },
+    {
+      "id": "plus_alias",
+      "input": {
+        "key": "ctrl+plus"
+      },
+      "expected": {
+        "key": "ctrl++"
+      }
+    },
+    {
+      "id": "escape_alias",
+      "input": {
+        "key": "Esc"
+      },
+      "expected": {
+        "key": "escape"
+      }
+    },
+    {
+      "id": "modifier_and_key_aliases",
+      "input": {
+        "key": "control+pgdn"
+      },
+      "expected": {
+        "key": "ctrl+pagedown"
+      }
+    },
+    {
+      "id": "slash",
+      "input": {
+        "key": "ctrl+/"
+      },
+      "expected": {
+        "key": "ctrl+/"
+      }
+    },
+    {
+      "id": "cmd_is_super",
+      "input": {
+        "key": "cmd+s"
+      },
+      "expected": {
+        "key": "super+s"
+      }
+    },
+    {
+      "id": "win_is_super",
+      "input": {
+        "key": "win+e"
+      },
+      "expected": {
+        "key": "super+e"
+      }
+    },
+    {
+      "id": "option_is_alt",
+      "input": {
+        "key": "option+left"
+      },
+      "expected": {
+        "key": "alt+left"
+      }
+    },
+    {
+      "id": "return_alias",
+      "input": {
+        "key": "return"
+      },
+      "expected": {
+        "key": "enter"
+      }
+    },
+    {
+      "id": "surrounding_spaces",
+      "input": {
+        "key": "  ctrl+s  "
+      },
+      "expected": {
+        "key": "ctrl+s"
+      }
+    },
+    {
+      "id": "comma_alias",
+      "input": {
+        "key": "ctrl+comma"
+      },
+      "expected": {
+        "key": "ctrl+,"
+      }
+    },
+    {
+      "id": "empty",
+      "input": {
+        "key": ""
+      },
+      "expected": {
+        "error": "empty_key"
+      }
+    },
+    {
+      "id": "spaces_only",
+      "input": {
+        "key": "   "
+      },
+      "expected": {
+        "error": "empty_key"
+      }
+    },
+    {
+      "id": "unknown_modifier",
+      "input": {
+        "key": "hyper+x"
+      },
+      "expected": {
+        "error": "unknown_modifier"
+      }
+    },
+    {
+      "id": "missing_key",
+      "input": {
+        "key": "ctrl+"
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    }
+  ]
+}

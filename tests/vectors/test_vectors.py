@@ -7,7 +7,7 @@ with ``expected``. The files are plain JSON, so any other tool can run them too.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,15 @@ ROOT = Path(__file__).parent
 type Adapter = Callable[[dict[str, Any]], Any]
 
 
-# ------------------------------------------------------------------------------ adapters
+def _code(msg: str, table: Mapping[str, str]) -> str:
+    """The stable error code for an exception message: the first fragment it contains."""
+    for fragment, code in table.items():
+        if fragment in msg:
+            return code
+    raise AssertionError(f"no error code for message {msg!r}")
+
+
+# ------------------------------------------------------------------------------ patch_lines
 
 
 def _patch_line(pl: Any) -> dict[str, Any] | None:
@@ -68,10 +76,153 @@ def patch_lines_find(inp: dict[str, Any]) -> Any:
     return {"row": pl.row if pl is not None else None}
 
 
+# ------------------------------------------------------------------------------ fuzzy
+
+
+def fuzzy_match(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.fuzzy import fuzzy_match as match
+
+    m = match(inp["query"], inp["candidate"], path=inp.get("path", False))
+    return None if m is None else {"positions": list(m.positions)}
+
+
+def fuzzy_rank(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.fuzzy import fuzzy_filter
+
+    out = fuzzy_filter(
+        inp["query"], inp["candidates"], path=inp.get("path", False), limit=inp.get("limit")
+    )
+    return [{"text": t, "positions": list(m.positions)} for t, m in out]
+
+
+# ------------------------------------------------------------------------------ jsonc
+
+
+def jsonc_loads(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import jsonc
+
+    try:
+        return {"value": jsonc.loads(inp["text"])}
+    except jsonc.JsoncError as e:
+        code = _code(
+            e.msg, {"unterminated block comment": "unterminated_block_comment", "": "syntax"}
+        )
+        return {"error": code, "line": e.line, "column": e.col}
+
+
+def jsonc_strip(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import jsonc
+
+    return jsonc.strip_jsonc(inp["text"])
+
+
+# ------------------------------------------------------------------------------ keymap
+
+_KEY_ERRORS = {
+    "empty key": "empty_key",
+    "bad key": "bad_key",
+    "unknown modifier": "unknown_modifier",
+}
+_BINDING_ERRORS = {
+    "keymap must be a list": "not_a_list",
+    "entry must be an object": "entry_not_an_object",
+    "'keys' must be": "bad_keys",
+    "'command' must be": "bad_command",
+    "'args' must be": "bad_args",
+    "'when' must be": "bad_when",
+    **_KEY_ERRORS,
+    "": "bad_when",  # a when clause that does not parse (the parser's own message)
+}
+
+
+def keymap_normalize(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.keymap import KeymapError, normalize_key
+
+    try:
+        return {"key": normalize_key(inp["key"])}
+    except KeymapError as e:
+        return {"error": _code(str(e), _KEY_ERRORS)}
+
+
+def keymap_format(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.keymap import format_keys
+
+    return format_keys(inp["keys"], mac=inp["mac"])
+
+
+def _binding(b: Any) -> dict[str, Any]:
+    return {"keys": list(b.keys), "command": b.command, "args": dict(b.args), "when": b.when}
+
+
+def keymap_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.keymap import KeymapError, parse_bindings
+
+    try:
+        return [_binding(b) for b in parse_bindings(inp["bindings"], source="keymap")]
+    except KeymapError as e:
+        return {"error": _code(str(e), _BINDING_ERRORS)}
+
+
+def _keymap(layers: Mapping[str, Any]) -> Any:
+    from untitled3000.core.keymap import Keymap, parse_bindings
+
+    k = Keymap()
+    for name, items in layers.items():
+        k.set_layer(name, parse_bindings(items, source=name))
+    return k
+
+
+def keymap_resolve(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.keymap import KeyResolver
+
+    r = KeyResolver(_keymap(inp["layers"]))
+    out: list[dict[str, Any]] = []
+    for step in inp["steps"]:
+        res = r.feed(step["key"], step.get("context", {}))
+        b = res.binding
+        out.append(
+            {
+                "kind": res.kind,
+                "command": b.command if b else None,
+                "args": dict(b.args) if b else None,
+                "layer": b.source if b else None,
+                "sequence": list(res.sequence),
+            }
+        )
+    return out
+
+
+def keymap_keys_for(inp: dict[str, Any]) -> Any:
+    keys = _keymap(inp["layers"]).keys_for(inp["command"], inp.get("args"))
+    return None if keys is None else list(keys)
+
+
+# ------------------------------------------------------------------------------ when
+
+
+def when_evaluate(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.when import WhenError, evaluate
+
+    try:
+        return evaluate(inp["when"], inp.get("context", {}))
+    except WhenError:
+        return {"error": "syntax"}
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
     "patch_lines/find": patch_lines_find,
+    "fuzzy/match": fuzzy_match,
+    "fuzzy/rank": fuzzy_rank,
+    "jsonc/loads": jsonc_loads,
+    "jsonc/strip": jsonc_strip,
+    "keymap/normalize": keymap_normalize,
+    "keymap/format": keymap_format,
+    "keymap/parse": keymap_parse,
+    "keymap/resolve": keymap_resolve,
+    "keymap/keys_for": keymap_keys_for,
+    "when/evaluate": when_evaluate,
 }
 
 
@@ -119,3 +270,10 @@ def test_vector_files_are_well_formed() -> None:
             assert {"id", "input", "expected"} <= c.keys(), f"{path}: {c.get('id')}"
             assert set(c) <= {"id", "description", "input", "expected"}, f"{path}: {c['id']}"
         assert _adapter(path.parent.name, path.stem) is not None, path
+
+
+def test_every_adapter_has_a_file() -> None:
+    """No adapter without vectors (a renamed or deleted file would leave one behind)."""
+    names = {f"{p.parent.name}/{p.stem}" for p in ROOT.glob("*/*.json")}
+    areas = {n.partition("/")[0] for n in names}
+    assert not [a for a in ADAPTERS if a not in names and a not in areas]

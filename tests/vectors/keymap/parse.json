@@ -1,0 +1,224 @@
+{
+  "description": "Keymap file entries → bindings (keys normalised, args default to {}, when kept as written), or {error} for the first bad entry: not_a_list, entry_not_an_object, bad_keys, bad_command, bad_args, bad_when, or a key error (empty_key, bad_key, unknown_modifier).",
+  "cases": [
+    {
+      "id": "simple",
+      "input": {
+        "bindings": [
+          {
+            "keys": [
+              "Ctrl+S"
+            ],
+            "command": "file.save"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "keys": [
+            "ctrl+s"
+          ],
+          "command": "file.save",
+          "args": {},
+          "when": null
+        }
+      ]
+    },
+    {
+      "id": "chord_args_when",
+      "input": {
+        "bindings": [
+          {
+            "keys": [
+              "ctrl+k",
+              "ctrl+1"
+            ],
+            "command": "view.fold_level",
+            "args": {
+              "level": 1
+            },
+            "when": "editor_focus"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "keys": [
+            "ctrl+k",
+            "ctrl+1"
+          ],
+          "command": "view.fold_level",
+          "args": {
+            "level": 1
+          },
+          "when": "editor_focus"
+        }
+      ]
+    },
+    {
+      "id": "null_is_empty",
+      "input": {
+        "bindings": null
+      },
+      "expected": []
+    },
+    {
+      "id": "empty_list",
+      "input": {
+        "bindings": []
+      },
+      "expected": []
+    },
+    {
+      "id": "not_a_list",
+      "input": {
+        "bindings": {
+          "keys": [
+            "f5"
+          ],
+          "command": "x"
+        }
+      },
+      "expected": {
+        "error": "not_a_list"
+      }
+    },
+    {
+      "id": "entry_not_an_object",
+      "input": {
+        "bindings": [
+          "ctrl+s"
+        ]
+      },
+      "expected": {
+        "error": "entry_not_an_object"
+      }
+    },
+    {
+      "id": "empty_keys",
+      "input": {
+        "bindings": [
+          {
+            "keys": [],
+            "command": "x"
+          }
+        ]
+      },
+      "expected": {
+        "error": "bad_keys"
+      }
+    },
+    {
+      "id": "keys_not_a_list",
+      "input": {
+        "bindings": [
+          {
+            "keys": "ctrl+s",
+            "command": "x"
+          }
+        ]
+      },
+      "expected": {
+        "error": "bad_keys"
+      }
+    },
+    {
+      "id": "missing_command",
+      "input": {
+        "bindings": [
+          {
+            "keys": [
+              "ctrl+s"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "error": "bad_command"
+      }
+    },
+    {
+      "id": "empty_command",
+      "input": {
+        "bindings": [
+          {
+            "keys": [
+              "ctrl+s"
+            ],
+            "command": ""
+          }
+        ]
+      },
+      "expected": {
+        "error": "bad_command"
+      }
+    },
+    {
+      "id": "args_not_an_object",
+      "input": {
+        "bindings": [
+          {
+            "keys": [
+              "ctrl+s"
+            ],
+            "command": "x",
+            "args": []
+          }
+        ]
+      },
+      "expected": {
+        "error": "bad_args"
+      }
+    },
+    {
+      "id": "when_not_a_string",
+      "input": {
+        "bindings": [
+          {
+            "keys": [
+              "ctrl+s"
+            ],
+            "command": "x",
+            "when": true
+          }
+        ]
+      },
+      "expected": {
+        "error": "bad_when"
+      }
+    },
+    {
+      "id": "when_does_not_parse",
+      "input": {
+        "bindings": [
+          {
+            "keys": [
+              "ctrl+s"
+            ],
+            "command": "x",
+            "when": "a &&"
+          }
+        ]
+      },
+      "expected": {
+        "error": "bad_when"
+      }
+    },
+    {
+      "id": "unknown_modifier",
+      "input": {
+        "bindings": [
+          {
+            "keys": [
+              "hyper+s"
+            ],
+            "command": "x"
+          }
+        ]
+      },
+      "expected": {
+        "error": "unknown_modifier"
+      }
+    }
+  ]
+}
