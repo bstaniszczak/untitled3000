@@ -46,7 +46,8 @@ On the left you now see the **Files** pane with `bookshelf` at the top, and belo
 The code intelligence and the debugger need Django, so install the project's packages into a
 virtual environment `.venv` in the project folder (the editor finds `.venv` by itself):
 
-1. Press **Ctrl+`** (the backtick key, left of 1 on US keyboards). The **Terminal** pane opens at the bottom, with
+1. Press **Ctrl+`** (the backtick key, left of 1 on US keyboards). The **Terminal** pane
+   opens at the bottom, with
    PowerShell (on Linux and macOS: your shell) in the `bookshelf` folder.
 2. Type these two lines, each followed by Enter, and wait until the second one is done (about
    a minute):
@@ -140,7 +141,7 @@ Where is `with_vat` used?
    `with_vat`, grouped by file, the matches highlighted: three lines of `books/views.py`,
    three of `tests/test_pricing.py` and one of `books/pricing.py`.
 
-![The find panel with the query with_vat and an empty Where field; below it the Find Results pane listing the matching lines of books/views.py and tests/test_pricing.py with the matches highlighted](images/tutorial-find-in-files.png)
+![The find panel with the query with_vat and an empty Where field; below it the Find Results pane listing the matching lines grouped by file — books/views.py, books/pricing.py, tests/test_pricing.py — with the matches highlighted](images/tutorial-find-in-files.png)
 
 Double-click a result (or press **F4** for the next one, **Shift+F4** for the previous one)
 to open the file at that line. **Esc** closes the find panel; close the Find Results pane
@@ -284,7 +285,7 @@ which runs the development server under the debugger. Your own configurations go
 2. Type **`.venv\Scripts\python -m pytest`** (Linux and macOS: `.venv/bin/python -m pytest`)
    and press **Enter**. pytest runs the project's seven tests: `7 passed`.
 
-   ![The Terminal pane with a PowerShell tab: the command .venv\Scripts\python -m pytest, a row of seven dots and 7 passed in 0.30s](images/tutorial-terminal.png)
+   ![The Terminal pane with a PowerShell tab: the command .venv\Scripts\python -m pytest, a row of seven dots and the summary 7 passed](images/tutorial-terminal.png)
 
    (Your prompt shows the whole path of the folder; the picture uses a shorter one.)
 3. File paths that a program prints — `tests\test_views.py:20`, a Python traceback's
