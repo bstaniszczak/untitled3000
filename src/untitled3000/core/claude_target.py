@@ -38,7 +38,13 @@ third-party editors, so re-check these when the pinned version changes:
   ``~/.claude/ide`` is always scanned. A ``claude`` inside WSL also scans
   ``$USERPROFILE/.claude/ide`` (converted to ``/mnt/<drive>/…``; asked from
   ``powershell.exe`` when the variable is missing) and ``/mnt/c/Users/*/.claude/ide``
-  (every Windows user, hard-coded ``/mnt/c``). Every ``*.lock`` file, newest first.
+  (every Windows user, hard-coded ``/mnt/c``). Every ``*.lock`` file, newest first
+  (re-read 2026-11-29: the bundle's ``ICo()``).
+* **What the model can use**: of the IDE's tools only ``getDiagnostics`` and
+  ``executeCode`` — every other ``mcp__ide__*`` tool is filtered out; ``openFile`` is never
+  called. ``openDiff`` is called by Claude Code itself in the permission question of an
+  Edit / Write (global config ``diffTool`` ``"auto"``, any connected IDE), followed by
+  ``close_tab`` after every answer (``docs/dev/claude-bridge.md``).
 * **Lock fields read**: ``workspaceFolders``, ``pid``, ``ideName`` (display only),
   ``transport`` (``"ws"`` → ``ws://<host>:<port>``, anything else → legacy SSE
   ``http://<host>:<port>/sse``), ``runningInWindows`` (``true`` = the IDE runs on Windows),
@@ -361,11 +367,18 @@ class TargetRegistry:
     The terminal adds a target before spawning, updates it (pid, bridge) and removes it
     when the process ends. Listeners get ``(old, new)``: ``old is None`` on
     add, ``new is None`` on remove. GUI thread only.
+
+    **The active target** of a project (:meth:`active_for`) is the Claude Code the editor
+    talks to when a project has several: the one whose terminal was focused or that an
+    action used last (:meth:`set_active`), else the newest. Selections and at-mentions go
+    to it only; ``on_active_change(listener(project_root))`` follows it.
     """
 
     def __init__(self) -> None:
         self._targets: dict[str, ClaudeTarget] = {}
         self._listeners: list[Callable[[ClaudeTarget | None, ClaudeTarget | None], None]] = []
+        self._active: dict[str, str] = {}  # project key → terminal id
+        self._active_listeners: list[Callable[[Path], None]] = []
 
     def add(self, target: ClaudeTarget) -> None:
         if target.terminal_id in self._targets:
@@ -383,8 +396,58 @@ class TargetRegistry:
     def remove(self, terminal_id: str) -> ClaudeTarget | None:
         old = self._targets.pop(terminal_id, None)
         if old is not None:
+            key = path_key(old.project_root)
+            was_active = self._active.get(key) == terminal_id
+            if was_active:
+                del self._active[key]
             self._notify(old, None)
+            if was_active or self.for_project(old.project_root):
+                self._notify_active(old.project_root)
         return old
+
+    # -- the active target ------------------------------------------------------------------
+    def set_active(self, terminal_id: str) -> bool:
+        """Make this target its project's active one (its terminal was focused, an action
+        used it); ``True`` when that changed anything."""
+        t = self._targets.get(terminal_id)
+        if t is None:
+            return False
+        key = path_key(t.project_root)
+        if self._active.get(key) == terminal_id:
+            return False
+        self._active[key] = terminal_id
+        self._notify_active(t.project_root)
+        return True
+
+    def chosen_for(self, root: str | os.PathLike[str] | None) -> ClaudeTarget | None:
+        """The target explicitly made active in this project (``None``: none chosen yet or
+        it ended)."""
+        if root is None:
+            return None
+        tid = self._active.get(path_key(_normalize(os.fspath(root))))
+        return self._targets.get(tid) if tid is not None else None
+
+    def active_for(self, root: str | os.PathLike[str] | None) -> ClaudeTarget | None:
+        """The project's active target: the chosen one, else the newest (``None``: the
+        project has none)."""
+        chosen = self.chosen_for(root)
+        if chosen is not None:
+            return chosen
+        mine = self.for_project(root)
+        return mine[-1] if mine else None
+
+    def on_active_change(self, listener: Callable[[Path], None]) -> Disposable:
+        self._active_listeners.append(listener)
+
+        def remove() -> None:
+            if listener in self._active_listeners:
+                self._active_listeners.remove(listener)
+
+        return Disposable(remove)
+
+    def _notify_active(self, root: Path) -> None:
+        for fn in list(self._active_listeners):
+            fn(root)
 
     def get(self, terminal_id: str) -> ClaudeTarget | None:
         return self._targets.get(terminal_id)
@@ -688,16 +751,45 @@ def choose_transport(
 
 
 # == prompt injection ========================================================================
-type SendStatus = Literal["sent", "queued", "refused"]
+type SendStatus = Literal["sent", "queued", "refused", "input"]
+#: What to do when Claude Code's input already holds text: ``refuse`` (answer ``input``
+#: with the text, the caller asks the user), ``replace`` it, or ``append`` to it.
+type InputMode = Literal["refuse", "replace", "append"]
+type PromptEventKind = Literal["queued", "sent", "expired", "cancelled", "dropped"]
 
 
 @dataclass(frozen=True, slots=True)
 class SendResult:
-    """``sent`` (typed into the PTY now), ``queued`` (typed once ``claude`` is idle at its
-    prompt again) or ``refused`` (``reason``: no such terminal, process ended, busy and
-    queueing not allowed …)."""
+    """``sent`` (typed into the PTY now), ``queued`` (Claude Code is busy: typed once it is
+    idle at its prompt again — ``replaced`` when this prompt took the place of an older
+    waiting one), ``input`` (Claude Code's input already holds ``draft``; nothing was
+    typed) or ``refused`` (``reason``: no such terminal, process ended, a dialog is open,
+    busy and queueing not allowed …)."""
 
     status: SendStatus
+    reason: str = ""
+    draft: str = ""
+    replaced: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class WaitingPrompt:
+    """The one prompt waiting for a busy Claude Code (per terminal)."""
+
+    terminal_id: str
+    text: str
+    queued_at: float
+    expires_at: float
+
+
+@dataclass(frozen=True, slots=True)
+class PromptEvent:
+    """What happened to a waiting prompt: ``queued``, ``sent`` (typed after all),
+    ``expired``, ``cancelled`` or ``dropped`` (``reason``: the input was not empty any more,
+    a newer prompt replaced it, the process ended …)."""
+
+    kind: PromptEventKind
+    terminal_id: str
     reason: str = ""
 
 
@@ -705,14 +797,22 @@ class PromptSink(Protocol):
     """The terminal's side of prompt injection — the only way the action UI reaches a
     running ``claude``.
 
-    ``send_when_idle`` types ``text`` into the target's PTY only while ``claude`` is idle
-    at its prompt (as one bracketed paste, never interleaved with its own input handling);
-    when it is busy the text is queued (``queue=True``) or refused. Implementations live
-    with the terminal; GUI thread only, never blocks.
+    ``send_when_idle`` types ``text`` (a trailing line break = press Enter: submit) into the
+    target's PTY only while ``claude`` is idle at its prompt with an **empty** input (one
+    bracketed paste, never interleaved with its own input handling). While it is busy
+    (working, still printing, starting) the text waits (``queue=True``; at most one prompt
+    per terminal — a new one replaces it; it expires) or is refused. Text already in its
+    input is never mixed with ours unless ``if_input`` says so. Implementations live with
+    the terminal; GUI thread only, never blocks.
     """
 
     def send_when_idle(
-        self, target: ClaudeTarget, text: str, *, queue: bool = True
+        self,
+        target: ClaudeTarget,
+        text: str,
+        *,
+        queue: bool = True,
+        if_input: InputMode = "refuse",
     ) -> SendResult: ...
 
 
@@ -724,6 +824,47 @@ class RefusingPromptSink:
         self.reason = reason
         self.calls: list[tuple[str, str]] = []
 
-    def send_when_idle(self, target: ClaudeTarget, text: str, *, queue: bool = True) -> SendResult:
+    def send_when_idle(
+        self,
+        target: ClaudeTarget,
+        text: str,
+        *,
+        queue: bool = True,
+        if_input: InputMode = "refuse",
+    ) -> SendResult:
         self.calls.append((target.terminal_id, text))
         return SendResult("refused", self.reason)
+
+
+def mention_ref(
+    target: ClaudeTarget,
+    path: str | os.PathLike[str],
+    line_start: int | None = None,
+    line_end: int | None = None,
+) -> str:
+    """The ``@path#L12-30`` reference Claude Code itself puts into its input for an
+    ``at_mentioned`` notification (2.1.332: the path relative to its working directory,
+    ``#L<a>`` for one line, 1-based) — typed as part of a prompt it attaches those lines.
+    ``line_start`` / ``line_end`` are 0-based and inclusive; none = the whole file. Paths
+    outside the working directory stay absolute (as ``claude`` sees them); a path with
+    white space is quoted (``@"a b.py"``). :class:`PathNotMappable` when the target cannot
+    see the file."""
+    full = target.mapper.to_target(path)
+    cwd = target.target_cwd
+    if target.kind in ("wsl", "posix"):
+        rel = posixpath.relpath(full, cwd) if _inside(full, cwd, posixpath) else full
+    else:
+        rel = ntpath.relpath(full, cwd) if _inside(full, cwd, ntpath) else full
+        rel = rel.replace("\\", "/")
+    if any(c.isspace() for c in rel):
+        rel = '"' + rel.replace('"', "") + '"'
+    if line_start is None:
+        return f"@{rel}"
+    a = line_start + 1
+    b = max(line_start, line_end if line_end is not None else line_start) + 1
+    return f"@{rel}#L{a}" if a == b else f"@{rel}#L{a}-{b}"
+
+
+def _inside(path: str, folder: str, mod: Any) -> bool:
+    p, f = mod.normcase(mod.normpath(path)), mod.normcase(mod.normpath(folder))
+    return p == f or p.startswith(f.rstrip(mod.sep) + mod.sep)

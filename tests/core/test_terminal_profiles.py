@@ -354,3 +354,79 @@ def test_compose_is_never_the_automatic_default() -> None:
     proj = {"terminal": {"default_profile": "compose"}}
     got = default_profile_id(only, project_root=WIN_ROOT, project=proj, platform="windows")
     assert got == "compose"  # chosen explicitly by the project
+
+
+def test_claude_config_dir_precedence() -> None:
+    from untitled3000.core.terminal_profiles import claude_config_dir
+
+    plain = Profile("claude", "Claude Code", "claude", ("claude",))
+    own = Profile("cp", "Claude (cp)", "claude", ("claude",), env={"CLAUDE_CONFIG_DIR": "~/.c"})
+    project = {"claude": {"config_dir": "~/.claude-cp"}}
+    assert claude_config_dir(plain) == ""
+    assert claude_config_dir(plain, user_setting=" ~/.u ") == "~/.u"
+    assert claude_config_dir(plain, project=project, user_setting="~/.u") == "~/.claude-cp"
+    assert claude_config_dir(plain, project={"claude.config_dir": "/x"}) == "/x"
+    assert claude_config_dir(own, project=project, user_setting="~/.u") == "~/.c"
+
+
+def test_expand_home_where_claude_runs() -> None:
+    from untitled3000.core.terminal_profiles import expand_home, needs_home, with_config_dir
+
+    assert expand_home("~/.claude-cp", "/home/me", posix=True) == "/home/me/.claude-cp"
+    assert expand_home("~\\.claude-cp", "/home/me/", posix=True) == "/home/me/.claude-cp"
+    assert expand_home("~", "/home/me", posix=True) == "/home/me"
+    assert expand_home("/abs/x", "/home/me", posix=True) == "/abs/x"
+    assert expand_home("~user/x", "/home/me", posix=True) == "~user/x"
+    if IS_WINDOWS:
+        win = expand_home("~/.claude-prv", r"C:\Users\me", posix=False)
+        assert PureWindowsPath(win) == PureWindowsPath(r"C:\Users\me\.claude-prv")
+    assert needs_home("~/x") and needs_home("~") and not needs_home("/x")
+    p = Profile("claude", "Claude Code", "claude", ("claude",), env={"A": "1"})
+    assert with_config_dir(p, "") is p
+    assert with_config_dir(p, "/c").env == {"A": "1", "CLAUDE_CONFIG_DIR": "/c"}
+
+
+def test_config_dir_reaches_a_wsl_claude_on_its_command_line() -> None:
+    from untitled3000.core.terminal_profiles import with_config_dir
+
+    claude = with_config_dir(_defaults()["claude"], "/home/me/.claude-cp")
+    plan = plan_launch(
+        claude,
+        terminal_id="t1",
+        project_root=Path(WSL_ROOT),
+        folder=Path(WSL_ROOT),
+        base_env={},
+        is_windows=True,
+    )
+    assert "CLAUDE_CONFIG_DIR=/home/me/.claude-cp" in plan.spec.argv
+
+
+def test_terminal_env_drops_other_ides_and_parent_claude_sessions() -> None:
+    env = terminal_env(
+        {
+            "PATH": "/bin",
+            "TERM_PROGRAM": "vscode",
+            "VSCODE_IPC_HOOK_CLI": "x",
+            "CURSOR_TRACE_ID": "x",
+            "CLAUDECODE": "1",
+            "CLAUDE_CODE_SSE_PORT": "1234",
+            "CLAUDE_CODE_SESSION_ID": "x",
+            "CLAUDE_CODE_CHILD_SESSION": "1",
+            "CLAUDE_CODE_IDE_HOST_OVERRIDE": "1.2.3.4",
+            "CLAUDE_CONFIG_DIR": "/keep",
+            "CLAUDE_CODE_USE_BEDROCK": "1",
+        }
+    )
+    assert env["PATH"] == "/bin" and env["CLAUDE_CONFIG_DIR"] == "/keep"
+    assert env["CLAUDE_CODE_USE_BEDROCK"] == "1"  # the user's own Claude Code settings stay
+    for gone in (
+        "TERM_PROGRAM",
+        "VSCODE_IPC_HOOK_CLI",
+        "CURSOR_TRACE_ID",
+        "CLAUDECODE",
+        "CLAUDE_CODE_SSE_PORT",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_IDE_HOST_OVERRIDE",
+    ):
+        assert gone not in env

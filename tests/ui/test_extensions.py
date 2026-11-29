@@ -55,14 +55,16 @@ def test_status_field_after_the_builtin_ones(frame: Any, monkeypatch: pytest.Mon
     # MicroPython (order 10), the debug session (20) and the container packages copy (25,
     # ui/docker_packages) keep their places; the review requests counter (order 50,
     # ui/forge/inbox.py) comes after the dummy (also 50, registered earlier: subsystems are
-    # installed before the forge bridge)
-    assert (st.index("device"), st.index("debug"), st.index("dummy")) == (9, 10, 12)
-    assert st.index("docker_packages") == 11 and st.index("reviews") == 13
-    assert frame.status.GetFieldsCount() == 14
-    # debug, the copy and the review counter: no room without a session / copy / reviews
-    assert frame._status_widths[9:] == [170, 0, 0, 90, 0]
+    # installed before the forge bridge); the Claude actions' waiting prompt / active target
+    # field (41, ui/bridge/actions) comes before the dummy
+    assert (st.index("device"), st.index("debug"), st.index("dummy")) == (9, 10, 13)
+    assert st.index("docker_packages") == 11 and st.index("claude_prompt") == 12
+    assert st.index("reviews") == 14
+    assert frame.status.GetFieldsCount() == 15
+    # debug, the copy, the Claude prompt and the review counter: no room while empty
+    assert frame._status_widths[9:] == [170, 0, 0, 0, 90, 0]
     st.set("dummy", "● 2 terminals")
-    assert frame.status.GetStatusText(12) == "● 2 terminals"
+    assert frame.status.GetStatusText(13) == "● 2 terminals"
     assert st.text("dummy") == "● 2 terminals"
 
     popped: list[list[tuple[str, str]]] = []
@@ -72,7 +74,7 @@ def test_status_field_after_the_builtin_ones(frame: Any, monkeypatch: pytest.Mon
         self._run_command(entries[0][1])
 
     monkeypatch.setattr(StatusFields, "_popup", popup)
-    rect = frame.status.GetFieldRect(12)
+    rect = frame.status.GetFieldRect(13)
     center = wx.Point(rect.x + rect.width // 2, rect.y + rect.height // 2)
     assert st.click(center)
     assert popped == [[("Ping", "dummy.ping")]]
@@ -87,9 +89,9 @@ def test_collapsing_field_takes_room_only_with_text(frame: Any) -> None:
         StatusField("late", 120, order=30, collapse_when_empty=True, on_click=clicks.append)
     )
     st = frame.ext.status
-    assert st.index("late") == 12 and st.index("dummy") == 13  # sorted by order
-    assert st.index("reviews") == 14
-    assert frame.status.GetFieldsCount() == 15
+    assert st.index("late") == 12 and st.index("dummy") == 14  # sorted by order
+    assert st.index("reviews") == 15
+    assert frame.status.GetFieldsCount() == 16
     assert frame._status_widths[12] == 0
     st.set("late", "busy")
     assert frame._status_widths[12] == 120

@@ -1,7 +1,9 @@
 """Claude actions in the window (ui/bridge/actions/): the Claude submenu of the editor's
-right-click menu, presets, the prompt box, sending through the terminal's PromptSink and
-the bridge's at-mention — against fakes of the terminal, the target registry and the
-bridge (the real ones are found through ``frame.ext`` the same way)."""
+right-click menu, presets, the prompt box, sending through the terminal's PromptSink (one
+prompt with the @-reference, submitted), a non-empty Claude Code input, waiting prompts in
+the status bar, several Claude Code terminals (the active one) and the bridge's
+at-mention — against fakes of the terminal, the target registry and the bridge (the real
+ones are found through ``frame.ext`` the same way)."""
 
 from __future__ import annotations
 
@@ -14,7 +16,14 @@ import pytest
 import wx
 
 from tests.ui.conftest import pump, wait_project
-from untitled3000.core.claude_target import ClaudeTarget, SendResult, TargetRegistry, make_target
+from untitled3000.core.claude_target import (
+    ClaudeTarget,
+    PromptEvent,
+    SendResult,
+    TargetRegistry,
+    WaitingPrompt,
+    make_target,
+)
 from untitled3000.core.paths import normalize_path
 from untitled3000.core.settings import parse_settings_object
 from untitled3000.core.symbols import Symbol, SymbolKind
@@ -42,18 +51,38 @@ def report(shapes: list[Shape]) -> str:
 # -- fakes ------------------------------------------------------------------------------------
 @dataclass
 class FakeTerminal:
-    """The terminal service: a recording PromptSink + reveal."""
+    """The terminal service: a recording PromptSink (``results`` are answered first, then
+    ``result``) + reveal + the waiting-prompt API."""
 
     result: SendResult = field(default_factory=lambda: SendResult("sent"))
-    calls: list[tuple[str, str, bool]] = field(default_factory=list)
+    results: list[SendResult] = field(default_factory=list)
+    calls: list[tuple[str, str, bool, str]] = field(default_factory=list)
     revealed: list[tuple[str, bool]] = field(default_factory=list)
+    waiting: list[WaitingPrompt] = field(default_factory=list)
+    listeners: list[Any] = field(default_factory=list)
 
-    def send_when_idle(self, target: ClaudeTarget, text: str, *, queue: bool = True) -> SendResult:
-        self.calls.append((target.terminal_id, text, queue))
-        return self.result
+    def send_when_idle(
+        self, target: ClaudeTarget, text: str, *, queue: bool = True, if_input: str = "refuse"
+    ) -> SendResult:
+        self.calls.append((target.terminal_id, text, queue, if_input))
+        return self.results.pop(0) if self.results else self.result
 
     def reveal(self, terminal_id: str, *, focus: bool = False) -> None:
         self.revealed.append((terminal_id, focus))
+
+    def waiting_prompts(self) -> list[WaitingPrompt]:
+        return list(self.waiting)
+
+    def cancel_waiting(self, terminal_id: str | None = None) -> int:
+        n = len(self.waiting)
+        self.waiting.clear()
+        return n
+
+    def on_prompt_event(self, listener: Any) -> Any:
+        self.listeners.append(listener)
+        from untitled3000.core.disposable import Disposable
+
+        return Disposable(lambda: self.listeners.remove(listener))
 
 
 @dataclass
@@ -112,6 +141,9 @@ def env(u3k: Any, tmp_path: Path) -> Env:
     replace_service(u3k, "claude_targets", targets)
     replace_service(u3k, "terminal", terminal)
     replace_service(u3k, "claude_bridge", bridge)
+    actions = u3k.ext.get("claude_actions")
+    actions._hooked_registry = actions._hooked_terminal = False
+    actions.hook()  # follow the fakes
     return Env(u3k, view, normalize_path(path), root, targets, target, terminal, bridge)
 
 
@@ -176,15 +208,17 @@ def test_preset_on_the_method_at_the_caret(env: Env) -> None:
     _caret(env.view, 4, 10)  # inside Shape.area (Python outline, no language server)
     env.run("claude.run_preset", name="explain this")
     assert pump(lambda: bool(env.terminal.calls))
+    # one prompt: Claude Code's own @-reference, the text, Enter (no separate at-mention)
     assert env.terminal.calls == [
         (
             "t1",
-            "Explain what the method `Shape.area` in shapes/geometry.py (lines 4-5) does and "
-            "how it works.",
+            "@shapes/geometry.py#L4-5 Explain what the method `Shape.area` in "
+            "shapes/geometry.py (lines 4-5) does and how it works.\n",
             True,
+            "refuse",
         )
     ]
-    assert env.bridge.calls == [("t1", env.path, 3, 4)]  # 0-based, inclusive
+    assert env.bridge.calls == []
     assert env.status == "Sent to Claude Code in terminal t1"
     assert env.terminal.revealed == [("t1", True)]
 
@@ -198,8 +232,19 @@ def test_preset_placeholders_with_a_selection(env: Env) -> None:
     env.view.SetSelection(start, start + 5)  # "total" in report()
     env.run("claude.run_preset", name="Echo")
     assert pump(lambda: bool(env.terminal.calls))
-    assert env.terminal.calls[0][1] == "function|report|12|total|python|shapes/geometry.py|{x}"
-    assert env.bridge.calls == [("t1", env.path, 11, 11)]
+    assert env.terminal.calls[0][1] == (
+        "@shapes/geometry.py#L12 function|report|12|total|python|shapes/geometry.py|{x}\n"
+    )
+    # claude.reference false: only the prompt text
+    env.frame.app.settings.set_layer(
+        "user",
+        parse_settings_object(
+            {"claude": {"reference": False, "prompt_presets": [{"name": "E", "template": "x"}]}}
+        ),
+    )
+    env.run("claude.run_preset", name="E")
+    assert pump(lambda: len(env.terminal.calls) == 2)
+    assert env.terminal.calls[1][1] == "x\n"
 
 
 def test_symbol_range_from_the_language_server(env: Env) -> None:
@@ -215,7 +260,7 @@ def test_symbol_range_from_the_language_server(env: Env) -> None:
     env.run("claude.run_preset", name="Document")
     assert pump(lambda: bool(env.terminal.calls))
     assert "the function `from_lsp`" in env.terminal.calls[0][1]
-    assert env.bridge.calls == [("t1", env.path, 9, 11)]
+    assert env.terminal.calls[0][1].startswith("@shapes/geometry.py#L10-12 ")
 
 
 def _done(symbols: list[Symbol]) -> concurrent.futures.Future[list[Symbol] | None]:
@@ -233,7 +278,9 @@ def test_preset_picker_without_a_name_and_unknown_names(env: Env) -> None:
     panel._move(1)
     panel._accept()
     assert pump(lambda: bool(env.terminal.calls))
-    assert env.terminal.calls[0][1].startswith("Where is the method `Shape.area`")
+    assert env.terminal.calls[0][1].startswith(
+        "@shapes/geometry.py#L4-5 Where is the method `Shape.area`"
+    )
     env.run("claude.run_preset", name="Nope")
     assert "No prompt preset 'Nope'" in env.status and "Explain this" in env.status
 
@@ -246,11 +293,83 @@ def test_refused_and_queued_results(env: Env) -> None:
     assert pump(lambda: bool(env.terminal.calls))
     assert "Not sent to Claude Code in terminal t1: Claude Code is not at its prompt" in env.status
     assert env.terminal.revealed == []
-    env.terminal.result = SendResult("queued")
+    env.terminal.result = SendResult("queued", "Claude Code is working")
     env.run("claude.run_preset", name="Refactor")
     assert pump(lambda: len(env.terminal.calls) == 2)
-    assert env.status.startswith("Queued for Claude Code in terminal t1")
+    assert env.status.startswith("Waiting for Claude Code in terminal t1: it is busy")
     assert env.terminal.revealed == [("t1", True)]
+
+
+def test_auto_submit_off_only_pastes(env: Env) -> None:
+    _caret(env.view, 4, 10)
+    env.frame.app.settings.set_layer(
+        "user", parse_settings_object({"claude": {"auto_submit": False}})
+    )
+    env.run("claude.run_preset", name="Explain this")
+    assert pump(lambda: bool(env.terminal.calls))
+    text = env.terminal.calls[0][1]
+    assert text.startswith("@shapes/geometry.py#L4-5 Explain") and not text.endswith("\n")
+    assert env.status.startswith("Pasted into Claude Code in terminal t1 — edit it there")
+
+
+# -- a non-empty Claude Code input -----------------------------------------------------------
+def test_non_empty_input_asks_replace_append_or_cancel(env: Env) -> None:
+    _caret(env.view, 4, 10)
+    env.terminal.results = [SendResult("input", "Claude Code's input is not empty", "fix it")]
+    env.run("claude.run_preset", name="Explain this")
+    assert pump(lambda: bool(env.terminal.calls))
+    panel = env.frame.palette
+    assert panel is not None and panel.IsShown()
+    assert [it.text for it in panel.items] == ["Replace it", "Append to it", "Cancel"]
+    assert env.terminal.revealed == []  # nothing typed yet
+    panel._accept()  # Replace
+    assert pump(lambda: len(env.terminal.calls) == 2)
+    first, second = env.terminal.calls
+    assert first[3] == "refuse" and second[3] == "replace" and second[1] == first[1]
+    assert env.status == "Sent to Claude Code in terminal t1"
+    # Cancel: nothing more is sent
+    env.terminal.results = [SendResult("input", "x", "draft")]
+    env.run("claude.run_preset", name="Explain this")
+    assert pump(lambda: len(env.terminal.calls) == 3)
+    panel = env.frame.palette
+    assert panel is not None and panel.IsShown()
+    panel._move(2)
+    panel._accept()
+    assert pump(lambda: "input was left as it is" in env.status)
+    assert len(env.terminal.calls) == 3
+    # it changed again meanwhile: refused, never asked twice
+    env.terminal.results = [SendResult("input", "x", "a"), SendResult("input", "x", "b")]
+    env.run("claude.run_preset", name="Explain this")
+    assert pump(lambda: len(env.terminal.calls) == 4)
+    panel = env.frame.palette
+    assert panel is not None
+    panel._move(1)
+    panel._accept()  # Append
+    assert pump(lambda: len(env.terminal.calls) == 5)
+    assert env.terminal.calls[-1][3] == "append"
+    assert pump(lambda: "Not sent" in env.status and "not empty" in env.status)
+
+
+# -- waiting prompts in the status bar ---------------------------------------------------------
+def test_waiting_prompt_in_the_status_bar_and_cancel(env: Env) -> None:
+    actions = env.frame.ext.get("claude_actions")
+    field_text = lambda: env.frame.ext.status._texts.get("claude_prompt", "")  # noqa: E731
+    assert field_text() == ""
+    env.terminal.waiting = [WaitingPrompt("t1", "x", 1.0, 2.0)]
+    for fn in env.terminal.listeners:
+        fn(PromptEvent("queued", "t1", "Claude Code is working"))
+    assert field_text() == "1 prompt waiting for Claude Code — click to cancel"
+    actions.status_clicked()  # a click on the field cancels it
+    assert env.terminal.waiting == [] and field_text() == ""
+    assert env.status == "Cancelled the prompt waiting for Claude Code"
+    for fn in env.terminal.listeners:
+        fn(PromptEvent("expired", "t1", "Claude Code stayed busy too long"))
+    assert "expired" in env.status
+    for fn in env.terminal.listeners:
+        fn(PromptEvent("sent", "t1"))
+    assert env.status == "Sent the waiting prompt to Claude Code in terminal t1"
+    env.run("claude.cancel_waiting_prompt")
+    assert env.status == "No prompt is waiting for Claude Code"
 
 
 def test_no_terminal_sink_and_no_bridge(u3k: Any, tmp_path: Path) -> None:
@@ -294,18 +413,28 @@ def test_no_target_says_how_to_start_claude_code(env: Env) -> None:
 
 def test_target_gone_meanwhile_and_several_targets(env: Env) -> None:
     _caret(env.view, 4, 10)
+    field_text = lambda: env.frame.ext.status._texts.get("claude_prompt", "")  # noqa: E731
     second = make_target(env.root, "t2")
     env.targets.add(second)
+    assert field_text() == "→ Claude Code in t2"  # the newest until one is chosen
     env.run("claude.run_preset", name="Explain this")
     panel = env.frame.palette
     assert panel is not None and panel.IsShown()
-    assert [it.payload.terminal_id for it in panel.items] == ["t2", "t1"]  # newest first
+    assert [it.payload.terminal_id for it in panel.items] == ["t2", "t1"]  # active first
+    panel._move(1)
     panel._accept()
     assert pump(lambda: bool(env.terminal.calls))
-    assert env.terminal.calls[-1][0] == "t2"
-    env.run("claude.run_preset", name="Explain this")  # the one used last, no question
+    assert env.terminal.calls[-1][0] == "t1"
+    assert env.targets.active_for(env.root) is env.target
+    assert field_text() == "→ Claude Code in t1"
+    env.run("claude.run_preset", name="Explain this")  # the active one, no question
     assert pump(lambda: len(env.terminal.calls) == 2)
-    assert env.terminal.calls[-1][0] == "t2" and not panel.IsShown()
+    assert env.terminal.calls[-1][0] == "t1" and not panel.IsShown()
+    env.targets.set_active("t2")  # its terminal was focused
+    assert field_text() == "→ Claude Code in t2"
+    env.run("claude.run_preset", name="Explain this")
+    assert pump(lambda: len(env.terminal.calls) == 3)
+    assert env.terminal.calls[-1][0] == "t2"
     # the prompt box was opened for t2, which ends before Enter
     env.run("claude.ask")
     bar = env.frame.ext.get("claude_actions").bar
@@ -313,7 +442,7 @@ def test_target_gone_meanwhile_and_several_targets(env: Env) -> None:
     env.targets.remove("t2")
     bar.input.ChangeValue("why?")
     bar._on_key(_key(wx.WXK_RETURN))
-    assert len(env.terminal.calls) == 2
+    assert len(env.terminal.calls) == 3
     assert bar.IsShown() and "no longer running" in bar.info.GetLabel()
 
 
@@ -330,8 +459,10 @@ def test_prompt_box_enter_escape_history(env: Env) -> None:
     bar.input.ChangeValue(prefill + "why a float?")
     bar._on_key(_key(wx.WXK_RETURN))
     assert not bar.IsShown()
-    assert env.terminal.calls == [("t1", prefill.strip() + " why a float?", True)]
-    assert env.bridge.calls == [("t1", env.path, 3, 4)]
+    assert env.terminal.calls == [
+        ("t1", "@shapes/geometry.py#L4-5 " + prefill.strip() + " why a float?\n", True, "refuse")
+    ]
+    assert env.bridge.calls == []
     # again: Up recalls the sent prompt, Down brings the draft back, Escape cancels
     env.run("claude.ask")
     assert pump(bar.IsShown)

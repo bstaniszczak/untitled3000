@@ -5,6 +5,7 @@ PromptSink with a fake PTY."""
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 from pathlib import Path
@@ -282,6 +283,37 @@ def test_launch_hook_runs_before_claude_starts(term: Any, u3k: Any) -> None:
     assert pump(lambda: targets.get(t.id) is None, timeout=10)
 
 
+def test_claude_config_dir_from_settings_and_the_project(
+    term: Any, u3k: Any, tmp_path: Path
+) -> None:
+    root = tmp_path / "proj"
+    (root / ".untitled").mkdir(parents=True)
+    u3k.workspace.load(root)
+    wait_project(u3k)
+    _settings(u3k)
+    layer = u3k.app.settings.layer("user").general
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({**layer, "claude": {"config_dir": "~/.claude-cp"}})
+    )
+    t = term.start_claude()
+    started(t)
+    assert t.process.env["CLAUDE_CONFIG_DIR"] == str(Path.home() / ".claude-cp")
+    term.kill(t)
+    # the project's .untitled/project.json wins
+    (root / ".untitled" / "project.json").write_text(
+        '{"claude": {"config_dir": "~/.claude-prv"}}', encoding="utf-8"
+    )
+    t2 = term.start_claude()
+    started(t2)
+    assert t2.process.env["CLAUDE_CONFIG_DIR"] == str(Path.home() / ".claude-prv")
+    term.kill(t2)
+    # a shell terminal is left alone
+    t3 = term.new_terminal("py")
+    started(t3)
+    assert t3.process.env.get("CLAUDE_CONFIG_DIR") == os.environ.get("CLAUDE_CONFIG_DIR")
+    term.kill(t3)
+
+
 # == PromptSink with a fake PTY ==============================================================
 class FakePty:
     """A PTY whose output the test scripts and whose input it records."""
@@ -322,7 +354,13 @@ class FakePty:
         pass
 
 
-def test_prompt_sink_waits_for_an_idle_prompt(term: Any, u3k: Any, monkeypatch: Any) -> None:
+RULE = "\u2500" * 10
+IDLE = {"lines": ["", RULE, '> Try "x"', RULE], "solid": ["", RULE, ">", RULE]}
+TYPED = {"lines": ["", RULE, "> my own text", RULE], "solid": ["", RULE, "> my own text", RULE]}
+DIALOG = {"lines": [" Do you trust this folder?", " \u276f 1. Yes", "   2. No"], "solid": []}
+
+
+def _fake_claude(term: Any, u3k: Any, monkeypatch: Any) -> tuple[Any, Any, Any, list[float]]:
     fake = FakePty()
     monkeypatch.setattr(term, "spawner", lambda: lambda *a, **kw: fake)
     now = [100.0]
@@ -330,26 +368,40 @@ def test_prompt_sink_waits_for_an_idle_prompt(term: Any, u3k: Any, monkeypatch: 
     t = term.start_claude()
     assert pump(lambda: t.state == "running" and t.process.state == "running", timeout=10)
     target = u3k.ext.get("claude_targets").get(t.id)
+    return fake, t, target, now
+
+
+def test_prompt_sink_waits_for_an_idle_prompt(term: Any, u3k: Any, monkeypatch: Any) -> None:
+    fake, t, target, now = _fake_claude(term, u3k, monkeypatch)
     assert target.pid == 4242
-    fake.emit("\x1b[?2004h✻ Working… (esc to interrupt)\r\n")
+    events: list[Any] = []
+    term.on_prompt_event(events.append)
+    fake.emit("\x1b[?2004h\u273b Working\u2026 (esc to interrupt)\r\n")
     assert pump(lambda: t.modes.bracketed_paste, timeout=5)
     r = term.send_when_idle(target, "Explain foo\n")
     assert r.status == "queued" and r.reason == "Claude Code is printing output"
+    assert [w.text for w in term.waiting_prompts()] == ["Explain foo\n"]
     assert term.send_when_idle(target, "x", queue=False).status == "refused"
     now[0] += 5  # quiet now; the screen still says it is busy
-    term.page_screen(t.id, {"lines": ["esc to interrupt", "> "], "solid": [], "seen": t.seq})
+    term.page_screen(t.id, {"lines": ["esc to interrupt", *IDLE["lines"]], "seen": t.seq})
     assert fake.writes == []
-    idle = {"lines": ["", "─" * 10, '> Try "x"', "─" * 10], "solid": ["", "─" * 10, ">", "─" * 10]}
-    term.page_screen(t.id, {**idle, "seen": t.seq})
+    term.page_screen(t.id, {**IDLE, "seen": t.seq})
     first = f"{PASTE_START}Explain foo{PASTE_END}"
     assert pump(lambda: fake.writes == [first, "\r"], timeout=3), fake.writes  # + Enter
+    assert [e.kind for e in events] == ["queued", "sent"] and term.waiting_prompts() == []
     # right after typing, the next prompt waits (Claude Code is about to work)
     r = term.send_when_idle(target, "second")
-    assert r.status == "queued"
+    assert r.status == "queued" and r.reason == "Claude Code is taking the last prompt"
+    # a newer prompt replaces the waiting one — never a stack of hidden prompts
+    r = term.send_when_idle(target, "third")
+    assert r.status == "queued" and r.replaced
+    assert [w.text for w in term.waiting_prompts()] == ["third"]
+    assert events[-2].kind == "dropped" and events[-1].kind == "queued"
     now[0] += 5
-    term.page_screen(t.id, {**idle, "seen": t.seq})
-    second = f"{PASTE_START}second{PASTE_END}"
-    assert pump(lambda: fake.writes[-1] == second, timeout=3), fake.writes
+    term.page_screen(t.id, {**IDLE, "seen": t.seq})
+    third = f"{PASTE_START}third{PASTE_END}"
+    assert pump(lambda: fake.writes[-1] == third, timeout=3), fake.writes
+    assert second_never_sent(fake)
     # an ended process refuses and drops the queue
     fake.emit(None)
     assert pump(lambda: t.state == "exited", timeout=5)
@@ -357,8 +409,130 @@ def test_prompt_sink_waits_for_an_idle_prompt(term: Any, u3k: Any, monkeypatch: 
     assert u3k.ext.get("claude_targets").get(t.id) is None
 
 
+def second_never_sent(fake: Any) -> bool:
+    return not any("second" in w for w in fake.writes)
+
+
+def test_prompt_sink_input_dialogs_and_expiry(term: Any, u3k: Any, monkeypatch: Any) -> None:
+    from untitled3000.services.terminal.prompt import CLEAR_INPUT
+
+    fake, t, target, now = _fake_claude(term, u3k, monkeypatch)
+    events: list[Any] = []
+    term.on_prompt_event(events.append)
+    fake.emit("\x1b[?2004h")
+    assert pump(lambda: t.modes.bracketed_paste, timeout=5)
+    now[0] += 5
+    # text in Claude Code's input: never mixed with ours unless asked
+    term.page_screen(t.id, {**TYPED, "seen": t.seq})
+    r = term.send_when_idle(target, "hello\n")
+    assert (r.status, r.draft) == ("input", "my own text") and fake.writes == []
+    r = term.send_when_idle(target, "hello\n", if_input="replace")
+    assert r.status == "sent"
+    # Escape, Escape (0.35 s apart: "Esc again to clear"), the paste, Enter on its own
+    want = [*CLEAR_INPUT, f"{PASTE_START}hello{PASTE_END}", "\r"]
+    assert pump(lambda: fake.writes == want, timeout=5), fake.writes
+    now[0] += 5
+    term.page_screen(t.id, {**TYPED, "seen": t.seq})
+    assert term.send_when_idle(target, "more", if_input="append").status == "sent"
+    assert pump(lambda: f"{PASTE_START} more{PASTE_END}" in fake.writes, timeout=3)
+    # a dialog or the user typing: refused, not queued
+    now[0] += 5
+    term.page_screen(t.id, {**DIALOG, "seen": t.seq})
+    r = term.send_when_idle(target, "x")
+    assert r.status == "refused" and "not at its prompt" in r.reason
+    term.page_screen(t.id, {**IDLE, "seen": t.seq})
+    term.page_input(t.id, "a")
+    r = term.send_when_idle(target, "x")
+    assert r.status == "refused" and "typing" in r.reason
+    # a waiting prompt whose terminal shows typed text later is dropped, not appended
+    before = t.seq
+    fake.emit("\u273b Working\u2026 (3s)\r\n")
+    assert pump(lambda: t.seq > before, timeout=5)
+    assert term.send_when_idle(target, "later").status == "queued"
+    now[0] += 5
+    term.page_screen(t.id, {**TYPED, "seen": t.seq})
+    assert pump(lambda: events[-1].kind == "dropped", timeout=3)
+    assert events[-1].reason == "Claude Code's input is not empty"
+    assert not any("later" in w for w in fake.writes)
+    # it expires (terminal.claude.queue_timeout_s), and can be cancelled
+    before = t.seq
+    fake.emit("\u273b Working\u2026 (4s)\r\n")
+    assert pump(lambda: t.seq > before, timeout=5)
+    assert term.send_when_idle(target, "expires").status == "queued"
+    now[0] += 1000
+    assert pump(lambda: events[-1].kind == "expired", timeout=3)
+    assert term.waiting_prompts() == []
+    before = t.seq
+    fake.emit("\u273b Working\u2026 (5s)\r\n")
+    assert pump(lambda: t.seq > before, timeout=5)
+    assert term.send_when_idle(target, "cancel me").status == "queued"
+    assert term.cancel_waiting() == 1 and events[-1].kind == "cancelled"
+    assert term.cancel_waiting() == 0
+    term.kill(t)
+
+
+def test_focusing_a_claude_terminal_makes_it_active(term: Any, u3k: Any, monkeypatch: Any) -> None:
+    monkeypatch.setattr(term, "spawner", lambda: lambda *a, **kw: FakePty())
+    a = term.start_claude()
+    b = term.start_claude()
+    assert pump(lambda: a.state == "running" and b.state == "running", timeout=10)
+    reg = u3k.ext.get("claude_targets")
+    seen: list[Any] = []
+    reg.on_active_change(seen.append)
+    root = reg.get(a.id).project_root
+    term.page_focus(a.id, True)
+    assert reg.active_for(root).terminal_id == a.id and seen
+    term.select(b.id, focus=False)
+    assert reg.active_for(root).terminal_id == b.id
+    term.kill(b)
+    assert pump(lambda: reg.get(b.id) is None, timeout=10)
+    assert reg.active_for(root).terminal_id == a.id  # the one left
+    term.kill(a)
+
+
 def test_prompt_sink_refuses_unknown_targets(term: Any) -> None:
     from untitled3000.core.claude_target import make_target
 
     r = term.send_when_idle(make_target(Path.home(), "nope"), "hi")
     assert r.status == "refused"
+
+
+# == links =====================================================================================
+def test_file_links_are_checked_and_open_the_file(
+    term: Any, u3k: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    root = tmp_path / "proj"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "a.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    u3k.workspace.load(root)
+    wait_project(u3k)
+    t = term.new_terminal("py")
+    started(t)
+    answers: list[tuple[Any, ...]] = []
+    orig = term.view.call
+
+    def call(fn: str, *args: Any) -> None:
+        if fn == "links":
+            answers.append(args)
+        else:
+            orig(fn, *args)
+
+    monkeypatch.setattr(term.view, "call", call)
+    line = 'Edited src/a.py:2 and missing.py:3 — see File "src/a.py", line 3'
+    term.page_links(t.id, 7, line)
+    assert pump(lambda: bool(answers), timeout=10)
+    tid, req, items = answers[0]
+    assert (tid, req) == (t.id, 7)
+    path = str(normalize_path(root / "src" / "a.py"))
+    assert [(i["path"], i["line"]) for i in items] == [(path, 2), (path, 3)]  # no missing.py
+    assert line[items[0]["start"] : items[0]["end"]] == "src/a.py:2"
+    # the second time from the cache, answered at once
+    term.page_links(t.id, 8, "src/a.py:1")
+    assert answers[-1][1] == 8 and answers[-1][2][0]["line"] == 1
+    term.page_links(t.id, 9, "no links here")
+    assert answers[-1] == (t.id, 9, [])
+    # Ctrl+click → the file opens at the line
+    term.page_open(path, 2, 1)
+    assert pump(lambda: u3k.find_view(normalize_path(root / "src" / "a.py")) is not None)
+    view = u3k.find_view(normalize_path(root / "src" / "a.py"))
+    assert pump(lambda: view.LineFromPosition(view.GetCurrentPos()) == 1)

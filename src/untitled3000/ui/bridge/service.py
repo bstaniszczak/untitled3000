@@ -102,6 +102,7 @@ class ClaudeBridgeService:
         self.blocked: dict[tuple[str, str], str] = {}  # (bridge, endpoint) → how to fix
         self._closed = False
         self._sub = registry.on_change(self._targets_changed)
+        self._active_sub = registry.on_active_change(self._active_changed)
         self._waiting: dict[str, list[Callable[[], None]]] = {}  # terminal id → proceed()
         self._hooked = False
         # after every subsystem is installed: the terminal may come after us
@@ -218,11 +219,16 @@ class ClaudeBridgeService:
         self._release_waiting(target.terminal_id)  # claude starts without the bridge
 
     def _attach(self, target: ClaudeTarget, placement: Any) -> None:
+        import dataclasses
+
         key = path_key(target.project_root)
         bridge = self.bridges.get(key)
         if bridge is None:
             bridge = self._new_bridge(target.project_root)
             self.bridges[key] = bridge
+        # one endpoint (port + lock file) per Claude Code terminal: its connection then says
+        # which terminal it is — selections and at-mentions go to the active one only
+        placement = dataclasses.replace(placement, key=f"{placement.key}/{target.terminal_id}")
         try:
             ep = bridge.open_endpoint(placement, target)
         except OSError as e:
@@ -470,8 +476,11 @@ class ClaudeBridgeService:
         from untitled3000.services.claude_bridge import protocol as P
 
         self.latest[self.bridge_key(bridge)] = sel
+        only = self.selection_receivers(bridge)
 
         def build(ep: Endpoint) -> str | None:
+            if only is not None and not (ep.targets & only):
+                return None
             try:
                 payload = self.selection_payload(ep.mapper.to_target, sel)
             except PathNotMappable:
@@ -479,6 +488,21 @@ class ClaudeBridgeService:
             return P.selection_changed(payload)
 
         bridge.broadcast(build)
+
+    def selection_receivers(self, bridge: Bridge) -> set[str] | None:
+        """The terminal ids whose Claude Code gets the editor's selection: the project's
+        active target only (``None`` = every one: ``claude.broadcast_selection``)."""
+        if bool(self.frame.app.settings.get("claude.broadcast_selection", False)):
+            return None
+        active = self.registry.active_for(bridge.project_root)
+        return {active.terminal_id} if active is not None else set()
+
+    def _active_changed(self, root: Path) -> None:
+        """Another Claude Code became the project's active one: it gets the current
+        selection at the next poll."""
+        if self._closed:
+            return
+        self._last_sent.pop(path_key(root), None)
 
     @staticmethod
     def selection_payload(to_target: Callable[[Path], str], sel: HostSelection) -> dict[str, Any]:
@@ -644,6 +668,7 @@ class ClaudeBridgeService:
             self._diffs.close_all(None, destroying=True)
         self._closed = True
         self._sub.dispose()
+        self._active_sub.dispose()
         for tid in list(self._waiting):
             self._release_waiting(tid)
         if self._timer is not None:

@@ -9,10 +9,16 @@
  *   U3KT.create(id, {watch})        U3KT.dispose(id)        U3KT.show(id | null, focus)
  *   U3KT.write({id: [data, seq]})   U3KT.paste(id, text)    U3KT.clear(id)
  *   U3KT.focus(id)  U3KT.copy(id)   U3KT.selectAll(id)      U3KT.report(id)  U3KT.capture(on)
+ *   U3KT.links(id, req, [{start, end, path, line, col}])   (answer to a "links" request)
  * Page → host (window.wx.postMessage(JSON)):
  *   ready, created {id, cols, rows}, data {id, d}, resize {id, cols, rows}, title {id, title},
  *   key {key}, copy {text}, paste {id}, menu {id, sel}, focus {id, on},
- *   screen {id, lines, solid, cursor, seen}, error {message}
+ *   screen {id, lines, solid, cursor, seen}, links {id, req, text}, open {path, line, col},
+ *   error {message}
+ *
+ * Links: xterm.js asks for the links of a row when the mouse is over it; the page sends the
+ * row's logical line (wrapped rows joined), the host answers with the existing files in it;
+ * Ctrl+click (Cmd+click) opens one in the editor ("open").
  *
  * Keys: the terminal keeps what a shell / TUI needs; the editor's shortcuts it does not own
  * (``editorKeys``, computed by services/terminal/keys.py) go back to the host as "key"
@@ -234,6 +240,13 @@
       e.preventDefault();
       post({ type: "menu", id: id, sel: term.hasSelection() });
     });
+    if (typeof term.registerLinkProvider === "function") {
+      term.registerLinkProvider({
+        provideLinks: function (y, callback) {
+          provideLinks(t, y, callback);
+        },
+      });
+    }
     if (opts.cols && opts.rows) {
       term.resize(opts.cols, opts.rows);
       announce(t);
@@ -353,6 +366,81 @@
     });
   }
 
+  // -- file links (Ctrl+click; services/terminal/links.py finds them, the host checks them) --
+  var links = { seq: 0, pending: {} };
+  var LINK_TIMEOUT_MS = 3000;
+
+  /** The logical line around buffer row ``y`` (1-based; wrapped rows joined): its text and,
+   * per character, the cell it starts in ({x, y}, 1-based like xterm's link ranges). */
+  function logicalLine(t, y) {
+    var buf = t.term.buffer.active;
+    var first = y - 1;
+    while (first > 0) {
+      var ln = buf.getLine(first);
+      if (!ln || !ln.isWrapped) break;
+      first--;
+    }
+    var cell = buf.getNullCell();
+    var text = "",
+      cells = [];
+    for (var row = first; row < buf.length; row++) {
+      var line = buf.getLine(row);
+      if (!line || (row > first && !line.isWrapped)) break;
+      for (var x = 0; x < line.length; x++) {
+        line.getCell(x, cell);
+        if (cell.getWidth() === 0) continue;
+        var ch = cell.getChars() || " ";
+        for (var k = 0; k < ch.length; k++) cells.push({ x: x + 1, y: row + 1 });
+        text += ch;
+      }
+      if (text.length > 4096) break;
+    }
+    return { text: text.replace(/\s+$/, ""), cells: cells };
+  }
+
+  function provideLinks(t, y, callback) {
+    var info = logicalLine(t, y);
+    if (!/[\\/.]/.test(info.text)) {
+      callback(undefined);
+      return;
+    }
+    var req = ++links.seq;
+    var timer = setTimeout(function () {
+      if (links.pending[req]) {
+        delete links.pending[req];
+        callback(undefined);
+      }
+    }, LINK_TIMEOUT_MS);
+    links.pending[req] = { t: t, y: y, info: info, callback: callback, timer: timer };
+    post({ type: "links", id: t.id, req: req, text: info.text });
+  }
+
+  function answerLinks(id, req, items) {
+    var p = links.pending[req];
+    if (!p) return;
+    delete links.pending[req];
+    clearTimeout(p.timer);
+    var cells = p.info.cells;
+    var out = [];
+    (items || []).forEach(function (it) {
+      var a = cells[it.start],
+        b = cells[Math.max(it.start, it.end - 1)];
+      if (!a || !b) return;
+      if (a.y !== p.y && b.y !== p.y && !(a.y < p.y && b.y > p.y)) return; // another row's
+      out.push({
+        range: { start: { x: a.x, y: a.y }, end: { x: b.x, y: b.y } },
+        text: p.info.text.slice(it.start, it.end),
+        decorations: { pointerCursor: true, underline: true },
+        activate: function (e) {
+          if (e && (e.ctrlKey || e.metaKey)) {
+            post({ type: "open", path: it.path, line: it.line || 0, col: it.col || 0 });
+          }
+        },
+      });
+    });
+    p.callback(out.length ? out : undefined);
+  }
+
   function copy(id) {
     var t = state.terms[id];
     if (!t || !t.term.hasSelection()) return;
@@ -421,6 +509,7 @@
       if (t) t.term.selectAll();
     },
     report: report,
+    links: answerLinks,
     capture: function (on) {
       state.capture = !!on;
     },

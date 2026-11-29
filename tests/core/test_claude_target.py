@@ -457,3 +457,49 @@ def test_refusing_prompt_sink() -> None:
     res = sink.send_when_idle(wsl_target(), "Explain this function")
     assert res.status == "refused" and res.reason
     assert sink.calls == [("t1", "Explain this function")]
+
+
+def test_mention_ref_like_claude_codes_own_at_mention() -> None:
+    from untitled3000.core.claude_target import mention_ref
+
+    t = wsl_target()
+    assert mention_ref(t, ROOT + r"\src\a.py", 63, 81) == "@src/a.py#L64-82"
+    assert mention_ref(t, ROOT + r"\src\a.py", 4, 4) == "@src/a.py#L5"
+    assert mention_ref(t, ROOT + r"\src\a.py") == "@src/a.py"
+    outside = r"\\wsl.localhost\Ubuntu-22.04\etc\hosts"
+    assert mention_ref(t, outside, 0, 1) == "@/etc/hosts#L1-2"
+    assert mention_ref(t, ROOT + r"\my file.py", 0) == '@"my file.py"#L1'
+    with pytest.raises(PathNotMappable):
+        mention_ref(t, r"\\wsl.localhost\Other\x.py", 0)
+
+
+@windows_only
+def test_mention_ref_windows_paths() -> None:
+    from untitled3000.core.claude_target import mention_ref
+
+    t = make_target(r"D:\work\proj", "t1")
+    assert mention_ref(t, r"D:\work\proj\notifications\rendering.py", 63, 81) == (
+        "@notifications/rendering.py#L64-82"
+    )
+    assert mention_ref(t, r"C:\other\x.py", 0) == "@C:/other/x.py#L1"
+
+
+def test_registry_active_target() -> None:
+    reg = TargetRegistry()
+    root = Path.cwd()
+    changes: list[Path] = []
+    reg.on_active_change(changes.append)
+    assert reg.active_for(root) is None and reg.chosen_for(root) is None
+    a, b = make_target(root, "a"), make_target(root, "b")
+    reg.add(a)
+    reg.add(b)
+    assert reg.active_for(root) is b  # the newest until one is chosen
+    assert reg.chosen_for(root) is None
+    assert reg.set_active("a") and not reg.set_active("a") and not reg.set_active("nope")
+    assert reg.active_for(root) is a and reg.chosen_for(root) is a
+    assert len(changes) == 1
+    reg.remove("a")  # the active one ended: back to the newest, listeners told
+    assert reg.active_for(root) is b and reg.chosen_for(root) is None
+    assert len(changes) == 2
+    reg.remove("b")
+    assert reg.active_for(root) is None

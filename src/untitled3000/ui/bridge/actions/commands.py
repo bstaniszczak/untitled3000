@@ -27,8 +27,10 @@ def ask(ctx: CommandContext, text: str | None = None) -> None:
     the selection, else the function / method / class around the caret (language server
     symbols, else the Python / Markdown outline), else the line — prefilled with
     `claude.ask_template` (or `text`). Enter sends it to the project's Claude Code running
-    in the terminal (with the code's file and lines as an at-mention), Escape cancels,
-    Up / Down recall earlier prompts."""
+    in the terminal and submits it — one prompt that starts with Claude Code's own file
+    reference `@path#L12-30` (setting `claude.reference`); Escape cancels, Up / Down recall
+    earlier prompts. While Claude Code is busy the prompt waits (status bar: click to
+    cancel); when its input already holds text you choose: replace, append or cancel."""
     _actions(ctx).ask(ctx.view, text)
 
 
@@ -50,3 +52,19 @@ def mention_selection(ctx: CommandContext) -> None:
     this file to Claude Code's prompt as context (an at-mention through the IDE bridge),
     without typing anything — then write the question in Claude Code yourself."""
     _actions(ctx).mention(ctx.view)
+
+
+@commands.command("claude.choose_target", title="Claude: Choose Claude Code Terminal…")
+def choose_target(ctx: CommandContext) -> None:
+    """With several Claude Code terminals in the project: pick the one that gets the
+    editor's selection, at-mentions and the Claude actions (the active one; focusing a
+    Claude Code terminal also makes it active). The status bar shows it as
+    "→ Claude Code in t2"."""
+    _actions(ctx).choose_target()
+
+
+@commands.command("claude.cancel_waiting_prompt", title="Claude: Cancel Waiting Prompt")
+def cancel_waiting_prompt(ctx: CommandContext) -> None:
+    """Drop the prompt that waits for a busy Claude Code (shown in the status bar as
+    "1 prompt waiting for Claude Code — click to cancel"); nothing is typed."""
+    _actions(ctx).cancel_waiting()

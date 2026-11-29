@@ -14,13 +14,26 @@ minor versions may still change settings, commands and the plugin API.
   distribution in the project's Linux folder. A project with a running terminal stays alive
   when you switch projects, and closing the window asks first while Claude Code runs.
 - **Claude Code IDE bridge**: Claude Code started in the editor's terminal connects to the
-  editor — it sees your selection and the open files, opens files at a line, reports the
-  Problems pane's diagnostics, and shows proposed edits as a diff with **Accept / Reject**.
+  editor — it sees your selection and the file you are in, reports the Problems pane's
+  diagnostics, and shows edits it asks about as a diff with **Accept / Reject**.
   Works for projects inside WSL too (see the user guide for the Windows firewall prompt).
 - **Claude actions**: a *Claude* submenu in the editor's right-click menu with prompt
   presets (Explain, Where is it used, Write tests, Refactor, Document — your own in
   `claude.prompt_presets`), *Ask Claude…* (Ctrl+Shift+A) with a prompt box, and *Mention
-  Selection*; prompts go to Claude Code when it is waiting for input.
+  Selection*; prompts go to Claude Code when it is waiting for input and are submitted
+  (`claude.auto_submit`), with Claude Code's own `@path#L12-30` reference.
+- **File links in the terminal**: Ctrl+click `path:line[:col]`, `file:` URLs and Python
+  traceback lines to open the file at that line — paths of WSL and compose terminals
+  included (only existing files become links).
+- **Claude Code configuration folder per project**: `claude.config_dir`, a project's
+  `"claude": {"config_dir": "~/.claude-cp"}`, or a profile's `CLAUDE_CONFIG_DIR` (another
+  Claude Code login); `~` is the home where Claude Code runs (inside WSL the Linux home).
+- With several Claude Code terminals in a project the selection and at-mentions go to the
+  **active** one (focused or used last, shown as "→ Claude Code in t2";
+  `claude.broadcast_selection` for all); *Claude: Choose Claude Code Terminal…*.
+- A prompt that waits for a busy Claude Code is shown in the status bar (click to cancel),
+  replaced by a newer one and expires (`terminal.claude.queue_timeout_s`).
+
 - **Docker pane and compose terminals**: a Docker pane with the project's docker compose
   services and containers (state, health, ports; live through `compose events`), start /
   stop / restart / rebuild / pull with cancellable output, live logs, and a shell, tests or
@@ -75,6 +88,12 @@ minor versions may still change settings, commands and the plugin API.
   Every project.json key is described on one page of the user guide.
 
 ### Fixed
+- Claude actions put only the at-mention into Claude Code's input and left the prompt
+  queued; clearing the input later released the queued prompts one by one. One action is
+  now one submitted prompt; a non-empty Claude Code input asks *replace / append /
+  cancel*; menus and dialogs (folder trust, onboarding) no longer count as an idle prompt.
+- Terminals no longer inherit the variables of another IDE's terminal or of a parent
+  Claude Code session (Claude Code could believe it ran inside VS Code).
 - Attaching to debugpy on another OS (a Linux container from Windows): breakpoints no longer
   stay unverified with "Breakpoint in file that does not exist".
 - The **Preferences** menu is always second to last, just before **Help**: menus added by

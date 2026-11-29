@@ -93,11 +93,16 @@ def test_bridge_follows_the_targets(u3k: Any, project: Path, tmp_path: Path) -> 
     }
     st = u3k.ext.status
     assert st.text("claude") == "Claude: waiting"
-    # a second terminal of the project shares the bridge
+    # a second terminal of the project shares the bridge (its token), with its own
+    # endpoint: port + lock file — its connection says which Claude Code it is
     reg.add(make_target(project, "term-2"))
     second = reg.get("term-2")
     assert second is not None and second.bridge is not None
-    assert second.bridge.port == cur.bridge.port
+    assert second.bridge.port != cur.bridge.port
+    assert second.bridge.auth_token == cur.bridge.auth_token
+    assert len(service(u3k).bridges) == 1
+    lock2 = second.lock_file
+    assert lock2 is not None and pump(lock2.exists)
     c = FakeClaude()
     try:
         c.connect(cur.bridge.port, cur.bridge.auth_token)
@@ -106,10 +111,11 @@ def test_bridge_follows_the_targets(u3k: Any, project: Path, tmp_path: Path) -> 
         assert u3k.context_keys()["claude_connected"] is True
         assert "connected: claude-code 2.1.332, pid 4242" in service(u3k).status_report()
         reg.remove("term-1")
-        assert lock.exists()  # term-2 still uses it
-        reg.remove("term-2")
-        assert pump(lambda: not lock.exists())
+        assert pump(lambda: not lock.exists())  # term-1's endpoint closes with it
         assert pump(lambda: c.closed)
+        assert lock2.exists()  # term-2 still uses its own
+        reg.remove("term-2")
+        assert pump(lambda: not lock2.exists())
         assert st.text("claude") == ""
         assert not service(u3k).bridges
     finally:
@@ -434,6 +440,75 @@ def test_at_mention_is_queued_until_claude_connects(u3k: Any, project: Path) -> 
         c.close()
     other = make_target(project, "not-registered")
     assert svc.at_mention(other, app_py(project)) == "no_bridge"
+
+
+def _selections(c: FakeClaude) -> list[dict[str, Any]]:
+    return [m["params"] for m in c.drain_notifications() if m["method"] == "selection_changed"]
+
+
+def test_two_claude_codes_get_only_what_is_meant_for_them(u3k: Any, project: Path) -> None:
+    """Two Claude Code terminals in one project: the selection goes to the active one only
+    (claude.broadcast_selection: to both), an at-mention to its own target only."""
+    from untitled3000.core.settings import parse_settings_object
+
+    reg = registry(u3k)
+    reg.add(make_target(project, "t1"))
+    reg.add(make_target(project, "t2"))
+    a, b = reg.get("t1"), reg.get("t2")
+    assert a is not None and b is not None and a.bridge and b.bridge
+    c1, c2 = FakeClaude(), FakeClaude()
+    try:
+        c1.connect(a.bridge.port, a.bridge.auth_token)
+        c1.initialize()
+        c2.connect(b.bridge.port, b.bridge.auth_token)
+        c2.initialize()
+        assert pump(lambda: len(service(u3k).current_bridge().clients()) == 2)
+        reg.set_active("t1")
+        view = open_view(u3k, app_py(project))
+        view.SetSelection(0, 5)
+        got1: list[dict[str, Any]] = []
+        assert pump(lambda: got1.extend(_selections(c1)) or any(p["text"] == "def h" for p in got1))
+        pump(lambda: False, timeout=0.5)
+        assert not any(p["text"] == "def h" for p in _selections(c2))
+        # the other terminal becomes active (focused): it gets the current selection
+        reg.set_active("t2")
+        got2: list[dict[str, Any]] = []
+        assert pump(lambda: got2.extend(_selections(c2)) or any(p["text"] == "def h" for p in got2))
+        _selections(c1)
+        view.SetSelection(0, 3)
+        assert pump(lambda: got2.extend(_selections(c2)) or any(p["text"] == "def" for p in got2))
+        pump(lambda: False, timeout=0.5)
+        assert not any(p["text"] == "def" for p in _selections(c1))
+        # at-mentions go to their own target's Claude Code
+        assert service(u3k).at_mention(a, app_py(project), 0, 0) == "sent"
+        assert c1.next_notification("at_mentioned")["params"]["lineStart"] == 0
+        pump(lambda: False, timeout=0.3)
+        assert not [m for m in c2.drain_notifications() if m["method"] == "at_mentioned"]
+        # broadcast: both
+        u3k.app.settings.set_layer(
+            "user", parse_settings_object({"claude": {"broadcast_selection": True}})
+        )
+        view.SetSelection(0, 2)
+        assert pump(lambda: any(p["text"] == "de" for p in _selections(c1)))
+        assert pump(lambda: got2.extend(_selections(c2)) or any(p["text"] == "de" for p in got2))
+    finally:
+        c1.close()
+        c2.close()
+
+
+def test_claude_code_closes_the_diff_tab_after_every_answer(
+    u3k: Any, project: Path, claude: Any
+) -> None:
+    """Claude Code 2.1.332 calls close_tab(tab_name) after every openDiff answer (accepted,
+    rejected or closed): the tab is gone by then, close_tab still answers TAB_CLOSED."""
+    c, _t = claude
+    name = "✻ [Claude Code] app.py (a1b2c3) ⧉"  # its tab name format
+    fut = c.call_async("openDiff", diff_args(app_py(project), NEW, name))
+    wait_diff(u3k)
+    service(u3k).accept_active_diff()
+    assert pump(fut.done) and text_of(fut.result()) == "FILE_SAVED"
+    assert text_of(call(c, "close_tab", {"tab_name": name})) == "TAB_CLOSED"
+    assert service(u3k).active_diff() is None
 
 
 # -- WSL ------------------------------------------------------------------------------------

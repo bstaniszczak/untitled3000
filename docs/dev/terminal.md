@@ -9,6 +9,7 @@ core/claude_target.py         the seam: make_target, launch_spec, TargetRegistry
 services/terminal/pty.py      PtyBackend: ConPTY (pywinpty) + job object / openpty + process group
 services/terminal/session.py  TerminalProcess: reader / writer threads, batched output, exit code
 services/terminal/prompt.py   IdleTracker (idle at Claude Code's prompt), ModeTracker, paste_payload
+services/terminal/links.py    file links in the output: find_links, host_paths (pure)
 services/terminal/keys.py     which keys the terminal keeps (terminal_owns_key, editor_keys)
 services/terminal/theme.py    editor theme → xterm.js theme
 platform/winjob.py            job object (kill_on_close for terminals)
@@ -80,7 +81,8 @@ answer before they can start — which services exist, which one runs, where the
 folder is inside the container. The manager therefore lets a subsystem **resolve** a kind:
 `TerminalManager.add_profile_resolver("compose", resolver)` (the Docker support,
 [docker.md](docker.md)), `await resolver(profile, root, folder, options)` →
-`ComposeLaunch(service, args, program, workdir, mode, title)` on the AsyncRuntime, after the
+`ComposeLaunch(service, args, program, workdir, mode, title, paths, container_cwd)` (`paths`:
+the service's `ContainerMapper`, for terminal links) on the AsyncRuntime, after the
 profile was chosen and before the program is looked up on `PATH` (`launch.program`, i.e.
 docker). `compose_command(compose_args, service, command, workdir=…, mode="exec" | "run",
 env=…)` builds the arguments: `compose [-f …] exec -w <dir> <service> sh -c 'bash, else
@@ -94,10 +96,15 @@ with its message. `new_terminal(…, title=…, close_on_exit=…, options=…)`
 a per-terminal `close_on_exit` (commands keep their output with `"never"`) and the
 resolver's options (service, command, mode).
 
-`terminal_env` drops variables a terminal must not inherit: `U3K_*`, `VSCODE_*`,
-`TERM_PROGRAM*`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SSE_PORT`,
-`ENABLE_IDE_INTEGRATION`, `WEBVIEW2_USER_DATA_FOLDER` (an editor started from VS Code or from
-a Claude Code session would otherwise make `claude` believe it runs there), and sets
+`terminal_env` drops variables a terminal must not inherit (`DROPPED_ENV`): `U3K_*`,
+`VSCODE_*`, `TERM_PROGRAM*`, `CURSOR_TRACE_ID`, `TERMINAL_EMULATOR`, `__CFBundleIdentifier`
+(Claude Code 2.1.332 reads these to decide it runs in VS Code / Cursor / JetBrains: it then
+names that IDE, offers to install its extension, shows "Save file to continue…"), the
+markers of a parent Claude Code session (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`,
+`CLAUDE_CODE_SSE_PORT`, `CLAUDE_CODE_IDE_HOST_OVERRIDE`, `ENABLE_IDE_INTEGRATION`,
+`CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_MESSAGING_*`,
+`CLAUDE_PID` …) and `WEBVIEW2_USER_DATA_FOLDER`; the user's own `CLAUDE_CONFIG_DIR`,
+provider switches (`CLAUDE_CODE_USE_BEDROCK` …) stay. It sets
 `TERM=xterm-256color`, `COLORTERM=truecolor`. Looking programs up on `PATH` reads the file
 system, so `TerminalManager` does it in the executor.
 
@@ -111,9 +118,24 @@ Ctrl+F, Ctrl+P … away from the browser engine.
 
 JS API (`U3KT.*`, documented at the top of `terminal.js`): `configure`, `setTheme`,
 `create(id, {watch, cols, rows})`, `show(id, focus)`, `write({id: [data, seq]})`, `paste`,
-`clear`, `copy`, `selectAll`, `report`, `capture`, `dispose`. Page → host messages: `ready`,
-`created` (size after the first fit — the PTY is spawned only then, at the right size),
-`data` (input), `resize`, `title`, `key`, `copy`, `paste`, `menu`, `focus`, `screen`, `error`.
+`clear`, `copy`, `selectAll`, `report`, `capture`, `dispose`, `links`. Page → host messages:
+`ready`, `created` (size after the first fit — the PTY is spawned only then, at the right
+size), `data` (input), `resize`, `title`, `key`, `copy`, `paste`, `menu`, `focus`, `screen`,
+`links`, `open`, `error`.
+
+**Links.** Each xterm.js instance has a link provider (`registerLinkProvider`): when the
+mouse is over a row, the page builds the row's *logical* line (wrapped rows joined, a
+string index → cell map), skips lines without `/`, `\` or `.`, and posts `links {id, req,
+text}`; `TerminalManager.page_links` runs `links.find_links` (traceback frames, `file:`
+URLs, `path:line[:col]`, `path(line,col)`, `path#L12`, bare paths with an extension;
+`http(s)` never), maps each candidate with `links.host_paths` — the terminal's
+`PathMapper` (WSL: Linux → UNC) with its start folder and the project root as the cwds,
+or for a compose terminal the `ComposeLaunch.paths` `ContainerMapper` against
+`container_cwd` — checks the unknown paths with **one** `os.path.isfile` batch in a worker
+thread (`run_async`; cache `LINK_CACHE_S` = 10 s, at most 2000 entries) and answers
+`U3KT.links(id, req, [{start, end, path, line, col}])`; the page turns them into ranges
+of that row (a request unanswered after 3 s yields none). `activate` with Ctrl / Cmd posts
+`open {path, line, col}` → `page_open` → `frame.open_at`.
 
 Output is batched per terminal and flushed at most ~60×/s, ≤ 512 K characters per terminal
 per script. xterm.js answers the terminal queries ConPTY / programs send (DA1 `ESC[c`,
@@ -161,42 +183,70 @@ hooks) → `running` → `exited` / `failed`.
 
 ## PromptSink (`send_when_idle`)
 
-`TerminalManager.send_when_idle(target, text, queue=True) -> SendResult`:
+`TerminalManager.send_when_idle(target, text, queue=True, if_input="refuse") -> SendResult`
+— the Claude actions' only way into Claude Code. **One action = one prompt**, submitted:
 
-- `sent` — Claude Code is idle at its prompt: `text` is written as **one bracketed paste**
+- `sent` — idle at an **empty** prompt: `text` is written as **one bracketed paste**
   (`ESC[200~ … ESC[201~` when the program enabled mode 2004 — `ModeTracker` follows its
   output), escape characters stripped (the text cannot end the paste or inject sequences),
-  line breaks as `\r`; a **trailing line break submits**: Enter is written
-  `terminal.claude.submit_delay_ms` after the paste;
-- `queued` — busy (the reason says why); queued prompts are typed one at a time whenever the
-  heuristic says idle again (checked on every screen report and every 0.25 s);
-- `refused` — no such terminal, not Claude Code, the process ended, or busy with
-  `queue=False`.
+  line breaks as `\r` inside the paste (Claude Code keeps them as text); a **trailing line
+  break submits**: Enter (`\r`) is written as its own keystroke
+  `terminal.claude.submit_delay_ms` after the paste and only once Claude Code's echo has
+  been quiet `SUBMIT_SETTLE` (0.1 s, at most 2 s more). Verified with the real 2.1.332 TUI
+  (`tests/manual/claude_tui_probe.py`): one-line and two-line pastes are submitted, the
+  typed `@README.md#L1` is read like an at-mention;
+- `queued` — busy (working, still printing, starting, just took our last prompt): the prompt
+  **waits** — one per terminal (`Terminal.waiting`; a newer one replaces it: `replaced`),
+  it expires after `terminal.claude.queue_timeout_s`, checked on every screen report and
+  every 0.25 s; `waiting_prompts()`, `cancel_waiting(terminal_id=None)`,
+  `on_prompt_event(listener)` (`PromptEvent` `queued` / `sent` / `expired` / `cancelled` /
+  `dropped`) let the actions show it in the status bar. When the input shows text by the
+  time it is idle, the waiting prompt is **dropped**, never appended;
+- `input` — the input already holds `draft`: nothing typed; the caller asks the user and
+  calls again with `if_input="replace"` (the clear keys `terminal.claude.clear_input_keys`,
+  Escape, Escape `CLEAR_KEY_DELAY` apart — Ctrl+L did *not* clear it in 2.1.332 — then the
+  paste) or `"append"` (a space + the paste);
+- `refused` — no such terminal, not Claude Code, the process ended, a dialog / menu on the
+  screen, *Not logged in*, the user typing there, or busy with `queue=False`.
 
-**The idle heuristic** (`services/terminal/prompt.IdleTracker`). Claude Code is an Ink TUI: it
+**The idle heuristic** (`services/terminal/prompt.IdleTracker.state` → `IdleState(kind:
+idle | wait | input | typing | blocked, reason, draft)`). Claude Code is an Ink TUI: it
 hides the real cursor and draws its own, so the cursor position says nothing. Idle means:
 (1) no output for `terminal.claude.quiet_ms` (the spinner redraws several times a second
-while it works); (2) a **screen report** newer than the last output (the page sends the
-visible lines `quiet_ms` after the output settles — only for Claude Code terminals — or on
-request) with no line matching `terminal.claude.busy_pattern` (`esc to interrupt`), a line
-matching `terminal.claude.prompt_pattern` (`>` / `❯`, optionally in a `│` box) among the
-last 12 non-empty rows, and **nothing typed after it** — the report's `solid` lines blank
-every dim or grey cell (bright black, the 256-colour greys, low-saturation RGB greys), so the
-grey placeholder `Try "…"` counts as empty; (3) no keystroke in the terminal for `quiet_ms`.
-A selection menu (`❯ No, exit`) reads as "the prompt already contains text" → not idle.
-Checked against Claude Code 2.1.x; the patterns are settings so a UI change needs no code.
+while it works) and no prompt typed by us within it (`typed()` → `wait`, not `typing`);
+(2) a **screen report** newer than the last output (the page sends the visible lines
+`quiet_ms` after the output settles — only for Claude Code terminals — or on request) with
+no line matching `terminal.claude.busy_pattern` (`esc to interrupt`, or the spinner's
+`… (12s`), none matching `terminal.claude.not_ready_pattern` (`Not logged in` →
+`blocked`), and the **input box**: the bottom-most pair of rule lines (`────`, or a `╭──╮`
+/ `╰──╯` box) among the last 12 non-empty rows whose first inner line matches
+`terminal.claude.prompt_pattern` (`❯` / `>`); its text after the marker (further lines
+joined) must be empty in the report's `solid` lines, which blank every dim or grey cell
+(bright black, the 256-colour greys, low-saturation RGB greys), so a grey placeholder
+counts as empty; (3) no keystroke by the user for `quiet_ms` (else `typing`). Menus — the
+folder-trust question (`❯ No, exit`), the onboarding theme picker (`❯ ✔ Auto …`), permission
+questions — use the same `❯` but are not framed by two rules: `blocked`. Fixtures of the
+real 2.1.332 screens are in `test_terminal_prompt.py`.
 
 ## Tests
 
 - `tests/services/terminal/test_terminal_pty.py` — real processes: output + exit code, `cmd
   /c echo`, missing program, cwd + Unicode, write + resize (child reports its size), kill
   tree (a grandchild's heartbeat file stops), back-pressure, transcript bound, command lines.
-- `tests/services/terminal/test_terminal_prompt.py` — the idle heuristic, mode tracking,
-  paste payload, key policy, theme.
+- `tests/services/terminal/test_terminal_prompt.py` — the idle heuristic (also on the real
+  2.1.332 screens), mode tracking, paste payload, key policy, theme.
+- `tests/services/terminal/test_terminal_links.py` — link candidates, path mapping per
+  terminal kind (host, WSL, compose).
 - `tests/core/test_terminal_profiles.py` — parsing, default / Claude profile per project,
   launches (WSL login shell, Claude Code in WSL with `env K=V` / `WSLENV`, `run_in`, posix).
 - `tests/ui/test_terminal.py` — real window + web view: the lazy pane, a Python one-liner whose
   output is read back from xterm.js (`report` → `screen`), several terminals and kill,
   exit / `close_on_exit`, missing program, profile picker, park / resume with keep_warm 0
   (process alive, output while parked), close warning for Claude Code, launch hooks + bridge
-  env, PromptSink with a fake PTY (queue, busy screen, bracketed paste + Enter, exit).
+  env, `claude.config_dir` from the settings / project, PromptSink with a fake PTY (one
+  waiting prompt that is replaced, expires, is cancelled or dropped; a non-empty input,
+  replace with Escape Escape, append; dialogs and typing refused; bracketed paste + Enter),
+  the active target following the focus, links (existence check, cache, open at the line).
+- `tests/manual/claude_tui_probe.py` — the real Claude Code TUI with an empty temporary
+  `CLAUDE_CONFIG_DIR`: its screens through the heuristic, paste + Enter submits, Escape
+  Escape clears (`uv run --with pyte python tests/manual/claude_tui_probe.py`).
