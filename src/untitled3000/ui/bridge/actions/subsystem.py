@@ -37,3 +37,19 @@ def install(frame: MainFrame) -> None:
     ext.add_context_keys(keys)
     ext.add_editor_menu(actions.menu_group)
     ext.on_theme(actions.bar.apply_theme)
+    from untitled3000.ui.bridge.actions.actions import STATUS_FIELD
+    from untitled3000.ui.extensions import StatusField, WorkspaceHook
+
+    # "1 prompt waiting for Claude Code — click to cancel" / "→ Claude Code in t2"
+    ext.add_status_field(
+        StatusField(
+            STATUS_FIELD,
+            300,
+            order=41,
+            collapse_when_empty=True,
+            on_click=lambda pos: actions.status_clicked(),
+        )
+    )
+    ext.add_workspace_hook(WorkspaceHook(shown=lambda root, warm: actions.update_status()))
+    ext.on_close(actions.close)
+    frame.app.dispatcher.post(actions.hook)  # after the terminal / bridge subsystems

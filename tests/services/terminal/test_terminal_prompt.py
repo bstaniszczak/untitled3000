@@ -21,6 +21,45 @@ RULE = "─" * 40
 IDLE_SCREEN = ["", "  Welcome", "", RULE, '> Try "write a test"', RULE, "  ? for shortcuts"]
 IDLE_SOLID = ["", "  Welcome", "", RULE, ">", RULE, "  ? for shortcuts"]  # placeholder is dim
 
+# Claude Code 2.1.332's real screens (a pseudo console, 120 columns, an empty
+# CLAUDE_CONFIG_DIR, nothing typed), trimmed to the rows that matter
+WIDE = "─" * 120
+REAL_IDLE = [
+    " ▐▛███▜▌   Claude Code v2.1.332",
+    "▝▜█████▛▘  Opus 5.5 · API Usage Billing",
+    "  ▘▘ ▝▝    ~\\work\\proj",
+    "",
+    WIDE,
+    "\u276f",
+    WIDE,
+    "  ⏵⏵ auto mode on (shift+tab to cycle)",
+]
+REAL_NOT_LOGGED_IN = [*REAL_IDLE[:-1], REAL_IDLE[-1] + "        Not logged in · run /login"]
+REAL_TRUST = [
+    WIDE,
+    " Accessing workspace:",
+    "",
+    " C:\\work\\proj",
+    "",
+    " Quick safety check: Is this a project you created or one you trust?",
+    "",
+    " \u276f No, exit",
+    "   Yes, I trust this folder",
+    "",
+    " Enter to confirm · Esc to cancel",
+]
+REAL_THEME_PICKER = [
+    " Choose the text style that looks best with your terminal",
+    " To change this later, run /theme",
+    "",
+    " \u276f ✔ Auto (match terminal)",
+    "     Dark mode",
+    "     Light mode",
+    " " + "╌" * 60,
+    "  1  function greet() {",
+    " " + "╌" * 60,
+]
+
 
 def report(lines: list[str], solid: list[str] | None = None, seen: int = 1) -> ScreenReport:
     return ScreenReport(tuple(lines), tuple(solid if solid is not None else lines), -1, seen)
@@ -35,26 +74,51 @@ def tracker() -> IdleTracker:
 
 def test_idle_when_quiet_and_the_prompt_is_empty() -> None:
     t = tracker()
-    assert t.state(10.2).reason == "Claude Code is printing output"
+    st = t.state(10.2)
+    assert (st.reason, st.kind) == ("Claude Code is printing output", "wait")
     assert t.state(11.0).reason == "waiting for the terminal screen"
     t.screen(report(IDLE_SCREEN, IDLE_SOLID))
-    assert t.state(11.0).idle
+    st = t.state(11.0)
+    assert st.idle and st.kind == "idle"
 
 
 def test_busy_marker_prompt_text_and_typing() -> None:
     t = tracker()
     busy = [*IDLE_SCREEN[:3], "✻ Thinking… (3s · esc to interrupt)", *IDLE_SCREEN[3:]]
     t.screen(report(busy, [*IDLE_SOLID[:3], busy[3], *IDLE_SOLID[3:]]))
-    assert t.state(11.0).reason == "Claude Code is working"
+    assert (t.state(11.0).reason, t.state(11.0).kind) == ("Claude Code is working", "wait")
+    spinner = [*IDLE_SCREEN[:3], "✶ Cogitating… (12s · ↓ 1.2k tokens)", *IDLE_SCREEN[3:]]
+    t.screen(report(spinner))
+    assert t.state(11.0).kind == "wait"  # the spinner's timer without the hint
     typed = [*IDLE_SCREEN[:4], "> fix the bug", *IDLE_SCREEN[5:]]
     t.screen(report(typed))
-    assert t.state(11.0).reason == "the prompt already contains text"
+    st = t.state(11.0)
+    assert (st.kind, st.draft) == ("input", "fix the bug")
+    assert st.reason == "Claude Code's input is not empty"
     t.screen(report(["$ ls", "a b c", "$"]))
-    assert t.state(11.0).reason == "Claude Code is not at its prompt"
+    st = t.state(11.0)
+    assert st.kind == "blocked" and st.reason.startswith("Claude Code is not at its prompt")
     t.screen(report(IDLE_SCREEN, IDLE_SOLID))
     t.input(10.9)
-    assert t.state(11.0).reason == "you are typing in the terminal"
+    st = t.state(11.0)
+    assert (st.reason, st.kind) == ("you are typing in the Claude Code terminal", "typing")
     assert t.state(11.5).idle
+
+
+def test_text_the_editor_typed_means_wait_not_typing() -> None:
+    t = tracker()
+    t.screen(report(IDLE_SCREEN, IDLE_SOLID))
+    t.typed(10.9)
+    st = t.state(11.0)
+    assert st.kind == "wait" and not st.idle
+    assert t.state(11.5).idle
+
+
+def test_multi_line_input_is_joined() -> None:
+    t = tracker()
+    lines = [RULE, "\u276f first line", "  second line", RULE, "  status"]
+    t.screen(report(lines))
+    assert t.state(11.0).draft == "first line\nsecond line"
 
 
 def test_reports_older_than_the_output_are_ignored() -> None:
@@ -70,26 +134,48 @@ def test_reports_older_than_the_output_are_ignored() -> None:
 
 
 @pytest.mark.parametrize(
-    "line",
-    ["│ > ", "│ >                                 │", "\u276f ", ">", "  >  "],
+    "box",
+    [
+        [RULE, "\u276f ", RULE],
+        [RULE, ">", RULE],
+        [RULE, "  >  ", RULE],
+        ["╭" + "─" * 30 + "╮", "│ > " + " " * 26 + "│", "╰" + "─" * 30 + "╯"],
+        ["╭" + "─" * 30 + "╮", "│ >                                 │", "╰" + "─" * 30 + "╯"],
+    ],
 )
-def test_prompt_variants(line: str) -> None:
+def test_prompt_variants(box: list[str]) -> None:
     t = tracker()
-    t.screen(report(["x", line]))
-    assert t.state(11.0).idle, line
+    t.screen(report(["x", *box, "  status"]))
+    assert t.state(11.0).idle, box
+
+
+def test_real_claude_code_screens() -> None:
+    t = tracker()
+    t.screen(report(REAL_IDLE))
+    assert t.state(11.0).idle
+    t.screen(report(REAL_NOT_LOGGED_IN))
+    st = t.state(11.0)
+    assert st.kind == "blocked" and "Not logged in" in st.reason
+    for screen in (REAL_TRUST, REAL_THEME_PICKER):
+        t.screen(report(screen))
+        st = t.state(11.0)
+        assert st.kind == "blocked", screen  # a menu's \u276f is not the prompt
 
 
 def test_selection_menus_are_not_a_prompt() -> None:
     t = tracker()
     t.screen(report(["Use the browser?", "\u276f No, keep browser tools off", "  Yes"]))
-    assert t.state(11.0).reason == "the prompt already contains text"
+    assert t.state(11.0).kind == "blocked"
+    # a menu framed by one rule only (a question box) is not the prompt either
+    t.screen(report([RULE, " Do you want to make this edit?", " \u276f 1. Yes", "   2. No"]))
+    assert t.state(11.0).kind == "blocked"
 
 
 def test_bad_patterns_never_raise() -> None:
-    t = IdleTracker(quiet=0.1, busy_pattern="(", prompt_pattern="[")
+    t = IdleTracker(quiet=0.1, busy_pattern="(", prompt_pattern="[", not_ready_pattern=")")
     t.output_seq = 0
-    t.screen(report(["> "], seen=0))
-    assert t.state(5.0).reason == "Claude Code is not at its prompt"
+    t.screen(report([RULE, "> ", RULE], seen=0))
+    assert t.state(5.0).reason.startswith("Claude Code is not at its prompt")
 
 
 def test_mode_tracker_follows_bracketed_paste_across_chunks() -> None:

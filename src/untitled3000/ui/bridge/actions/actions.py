@@ -3,19 +3,29 @@
 From the editor to the running Claude Code: work out the code at the caret
 (:func:`~untitled3000.ui.bridge.actions.model.make_scope` over the window's document
 symbols — LSP ``documentSymbol``, else our own outline), compose the prompt (a preset or
-the prompt box), then
+the prompt box), then — **one action, one prompt**:
 
-1. ``claude_bridge.at_mention(target, path, line_start, line_end)`` — the file and range
-   as context, when the IDE bridge is installed (0-based inclusive lines);
-2. ``PromptSink.send_when_idle(target, text)`` — the terminal types the prompt into that
-   Claude Code once it is idle at its prompt (or queues / refuses it);
+1. the prompt starts with Claude Code's own file reference ``@path#L12-30``
+   (:func:`~untitled3000.core.claude_target.mention_ref`, setting ``claude.reference``), so
+   Claude Code attaches those lines exactly as for an at-mention, and ends with a line
+   break: it is submitted;
+2. ``PromptSink.send_when_idle(target, text)`` — the terminal types it into that Claude Code
+   when it is idle at its prompt with an empty input; while it works the prompt waits (one
+   per terminal, it expires, the status bar shows it — click to cancel); when Claude Code's
+   input already holds text the user is asked: replace it, append to it, or cancel;
 3. the result in the status bar, the terminal brought to the front.
+
+**Which Claude Code** (several in one project): the registry's active target — the Claude
+Code terminal focused or used last. The first action in a project with several asks which
+one (the active one first) and makes it active; the status bar then shows
+"→ Claude Code in t2" (click: choose another).
 
 The other subsystems are found by name through ``frame.ext`` and may be missing (the UI
 then says what to do): ``claude_targets`` (a ``TargetRegistry``), ``terminal`` (a
-``PromptSink``; optional ``reveal(terminal_id, focus=…)``), ``claude_bridge``
-(``at_mention``). Everything runs on the GUI thread; finding symbols may wait for the
-language server (callback, never blocking).
+``PromptSink``; optional ``reveal(terminal_id, focus=…)``, ``waiting_prompts()``,
+``cancel_waiting(terminal_id)``, ``on_prompt_event(listener)``), ``claude_bridge``
+(``at_mention``, for *Mention Selection* only). Everything runs on the GUI thread; finding
+symbols may wait for the language server (callback, never blocking).
 """
 
 from __future__ import annotations
@@ -28,11 +38,16 @@ import wx
 
 from untitled3000.core.claude_target import (
     ClaudeTarget,
+    InputMode,
+    PathNotMappable,
+    PromptEvent,
     PromptSink,
     RefusingPromptSink,
     SendResult,
     TargetRegistry,
+    mention_ref,
 )
+from untitled3000.core.paths import path_key
 from untitled3000.core.textpos import Span
 from untitled3000.ui.bridge.actions.model import (
     ActionScope,
@@ -42,13 +57,13 @@ from untitled3000.ui.bridge.actions.model import (
     find_preset,
     make_scope,
     parse_presets,
-    pick_target,
     target_label,
 )
 from untitled3000.ui.bridge.actions.prompt_bar import PromptBar
 from untitled3000.ui.editor_menu import Entry
 
 if TYPE_CHECKING:
+    from untitled3000.core.disposable import Disposable
     from untitled3000.core.symbols import Symbol
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
@@ -60,6 +75,7 @@ TARGETS_SERVICE = "claude_targets"
 TERMINAL_SERVICE = "terminal"
 BRIDGE_SERVICE = "claude_bridge"
 NEW_CLAUDE_COMMAND = "terminal.new_claude"
+STATUS_FIELD = "claude_prompt"
 
 NO_TARGET = "Start Claude Code in the terminal first"
 DEFAULT_ASK = "About {target} in {path} (lines {lines}): "
@@ -74,7 +90,10 @@ class ClaudeActions:
         sizer = frame.center.GetSizer()
         if sizer is not None:  # below the editor area and the find panel
             sizer.Add(self.bar, 0, wx.EXPAND)
-        self.last_target_id: str | None = None
+        self.confirmed: set[str] = set()  # projects whose target was asked for once
+        self._subs: list[Disposable] = []
+        self._hooked_terminal = False
+        self._hooked_registry = False
 
     # -- the other subsystems --------------------------------------------------------------
     def _service(self, name: str) -> Any:
@@ -106,6 +125,27 @@ class ClaudeActions:
     def available(self) -> bool:
         reg = self.registry
         return reg is not None and bool(reg.for_project(self.frame.project_root))
+
+    def hook(self) -> None:
+        """Follow the registry (targets, the active one) and the terminal's waiting prompts
+        for the status field (after every subsystem is installed; called again when
+        services appear later)."""
+        reg = self.registry
+        if reg is not None and not self._hooked_registry:
+            self._hooked_registry = True
+            self._subs.append(reg.on_change(lambda old, new: self.update_status()))
+            self._subs.append(reg.on_active_change(lambda root: self.update_status()))
+        term = self._service(TERMINAL_SERVICE)
+        listen: Any = getattr(term, "on_prompt_event", None)
+        if listen is not None and not self._hooked_terminal:
+            self._hooked_terminal = True
+            self._subs.append(listen(self._prompt_event))
+        self.update_status()
+
+    def close(self) -> None:
+        for sub in self._subs:
+            sub.dispose()
+        self._subs.clear()
 
     # -- settings --------------------------------------------------------------------------
     def _setting(self, view: EditorView | None, key: str, default: Any) -> Any:
@@ -149,25 +189,63 @@ class ClaudeActions:
 
     # -- target ----------------------------------------------------------------------------
     def with_target(self, then: Callable[[ClaudeTarget], None]) -> None:
-        """``then(target)`` with the project's Claude Code: the one used last, the only
-        one, or the one picked from a list; without any, the hint how to start one."""
+        """``then(target)`` with the project's Claude Code: the only one; with several the
+        active one — asked for the first time (the active one listed first); without any,
+        the hint how to start one."""
         targets = self.targets()
-        if not targets:
+        reg = self.registry
+        key = path_key(self.frame.project_root) if self.frame.project_root else ""
+        if not targets or reg is None:
             self.hint_no_target()
             return
-        target = pick_target(targets, self.last_target_id)
-        if target is not None:
-            then(target)
+        if len(targets) == 1:
+            self.confirmed.discard(key)
+            then(targets[0])
+            return
+        active = reg.active_for(self.frame.project_root)
+        if key in self.confirmed and active is not None:
+            then(active)
+            return
+        self.choose_target(then, prompt="Send to which Claude Code?")
+
+    def choose_target(
+        self, then: Callable[[ClaudeTarget], None] | None = None, *, prompt: str = ""
+    ) -> None:
+        """Pick the project's active Claude Code from a list (the active one first)."""
+        targets = self.targets()
+        reg = self.registry
+        if not targets or reg is None:
+            self.hint_no_target()
             return
         from untitled3000.ui.palette import QuickItem
 
-        items = [QuickItem(target_label(t), hint=str(t.cwd), payload=t) for t in reversed(targets)]
+        active = reg.active_for(self.frame.project_root)
+        ordered = sorted(reversed(targets), key=lambda t: t is not active)
+        items = [
+            QuickItem(
+                target_label(t), hint=("active · " if t is active else "") + str(t.cwd), payload=t
+            )
+            for t in ordered
+        ]
+        root = self.frame.project_root
 
         def chosen(item: QuickItem) -> None:
-            self.last_target_id = item.payload.terminal_id
-            then(item.payload)
+            target: ClaudeTarget = item.payload
+            if reg.get(target.terminal_id) is None:
+                self.frame.show_error("That Claude Code is no longer running")
+                return
+            reg.set_active(target.terminal_id)
+            if root is not None:
+                self.confirmed.add(path_key(root))
+            self.update_status()
+            if then is not None:
+                then(target)
+            else:
+                self.frame.set_status_message(f"Claude actions go to {target_label(target)}")
 
-        self.frame.quick_panel().show(items, chosen, placeholder="Send to which Claude Code?")
+        self.frame.quick_panel().show(
+            items, chosen, placeholder=prompt or "Which Claude Code gets the editor's context?"
+        )
 
     def hint_no_target(self) -> None:
         frame = self.frame
@@ -258,6 +336,7 @@ class ClaudeActions:
                     self.frame.set_status_message(
                         f"Mentioned {scope.display_path}:{scope.lines} in {target_label(target)}"
                     )
+                    self._made_active(target)
                     self.reveal(target, view=view)
 
             self.with_scope(view, go)
@@ -280,36 +359,106 @@ class ClaudeActions:
             return False
         return True
 
-    def send(
-        self, scope: ActionScope, target: ClaudeTarget, text: str, *, view: EditorView | None = None
-    ) -> SendResult:
-        """At-mention the scope (when the bridge is there), type ``text`` into the target's
-        Claude Code, report the result in the status bar."""
+    def compose(
+        self, scope: ActionScope, target: ClaudeTarget, text: str, *, view: EditorView | None
+    ) -> str:
+        """The one text typed for an action: ``@path#L…`` (``claude.reference``) + the
+        prompt + a line break (= submit)."""
         text = text.strip()
+        ref = ""
+        if scope.path is not None and bool(self._setting(view, "claude.reference", True)):
+            try:
+                ref = mention_ref(target, scope.path, scope.line_start, scope.line_end)
+            except PathNotMappable:
+                ref = ""
+        return (f"{ref} {text}" if ref else text) + "\n"
+
+    def send(
+        self,
+        scope: ActionScope,
+        target: ClaudeTarget,
+        text: str,
+        *,
+        view: EditorView | None = None,
+        if_input: InputMode = "refuse",
+    ) -> SendResult:
+        """Type the prompt (``compose``) into the target's Claude Code and submit it; report
+        the result in the status bar. A non-empty Claude Code input asks first."""
         live = self._alive(target)
         if live is None:
             result = SendResult("refused", "that Claude Code is no longer running")
         else:
             target = live
-            self.last_target_id = target.terminal_id
-            self._mention(target, scope)
-            try:
-                result = self.sink().send_when_idle(target, text, queue=True)
-            except Exception as e:
-                log.exception("send_when_idle failed")
-                result = SendResult("refused", str(e) or type(e).__name__)
+            payload = self.compose(scope, target, text, view=view)
+            result = self._deliver(target, payload, if_input)
+            if result.status == "input":
+                self._ask_about_input(target, payload, result.draft, view=view)
+                return result
+        self._report(target, result, view=view)
+        return result
+
+    def _deliver(self, target: ClaudeTarget, payload: str, if_input: InputMode) -> SendResult:
+        try:
+            return self.sink().send_when_idle(target, payload, queue=True, if_input=if_input)
+        except Exception as e:
+            log.exception("send_when_idle failed")
+            return SendResult("refused", str(e) or type(e).__name__)
+
+    def _report(self, target: ClaudeTarget, result: SendResult, *, view: EditorView | None) -> None:
         label = target_label(target)
         if result.status == "sent":
-            self.frame.set_status_message(f"Sent to {label}")
+            extra = " (it replaced the prompt that was waiting)" if result.replaced else ""
+            self.frame.set_status_message(f"Sent to {label}{extra}")
         elif result.status == "queued":
+            extra = "; it replaced the one waiting before" if result.replaced else ""
             self.frame.set_status_message(
-                f"Queued for {label}: it is busy, the prompt is typed when it is idle", 8
+                f"Waiting for {label}: it is busy — the prompt is sent when it is idle "
+                f"(click the status bar to cancel){extra}",
+                8,
             )
         else:
             self.frame.show_error(f"Not sent to {label}: {result.reason or 'refused'}")
         if result.status != "refused":
+            self._made_active(target)
             self.reveal(target, view=view)
-        return result
+        self.update_status()
+
+    def _made_active(self, target: ClaudeTarget) -> None:
+        reg = self.registry
+        if reg is not None:
+            reg.set_active(target.terminal_id)
+
+    def _ask_about_input(
+        self, target: ClaudeTarget, payload: str, draft: str, *, view: EditorView | None
+    ) -> None:
+        """Claude Code's input is not empty: replace / append / cancel."""
+        from untitled3000.ui.palette import QuickItem
+
+        shown = draft if len(draft) <= 60 else draft[:59] + "…"
+        choices: list[tuple[str, InputMode | None, str]] = [
+            ("Replace it", "replace", "clear Claude Code's input, then send the prompt"),
+            ("Append to it", "append", "add the prompt after the text and send both"),
+            ("Cancel", None, "keep Claude Code's input as it is, send nothing"),
+        ]
+        items = [QuickItem(label, hint=hint, payload=mode) for label, mode, hint in choices]
+
+        def chosen(item: QuickItem) -> None:
+            mode: InputMode | None = item.payload
+            if mode is None:
+                self.frame.set_status_message("Not sent: Claude Code's input was left as it is")
+                return
+            live = self._alive(target)
+            if live is None:
+                self.frame.show_error("Not sent: that Claude Code is no longer running")
+                return
+            result = self._deliver(live, payload, mode)
+            if result.status == "input":  # it changed meanwhile: never loop
+                result = SendResult("refused", "Claude Code's input is not empty")
+            self._report(live, result, view=view)
+
+        self.frame.quick_panel().show(
+            items, chosen, placeholder=f"Claude Code's input is not empty: “{shown}”"
+        )
 
     def reveal(self, target: ClaudeTarget, *, view: EditorView | None = None) -> None:
         """Bring the target's terminal to the front (``claude.focus_terminal``: and give it
@@ -323,6 +472,69 @@ class ClaudeActions:
             fn(target.terminal_id, focus=focus)
         except Exception:
             log.exception("terminal.reveal failed")
+
+    # -- waiting prompts, the status field -------------------------------------------------
+    def waiting(self) -> list[Any]:
+        term = self._service(TERMINAL_SERVICE)
+        fn: Any = getattr(term, "waiting_prompts", None)
+        return list(fn()) if fn is not None else []
+
+    def cancel_waiting(self) -> int:
+        """Drop every prompt waiting for a busy Claude Code of this window."""
+        term = self._service(TERMINAL_SERVICE)
+        fn: Any = getattr(term, "cancel_waiting", None)
+        n = int(fn(None)) if fn is not None else 0
+        self.frame.set_status_message(
+            "Cancelled the prompt waiting for Claude Code"
+            if n == 1
+            else f"Cancelled {n} prompts waiting for Claude Code"
+            if n
+            else "No prompt is waiting for Claude Code"
+        )
+        self.update_status()
+        return n
+
+    def status_text(self) -> str:
+        n = len(self.waiting())
+        if n:
+            what = "1 prompt" if n == 1 else f"{n} prompts"
+            return f"{what} waiting for Claude Code — click to cancel"
+        targets = self.targets()
+        reg = self.registry
+        if len(targets) > 1 and reg is not None:
+            active = reg.active_for(self.frame.project_root)
+            if active is not None:
+                return f"→ Claude Code in {active.terminal_id}"
+        return ""
+
+    def update_status(self) -> None:
+        frame = self.frame
+        if not frame:
+            return
+        try:
+            frame.ext.status.set(STATUS_FIELD, self.status_text())
+        except Exception:  # the field is not registered (tests without it)
+            log.debug("claude_prompt status field missing", exc_info=True)
+
+    def status_clicked(self) -> None:
+        if self.waiting():
+            self.cancel_waiting()
+        elif len(self.targets()) > 1:
+            self.choose_target()
+
+    def _prompt_event(self, event: PromptEvent) -> None:
+        reg = self.registry
+        target = reg.get(event.terminal_id) if reg is not None else None
+        label = target_label(target) if target is not None else "Claude Code"
+        if event.kind == "sent":
+            self.frame.set_status_message(f"Sent the waiting prompt to {label}")
+        elif event.kind == "expired":
+            self.frame.show_error(f"The prompt waiting for {label} expired: {event.reason}")
+        elif event.kind == "dropped" and event.reason == "Claude Code's input is not empty":
+            self.frame.show_error(
+                f"The waiting prompt was not sent to {label}: its input is not empty any more"
+            )
+        self.update_status()
 
     # -- the editor's right-click menu -----------------------------------------------------
     def menu_group(self, view: EditorView) -> list[Entry | None] | None:
