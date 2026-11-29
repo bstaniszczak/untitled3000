@@ -8,6 +8,12 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Development
+- Language-neutral JSON test cases for the pure logic of fuzzy matching, JSONC, keymaps,
+  `when` clauses, multi-cursor selection, versions, ignore rules, positions, plugin
+  manifests, find / replace and settings (`tests/vectors/`), and a guard that keeps the
+  plugin API dependency-free.
+
 ## [0.2.2] - 2026-11-29
 
 ### Fixed
