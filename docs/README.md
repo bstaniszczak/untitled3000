@@ -1,6 +1,10 @@
 # Untitled 3000 — documentation
 
 ## For users
+- **[A tour of Untitled 3000](user/tutorial.md)** — start here: a step-by-step tutorial on
+  a small Django project (Help ▸ Create Tutorial Project…) — navigation, multiple cursors,
+  code intelligence, git, debugging, the terminal, Docker, Claude Code, Markdown, themes and
+  settings, with screenshots
 - [Installing and updating](user/install.md) — the Windows installer, the Linux
   AppImage, the macOS app; updates, uninstalling, where your settings live, keys on macOS
 - [Getting started](user/getting-started.md) — running the editor, the window, tabs, files

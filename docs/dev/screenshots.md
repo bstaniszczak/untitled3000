@@ -10,7 +10,7 @@ uv run python tools/gen_screenshots.py --list          # the shots and what they
 ```
 
 Run it **by hand** on Windows, in a desktop session — it opens the editor's window (and a
-dialog, popups and menus) for about half a minute; leave the mouse and keyboard alone
+dialog, popups and menus) for a few minutes; leave the mouse and keyboard alone
 meanwhile. It is not part of the test suite and never runs in CI. Each shot prints one line
 (`ok` with the size, `skip` with the reason, or `FAIL`); the exit code is 1 when a shot
 failed. Commit the changed PNGs together with the change that made them necessary.
@@ -23,11 +23,37 @@ failed. Commit the changed PNGs together with the change that made them necessar
 | git shots (`git-changes`, `git-diff`) | `git` on `PATH` |
 | Markdown preview shots | the WebView2 runtime (always there on Windows 11) |
 | `problems-pane` | the Python language servers: `uv sync` installs basedpyright and ruff into `.venv`, which `uv run` puts on `PATH` |
-| menu shots (`tab-menu`, `file-tree-menu`) | Windows (native `#32768` menu windows) |
+| menu shots (`tab-menu`, `file-tree-menu`, `tutorial-claude-menu`) | Windows (native `#32768` menu windows) |
+| tutorial shots that need Django (`tutorial-completion`, `-hover`, `-debug`, `-terminal`) | `uv` on `PATH` and the network (or uv's cache): the tool makes the tutorial project's `.venv` from its `requirements.txt` |
+| `tutorial-terminal` | Windows (PowerShell) |
 
 A shot whose requirement is missing is skipped; its old image stays.
 
 ## How it works
+
+- **One editor per sample project and theme.** A shot names its project
+  (`project=`: `shapes`, the default, or `bookshelf`, the tutorial's) and may name a theme
+  (`theme="light"`). The tool groups the chosen shots by both; the first group runs in its
+  own process, each other group in a further run of the tool (`--theme …` and the group's
+  shot names), so every editor starts with its project and theme — the native controls
+  follow the theme only from the start.
+- **The work folder** (`work_folder()`): on Windows `%PUBLIC%\Documents\u3k-screenshots`
+  — paths inside it appear in some images (Find in Files, the Claude diff bar, the Problems
+  pane), and unlike the temporary folder it names no user. It is emptied at the start of a
+  run and deleted at the end (what WebView2 still holds is removed by the next run).
+  Elsewhere: a temporary folder.
+- **The tutorial project** (`docs/tutorial/bookshelf`, a small Django app) is made with the
+  same function as *Help: Create Tutorial Project…* (`services/tutorial.py`: the files and
+  their git history), then gets a `.venv` from its `requirements.txt` (`uv venv` +
+  `uv pip install`; without uv the shots that need Django are skipped). The tutorial shots
+  (`tutorial-*`, in the order of `docs/user/tutorial.md`) replay the tutorial's steps: the
+  edits a reader makes (Ctrl+D, the ruff fix, the rename, the commit) are applied on disk by
+  idempotent helpers (`_step_net`, `_step_ruff_fix`, `_step_rename`, `_commit`), so a single
+  shot made on its own shows the same state. The Docker shot uses the fake docker
+  (`tests/fake_docker.py`, fixed `compose ps` / log output — no engine), the Claude Code
+  shots a fake Claude Code client (`tests/fake_claude.py`, connected to the editor's real
+  bridge — no `claude`, no model); the debugger and the terminal run for real (pytest under
+  debugpy, PowerShell with a short prompt set in `SETTINGS`).
 
 - **Sample project**: `docs/sample/` (a tiny Python package, tests and a README with a
   table, code and a Mermaid diagram) is copied to a temporary folder named `shapes`. With git
@@ -82,7 +108,9 @@ A shot whose requirement is missing is skipped; its old image stays.
 
 1. Write a function `def my_shot(s: Studio) -> wx.Image` in `tools/gen_screenshots.py`,
    decorated with `@shot("my-shot", "what it shows", *needs)` (`needs`: `git`, `webview`,
-   `lsp`, `menus`). The name is the file name: `docs/user/images/my-shot.png`.
+   `lsp`, `menus`, `django`; `project="bookshelf"` for the tutorial project,
+   `theme="light"` for a shot in the light theme). The name is the file name:
+   `docs/user/images/my-shot.png`.
 2. Bring the editor into the state with commands (`s.run("view.toggle_git")`), open files
    with `s.open("shapes/geometry.py")`, wait with `wait(lambda: …, "what")` — never with a
    bare sleep where a condition exists. Call `s.ready()` before capturing.
@@ -97,7 +125,5 @@ A shot whose requirement is missing is skipped; its old image stays.
    every image in `docs/user/images/` is made by a shot and shown by a page, and that every
    shot's image exists.
 
-Not covered yet: the terminal (no terminal pane yet — a `TODO` in the script; it will be
-an xterm.js page in a WebView2, which the `CapturePreview` path already handles), the
-debugger, code review threads and the MicroPython REPL (they need a fake debug adapter /
-forge / board in the script).
+Not covered yet: code review threads and the MicroPython REPL (they need a fake forge /
+board in the script).
