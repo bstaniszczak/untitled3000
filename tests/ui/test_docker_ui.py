@@ -436,17 +436,10 @@ def _terminal_settings(u3k: Any) -> None:
     )
 
 
-def _needs_webview() -> None:
-    from untitled3000.ui.preview import webview_available
-
-    if not webview_available():
-        pytest.skip("no web view runtime for the terminal")
-
-
+@pytest.mark.needs_webview  # the terminal
 def test_open_shell_runs_compose_exec_in_the_current_folder(
     u3k: Any, docker: Any, fake: Fake, sample: Path
 ) -> None:
-    _needs_webview()
     _terminal_settings(u3k)
     ready_docker(fake, sample)
     key = " ".join(["compose", "exec", "-w", "/app/catalog", "web", *SHELL_FALLBACK])
@@ -466,10 +459,10 @@ def test_open_shell_runs_compose_exec_in_the_current_folder(
     assert Path(t.process.cwd) == sample  # the compose project
 
 
+@pytest.mark.needs_webview  # the terminal
 def test_run_tests_follows_project_json_and_runs_a_new_container(
     u3k: Any, docker: Any, fake: Fake, sample: Path
 ) -> None:
-    _needs_webview()
     _terminal_settings(u3k)
     (sample / ".untitled").mkdir()
     (sample / ".untitled" / "project.json").write_text(
@@ -489,11 +482,11 @@ def test_run_tests_follows_project_json_and_runs_a_new_container(
     assert t.id in term.terminals  # kept open: the output stays readable
 
 
+@pytest.mark.needs_webview  # the terminal
 def test_compose_profile_from_the_terminal_picker(
     u3k: Any, docker: Any, fake: Fake, sample: Path
 ) -> None:
     """The compose profile is an ordinary terminal profile: New Terminal… → Compose Shell."""
-    _needs_webview()
     _terminal_settings(u3k)
     ready_docker(fake, sample)
     # web runs: exec, in the project folder (no file open)
@@ -506,10 +499,10 @@ def test_compose_profile_from_the_terminal_picker(
     assert "picked" in t.process.transcript and t.compose.service == "web"
 
 
+@pytest.mark.needs_webview  # the terminal
 def test_compose_profile_without_a_compose_file_fails_readably(
     u3k: Any, docker: Any, tmp_path: Path
 ) -> None:
-    _needs_webview()
     _terminal_settings(u3k)
     plain = tmp_path / "plain"
     plain.mkdir()

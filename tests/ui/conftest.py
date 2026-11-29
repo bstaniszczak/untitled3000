@@ -26,6 +26,23 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", "dap_integration: tests against the real debugpy adapter (deselect with -m)"
     )
+    config.addinivalue_line(
+        "markers",
+        "needs_webview: needs a web view runtime (WebView2 / WebKitGTK / WKWebView): skipped "
+        "without one, an error instead when U3K_TEST_REQUIRE_WEBVIEW=1 (CI)",
+    )
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    if item.get_closest_marker("needs_webview") is None:
+        return
+    from untitled3000.ui.preview import webview_available
+
+    if not webview_available():
+        reason = "no web view runtime (WebView2 / WebKitGTK)"
+        if os.environ.get("U3K_TEST_REQUIRE_WEBVIEW") == "1":
+            pytest.fail(f"{reason}, but U3K_TEST_REQUIRE_WEBVIEW=1", pytrace=False)
+        pytest.skip(reason)
 
 
 # a "CLI" that fails at once (not logged in): GUI tests never reach the real gh / glab

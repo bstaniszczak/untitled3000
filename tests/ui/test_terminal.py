@@ -18,9 +18,8 @@ from untitled3000.core.claude_target import TargetRegistry
 from untitled3000.core.paths import normalize_path
 from untitled3000.core.settings import parse_settings_object
 from untitled3000.services.terminal.prompt import PASTE_END, PASTE_START
-from untitled3000.ui.preview import webview_available
 
-pytestmark = pytest.mark.skipif(not webview_available(), reason="no web view runtime")
+pytestmark = pytest.mark.needs_webview
 
 PY = sys.executable
 ECHO = (
