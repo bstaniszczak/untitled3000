@@ -65,10 +65,16 @@ it is skipped without one, and is an error instead when `U3K_TEST_REQUIRE_WEBVIE
 |---|---|---|---|
 | Lint | `windows-latest` | push of a branch, pull request | `ruff check .`, `ruff format --check .`, `basedpyright` |
 | Windows | `windows-latest` | push of a branch, pull request | `pytest -m "gui or not gui"` (quiet windows), WebView2 and ripgrep ensured |
-| Linux | `ubuntu-22.04` | push of a branch, pull request | `pytest -m "not gui"`, then `-m gui`, under `dbus-run-session -- xvfb-run -a` |
+| Linux | `ubuntu-22.04` | push of a branch, pull request | `pytest -m "not gui"`, then `-m gui` **one process per test file** (`.github/scripts/gui-tests-per-file.sh`), each under `dbus-run-session -- xvfb-run -a` |
 | macOS | `macos-latest` | push of a tag `v*`, or *Run workflow* with "macOS" ticked | `pytest -m "gui or not gui"` |
 
-All jobs can also be started by hand (*Actions → Tests → Run workflow*). Linux builds
+All jobs can also be started by hand (*Actions → Tests → Run workflow*). One process
+running all the GUI tests on Linux crashed inside GTK (SIGSEGV) after ~150-200 windows,
+each time in another test, while every file passes on its own; one process per file
+keeps a crash to its file, and the job's summary names the files that failed with their
+exit code (139 = SIGSEGV). The Windows runner starts at 1024x768; the job sets
+1920x1080 (Windows clamps a window to the display, and the status bar tests need a frame
+wider than 1024 px). Linux builds
 wxPython from its sdist (no Linux wheels on PyPI) as the release builds do; the built wheel
 is kept in the Actions cache under a key of the wxPython version (from `uv.lock`), the
 Python version and the uv version, so only a change of one of them builds it again (tens of

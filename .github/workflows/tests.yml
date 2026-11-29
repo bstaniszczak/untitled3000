@@ -182,12 +182,13 @@ jobs:
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m "not gui"
-      - name: GUI tests (Xvfb)
+      - name: GUI tests (Xvfb, one process per file)
         if: ${{ !cancelled() }}
         timeout-minutes: 60
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m gui
+        # one long process crashed inside GTK after ~150-200 windows (see the script)
+        run: bash .github/scripts/gui-tests-per-file.sh
 
   macos:
     name: Tests (macOS)
