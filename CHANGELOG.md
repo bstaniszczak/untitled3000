@@ -25,6 +25,8 @@ minor versions may still change settings, commands and the plugin API.
   projects without a virtual environment stays 3.12.
 
 ### Fixed
+- **Linux: closing a window while a code review request was running** could crash the
+  editor when the answer arrived (it wrote to the status bar being destroyed).
 - **Restoring a session with several tab groups** keeps the group that was active: a tab
   of another group that finished loading later could take the focus (and the active
   group) when the window was not in the foreground.

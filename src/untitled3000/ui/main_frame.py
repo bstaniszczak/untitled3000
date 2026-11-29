@@ -1698,6 +1698,10 @@ class MainFrame(wx.Frame):
         wx.CallLater(int(POLITE_WAIT_S * 1000), again)
 
     def set_status_message(self, message: str, timeout: float = 4.0) -> None:
+        if self._closing or not self:
+            # a late answer (a review submitted, a request finished) after the window began
+            # closing: its status bar may already be gone (GTK crashed on it)
+            return
         self._status_action = None
         self._status_set_at = time.monotonic()
         self.status.SetStatusText(message, SB_MESSAGE)
