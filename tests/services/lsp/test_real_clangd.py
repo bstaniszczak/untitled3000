@@ -3,7 +3,9 @@
 A small C++ project in a temp folder: ``src/main.cpp`` + ``src/geometry.cpp`` +
 ``include/geometry.h``, compiled per ``build/debug/compile_commands.json`` (a place clangd
 does not search by itself: the spec's ``--compile-commands-dir`` discovery must find it).
-Polish letters before the symbols check the UTF-8 position encoding clangd negotiates.
+Polish letters before the symbols check the position conversion: clangd (20 included)
+answers only its own ``offsetEncoding`` extension, not LSP 3.17 ``positionEncoding``, so
+it speaks UTF-16 with us and every position is converted from / to the editor's UTF-8.
 One manager is shared by the module (clangd start + first parse ≈ 1-2 s).
 """
 
@@ -128,13 +130,15 @@ def env(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Env]:
     rt.shutdown()
 
 
-def test_starts_with_utf8_and_reports_diagnostics(env: Env) -> None:
+def test_starts_with_the_offered_encoding_and_reports_diagnostics(env: Env) -> None:
     env.rec.wait(ServerStateEvent, lambda e: e.state == "running", TIMEOUT)
     client = env.m._servers["clangd"].client  # pyright: ignore[reportPrivateUsage]
     assert client is not None
-    # the server's own words, so a failure says which clangd answered what
-    offered = (client.server_info, client.capabilities.get("positionEncoding"))
-    assert client.encoding == "utf-8", offered
+    # what the server answered decides (LSP default: utf-16); the server's own words in the
+    # message say which clangd answered what
+    offered = client.capabilities.get("positionEncoding")
+    expected = offered if offered in ("utf-8", "utf-32") else "utf-16"
+    assert client.encoding == expected, (client.server_info, offered)
     main = env.uri("src/main.cpp")
     ev = env.rec.wait(DiagnosticsEvent, lambda e: e.uri == main and bool(e.diagnostics), TIMEOUT)
     (d,) = [x for x in ev.diagnostics if "undefined_name" in x["message"]]
