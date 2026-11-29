@@ -112,6 +112,7 @@ class ProjectOpener:
             cached or ProjectLayer(root / ".untitled" / "project.json", None, [])
         )
         app = frame.app
+        app.settings_problems.project_changed()
 
         async def work() -> ProjectLayer:
             file = root / ".untitled" / "project.json"
@@ -147,6 +148,7 @@ class ProjectOpener:
             self._layers[path_key(root)] = prep.layer
             for err in prep.layer.errors:
                 app.show_error(f"Settings error: {err.message}")
+            app.settings_problems.project_changed()  # check its project.json too
             pindex = app.project_index(root, prep.layer.excludes, rules=prep.rules)
             frame.sidebar = Sidebar(
                 frame.files_pane,

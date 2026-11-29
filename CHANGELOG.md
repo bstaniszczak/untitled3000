@@ -54,6 +54,15 @@ minor versions may still change settings, commands and the plugin API.
   left out, so nothing seems to be missing (setting `files.tree_ignored`: `"dim"`,
   `"hide"` for the old behaviour, or `"show"`). Goto Anything and Find in Files still skip
   them.
+- **Settings problems**: keys that are not settings (with the right place — "did you mean
+  the top-level `markdown` section?" — or the right spelling), values of the wrong type and
+  themes that do not exist are reported in the Problems pane and as squiggles in the open
+  settings file, with a "settings: N problems — click to see" notice after startup and
+  after saving. The valid keys still apply.
+- **A light theme**: `"theme": "untitled-light"` (or just `"light"`; `"dark"` works for
+  the default theme) — the counterpart of Untitled Dark for the editor, tabs, panes,
+  minimap, terminal, Markdown preview and the Docker / Code Review panes. A theme that is
+  not found is reported, and the default theme is used.
 
 ### Fixed
 - Attaching to debugpy on another OS (a Linux container from Windows): breakpoints no longer

@@ -11,6 +11,16 @@ from untitled3000.core import jsonc
 
 _HEX = re.compile(r"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
+DEFAULT_THEME = "untitled-dark"
+#: short names accepted for the ``theme`` setting
+THEME_ALIASES: dict[str, str] = {"dark": "untitled-dark", "light": "untitled-light"}
+
+
+def resolve_theme_name(name: str) -> str:
+    """``"light"`` / ``"dark"`` → the built-in theme's file name; other names unchanged."""
+    key = name.strip()
+    return THEME_ALIASES.get(key.lower(), key)
+
 
 class ThemeError(ValueError):
     pass

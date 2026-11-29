@@ -180,6 +180,7 @@ class MainFrame(wx.Frame):
 
         # Goto Anything "#": (query, refresh) -> rows; set by the LSP features
         self.lsp = LspBridge(self)
+        app.settings_problems.attach_window(self)  # squiggles + Problems rows of settings files
         # Goto Anything "#": (query, refresh) -> rows, answered by the language servers
         self.workspace_symbols: Any = lambda q, refresh: self.lsp.features.workspace_symbol_items(
             q, refresh
@@ -789,6 +790,7 @@ class MainFrame(wx.Frame):
         self.panes.mgr.Update()
         self.project_root = None
         self.app.settings_loader.set_project_file(None)
+        self.app.settings_problems.project_changed()
         self.SetTitle("Untitled 3000")
         self.git.project_changed()
         self.debug.project_changed()
@@ -847,6 +849,7 @@ class MainFrame(wx.Frame):
             self.SetTitle(f"{display_name(root)} — Untitled 3000")
         else:
             self.app.settings_loader.set_project_file(None)
+            self.app.settings_problems.project_changed()
             self.SetTitle("Untitled 3000")
         if ws.sidebar is not None:
             self.sidebar = ws.sidebar

@@ -5,7 +5,10 @@
   modification (``EditorView.on_text_changed`` → ``manager.change``); ``detach`` closes it.
   The frame calls these on open / restore / save / syntax change / close / workspace free.
 * Diagnostics from the project's ``DiagnosticStore`` become squiggles + gutter markers
-  (``ui/editor/decorations.py``), repainted per view shortly after a change.
+  (``ui/editor/decorations.py``), repainted per view shortly after a change. *Extra* stores
+  (:meth:`LspBridge.watch_store`: the settings problems, ``ui/settings_problems.py``) are
+  painted the same way on any view of their files — with or without a language server —
+  and their ranges follow the view's edits until the next check.
 * The status bar field ``SB_LSP`` shows the active project's servers through their start
   (starting → initializing → ``$/progress`` → ready, ``ui/lsp/status.py``); clicking it
   offers the server details (``show_details``), Problems and a restart.
@@ -30,6 +33,7 @@ from untitled3000.services.lsp.uris import path_to_uri, uri_key
 from untitled3000.ui.editor import decorations, tips
 
 if TYPE_CHECKING:
+    from untitled3000.core.diagnostics import Diagnostic, DiagnosticStore
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.lsp.features import LspFeatures
     from untitled3000.ui.lsp.hub import LspHub, ProjectLsp
@@ -63,6 +67,8 @@ class LspBridge:
         self.frame = frame
         self.hub: LspHub = frame.app.lsp
         self._store_subs: dict[int, Disposable] = {}  # id(project) → subscription
+        self.extra_stores: list[DiagnosticStore] = []  # not per project (settings problems)
+        self._extra_subs: list[Disposable] = []
         self.hub.listeners.append(self._on_project_state)
         self._features: LspFeatures | None = None
         self._status_timer: Any = None  # re-render of the status field (dots, "ready")
@@ -135,6 +141,8 @@ class LspBridge:
             self.detach(view)
             doc = None
         if doc is not None or not self.wants(view):
+            if doc is None:
+                self.repaint(view)  # an extra store's diagnostics (settings files)
             return
         assert path is not None
         proj = self.hub.project(self.root_for(path))
@@ -161,6 +169,7 @@ class LspBridge:
         self.features.view_detached(view)
         if view:
             decorations.clear(view)
+            self.repaint(view)
         try:
             doc.manager.close(doc.uri)
         finally:
@@ -180,7 +189,7 @@ class LspBridge:
         if view.lsp_doc is not None and not self.wants(view):  # lsp.enabled off, large …
             self.detach(view)
             return
-        if view.lsp_doc is not None:
+        if view.lsp_doc is not None or view.extra_marks:
             decorations.define(view, self.frame.app.theme)
             tips.define(view, self.frame.app.theme)
         self.attach(view)
@@ -197,6 +206,11 @@ class LspBridge:
         if doc is not None:
             doc.manager.change(doc.uri, line, col, d, i)
             self.features.text_changed(view)
+        uri = self._extra_uri(view)
+        if uri is not None:
+            for store in self.extra_stores:
+                if store.get(uri):
+                    store.shift(uri, Pos(line, col), d, i)  # squiggles stay on their keys
 
     def document_symbols(self, view: EditorView) -> concurrent.futures.Future[Any] | None:
         """Future of ``core.symbols.Symbol`` objects from the server, or None (no server)."""
@@ -240,12 +254,58 @@ class LspBridge:
                 )
         self.update_status()
 
+    # -- extra stores (settings problems) ---------------------------------------------------
+    def watch_store(self, store: DiagnosticStore) -> None:
+        """Paint ``store``'s diagnostics on the views of its files (any view, attached to a
+        language server or not)."""
+        if any(s is store for s in self.extra_stores):
+            return
+        self.extra_stores.append(store)
+        self._extra_subs.append(store.subscribe(self._extra_changed))
+
+        def paint() -> None:  # a turn later: also called while the window is being built
+            if self.frame and hasattr(self.frame, "workspace"):
+                for view in self.frame.all_views():
+                    self.repaint(view)
+
+        self.frame.app.dispatcher.post(paint)
+
+    def _extra_uri(self, view: EditorView) -> str | None:
+        if not self.extra_stores or view.buffer.path is None:
+            return None
+        doc: ViewDoc | None = view.lsp_doc
+        return doc.uri if doc is not None else path_to_uri(view.buffer.path)
+
+    def _extra_diagnostics(self, view: EditorView) -> list[Diagnostic]:
+        uri = self._extra_uri(view)
+        if uri is None:
+            return []
+        return [d for store in self.extra_stores for d in store.get(uri)]
+
+    def _extra_changed(self, uris: frozenset[str]) -> None:
+        keys = {uri_key(u) for u in uris}
+        for view in self.frame.all_views():
+            uri = self._extra_uri(view)
+            if uri is not None and uri_key(uri) in keys:
+                self.frame.app.dispatcher.post_latest(
+                    ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
+                )
+
     def repaint(self, view: EditorView) -> None:
         if not view:
             return
         doc: ViewDoc | None = view.lsp_doc
+        diags = list(doc.project.store.get(doc.uri)) if doc is not None else []
+        extra = self._extra_diagnostics(view)
         if doc is None:
-            return
+            if not extra and not view.extra_marks:
+                return  # nothing painted, nothing to paint
+            if extra and not view.extra_marks:
+                decorations.define(view, self.frame.app.theme)
+                tips.define(view, self.frame.app.theme)
+            view.extra_marks = bool(extra)
+            if extra and view.on_text_changed is None:
+                view.on_text_changed = self._on_text_changed  # edits move the squiggles
         marks = [
             (
                 view.offset_of(d.range.start),
@@ -253,13 +313,18 @@ class LspBridge:
                 int(d.severity),
                 d.unnecessary,
             )
-            for d in doc.project.store.get(doc.uri)
+            for d in (*diags, *extra)
         ]
         decorations.show(view, marks)
 
     def diagnostics_at(self, view: EditorView, pos: Pos) -> list[Any]:
         doc: ViewDoc | None = view.lsp_doc
-        return doc.project.store.at(doc.uri, pos) if doc is not None else []
+        out: list[Any] = doc.project.store.at(doc.uri, pos) if doc is not None else []
+        uri = self._extra_uri(view)
+        if uri is not None:
+            for store in self.extra_stores:
+                out += store.at(uri, pos)
+        return out
 
     def active_project(self) -> ProjectLsp | None:
         view = self.frame.active_view()
@@ -383,8 +448,9 @@ class LspBridge:
         if self._status_timer is not None:
             self._status_timer.cancel()
             self._status_timer = None
-        for sub in self._store_subs.values():
+        for sub in (*self._store_subs.values(), *self._extra_subs):
             sub.dispose()
         self._store_subs.clear()
+        self._extra_subs.clear()
         if self._on_project_state in self.hub.listeners:
             self.hub.listeners.remove(self._on_project_state)

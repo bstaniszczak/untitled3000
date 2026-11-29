@@ -19,7 +19,15 @@ from untitled3000.core.paths import AppPaths, package_data_dir
 from untitled3000.core.project import RecentProjects
 from untitled3000.core.session import GlobalState, SessionStore, WindowGeometry
 from untitled3000.core.settings import Settings, SettingsLoader
-from untitled3000.core.theme import Theme, ThemeError, find_theme, load_theme, parse_theme
+from untitled3000.core.theme import (
+    DEFAULT_THEME,
+    Theme,
+    ThemeError,
+    find_theme,
+    load_theme,
+    parse_theme,
+    resolve_theme_name,
+)
 from untitled3000.core.watch import FileWatcher, WatchEvent
 from untitled3000.core.wsl import Distro
 
@@ -141,6 +149,10 @@ class Application:
         self.error_sink: Callable[[str], None] | None = None
 
         self.settings.subscribe(self._on_settings_changed)
+        from untitled3000.ui.settings_problems import SettingsProblems
+
+        # unknown keys, wrong types, missing themes → diagnostics (checked after startup)
+        self.settings_problems = SettingsProblems(self)
         self.registry.on_executed(self._remember_command)
         self.load_settings()
         self.load_keymap()
@@ -226,8 +238,13 @@ class Application:
         return [self.paths.config_dir / "themes", self.data_dir / "themes"]
 
     def load_theme(self) -> None:
-        name = str(self.settings.get("theme", "untitled-dark"))
-        path = find_theme(name, self.theme_dirs()) or find_theme("untitled-dark", self.theme_dirs())
+        """The theme named by ``theme`` ("light" / "dark" = the built-in ones); a name that is
+        not found falls back to the default theme (the settings check reports it)."""
+        name = resolve_theme_name(str(self.settings.get("theme", DEFAULT_THEME)))
+        path = find_theme(name, self.theme_dirs())
+        if path is None:
+            log.warning("theme %r not found, using %s", name, DEFAULT_THEME)
+            path = find_theme(DEFAULT_THEME, self.theme_dirs())
         if path is None:
             self.show_error("No theme found")
             return
@@ -258,6 +275,7 @@ class Application:
                 self.show_error(f"Settings error: {err.message}")
             if not self.settings_loader.errors:
                 self.flash("Settings reloaded")
+            self.settings_problems.file_saved()  # "settings: 2 problems — click to see"
             return
         if resolved == self.paths.user_keymap.resolve():
             self.load_keymap()

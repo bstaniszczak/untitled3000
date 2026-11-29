@@ -39,15 +39,15 @@ from typing import Any, Literal
 
 from untitled3000.core import jsonc
 from untitled3000.core.jsonc_edit import Member, Node, parse
+from untitled3000.core.theme import DEFAULT_THEME, THEME_ALIASES, resolve_theme_name
+
+__all__ = ["DEFAULT_THEME", "THEME_ALIASES", "resolve_theme_name"]  # re-exported
 
 type Kind = Literal["settings", "syntax", "project"]
 KINDS: tuple[Kind, ...] = ("settings", "syntax", "project")
 
 ERROR, WARNING, INFO = 1, 2, 3  # LSP DiagnosticSeverity values
 
-DEFAULT_THEME = "untitled-dark"
-#: short theme names accepted for ``"theme"``
-THEME_ALIASES: Mapping[str, str] = {"dark": "untitled-dark", "light": "untitled-light"}
 
 # Named entries with a common shape: the key is free, its value is checked against the union
 # of the shipped entries' keys.
@@ -66,12 +66,6 @@ PROJECT_KEYS = frozenset(
     {"name", "exclude", "python", "lsp", "micropython", "docker", "terminal", "settings", "syntax"}
 )
 _MAX_MOVES = 3  # "a → b" pairs listed in one message
-
-
-def resolve_theme_name(name: str) -> str:
-    """``"light"`` / ``"dark"`` → the built-in theme's file name; other names unchanged."""
-    key = name.strip()
-    return THEME_ALIASES.get(key.lower(), key)
 
 
 # == the schema ================================================================================

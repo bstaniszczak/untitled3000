@@ -8,6 +8,8 @@
 - Change yours: **Preferences: Open User Settings** (`%APPDATA%\Untitled3000\settings.jsonc`).
   **Saving applies the changes immediately** to all open tabs. A syntax error is shown in the
   status bar (with line and column) and the previous values stay in effect.
+- Keys the editor does not know are **reported, never rejected** — see
+  [Settings problems](#settings-problems).
 
 ## Format
 
@@ -81,6 +83,49 @@ under `"syntax": {"json": …}` to change JSON.
 
 ## Themes
 
-`"theme": "<name>"` loads `<name>.jsonc` from `%APPDATA%\Untitled3000\themes\` or the
-built-in themes (`untitled-dark`). Copy the built-in theme file to start your own; saving a
-theme file reloads it. Theme format: [developer notes](../dev/settings-themes.md#themes).
+Two themes are built in:
+
+| `"theme"` | |
+|---|---|
+| `"untitled-dark"` (default), or `"dark"` | dark editor and chrome |
+| `"untitled-light"`, or `"light"` | white editor, light grey chrome — the same colour roles as the dark theme (keywords blue, strings red, comments green …), readable contrast throughout |
+
+```jsonc
+{ "theme": "light" }
+```
+
+The theme applies at once to the editor, the tab bar, the panes, the minimap, the
+terminal (with a light set of ANSI colours), the Markdown preview, the Docker and Code
+Review panes. With `ui.dark_mode` `"auto"` (default) the native controls — scroll bars,
+buttons, menus, dialogs — follow the theme too; that part needs a restart.
+
+`"theme": "<name>"` also loads your own `<name>.jsonc` from
+`%APPDATA%\Untitled3000\themes\`. Copy a built-in theme file to start one; saving a theme
+file reloads it. A name that is not found is reported like other
+[settings problems](#settings-problems) (*theme `foo` not found — available: …*) and the
+default theme is used. Theme format: [developer notes](../dev/settings-themes.md#themes).
+
+## Settings problems
+
+A key the editor does not know does nothing — so the editor checks your settings files and
+tells you. After startup, after saving a settings file and when a project opens, it looks at
+the user settings, `syntax\*.jsonc` and the project's `.untitled/project.json`:
+
+- **a key that is not a setting** — with the right place when the same key exists elsewhere:
+  `` `editor.markdown` is not a setting — did you mean the top-level `markdown` section?
+  (`editor.markdown.preview.layout` → `markdown.preview.layout`) ``; or a close spelling:
+  `` `editor.font_sise` … did you mean `editor.font_size`? ``;
+- **a value of the wrong type** where the default makes it clear (`"12"` for a number,
+  `"true"` for `true`, a number for a section);
+- **a theme that does not exist** (the default theme is used meanwhile);
+- an unknown syntax id under `"syntax"`, a key set twice in the same object (only the
+  later one is read), a section of `project.json` that belongs inside its `"settings"`.
+
+They appear in the **Problems** pane (source *settings*) and, while the file is open, as
+squiggles on the key (**Ctrl+K, Ctrl+I** at the caret shows the message). A status-bar
+notice *"settings: 3 problems — click to see"* opens the Problems pane. Nothing is
+blocked: the valid keys of the file apply as usual.
+
+Open sections are not checked key by key: `files.associations`, every `env`, the names under
+`lsp.servers` and `terminal.profiles` (their entries are checked against the known fields),
+a server's own `settings` / `initialization_options`, and the sections of installed plugins.

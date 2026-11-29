@@ -10,7 +10,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 
 | Key | Default | Description |
 |---|---|---|
-| `theme` | `"untitled-dark"` | *appearance.* colour theme name (file <name>.jsonc in <config>/themes or the built-in themes) |
+| `theme` | `"untitled-dark"` | *appearance.* colour theme: "untitled-dark" or "untitled-light" (built in; "dark" / "light" work too) or the name of a file <name>.jsonc in <config>/themes; a name that is not found is reported and the default is used |
 
 ## `editor`
 
