@@ -8,6 +8,9 @@ import pytest
 from untitled3000.core.theme import Theme
 from untitled3000.services.terminal.keys import editor_keys, terminal_owns_key
 from untitled3000.services.terminal.prompt import (
+    DEFAULT_BUSY_PATTERN,
+    DEFAULT_CHIP_PATTERN,
+    DEFAULT_PROMPT_PATTERN,
     PASTE_END,
     PASTE_START,
     IdleTracker,
@@ -169,6 +172,69 @@ def test_selection_menus_are_not_a_prompt() -> None:
     # a menu framed by one rule only (a question box) is not the prompt either
     t.screen(report([RULE, " Do you want to make this edit?", " \u276f 1. Yes", "   2. No"]))
     assert t.state(11.0).kind == "blocked"
+
+
+# Claude Code 2.1.332 with the editor's bridge connected (tests/manual/claude_tui_probe.py):
+# the file / selection the editor reports is a chip at the start of the input line (blue,
+# RGB 71,130,200 — not grey, so it is in the "solid" text as well)
+REAL_CHIP_FILE = [*REAL_IDLE[:5], "\u276f [\u29c9 In views.py]", *REAL_IDLE[6:]]
+REAL_CHIP_LINES = [*REAL_IDLE[:5], "\u276f [\u29c9 3 lines selected]", *REAL_IDLE[6:]]
+REAL_CHIP_TYPED = [*REAL_IDLE[:5], "\u276f [\u29c9 3 lines selected] typed by hand", *REAL_IDLE[6:]]
+REAL_REWIND = [  # Escape twice on an input without typed text (a resumed conversation)
+    WIDE,
+    "  Rewind",
+    "",
+    "  Restore the code and/or conversation to the point before…",
+    "",
+    "    first question from the past",
+    "    ⚠ No code restore",
+    "",
+    "  \u276f (current)",
+    "",
+    "  Enter to continue · Esc to cancel",
+]
+
+
+def test_the_ide_context_chip_is_not_typed_text() -> None:
+    t = tracker()
+    for screen in (REAL_CHIP_FILE, REAL_CHIP_LINES):
+        t.screen(report(screen))
+        st = t.state(11.0)
+        assert st.kind == "idle", screen
+    t.screen(report(REAL_CHIP_TYPED))
+    st = t.state(11.0)
+    assert (st.kind, st.draft) == ("input", "typed by hand")
+    # a multi-line draft after the chip
+    t.screen(report([RULE, "\u276f [\u29c9 In a.py] first", "  second", RULE]))
+    assert t.state(11.0).draft == "first\nsecond"
+    # the Rewind dialog Escape twice opens on an empty input is not the prompt
+    t.screen(report(REAL_REWIND))
+    assert t.state(11.0).kind == "blocked"
+
+
+def test_chip_pattern_is_a_setting() -> None:
+    t = IdleTracker(quiet=0.5, chip_pattern=r"\{ctx[^}]*\}")
+    t.output(10.0)
+    t.output_seq = 1
+    t.screen(report([RULE, "\u276f {ctx: a.py}", RULE]))
+    assert t.state(11.0).kind == "idle"
+    t.screen(report(REAL_CHIP_FILE))  # the default chip is now text
+    assert t.state(11.0).draft == "[\u29c9 In views.py]"
+    t.configure(0.5, DEFAULT_BUSY_PATTERN, DEFAULT_PROMPT_PATTERN, chip_pattern="")
+    assert t.state(11.0).kind == "input"  # no pattern: everything is text
+    t.configure(0.5, DEFAULT_BUSY_PATTERN, DEFAULT_PROMPT_PATTERN)
+    assert t.state(11.0).kind == "idle"
+
+
+def test_default_settings_carry_the_default_patterns() -> None:
+    from untitled3000.core import jsonc
+    from untitled3000.core.paths import package_data_dir
+
+    text = (package_data_dir() / "default_settings.jsonc").read_text(encoding="utf-8")
+    claude = jsonc.loads(text)["terminal"]["claude"]
+    assert claude["context_chip_pattern"] == DEFAULT_CHIP_PATTERN
+    assert claude["prompt_pattern"] == DEFAULT_PROMPT_PATTERN
+    assert claude["busy_pattern"] == DEFAULT_BUSY_PATTERN
 
 
 def test_bad_patterns_never_raise() -> None:

@@ -59,3 +59,23 @@ def test_is_newer() -> None:
     assert semver.is_newer("v1.2.0", "v1.1.9")
     assert not semver.is_newer("v1.2.0", "1.2.0")
     assert not semver.is_newer("main", "v1.0.0")
+
+
+# -- the editor's development versions (PEP 440 X.Y.Z.devN) -------------------------------------
+def test_pep440_development_version() -> None:
+    from untitled3000.core import semver as sv
+
+    v = sv.parse("0.2.0.dev0")
+    assert (v.major, v.minor, v.patch, v.pre) == (0, 2, 0, ("dev", "0"))
+    assert str(v) == "0.2.0-dev.0" and v.is_development and v.is_prerelease
+    assert sv.is_development("0.2.0.dev0") and sv.is_development("v1.0.0-dev.3")
+    assert not sv.is_development("0.2.0") and not sv.is_development("0.2.0-rc.1")
+    assert not sv.is_development("nonsense")
+    # an installed development build is offered the release, never an older one
+    assert sv.is_newer("v0.2.0", "0.2.0.dev0")
+    assert not sv.is_newer("v0.1.1", "0.2.0.dev0")
+    assert sv.is_newer("0.2.0.dev1", "0.2.0.dev0")
+    # PEP 440: dev before alpha / beta / rc
+    assert sv.parse("1.0.0.dev5") < sv.parse("1.0.0-alpha") < sv.parse("1.0.0-rc.1")
+    for bad in ("0.2.0.dev", "0.2.dev0", "0.2.0.dev01x", "0.2.0dev0"):
+        assert sv.parse_tag(bad) is None, bad

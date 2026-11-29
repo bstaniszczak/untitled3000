@@ -26,6 +26,15 @@ def test_about_dialog(u3k: Any) -> None:
         dlg.Destroy()
 
 
+def test_a_development_build_says_so(monkeypatch: Any, wx_app: Any) -> None:
+    from untitled3000.ui import about
+
+    monkeypatch.setattr(about, "__version__", "0.2.0.dev0")
+    assert version_text().startswith("Version 0.2.0.dev0 (development build)\n")
+    monkeypatch.setattr(about, "__version__", "0.2.0")
+    assert version_text().startswith("Version 0.2.0\n")
+
+
 def test_about_dialog_width_is_bounded(u3k: Any) -> None:
     # macOS: an oversized best size of a child made the fitted dialog span the whole screen
     from untitled3000.ui.about import LOGO_WIDTH

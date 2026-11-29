@@ -92,9 +92,21 @@ Waiting Prompt**). There is never more than one per terminal: a newer action rep
 It expires after `terminal.claude.queue_timeout_s` (5 minutes) with a message, and it is
 dropped — not mixed in — when text appears in Claude Code's input meanwhile.
 
-**Claude Code's input is not empty** (you typed something there): nothing is sent until
-you choose — **Replace it** (the editor clears the input with Escape, Escape and sends the
-prompt), **Append to it** (your text and the prompt are sent together) or **Cancel**.
+**Text in Claude Code's input** (you typed something there) is **replaced** by the
+prompt, without asking: the editor clears it with Escape, Escape, waits until Claude Code
+shows the empty input, then pastes the prompt and presses Enter. If the input could not be
+cleared (or Claude Code showed a dialog instead), nothing is pasted and the status bar
+says so. With `claude.confirm_replace_input: true` you are asked first — **Replace it**,
+**Append to it** (your text and the prompt are sent together) or **Cancel**. A prompt that
+waits for a busy Claude Code replaces only the text that was there when you sent it; text
+you type while it waits is kept (the prompt is dropped with a message).
+
+**The file chip is not text.** While the editor is connected, Claude Code shows the file
+or selection you are in at the start of its input — `[⧉ In views.py]`,
+`[⧉ 3 lines selected]`. That is context Claude Code adds by itself; the input still counts
+as empty (no Escape keys: on an empty input Escape, Escape would open Claude Code's
+*Rewind* dialog). Should a Claude Code update draw the chip differently, adjust
+`terminal.claude.context_chip_pattern`.
 
 **Several Claude Code terminals in one project**: the actions — and the selection and
 at-mentions — go to the **active** one: the Claude Code terminal you focused or used last.
@@ -160,7 +172,9 @@ be used in such `when` clauses ([Key bindings](keybindings.md)).
 | `claude.focus_terminal` | `true` | after sending, the keyboard focus goes to the Claude Code terminal |
 | `claude.auto_submit` | `true` | submit the prompt (paste + Enter); `false` = only paste it |
 | `claude.reference` | `true` | start the prompt with `@path#L12-30` |
+| `claude.confirm_replace_input` | `false` | text in Claude Code's input: `false` = replace it without asking; `true` = ask Replace / Append / Cancel |
 | `claude.broadcast_selection` | `false` | with several Claude Code terminals, send the selection to all of them |
 | `terminal.claude.queue_timeout_s` | `300` | how long a prompt waits for a busy Claude Code |
+| `terminal.claude.context_chip_pattern` | `\[\u29c9[^\]]*\]` | Claude Code's file / selection chip in its input (`[⧉ In views.py]`), not counted as text |
 
 All settings: [reference](reference/settings.md#claude).

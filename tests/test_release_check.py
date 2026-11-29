@@ -127,3 +127,52 @@ def test_package_version_comes_from_pyproject() -> None:
         (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     )
     assert untitled3000.__version__ == data["project"]["version"]
+
+
+# -- development versions between releases --------------------------------------------------------
+DEV_PYPROJECT = '[project]\nname = "x"\nversion = "0.2.0.dev0"\n'
+LOCK = (
+    'version = 1\n\n[[package]]\nname = "other"\nversion = "0.2.0.dev0"\n\n'
+    '[[package]]\nname = "x"\nversion = "0.2.0.dev0"\nsource = { editable = "." }\n'
+)
+
+
+def test_a_development_version_is_never_tagged(rc: ModuleType) -> None:
+    for tag in ("v0.2.0", "v0.2.0.dev0", "v0.2.0-dev.0"):
+        report = rc.check(tag, DEV_PYPROJECT, RELEASED)
+        assert len(report.problems) == 1, tag
+        assert "development version 0.2.0.dev0" in report.problems[0]
+        assert "release_check.py v0.2.0 --stamp" in report.problems[0]
+
+
+def test_stamp_releases_a_development_version(
+    rc: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(DEV_PYPROJECT, encoding="utf-8")
+    (tmp_path / "uv.lock").write_text(LOCK, encoding="utf-8")
+    (tmp_path / "CHANGELOG.md").write_text(PENDING, encoding="utf-8")
+    today = dt.date(2027, 1, 15)
+    with pytest.raises(ValueError, match="does not match"):
+        rc.stamp("v0.2.1", DEV_PYPROJECT, PENDING, today)
+    assert rc.main(["v0.2.1", "--stamp"], root=tmp_path, today=today) == 1
+    assert (tmp_path / "pyproject.toml").read_text(encoding="utf-8") == DEV_PYPROJECT  # untouched
+    assert rc.main(["v0.2.0", "--stamp"], root=tmp_path, today=today) == 0
+    err = capsys.readouterr().err
+    assert "0.2.0.dev0 -> 0.2.0 in pyproject.toml and uv.lock" in err and "ready to tag" in err
+    assert (tmp_path / "pyproject.toml").read_text(encoding="utf-8") == DEV_PYPROJECT.replace(
+        "0.2.0.dev0", "0.2.0"
+    )
+    lock = (tmp_path / "uv.lock").read_text(encoding="utf-8")
+    assert 'name = "x"\nversion = "0.2.0"\n' in lock
+    assert 'name = "other"\nversion = "0.2.0.dev0"' in lock  # only the project's entry
+    assert "## [0.2.0] - 2027-01-15" in (tmp_path / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert rc.main(["v0.2.0"], root=tmp_path, today=today) == 0
+
+
+def test_this_repository_version_is_a_release_or_a_development_version(rc: ModuleType) -> None:
+    from untitled3000.core import semver
+
+    version = rc.project_version((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    parsed = semver.parse_tag(version)  # what the update check compares
+    assert parsed is not None, version
+    assert parsed.is_development == (rc.dev_release(version) is not None)

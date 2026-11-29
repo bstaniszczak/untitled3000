@@ -47,8 +47,11 @@ def version_text() -> str:
     from untitled3000.core import bundled
 
     scintilla = stc.StyledTextCtrl.GetLibraryVersionInfo().ToString()
+    from untitled3000.core import semver
+
+    dev = " (development build)" if semver.is_development(__version__) else ""
     lines = [
-        f"Version {__version__}",
+        f"Version {__version__}{dev}",
         "",
         f"Python {sys.version.split()[0]}",
         f"wxPython {wx.version()}",

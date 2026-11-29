@@ -103,6 +103,9 @@ def _mode_tracker() -> ModeTracker:
 class _Waiting:
     prompt: WaitingPrompt
     if_input: InputMode
+    #: Claude Code's input when the prompt was queued (``None`` = not known): ``replace``
+    #: only replaces that text — what the user typed while it waited is never wiped out
+    draft: str | None = None
 
 
 @dataclass(eq=False)
@@ -359,11 +362,19 @@ class TerminalManager:
         root = self.frame.project_root
         mine = self.of_project(root)
         cur = self.current()
-        items = [TabItem(t.id, t.label, t.alive, t.is_claude) for t in mine]
+        items = [TabItem(t.id, t.label, t.alive, t.is_claude, self.tooltip(t)) for t in mine]
         self.pane.strip.set_items(items, cur.id if cur else None)
         view = self.view
         if view is not None and view.web is not None:
             view.call("show", cur.id if cur else None, False)
+
+    def tooltip(self, t: Terminal) -> str:
+        """The tab's tool tip: for Claude Code its configuration folder."""
+        if not t.is_claude or t.target is None:
+            return ""
+        from untitled3000.core.claude_target import config_dir_label
+
+        return f"Claude Code · {config_dir_label(t.target)}"
 
     def select(self, tid: str, *, focus: bool = True) -> None:
         t = self.terminals.get(tid)
@@ -568,7 +579,7 @@ class TerminalManager:
             self.app.runtime,
             self.dispatcher,
             job(),
-            on_done=lambda r: self._resolved(t, *r),
+            on_done=lambda r: self._resolved(t, *r, config_dir=config_dir[0]),
             on_error=lambda e: self._fail(t, str(e) or type(e).__name__),
         )
 
@@ -579,9 +590,21 @@ class TerminalManager:
         target: ClaudeTarget,
         program: str | None,
         compose: ComposeLaunch | None = None,
+        *,
+        config_dir: str = "",
     ) -> None:
         if self.closed or t.id not in self.terminals or t.state != "resolving":
             return
+        if profile.kind == "claude":  # for the tab's tool tip and the bridge status
+            from dataclasses import replace
+
+            from untitled3000.core.terminal_profiles import CONFIG_DIR_ENV
+
+            inherited = "" if target.kind == "wsl" else os.environ.get(CONFIG_DIR_ENV, "")
+            shown = config_dir or inherited
+            target = replace(
+                target, config_dir=shown, config_inherited=bool(shown) and not config_dir
+            )
         t.profile, t.target, t.program, t.compose = profile, target, program, compose
         if compose is not None and not t.title:
             t.title = compose.title
@@ -601,6 +624,7 @@ class TerminalManager:
         if profile.kind == "claude":
             from untitled3000.services.terminal.prompt import (
                 DEFAULT_BUSY_PATTERN,
+                DEFAULT_CHIP_PATTERN,
                 DEFAULT_NOT_READY_PATTERN,
                 DEFAULT_PROMPT_PATTERN,
                 IdleTracker,
@@ -613,6 +637,7 @@ class TerminalManager:
                 not_ready_pattern=str(
                     self.setting("claude.not_ready_pattern", DEFAULT_NOT_READY_PATTERN)
                 ),
+                chip_pattern=str(self.setting("claude.context_chip_pattern", DEFAULT_CHIP_PATTERN)),
             )
             if self.view is not None:
                 self.view.call("create", t.id, {"watch": True})
@@ -1126,7 +1151,9 @@ class TerminalManager:
         replaced = self._drop_waiting(t, "dropped", "a newer prompt replaced it")
         now = self.clock()
         timeout = max(1.0, float(self.setting("claude.queue_timeout_s", 300)))
-        t.waiting = _Waiting(WaitingPrompt(t.id, text, now, now + timeout), if_input)
+        rep = t.idle.report if t.idle is not None else None
+        draft = t.idle.find_prompt(rep) if t.idle is not None and rep is not None else None
+        t.waiting = _Waiting(WaitingPrompt(t.id, text, now, now + timeout), if_input, draft)
         self._emit(PromptEvent("queued", t.id, reason))
         self._schedule_pump()
         return SendResult("queued", reason, replaced=replaced)
@@ -1177,6 +1204,7 @@ class TerminalManager:
         from untitled3000.services.terminal.prompt import (
             CLEAR_INPUT,
             CLEAR_KEY_DELAY,
+            CLEAR_VERIFY_MAX,
             SUBMIT_SETTLE,
             SUBMIT_SETTLE_MAX,
             paste_payload,
@@ -1218,15 +1246,62 @@ class TerminalManager:
             if submit:
                 self.dispatcher.call_later(delay, enter)
 
+        def failed(reason: str) -> None:
+            log.info("terminal %s: prompt not typed: %s", t.id, reason)
+            self._emit(PromptEvent("failed", t.id, reason))
+
+        def cleared(seq: int, waited: float = 0.0, asked: int = -1) -> None:
+            """Paste only once a screen report taken after the clear keys shows the empty
+            input (a dialog instead — Rewind — is closed again; text that stayed is never
+            mixed with the prompt)."""
+            if not alive():
+                return
+            idle = t.idle
+            if idle is None:
+                paste()
+                return
+            rep = idle.report
+            settled = time.monotonic() - t.echo_at >= SUBMIT_SETTLE
+            if idle.output_seq > seq and rep is not None and rep.seen >= idle.output_seq:
+                found = idle.find_prompt(rep)
+                if found == "":
+                    paste()
+                elif found is None:
+                    proc.write("\x1b")  # close what the Escapes opened
+                    failed("Claude Code showed a dialog instead of clearing its input")
+                elif settled and waited >= CLEAR_KEY_DELAY:
+                    failed("Claude Code's input could not be cleared")
+                else:  # the redraw may still be on its way
+                    self.dispatcher.call_later(0.05, lambda: cleared(seq, waited + 0.05, asked))
+                return
+            if waited >= CLEAR_VERIFY_MAX:
+                failed("Claude Code did not show its cleared input")
+                return
+            if (
+                idle.output_seq > seq
+                and idle.output_seq > asked
+                and settled
+                and self.view is not None
+            ):
+                asked = idle.output_seq  # the page reports by itself, but later (quiet_ms)
+                self.view.call("report", t.id)
+            self.dispatcher.call_later(0.05, lambda: cleared(seq, waited + 0.05, asked))
+
         def press(i: int) -> None:
             if not alive():
                 return
-            if i < len(keys):
-                proc.write(keys[i])
-                busy()
-                self.dispatcher.call_later(CLEAR_KEY_DELAY, lambda: press(i + 1))
-            else:
+            if i >= len(keys):
                 paste()
+                return
+            seq = t.idle.output_seq if t.idle is not None else 0  # output before this key
+            proc.write(keys[i])
+            busy()
+            if i + 1 < len(keys):
+                self.dispatcher.call_later(CLEAR_KEY_DELAY, lambda: press(i + 1))
+            elif t.idle is not None:
+                self.dispatcher.call_later(0.05, lambda: cleared(seq))
+            else:
+                self.dispatcher.call_later(CLEAR_KEY_DELAY, paste)
 
         busy()
         press(0)
@@ -1258,13 +1333,18 @@ class TerminalManager:
                 waiting = True
                 continue
             st = t.idle.state(now)
-            if st.kind == "idle" or (st.kind == "input" and w.if_input != "refuse"):
+            takes_input = w.if_input == "append" or (
+                w.if_input == "replace" and w.draft is not None and st.draft == w.draft
+            )
+            if st.kind == "idle" or (st.kind == "input" and takes_input):
                 t.waiting = None
                 self._type(t, w.prompt.text, if_input=w.if_input)
                 self._emit(PromptEvent("sent", t.id))
                 continue
             if st.kind == "input":
-                # the user typed into Claude Code meanwhile: never mix our prompt into it
+                # the user typed into Claude Code meanwhile (``replace`` only replaces the
+                # text that was there when the prompt was queued): never mix our prompt
+                # into it, never wipe it out
                 self._drop_waiting(t, "dropped", "Claude Code's input is not empty")
                 continue
             if st.reason == "waiting for the terminal screen":

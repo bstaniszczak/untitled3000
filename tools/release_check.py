@@ -13,6 +13,12 @@ and prints that section — the GitHub Release notes
 (``gh release create vX.Y.Z --notes-file <file> …``). ``--stamp`` first renames
 ``## [Unreleased]`` to ``## [X.Y.Z] - <today>`` and adds a fresh, empty ``Unreleased``
 above it (commit that before tagging). Exit code 0 = ready, 1 = a problem (printed).
+
+Between releases the version is a PEP 440 development release, ``X.Y.Z.devN``: the check
+reports it (never tagged — on a branch that is fine, the dry run of the release workflow
+only warns), and ``vX.Y.Z --stamp`` releases it: ``pyproject.toml`` and the project's
+entry in ``uv.lock`` become ``X.Y.Z`` (then ``uv sync`` updates the installed version).
+After the release the version goes to the next ``.dev0`` (docs/dev/packaging.md).
 """
 
 from __future__ import annotations
@@ -32,6 +38,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from untitled3000.core import changelog, semver  # noqa: E402
 
 _DATED = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+#: a PEP 440 development release of a release core: ``0.2.0.dev0``
+_DEV = re.compile(r"^(?P<base>\d+\.\d+\.\d+)\.dev\d+$")
 
 
 @dataclass(slots=True)
@@ -49,11 +57,61 @@ def project_version(pyproject_text: str) -> str:
     return str(tomllib.loads(pyproject_text)["project"]["version"])
 
 
+def project_name(pyproject_text: str) -> str:
+    return str(tomllib.loads(pyproject_text)["project"]["name"])
+
+
+def dev_release(version: str) -> str | None:
+    """``X.Y.Z`` for the development version ``X.Y.Z.devN``, else ``None``."""
+    m = _DEV.match(version)
+    return m["base"] if m else None
+
+
+def release_version(tag: str, pyproject_text: str) -> str:
+    """The version ``tag`` releases: the pyproject version, or ``X.Y.Z`` of a development
+    version ``X.Y.Z.devN``. :class:`changelog.StampError` when the tag does not match."""
+    version = project_version(pyproject_text)
+    release = dev_release(version) or version
+    if tag != f"v{release}":
+        raise changelog.StampError(f"tag {tag} does not match pyproject.toml version {version}")
+    return release
+
+
+def set_project_version(pyproject_text: str, version: str) -> str:
+    """``pyproject.toml`` with ``[project] version`` set to ``version`` (only that line
+    changes)."""
+    old = project_version(pyproject_text)
+    pattern = re.compile(r'(?m)^(version\s*=\s*)"' + re.escape(old) + '"')
+    out, n = pattern.subn(lambda m: f'{m.group(1)}"{version}"', pyproject_text, count=1)
+    if n != 1:
+        raise changelog.StampError("pyproject.toml: no 'version = ...' line in [project]")
+    return out
+
+
+def set_lock_version(lock_text: str, name: str, version: str) -> str:
+    """``uv.lock`` with the project's own package entry at ``version`` (what ``uv lock``
+    writes after the pyproject change)."""
+    pattern = re.compile(
+        r'(?m)^(\[\[package\]\]\r?\nname = "' + re.escape(name) + r'"\r?\nversion = )"[^"]*"'
+    )
+    out, n = pattern.subn(lambda m: f'{m.group(1)}"{version}"', lock_text, count=1)
+    if n != 1:
+        raise changelog.StampError(f"uv.lock: no package entry for {name!r}")
+    return out
+
+
 def check(tag: str, pyproject_text: str, changelog_text: str | None) -> Report:
     """All the checks, as data (no file access, no printing)."""
     report = Report()
     version = project_version(pyproject_text)
     report.version = version
+    base = dev_release(version)
+    if base is not None:
+        report.problems.append(
+            f"pyproject.toml has the development version {version}, which is never tagged — "
+            f"release it with: tools/release_check.py v{base} --stamp"
+        )
+        return report
     if semver.parse_tag(version) is None:
         report.problems.append(f"pyproject.toml version {version!r} is not a semantic version")
     if not tag.startswith("v"):
@@ -86,12 +144,15 @@ def check(tag: str, pyproject_text: str, changelog_text: str | None) -> Report:
 
 
 def stamp(tag: str, pyproject_text: str, changelog_text: str, today: dt.date) -> str:
-    """The changelog with ``Unreleased`` released as the pyproject version (``tag`` must
-    match it)."""
-    version = project_version(pyproject_text)
-    if tag != f"v{version}":
-        raise changelog.StampError(f"tag {tag} does not match pyproject.toml version {version}")
+    """The changelog with ``Unreleased`` released as the pyproject version, or ``X.Y.Z`` of
+    a development version ``X.Y.Z.devN`` (``tag`` must match it)."""
+    version = release_version(tag, pyproject_text)
     return changelog.stamp(changelog_text, version, today.isoformat())
+
+
+def _write(path: Path, text: str) -> None:
+    with path.open("w", encoding="utf-8", newline="") as f:  # line endings kept as read
+        f.write(text)
 
 
 def _read(path: Path) -> str | None:
@@ -125,16 +186,33 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, today: dt.date | N
         if text is None:
             print("error: CHANGELOG.md is missing", file=sys.stderr)
             return 1
+        lock_path = root / "uv.lock"
+        lock = _read(lock_path)
+        dev: str | None = None
+        release = ""
         try:
             text = stamp(args.tag, pyproject, text, today or dt.date.today())
+            release = release_version(args.tag, pyproject)
+            dev = project_version(pyproject) if dev_release(project_version(pyproject)) else None
+            if dev is not None:  # X.Y.Z.devN → X.Y.Z (computed first: all or nothing)
+                pyproject = set_project_version(pyproject, release)
+                if lock is not None:
+                    lock = set_lock_version(lock, project_name(pyproject), release)
         except changelog.StampError as e:
             print(f"error: {e}", file=sys.stderr)
             return 1
-        with changelog_path.open("w", encoding="utf-8", newline="") as f:
-            f.write(text)
-        print(
-            f"stamped CHANGELOG.md: [Unreleased] -> [{project_version(pyproject)}]", file=sys.stderr
-        )
+        if dev is not None:
+            _write(root / "pyproject.toml", pyproject)
+            if lock is not None:
+                _write(lock_path, lock)
+            print(
+                f"set the version {dev} -> {release} in pyproject.toml"
+                + (" and uv.lock" if lock is not None else "")
+                + " (run uv sync)",
+                file=sys.stderr,
+            )
+        _write(changelog_path, text)
+        print(f"stamped CHANGELOG.md: [Unreleased] -> [{release}]", file=sys.stderr)
 
     report = check(args.tag, pyproject, text)
     for p in report.problems:

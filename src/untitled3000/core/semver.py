@@ -6,11 +6,17 @@
   (``latest``, ``release-2024``), so a tag list can be filtered.
 * :func:`newest` — the highest version among tag names; pre-releases are skipped unless
   asked for (an install pinned to a pre-release still compares against everything).
+* The editor's own version between releases is a PEP 440 **development release**
+  (``0.2.0.dev0`` in ``pyproject.toml``): :func:`parse` reads it as the pre-release
+  ``0.2.0-dev.0`` (:func:`is_development`), so it sorts before ``0.2.0`` — an installed
+  development build is offered the release.
 
 Ordering follows semver §11: numeric core, then a pre-release sorts *before* its release;
 pre-release identifiers compare numerically when both are numbers, else as text, a numeric
 identifier sorts before a text one, and a longer list wins when the common part is equal.
-Build metadata never affects ordering (or equality).
+Build metadata never affects ordering (or equality). One exception, as in PEP 440: a
+pre-release that starts with ``dev`` sorts before every other pre-release of the same core
+(``1.0.0-dev.3`` < ``1.0.0-alpha`` < ``1.0.0-rc.1`` < ``1.0.0``).
 """
 
 from __future__ import annotations
@@ -24,6 +30,12 @@ _RE = re.compile(
     r"(?:-(?P<pre>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
     r"(?:\+(?P<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
 )
+#: PEP 440 development release of a release core: ``0.2.0.dev0`` (normalised spelling)
+_PEP440_DEV = re.compile(
+    r"^[vV]?(?P<major>0|[1-9]\d*)\.(?P<minor>0|[1-9]\d*)\.(?P<patch>0|[1-9]\d*)"
+    r"\.dev(?P<dev>0|[1-9]\d*)$"
+)
+DEV = "dev"
 
 
 class SemverError(ValueError):
@@ -42,11 +54,17 @@ class Version:
     def is_prerelease(self) -> bool:
         return bool(self.pre)
 
+    @property
+    def is_development(self) -> bool:
+        """A development version (``-dev…`` / PEP 440 ``.devN``): a build between releases."""
+        return bool(self.pre) and self.pre[0] == DEV
+
     def _key(self) -> tuple[object, ...]:
         # a release (no pre) sorts after every pre-release of the same core
-        pre_key: tuple[object, ...] = (
-            (1,) if not self.pre else (0, *(_ident_key(p) for p in self.pre))
-        )
+        idents = [_ident_key(p) for p in self.pre]
+        if idents and self.pre[0] == DEV:  # PEP 440: dev before alpha / beta / rc
+            idents[0] = (-1, 0, DEV)
+        pre_key: tuple[object, ...] = (1,) if not self.pre else (0, *idents)
         return (self.major, self.minor, self.patch, pre_key)
 
     def __lt__(self, other: Version) -> bool:
@@ -80,6 +98,9 @@ def _ident_key(ident: str) -> tuple[int, int, str]:
 def parse(text: str) -> Version:
     m = _RE.match(text.strip())
     if m is None:
+        d = _PEP440_DEV.match(text.strip())
+        if d is not None:  # 0.2.0.dev0 → 0.2.0-dev.0
+            return Version(int(d["major"]), int(d["minor"]), int(d["patch"]), (DEV, d["dev"]))
         raise SemverError(f"not a semantic version (x.y.z): {text!r}")
     pre = tuple(m.group("pre").split(".")) if m.group("pre") else ()
     for p in pre:
@@ -95,6 +116,12 @@ def is_valid(text: str) -> bool:
     except SemverError:
         return False
     return True
+
+
+def is_development(text: str) -> bool:
+    """``text`` is a development version (``0.2.0.dev0``, ``0.2.0-dev.1``)."""
+    v = parse_tag(text)
+    return v is not None and v.is_development
 
 
 def parse_tag(tag: str) -> Version | None:

@@ -16,6 +16,9 @@ checks it). The build scripts ask this module for the form each package format n
 * ``mac_short`` / ``mac_build`` — ``CFBundleShortVersionString`` / ``CFBundleVersion``
   (three integers; macOS cannot express pre-releases there).
 
+Between releases the version is a PEP 440 development release, ``X.Y.Z.devN``: it is
+spelled ``X.Y.Z-dev.N`` here (Windows ``X.Y.Z.1<N>``, Debian ``X.Y.Z~dev.N``).
+
 Pure Python 3.11+ (``tomllib``), no dependencies: runs before any environment exists.
 """
 
@@ -36,6 +39,7 @@ _SEMVER = re.compile(
 )
 _PRE_RANK = {"dev": 1, "a": 2, "alpha": 2, "b": 3, "beta": 3, "pre": 3, "rc": 4}
 RELEASE_QUAD = 65535
+_PEP440_DEV = re.compile(r"^(\d+\.\d+\.\d+)\.dev(\d+)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +91,9 @@ class Versions:
 
 
 def parse(version: str) -> Versions:
+    dev = _PEP440_DEV.match(version.strip())
+    if dev is not None:  # 0.2.0.dev0 (pyproject between releases) → 0.2.0-dev.0
+        version = f"{dev[1]}-dev.{dev[2]}"
     m = _SEMVER.match(version.strip())
     if m is None:
         raise ValueError(f"not a semantic version: {version!r}")

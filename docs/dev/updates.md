@@ -36,7 +36,9 @@ User side: [Update notices and what's new](../user/updates.md). Releases themsel
   looks in the build machine's folders) the usual system bundles are loaded.
 
 The result (`CheckResult.status`): `update` (newer than `__version__`), `current`,
-`no_release`, `error`.
+`no_release`, `error`. A development build (`__version__` = `0.2.0.dev0`, PEP 440) is
+compared as the pre-release `0.2.0-dev.0`: older than `0.2.0`, newer than `0.1.1`
+([Packaging → Releases](packaging.md#releases)).
 
 ## Scheduling and state
 
