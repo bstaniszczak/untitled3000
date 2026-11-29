@@ -1,0 +1,296 @@
+{
+  "description": "Selected rows (0-based, inclusive, any order) → the comment's first / last line (1-based numbers), or an error code",
+  "cases": [
+    {
+      "id": "added_line",
+      "description": "One added row",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "first_row": 8,
+        "last_row": 8
+      },
+      "expected": {
+        "start_row": 8,
+        "end_row": 8,
+        "start": {
+          "file": 0,
+          "hunk": 0,
+          "kind": "+",
+          "side": "new",
+          "line": 3,
+          "old_line": null,
+          "new_line": 3,
+          "text": "line three"
+        },
+        "end": {
+          "file": 0,
+          "hunk": 0,
+          "kind": "+",
+          "side": "new",
+          "line": 3,
+          "old_line": null,
+          "new_line": 3,
+          "text": "line three"
+        }
+      }
+    },
+    {
+      "id": "removed_line",
+      "description": "One removed row (old side)",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "first_row": 7,
+        "last_row": 7
+      },
+      "expected": {
+        "start_row": 7,
+        "end_row": 7,
+        "start": {
+          "file": 0,
+          "hunk": 0,
+          "kind": "-",
+          "side": "old",
+          "line": 3,
+          "old_line": 3,
+          "new_line": null,
+          "text": "line 3"
+        },
+        "end": {
+          "file": 0,
+          "hunk": 0,
+          "kind": "-",
+          "side": "old",
+          "line": 3,
+          "old_line": 3,
+          "new_line": null,
+          "text": "line 3"
+        }
+      }
+    },
+    {
+      "id": "context_line",
+      "description": "One context row: new side, both numbers",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "first_row": 5,
+        "last_row": 5
+      },
+      "expected": {
+        "start_row": 5,
+        "end_row": 5,
+        "start": {
+          "file": 0,
+          "hunk": 0,
+          "kind": " ",
+          "side": "new",
+          "line": 1,
+          "old_line": 1,
+          "new_line": 1,
+          "text": "line 1"
+        },
+        "end": {
+          "file": 0,
+          "hunk": 0,
+          "kind": " ",
+          "side": "new",
+          "line": 1,
+          "old_line": 1,
+          "new_line": 1,
+          "text": "line 1"
+        }
+      }
+    },
+    {
+      "id": "removed_to_added",
+      "description": "A range from a removed row to an added row",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "first_row": 7,
+        "last_row": 8
+      },
+      "expected": {
+        "start_row": 7,
+        "end_row": 8,
+        "start": {
+          "file": 0,
+          "hunk": 0,
+          "kind": "-",
+          "side": "old",
+          "line": 3,
+          "old_line": 3,
+          "new_line": null,
+          "text": "line 3"
+        },
+        "end": {
+          "file": 0,
+          "hunk": 0,
+          "kind": "+",
+          "side": "new",
+          "line": 3,
+          "old_line": null,
+          "new_line": 3,
+          "text": "line three"
+        }
+      }
+    },
+    {
+      "id": "reversed_rows",
+      "description": "The rows in either order",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "first_row": 16,
+        "last_row": 12
+      },
+      "expected": {
+        "start_row": 12,
+        "end_row": 16,
+        "start": {
+          "file": 0,
+          "hunk": 1,
+          "kind": " ",
+          "side": "new",
+          "line": 8,
+          "old_line": 8,
+          "new_line": 8,
+          "text": "line 8"
+        },
+        "end": {
+          "file": 0,
+          "hunk": 1,
+          "kind": "+",
+          "side": "new",
+          "line": 12,
+          "old_line": null,
+          "new_line": 12,
+          "text": "new b"
+        }
+      }
+    },
+    {
+      "id": "trims_hunk_header",
+      "description": "A selection starting on the hunk header",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "first_row": 11,
+        "last_row": 13
+      },
+      "expected": {
+        "start_row": 12,
+        "end_row": 13,
+        "start": {
+          "file": 0,
+          "hunk": 1,
+          "kind": " ",
+          "side": "new",
+          "line": 8,
+          "old_line": 8,
+          "new_line": 8,
+          "text": "line 8"
+        },
+        "end": {
+          "file": 0,
+          "hunk": 1,
+          "kind": " ",
+          "side": "new",
+          "line": 9,
+          "old_line": 9,
+          "new_line": 9,
+          "text": "line 9"
+        }
+      }
+    },
+    {
+      "id": "crosses_hunks",
+      "description": "Rows of two hunks",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "first_row": 9,
+        "last_row": 13
+      },
+      "expected": {
+        "error": "crosses_hunks"
+      }
+    },
+    {
+      "id": "file_header",
+      "description": "A file header row",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "first_row": 2,
+        "last_row": 2
+      },
+      "expected": {
+        "error": "not_in_diff"
+      }
+    },
+    {
+      "id": "header_rows_only",
+      "description": "Only header rows",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "first_row": 0,
+        "last_row": 4
+      },
+      "expected": {
+        "error": "not_in_diff"
+      }
+    },
+    {
+      "id": "crosses_files",
+      "description": "Rows of two files",
+      "input": {
+        "text": "diff --git a/docs/new.md b/docs/new.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1,2 @@\n+# New\n+text\ndiff --git a/old.txt b/old.txt\ndeleted file mode 100644\n--- a/old.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-gone 1\n-gone 2\n\\ No newline at end of file\n",
+        "first_row": 6,
+        "last_row": 12
+      },
+      "expected": {
+        "error": "crosses_files"
+      }
+    },
+    {
+      "id": "deleted_file_range",
+      "description": "Two removed rows of a deleted file",
+      "input": {
+        "text": "diff --git a/docs/new.md b/docs/new.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1,2 @@\n+# New\n+text\ndiff --git a/old.txt b/old.txt\ndeleted file mode 100644\n--- a/old.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-gone 1\n-gone 2\n\\ No newline at end of file\n",
+        "first_row": 12,
+        "last_row": 13
+      },
+      "expected": {
+        "start_row": 12,
+        "end_row": 13,
+        "start": {
+          "file": 1,
+          "hunk": 0,
+          "kind": "-",
+          "side": "old",
+          "line": 1,
+          "old_line": 1,
+          "new_line": null,
+          "text": "gone 1"
+        },
+        "end": {
+          "file": 1,
+          "hunk": 0,
+          "kind": "-",
+          "side": "old",
+          "line": 2,
+          "old_line": 2,
+          "new_line": null,
+          "text": "gone 2"
+        }
+      }
+    },
+    {
+      "id": "no_newline_marker",
+      "description": "The no-newline marker row alone",
+      "input": {
+        "text": "diff --git a/docs/new.md b/docs/new.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1,2 @@\n+# New\n+text\ndiff --git a/old.txt b/old.txt\ndeleted file mode 100644\n--- a/old.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-gone 1\n-gone 2\n\\ No newline at end of file\n",
+        "first_row": 14,
+        "last_row": 14
+      },
+      "expected": {
+        "error": "not_in_diff"
+      }
+    }
+  ]
+}

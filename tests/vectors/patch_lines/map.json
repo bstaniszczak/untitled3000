@@ -1,0 +1,476 @@
+{
+  "description": "Every row (0-based line of the text) of a unified diff → its commentable line (side, 1-based line numbers) or null",
+  "cases": [
+    {
+      "id": "one_file_two_hunks",
+      "description": "A modified file: context / removed / added rows, two hunks",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n"
+      },
+      "expected": {
+        "files": [
+          {
+            "old_path": "src/app.py",
+            "new_path": "src/app.py"
+          }
+        ],
+        "rows": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": " ",
+            "side": "new",
+            "line": 1,
+            "old_line": 1,
+            "new_line": 1,
+            "text": "line 1"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": " ",
+            "side": "new",
+            "line": 2,
+            "old_line": 2,
+            "new_line": 2,
+            "text": "line 2"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": "-",
+            "side": "old",
+            "line": 3,
+            "old_line": 3,
+            "new_line": null,
+            "text": "line 3"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": "+",
+            "side": "new",
+            "line": 3,
+            "old_line": null,
+            "new_line": 3,
+            "text": "line three"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": " ",
+            "side": "new",
+            "line": 4,
+            "old_line": 4,
+            "new_line": 4,
+            "text": "line 4"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": " ",
+            "side": "new",
+            "line": 5,
+            "old_line": 5,
+            "new_line": 5,
+            "text": "line 5"
+          },
+          null,
+          {
+            "file": 0,
+            "hunk": 1,
+            "kind": " ",
+            "side": "new",
+            "line": 8,
+            "old_line": 8,
+            "new_line": 8,
+            "text": "line 8"
+          },
+          {
+            "file": 0,
+            "hunk": 1,
+            "kind": " ",
+            "side": "new",
+            "line": 9,
+            "old_line": 9,
+            "new_line": 9,
+            "text": "line 9"
+          },
+          {
+            "file": 0,
+            "hunk": 1,
+            "kind": " ",
+            "side": "new",
+            "line": 10,
+            "old_line": 10,
+            "new_line": 10,
+            "text": "line 10"
+          },
+          {
+            "file": 0,
+            "hunk": 1,
+            "kind": "+",
+            "side": "new",
+            "line": 11,
+            "old_line": null,
+            "new_line": 11,
+            "text": "new a"
+          },
+          {
+            "file": 0,
+            "hunk": 1,
+            "kind": "+",
+            "side": "new",
+            "line": 12,
+            "old_line": null,
+            "new_line": 12,
+            "text": "new b"
+          },
+          {
+            "file": 0,
+            "hunk": 1,
+            "kind": " ",
+            "side": "new",
+            "line": 13,
+            "old_line": 11,
+            "new_line": 13,
+            "text": "line 11"
+          },
+          {
+            "file": 0,
+            "hunk": 1,
+            "kind": "-",
+            "side": "old",
+            "line": 12,
+            "old_line": 12,
+            "new_line": null,
+            "text": "line 12"
+          },
+          {
+            "file": 0,
+            "hunk": 1,
+            "kind": " ",
+            "side": "new",
+            "line": 14,
+            "old_line": 13,
+            "new_line": 14,
+            "text": "line 13"
+          }
+        ]
+      }
+    },
+    {
+      "id": "added_and_deleted_files",
+      "description": "Two files: an added one and a deleted one",
+      "input": {
+        "text": "diff --git a/docs/new.md b/docs/new.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1,2 @@\n+# New\n+text\ndiff --git a/old.txt b/old.txt\ndeleted file mode 100644\n--- a/old.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-gone 1\n-gone 2\n\\ No newline at end of file\n"
+      },
+      "expected": {
+        "files": [
+          {
+            "old_path": null,
+            "new_path": "docs/new.md"
+          },
+          {
+            "old_path": "old.txt",
+            "new_path": null
+          }
+        ],
+        "rows": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": "+",
+            "side": "new",
+            "line": 1,
+            "old_line": null,
+            "new_line": 1,
+            "text": "# New"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": "+",
+            "side": "new",
+            "line": 2,
+            "old_line": null,
+            "new_line": 2,
+            "text": "text"
+          },
+          null,
+          null,
+          null,
+          null,
+          null,
+          {
+            "file": 1,
+            "hunk": 0,
+            "kind": "-",
+            "side": "old",
+            "line": 1,
+            "old_line": 1,
+            "new_line": null,
+            "text": "gone 1"
+          },
+          {
+            "file": 1,
+            "hunk": 0,
+            "kind": "-",
+            "side": "old",
+            "line": 2,
+            "old_line": 2,
+            "new_line": null,
+            "text": "gone 2"
+          },
+          null
+        ]
+      }
+    },
+    {
+      "id": "lookalike_rows",
+      "description": "Hunk rows counted by the @@ numbers: removed / added rows that look like headers, an empty context row, CRLF, a no-newline marker, text after the hunk",
+      "input": {
+        "text": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -3,4 +3,4 @@\n--- not a header\n+++ not a header either\n\n ctx\r\n last\n\\ No newline at end of file\ntrailing garbage\n"
+      },
+      "expected": {
+        "files": [
+          {
+            "old_path": "a.txt",
+            "new_path": "a.txt"
+          }
+        ],
+        "rows": [
+          null,
+          null,
+          null,
+          null,
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": "-",
+            "side": "old",
+            "line": 3,
+            "old_line": 3,
+            "new_line": null,
+            "text": "-- not a header"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": "+",
+            "side": "new",
+            "line": 3,
+            "old_line": null,
+            "new_line": 3,
+            "text": "++ not a header either"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": " ",
+            "side": "new",
+            "line": 4,
+            "old_line": 4,
+            "new_line": 4,
+            "text": ""
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": " ",
+            "side": "new",
+            "line": 5,
+            "old_line": 5,
+            "new_line": 5,
+            "text": "ctx"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": " ",
+            "side": "new",
+            "line": 6,
+            "old_line": 6,
+            "new_line": 6,
+            "text": "last"
+          },
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "id": "plain_diff_two_files",
+      "description": "A diff without 'diff --git' lines: '---' starts each file",
+      "input": {
+        "text": "--- a/x.c\n+++ b/x.c\n@@ -1 +1 @@\n-int a;\n+long a;\n--- a/y.c\n+++ b/y.c\n@@ -10,2 +10,3 @@\n int y;\n+int z;\n }\n"
+      },
+      "expected": {
+        "files": [
+          {
+            "old_path": "x.c",
+            "new_path": "x.c"
+          },
+          {
+            "old_path": "y.c",
+            "new_path": "y.c"
+          }
+        ],
+        "rows": [
+          null,
+          null,
+          null,
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": "-",
+            "side": "old",
+            "line": 1,
+            "old_line": 1,
+            "new_line": null,
+            "text": "int a;"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": "+",
+            "side": "new",
+            "line": 1,
+            "old_line": null,
+            "new_line": 1,
+            "text": "long a;"
+          },
+          null,
+          null,
+          null,
+          {
+            "file": 1,
+            "hunk": 0,
+            "kind": " ",
+            "side": "new",
+            "line": 10,
+            "old_line": 10,
+            "new_line": 10,
+            "text": "int y;"
+          },
+          {
+            "file": 1,
+            "hunk": 0,
+            "kind": "+",
+            "side": "new",
+            "line": 11,
+            "old_line": null,
+            "new_line": 11,
+            "text": "int z;"
+          },
+          {
+            "file": 1,
+            "hunk": 0,
+            "kind": " ",
+            "side": "new",
+            "line": 12,
+            "old_line": 11,
+            "new_line": 12,
+            "text": "}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "renamed_file",
+      "description": "A renamed file: old and new paths",
+      "input": {
+        "text": "diff --git a/lib/old_name.py b/lib/new_name.py\nsimilarity index 90%\nrename from lib/old_name.py\nrename to lib/new_name.py\n--- a/lib/old_name.py\n+++ b/lib/new_name.py\n@@ -2,2 +2,2 @@\n keep\n-x = 1\n+x = 2\n"
+      },
+      "expected": {
+        "files": [
+          {
+            "old_path": "lib/old_name.py",
+            "new_path": "lib/new_name.py"
+          }
+        ],
+        "rows": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": " ",
+            "side": "new",
+            "line": 2,
+            "old_line": 2,
+            "new_line": 2,
+            "text": "keep"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": "-",
+            "side": "old",
+            "line": 3,
+            "old_line": 3,
+            "new_line": null,
+            "text": "x = 1"
+          },
+          {
+            "file": 0,
+            "hunk": 0,
+            "kind": "+",
+            "side": "new",
+            "line": 3,
+            "old_line": null,
+            "new_line": 3,
+            "text": "x = 2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "binary_file",
+      "description": "No hunks: nothing commentable",
+      "input": {
+        "text": "diff --git a/img.png b/img.png\n--- a/img.png\n+++ b/img.png\n(binary file)\n"
+      },
+      "expected": {
+        "files": [
+          {
+            "old_path": "img.png",
+            "new_path": "img.png"
+          }
+        ],
+        "rows": [
+          null,
+          null,
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "id": "empty_text",
+      "description": "Empty text",
+      "input": {
+        "text": ""
+      },
+      "expected": {
+        "files": [],
+        "rows": []
+      }
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 | Kind | Where | Notes |
 |---|---|---|
 | Unit (no wx) | `tests/core/` | pure logic; fast; write tricky logic test-first |
+| Test vectors | `tests/vectors/<area>/<name>.json` | language-neutral cases for pure logic: plain JSON any implementation or tool can run (the Python suite runs them through `test_vectors.py`); schema and loader: [`tests/vectors/README.md`](../../tests/vectors/README.md) — new / changed pure-logic behaviour gets vectors in the same commit |
 | Architecture guard | `tests/test_no_wx.py` | imports every `core`/`services` module with wx blocked |
 | GUI smoke | `tests/ui/test_smoke.py` | real `MainFrame` via the `u3k` fixture (isolated `U3K_HOME`) |
 | Docs guard | `tests/ui/test_docs.py` | commands/settings/context keys documented; generated docs current |

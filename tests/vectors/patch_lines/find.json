@@ -1,0 +1,109 @@
+{
+  "description": "Line N (1-based) of one side of file F (0-based index) → the row (0-based) showing it, or null (where a review thread goes)",
+  "cases": [
+    {
+      "id": "new_context",
+      "description": "New side, a context line",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "file": 0,
+        "side": "new",
+        "line": 13
+      },
+      "expected": {
+        "row": 17
+      }
+    },
+    {
+      "id": "new_added",
+      "description": "New side, an added line",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "file": 0,
+        "side": "new",
+        "line": 12
+      },
+      "expected": {
+        "row": 16
+      }
+    },
+    {
+      "id": "old_removed",
+      "description": "Old side, a removed line",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "file": 0,
+        "side": "old",
+        "line": 12
+      },
+      "expected": {
+        "row": 18
+      }
+    },
+    {
+      "id": "old_context",
+      "description": "Old side, a context line",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "file": 0,
+        "side": "old",
+        "line": 11
+      },
+      "expected": {
+        "row": 17
+      }
+    },
+    {
+      "id": "outside_hunks",
+      "description": "A line between the hunks",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "file": 0,
+        "side": "new",
+        "line": 7
+      },
+      "expected": {
+        "row": null
+      }
+    },
+    {
+      "id": "removed_not_on_new_side",
+      "description": "The new side has no such line here",
+      "input": {
+        "text": "diff --git a/src/app.py b/src/app.py\nindex 1111111..2222222 100644\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,5 +1,5 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n@@ -8,6 +8,7 @@ def f():\n line 8\n line 9\n line 10\n+new a\n+new b\n line 11\n-line 12\n line 13\n",
+        "file": 0,
+        "side": "new",
+        "line": 15
+      },
+      "expected": {
+        "row": null
+      }
+    },
+    {
+      "id": "second_file",
+      "description": "A line of the second file",
+      "input": {
+        "text": "diff --git a/docs/new.md b/docs/new.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1,2 @@\n+# New\n+text\ndiff --git a/old.txt b/old.txt\ndeleted file mode 100644\n--- a/old.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-gone 1\n-gone 2\n\\ No newline at end of file\n",
+        "file": 1,
+        "side": "old",
+        "line": 2
+      },
+      "expected": {
+        "row": 13
+      }
+    },
+    {
+      "id": "wrong_file",
+      "description": "No file with that index",
+      "input": {
+        "text": "diff --git a/docs/new.md b/docs/new.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1,2 @@\n+# New\n+text\ndiff --git a/old.txt b/old.txt\ndeleted file mode 100644\n--- a/old.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-gone 1\n-gone 2\n\\ No newline at end of file\n",
+        "file": 5,
+        "side": "new",
+        "line": 1
+      },
+      "expected": {
+        "row": null
+      }
+    }
+  ]
+}
