@@ -260,7 +260,7 @@ The program runs with, in this order:
 4. `python` on `PATH` (the Microsoft Store shortcut is skipped);
 5. the installed editor's own bundled Python 3.12 (standard library + pip, no tkinter) — so
    a Python file runs and debugs right after installing, with nothing else installed;
-6. running from source: the Python the editor itself runs on.
+6. running from source: the Python the editor itself runs on (3.15).
 
 The project's virtual environment is "activated" for the program (`VIRTUAL_ENV` and `PATH`),
 so tools it starts find the right Python too. debugpy supports Python 3.8 and newer.

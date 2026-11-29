@@ -8,6 +8,14 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Changed
+- **The editor (and plugins) now run on Python 3.15** (was 3.12). Plugins may use the
+  Python 3.15 language and standard library; note that Python 3.15 runs in UTF-8 mode, so
+  in a plugin `open()` without `encoding=` now reads and writes UTF-8 on Windows too (it
+  was the ANSI code page). Running from source needs Python 3.15 (uv
+  downloads it: `.python-version`). The Python bundled for running and debugging your
+  projects without a virtual environment stays 3.12.
+
 ## [0.2.2] - 2026-11-29
 
 ### Fixed

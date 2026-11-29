@@ -58,7 +58,7 @@ TOOLS="$BUILD/tools"
 mkdir -p "$BUILD" "$TOOLS" "$ROOT/dist"
 
 step "uv sync (environment: $UV_PROJECT_ENVIRONMENT)"
-uv sync --locked --python 3.12
+uv sync --locked  # the editor's Python: .python-version
 PY="$UV_PROJECT_ENVIRONMENT/bin/python"
 "$PY" -c "import wx, wx.stc, wx.html2; print('wxPython', wx.version())"
 

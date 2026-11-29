@@ -2,7 +2,7 @@
 
 ## Setup
 
-Requirements: Windows 10/11 (Linux and macOS too — see [packaging](packaging.md)), Python 3.12+, [uv](https://docs.astral.sh/uv/),
+Requirements: Windows 10/11 (Linux and macOS too — see [packaging](packaging.md)), Python 3.15 (`.python-version`; uv downloads it), [uv](https://docs.astral.sh/uv/),
 ripgrep on PATH (optional — a Python fallback exists).
 
 ```

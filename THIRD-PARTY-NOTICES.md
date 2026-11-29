@@ -47,7 +47,7 @@ program folder under `tools/LICENSES/`.
 
 | Component | Version | Licence | Notes |
 |---|---|---|---|
-| CPython (the interpreter PyInstaller freezes the editor with) | 3.12 | PSF-2.0 | https://www.python.org |
+| CPython (the interpreter PyInstaller freezes the editor with; it also runs the plugins) | 3.15 | PSF-2.0 | https://www.python.org |
 | Microsoft Visual C++ runtime (Windows; the DLLs that come with CPython) | — | Microsoft Visual C++ Redistributable licence | https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist |
 | PyInstaller bootloader | 6.22.3 | GPL-2.0-or-later with the PyInstaller bootloader exception (allows distributing the built program under its own licence) | https://pyinstaller.org |
 | CPython for running and debugging scripts (python-build-standalone, installed by uv) | newest 3.12 patch release at build time | PSF-2.0, plus the licences of the libraries it includes (OpenSSL, SQLite, libffi, zlib, …) | https://github.com/astral-sh/python-build-standalone |

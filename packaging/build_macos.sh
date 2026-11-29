@@ -46,7 +46,7 @@ command -v hdiutil >/dev/null || die "hdiutil not found"
 echo "arch $ARCH, uv $(uv --version)"
 
 step "uv sync"
-uv sync --locked --python 3.12
+uv sync --locked  # the editor's Python: .python-version
 PY="$ROOT/.venv/bin/python"
 "$PY" -c "import platform, wx, wx.stc, wx.html2; print('wxPython', wx.version(), platform.machine())"
 
