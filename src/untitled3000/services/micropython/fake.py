@@ -1042,6 +1042,10 @@ class FakeBoard:
                 if src is None:
                     continue
                 mod = types.ModuleType(name)
+                # no __spec__ / __loader__ (both None here): Python 3.15's linecache warns
+                # about a spec without a loader when a traceback passes through the module
+                mod.__dict__.pop("__spec__", None)
+                mod.__dict__.pop("__loader__", None)
                 mod.__dict__["__builtins__"] = self._builtins
                 mod.__file__ = printed
                 if pkg:
