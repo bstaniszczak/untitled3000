@@ -47,12 +47,35 @@ minor versions may still change settings, commands and the plugin API.
   copies them (site-packages without bytecode) to a local cache and basedpyright uses them
   at once — imports resolve and go to definition opens the library's files. The copy is
   refreshed by itself when the service's image changes (after you copied once) and by hand
-  after a `pip install` into a running container; a one-time hint offers it when imports do
-  not resolve. Works for projects on Windows, inside WSL, on Linux and macOS.
+  after a `pip install` into a running container. When imports do not resolve, the status
+  bar and the Docker pane offer the copy; the pane shows its state and progress and has a
+  *Copy Python packages for code intelligence* button. Works for projects on Windows, inside
+  WSL, on Linux and macOS.
+- **Compose files in another folder or repository**: `.untitled/project.json` `"docker"`
+  takes `compose_files` outside the project (relative, absolute or `~/…`, also inside WSL),
+  `project_directory`, `env_files` and `project_name`; the pane, shells, tests, debugging
+  and the container packages all use them.
+- **Project: Open Project Settings** and **Docker: Configure Project…** open
+  `.untitled/project.json` and create it first, when missing, with a commented template;
+  the Docker one fills in the compose services, a default service and the test command.
+  Every project.json key is described on one page of the user guide.
 
 ### Fixed
 - Attaching to debugpy on another OS (a Linux container from Windows): breakpoints no longer
   stay unverified with "Breakpoint in file that does not exist".
+- Changes to `.untitled/project.json` (saved in the editor or changed on disk) now apply at
+  once, including the project settings and the Docker options. Before, they applied only
+  after the next Docker check.
+- Seven Docker settings (`docker.docker_path`, `docker.live`, `docker.log_tail`, …) had lost
+  their defaults and descriptions to a second `"docker"` block in the default settings.
+- The offer to copy the container packages could vanish unseen: another status message
+  replaced it, and it was never shown again. It also missed language servers that started
+  before the Docker support had looked at the project.
+- Debugging used neither the project.json compose options nor the copied container packages
+  until the Docker pane had checked the project. A library frame shown read-only now says
+  how to get the local copy.
+- *Docker: Clear Container Python Packages* now says what it removed, e.g. "Removed the
+  copied Python packages of web (53.5 MB)", instead of "… freed".
 
 ## [0.1.1] - 2026-11-28
 

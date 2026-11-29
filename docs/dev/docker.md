@@ -38,9 +38,13 @@ Shared by the pane, debugging and the language-server work; extend it additively
   feature builds its CLI: the setting `docker.docker_path` (`docker_command(path)`; host
   projects only) and the project.json `"docker"` compose files / profiles; an explicit
   `docker` command prefix (the fake in tests) wins.
-- **`DockerCli(root, docker=…, compose_files=…, profiles=…)`** —
+- **`DockerCli(root, docker=…, options=ComposeOptions(…))`** —
   `DockerCli.for_project(root, project_docker(raw), docker=…)` applies `.untitled/project.json`
-  `"docker"`; `compose_args(*args)` = `compose [-f …] [--profile …] <args>`;
+  `"docker"` through `compose_options`; `compose_args(*args)` = `compose [-f …]
+  [--project-directory …] [--env-file …] [-p …] [--profile …] <args>`;
+  `with_compose_files(files)` (the debug override) keeps every other option;
+  `project_cli(root, docker=…)` reads project.json fresh (in a thread) — debugging and the
+  container packages use it when the pane has not checked the project yet;
   `run` / `compose` (to completion, `DockerError` with the CLI's first line);
   `detect()` → `DockerInfo(cli, engine, client/server/compose versions, problem)` (never
   raises: `version --format json` + `compose version --short`);
@@ -60,8 +64,30 @@ Shared by the pane, debugging and the language-server work; extend it additively
   identity for Windows / Linux / macOS (`/Users/…` bind sources). `to_container`,
   `to_editor`, `path_mappings()` (debugpy).
 - **project.json** — `project_docker(raw)` → `ProjectDocker(service, compose_files,
-  profiles, test_command)`; `compose_file_present(root, cfg, environ)` (configured files,
-  `COMPOSE_FILE` for host projects, else `find_compose_file`).
+  profiles, test_command, project_directory, env_files, project_name)` (paths as written;
+  `PROJECT_DOCKER_KEYS` lists the keys for the template and the docs);
+  `compose_options(cfg, place)` → `ComposeOptions` with every path absolute **as the CLI
+  sees it** (`cli_path`: relative to the project — it may leave it —, absolute, `~/…`; for a
+  WSL project UNC paths of the same distribution and `C:\…` become Linux paths, `~` is
+  `wsl_home(project)` = `/home/<user>` / `/root`, never a `$HOME` query) plus readable
+  `problems`; `editor_path` maps back for existence checks;
+  `compose_file_present(root, cfg, environ)` (configured files — also outside the project —,
+  `COMPOSE_FILE` for host projects, else `find_compose_file`); `missing_compose_files` for
+  the pane's explanation. The mapping still comes from the bind mounts of `compose config`,
+  so a compose file in a sibling deployment folder that mounts the code folder maps the
+  project like a local one (fixture `tests/fixtures/docker_split`).
+- **project.json changes** — each window watches the open projects' `.untitled/project.json`
+  (`ProjectOpener.watch_config` → `Application.watch_project_config`, reference counted;
+  a missing file is watched too). A watcher event or a save in the editor
+  (`Application.on_file_saved`) → `Application.project_config_changed(root)`: the project
+  settings layer is read again and `ProjectConfigChanged(root)` goes out on the bus. The
+  Docker pane re-detects a project it had checked (`cli_for` returns None meanwhile), the
+  packages controller re-reads compose presence / service, the debug pickers read the
+  service each time (`_load`).
+- **The template** — `core/project_template.py` (pure) + `ui/project_settings.py`:
+  *Project: Open Project Settings* / *Docker: Configure Project…* create a commented
+  project.json (`open(…, "x")`, never overwriting) — the latter with the compose services
+  from `compose config` (timeout 20 s; a failure only adds a comment).
 
 ## The pane (`ui/docker/`)
 
@@ -237,7 +263,12 @@ A frame with `source.source_reference > 0`:
    `local_source(project_root: Path | None, container_path: str) -> Path | None` — must be
    cheap (no docker call; at most a stat). `container_path` is POSIX
    (`core.docker_debug.container_path` undoes debugpy's backslashes). A path → that file
-   opens at the line.
+   opens at the line. Measured on the real engine (debugpy 1.8.22, Windows and WSL
+   projects): a library frame comes with a `sourceReference`, and with a copy the lookup
+   opens the cached file (`test_real_docker_breakpoint_in_with_vat`). The lookup creates the
+   controller and starts loading a project not looked at yet, so the next frame finds the
+   copy; `library_note(root, path)` says once in the Debug Console that no copy exists yet
+   and how to make one.
 2. Otherwise `DebugManager.source(ref, path)` → a read-only tab *"<name> (container,
    read-only)"* (one per container path, reused), the line selected. The execution arrow is
    not drawn there (the tab has no path).
@@ -349,7 +380,7 @@ as the debug overrides — `core.docker_debug.cache_root()` returns `cache_dir()
 
 ```
 <project key>/                 sha256(path_key(root))[:16] — one key for every spelling
-  project.json                 ProjectState: root, enabled (= consent), hinted, service
+  project.json                 ProjectState: root, enabled (= consent), dismissed, service
   36b42da15077/                one copy: the image key (12 hex digits)
     manifest.json              service, image id + name, source, python, platform, roots, copied_at
     0/ 1/ …                    one folder per copied sys.path root (short names: path length)
@@ -401,16 +432,29 @@ running job.
   pick → `pick_service(config)` → quick panel when several qualify. `start` runs
   `sitepackages.refresh` with `run_async`; `stage` / `progress` come from the loop / worker
   thread through `dispatcher.post_latest`.
-- The hint: a hub listener subscribes to each project's `DiagnosticStore` until
-  `wants_hint` (compose, no venv, no consent, not hinted, `reportMissingImports` /
-  `reportMissingModuleSource`) fires once → `set_status_action`.
+- The offer: a hub listener subscribes to each project's `DiagnosticStore` (also to the
+  ones that existed before the controller — `attach_existing` —, and it looks at the
+  diagnostics already in the store when subscribing and after loading) until `wants_hint`
+  (compose, no venv, no copy, no consent, not dismissed, `reportMissingImports` /
+  `reportMissingModuleSource`) → `offer`: `ProjectPackages.offer` for the session — the
+  status field shows *⇣ Copy container packages — click* (click = `field_clicked`: cancel a
+  running copy, else copy) and so does the Docker pane's packages line — plus a transient
+  `set_status_action`. The offer persists nothing. (Before, one transient message was
+  shown and `hinted` saved at once; any later status message replaced it within seconds
+  and it never came back. The old `hinted` key is ignored.) `ProjectState.dismissed`:
+  *Docker: Clear…* and *Docker: Stop Offering…* set it.
+- The Docker pane's line: `pane_line(root)` → `core.docker_packages.PaneLine` (text and
+  button: copy / refresh / cancel) and `pane_action(frame)`; `_refresh_ui` calls
+  `DockerController.packages_changed()` in every window of the project.
 
 ### The `docker_sitepackages` service (for the debugger and the pane)
 
 ```python
 svc = frame.ext.get("docker_sitepackages")
 svc.local_source(project_root, container_path)  # the debugger's call (_reveal_frame):
-    # -> the cached file or None; never creates the controller, never calls docker
+    # -> the cached file or None; never calls docker (creates the controller if needed)
+svc.library_note(project_root, container_path)  # "" or advice for the Debug Console
+svc.pane_line(root); svc.pane_action(frame)     # the Docker pane's packages line / button
 svc.local_path("/usr/local/lib/python3.12/site-packages/django/http/response.py", root=None)
     # -> Path to the cached file, or None (not copied / not a library file / *.pyc);
     #    root=None looks in every project with a copy; one stat on the local disk

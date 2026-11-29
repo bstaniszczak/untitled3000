@@ -9,8 +9,12 @@ the editor never installs, starts or reconfigures Docker by itself.
 
 What you need: Docker with **Compose v2** (`docker compose version` answers) — Docker
 Desktop on Windows and macOS, Docker Engine (with the `docker-compose-plugin`) or Docker
-Desktop on Linux — and a compose file in the project folder (`compose.yaml`, `compose.yml`,
-`docker-compose.yaml` or `docker-compose.yml`). Compose files are highlighted as YAML,
+Desktop on Linux — and a compose file: in the project folder (`compose.yaml`, `compose.yml`,
+`docker-compose.yaml` or `docker-compose.yml`), or anywhere else — another folder, a separate
+deployment repository — named in `.untitled/project.json`
+([Compose files in another folder](#compose-files-in-another-folder-or-repository)).
+**Docker: Configure Project…** creates that file for you, filled from the compose file.
+Compose files are highlighted as YAML,
 Dockerfiles (`Dockerfile`, `Containerfile`, `Dockerfile.dev`, `*.dockerfile`) as Dockerfiles.
 
 Nothing Docker-related runs when the editor starts: Docker is checked the first time you
@@ -46,6 +50,11 @@ service; the same in the right-click menu of a service and as commands:
 | Logs | live logs (below) | `docker.show_logs` |
 | Shell | a shell in the container (below) | `docker.open_shell` |
 | Refresh | check Docker again and reload | `docker.refresh` |
+| Copy Python packages for code intelligence | copy the service's packages for the language server ([below](#language-servers-and-container-packages)); *Refresh Python Packages* once copied, *Cancel Copying* while it runs | `docker.refresh_python_packages` |
+
+Under the buttons a line says what is copied for the language server, for example
+*Python packages of web copied 2026-11-29 10:15 (5001 files, 53.5 MB) — the language server
+uses them*, or the progress while a copy runs.
 
 An action's output goes to the **Output** tab below the list (`$ docker compose …`, then
 docker's own progress, then *✔ done* or *✖ failed (exit code N)*). **Cancel**
@@ -77,6 +86,19 @@ docker compose exec -w <folder> <service> bash      (sh when the image has no ba
   (`docker compose run --rm …`, removed when you exit); setting `docker.run_mode`:
   `"auto"` (default), `"exec"`, `"run"`.
 
+**Step by step — a shell in the folder of the current file:**
+
+1. Open a file of the project, e.g. `catalog/views.py`, and click into it. That file's
+   folder is the one the shell starts in.
+2. Show the Docker pane and select the service (e.g. `web`), then click **Shell**. Or run
+   *Docker: Open Shell…* from the Command Palette or the Docker menu and pick the service.
+   It does not ask when there is only one.
+3. A terminal tab *web (compose)* opens. `pwd` prints `/app/catalog`: the file's folder as
+   the container sees it.
+
+For a project inside WSL it is the same; the terminal runs docker inside the distribution.
+With no file open (or a file outside the project) the shell starts in the project folder.
+
 The same is available as a terminal profile, **Compose Shell** (`compose`), in
 *Terminal: New Terminal…*. Configure it next to the other profiles:
 
@@ -93,7 +115,10 @@ The same is available as a terminal profile, **Compose Shell** (`compose`), in
 The profile's `env` goes into the container (`docker compose exec -e NAME=value`).
 
 **The project's default service** — used by the compose profile, *Run Tests* and as the
-first choice in the pickers — goes into `.untitled/project.json`:
+first choice in the pickers — goes into `.untitled/project.json`.
+**Docker: Configure Project…** creates the file when it is missing: the services of your
+compose file are listed, a default service and the test command are filled in, and every
+other key is explained in a comment. When the file exists, the command just opens it.
 
 ```jsonc
 {
@@ -107,6 +132,43 @@ first choice in the pickers — goes into `.untitled/project.json`:
 ```
 
 Without `service`: the only service, else the first running one, else the first one.
+**Saving project.json applies it at once**, with no Refresh needed. The Docker pane checks
+again, and *Run Tests*, debugging and the container packages use the new values. A change
+made outside the editor is picked up as well. All keys are listed in
+[Project configuration](project-json.md#docker).
+
+### Compose files in another folder or repository
+
+Sometimes the compose files, env files and build scripts live in a separate repository,
+and the code repository has none. Open the **code folder** as the project and name the
+compose file in its `.untitled/project.json`:
+
+```jsonc
+{
+  "docker": {
+    "compose_files": ["../deploy/docker-compose.yml"],  // relative, absolute or ~/…
+    // "project_directory": "../deploy",   // compose --project-directory, if your scripts use one
+    // "env_files": ["../deploy/.env"],    // compose --env-file
+    // "project_name": "shop",             // compose -p: the same name your scripts use
+    "service": "web",
+  },
+}
+```
+
+- Every docker compose command of the editor gets these options, including the Docker
+  pane, shells, Run Tests, debugging and the container packages.
+- Compose resolves the compose file's relative paths (`../shop:/app`, `build.context`)
+  from the compose file's folder, as when you run `docker compose` there yourself. The
+  default project name is that folder's name, so you see the same containers as your own
+  scripts.
+- The editor maps paths through the **bind mounts**. A compose file elsewhere that mounts
+  the code folder (`../shop:/app`) therefore gives the same mapping as a compose file in
+  the project.
+- **Inside WSL** the paths are paths in the distribution (`~/projects/deploy/…` works;
+  `~` is the home folder the project lies in).
+- If the named file does not exist, the pane says which path it tried.
+- Setup scripts of the deployment repository (copying files, cloning other repositories)
+  stay yours to run once. The editor only runs `docker compose`.
 
 ## Running tests and commands in a container
 
@@ -138,7 +200,8 @@ The pane says what is missing instead of showing the list:
 
 | The pane says | What to do |
 |---|---|
-| *This project has no compose file.* | Add `compose.yaml` (or one of the other names) to the project folder, or name your files in `.untitled/project.json` `"docker": {"compose_files": [...]}`. |
+| *This project has no compose file.* | Add `compose.yaml` (or one of the other names) to the project folder, or name your files — also in another folder or repository — in `.untitled/project.json` `"docker": {"compose_files": [...]}` (*Docker: Configure Project…*). |
+| *The compose file named in .untitled/project.json was not found.* | The pane shows the path it tried: fix `compose_files` (relative to the project, absolute or `~/…`; for a project inside WSL a path in the distribution) and save. |
 | *The docker command was not found.* | Install Docker Desktop (Windows / macOS) or Docker Engine (Linux). Installed while the editor was running? Restart the editor, or set `docker.docker_path` to the program (e.g. `C:/Program Files/Docker/Docker/resources/bin/docker.exe`; on macOS an editor started from the Dock does not see your shell's `PATH`: `/usr/local/bin/docker`). |
 | *The docker command was not found inside WSL (Ubuntu).* | Turn on Docker Desktop's WSL integration for that distribution (above), or install Docker Engine inside it. |
 | *The Docker engine is not running.* | Start Docker Desktop (or `sudo systemctl start docker` on Linux), then **Refresh**. |
@@ -215,6 +278,12 @@ The one-off runs use port 5679 on your computer, so they work while the service 
 debug mode on 5678. Change the arguments (`pytest -k …`) in the configuration's
 `"docker"` → `"command"`.
 
+**The one-off container exists only while it runs.** Its name is `u3k-debug-<service>-…`,
+and it is removed as soon as the run ends (pytest finished, or you pressed Shift+F5). To see
+it, run `docker ps` **while the debugger is stopped at a breakpoint** or while the tests
+run. Afterwards `docker ps -a` no longer lists it, which is intended: nothing is left
+behind.
+
 ### The configuration
 
 ```jsonc
@@ -264,10 +333,36 @@ distribution itself WSL forwards it.
 
 ### Library code
 
-With `"justMyCode": false` you can step into Django and other packages. They exist only in
-the container, so the editor shows their source **read-only** in a tab
-*base.py (container, read-only)*, fetched from the debugger. When the container's packages
-were copied for the language server, those local copies are opened instead.
+By default the debugger shows and stops only in **your own code** ("just my code"). Step
+Into on a call into Django steps over it, and the call stack leaves the library frames
+out. To step into libraries, turn that off with `"justMyCode": false` in the
+configuration in `.untitled/launch.json` (Debug → *Open launch.json*):
+
+```jsonc
+{
+  "name": "Docker: web (Django)",
+  "type": "python",
+  "request": "attach",
+  "justMyCode": false,        // also stop in and step into Django and other packages
+  // … the rest as the template wrote it
+}
+```
+
+The setting `debug.just_my_code` does the same for every configuration that does not set
+it.
+
+Where the library's source comes from:
+
+- **With the container's packages copied** for the language server (*Copy Python packages
+  for code intelligence* in the Docker pane, or *Docker: Refresh Container Python
+  Packages*): the editor opens the **local copy**, e.g.
+  `…\docker-sitepackages\…\0\django\core\handlers\base.py`. It is an ordinary file, so go
+  to definition and search work in it.
+- **Without a copy:** the source is fetched from the debugger and shown **read-only** in a
+  tab such as *base.py (container, read-only)*. The Debug Console then says once how to get
+  the copy. Copy the packages, then select the frame again in the Call Stack.
+- The Python standard library (`/usr/local/lib/python3.12/…`) is never copied; it always
+  opens read-only.
 
 ### debugpy missing in the image
 
@@ -300,15 +395,22 @@ definition stops at the import.
 Untitled 3000 fixes that by **copying the container's packages** to a cache on your
 computer and telling basedpyright to read them:
 
-1. **Docker: Refresh Container Python Packages** (Command Palette, or click the LSP field in
-   the status bar → *Refresh Container Python Packages*). The first time nothing is copied
-   until you run it (or click the hint, below).
+1. Start the copy, in any of these ways:
+   - the **Copy Python packages for code intelligence** button in the Docker pane;
+   - **Docker: Refresh Container Python Packages** (Command Palette, or Docker menu ▸
+     *Copy Python Packages…*);
+   - the LSP field in the status bar → *Refresh Container Python Packages*;
+   - the offer in the status bar ([below](#the-offer-in-the-status-bar)).
+
+   Nothing is copied until you do one of these the first time.
 2. The editor asks the service's Python where its packages are (`site-packages`, and any
    other folder on its `sys.path` that is neither the standard library nor your
-   bind-mounted code), then copies them — without `__pycache__` / `*.pyc`. The status bar
-   shows the progress (`⇣ web packages 45% (2210 files) — click to cancel`); a click on it,
-   or **Docker: Cancel Copying Container Python Packages**, stops the copy and keeps the
-   previous one.
+   bind-mounted code), then copies them — without `__pycache__` / `*.pyc`. The progress is
+   shown in the status bar on the right, as `⇣ web packages 45% (2210 files) — click to
+   cancel`, and in the Docker pane's packages line. A small project takes a few seconds.
+   **"Click to cancel"** means: click that status-bar text, or the pane's **Cancel
+   Copying** button, or run **Docker: Cancel Copying Container Python Packages**. The copy
+   stops, the partly copied files are deleted, and the previous copy (if any) stays in use.
 3. basedpyright gets the copied folders as `extraPaths` right away — no restart. Imports
    resolve, completion and hover know the library, and **F12** on `JsonResponse` opens
    `django/http/response.py` from the copy. Debugging in a container can use the same files
@@ -364,12 +466,21 @@ container packages: web @ image 36b42da15077, copied 2026-11-28 22:41 (5001 file
 or, after a rebuild with auto refresh off,
 `stale — the image changed (now 9f00ba11aa22): run Docker: Refresh Container Python Packages`.
 
-### The hint
+### The offer in the status bar
 
-In a compose project **without a local `.venv`** whose imports do not resolve, the status
-bar says once: *Imports unresolved: this project's packages live in its Docker image —
-click to copy them for code intelligence*. Clicking it starts the first copy; ignoring it
-copies nothing. It is shown once per project (`docker.python_packages_hint` turns it off).
+Take a compose project **without a local `.venv`**. When basedpyright reports an unresolved
+import there (open e.g. `catalog/views.py`; the underline under `django.http` appears after a
+moment), two things happen:
+
+- The status bar briefly shows *Imports unresolved: this project's packages live in its
+  Docker image — click to copy them for code intelligence*.
+- A field on the right of the status bar keeps showing **⇣ Copy container packages —
+  click** for the rest of the session, even after other messages have replaced the first
+  one. The Docker pane's packages line says the same.
+
+Clicking either one starts the first copy; ignoring them copies nothing. The offer goes away
+once a copy exists. **Docker: Stop Offering Container Python Packages** turns it off for the
+project, and `docker.python_packages_hint: false` turns it off everywhere.
 
 ### A local `.venv` as well
 
@@ -410,8 +521,11 @@ The cache is a folder per project under:
 | Linux | `~/.cache/Untitled3000/docker-sitepackages` |
 | macOS | `~/Library/Caches/Untitled3000/docker-sitepackages` |
 
-**Docker: Clear Container Python Packages** deletes the current project's copies (and
-stops using them until you copy again). Deleting the whole `docker-sitepackages` folder by
+**Docker: Clear Container Python Packages** deletes the current project's copies. The
+status bar then says, for example, *Removed the copied Python packages of web (53.5 MB); the
+language server no longer uses them*. Afterwards the imports are unresolved again,
+automatic refreshes stop, and the offer does not come back until you copy again yourself.
+Deleting the whole `docker-sitepackages` folder by
 hand (with the editor closed) is safe too: nothing in it is needed — it is rebuilt by the
 next refresh.
 
@@ -430,7 +544,7 @@ Desktop → Settings → Resources → WSL integration for it.
 | `docker.service` | `""` | the Python service (also `"docker": {"service": …}` in `.untitled/project.json`) |
 | `docker.python_packages_auto_refresh` | `true` | copy again by itself when the image changes (after your first copy) |
 | `docker.python_packages_keep` | `2` | copies (image versions) kept per project |
-| `docker.python_packages_hint` | `true` | the one-time hint for unresolved imports |
+| `docker.python_packages_hint` | `true` | offer the copy (status bar, Docker pane) for unresolved imports |
 | `docker.python_packages_check_s` | `30` | how often to check the image when the window comes back to the front |
 
 See also [Code intelligence](language-servers.md) and [Projects inside WSL](wsl.md).
