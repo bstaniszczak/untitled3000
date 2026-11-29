@@ -9,7 +9,7 @@ from collections.abc import Iterator
 import pytest
 import wx
 
-from tests.ui.conftest import pump
+from tests.ui.conftest import pump, show
 from untitled3000 import platform
 
 pytestmark = pytest.mark.skipif(not platform.IS_WINDOWS, reason="PrintWindow / #32768 menus")
@@ -23,7 +23,7 @@ def red_frame(wx_app: wx.App) -> Iterator[wx.Frame]:
     frame = wx.Frame(None, pos=(60, 60), size=(320, 220))
     panel = wx.Panel(frame)
     panel.SetBackgroundColour(RED)
-    frame.Show()
+    show(frame, keep_position=True)  # the menu test compares screen positions
     pump(lambda: False, timeout=0.2)
     yield frame
     frame.Destroy()
@@ -43,8 +43,8 @@ def _grab(win: wx.Window) -> wx.Image:
 def test_print_window_draws_a_covered_window(red_frame: wx.Frame) -> None:
     cover = wx.Frame(None, pos=red_frame.GetPosition(), size=red_frame.GetSize())
     cover.SetBackgroundColour(GREEN)
-    cover.Show()
-    cover.Raise()
+    # created after red_frame, so above it in the z-order (Raise() would activate it)
+    show(cover, keep_position=True)
     pump(lambda: False, timeout=0.2)
     try:
         img = _grab(red_frame)

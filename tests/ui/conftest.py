@@ -1,7 +1,13 @@
-"""wx test fixtures: one wx.App per session, an Application with an isolated U3K_HOME."""
+"""wx test fixtures: one wx.App per session, an Application with an isolated U3K_HOME.
+
+Every test using these fixtures is a ``gui`` test (``tests/conftest.py``): ``uv run pytest``
+leaves them out, ``uv run pytest -m gui`` runs them. Their windows are *quiet* (see
+:func:`show`) unless ``U3K_TEST_QUIET_WINDOWS=0`` or the test is marked ``gui_focus``.
+"""
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -24,6 +30,58 @@ def pytest_configure(config: pytest.Config) -> None:
 
 # a "CLI" that fails at once (not logged in): GUI tests never reach the real gh / glab
 NO_FORGE_CLI = [sys.executable, "-I", "-c", "import sys; sys.exit(1)"]
+
+
+# -- quiet windows ---------------------------------------------------------------------------
+#: ``U3K_TEST_QUIET_WINDOWS``: ``1`` = the tests' windows stay out of the way (the default on
+#: Windows), ``0`` = shown like the editor shows them (the default elsewhere: on a bare X
+#: server an off-screen window gets no Expose events, so it never paints)
+QUIET_WINDOWS = os.environ.get("U3K_TEST_QUIET_WINDOWS", "1" if sys.platform == "win32" else "0")
+QUIET_WINDOWS_ON = QUIET_WINDOWS == "1"
+_quiet = QUIET_WINDOWS_ON  # per test: off for gui_focus tests (_window_mode)
+
+
+@pytest.fixture(autouse=True)
+def _window_mode(request: pytest.FixtureRequest) -> Iterator[None]:
+    global _quiet
+    _quiet = QUIET_WINDOWS_ON and request.node.get_closest_marker("gui_focus") is None
+    yield
+    _quiet = QUIET_WINDOWS_ON
+
+
+def offscreen_position() -> wx.Point:
+    """Below every display, at the primary display's left edge: the nearest display (whose
+    DPI the window gets) stays the primary one, where Windows creates new windows, and a
+    test that makes the window wider or taller only moves its far edges further away."""
+    bottom = 0
+    left = 0
+    for i in range(wx.Display.GetCount()):
+        d = wx.Display(i)
+        g = d.GetGeometry()
+        bottom = max(bottom, g.GetBottom())
+        if d.IsPrimary():
+            left = g.GetLeft()
+    return wx.Point(left, bottom + 200)
+
+
+def show(win: wx.TopLevelWindow, *, keep_position: bool = False) -> None:
+    """Show a test's top-level window; *quiet* (``U3K_TEST_QUIET_WINDOWS=1``, not a
+    ``gui_focus`` test): moved off-screen (unless ``keep_position``; its size stays), without
+    a taskbar button and without activation, so it never takes the focus from the desktop.
+
+    Dialogs the code under test opens are answered by fakes (``answers``) and never shown;
+    child frames (quick panel, AUI floating panes) have the main frame as owner (no taskbar
+    button) and are placed relative to it (off-screen with it)."""
+    if not _quiet:
+        win.Show()
+        return
+    if not keep_position:
+        win.Move(offscreen_position())
+    from untitled3000 import platform
+
+    if not platform.hide_from_taskbar(int(win.GetHandle())):
+        win.SetWindowStyleFlag(win.GetWindowStyleFlag() | wx.FRAME_NO_TASKBAR)
+    win.ShowWithoutActivating()
 
 
 @pytest.fixture(scope="session")
@@ -59,7 +117,7 @@ def u3k(
     app.forge.gh_argv = app.forge.glab_argv = NO_FORGE_CLI
     register_builtin_commands(app.registry)
     frame = MainFrame(app)
-    frame.Show()
+    show(frame)
     yield frame
     for w in list(app.windows):  # a test may have closed/replaced the frame
         if w:
@@ -73,7 +131,7 @@ def new_window(app: Any) -> Any:
     from untitled3000.ui.main_frame import MainFrame
 
     frame = MainFrame(app)
-    frame.Show()
+    show(frame)
     return frame
 
 

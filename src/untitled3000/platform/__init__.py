@@ -206,6 +206,22 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+# -- quiet test windows (tests/ui/conftest.py) --------------------------------------------------
+def hide_from_taskbar(hwnd: int) -> bool:
+    """Keep the not yet shown top-level window ``hwnd`` off the taskbar and Alt+Tab.
+
+    For the GUI tests' quiet windows only — the editor never calls it. Windows: a hidden
+    owner window and no ``WS_EX_APPWINDOW`` (``winquiet.py``); True when that worked.
+    False elsewhere: the caller sets wx's ``FRAME_NO_TASKBAR`` style instead (honoured
+    after creation by wxGTK; macOS has no per-window taskbar buttons).
+    """
+    if not IS_WINDOWS or not hwnd:
+        return False
+    from untitled3000.platform import winquiet
+
+    return winquiet.hide_from_taskbar(hwnd)
+
+
 # -- window capture (tools/gen_screenshots.py) ------------------------------------------------
 type ScreenRect = tuple[int, int, int, int]  # left, top, right, bottom (physical pixels)
 

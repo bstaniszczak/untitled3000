@@ -20,6 +20,12 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
+        "gui_focus: a gui test that needs real window activation / keyboard focus: its "
+        "windows are shown normally (they may take the focus), not quietly "
+        "(U3K_TEST_QUIET_WINDOWS, tests/ui/conftest.py)",
+    )
+    config.addinivalue_line(
+        "markers",
         "wsl_integration: runs programs inside a running WSL distribution "
         "(skipped without one; deselect with -m 'not wsl_integration')",
     )
@@ -37,7 +43,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Mark every test that opens wx windows ``gui`` (``uv run pytest`` leaves them out)."""
     for item in items:
         uses_wx = not GUI_FIXTURES.isdisjoint(getattr(item, "fixturenames", ()))
-        if uses_wx:
+        if uses_wx or item.get_closest_marker("gui_focus") is not None:
             item.add_marker(pytest.mark.gui)
 
 
