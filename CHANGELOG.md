@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
 ### Added
 - **Review comments from the pull / merge request diff**: the *diff* tab of a changed file
   (Code Review pane ▸ *Files changed* ▸ *diff*) shows the review threads at their diff lines
