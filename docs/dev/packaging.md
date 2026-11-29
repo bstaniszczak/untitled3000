@@ -405,7 +405,11 @@ warns).
    uv sync        # the installed version (About, __version__) becomes X.Y.Z
    ```
 4. **Check** (also run on its own any time): tag = version, a dated, non-empty section;
-   prints the section — the release notes:
+   prints the release notes — the section, then a fixed *Installing* footer (first start of
+   the unsigned packages per OS: SmartScreen, `chmod +x`, the macOS quarantine steps; a link
+   to `docs/user/install.md` at the tag). The footer is `INSTALL_FOOTER` in
+   `tools/release_check.py` (keep it in line with the install guide; tested in
+   `tests/test_release_check.py`):
    ```
    uv run python tools/release_check.py vX.Y.Z --notes-file build/release-notes.md
    ```
@@ -418,8 +422,7 @@ warns).
    Then bump to the next development version — `X.Y.(Z+1).dev0` or `X.(Y+1).0.dev0` in
    `pyproject.toml`, `uv lock`, `uv sync` — and commit that ("Start X.Y.Z.dev0").
 6. **GitHub Actions** does the rest (*Actions → Release*): it builds Windows, Linux and
-   macOS and publishes the GitHub Release with the changelog section as its notes and the
-   installers as assets. Watch the run; when it is green, check the release page.
+   macOS and publishes the GitHub Release with these notes and the installers as assets. Watch the run; when it is green, check the release page.
 
 A pre-release (`X.Y.Z-rc.1`, any version with a `-` part) is published with
 `--prerelease`: only users with `updates.include_prereleases` are told about it.
