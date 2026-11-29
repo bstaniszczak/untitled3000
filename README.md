@@ -289,11 +289,20 @@ Download `untitled3000-<version>-linux-x86_64.AppImage`, make it executable and 
 Requirements:
 
 - macOS 11 or newer.
-- Apple silicon.
+- Apple silicon (arm64) only; Intel Macs are not supported.
 
-Download the `…-macos-arm64.dmg` package.
+Download the `…-macos-arm64.dmg` package, then:
 
-The application is currently unsigned, so macOS blocks the first launch. On macOS 15 or newer, try to open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. On older versions, Control-click the app → **Open** → **Open**.
+1. Open the dmg and drag **Untitled 3000** to **Applications**.
+2. Remove the download quarantine flag (Terminal, one line):
+
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"
+   ```
+
+3. If macOS still blocks it: **System Settings → Privacy & Security → Open Anyway**.
+
+Why: the application is ad-hoc signed but not notarised by Apple, so macOS refuses to open a downloaded copy — often with the message that it "is damaged and can't be opened". It is not damaged; step 2 tells macOS you trust this copy.
 
 For additional information, updates and removal instructions, see [Installing and updating](docs/user/install.md).
 

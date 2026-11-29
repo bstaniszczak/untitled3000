@@ -335,9 +335,12 @@ the WKWebView preview, `MacOpenFiles` (files from Finder), Cmd key handling, the
 **Release workflow**: the `macos-latest` runner (Apple silicon) runs the script unchanged,
 self-tests included, with `UV_PYTHON_PREFERENCE=only-managed` (python-build-standalone,
 built for macOS 11+, never a Python built for the runner's newer macOS). The `.dmg` it
-publishes is ad-hoc signed and **not notarised** (no Developer ID): Gatekeeper blocks the
-first start of a downloaded copy — users open it once with Control-click → *Open* or
-*System Settings → Privacy & Security → Open Anyway* ([install guide](../user/install.md#macos)).
+publishes is ad-hoc signed and **not notarised** (no Developer ID): Gatekeeper refuses a
+downloaded (quarantined) copy, so users run
+`xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"` once, and if macOS still
+blocks it, *System Settings → Privacy & Security → Open Anyway*
+([install guide](../user/install.md#macos); the release notes' *Installing* footer says the
+same). Control-click → *Open* no longer opens a not notarised app since macOS 15 (Sequoia).
 `hdiutil create` is retried a few times (it sometimes fails with "Resource busy" on CI
 machines).
 
@@ -465,10 +468,12 @@ fills the Linux cache (wxPython) for the next tag push.
 
 **Unsigned packages**: nothing is code-signed with a paid certificate. Windows SmartScreen
 says *"Windows protected your PC"* for the setup and the portable exe (*More info → Run
-anyway*); macOS Gatekeeper blocks the first start of the ad-hoc signed, not notarised app
-(Control-click → *Open*, or *System Settings → Privacy & Security → Open Anyway*); the
-AppImage has no signature. Users can compare the files with `SHA256SUMS.txt` of the
-release. The [install guide](../user/install.md) explains all of this to users.
+anyway*); macOS Gatekeeper refuses a downloaded copy of the ad-hoc signed, not notarised
+app (users remove the quarantine flag with `xattr -dr com.apple.quarantine`, then, if
+needed, *System Settings → Privacy & Security → Open Anyway*); the AppImage has no
+signature. Users can compare the files with `SHA256SUMS.txt` of the release. The
+[install guide](../user/install.md) explains all of this to users, and so does the
+*Installing* footer of every release's notes.
 
 **Manual fallback** (Actions unavailable, or a package needs a local build): build the
 packages with the scripts above, then

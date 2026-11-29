@@ -134,6 +134,16 @@ def test_release_notes_end_with_the_installing_footer(rc: ModuleType) -> None:
     assert (ROOT / "docs" / "user" / "install.md").is_file()
 
 
+def test_the_install_guide_has_the_same_macos_steps(rc: ModuleType) -> None:
+    guide = (ROOT / "docs" / "user" / "install.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    command = 'xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"'
+    for text in (guide, readme, rc.INSTALL_FOOTER):
+        assert command in text
+        assert "Open Anyway" in text
+        assert "Control-click" not in text  # does not open unnotarised apps since macOS 15
+
+
 def test_package_version_comes_from_pyproject() -> None:
     import tomllib
     from pathlib import Path
