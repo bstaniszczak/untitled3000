@@ -207,7 +207,7 @@ def read_mac_mounts() -> list[Mount]:
         libc = ctypes.CDLL(libc_name, use_errno=True)
         # x86_64 keeps the old 32-bit-inode symbol as plain "getmntinfo"
         fn = getattr(libc, "getmntinfo$INODE64", None) or libc.getmntinfo
-    except (OSError, AttributeError):
+    except OSError, AttributeError:
         return []
     fn.argtypes = [ctypes.POINTER(ctypes.POINTER(MacStatfs)), ctypes.c_int]
     fn.restype = ctypes.c_int
@@ -241,6 +241,6 @@ def mount_kind(path: str) -> MountKind | None:
     """``remote`` / ``local`` for ``path`` on this machine; ``None`` when unknown."""
     try:
         mounts = current_mounts()
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     return classify(os.path.abspath(path), mounts) if mounts else None

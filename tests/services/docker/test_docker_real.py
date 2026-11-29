@@ -167,7 +167,7 @@ def _wsl_distro_with_docker() -> str | None:
         out = subprocess.run(
             [exe, "-l", "--running", "-q"], capture_output=True, timeout=10, creationflags=_FLAGS
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     for name in parse_distro_list(out.stdout):
         if name.casefold() in INTERNAL_DISTROS:

@@ -128,7 +128,7 @@ def _ports(raw: Any) -> tuple[PortBinding, ...]:
             continue
         try:
             target = int(p.get("target") or p.get("TargetPort") or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         published = p.get("published", p.get("PublishedPort", ""))
         out.append(
@@ -533,7 +533,7 @@ def compose_file_present(
             try:
                 if editor_path(f, place).is_file():
                     return True
-            except (OSError, PathNotMappable):
+            except OSError, PathNotMappable:
                 continue
         return False
     if environ is not None and environ.get("COMPOSE_FILE") and wsl_parts(root) is None:
@@ -545,7 +545,7 @@ def _dotenv_value(root: Path, key: str) -> str | None:
     """``key`` from the project's ``.env`` (compose reads ``COMPOSE_FILE`` there too)."""
     try:
         text = (root / ".env").read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError):
+    except OSError, UnicodeDecodeError:
         return None
     for line in text.splitlines():
         line = line.strip()

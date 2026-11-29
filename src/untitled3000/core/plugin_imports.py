@@ -79,7 +79,7 @@ def scan_plugin(plugin_dir: Path) -> list[ForbiddenImport]:
             continue
         try:
             text = f.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except OSError, UnicodeDecodeError:
             continue
         out.extend(scan_source(text, f))
     return out

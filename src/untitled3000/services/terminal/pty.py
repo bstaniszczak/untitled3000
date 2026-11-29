@@ -231,7 +231,7 @@ class PosixPty:
             fd = self._fd
             try:
                 ready, _, _ = select.select([fd], [], [], POLL_INTERVAL)
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 ready = [fd]
             if not ready:
                 # A background job (``sleep 60 &``) can keep the slave open after the

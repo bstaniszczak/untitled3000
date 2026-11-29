@@ -318,7 +318,7 @@ class DiffController:
             def read() -> str | None:
                 try:
                     return read_text_file(s.path).text
-                except (OSError, ValueError):
+                except OSError, ValueError:
                     return None
 
             async def work() -> str | None:

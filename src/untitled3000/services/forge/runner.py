@@ -572,7 +572,7 @@ class ForgeCli:
                 ["auth", "status", "--hostname", host, "--json", "hosts"], ok=(0, 1)
             )
             data = out.json()
-        except (ForgeError, ValueError):
+        except ForgeError, ValueError:
             data = None
         if isinstance(data, dict) and isinstance(data.get("hosts"), dict):
             return parse_gh_auth_json(data, host)
@@ -594,7 +594,7 @@ class ForgeCli:
             try:
                 out = await self.run(["auth", "status", "--json", "hosts"], ok=(0, 1))
                 data = out.json()
-            except (ForgeError, ValueError):
+            except ForgeError, ValueError:
                 data = None
             if isinstance(data, dict) and isinstance(data.get("hosts"), dict):
                 hosts = cast(dict[str, Any], data["hosts"])

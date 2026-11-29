@@ -46,6 +46,11 @@ hand. That workflow is the only one: no per-push CI, the tests run locally.
   the design changes; the files are committed.
 - **Bundled tools**: ruff, basedpyright + Node.js, a standalone Python, ripgrep and (Windows)
   MinGit — see [Bundled tools](#bundled-tools-complete-package).
+- **Two Pythons**: the app runs on 3.15 (frozen by PyInstaller from the build venv:
+  `requires-python` in `pyproject.toml`, `.python-version`, `UV_PYTHON` in the release
+  workflow; plugins run in it too); the bundled interpreter for users' projects without a
+  venv (and basedpyright's fallback) is 3.12, independent of it — `PYTHON_REQUEST` in
+  `packaging/bundle_tools.py` is the only place that sets it.
 - **`--self-test`** (`ui/selftest.py`): the installed app checks itself — documentation tab
   (bundled docs + WebView), a Markdown preview, edit + save, the git gutter in a fresh
   repository (with the editor's own git lookup), every bundled tool runs, and basedpyright
@@ -199,8 +204,8 @@ sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.
 
 (GTK/WebKitGTK/GL/image headers for the wxPython source build; `libfuse2` to run AppImages
 — appimagetool and the result.) Plus uv (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
-uv brings its own Python 3.12. appimagetool and the AppImage type2 runtime are downloaded
-on the first run into `~/.cache/untitled3000-build/tools` — pinned releases
+uv brings its own Python 3.15 (`.python-version`). appimagetool and the AppImage type2
+runtime are downloaded on the first run into `~/.cache/untitled3000-build/tools` — pinned releases
 (`APPIMAGETOOL_VERSION`, `RUNTIME_VERSION` at the top of the appimagetool step), each
 checked against its SHA-256 (a cached copy too) and the runtime passed with
 `--runtime-file`, so appimagetool never fetches a moving "continuous" build. To update:
@@ -449,9 +454,9 @@ Details: `permissions: contents: read` for everything, `contents: write` only fo
 `release` job (`GITHUB_TOKEN`, no other secrets). Every action is pinned to a commit SHA
 with its version in a comment — update them deliberately (`gh api
 repos/<owner>/<action>/git/ref/tags/<tag>`; an annotated tag needs one more step to its
-commit). uv's version is pinned in the workflow (`UV_VERSION`), the Python is 3.12
-(`UV_PYTHON`). The builds run in parallel and independently (one failing OS does not
-cancel the others); job timeouts 60 min (Linux 150: a cold uv cache compiles wxPython);
+commit). uv's version is pinned in the workflow (`UV_VERSION`), the editor's Python is 3.15
+(`UV_PYTHON`, the same as `.python-version`). The builds run in parallel and independently
+(one failing OS does not cancel the others); job timeouts 60 min (Linux 150: a cold uv cache compiles wxPython);
 the packages are kept as workflow artifacts for 5 days. The uv caches are keyed on
 `uv.lock` and the runner OS; only this workflow writes them (no pull-request workflows).
 

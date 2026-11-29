@@ -694,5 +694,5 @@ class ReviewPane(wx.Panel):
                     b.edit(fs, cr, c)
                 elif parts[3] == "delete":
                     b.delete(fs, cr, c)
-        except (IndexError, ValueError):
+        except IndexError, ValueError:
             log.warning("bad link %r", href)

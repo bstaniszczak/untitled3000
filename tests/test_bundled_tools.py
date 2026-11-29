@@ -5,6 +5,7 @@ when running from source."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sys
@@ -255,3 +256,23 @@ def test_bundled_stdlib_is_precompiled_with_unchecked_hashes() -> None:
     assert "def precompile_stdlib(" in text
     assert '"--invalidation-mode", "unchecked-hash"' in text
     assert "if not IS_WIN:\n        precompile_stdlib(dst_exe, out)" in text
+
+
+@pytest.mark.parametrize("version", ["3.12", "3.15"])
+def test_bundled_stdlib_folder_is_found_for_any_version(tmp_path: Path, version: str) -> None:
+    """``precompile_stdlib`` and the copy filter find ``lib/python3.N`` whatever version
+    ``PYTHON_REQUEST`` bundles (the fallback Python is independent of the editor's own)."""
+    path = Path(__file__).resolve().parents[1] / "packaging" / "bundle_tools.py"
+    spec = importlib.util.spec_from_file_location("u3k_bundle_tools", path)
+    assert spec is not None and spec.loader is not None
+    bt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bt)
+    lib = tmp_path / "lib"
+    (lib / f"python{version}").mkdir(parents=True)
+    (lib / f"libpython{version}.so.1.0").write_bytes(b"")  # files and other folders: ignored
+    (lib / "python3.pc").write_bytes(b"")
+    (lib / "pkgconfig").mkdir()
+    assert bt.stdlib_dir(tmp_path) == lib / f"python{version}"
+    (lib / "python3.99").mkdir()
+    with pytest.raises(SystemExit):
+        bt.stdlib_dir(tmp_path)

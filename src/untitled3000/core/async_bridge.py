@@ -243,7 +243,7 @@ class AsyncRuntime:
 
         try:
             asyncio.run_coroutine_threadsafe(cancel_all(), self.loop).result(timeout)
-        except (concurrent.futures.TimeoutError, RuntimeError):
+        except concurrent.futures.TimeoutError, RuntimeError:
             log.warning("AsyncRuntime: tasks did not cancel in time")
         self.loop.call_soon_threadsafe(self.loop.stop)
         assert self._thread is not None

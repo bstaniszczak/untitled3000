@@ -16,6 +16,14 @@ minor versions may still change settings, commands and the plugin API.
   *Could not load …* + Retry lines, the status bar's `N to review` and the ✗ and
   `time · duration · result` of *Git: Show Git Commands* mean.
 
+### Changed
+- **The editor (and plugins) now run on Python 3.15** (was 3.12). Plugins may use the
+  Python 3.15 language and standard library; note that Python 3.15 runs in UTF-8 mode, so
+  in a plugin `open()` without `encoding=` now reads and writes UTF-8 on Windows too (it
+  was the ANSI code page). Running from source needs Python 3.15 (uv
+  downloads it: `.python-version`). The Python bundled for running and debugging your
+  projects without a virtual environment stays 3.12.
+
 ### Fixed
 - **macOS: the physical Control key works in key bindings** as `super` (`super+r` is ⌃R).
   wxPython 4.3 reports it only as a raw Control key, so it was dropped and Control+R ran

@@ -147,7 +147,7 @@ def _stat(path: Path) -> _Stat | None:
     """``None`` if the path does not exist; other ``OSError``s propagate (= unknown)."""
     try:
         st = os.stat(path)
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError, NotADirectoryError:
         return None
     return _Stat(st.st_mtime_ns, st.st_size, stat_mod.S_ISDIR(st.st_mode))
 
@@ -874,7 +874,7 @@ class FileWatcher:
         anchor = Path(fw.path.anchor)
         try:
             ok = await self._stat_async(anchor) is not None
-        except (OSError, TimeoutError):
+        except OSError, TimeoutError:
             ok = False
         if not ok and not fw.unreachable:
             log.info("%s unreachable; not reporting %s as deleted", anchor, fw.path.name)

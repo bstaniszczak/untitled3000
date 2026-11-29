@@ -127,7 +127,7 @@ def pe_imports(path: str | os.PathLike[str]) -> list[str]:
     try:
         with open(path, "rb") as f:
             return _pe_imports(f)
-    except (OSError, struct.error, ValueError):
+    except OSError, struct.error, ValueError:
         return []
 
 

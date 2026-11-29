@@ -157,7 +157,7 @@ def _ordinal(dll: ctypes.WinDLL, ordinal: int, restype: Any, *argtypes: Any) -> 
         return None
     try:
         fn = dll[ordinal]  # pyright: ignore[reportArgumentType]  (ordinals are allowed)
-    except (AttributeError, OSError):
+    except AttributeError, OSError:
         return None
     fn.restype = restype
     fn.argtypes = list(argtypes)
