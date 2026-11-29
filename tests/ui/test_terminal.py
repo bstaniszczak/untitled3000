@@ -461,3 +461,44 @@ def test_prompt_sink_refuses_unknown_targets(term: Any) -> None:
 
     r = term.send_when_idle(make_target(Path.home(), "nope"), "hi")
     assert r.status == "refused"
+
+
+# == links =====================================================================================
+def test_file_links_are_checked_and_open_the_file(
+    term: Any, u3k: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    root = tmp_path / "proj"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "a.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    u3k.workspace.load(root)
+    wait_project(u3k)
+    t = term.new_terminal("py")
+    started(t)
+    answers: list[tuple[Any, ...]] = []
+    orig = term.view.call
+
+    def call(fn: str, *args: Any) -> None:
+        if fn == "links":
+            answers.append(args)
+        else:
+            orig(fn, *args)
+
+    monkeypatch.setattr(term.view, "call", call)
+    line = 'Edited src/a.py:2 and missing.py:3 — see File "src/a.py", line 3'
+    term.page_links(t.id, 7, line)
+    assert pump(lambda: bool(answers), timeout=10)
+    tid, req, items = answers[0]
+    assert (tid, req) == (t.id, 7)
+    path = str(normalize_path(root / "src" / "a.py"))
+    assert [(i["path"], i["line"]) for i in items] == [(path, 2), (path, 3)]  # no missing.py
+    assert line[items[0]["start"] : items[0]["end"]] == "src/a.py:2"
+    # the second time from the cache, answered at once
+    term.page_links(t.id, 8, "src/a.py:1")
+    assert answers[-1][1] == 8 and answers[-1][2][0]["line"] == 1
+    term.page_links(t.id, 9, "no links here")
+    assert answers[-1] == (t.id, 9, [])
+    # Ctrl+click → the file opens at the line
+    term.page_open(path, 2, 1)
+    assert pump(lambda: u3k.find_view(normalize_path(root / "src" / "a.py")) is not None)
+    view = u3k.find_view(normalize_path(root / "src" / "a.py"))
+    assert pump(lambda: view.LineFromPosition(view.GetCurrentPos()) == 1)

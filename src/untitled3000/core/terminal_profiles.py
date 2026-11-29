@@ -288,6 +288,9 @@ class ComposeLaunch:
     workdir: str = ""  # the container folder ("" = the service's own)
     mode: ComposeMode = "exec"
     title: str = ""  # the terminal tab's label
+    #: container path → editor path (the service's bind mounts; terminal links)
+    paths: ContainerMapper | None = None
+    container_cwd: str = ""  # where the shell starts inside the container ("" = unknown)
 
 
 def compose_command(

@@ -795,9 +795,8 @@ class DockerController:
         running = any(c.service == service and c.running for c in containers)
         mode = options.get("mode") or _dp().choose_mode(mode_setting, running)
         where = Path(str(options["folder"])) if options.get("folder") else folder
-        workdir = compose_workdir(
-            ContainerMapper.for_service(svc, cli.place), where, svc.working_dir
-        )
+        mapper = ContainerMapper.for_service(svc, cli.place)
+        workdir = compose_workdir(mapper, where, svc.working_dir)
         command = list(options.get("command") or profile.args)
         args = compose_command(
             cli.compose_args(), service, command, workdir=workdir, mode=mode, env=profile.env
@@ -811,7 +810,14 @@ class DockerController:
         if len(title) > 40:
             title = title[:39] + "…"
         return ComposeLaunch(
-            service, (*prefix, *args), program=program, workdir=workdir, mode=mode, title=title
+            service,
+            (*prefix, *args),
+            program=program,
+            workdir=workdir,
+            mode=mode,
+            title=title,
+            paths=mapper,
+            container_cwd=workdir or svc.working_dir,
         )
 
     # == helpers for commands ==============================================================
