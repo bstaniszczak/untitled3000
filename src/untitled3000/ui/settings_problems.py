@@ -259,7 +259,9 @@ class SettingsProblems:
             return
         from untitled3000.core.settings_check import summary
 
-        frame.set_status_action(summary(count), lambda: self.show(frame), timeout=NOTICE_TIMEOUT_S)
+        frame.set_status_action(
+            summary(count), lambda: self.show(frame), timeout=NOTICE_TIMEOUT_S, polite=True
+        )
 
     def show(self, frame: MainFrame | None = None) -> None:
         """The click on the notice: the Problems pane, with the settings problems."""

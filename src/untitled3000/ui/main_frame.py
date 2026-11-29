@@ -6,6 +6,7 @@ import asyncio
 import difflib
 import functools
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -85,6 +86,10 @@ STATUS_FIELDS = (-1, 120, 120, 100, 120, 50, 100, 230, 160)
 REVIEW_SEPARATOR = "  ·  "  # between the git branch and the pull / merge request (SB_GIT)
 
 
+# a polite status notice waits this long after another message before replacing it
+POLITE_WAIT_S = 3.0
+
+
 class MainFrame(wx.Frame):
     def __init__(self, app: Application) -> None:
         super().__init__(None, title="Untitled 3000", size=(1280, 860))
@@ -95,6 +100,7 @@ class MainFrame(wx.Frame):
         self._loading: set[Path] = set()
         self._menu_ids: dict[int, str] = {}
         self._status_timer: wx.CallLater | None = None
+        self._status_set_at = 0.0  # time.monotonic() of the last status message
         self._status_action: tuple[str, Callable[[], object]] | None = None  # clickable message
         self._closing = False
         self._bulk = False  # True while adding/removing many tabs at once
@@ -1654,15 +1660,46 @@ class MainFrame(wx.Frame):
                 self.status.SetStatusText(text, field)
 
     def set_status_action(
-        self, message: str, action: Callable[[], object], timeout: float = 60.0
+        self,
+        message: str,
+        action: Callable[[], object],
+        timeout: float = 60.0,
+        *,
+        polite: bool = False,
     ) -> None:
         """A status message that runs ``action`` when clicked (while it is shown), e.g.
-        "2 plugins have updates — click to update"."""
+        "2 plugins have updates — click to update". ``polite``: a background notice that
+        waits until a message shown less than :data:`POLITE_WAIT_S` ago has had its time,
+        instead of replacing it (e.g. the settings notice must not hide "fix its syntax
+        error first")."""
+        if polite and self._status_fresh():
+            self._defer_polite(message, action, timeout, tries=10)
+            return
         self.set_status_message(message, timeout=timeout)
         self._status_action = (message, action)
 
+    def _status_fresh(self) -> bool:
+        return bool(self.status.GetStatusText(SB_MESSAGE)) and (
+            time.monotonic() - self._status_set_at < POLITE_WAIT_S
+        )
+
+    def _defer_polite(
+        self, message: str, action: Callable[[], object], timeout: float, tries: int
+    ) -> None:
+        def again() -> None:
+            if not self:
+                return
+            if self._status_fresh() and tries > 1:
+                self._defer_polite(message, action, timeout, tries - 1)
+                return
+            self.set_status_message(message, timeout=timeout)
+            self._status_action = (message, action)
+
+        wx.CallLater(int(POLITE_WAIT_S * 1000), again)
+
     def set_status_message(self, message: str, timeout: float = 4.0) -> None:
         self._status_action = None
+        self._status_set_at = time.monotonic()
         self.status.SetStatusText(message, SB_MESSAGE)
         if self._status_timer is not None and self._status_timer.IsRunning():
             self._status_timer.Stop()

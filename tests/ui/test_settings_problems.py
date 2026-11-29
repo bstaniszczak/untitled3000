@@ -132,3 +132,24 @@ def test_the_light_theme_and_its_aliases(u3k: Any) -> None:
     assert u3k.app.theme.name == "Untitled Light"
     write_user(u3k, '{"theme": "Dark"}')
     assert u3k.app.theme.name == "Untitled Dark"
+
+
+def test_a_polite_notice_waits_for_a_fresh_message(u3k: Any) -> None:
+    """The settings notice is polite: it doesn't hide a message shown just before (e.g.
+    "project.json was not changed — fix its syntax error first"), it comes after it."""
+    from untitled3000.ui.main_frame import SB_MESSAGE
+
+    clicked: list[bool] = []
+    u3k.set_status_message("fix its syntax error first", timeout=10)
+    u3k.set_status_action(
+        "settings: 1 problem — click to see", lambda: clicked.append(True), polite=True
+    )
+    assert u3k.status.GetStatusText(SB_MESSAGE) == "fix its syntax error first"
+    assert pump(lambda: u3k.status.GetStatusText(SB_MESSAGE).startswith("settings:"), timeout=8)
+    # still clickable once shown
+    assert u3k._status_action is not None and u3k._status_action[0].startswith("settings:")
+    # without a fresh message it shows at once
+    u3k.set_status_message("")
+    u3k._status_set_at = 0.0
+    u3k.set_status_action("plain", lambda: None, polite=True)
+    assert u3k.status.GetStatusText(SB_MESSAGE) == "plain"
