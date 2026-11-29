@@ -4,87 +4,375 @@
 
 # Untitled 3000
 
-A fast, keyboard-driven code editor for Windows, Linux and macOS, written in Python with
-wxPython and the Scintilla editing component. Everything it does is a named command you can
-find in the command palette and bind to a key; settings and key bindings are plain JSONC
-files that apply the moment you save them.
+**A ridiculously capable IDE with a ridiculously stupid name.**
 
-![The editor window: the file tree and the Outline pane on the left, a Python file with git change bars, the minimap on the right](docs/user/images/editor-overview.png)
+*Lightweight by design. Powerful by accident.*
+
+![License](https://img.shields.io/badge/license-MIT-green)
+![Python](https://img.shields.io/badge/Python-3.12-blue)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
+![Electron](https://img.shields.io/badge/Electron-absolutely%20not-orange)
+![Status](https://img.shields.io/badge/status-ambitiously%20unfinished-yellow)
+
+---
+
+## What on Earth is Untitled 3000?
+
+Untitled 3000 is a fast, lightweight, keyboard-driven, open-source IDE for Windows, Linux and macOS.
+
+It's written in Python.
+
+Yes, Python.
+
+Yes, it's fast.
+
+No, those statements are not mutually exclusive.
+
+Built with wxPython and Scintilla, Untitled 3000 combines the responsiveness and keyboard-centric philosophy of Sublime Text with the practical features of a modern IDE.
+
+The idea is simple: your editor should help you write software, not become the most resource-intensive software you're running.
+
+No Electron. No mandatory subscription. No unnecessary complexity. Just an editor that opens when you want it to open and gets out of your way when you want to work.
+
+As for the name, naming things is hard. Adding 3000 makes them sound like advanced technology.
+
+Problem solved.
+
+![Untitled 3000 editor overview](docs/user/images/editor-overview.png)
+
+## The philosophy
+
+- **Speed is a feature.** Your train of thought shouldn't have a loading screen.
+- **The keyboard is your friend.** Every action is a named command, available through the command palette and assignable to a shortcut.
+- **Configuration belongs in files.** Settings and key bindings are JSONC. Save them and the changes take effect immediately. No ceremonial restart required.
+- **Lightweight doesn't mean primitive.** You can have a debugger, Git integration and intelligent code completion without turning your editor into an operating system.
+- **Your tools should belong to you.** Free, open source and MIT-licensed.
 
 ## Features
 
-- **Editing**: multiple selections and carets (add the next occurrence, select all
-  occurrences, skip one, undo a selection step), column selection, line tools, find /
-  replace with regular expressions, Find in Files, hot exit (unsaved tabs survive a restart),
-  minimap.
-- **Navigation**: Goto Anything (files, `:line`, `@symbol`), the command palette, a project
-  switcher; several projects open at once; projects inside **WSL** (`\\wsl.localhost\…`).
-- **Code intelligence** over the Language Server Protocol: diagnostics, completion, hover,
-  go to definition, references, rename, formatting, code actions — set up out of the box for
-  **Python** (basedpyright + ruff) and **C / C++** (clangd).
-- **Git**: change bars, inline blame, a Changes pane (stage / unstage / discard per file, hunk
-  or line), commit and amend, branches, fetch / pull / push, merge conflicts.
-- **Code review**: GitHub pull requests and GitLab merge requests (through `gh` / `glab`):
-  diffs, review comments in the editor, replies, suggestions, submitting reviews.
-- **Debugger**: Python (debugpy) and C / C++ (lldb-dap) with breakpoints, conditions and
-  logpoints, stepping, variables, watches and a debug console.
-- **MicroPython**: connect a board over USB, a REPL, run the current file on the board, sync,
-  edit files on the device, tracebacks mapped back to your project.
-- **Markdown preview** next to the text or in a tab, including Mermaid diagrams.
-- **Plugins** installed from git repositories, on a small, documented API.
-- **Settings import** from other editors: preferences, key bindings and colour schemes, with
-  a preview of every change ([details](docs/user/importing-settings.md)).
-- **Installers with batteries included**: Python, ruff, basedpyright, ripgrep (and git on
-  Windows) come with the editor, so Python work needs nothing else installed.
+Or, alternatively, things that somehow made their way into what was supposed to be a small editor.
 
-## Status
+### Editing — the actual reason you're here
 
-Early and pre-1.0 (**0.1.0**): expect rough edges, and settings, commands and the plugin API
-may still change between minor versions. See the
-[changelog](CHANGELOG.md).
+- Multiple selections and cursors.
+- Add, skip or select matching occurrences, with undo for selection steps.
+- Column selection and line manipulation tools.
+- Regular expression search and replace.
+- Find in Files.
+- Minimap.
+- Hot exit — unsaved documents survive application restarts.
+
+Because sometimes `Untitled 17` contains something important.
+
+### Navigation — getting lost is optional
+
+- Goto Anything: files, `:line` and `@symbol`.
+- Command palette.
+- Fast project switching.
+- Multiple projects open simultaneously.
+- Support for projects living inside WSL.
+
+Spend less time looking for your code and more time wondering why you wrote it that way.
+
+### Code intelligence — outsourced thinking
+
+Language Server Protocol support provides:
+
+- Intelligent completion.
+- Diagnostics.
+- Hover information.
+- Definition and reference navigation.
+- Symbol renaming.
+- Formatting.
+- Code actions.
+
+Ready to use with:
+
+| Language | Tools |
+|---|---|
+| Python | basedpyright + Ruff |
+| C / C++ | clangd |
+
+Let the language server discover your mistakes before your colleagues do.
+
+### Git — because mistakes deserve version control
+
+- Change indicators directly in the editor.
+- Inline blame.
+- Stage, unstage or discard individual files, hunks or lines.
+- Commit and amend.
+- Branch management.
+- Fetch, pull and push.
+- Merge conflict handling.
+
+Everything you need to discover that the person responsible for that terrible piece of code was, in fact, you.
+
+### Code review — professionally questioning other people's decisions
+
+Review GitHub pull requests and GitLab merge requests directly from the editor, using `gh` and `glab`.
+
+- Browse diffs.
+- Write inline review comments.
+- Reply to discussions.
+- Suggest changes.
+- Submit reviews.
+
+No need to leave your editor to write a carefully worded version of "Why?"
+
+### Debugger — advanced print statement avoidance
+
+Debug Python with debugpy and C / C++ with lldb-dap.
+
+- Breakpoints.
+- Conditional breakpoints.
+- Logpoints.
+- Step into, over and out.
+- Variable inspection.
+- Watches.
+- Debug console.
+
+For those rare occasions when adding another `print()` isn't the answer.
+
+### MicroPython — because software occasionally needs hardware
+
+Connect a board over USB and:
+
+- Access its REPL.
+- Execute the current file on the device.
+- Synchronise project files.
+- Edit files stored on the board.
+- Follow tracebacks back to the corresponding source files.
+
+Perfect for making small pieces of hardware behave in surprisingly complicated ways.
+
+### Markdown — documentation happens
+
+- Live Markdown preview.
+- Side-by-side or dedicated preview tab.
+- Mermaid diagrams.
+
+You can even preview the documentation you promised to write three sprints ago.
+
+### Plugins — make it do your thing
+
+Extend Untitled 3000 through a small, documented plugin API.
+
+Install plugins directly from Git repositories.
+
+If a feature is missing, you can build it yourself, contribute it upstream or open an issue and politely question the developer's priorities.
+
+All three are valid approaches.
+
+### Bring your own habits
+
+Moving from another editor shouldn't require relearning how to use your fingers.
+
+Import existing:
+
+- Preferences.
+- Keyboard shortcuts.
+- Colour schemes.
+
+Preview the changes before applying them.
+
+See [Importing settings](docs/user/importing-settings.md) for details.
+
+### Batteries included
+
+The packaged editor comes with Python, Ruff, basedpyright and ripgrep. Windows builds also include Git.
+
+For Python development, you can install the editor and start working without spending the afternoon assembling your development environment.
+
+An unusual concept, apparently.
+
+## What Untitled 3000 is not
+
+- An Electron application disguised as a text editor.
+- A subscription service disguised as a development tool.
+- An attempt to reinvent every existing developer tool.
+- A finished product pretending to have no bugs.
+- Actually the three-thousandth version of anything.
+
+It's simply an attempt to build an editor that is enjoyable to use, powerful enough for real development and small enough to remain an editor.
+
+## Project status
+
+**Early development. Fully functional. Ambitiously unfinished.**
+
+Untitled 3000 is currently in its pre-1.0 era.
+
+There will be bugs. There will be rough edges. Commands, settings and plugin APIs may change between minor releases.
+
+Some features may be added simply because the developer thought:
+
+*Well, how hard could that possibly be?*
+
+This is usually followed by several hours of debugging.
+
+See the [changelog](CHANGELOG.md) for an account of what has changed, improved or been successfully persuaded to work.
 
 ## Installing
 
-Download the package for your system from
-[GitHub Releases](https://github.com/mstaniszczak/untitled3000/releases):
+Getting started is considerably easier than coming up with a better name for this project.
 
-- **Windows 10 / 11**: `…-win-x64-setup.exe` (installs for your user, no administrator rights)
-  or the portable `…-win-x64-portable.zip`. The installer is not signed; if SmartScreen warns,
-  choose *More info → Run anyway*.
-- **Linux** (x86-64, glibc 2.35 or newer, GTK 3 / WebKitGTK 4.1): `Untitled3000-x86_64.AppImage`
-  — make it executable and run it.
-- **macOS 11 or newer** (Apple silicon): `…-macos-arm64.dmg`. The app is not signed: start it
-  the first time with right-click (Control-click) → **Open** → **Open**.
+Download a package from [GitHub Releases](https://github.com/mstaniszczak/untitled3000/releases).
 
-Details, updating and uninstalling: [Installing and updating](docs/user/install.md).
+### Windows 10 / 11
+
+Choose either:
+
+- `…-win-x64-setup.exe` — per-user installation, no administrator privileges required.
+- `…-win-x64-portable.zip` — extract and run.
+
+The installer is currently unsigned. Windows SmartScreen may display a warning. After verifying that you downloaded the official release, select **More info → Run anyway** if you wish to proceed.
+
+### Linux
+
+Requirements:
+
+- x86-64.
+- glibc 2.35 or newer.
+- GTK 3 and WebKitGTK 4.1.
+
+Download `Untitled3000-x86_64.AppImage`, make it executable and run it.
+
+### macOS
+
+Requirements:
+
+- macOS 11 or newer.
+- Apple silicon.
+
+Download the `…-macos-arm64.dmg` package.
+
+The application is currently unsigned. On supported macOS versions, you can use Control-click → **Open** to approve the first launch. Consult the installation guide if your version of macOS requires a different procedure.
+
+For additional information, updates and removal instructions, see [Installing and updating](docs/user/install.md).
 
 ## Running from source
 
-You need [uv](https://docs.astral.sh/uv/) (it fetches Python 3.12 if you do not have it).
+For those who prefer to inspect the machinery before starting the engine.
 
-```
+You'll need [uv](https://docs.astral.sh/uv/), which can also obtain Python 3.12 for you.
+
+```bash
+git clone https://github.com/mstaniszczak/untitled3000.git
+cd untitled3000
+
 uv sync
-uv run untitled3000            # or: uv run untitled3000 path/to/folder-or-file
-uv run pytest                  # the test suite
+uv run untitled3000
 ```
 
-On Linux, wxPython is built from source the first time (it needs the GTK / WebKitGTK
-development packages — see the [developer guide](docs/dev/README.md)).
+Open a specific file or project:
+
+```bash
+uv run untitled3000 path/to/folder-or-file
+```
+
+Run the tests:
+
+```bash
+uv run pytest
+```
+
+Because optimism is not a testing strategy.
+
+On Linux, the first installation builds wxPython from source and requires GTK and WebKitGTK development dependencies.
+
+See the [developer guide](docs/dev/README.md) for more information.
+
+## Under the hood
+
+Yes, this is a desktop IDE written in Python.
+
+The trick is not making Python magically faster. The trick is not making Python do unnecessary work in the first place.
+
+Untitled 3000 uses native widgets, Scintilla, asynchronous background operations, lazy initialisation and carefully separated application layers.
+
+Responsiveness is an architectural decision, not something to optimise shortly before release.
+
+If you're interested in how it all fits together, take a look at [ARCHITECTURE.md](ARCHITECTURE.md).
+
+There is also a [benchmark suite](bench/) for those who prefer measurements over marketing claims.
 
 ## Documentation
 
-All documentation is in [docs/](docs/README.md): the user guide, the generated reference of
-commands, key bindings and settings, and the developer guide. Inside the editor, the
-**Help** menu opens the same pages.
+Yes, there is documentation.
 
-## Reporting bugs
+Actual documentation. With words, explanations and everything.
 
-Please open an issue on [GitHub Issues](https://github.com/mstaniszczak/untitled3000/issues).
-Include what you did, what you expected and what happened, and paste the version details
-from **Help → About Untitled 3000 → Copy Version Info**. The log file helps too (where it is:
-[Installing and updating](docs/user/install.md)).
+- [Documentation index](docs/README.md)
+- [Developer guide](docs/dev/README.md)
+- [Architecture](ARCHITECTURE.md)
+- [Installation and updates](docs/user/install.md)
+- [Importing settings](docs/user/importing-settings.md)
+- [Changelog](CHANGELOG.md)
+
+The documentation also includes references for commands, settings and key bindings.
+
+You can access it directly from the editor's **Help** menu.
+
+## Found a bug?
+
+Congratulations! You've discovered an undocumented feature.
+
+Please report it on [GitHub Issues](https://github.com/mstaniszczak/untitled3000/issues).
+
+Include:
+
+- What you did.
+- What you expected to happen.
+- What actually happened.
+- Steps to reproduce the issue.
+- Version information.
+
+You can copy the version information from:
+
+**Help → About Untitled 3000 → Copy Version Info**
+
+Relevant logs are also appreciated. See the [installation guide](docs/user/install.md) for their location.
+
+Screenshots are welcome. Emotional damage reports are optional.
+
+## Contributing
+
+Contributions are welcome.
+
+Whether you're interested in fixing bugs, improving performance, writing plugins, expanding documentation or adding useful features, there's plenty of room to help.
+
+You don't need to implement an entire subsystem to make a meaningful contribution.
+
+Sometimes fixing a typo is exactly the right amount of excitement for a Tuesday.
+
+If you're planning a larger change, open an issue first so we can discuss the design.
+
+## Support the project
+
+If you enjoy using Untitled 3000:
+
+- Give the repository a star.
+- Tell another developer about it.
+- Report bugs.
+- Share your experience.
+- Build a plugin.
+- Contribute code.
+
+Or simply use it to build something interesting.
+
+Knowing that someone else finds this project useful is already a pretty good reason to keep developing it.
 
 ## Licence
 
-[MIT](LICENSE). The third-party components and their licences are listed in
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Untitled 3000 is released under the [MIT Licence](LICENSE).
+
+Use it. Modify it. Share it. Fork it. Learn from it. Build something even more ridiculous with it.
+
+Third-party dependencies and their respective licences are documented in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+---
+
+<p align="center">
+  <strong>UNTITLED 3000</strong><br>
+  Your code. Your tools. Your RAM.<br><br>
+  <i>Built with Python, coffee and a questionable understanding of project scope.</i>
+</p>
