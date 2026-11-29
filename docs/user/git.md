@@ -89,14 +89,25 @@ the base of a `diff3` block (grey) and the marker lines.
 
 ## Which git commands ran?
 
-*Git: Show Git Commands* lists the git commands the editor ran, newest first, with the time,
-how long they took and the result (`failed (128)` …). Choose one to copy the command line —
-paste it into a terminal to see exactly what the editor did. `git.command_log_size` sets how
-many are kept.
+*Git: Show Git Commands* lists the git commands the editor ran (and the `gh` / `glab` calls
+of code review), newest first. Each entry shows:
 
-For a project inside WSL the entries read like
+- **the command itself** first — `git status --porcelain=v2 …`, `glab api projects/…` (too
+  long for the line: shortened in the middle, so its start and its end stay visible);
+- on the right the time, how long it took and the result (`ok`, `failed · exit 128`,
+  `timeout` …); a failed one is marked **✗** and drawn in the error colour;
+- below it the **first error line** of a failed command and **where it ran**: the folder
+  (`D:\…\project`) or, inside WSL, `WSL Ubuntu-22.04 · /home/…/project`.
+
+Rest the mouse on an entry to see everything about it: the whole command (wrapped), the
+folder, the exit code, the duration and the end of its error output. Choose one to copy the
+command line — paste it into a terminal to see exactly what the editor did.
+`git.command_log_size` sets how many are kept.
+
+For a project inside WSL the copied command reads like
 `wsl.exe -d Ubuntu-22.04 --cd /home/me/project git status --porcelain=v2 …` — the git that
-really ran (see below); pasted into a Windows terminal it does the same.
+really ran (see below); pasted into a Windows terminal it does the same. The environment
+the editor passes to it (and its own small wrapper script) is never part of the log.
 
 ## Projects inside WSL
 

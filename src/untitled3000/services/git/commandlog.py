@@ -1,4 +1,4 @@
-"""Command log: every git command the service runs, for "Show Git command" (planned).
+"""Command log: every git command the service runs, for *Git: Show Git Commands*.
 
 The forge service (``services/forge``) can record its ``gh`` / ``glab`` calls in the same
 log: such records carry ``display`` (the command as typed, e.g. ``("gh", "api", …)``).
@@ -83,9 +83,43 @@ class CommandRecord:
         return shlex.join(shown)
 
     @property
+    def shown_command(self) -> str:
+        """The program's own command, what the log shows first: ``glab api projects/…``,
+        ``git status --porcelain=v2`` — without the ``wsl.exe`` part (:attr:`place` says
+        where it ran) and never with the environment the runner passes."""
+        shown = list(self.display) if self.display is not None else display_args(self.argv)
+        return shlex.join(shown)
+
+    @property
+    def place(self) -> str:
+        """Where it ran, short: ``WSL Ubuntu-22.04 · /home/…/payment``, ``D:\\…\\payment``."""
+        if self.wsl is not None:
+            return f"WSL {self.wsl[0]} · {abbreviate_path(self.wsl[1])}"
+        return abbreviate_path(self.cwd)
+
+    @property
+    def first_error_line(self) -> str:
+        """The first non-empty line of the kept stderr (``""`` when there is none)."""
+        return next((s.strip() for s in self.stderr_tail.splitlines() if s.strip()), "")
+
+    @property
     def tool(self) -> str:
         """``"git"``, ``"gh"``, ``"glab"`` …"""
         return self.display[0] if self.display else "git"
+
+
+def abbreviate_path(path: str) -> str:
+    """``/home/me/work/payment`` → ``/home/…/payment``; ``D:\\work\\a\\payment`` →
+    ``D:\\…\\payment``; paths of three parts or fewer unchanged."""
+    sep = "\\" if "\\" in path and "/" not in path else "/"
+    body = path.rstrip(sep)
+    lead = body[: len(body) - len(body.lstrip(sep))]  # "/" or "\\\\" (UNC)
+    parts = body[len(lead) :].split(sep)
+    if len(parts) <= 3:
+        return path
+    if lead or parts[0].endswith(":"):  # keep the root: "/home", "D:", "\\\\server"
+        return lead + sep.join((parts[0], "…", parts[-1]))
+    return sep.join(("…", *parts[-2:]))  # relative
 
 
 type Subscriber = Callable[[CommandRecord], None]

@@ -35,7 +35,8 @@ For a project inside a Linux distribution (`\\wsl.localhost\<distro>\…`):
   (it would run Git for Windows over the share): the editor fetches the pull request with
   the distribution's git and switches to its branch (a fork's becomes a local branch named
   like its head branch that pushes to the fork).
-- *Git: Show Git Commands* lists these calls as `wsl.exe -d <distro> --cd … glab api …`.
+- *Git: Show Git Commands* lists these calls as `glab api …` with `WSL <distro> · <folder>`
+  below; the copied command is `wsl.exe -d <distro> --cd … glab api …`.
 
 ## Which host?
 

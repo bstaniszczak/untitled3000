@@ -22,6 +22,9 @@ class QuickItem:
     text: str
     hint: str = ""  # right-aligned (e.g. key binding)
     payload: Any = None
+    detail: str = ""  # a dimmer second line (any item with one makes every row two lines)
+    tooltip: str = ""  # shown when the mouse rests on the row (e.g. the full text)
+    alert: bool = False  # drawn in the error colour (a failed command …)
 
 
 class _ResultList(wx.VListBox):
@@ -29,13 +32,19 @@ class _ResultList(wx.VListBox):
         super().__init__(parent, style=wx.BORDER_NONE)
         self.panel = panel
         self._row_h = 0
+        self._detail_h = 0
+        self._tip_row = -1
+        self.Bind(wx.EVT_MOTION, self._on_motion)
+        self.Bind(wx.EVT_LEAVE_WINDOW, lambda e: self._set_tip(-1))
 
     def row_height(self) -> int:
         if not self._row_h:
             dc = wx.ClientDC(self)
             dc.SetFont(self.panel.font)
             self._row_h = dc.GetTextExtent("Ag")[1] + 10
-        return self._row_h
+            dc.SetFont(self.panel.hint_font)
+            self._detail_h = dc.GetTextExtent("Ag")[1] + 2
+        return self._row_h + (self._detail_h if self.panel.two_line else 0)
 
     def OnMeasureItem(self, n: int) -> int:
         return self.row_height()
@@ -51,7 +60,7 @@ class _ResultList(wx.VListBox):
         item, match = p.results[n]
         dc.SetFont(p.font)
         x = rect.x + 10
-        y = rect.y + (rect.height - dc.GetCharHeight()) // 2
+        y = rect.y + 5 if p.two_line else rect.y + (rect.height - dc.GetCharHeight()) // 2
         hint_w = 0
         if item.hint:
             dc.SetFont(p.hint_font)
@@ -60,21 +69,51 @@ class _ResultList(wx.VListBox):
             dc.DrawText(item.hint, rect.right - hint_w + 6, y)
             dc.SetFont(p.font)
         positions = set(match.positions) if match else set()
-        # draw runs of matched / unmatched characters
+        fg = p.c_alert if item.alert else p.c_fg
         text = item.text
-        run_start = 0
         limit = rect.right - hint_w - 8
-        while run_start < len(text) and x < limit:
-            matched = run_start in positions
-            end = run_start
-            while end < len(text) and (end in positions) == matched:
-                end += 1
-            chunk = text[run_start:end]
-            dc.SetFont(p.bold_font if matched else p.font)
-            dc.SetTextForeground(p.c_match if matched else p.c_fg)
-            dc.DrawText(chunk, x, y)
-            x += dc.GetTextExtent(chunk)[0]
-            run_start = end
+        if not positions and dc.GetTextExtent(text)[0] > limit - x:
+            # too long: keep its start and its end ("glab api projects/…?state=opened")
+            dc.SetTextForeground(fg)
+            dc.DrawText(wx.Control.Ellipsize(text, dc, wx.ELLIPSIZE_MIDDLE, limit - x), x, y)
+        else:
+            # draw runs of matched / unmatched characters
+            run_start = 0
+            while run_start < len(text) and x < limit:
+                matched = run_start in positions
+                end = run_start
+                while end < len(text) and (end in positions) == matched:
+                    end += 1
+                chunk = text[run_start:end]
+                dc.SetFont(p.bold_font if matched else p.font)
+                dc.SetTextForeground(p.c_match if matched else fg)
+                dc.DrawText(chunk, x, y)
+                x += dc.GetTextExtent(chunk)[0]
+                run_start = end
+        if p.two_line and item.detail:
+            dc.SetFont(p.hint_font)
+            dc.SetTextForeground(p.c_alert if item.alert else p.c_hint)
+            width = rect.width - 28
+            line = wx.Control.Ellipsize(item.detail, dc, wx.ELLIPSIZE_MIDDLE, width)
+            dc.DrawText(line, rect.x + 18, y + dc.GetCharHeight() + 4)
+
+    def _on_motion(self, evt: wx.MouseEvent) -> None:
+        self._set_tip(self.VirtualHitTest(evt.GetPosition().y))
+        evt.Skip()
+
+    def _set_tip(self, row: int) -> None:
+        if row == self._tip_row:
+            return
+        self._tip_row = row
+        results = self.panel.results
+        tip = results[row][0].tooltip if 0 <= row < len(results) else ""
+        if tip:
+            self.SetToolTip(tip)
+        else:
+            self.UnsetToolTip()
+
+    def tooltip_row(self) -> int:
+        return self._tip_row
 
 
 class QuickPanel(wx.Frame):
@@ -85,6 +124,7 @@ class QuickPanel(wx.Frame):
         )
         self.items: list[QuickItem] = []
         self.results: list[tuple[QuickItem, Match | None]] = []
+        self.two_line = False  # some item has a detail line
         self._on_select: Callable[[QuickItem], None] | None = None
         self._restore_focus: wx.Window | None = None
 
@@ -118,6 +158,7 @@ class QuickPanel(wx.Frame):
         self.c_selected = colour(theme.color("palette_selected", theme.color("selection")))
         self.c_match = colour(theme.color("palette_match", theme.color("foreground")))
         self.c_hint = colour(theme.color("palette_hint", theme.color("foreground")))
+        self.c_alert = colour(theme.color("diagnostic_error", "#f14c4c"))
         for w in (self, self.panel, self.list):
             w.SetBackgroundColour(self.c_bg)
         self.input.SetBackgroundColour(colour(theme.color("background")))
@@ -143,6 +184,7 @@ class QuickPanel(wx.Frame):
         (previews); ``on_cancel()`` when the panel closes without a choice.
         """
         self.items = list(items)
+        self.two_line = any(it.detail for it in self.items)
         self._on_select = on_select
         self._filter_fn = filter_fn
         self._on_highlight = on_highlight
@@ -193,8 +235,8 @@ class QuickPanel(wx.Frame):
         else:
             self.results = [(it, None) for it in self.items]
         self.list.SetItemCount(len(self.results))
+        self.list.RefreshAll()  # row heights: one or two lines
         self.list.SetSelection(0 if self.results else -1)
-        self.list.Refresh()
         if self.IsShown():
             self._place()
         self._highlight_changed()
@@ -214,6 +256,7 @@ class QuickPanel(wx.Frame):
             return False
         keep = self.selected_item()
         self.items = list(items)
+        self.two_line = any(it.detail for it in self.items)
         self._refilter()
         if keep is not None:
             for i, (item, _m) in enumerate(self.results):

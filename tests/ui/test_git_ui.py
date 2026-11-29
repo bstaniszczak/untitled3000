@@ -478,10 +478,57 @@ def test_command_log_lists_what_ran(u3k, repo: Path) -> None:
     u3k.run_command("git.show_commands")
     assert pump(lambda: u3k.palette is not None and u3k.palette.IsShown())
     items = u3k.palette.items
-    assert items and all(it.text.startswith("git ") for it in items)
+    assert items and all(it.text.removeprefix("✗ ").startswith("git ") for it in items)
     assert any(it.text.startswith("git status --porcelain=v2") for it in items)
     assert all(" ms · " in it.hint or it.hint == "running…" for it in items)
+    assert all(it.detail and it.tooltip for it in items)
+    assert all(it.alert == it.text.startswith("✗ ") for it in items)
     u3k.palette.dismiss()
+    # a failed glab call inside WSL (recorded like the forge runner does): the command first,
+    # marked; the error line and the place below; the full command on hover; the copy is
+    # the command a user would type (never the wrapper or the environment passed)
+    from untitled3000.core.wsl import wsl_command
+
+    endpoint = "projects/acme%2Fpay/merge_requests?" + "&".join(f"k{i}=v{i}" for i in range(40))
+    display = ("glab", "api", endpoint)
+    argv = wsl_command("wsl.exe", "Ubuntu-22.04", "/home/me/work/pay", display, env={"T": "x1"})
+    rec = log.start(
+        argv, str(repo), write=False, display=display, wsl=("Ubuntu-22.04", "/home/me/work/pay")
+    )
+    log.finish(rec, "failed", duration=0.9, returncode=1, stderr="glab: 401 Unauthorized\n")
+    u3k.run_command("git.show_commands")
+    qp = u3k.palette
+    assert pump(lambda: qp.IsShown() and qp.items[0].payload.id == rec.id)
+    first = qp.items[0]
+    assert first.text == f"✗ glab api '{endpoint}'" and first.alert
+    assert first.detail == "glab: 401 Unauthorized · WSL Ubuntu-22.04 · /home/…/pay"
+    assert "exit code 1" in first.tooltip and "T=x1" not in first.tooltip
+    assert qp.two_line and qp.list.row_height() > qp.list._row_h
+    qp.list.Refresh()
+    qp.list.Update()  # draws the long row (ellipsized in the middle) and the detail line
+    qp.list._set_tip(0)
+    assert qp.list.GetToolTipText() == first.tooltip
+    copied: list[str] = []
+    import wx
+
+    class Clip:
+        def Open(self) -> bool:
+            return True
+
+        def SetData(self, data: wx.TextDataObject) -> None:
+            copied.append(data.GetText())
+
+        def Close(self) -> None:
+            pass
+
+    real = wx.TheClipboard
+    wx.TheClipboard = Clip()
+    try:
+        qp._accept()
+        assert pump(lambda: bool(copied))
+    finally:
+        wx.TheClipboard = real
+    assert copied == [f"wsl.exe -d Ubuntu-22.04 --cd /home/me/work/pay glab api '{endpoint}'"]
 
 
 def test_git_disabled_runs_nothing(u3k, repo: Path) -> None:

@@ -300,17 +300,74 @@ def next_change_line(changes: Sequence[LineChange], line: int, forward: bool) ->
 # --------------------------------------------------------------------------- command log
 
 
+def _took(rec: CommandRecord) -> str:
+    if rec.duration is None:
+        return ""
+    ms = rec.duration * 1000
+    return f"{ms:.0f} ms" if ms < 10_000 else f"{rec.duration:.1f} s"
+
+
+def _state(rec: CommandRecord) -> str:
+    if rec.state == "failed" and rec.returncode is not None:
+        return f"failed · exit {rec.returncode}"
+    return str(rec.state)
+
+
 def command_hint(rec: CommandRecord) -> str:
-    """``12 ms · ok`` / ``running`` / ``340 ms · failed (128)`` for the command log list."""
+    """``12:03:04 · 12 ms · ok`` / ``running…`` / ``… · 340 ms · failed · exit 128`` for the
+    command log list."""
     if rec.state == "running" or rec.duration is None:
         return "running…"
-    ms = rec.duration * 1000
-    took = f"{ms:.0f} ms" if ms < 10_000 else f"{rec.duration:.1f} s"
-    state: str = rec.state
-    if rec.state == "failed" and rec.returncode is not None:
-        state = f"failed ({rec.returncode})"
     when = time.strftime("%H:%M:%S", time.localtime(rec.started))
-    return f"{when} · {took} · {state}"
+    return f"{when} · {_took(rec)} · {_state(rec)}"
+
+
+def command_failed(rec: CommandRecord) -> bool:
+    return rec.state in ("failed", "timeout")
+
+
+def command_text(rec: CommandRecord) -> str:
+    """The log row's main text: the command itself (``glab api …``), ``✗`` when it failed."""
+    return ("✗ " if command_failed(rec) else "") + rec.shown_command
+
+
+def command_detail(rec: CommandRecord) -> str:
+    """The log row's second line: the first stderr line of a failed command, then where it
+    ran (``fatal: … · WSL Ubuntu-22.04 · /home/…/payment``)."""
+    first = rec.first_error_line if command_failed(rec) else ""
+    return " · ".join(s for s in (first, rec.place) if s)
+
+
+def _wrapped(text: str, width: int) -> list[str]:
+    import textwrap
+
+    return textwrap.wrap(
+        text, width, break_long_words=True, break_on_hyphens=False, subsequent_indent="    "
+    ) or [""]
+
+
+def command_details(rec: CommandRecord, *, width: int = 100, stderr_lines: int = 8) -> str:
+    """Everything about one log entry (the row's tooltip), long lines wrapped: the command
+    as a user would type it (inside WSL with ``wsl.exe -d … --cd …``; never the
+    environment the runner passes), the folder, result, exit code, duration, the end of
+    stderr."""
+    out = _wrapped(rec.command_line, width)
+    where = f"in {rec.wsl[1]} (WSL {rec.wsl[0]})" if rec.wsl is not None else f"in {rec.cwd}"
+    out += _wrapped(where, width)
+    when = time.strftime("%H:%M:%S", time.localtime(rec.started))
+    if rec.state == "running" or rec.duration is None:
+        out.append(f"{when} · running…")
+    else:
+        code = f" · exit code {rec.returncode}" if rec.returncode is not None else ""
+        out.append(f"{when} · {_took(rec)} · {rec.state}{code}")
+    if rec.stdin_size:
+        out.append(f"stdin: {rec.stdin_size} bytes")
+    err = [s for s in rec.stderr_tail.strip().splitlines() if s.strip()]
+    if err:
+        out.append("stderr:")
+        for s in err[-stderr_lines:]:
+            out += _wrapped("  " + s.rstrip(), width)
+    return "\n".join(out)
 
 
 def decode_blob(data: bytes, encoding: str) -> str:

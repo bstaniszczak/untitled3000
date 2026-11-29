@@ -19,6 +19,16 @@ minor versions may still change settings, commands and the plugin API.
   not checked out too (single comments). If the pull / merge request got new commits since
   the diff was opened, nothing is posted and a refresh of the diff is offered.
 
+### Fixed
+- **Git: Show Git Commands is readable for WSL projects**: each entry starts with the
+  command itself (`glab api projects/…`, `git status …`) instead of the `wsl.exe -d … --cd …`
+  part that pushed it out of sight; long commands are shortened in the middle. Below it:
+  the first error line of a failed command and where it ran (`WSL Ubuntu-22.04 ·
+  /home/…/project`). Failed entries are marked ✗ in the error colour, the exit code is
+  shown, and the mouse on an entry shows the whole command, folder, exit code, duration
+  and error output. Copying still gives the command a user would type, never the
+  environment the editor passes.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added
