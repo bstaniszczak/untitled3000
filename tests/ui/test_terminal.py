@@ -396,7 +396,9 @@ def test_prompt_sink_input_dialogs_and_expiry(term: Any, u3k: Any, monkeypatch: 
     assert (r.status, r.draft) == ("input", "my own text") and fake.writes == []
     r = term.send_when_idle(target, "hello\n", if_input="replace")
     assert r.status == "sent"
-    assert pump(lambda: fake.writes == [CLEAR_INPUT, f"{PASTE_START}hello{PASTE_END}", "\r"])
+    # Escape, Escape (0.35 s apart: "Esc again to clear"), the paste, Enter on its own
+    want = [*CLEAR_INPUT, f"{PASTE_START}hello{PASTE_END}", "\r"]
+    assert pump(lambda: fake.writes == want, timeout=5), fake.writes
     now[0] += 5
     term.page_screen(t.id, {**TYPED, "seen": t.seq})
     assert term.send_when_idle(target, "more", if_input="append").status == "sent"

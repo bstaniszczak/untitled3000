@@ -340,8 +340,8 @@
       "prompt_pattern": "^\\s*[\\u2502|]?\\s*[>\\u276f](\\s|$)", // a regular expression for the first line of Claude Code's input box (a "❯" / ">" prompt, optionally inside a box border); the box is the bottom-most block between two "────" rules; a prompt is only typed when its input is empty (grey placeholder text counts as empty)
       "not_ready_pattern": "Not logged in", // a regular expression: while a visible line matches it, Claude Code cannot take a prompt (it is refused with that text)
       "queue_timeout_s": 300, // a prompt sent while Claude Code is busy waits at most this long (one per terminal, shown in the status bar — click it to cancel; a newer prompt replaces it)
-      "clear_input_keys": "\u000c", // what is typed to clear Claude Code's input when you choose "Replace" (Ctrl+L = its chat:clearInput key; change it when you rebound that key in Claude Code)
-      "submit_delay_ms": 150, // after typing a prompt that ends with a line break, press Enter this many milliseconds later
+      "clear_input_keys": ["\u001b", "\u001b"], // the keys typed (0.35 s apart) to clear Claude Code's input when you choose "Replace": Escape twice ("Esc again to clear" in Claude Code 2.1.x)
+      "submit_delay_ms": 150, // after pasting a prompt that is to be submitted, press Enter (a separate keystroke) this many milliseconds later — and only once Claude Code's output after the paste is quiet
       "bridge_timeout_s": 5, // a Claude Code terminal waits at most this long for the IDE bridge to get ready before claude is started without it
       "env_via": "argv", // how the bridge's environment variables reach a claude inside WSL: "argv" = env NAME=value … on the wsl.exe command line, "wslenv" = through WSLENV
     },
@@ -371,6 +371,7 @@
     ],
     "ask_template": "About {target} in {path} (lines {lines}): ", // what "Ask Claude…" puts into the prompt box before you type (same placeholders as prompt_presets)
     "focus_terminal": true, // after sending, give the keyboard focus to the Claude Code terminal (false = only bring it to the front, the focus stays in the editor)
+    "auto_submit": true, // submit the prompts of the Claude actions (presets, Ask Claude…) at once: paste, then Enter; false = only paste them into Claude Code's input, to edit and send yourself
     "reference": true, // start every prompt of the Claude actions with Claude Code's own file reference (@path#L12-30), so it reads those lines; false = only the prompt text
     "broadcast_selection": false, // with several Claude Code terminals in a project, send the editor's selection to all of them (false = only to the active one: the Claude Code terminal focused or used last, shown as "→ Claude Code in t2" in the status bar)
   },

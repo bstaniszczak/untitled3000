@@ -57,8 +57,15 @@ DEFAULT_PROMPT_PATTERN = r"^\s*[\u2502|]?\s*[>\u276f](\s|$)"
 #: Claude Code cannot take a prompt (it would only answer with an error).
 DEFAULT_NOT_READY_PATTERN = r"Not logged in"
 PROMPT_SEARCH_ROWS = 12  # the input box must be among the last rows with content
-#: Ctrl+L — Claude Code 2.1.332's default key for ``chat:clearInput``.
-CLEAR_INPUT = "\x0c"
+#: Escape twice ("Esc again to clear") clears Claude Code's whole input — checked in the real
+#: 2.1.332 TUI (Ctrl+L, its ``chat:clearInput`` binding, did not clear it there); the keys
+#: are written :data:`CLEAR_KEY_DELAY` apart (two Escapes at once read as Alt+Escape).
+CLEAR_INPUT = ("\x1b", "\x1b")
+CLEAR_KEY_DELAY = 0.35  # s
+#: Enter is pressed only once the output after the paste was quiet this long (at most
+#: :data:`SUBMIT_SETTLE_MAX` s more), so Claude Code has taken the whole paste.
+SUBMIT_SETTLE = 0.1  # s
+SUBMIT_SETTLE_MAX = 2.0  # s
 
 PASTE_START = "\x1b[200~"
 PASTE_END = "\x1b[201~"

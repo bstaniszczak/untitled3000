@@ -127,6 +127,7 @@ class Terminal:
     idle: IdleTracker | None = None
     modes: ModeTracker = field(default_factory=_mode_tracker)
     waiting: _Waiting | None = None  # the one prompt waiting for a busy Claude Code
+    echo_at: float = 0.0  # time.monotonic() of the last output (submit after a paste)
     hooks_pending: int = 0
     hook_timer: Cancellable | None = None
     title: str = ""  # the tab's label instead of the profile's
@@ -682,6 +683,7 @@ class TerminalManager:
         if self.closed:
             return
         t.seq += 1
+        t.echo_at = time.monotonic()
         if t.idle is not None:
             t.idle.output(self.clock())
             t.idle.output_seq = t.seq
@@ -1143,25 +1145,62 @@ class TerminalManager:
         proc = t.process
         if proc is None:
             return
-        from untitled3000.services.terminal.prompt import CLEAR_INPUT, paste_payload
+        from untitled3000.services.terminal.prompt import (
+            CLEAR_INPUT,
+            CLEAR_KEY_DELAY,
+            SUBMIT_SETTLE,
+            SUBMIT_SETTLE_MAX,
+            paste_payload,
+        )
 
+        keys: list[str] = []
         if if_input == "replace":
-            proc.write(str(self.setting("claude.clear_input_keys", CLEAR_INPUT)))
+            raw = self.setting("claude.clear_input_keys", list(CLEAR_INPUT))
+            keys = [raw] if isinstance(raw, str) else [str(k) for k in raw if isinstance(k, str)]
         elif if_input == "append":
             text = " " + text.lstrip()
         data, submit = paste_payload(text, bracketed=t.modes.bracketed_paste)
-        if data:
-            proc.write(data)
-        if t.idle is not None:
-            t.idle.typed(self.clock())  # the next prompt waits until Claude Code settles
-        if submit:
-            delay = float(self.setting("claude.submit_delay_ms", 150)) / 1000.0
+        delay = float(self.setting("claude.submit_delay_ms", 150)) / 1000.0
 
-            def enter() -> None:
-                if t.state == "running" and t.process is proc:
-                    proc.write("\r")
+        def alive() -> bool:
+            return t.state == "running" and t.process is proc
 
-            self.dispatcher.call_later(delay, enter)
+        def busy() -> None:  # the next prompt waits until Claude Code settles
+            if t.idle is not None:
+                t.idle.typed(self.clock())
+
+        def enter(waited: float = 0.0) -> None:
+            if not alive():
+                return
+            # the paste has settled: Claude Code's echo of it has stopped
+            quiet = time.monotonic() - t.echo_at
+            if quiet < SUBMIT_SETTLE and waited < SUBMIT_SETTLE_MAX:
+                self.dispatcher.call_later(0.05, lambda: enter(waited + 0.05))
+                return
+            proc.write("\r")  # Enter as its own keystroke: a paste with line breaks stays text
+            busy()
+
+        def paste() -> None:
+            if not alive():
+                return
+            if data:
+                proc.write(data)
+            busy()
+            if submit:
+                self.dispatcher.call_later(delay, enter)
+
+        def press(i: int) -> None:
+            if not alive():
+                return
+            if i < len(keys):
+                proc.write(keys[i])
+                busy()
+                self.dispatcher.call_later(CLEAR_KEY_DELAY, lambda: press(i + 1))
+            else:
+                paste()
+
+        busy()
+        press(0)
 
     def _schedule_pump(self) -> None:
         if self._pump_timer is None and not self.closed:

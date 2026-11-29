@@ -363,7 +363,8 @@ class ClaudeActions:
         self, scope: ActionScope, target: ClaudeTarget, text: str, *, view: EditorView | None
     ) -> str:
         """The one text typed for an action: ``@path#L…`` (``claude.reference``) + the
-        prompt + a line break (= submit)."""
+        prompt + a line break (= submit: the terminal presses Enter after the paste;
+        ``claude.auto_submit`` false = paste only)."""
         text = text.strip()
         ref = ""
         if scope.path is not None and bool(self._setting(view, "claude.reference", True)):
@@ -371,7 +372,11 @@ class ClaudeActions:
                 ref = mention_ref(target, scope.path, scope.line_start, scope.line_end)
             except PathNotMappable:
                 ref = ""
-        return (f"{ref} {text}" if ref else text) + "\n"
+        body = f"{ref} {text}" if ref else text
+        return body + "\n" if self.auto_submit(view) else body
+
+    def auto_submit(self, view: EditorView | None) -> bool:
+        return bool(self._setting(view, "claude.auto_submit", True))
 
     def send(
         self,
@@ -408,7 +413,14 @@ class ClaudeActions:
         label = target_label(target)
         if result.status == "sent":
             extra = " (it replaced the prompt that was waiting)" if result.replaced else ""
-            self.frame.set_status_message(f"Sent to {label}{extra}")
+            if self.auto_submit(view):
+                self.frame.set_status_message(f"Sent to {label}{extra}")
+            else:
+                self.frame.set_status_message(
+                    f"Pasted into {label} — edit it there and press Enter "
+                    f"(claude.auto_submit is off){extra}",
+                    8,
+                )
         elif result.status == "queued":
             extra = "; it replaced the one waiting before" if result.replaced else ""
             self.frame.set_status_message(

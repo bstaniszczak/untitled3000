@@ -300,6 +300,18 @@ def test_refused_and_queued_results(env: Env) -> None:
     assert env.terminal.revealed == [("t1", True)]
 
 
+def test_auto_submit_off_only_pastes(env: Env) -> None:
+    _caret(env.view, 4, 10)
+    env.frame.app.settings.set_layer(
+        "user", parse_settings_object({"claude": {"auto_submit": False}})
+    )
+    env.run("claude.run_preset", name="Explain this")
+    assert pump(lambda: bool(env.terminal.calls))
+    text = env.terminal.calls[0][1]
+    assert text.startswith("@shapes/geometry.py#L4-5 Explain") and not text.endswith("\n")
+    assert env.status.startswith("Pasted into Claude Code in terminal t1 — edit it there")
+
+
 # -- a non-empty Claude Code input -----------------------------------------------------------
 def test_non_empty_input_asks_replace_append_or_cancel(env: Env) -> None:
     _caret(env.view, 4, 10)
