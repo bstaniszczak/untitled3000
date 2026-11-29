@@ -8,6 +8,15 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Fixed
+- **macOS: the downloaded app no longer opens as "damaged"**. The build ran the bundled
+  tools and its self-tests from inside the already signed app, which can write files into
+  it and break its signature; the app is now signed last and checked inside the finished
+  dmg. It is still not notarised: after
+  dragging it to Applications, remove the download's quarantine flag once with
+  `xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"` (see
+  [Installing and updating](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/install.md#macos)).
+
 ## [0.2.1] - 2026-11-29
 
 ### Added

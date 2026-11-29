@@ -9,7 +9,8 @@ Checks that
 * the tag is ``v`` + ``[project] version`` of ``pyproject.toml`` (a semantic version);
 * ``CHANGELOG.md`` has a ``## [X.Y.Z] - YYYY-MM-DD`` section that is not empty;
 
-and prints that section — the GitHub Release notes
+and prints that section followed by the fixed *Installing* footer (:data:`INSTALL_FOOTER`:
+the first start of the unsigned packages, per OS) — the GitHub Release notes
 (``gh release create vX.Y.Z --notes-file <file> …``). ``--stamp`` first renames
 ``## [Unreleased]`` to ``## [X.Y.Z] - <today>`` and adds a fresh, empty ``Unreleased``
 above it (commit that before tagging). Exit code 0 = ready, 1 = a problem (printed).
@@ -40,6 +41,34 @@ from untitled3000.core import changelog, semver  # noqa: E402
 _DATED = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 #: a PEP 440 development release of a release core: ``0.2.0.dev0``
 _DEV = re.compile(r"^(?P<base>\d+\.\d+\.\d+)\.dev\d+$")
+
+#: The end of every release's notes: how to start the unsigned packages the first time.
+#: Keep it in line with docs/user/install.md (``{tag}``: the release's tag).
+INSTALL_FOOTER = """\
+### Installing
+
+The packages are not signed with a paid certificate, so the first start needs one extra step:
+
+- **Windows** (`…-win-x64-setup.exe` or `…-win-x64-portable.zip`): if SmartScreen says \
+"Windows protected your PC", choose **More info → Run anyway**.
+- **Linux** (`…-linux-x86_64.AppImage`): make it executable, \
+`chmod +x untitled3000-*-linux-x86_64.AppImage`, then run it.
+- **macOS** (`…-macos-arm64.dmg`, Apple silicon only; Intel Macs are not supported): the app \
+is ad-hoc signed, not notarised, so macOS refuses to open a downloaded copy (it may call it \
+"damaged") until the download's quarantine flag is removed:
+  1. Open the dmg and drag **Untitled 3000** to **Applications**.
+  2. Remove the quarantine flag (Terminal, one line):
+     `xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"`
+  3. If macOS still blocks it: **System Settings → Privacy & Security → Open Anyway**.
+
+Checksums: `SHA256SUMS.txt`. Details, updating and uninstalling: \
+[Installing and updating](https://github.com/mstaniszczak/untitled3000/blob/{tag}/docs/user/install.md).
+"""
+
+
+def release_notes(section: str, tag: str) -> str:
+    """The GitHub Release notes: the changelog section, then :data:`INSTALL_FOOTER`."""
+    return section.rstrip("\n") + "\n\n" + INSTALL_FOOTER.format(tag=tag)
 
 
 @dataclass(slots=True)
@@ -219,10 +248,11 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, today: dt.date | N
         print(f"error: {p}", file=sys.stderr)
     if not report.ok:
         return 1
+    notes = release_notes(report.notes, args.tag)
     if args.notes_file is not None:
         args.notes_file.parent.mkdir(parents=True, exist_ok=True)
-        args.notes_file.write_text(report.notes, encoding="utf-8")
-    sys.stdout.write(report.notes)
+        args.notes_file.write_text(notes, encoding="utf-8")
+    sys.stdout.write(notes)
     print(f"ok: {args.tag} is ready to tag", file=sys.stderr)
     return 0
 

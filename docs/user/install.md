@@ -29,8 +29,8 @@ and has these files (`<version>` e.g. `0.2.0`):
 | `SHA256SUMS.txt` | the SHA-256 checksums of the files above |
 
 The packages are built from the tagged source by GitHub Actions. They are **not signed**
-with a paid code-signing certificate, which is why Windows SmartScreen and macOS
-Gatekeeper ask before the first start (see below). To check a download, compare its
+with a paid code-signing certificate, which is why Windows SmartScreen asks before the first
+start and macOS needs one Terminal command (see below). To check a download, compare its
 checksum with `SHA256SUMS.txt` (Windows: `Get-FileHash <file>`, Linux: `sha256sum <file>`,
 macOS: `shasum -a 256 <file>`).
 
@@ -136,17 +136,32 @@ WSL (Windows 11, WSLg): the AppImage runs inside a WSL distribution like on a Li
 
 ## macOS
 
-`untitled3000-<version>-macos-arm64.dmg` — Apple silicon, macOS 11 or newer.
+`untitled3000-<version>-macos-arm64.dmg` — macOS 11 or newer on **Apple silicon (arm64)
+only**; Intel Macs are not supported.
+
+### Installing on macOS
 
 1. Open the `.dmg` and drag **Untitled 3000** onto **Applications**.
-2. The app is not signed with an Apple Developer ID, so the first start is blocked by
-   Gatekeeper. On **macOS 15 or newer**: open the app once (it is blocked), then *System
-   Settings → Privacy & Security* → **Open Anyway** next to the message about Untitled 3000,
-   and confirm. On **macOS 11–14**: right-click (Control-click) the app in Applications →
-   **Open** → **Open**.
+2. Remove the download's quarantine flag — in Terminal, one line:
+
+   ```
+   xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"
+   ```
+
+3. Start *Untitled 3000*. If macOS still blocks it: *System Settings → Privacy & Security*
+   → **Open Anyway** next to the message about Untitled 3000, and confirm.
+
+Why: the app is **ad-hoc signed, not notarised** (there is no paid Apple Developer ID
+behind it). A browser marks every download with a quarantine flag, and Gatekeeper refuses
+to open a quarantined app that Apple has not notarised — it says *"Untitled 3000 is damaged
+and can't be opened"* or that it *cannot verify the developer*. The app is not damaged;
+removing the flag (step 2) tells macOS you trust this copy. Compare the `.dmg` with
+`SHA256SUMS.txt` first if you want to be sure it is the published one (see
+[Downloads](#downloads)).
 
 **Updating**: drag the newer **Untitled 3000** onto Applications and choose **Replace** —
-the app's name and bundle identifier never change, so there is one copy.
+the app's name and bundle identifier never change, so there is one copy. A new download is
+quarantined again: repeat step 2.
 
 **Uninstalling**: move *Untitled 3000* from Applications to the Bin.
 

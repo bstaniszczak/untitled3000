@@ -109,12 +109,39 @@ def test_main_stamps_writes_notes_and_exit_codes(
     code = rc.main(["v0.2.0", "--stamp", "--notes-file", str(notes)], root=tmp_path, today=today)
     assert code == 0
     captured = capsys.readouterr()
-    assert captured.out == "### Added\n- Two.\n" and "ready to tag" in captured.err
-    assert notes.read_text(encoding="utf-8") == "### Added\n- Two.\n"
+    expected = "### Added\n- Two.\n\n" + rc.INSTALL_FOOTER.format(tag="v0.2.0")
+    assert captured.out == expected and "ready to tag" in captured.err
+    assert notes.read_text(encoding="utf-8") == expected
     stamped = log.read_bytes().decode()
     assert "## [0.2.0] - 2027-01-15\r\n" in stamped and "\r\n\n" not in stamped  # CRLF kept
     assert rc.main(["v0.2.0", "--stamp"], root=tmp_path, today=today) == 1  # twice: refused
     assert rc.main(["v0.2.0"], root=tmp_path, today=today) == 0
+
+
+def test_release_notes_end_with_the_installing_footer(rc: ModuleType) -> None:
+    notes = rc.release_notes("### Fixed\n- One.\n\n", "v0.2.2")
+    section, footer = notes.split("\n\n### Installing\n", 1)
+    assert section == "### Fixed\n- One." and notes.endswith("install.md).\n")
+    assert "{" not in notes  # every placeholder filled in
+    # one entry per OS: Windows SmartScreen, Linux chmod, the macOS steps
+    assert "**Windows**" in footer and "More info → Run anyway" in footer
+    assert "**Linux**" in footer and "chmod +x" in footer
+    assert "**macOS**" in footer and "Apple silicon only" in footer
+    assert 'xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"' in footer
+    assert "Privacy & Security → Open Anyway" in footer
+    assert "right-click" not in footer.lower() and "control-click" not in footer.lower()
+    assert "/blob/v0.2.2/docs/user/install.md)" in footer
+    assert (ROOT / "docs" / "user" / "install.md").is_file()
+
+
+def test_the_install_guide_has_the_same_macos_steps(rc: ModuleType) -> None:
+    guide = (ROOT / "docs" / "user" / "install.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    command = 'xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"'
+    for text in (guide, readme, rc.INSTALL_FOOTER):
+        assert command in text
+        assert "Open Anyway" in text
+        assert "Control-click" not in text  # does not open unnotarised apps since macOS 15
 
 
 def test_package_version_comes_from_pyproject() -> None:
