@@ -32,7 +32,7 @@ from untitled3000.core.paths import display_name, normalize_path
 from untitled3000.core.plugin_manifest import order_menus
 from untitled3000.core.reload import LineMap, ReloadAction, decide
 from untitled3000.core.session import ViewState
-from untitled3000.core.status_layout import fit_widths
+from untitled3000.core.status_layout import fit_bar
 from untitled3000.core.syntax import detect_syntax
 from untitled3000.core.textfile import (
     BinaryFileError,
@@ -1009,16 +1009,25 @@ class MainFrame(wx.Frame):
             need = self.status.GetTextExtent(text)[0] + 24
             widths[SB_GIT] = max(STATUS_FIELDS[SB_GIT], min(need, 520))
         widths += self.ext.status.widths()  # the subsystems' fields
-        self._status_widths = widths  # as asked for; the bar may get them narrower:
-        # the message field (status messages, errors) keeps room in a narrow window
-        fitted = fit_widths(widths, self.status.GetClientSize().width)
-        if fitted != self._status_fitted:
-            self._status_fitted = fitted
-            self.status.SetStatusWidths(fitted)
+        self._status_widths = widths  # as asked for; the bar may get them narrower
+        self._fit_status_widths()
+
+    def _fit_status_widths(self) -> None:
+        """Give the requested widths to the bar so that the message field (status messages,
+        errors, the chord prompt) keeps room in a narrow window; the bar's own spacing
+        (field gaps, size grip) is measured from the laid-out fields (core/status_layout)."""
+        bar = self.status
+        self._status_fitted = fit_bar(
+            self._status_widths,
+            bar.GetClientSize().width,
+            lambda: [bar.GetFieldRect(i).width for i in range(bar.GetFieldsCount())],
+            bar.SetStatusWidths,
+            self._status_fitted,
+        )
 
     def _on_status_size(self, evt: wx.SizeEvent) -> None:
         evt.Skip()
-        self._apply_status_widths()
+        self._fit_status_widths()  # the requested widths are cached: only re-fit
 
     def _attach_lsp_later(self, view: EditorView) -> None:
         from untitled3000.core import startup_trace as trace
