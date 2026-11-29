@@ -238,7 +238,10 @@ class LazyTabs:
                     frame._finish_open(
                         path,
                         loaded,
-                        focus=ph.focus,
+                        # only while it is still the current tab: a tab that was current
+                        # for a moment (a focus change during a restore, a quick switch)
+                        # must not take the focus back from the one shown now
+                        focus=ph.focus and frame.notebook.GetCurrentPage() is ph,
                         select=False,
                         then=self._then(ph),
                         place=lambda build: self._swap(ph, build),

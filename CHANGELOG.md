@@ -25,6 +25,9 @@ minor versions may still change settings, commands and the plugin API.
   projects without a virtual environment stays 3.12.
 
 ### Fixed
+- **Restoring a session with several tab groups** keeps the group that was active: a tab
+  of another group that finished loading later could take the focus (and the active
+  group) when the window was not in the foreground.
 - **Replace with a regular expression** uses the match as the search found it: with
   lookarounds the wrong group could be inserted (`(?:(?<=x)(a)|(a))` → `\2` instead of `\1`),
   named groups came out empty and `\n` / `\t` stayed literal.
