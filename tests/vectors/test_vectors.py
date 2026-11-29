@@ -209,6 +209,219 @@ def when_evaluate(inp: dict[str, Any]) -> Any:
         return {"error": "syntax"}
 
 
+# ------------------------------------------------------------------------------ selection
+
+
+def _sels(state: Any) -> dict[str, Any]:
+    return {
+        "sels_utf8": [list(s) for s in state.sels],
+        "main": state.main,
+        "whole_word": state.whole_word,
+    }
+
+
+def selection_word_at(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.selection import word_at
+
+    w = word_at(inp["text"].encode("utf-8"), inp["pos_utf8"])
+    return None if w is None else list(w)
+
+
+def selection_find_all(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.selection import find_all
+
+    found = find_all(
+        inp["text"].encode("utf-8"), inp["needle"].encode("utf-8"), whole_word=inp["whole_word"]
+    )
+    return [list(r) for r in found]
+
+
+def selection_steps(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import selection as s
+
+    text = inp["text"].encode("utf-8")
+    state = s.SelectionState(
+        [(a, c) for a, c in inp["sels_utf8"]], inp.get("main", 0), inp.get("whole_word", False)
+    )
+    ops: dict[str, Callable[[Any], Any]] = {
+        "add_next": lambda st: s.add_next(text, st),
+        "skip_next": lambda st: s.skip_next(text, st),
+        "undo_step": s.undo_step,
+        "find_all_under": lambda st: s.find_all_under(text, st),
+        "add_caret_down": lambda st: s.add_caret_line(text, st, down=True),
+        "add_caret_up": lambda st: s.add_caret_line(text, st, down=False),
+    }
+    out: list[dict[str, Any]] = []
+    for op in inp["steps"]:
+        state = ops[op](state)
+        out.append(_sels(state))
+    return out
+
+
+def selection_from_changes(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.selection import selections_from_changes
+
+    changes = [(c["kind"], c["pos_utf8"], c["length_utf8"]) for c in inp["changes"]]
+    return [list(r) for r in selections_from_changes(changes)]
+
+
+# ------------------------------------------------------------------------------ positions
+
+
+def positions_length(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import positions
+
+    return positions.length(inp["text"], inp["encoding"])
+
+
+def positions_convert(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import positions
+
+    return positions.convert(inp["text"], inp["column"], inp["from"], inp["to"])
+
+
+def positions_advance(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import positions
+
+    line, col = positions.advance(inp["line"], inp["column"], inp["text"], inp["encoding"])
+    return {"line": line, "column": col}
+
+
+def positions_lines(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import positions
+
+    if inp["op"] == "strip_eol":
+        return positions.strip_eol(inp["text"])
+    if inp["op"] == "split_lines_keepends":
+        return positions.split_lines_keepends(inp["text"])
+    return positions.split_lines(inp["text"])
+
+
+# ------------------------------------------------------------------------------ textpos
+
+
+def _pos(p: Any) -> dict[str, int]:
+    return {"line": p.line, "col_utf8": p.col}
+
+
+def _to_pos(d: Mapping[str, int]) -> Any:
+    from untitled3000.core.textpos import Pos
+
+    return Pos(d["line"], d["col_utf8"])
+
+
+def textpos_line_index(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import LineIndex
+
+    li = LineIndex(inp["text"])
+    return {
+        "line_count": li.line_count,
+        "lines": [
+            {"start_utf8": li.line_start(i), "end_utf8": li.line_end(i), "text": li.line_text(i)}
+            for i in range(li.line_count)
+        ],
+    }
+
+
+def textpos_offset(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import LineIndex, to_offset
+
+    li, pos = LineIndex(inp["text"]), _to_pos(inp["pos"])
+    return li.offset(pos) if inp["snap"] else to_offset(li, pos)
+
+
+def textpos_position(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import LineIndex
+
+    return _pos(LineIndex(inp["text"]).position(inp["offset_utf8"]))
+
+
+def textpos_advance(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import advance
+
+    return _pos(advance(_to_pos(inp["pos"]), inp["text"]))
+
+
+def textpos_lsp(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import pos_from_lsp, span_from_lsp
+
+    if "range" in inp:
+        s = span_from_lsp(inp["range"])
+        return {"start": _pos(s.start), "end": _pos(s.end), "empty": s.empty}
+    return _pos(pos_from_lsp(inp["position"]))
+
+
+def textpos_span(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import Span
+
+    span = Span(_to_pos(inp["start"]), _to_pos(inp["end"]))
+    if "span" in inp:
+        return span.contains_span(Span(_to_pos(inp["span"]["start"]), _to_pos(inp["span"]["end"])))
+    return span.contains(_to_pos(inp["pos"]), inclusive_end=inp["inclusive_end"])
+
+
+# ------------------------------------------------------------------------------ find
+
+_FIND_ERRORS = {
+    "empty pattern": "empty_pattern",
+    "invalid regular expression": "invalid_regex",
+    "bad replacement": "bad_replacement",
+}
+
+
+def _query(q: Mapping[str, Any]) -> Any:
+    from untitled3000.core.find import FindQuery
+
+    return FindQuery(
+        q["pattern"],
+        regex=q.get("regex", False),
+        case_sensitive=q.get("case_sensitive", False),
+        whole_word=q.get("whole_word", False),
+    )
+
+
+def find_find_all(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.find import FindError, find_all
+
+    try:
+        ms = find_all(
+            inp["text"],
+            _query(inp["query"]),
+            start=inp.get("start_utf8", 0),
+            end=inp.get("end_utf8"),
+        )
+    except FindError as e:
+        return {"error": _code(str(e), _FIND_ERRORS)}
+    return [
+        {"start_utf8": m.start, "end_utf8": m.end, "text": m.text, "groups": list(m.groups)}
+        for m in ms
+    ]
+
+
+def find_next_match(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.find import Match, next_match
+
+    ms = [Match(s, e) for s, e in inp["matches_utf8"]]
+    m = next_match(ms, inp["pos_utf8"], forward=inp["forward"], wrap=inp["wrap"])
+    return None if m is None else ms.index(m)
+
+
+def find_replace(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.find import FindError, replace_all
+
+    try:
+        pairs = replace_all(
+            inp["text"],
+            _query(inp["query"]),
+            inp["template"],
+            start=inp.get("start_utf8", 0),
+            end=inp.get("end_utf8"),
+        )
+    except FindError as e:
+        return {"error": _code(str(e), _FIND_ERRORS)}
+    return [{"start_utf8": m.start, "end_utf8": m.end, "replacement": r} for m, r in pairs]
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -223,6 +436,23 @@ ADAPTERS: dict[str, Adapter] = {
     "keymap/resolve": keymap_resolve,
     "keymap/keys_for": keymap_keys_for,
     "when/evaluate": when_evaluate,
+    "selection/word_at": selection_word_at,
+    "selection/find_all": selection_find_all,
+    "selection/steps": selection_steps,
+    "selection/from_changes": selection_from_changes,
+    "positions/length": positions_length,
+    "positions/convert": positions_convert,
+    "positions/advance": positions_advance,
+    "positions/lines": positions_lines,
+    "textpos/line_index": textpos_line_index,
+    "textpos/offset": textpos_offset,
+    "textpos/position": textpos_position,
+    "textpos/advance": textpos_advance,
+    "textpos/lsp": textpos_lsp,
+    "textpos/span": textpos_span,
+    "find/find_all": find_find_all,
+    "find/next_match": find_next_match,
+    "find/replace": find_replace,
 }
 
 

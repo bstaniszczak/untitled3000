@@ -1,0 +1,143 @@
+{
+  "description": "Line splitting as in LSP and the editor: only \\r\\n, \\r and \\n break lines (not \\f, \\v or U+2028). op split_lines: lines without terminators, at least one; split_lines_keepends: with terminators, the last element is the text after the last break; strip_eol: one trailing terminator removed.",
+  "cases": [
+    {
+      "id": "split_empty",
+      "input": {
+        "op": "split_lines",
+        "text": ""
+      },
+      "expected": [
+        ""
+      ]
+    },
+    {
+      "id": "split_mixed",
+      "input": {
+        "op": "split_lines",
+        "text": "a\r\nb\rc\nd"
+      },
+      "expected": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "id": "split_trailing_break",
+      "input": {
+        "op": "split_lines",
+        "text": "a\n"
+      },
+      "expected": [
+        "a",
+        ""
+      ]
+    },
+    {
+      "id": "split_other_separators_kept",
+      "input": {
+        "op": "split_lines",
+        "text": "a\fb\u2028c\u0085d\u000be"
+      },
+      "expected": [
+        "a\fb\u2028c\u0085d\u000be"
+      ]
+    },
+    {
+      "id": "split_lf_cr",
+      "input": {
+        "op": "split_lines",
+        "text": "a\n\rb"
+      },
+      "expected": [
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "id": "keepends_mixed",
+      "input": {
+        "op": "split_lines_keepends",
+        "text": "a\r\nb\rc\n"
+      },
+      "expected": [
+        "a\r\n",
+        "b\r",
+        "c\n",
+        ""
+      ]
+    },
+    {
+      "id": "keepends_empty",
+      "input": {
+        "op": "split_lines_keepends",
+        "text": ""
+      },
+      "expected": [
+        ""
+      ]
+    },
+    {
+      "id": "keepends_no_break",
+      "input": {
+        "op": "split_lines_keepends",
+        "text": "abc"
+      },
+      "expected": [
+        "abc"
+      ]
+    },
+    {
+      "id": "strip_crlf",
+      "input": {
+        "op": "strip_eol",
+        "text": "a\r\n"
+      },
+      "expected": "a"
+    },
+    {
+      "id": "strip_cr",
+      "input": {
+        "op": "strip_eol",
+        "text": "a\r"
+      },
+      "expected": "a"
+    },
+    {
+      "id": "strip_lf",
+      "input": {
+        "op": "strip_eol",
+        "text": "a\n"
+      },
+      "expected": "a"
+    },
+    {
+      "id": "strip_none",
+      "input": {
+        "op": "strip_eol",
+        "text": "a"
+      },
+      "expected": "a"
+    },
+    {
+      "id": "strip_only_one",
+      "input": {
+        "op": "strip_eol",
+        "text": "a\n\n"
+      },
+      "expected": "a\n"
+    },
+    {
+      "id": "strip_lf_cr",
+      "description": "\\n\\r is two terminators: only the \\r goes",
+      "input": {
+        "op": "strip_eol",
+        "text": "a\n\r"
+      },
+      "expected": "a\n"
+    }
+  ]
+}

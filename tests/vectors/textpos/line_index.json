@@ -1,0 +1,130 @@
+{
+  "description": "Line geometry of a text: the number of lines and, per line, the byte offsets of its start and of its content's end (before the break) and its text. Positions are (0-based line, UTF-8 byte column) — col_utf8 — and offsets are UTF-8 byte offsets into the whole text (offset_utf8); \\n, \\r\\n and \\r break lines, a trailing break starts a last, empty line.",
+  "cases": [
+    {
+      "id": "mixed_breaks",
+      "input": {
+        "text": "ab\r\ncd\ref\ngh"
+      },
+      "expected": {
+        "line_count": 4,
+        "lines": [
+          {
+            "start_utf8": 0,
+            "end_utf8": 2,
+            "text": "ab"
+          },
+          {
+            "start_utf8": 4,
+            "end_utf8": 6,
+            "text": "cd"
+          },
+          {
+            "start_utf8": 7,
+            "end_utf8": 9,
+            "text": "ef"
+          },
+          {
+            "start_utf8": 10,
+            "end_utf8": 12,
+            "text": "gh"
+          }
+        ]
+      }
+    },
+    {
+      "id": "trailing_break",
+      "input": {
+        "text": "a\n"
+      },
+      "expected": {
+        "line_count": 2,
+        "lines": [
+          {
+            "start_utf8": 0,
+            "end_utf8": 1,
+            "text": "a"
+          },
+          {
+            "start_utf8": 2,
+            "end_utf8": 2,
+            "text": ""
+          }
+        ]
+      }
+    },
+    {
+      "id": "empty",
+      "input": {
+        "text": ""
+      },
+      "expected": {
+        "line_count": 1,
+        "lines": [
+          {
+            "start_utf8": 0,
+            "end_utf8": 0,
+            "text": ""
+          }
+        ]
+      }
+    },
+    {
+      "id": "multibyte",
+      "input": {
+        "text": "zażółć\nx😀y\n"
+      },
+      "expected": {
+        "line_count": 3,
+        "lines": [
+          {
+            "start_utf8": 0,
+            "end_utf8": 10,
+            "text": "zażółć"
+          },
+          {
+            "start_utf8": 11,
+            "end_utf8": 17,
+            "text": "x😀y"
+          },
+          {
+            "start_utf8": 18,
+            "end_utf8": 18,
+            "text": ""
+          }
+        ]
+      }
+    },
+    {
+      "id": "blank_lines",
+      "input": {
+        "text": "\n\r\n\r"
+      },
+      "expected": {
+        "line_count": 4,
+        "lines": [
+          {
+            "start_utf8": 0,
+            "end_utf8": 0,
+            "text": ""
+          },
+          {
+            "start_utf8": 1,
+            "end_utf8": 1,
+            "text": ""
+          },
+          {
+            "start_utf8": 3,
+            "end_utf8": 3,
+            "text": ""
+          },
+          {
+            "start_utf8": 4,
+            "end_utf8": 4,
+            "text": ""
+          }
+        ]
+      }
+    }
+  ]
+}

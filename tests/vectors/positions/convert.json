@@ -1,0 +1,438 @@
+{
+  "description": "A column within one line converted between encodings; clamped to [0, line length], a column inside a multi-byte sequence or between the halves of a surrogate pair is rounded down to the character's start. Encodings name the unit: utf-8 = bytes, utf-16 = code units (the LSP default), utf-32 = code points.",
+  "cases": [
+    {
+      "id": "utf8_0_to_utf16",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 0,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 0
+    },
+    {
+      "id": "utf8_0_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 0,
+        "from": "utf-8",
+        "to": "utf-32"
+      },
+      "expected": 0
+    },
+    {
+      "id": "utf16_0_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 0,
+        "from": "utf-16",
+        "to": "utf-8"
+      },
+      "expected": 0
+    },
+    {
+      "id": "utf32_0_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 0,
+        "from": "utf-32",
+        "to": "utf-8"
+      },
+      "expected": 0
+    },
+    {
+      "id": "utf16_0_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 0,
+        "from": "utf-16",
+        "to": "utf-32"
+      },
+      "expected": 0
+    },
+    {
+      "id": "utf8_2_to_utf16",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 2,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 2
+    },
+    {
+      "id": "utf8_2_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 2,
+        "from": "utf-8",
+        "to": "utf-32"
+      },
+      "expected": 2
+    },
+    {
+      "id": "utf16_2_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 2,
+        "from": "utf-16",
+        "to": "utf-8"
+      },
+      "expected": 2
+    },
+    {
+      "id": "utf32_2_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 2,
+        "from": "utf-32",
+        "to": "utf-8"
+      },
+      "expected": 2
+    },
+    {
+      "id": "utf16_2_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 2,
+        "from": "utf-16",
+        "to": "utf-32"
+      },
+      "expected": 2
+    },
+    {
+      "id": "utf8_4_to_utf16",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 4,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 3
+    },
+    {
+      "id": "utf8_4_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 4,
+        "from": "utf-8",
+        "to": "utf-32"
+      },
+      "expected": 3
+    },
+    {
+      "id": "utf16_3_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 3,
+        "from": "utf-16",
+        "to": "utf-8"
+      },
+      "expected": 4
+    },
+    {
+      "id": "utf32_3_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 3,
+        "from": "utf-32",
+        "to": "utf-8"
+      },
+      "expected": 4
+    },
+    {
+      "id": "utf16_3_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 3,
+        "from": "utf-16",
+        "to": "utf-32"
+      },
+      "expected": 3
+    },
+    {
+      "id": "utf8_11_to_utf16",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 11,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 7
+    },
+    {
+      "id": "utf8_11_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 11,
+        "from": "utf-8",
+        "to": "utf-32"
+      },
+      "expected": 7
+    },
+    {
+      "id": "utf16_7_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 7,
+        "from": "utf-16",
+        "to": "utf-8"
+      },
+      "expected": 11
+    },
+    {
+      "id": "utf32_7_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 7,
+        "from": "utf-32",
+        "to": "utf-8"
+      },
+      "expected": 11
+    },
+    {
+      "id": "utf16_7_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 7,
+        "from": "utf-16",
+        "to": "utf-32"
+      },
+      "expected": 7
+    },
+    {
+      "id": "utf8_15_to_utf16",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 15,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 9
+    },
+    {
+      "id": "utf8_15_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 15,
+        "from": "utf-8",
+        "to": "utf-32"
+      },
+      "expected": 8
+    },
+    {
+      "id": "utf16_9_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 9,
+        "from": "utf-16",
+        "to": "utf-8"
+      },
+      "expected": 15
+    },
+    {
+      "id": "utf32_8_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 8,
+        "from": "utf-32",
+        "to": "utf-8"
+      },
+      "expected": 15
+    },
+    {
+      "id": "utf16_9_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 9,
+        "from": "utf-16",
+        "to": "utf-32"
+      },
+      "expected": 8
+    },
+    {
+      "id": "utf8_17_to_utf16",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 17,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 11
+    },
+    {
+      "id": "utf8_17_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 17,
+        "from": "utf-8",
+        "to": "utf-32"
+      },
+      "expected": 10
+    },
+    {
+      "id": "utf16_11_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 11,
+        "from": "utf-16",
+        "to": "utf-8"
+      },
+      "expected": 17
+    },
+    {
+      "id": "utf32_10_to_utf8",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 10,
+        "from": "utf-32",
+        "to": "utf-8"
+      },
+      "expected": 17
+    },
+    {
+      "id": "utf16_11_to_utf32",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 11,
+        "from": "utf-16",
+        "to": "utf-32"
+      },
+      "expected": 10
+    },
+    {
+      "id": "utf8_identity",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 11,
+        "from": "utf-8",
+        "to": "utf-8"
+      },
+      "expected": 11
+    },
+    {
+      "id": "mid_char_utf8_rounds_down",
+      "description": "Inside ż",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 3,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 2
+    },
+    {
+      "id": "mid_emoji_utf8_rounds_down",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 13,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 7
+    },
+    {
+      "id": "between_surrogates_rounds_down",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 8,
+        "from": "utf-16",
+        "to": "utf-8"
+      },
+      "expected": 11
+    },
+    {
+      "id": "between_surrogates_to_code_points",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 8,
+        "from": "utf-16",
+        "to": "utf-32"
+      },
+      "expected": 7
+    },
+    {
+      "id": "utf8_to_utf8_snaps",
+      "description": "Even the identity conversion snaps to a character start",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 13,
+        "from": "utf-8",
+        "to": "utf-8"
+      },
+      "expected": 11
+    },
+    {
+      "id": "past_end_clamped",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 2147483647,
+        "from": "utf-16",
+        "to": "utf-8"
+      },
+      "expected": 17
+    },
+    {
+      "id": "past_end_code_points",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": 999,
+        "from": "utf-8",
+        "to": "utf-32"
+      },
+      "expected": 10
+    },
+    {
+      "id": "negative_clamped",
+      "input": {
+        "text": "zażółć 😀 x",
+        "column": -5,
+        "from": "utf-16",
+        "to": "utf-8"
+      },
+      "expected": 0
+    },
+    {
+      "id": "ascii_past_end",
+      "input": {
+        "text": "abc",
+        "column": 99,
+        "from": "utf-16",
+        "to": "utf-8"
+      },
+      "expected": 3
+    },
+    {
+      "id": "ascii_negative",
+      "input": {
+        "text": "abc",
+        "column": -1,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 0
+    },
+    {
+      "id": "empty_line",
+      "input": {
+        "text": "",
+        "column": 4,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 0
+    },
+    {
+      "id": "trailing_newline_counted",
+      "description": "A line terminator is tolerated and counted",
+      "input": {
+        "text": "ż\n",
+        "column": 3,
+        "from": "utf-8",
+        "to": "utf-16"
+      },
+      "expected": 2
+    }
+  ]
+}
