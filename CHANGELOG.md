@@ -9,6 +9,10 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **A tutorial** — *A tour of Untitled 3000*, the first page of the documentation (Help ▸
+  Tutorial): step by step through the editor's main features on a small Django project,
+  with screenshots. **Help ▸ Create Tutorial Project…** copies that project (with a short
+  git history) into a folder you pick and opens it.
 - **Integrated terminal** (Ctrl+`): several terminals per project with profiles
   (PowerShell, WSL, your shell, Claude Code, your own); a project inside WSL opens its own
   distribution in the project's Linux folder. A project with a running terminal stays alive
