@@ -15,6 +15,23 @@ All plugin commands are in the palette (**Ctrl+Shift+P**, type `Plugins`) and in
 > you asking, every install is pinned to a version tag, and the source URL and version are
 > shown in **Plugins: Manage Installed Plugins**.
 
+## Our plugins
+
+The plugins we maintain live in one repository,
+**[untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins)** — one folder
+per plugin, each with its own README, changelog and version tags (`<plugin>/vX.Y.Z`):
+
+| Plugin | What it does | Latest |
+|---|---|---|
+| [`black_format`](https://github.com/mstaniszczak/untitled3000-plugins/tree/main/black_format) | formats Python files with your project's **black** (*Python: Format with black*) | 0.1.0 |
+| [`isort_format`](https://github.com/mstaniszczak/untitled3000-plugins/tree/main/isort_format) | sorts Python imports with your project's **isort** (*Python: Sort imports (isort)*) | 0.1.0 |
+
+Both run the tool of your project (its version and configuration), also inside WSL, and
+change only the lines that differ, in one undo step. Formatting **on save** and installing
+a plugin straight from that repository with **Plugins: Install from URL…** come with the
+next editor version (the repository's README describes it); until then the repository's
+README explains how to install a plugin by hand.
+
 ## Installing
 
 **Plugins: Install from URL…** asks for the repository:

@@ -197,6 +197,16 @@ Extend Untitled 3000 through a small, documented plugin API.
 
 Install plugins directly from Git repositories.
 
+Our own plugins live in
+[untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins):
+
+| Plugin | What it does |
+|---|---|
+| `black_format` | formats Python files with your project's black |
+| `isort_format` | sorts Python imports with your project's isort |
+
+The list is kept up to date in the [plugins guide](docs/user/plugins.md#our-plugins).
+
 If a feature is missing, you can build it yourself, contribute it upstream or open an issue and politely question the developer's priorities.
 
 All three are valid approaches.

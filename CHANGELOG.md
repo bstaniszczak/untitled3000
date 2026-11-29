@@ -18,6 +18,8 @@ minor versions may still change settings, commands and the plugin API.
   hunk; suggested changes only on the new side. Works for pull / merge requests that are
   not checked out too (single comments). If the pull / merge request got new commits since
   the diff was opened, nothing is posted and a refresh of the diff is offered.
+- The README and the plugins guide list our plugins and where they live
+  ([untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins)).
 
 ## [0.2.0] - 2026-11-29
 
