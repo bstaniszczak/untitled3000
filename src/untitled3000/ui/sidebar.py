@@ -35,7 +35,6 @@ import wx
 
 from untitled3000 import platform
 from untitled3000.core.async_bridge import run_async
-from untitled3000.core.ignore import tree_visibility
 from untitled3000.core.paths import display_name
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
@@ -84,6 +83,8 @@ def _list_dir(
 ) -> tuple[list[Entry], list[Entry]]:
     """Sorted (folders, files) of ``path`` to show (runs on the executor). ``parent_dim``:
     ``path`` itself is ignored — everything in it is, too (no rule lookups needed)."""
+    from untitled3000.core.ignore import tree_visibility  # pathspec: not at import time
+
     dirs: list[Entry] = []
     files: list[Entry] = []
     with os.scandir(path) as it:
