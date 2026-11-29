@@ -433,6 +433,20 @@ class ReviewPane(wx.Panel):
         """The line above the list (tests): "Loading…", "Updating…", an error, "No …"."""
         return self.note.GetLabel() if self._built and self.note.IsShown() else ""
 
+    def _inbox_state(self, fs: Any) -> tuple[bool, str | None]:
+        """(still waiting for the review inbox's first answer, its problem for this
+        repository's host) for the *Waiting for my review* filter."""
+        snap = self.bridge.inbox.snapshot
+        if snap is None:
+            return True, None
+        ref = fs.repo.ref if fs.repo is not None else None
+        for src in snap.sources:
+            if ref is not None and src.host == ref.host and not src.ok:
+                return False, src.error or "the review requests could not be checked"
+        if not snap.sources and snap.hint:
+            return False, snap.hint
+        return False, None
+
     def _show_note(self) -> None:
         if not self._built:
             return
@@ -440,13 +454,18 @@ class ReviewPane(wx.Panel):
         ok = fs is not None and fs.ok
         text = ""
         if fs is not None and fs.ok and (self.list_loaded or self.loading_list or self.list_error):
+            loading, error = self.loading_list, self.list_error
+            if self.filter == "waiting":
+                # this list is the review inbox's answer: until it has one (a first poll of
+                # a project inside WSL takes many seconds) say so — never "nothing waiting"
+                loading, error = self._inbox_state(fs)
             text = model.list_note(
                 fs.kind,
                 self.filter,
-                loading=self.loading_list,
+                loading=loading,
                 # the filter's own rows: the current branch's one is always shown
                 shown=sum(not current for _, current in self.shown_rows()),
-                error=self.list_error,
+                error=error,
             )
         if self.note.GetLabel() != text:
             self.note.SetLabel(text)

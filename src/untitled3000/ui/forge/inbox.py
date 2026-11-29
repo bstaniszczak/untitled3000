@@ -182,11 +182,17 @@ class InboxController:
         """The forge service was replaced (tests: the fake CLIs)."""
         self._core = None
 
-    def logged_in(self) -> None:
-        """A repository's forge became usable: with no host polled yet, look again now."""
+    def logged_in(self, root: str | None = None) -> None:
+        """A repository's forge became usable: look again now when no host is polled yet,
+        or when ``root`` is in a WSL distribution the inbox has not seen — otherwise a glab
+        installed only inside WSL would wait for the next poll (minutes) to be found."""
+        if not self._started or not self.active():
+            return
         snap = self.snapshot
-        if self._started and snap is not None and not snap.sources and self.active():
+        if snap is not None and not snap.sources:
             self.poll(force=True)
+        elif root is not None and self.core.is_new_distribution(root):
+            self.poll()  # set_roots() inside poll() makes it read that distribution's CLIs
 
     def shutdown(self) -> None:
         self.closed = True

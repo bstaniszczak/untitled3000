@@ -507,6 +507,12 @@ class ReviewInbox:
             self._discovered_at = None  # a new distribution: look for its CLIs
         self._roots.update(found)
 
+    def is_new_distribution(self, root: str) -> bool:
+        """``root`` is a repository inside a WSL distribution the inbox has not looked at
+        yet — its CLIs (e.g. a glab installed only there) are not polled until it has."""
+        parts = wsl_parts(root)
+        return parts is not None and parts[0].casefold() not in self._roots
+
     def rediscover(self) -> None:
         """Read the CLIs' hosts again on the next poll (login / settings changed)."""
         self._discovered_at = None
