@@ -39,11 +39,15 @@ def _key(args: list[str]) -> str:
     return " ".join(["compose", *rest])
 
 
+_LOCK_AT = 1 << 30  # far past any call log
+
+
 def append_line(path: str, line: str) -> None:
     """Append one line, safe against the other fake processes writing at the same time.
 
     Windows appends by seeking to the end and then writing, so two processes could write at
-    the same offset and leave a torn line; byte 0 is locked around the write there."""
+    the same offset and leave a torn line; there a byte far past the data is locked around
+    the write (Windows allows locks beyond the end of a file), so readers are never blocked."""
     data = (line + "\n").encode("utf-8")
     with open(path, "ab") as f:
         if sys.platform != "win32":
@@ -51,13 +55,13 @@ def append_line(path: str, line: str) -> None:
             return
         import msvcrt
 
-        f.seek(0)
+        f.seek(_LOCK_AT)
         msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)  # retries for ~10 s
         try:
-            f.write(data)
+            f.write(data)  # "ab": always at the end, wherever the position is
             f.flush()
         finally:
-            f.seek(0)
+            f.seek(_LOCK_AT)
             msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
