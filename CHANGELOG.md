@@ -8,6 +8,11 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Fixed
+- **macOS: the physical Control key works in key bindings** as `super` (`super+r` is ⌃R).
+  wxPython 4.3 reports it only as a raw Control key, so it was dropped and Control+R ran
+  whatever plain `r` is bound to.
+
 ## [0.2.2] - 2026-11-29
 
 ### Fixed
