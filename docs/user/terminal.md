@@ -127,11 +127,39 @@ installed (see Claude Code's documentation); the command is the `claude` profile
 `"args": ["--continue"]`).
 
 Each Claude Code terminal is known to the editor's Claude Code integration (the IDE bridge,
-"Ask Claude about this symbol"): when you send a prompt from the editor, it is typed into
-the project's Claude Code only while Claude Code **waits at its empty prompt** — otherwise it
-waits until it does. How that is recognised (output quiet for `terminal.claude.quiet_ms`, no
-"esc to interrupt" on screen, an empty `>` prompt line) can be tuned in `terminal.claude.*`
-if a Claude Code update changes its screen.
+the [Claude actions](claude-actions.md)): a prompt sent from the editor is pasted into the
+project's Claude Code and submitted (Enter) only while Claude Code **waits at its empty
+prompt**. While it works, one prompt waits (shown in the status bar, click to cancel); a
+question or dialog on its screen, *Not logged in*, or text you typed into its input stop
+it with a message instead. How that is recognised — output quiet for
+`terminal.claude.quiet_ms`, no spinner (`terminal.claude.busy_pattern`), the input box
+between two `────` lines with an empty `❯` line (`terminal.claude.prompt_pattern`) — can
+be tuned in `terminal.claude.*` if a Claude Code update changes its screen.
+
+A Claude Code terminal gets `CLAUDE_CONFIG_DIR` (another Claude Code login /
+configuration) from its profile's `env`, the project, or `claude.config_dir` — see
+[Claude Code](claude-code.md#another-claude-code-login-or-configuration-claude_config_dir).
+Terminals never inherit the variables that would make programs think they run inside
+another IDE's terminal (`TERM_PROGRAM`, `VSCODE_*` …) or inside a Claude Code session
+the editor was started from.
+
+## File links
+
+Paths in a terminal's output are links: hold **Ctrl** (**Cmd** on macOS) and click to open
+the file in the editor at that line — underlined while the mouse is over them.
+
+- `path:line`, `path:line:column`, `path(line,column)`, `path#L12`, and paths without a
+  line (`feeds/views.py`); absolute (`D:\work\a.py`, `/home/me/a.py`) or relative to the
+  terminal's folder or the project;
+- `file:///…` URLs;
+- Python tracebacks: `File "/app/catalog/pricing.py", line 42`.
+
+Only files that exist become links (checked in the background). Each terminal reads its
+own paths: a WSL terminal prints Linux paths (`/home/me/proj/x.py` opens
+`\\wsl.localhost\<distro>\home\me\proj\x.py`), a compose terminal prints paths inside the
+container (`/app/x.py` opens the project file the service's bind mount puts there — files
+only in the image, such as installed packages, are not links). Web addresses are not
+opened from the terminal.
 
 ## Terminals keep running when you switch projects
 

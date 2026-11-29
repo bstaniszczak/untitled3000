@@ -19,7 +19,6 @@ from untitled3000.ui.bridge.actions.model import (
     find_preset,
     make_scope,
     parse_presets,
-    pick_target,
     relative_display,
     span_lines,
     target_label,
@@ -189,13 +188,7 @@ def test_history_walks_like_a_shell() -> None:
     assert h.items == ["three", "two", "four"]  # limit
 
 
-def test_pick_target() -> None:
+def test_target_label() -> None:
     root = Path.cwd()
-    a, b = make_target(root, "1"), make_target(root, "2")
-    assert pick_target([], None) is None
-    assert pick_target([a], None) is a
-    assert pick_target([a, b], None) is None  # ask
-    assert pick_target([a, b], "1") is a
-    assert pick_target([a, b], "gone") is None
-    assert pick_target([b], "gone") is b
+    a = make_target(root, "1")
     assert target_label(a) == "Claude Code in terminal 1"

@@ -56,6 +56,8 @@ class ViewHost(Protocol):
     def page_menu(self, tid: str, has_selection: bool) -> None: ...
     def page_focus(self, tid: str, on: bool) -> None: ...
     def page_screen(self, tid: str, msg: dict[str, Any]) -> None: ...
+    def page_links(self, tid: str, req: int, text: str) -> None: ...
+    def page_open(self, path: str, line: int, col: int) -> None: ...
 
 
 class TerminalView(wx.Panel):
@@ -217,6 +219,12 @@ class TerminalView(wx.Panel):
                 host.page_focus(tid, self.page_focused)
             elif kind == "screen":
                 host.page_screen(tid, msg)
+            elif kind == "links":
+                host.page_links(tid, int(msg.get("req", 0)), str(msg.get("text", "")))
+            elif kind == "open":
+                host.page_open(
+                    str(msg.get("path", "")), int(msg.get("line", 0)), int(msg.get("col", 0))
+                )
             elif kind == "error":
                 log.warning("terminal page: %s", msg.get("message"))
         except Exception:  # a bad message must never take the window down

@@ -10,7 +10,7 @@ presets and their placeholders, the prompt history, which Claude Code gets the p
   :func:`fill_template` replaces ``{symbol}``, ``{kind}``, ``{path}``, ``{lines}``,
   ``{language}``, ``{selection}`` and ``{target}`` (other braces stay as they are).
 * :class:`PromptHistory` — Up / Down in the prompt box.
-* :func:`pick_target` — the Claude Code of the project that gets the prompt.
+* :func:`target_label` — how a Claude Code target is named in the UI.
 
 Lines in a scope are 0-based and inclusive (``line_start`` … ``line_end``) — what
 ``claude_bridge.at_mention`` receives; ``{lines}`` shows them 1-based like the gutter.
@@ -283,16 +283,6 @@ class PromptHistory:
 
 
 # == targets =================================================================================
-def pick_target(targets: Sequence[ClaudeTarget], last_id: str | None) -> ClaudeTarget | None:
-    """The target to use without asking: the one used last (still running), else the only
-    one; ``None`` when there is none or the choice is not obvious (several)."""
-    if last_id is not None:
-        for t in targets:
-            if t.terminal_id == last_id:
-                return t
-    return targets[0] if len(targets) == 1 else None
-
-
 def target_label(target: ClaudeTarget) -> str:
     where = f" (WSL {target.distro})" if target.kind == "wsl" and target.distro else ""
     return f"Claude Code in terminal {target.terminal_id}{where}"

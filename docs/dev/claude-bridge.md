@@ -33,7 +33,10 @@ target (startup budget).
    installed first; both check `ext.has` before `provide`).
 2. `ClaudeBridgeService` listens (`on_change`). A new target without a bridge is *placed*
    (`Placer.place_now`): Windows / Linux / macOS — loopback and `~/.claude/ide` (always
-   scanned by `claude`, also with `CLAUDE_CONFIG_DIR` set), synchronously; WSL —
+   scanned by `claude`, also with `CLAUDE_CONFIG_DIR` set: 2.1.332's `ICo()` lists
+   `$CLAUDE_CONFIG_DIR/ide`, then `~/.claude/ide` whenever `CLAUDE_CONFIG_DIR` is set, inside
+   WSL also `$USERPROFILE/.claude/ide` and `/mnt/c/Users/*/.claude/ide` — so one lock there
+   serves every configuration folder, `claude.config_dir` included), synchronously; WSL —
    `Placer.place` asks `services.wsl_env.ENVIRONMENT.detect(distro, boot=True)` (`$HOME`,
    networking mode, the Windows host address); `WslNetwork.transport()` decides; cached →
    synchronous for later targets of that distribution.
@@ -61,10 +64,15 @@ target (startup budget).
    `pid` is not running — `platform.pid_alive`). While an endpoint lives, its lock file is
    re-created when it vanishes (see WSL below).
 
-**Endpoints** are keyed by environment (`windows`, `posix`, `wsl:<distro>`): each has its
-own bind address, port, lock file, `PathMapper` and workspace folders (Linux paths for
-WSL). A connection belongs to the endpoint it arrived on, which decides how its paths are
-mapped. All endpoints of a bridge share the token. Bind addresses come from
+**Endpoints** are keyed by environment **and terminal** (`windows/t1`, `posix/t2`,
+`wsl:<distro>/t3` — the service appends the terminal id to the placement's key): each
+Claude Code terminal has its own bind address, port, lock file, `PathMapper` and workspace
+folders (Linux paths for WSL). A connection belongs to the endpoint it arrived on, which
+decides how its paths are mapped **and which terminal's Claude Code it is** — the only
+reliable identification (the `ide_connected` pid is the `claude` process, not the PTY's
+child for npm shims or `wsl.exe`). All endpoints of a bridge share the token. Several
+locks of one project are listed by a hand-started `claude`'s `/ide`; a terminal's own
+`claude` picks its port (`CLAUDE_CODE_SSE_PORT`). Bind addresses come from
 `choose_transport` — never `0.0.0.0` / `::` (`_listen` refuses them too).
 
 ## The protocol (`protocol.py`)
@@ -89,6 +97,23 @@ checked against Claude Code `CHECKED_CLI_VERSION`.
   final content, or `DIFF_REJECTED` + the tab name), `close_tab` (`TAB_CLOSED`),
   `closeAllDiffTabs` (`CLOSED_<n>_DIFF_TABS`). Errors: `ToolError` → JSON-RPC error
   (`-32000` tool error, `-32602` bad arguments, `-32601` unknown tool).
+- What Claude Code 2.1.332 does with them (its bundle, read 2026-11-29): the model sees
+  **only** `mcp__ide__getDiagnostics` and `mcp__ide__executeCode` — every other
+  `mcp__ide__*` tool is filtered out of its tool list (`ig=[…executeCode, …getDiagnostics]`,
+  `Mu(name)`); `openFile`, `getOpenEditors`, `saveDocument` are never called (its changelog:
+  "Removed unused tools from the IDE connection (openFile, saveDocument, getOpenEditors and
+  related)"); a request to open a file therefore cannot reach the editor. **`openDiff`** is
+  called by Claude Code itself, in the permission question of an Edit / Write call, when
+  (`it()`): an MCP client named `ide` is connected (no IDE-name allowlist, no capability or
+  `tools/list` check, no `closeAllDiffTabs` precondition), the global config's `diffTool`
+  is `"auto"` (the default; `/config` → *Diff tool*), the file is not on a non-WSL UNC path
+  and not a notebook, and the call does not run on another machine. No question (auto /
+  accept-edits mode, allow rules) = no diff. The tab name is `✻ [Claude Code] <file>
+  (<6 hex>) ⧉`; after **every** answer Claude Code calls `close_tab(tab_name)`; an answer
+  other than `FILE_SAVED` / `DIFF_REJECTED` / `TAB_CLOSED` is logged and the terminal
+  question stays. Which IDE it connects to: the lock whose port is `CLAUDE_CODE_SSE_PORT`,
+  whatever other locks (VS Code's) say — a VS Code lock for the same folder cannot take
+  over a terminal the editor started.
 - Notifications to Claude Code: `selection_changed` (text, `filePath`, `fileUrl`,
   `selection.start/end` 0-based, `end` exclusive, `character` in UTF-16 units like VS
   Code, `isEmpty`), `at_mentioned` (`filePath`, 0-based `lineStart` / `lineEnd`, the last
@@ -121,7 +146,11 @@ on the GUI thread (path mapping) and sends it on the loop.
   (`focus=False, select=makeFrontmost`); `startLine`/`endLine` (1-based), `startText` /
   `endText` / `selectToEndOfLine`.
 - **Selections**: polled every `SELECTION_POLL` (0.15 s) while a client of the shown
-  workspace is connected; sent when the selection was stable for one tick.
+  workspace is connected; sent when the selection was stable for one tick — only to the
+  endpoint of the project's **active target** (`TargetRegistry.active_for`: the Claude Code
+  terminal focused or used by an action last, else the newest; `selection_receivers`),
+  to all with `claude.broadcast_selection`. When the active target changes
+  (`on_active_change`) the current selection is sent again to the new one.
 - **Diagnostics** come from the project's `DiagnosticStore` (`frame.lsp.hub.project_of`);
   columns are converted to UTF-16 for files open in the editor.
 - **openDiff** (`diff.py`): reads the old file off the GUI thread, opens a `DiffPage`
@@ -133,7 +162,11 @@ on the GUI thread (path mapping) and sends it on the loop.
   disconnected client's pending diffs close.
 - **at_mention** (`frame.ext.get("claude_bridge").at_mention(target, path, line_start,
   line_end)` → `"sent" | "queued" | "no_bridge"`): queued until that target's `claude` has
-  initialized (60 s), sent to its endpoint only.
+  initialized (60 s), sent to its endpoint only (= that terminal). Claude Code inserts
+  `@<path relative to its cwd>#L<a>-<b> ` into its input and submits nothing — the Claude
+  actions therefore no longer use it for prompts: they type the same reference as part of
+  the prompt (`claude_target.mention_ref`) and submit it (docs/dev/terminal.md, PromptSink);
+  only *Mention Selection* still sends `at_mentioned`.
 
 ## WSL
 

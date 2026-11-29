@@ -19,8 +19,18 @@
   while Claude Code runs (``close_warnings``) and then kills every process tree;
 * **typing a prompt into Claude Code** — :meth:`~TerminalManager.send_when_idle` implements
   the :class:`~untitled3000.core.claude_target.PromptSink` (heuristic:
-  ``services/terminal/prompt.py``): sent at once when Claude Code is idle at its prompt,
-  else queued (or refused) and sent when it is.
+  ``services/terminal/prompt.py``): sent at once when Claude Code is idle at its prompt
+  with an empty input; while it is busy at most **one** prompt per terminal waits (a new
+  one replaces it; it expires after ``terminal.claude.queue_timeout_s``; listeners of
+  :meth:`~TerminalManager.on_prompt_event` see what happens to it, the Claude actions show
+  it in the status bar); text in Claude Code's input is never mixed with ours unless the
+  caller says so (``if_input``);
+* **the active Claude Code** of a project follows the focus: focusing or selecting a Claude
+  Code terminal makes it the registry's active target (``TargetRegistry.set_active``);
+* **links** — ``path:line[:col]``, ``file:`` URLs and Python tracebacks in the output
+  become Ctrl+click links (``services/terminal/links.py``): the page asks for the links of
+  a line, the paths are mapped like the terminal sees them (WSL / container paths) and
+  checked off the GUI thread (cached), a click opens the file at the line.
 
 GUI thread only.
 """
@@ -31,7 +41,6 @@ import asyncio
 import logging
 import os
 import time
-from collections import deque
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,7 +49,15 @@ from typing import TYPE_CHECKING, Any
 import wx
 
 from untitled3000.core.async_bridge import Cancellable, run_async
-from untitled3000.core.claude_target import ClaudeTarget, SendResult, TargetRegistry
+from untitled3000.core.claude_target import (
+    ClaudeTarget,
+    InputMode,
+    PromptEvent,
+    PromptEventKind,
+    SendResult,
+    TargetRegistry,
+    WaitingPrompt,
+)
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.paths import display_name, path_key
 
@@ -59,6 +76,7 @@ PANE = "terminal"
 TARGETS_SERVICE = "claude_targets"
 DEFAULT_SIZE = (100, 30)
 PUMP_INTERVAL = 0.25  # s between checks while prompts are queued
+LINK_CACHE_S = 10.0  # s a "this file exists" answer for terminal links is reused
 
 #: ``launch hook(target, proceed)``: called before a Claude Code process is spawned; call
 #: ``proceed()`` once (synchronously or later) when the target is complete.
@@ -79,6 +97,12 @@ def _mode_tracker() -> ModeTracker:
     from untitled3000.services.terminal.prompt import ModeTracker
 
     return ModeTracker()
+
+
+@dataclass(frozen=True, slots=True)
+class _Waiting:
+    prompt: WaitingPrompt
+    if_input: InputMode
 
 
 @dataclass(eq=False)
@@ -102,7 +126,8 @@ class Terminal:
     seq: int = 0  # output deliveries (the page reports the last one it has written)
     idle: IdleTracker | None = None
     modes: ModeTracker = field(default_factory=_mode_tracker)
-    prompts: deque[str] = field(default_factory=deque)
+    waiting: _Waiting | None = None  # the one prompt waiting for a busy Claude Code
+    echo_at: float = 0.0  # time.monotonic() of the last output (submit after a paste)
     hooks_pending: int = 0
     hook_timer: Cancellable | None = None
     title: str = ""  # the tab's label instead of the profile's
@@ -148,6 +173,8 @@ class TerminalManager:
         self._pump_timer: Cancellable | None = None
         self._last_report_request: dict[str, float] = {}
         self._auto_started: set[str] = set()
+        self._prompt_listeners: list[Callable[[PromptEvent], None]] = []
+        self._link_cache: dict[str, tuple[bool, float]] = {}  # path → (is a file, when)
         # font / colours / key settings apply to open terminals at once
         self._settings_sub = self.app.settings.subscribe(self._settings_changed)
         ext = frame.ext
@@ -343,6 +370,8 @@ class TerminalManager:
         if t is None:
             return
         self.active[self._key(t.root)] = tid
+        if t.is_claude:
+            self.targets.set_active(tid)
         self.refresh()
         if focus and self.view is not None:
             self.view.call("show", tid, True)
@@ -459,6 +488,7 @@ class TerminalManager:
         def work() -> tuple[Profile, ClaudeTarget, str | None]:
             from untitled3000.core.project import load_project_config
             from untitled3000.core.terminal_profiles import (
+                claude_config_dir,
                 claude_profile_id,
                 default_profile_id,
                 plan_target,
@@ -482,6 +512,10 @@ class TerminalManager:
                 raise ValueError(f"no terminal profile {pid or ''!r}".replace(" ''", ""))
             profile = profiles[pid]
             target = plan_target(profile, terminal_id=t.id, project_root=root, folder=folder)
+            if profile.kind == "claude":
+                config_dir[0] = claude_config_dir(
+                    profile, project=project, user_setting=user_config_dir
+                )
             program = None
             if target.kind != "wsl" and profile.kind not in resolvers:
                 for cand in program_candidates(profile, env):
@@ -491,11 +525,35 @@ class TerminalManager:
             return profile, target, program
 
         resolvers = dict(self._resolvers)
+        user_config_dir = str(self.app.settings.get("claude.config_dir", "") or "")
+        config_dir = [""]  # the profile's CLAUDE_CONFIG_DIR, unexpanded
 
         async def job() -> tuple[Profile, ClaudeTarget, str | None, ComposeLaunch | None]:
+            from untitled3000.core.terminal_profiles import (
+                expand_home,
+                needs_home,
+                with_config_dir,
+            )
             from untitled3000.services.terminal.pty import find_program
 
             profile, target, program = await asyncio.to_thread(work)
+            wanted = config_dir[0]
+            if wanted and needs_home(wanted):
+                if target.kind == "wsl":  # "~" is the Linux home of that distribution
+                    from untitled3000.services.wsl_env import ENVIRONMENT
+
+                    assert target.distro is not None
+                    net = await ENVIRONMENT.detect(target.distro, boot=True)
+                    if not net.home:
+                        raise ValueError(
+                            f"claude.config_dir {wanted!r}: the home folder in "
+                            f"{target.distro} is unknown — use an absolute Linux path"
+                        )
+                    wanted = expand_home(wanted, net.home, posix=True)
+                else:
+                    home = str(Path.home())
+                    wanted = expand_home(wanted, home, posix=target.kind == "posix")
+            profile = with_config_dir(profile, wanted)
             resolver = resolvers.get(profile.kind)
             if profile.kind == "compose" and resolver is None:
                 raise ValueError("compose profiles need the Docker support")
@@ -543,6 +601,7 @@ class TerminalManager:
         if profile.kind == "claude":
             from untitled3000.services.terminal.prompt import (
                 DEFAULT_BUSY_PATTERN,
+                DEFAULT_NOT_READY_PATTERN,
                 DEFAULT_PROMPT_PATTERN,
                 IdleTracker,
             )
@@ -551,6 +610,9 @@ class TerminalManager:
                 quiet=float(self.setting("claude.quiet_ms", 700)) / 1000.0,
                 busy_pattern=str(self.setting("claude.busy_pattern", DEFAULT_BUSY_PATTERN)),
                 prompt_pattern=str(self.setting("claude.prompt_pattern", DEFAULT_PROMPT_PATTERN)),
+                not_ready_pattern=str(
+                    self.setting("claude.not_ready_pattern", DEFAULT_NOT_READY_PATTERN)
+                ),
             )
             if self.view is not None:
                 self.view.call("create", t.id, {"watch": True})
@@ -650,6 +712,7 @@ class TerminalManager:
         if self.closed:
             return
         t.seq += 1
+        t.echo_at = time.monotonic()
         if t.idle is not None:
             t.idle.output(self.clock())
             t.idle.output_seq = t.seq
@@ -696,9 +759,9 @@ class TerminalManager:
         if t.hook_timer is not None:
             t.hook_timer.cancel()
             t.hook_timer = None
-        if t.prompts:
-            log.info("terminal %s ended: %d queued prompt(s) dropped", t.id, len(t.prompts))
-            t.prompts.clear()
+        if t.waiting is not None:
+            log.info("terminal %s ended: its waiting prompt was dropped", t.id)
+            self._drop_waiting(t, "dropped", "Claude Code ended")
         if self.targets.get(t.id) is not None:
             self.targets.remove(t.id)
 
@@ -865,6 +928,8 @@ class TerminalManager:
             t = self.terminals.get(tid)
             if t is not None:
                 self.active[self._key(t.root)] = tid
+                if t.is_claude:
+                    self.targets.set_active(tid)
 
     def page_screen(self, tid: str, msg: dict[str, Any]) -> None:
         t = self.terminals.get(tid)
@@ -877,8 +942,108 @@ class TerminalManager:
         t.idle.screen(
             ScreenReport(lines, solid, int(msg.get("cursor", -1)), int(msg.get("seen", 0)))
         )
-        if t.prompts:
+        if t.waiting is not None:
             self._pump()
+
+    # == links ==============================================================================
+    def page_links(self, tid: str, req: int, text: str) -> None:
+        """The page asks for the file links of one (logical) line: candidates
+        (``services/terminal/links.py``) mapped the way this terminal sees files, checked
+        for existence off the GUI thread (cached :data:`LINK_CACHE_S`), answered with
+        ``U3KT.links(id, req, [{start, end, path, line, col}])``."""
+        t = self.terminals.get(tid)
+        view = self.view
+        if t is None or view is None or self.closed:
+            return
+        from untitled3000.services.terminal.links import find_links, host_paths
+
+        matches = find_links(text)
+        if not matches:
+            view.call("links", tid, req, [])
+            return
+        from untitled3000.core.claude_target import PathMapper, PathNotMappable
+
+        target = t.target
+        mapper = target.mapper if target is not None else PathMapper()
+        cwds: list[str] = []
+        if target is not None:
+            cwds.append(target.target_cwd)
+            try:
+                root = mapper.to_target(target.project_root)
+            except PathNotMappable:
+                root = None
+            if root is not None and root not in cwds:
+                cwds.append(root)
+        compose = t.compose
+        container = compose.paths if compose is not None else None
+        container_cwd = compose.container_cwd if compose is not None else ""
+        cands = [
+            (
+                m,
+                host_paths(
+                    m.path,
+                    mapper=mapper,
+                    cwds=cwds,
+                    container=container,
+                    container_cwd=container_cwd,
+                ),
+            )
+            for m in matches
+        ]
+        now = time.monotonic()
+        cache = self._link_cache
+        unknown = sorted(
+            {
+                str(p)
+                for _, paths in cands
+                for p in paths
+                if now - cache.get(str(p), (False, -1e9))[1] > LINK_CACHE_S
+            }
+        )
+
+        def answer() -> None:
+            if self.closed or self.view is None:
+                return
+            items = []
+            for m, paths in cands:
+                hit = next((str(p) for p in paths if cache.get(str(p), (False, 0))[0]), None)
+                if hit is not None:
+                    items.append(
+                        {"start": m.start, "end": m.end, "path": hit, "line": m.line, "col": m.col}
+                    )
+            self.view.call("links", tid, req, items)
+
+        if not unknown:
+            answer()
+            return
+
+        def check() -> dict[str, bool]:
+            return {p: os.path.isfile(p) for p in unknown}
+
+        async def job() -> dict[str, bool]:
+            return await asyncio.to_thread(check)
+
+        def checked(found: dict[str, bool]) -> None:
+            stamp = time.monotonic()
+            for p, ok in found.items():
+                cache[p] = (ok, stamp)
+            if len(cache) > 2000:  # forget the oldest half
+                for k in sorted(cache, key=lambda k: cache[k][1])[:1000]:
+                    del cache[k]
+            answer()
+
+        run_async(self.app.runtime, self.dispatcher, job(), on_done=checked)
+
+    def page_open(self, path: str, line: int, col: int) -> None:
+        """A link was Ctrl+clicked: open the file in the editor at that line (column)."""
+        if not path:
+            return
+        from untitled3000.core.textpos import Pos
+
+        if line > 0:
+            self.frame.open_at(Path(path), Pos(line - 1, max(0, col - 1)))
+        else:
+            self.frame.open_file(Path(path))
 
     # == the strip =========================================================================
     def strip_action(self, action: str, tid: str | None) -> None:
@@ -918,10 +1083,20 @@ class TerminalManager:
         return Disposable(remove)
 
     # == PromptSink ========================================================================
-    def send_when_idle(self, target: ClaudeTarget, text: str, *, queue: bool = True) -> SendResult:
+    def send_when_idle(
+        self,
+        target: ClaudeTarget,
+        text: str,
+        *,
+        queue: bool = True,
+        if_input: InputMode = "refuse",
+    ) -> SendResult:
         """Type ``text`` into the Claude Code terminal of ``target`` as one bracketed paste
-        when it is idle at its prompt (a trailing line break = press Enter after it); else
-        queue it (``queue``) or refuse (services/terminal/prompt.py)."""
+        (a trailing line break = press Enter after it) when it is idle at its prompt with an
+        empty input. While it is busy the prompt waits (``queue``; one per terminal, a new
+        one replaces it, it expires); a non-empty input answers ``input`` (``if_input``
+        ``replace`` clears it first, ``append`` adds to it); a dialog, "not logged in" or the
+        user typing there refuse it (services/terminal/prompt.py)."""
         t = self.terminals.get(target.terminal_id)
         if t is None or not t.is_claude:
             return SendResult("refused", "no Claude Code terminal for this target")
@@ -929,40 +1104,132 @@ class TerminalManager:
             return SendResult("refused", "Claude Code is not running any more")
         if t.state != "running" or t.idle is None or t.process is None:
             if queue:
-                t.prompts.append(text)
-                self._schedule_pump()
-                return SendResult("queued", "Claude Code is starting")
+                return self._enqueue(t, text, if_input, "Claude Code is starting")
             return SendResult("refused", "Claude Code is starting")
         st = t.idle.state(self.clock())
-        if st.idle and not t.prompts:
+        if st.kind == "idle":
+            replaced = self._drop_waiting(t, "dropped", "a newer prompt was sent")
             self._type(t, text)
-            return SendResult("sent")
-        if not queue:
+            return SendResult("sent", replaced=replaced)
+        if st.kind == "input":
+            if if_input == "refuse":
+                return SendResult("input", st.reason, draft=st.draft)
+            replaced = self._drop_waiting(t, "dropped", "a newer prompt was sent")
+            self._type(t, text, if_input=if_input)
+            return SendResult("sent", replaced=replaced)
+        if st.kind in ("typing", "blocked") or not queue:
             return SendResult("refused", st.reason or "Claude Code is busy")
-        t.prompts.append(text)
         self._request_report(t)
-        self._schedule_pump()
-        return SendResult("queued", st.reason)
+        return self._enqueue(t, text, if_input, st.reason)
 
-    def _type(self, t: Terminal, text: str) -> None:
+    def _enqueue(self, t: Terminal, text: str, if_input: InputMode, reason: str) -> SendResult:
+        replaced = self._drop_waiting(t, "dropped", "a newer prompt replaced it")
+        now = self.clock()
+        timeout = max(1.0, float(self.setting("claude.queue_timeout_s", 300)))
+        t.waiting = _Waiting(WaitingPrompt(t.id, text, now, now + timeout), if_input)
+        self._emit(PromptEvent("queued", t.id, reason))
+        self._schedule_pump()
+        return SendResult("queued", reason, replaced=replaced)
+
+    def waiting_prompts(self) -> list[WaitingPrompt]:
+        """The prompts waiting for a busy Claude Code (at most one per terminal)."""
+        return [t.waiting.prompt for t in self.terminals.values() if t.waiting is not None]
+
+    def cancel_waiting(self, terminal_id: str | None = None) -> int:
+        """Drop the waiting prompt of one terminal (``None``: of every terminal); how many."""
+        n = 0
+        for t in list(self.terminals.values()):
+            if terminal_id is not None and t.id != terminal_id:
+                continue
+            if self._drop_waiting(t, "cancelled", "cancelled"):
+                n += 1
+        return n
+
+    def on_prompt_event(self, listener: Callable[[PromptEvent], None]) -> Disposable:
+        """``listener(PromptEvent)`` for every waiting prompt: queued, sent, expired,
+        cancelled, dropped."""
+        self._prompt_listeners.append(listener)
+
+        def remove() -> None:
+            if listener in self._prompt_listeners:
+                self._prompt_listeners.remove(listener)
+
+        return Disposable(remove)
+
+    def _emit(self, event: PromptEvent) -> None:
+        for fn in list(self._prompt_listeners):
+            try:
+                fn(event)
+            except Exception:
+                log.exception("terminal: prompt listener failed")
+
+    def _drop_waiting(self, t: Terminal, kind: PromptEventKind, reason: str) -> bool:
+        if t.waiting is None:
+            return False
+        t.waiting = None
+        self._emit(PromptEvent(kind, t.id, reason))
+        return True
+
+    def _type(self, t: Terminal, text: str, *, if_input: InputMode = "refuse") -> None:
         proc = t.process
         if proc is None:
             return
-        from untitled3000.services.terminal.prompt import paste_payload
+        from untitled3000.services.terminal.prompt import (
+            CLEAR_INPUT,
+            CLEAR_KEY_DELAY,
+            SUBMIT_SETTLE,
+            SUBMIT_SETTLE_MAX,
+            paste_payload,
+        )
 
+        keys: list[str] = []
+        if if_input == "replace":
+            raw = self.setting("claude.clear_input_keys", list(CLEAR_INPUT))
+            keys = [raw] if isinstance(raw, str) else [str(k) for k in raw if isinstance(k, str)]
+        elif if_input == "append":
+            text = " " + text.lstrip()
         data, submit = paste_payload(text, bracketed=t.modes.bracketed_paste)
-        if data:
-            proc.write(data)
-        if t.idle is not None:
-            t.idle.input(self.clock())  # the next prompt waits until Claude Code settles
-        if submit:
-            delay = float(self.setting("claude.submit_delay_ms", 150)) / 1000.0
+        delay = float(self.setting("claude.submit_delay_ms", 150)) / 1000.0
 
-            def enter() -> None:
-                if t.state == "running" and t.process is proc:
-                    proc.write("\r")
+        def alive() -> bool:
+            return t.state == "running" and t.process is proc
 
-            self.dispatcher.call_later(delay, enter)
+        def busy() -> None:  # the next prompt waits until Claude Code settles
+            if t.idle is not None:
+                t.idle.typed(self.clock())
+
+        def enter(waited: float = 0.0) -> None:
+            if not alive():
+                return
+            # the paste has settled: Claude Code's echo of it has stopped
+            quiet = time.monotonic() - t.echo_at
+            if quiet < SUBMIT_SETTLE and waited < SUBMIT_SETTLE_MAX:
+                self.dispatcher.call_later(0.05, lambda: enter(waited + 0.05))
+                return
+            proc.write("\r")  # Enter as its own keystroke: a paste with line breaks stays text
+            busy()
+
+        def paste() -> None:
+            if not alive():
+                return
+            if data:
+                proc.write(data)
+            busy()
+            if submit:
+                self.dispatcher.call_later(delay, enter)
+
+        def press(i: int) -> None:
+            if not alive():
+                return
+            if i < len(keys):
+                proc.write(keys[i])
+                busy()
+                self.dispatcher.call_later(CLEAR_KEY_DELAY, lambda: press(i + 1))
+            else:
+                paste()
+
+        busy()
+        press(0)
 
     def _schedule_pump(self) -> None:
         if self._pump_timer is None and not self.closed:
@@ -976,21 +1243,33 @@ class TerminalManager:
         if self.closed:
             return
         waiting = False
+        now = self.clock()
         for t in list(self.terminals.values()):
-            if not t.prompts:
+            w = t.waiting
+            if w is None:
                 continue
             if not t.alive:
-                t.prompts.clear()
+                self._drop_waiting(t, "dropped", "Claude Code ended")
+                continue
+            if now >= w.prompt.expires_at:
+                self._drop_waiting(t, "expired", "Claude Code stayed busy too long")
                 continue
             if t.state != "running" or t.idle is None:
                 waiting = True
                 continue
-            st = t.idle.state(self.clock())
-            if st.idle:
-                self._type(t, t.prompts.popleft())
-            elif st.reason == "waiting for the terminal screen":
+            st = t.idle.state(now)
+            if st.kind == "idle" or (st.kind == "input" and w.if_input != "refuse"):
+                t.waiting = None
+                self._type(t, w.prompt.text, if_input=w.if_input)
+                self._emit(PromptEvent("sent", t.id))
+                continue
+            if st.kind == "input":
+                # the user typed into Claude Code meanwhile: never mix our prompt into it
+                self._drop_waiting(t, "dropped", "Claude Code's input is not empty")
+                continue
+            if st.reason == "waiting for the terminal screen":
                 self._request_report(t)
-            waiting = waiting or bool(t.prompts)
+            waiting = True  # busy, a dialog, the user typing: keep waiting (it expires)
         if waiting:
             self._schedule_pump()
 

@@ -9,17 +9,30 @@ cannot be read from the cursor position. :class:`IdleTracker` therefore combines
    animates its spinner several times per second);
 2. **a screen report taken after that quiet period** (the view sends the visible lines when
    the output settles, :class:`ScreenReport`) in which
-   a. no **busy marker** is visible (``busy_pattern``, default ``esc to interrupt`` — the
-      hint Claude Code shows while it works),
-   b. a **prompt line** is visible near the bottom (``prompt_pattern``, default a line
-      starting with ``>`` or U+276F, optionally inside a ``│`` box border),
-   c. the **input is empty** after the prompt marker — the report's ``solid`` lines blank
-      every *dim* cell, so the grey placeholder (``Try "…"``) counts as empty while text the
-      user typed does not;
-3. **the user is not typing** — no keystroke for ``quiet`` seconds.
+   a. no **busy marker** is visible (``busy_pattern``: ``esc to interrupt`` or the
+      spinner's ``… (12s`` timer),
+   b. no **not-ready marker** (``not_ready_pattern``, default ``Not logged in``),
+   c. the **input box** is the bottom-most block framed by two horizontal rules
+      (``────``, or a ``╭──╮`` … ``╰──╯`` box) whose first line starts with the prompt
+      marker (``prompt_pattern``: ``U+276F`` / ``>``). Menus — the folder-trust question, the
+      theme picker, a permission question — use the same ``U+276F`` as their cursor but are not
+      framed like that, so they never count as the prompt;
+   d. the **input is empty** — every cell after the marker (and every further line of the
+      box) is blank in the report's ``solid`` lines, which blank *dim / grey* cells, so the
+      placeholder (``Try "…"``) counts as empty while typed text does not;
+3. **the user is not typing** — no keystroke for ``quiet`` seconds (text the editor typed
+   itself only counts as "Claude Code is about to work").
 
-Anything else is "busy" with a readable reason; the terminal then queues the prompt (or
-refuses it) and re-checks after every new screen report. The patterns are settings
+Verified against Claude Code 2.1.332's real screens (a pseudo console, an empty
+``CLAUDE_CONFIG_DIR``, nothing typed): idle = ``────`` / ``U+276F`` / ``────`` / status line;
+the trust question lists ``U+276F No, exit`` without rules around it; the onboarding's theme
+picker ``U+276F ✔ Auto (match terminal)`` likewise; without credentials the status line says
+``Not logged in · run /login``.
+
+:meth:`IdleTracker.state` answers an :class:`IdleState` whose ``kind`` tells the terminal
+what to do: ``idle`` → type now; ``wait`` (working, printing, starting) → the prompt may
+wait; ``input`` (``draft`` = the text in Claude Code's input) → ask the user; ``typing`` /
+``blocked`` (a dialog, not logged in, no prompt) → refuse. The patterns are settings
 (``terminal.claude.*``), so a changed Claude Code UI needs no code change.
 
 :func:`paste_payload` turns the text into what is written to the PTY: one bracketed paste
@@ -33,16 +46,36 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Literal
 
 DEFAULT_QUIET = 0.7  # s
-DEFAULT_BUSY_PATTERN = r"esc to interrupt"
+#: Claude Code's "working" markers: the interrupt hint, or the spinner's timer
+#: (``✻ Thinking… (12s · ↓ 1.2k tokens)``).
+DEFAULT_BUSY_PATTERN = r"esc to interrupt|\u2026\s*\(\d+(\.\d+)?[smh]\b"
 #: ``>`` or U+276F at the start of a line, optionally after a ``│`` box border
 DEFAULT_PROMPT_PATTERN = r"^\s*[\u2502|]?\s*[>\u276f](\s|$)"
-PROMPT_SEARCH_ROWS = 12  # the prompt must be among the last rows with content
+#: Claude Code cannot take a prompt (it would only answer with an error).
+DEFAULT_NOT_READY_PATTERN = r"Not logged in"
+PROMPT_SEARCH_ROWS = 12  # the input box must be among the last rows with content
+#: Escape twice ("Esc again to clear") clears Claude Code's whole input — checked in the real
+#: 2.1.332 TUI (Ctrl+L, its ``chat:clearInput`` binding, did not clear it there); the keys
+#: are written :data:`CLEAR_KEY_DELAY` apart (two Escapes at once read as Alt+Escape).
+CLEAR_INPUT = ("\x1b", "\x1b")
+CLEAR_KEY_DELAY = 0.35  # s
+#: Enter is pressed only once the output after the paste was quiet this long (at most
+#: :data:`SUBMIT_SETTLE_MAX` s more), so Claude Code has taken the whole paste.
+SUBMIT_SETTLE = 0.1  # s
+SUBMIT_SETTLE_MAX = 2.0  # s
 
 PASTE_START = "\x1b[200~"
 PASTE_END = "\x1b[201~"
 _MODE_RE = re.compile(r"\x1b\[\?([0-9;]+)([hl])")
+#: a horizontal rule of the input box (U+2500 box lines, 2.1.x), or a rounded box edge
+_RULE = re.compile(
+    r"^\s*[\u256d\u2570\u251c\u250c\u2514]?\u2500{8,}[\u256e\u256f\u2524\u2510\u2518]?\s*$"
+)
+
+type IdleKind = Literal["idle", "wait", "input", "typing", "blocked"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +94,8 @@ class ScreenReport:
 class IdleState:
     idle: bool
     reason: str = ""
+    kind: IdleKind = "wait"
+    draft: str = ""  # kind "input": the text in Claude Code's input
 
 
 @dataclass
@@ -71,65 +106,103 @@ class IdleTracker:
     quiet: float = DEFAULT_QUIET
     busy_pattern: str = DEFAULT_BUSY_PATTERN
     prompt_pattern: str = DEFAULT_PROMPT_PATTERN
+    not_ready_pattern: str = DEFAULT_NOT_READY_PATTERN
     last_output: float = float("-inf")
-    last_input: float = float("-inf")
+    last_input: float = float("-inf")  # the user's keystrokes
+    last_typed: float = float("-inf")  # text the editor typed (a prompt)
     output_seq: int = 0  # output deliveries so far
     report: ScreenReport | None = None
     _busy: re.Pattern[str] | None = field(default=None, repr=False)
     _prompt: re.Pattern[str] | None = field(default=None, repr=False)
+    _not_ready: re.Pattern[str] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
-        self.configure(self.quiet, self.busy_pattern, self.prompt_pattern)
+        self.configure(self.quiet, self.busy_pattern, self.prompt_pattern, self.not_ready_pattern)
 
-    def configure(self, quiet: float, busy_pattern: str, prompt_pattern: str) -> None:
+    def configure(
+        self,
+        quiet: float,
+        busy_pattern: str,
+        prompt_pattern: str,
+        not_ready_pattern: str = DEFAULT_NOT_READY_PATTERN,
+    ) -> None:
         self.quiet = max(0.05, float(quiet))
         self.busy_pattern, self.prompt_pattern = busy_pattern, prompt_pattern
+        self.not_ready_pattern = not_ready_pattern
         self._busy = _compile(busy_pattern)
         self._prompt = _compile(prompt_pattern)
+        self._not_ready = _compile(not_ready_pattern)
 
     def output(self, now: float) -> None:
         self.last_output = now
         self.output_seq += 1
 
     def input(self, now: float) -> None:
+        """The user pressed a key in the terminal."""
         self.last_input = now
+
+    def typed(self, now: float) -> None:
+        """The editor typed a prompt: Claude Code is about to work (wait, never "typing")."""
+        self.last_typed = now
 
     def screen(self, report: ScreenReport) -> None:
         if report.seen >= self.output_seq:
             self.report = report
 
     def state(self, now: float) -> IdleState:
+        if now - self.last_typed < self.quiet:
+            return IdleState(False, "Claude Code is taking the last prompt", "wait")
         if now - self.last_output < self.quiet:
-            return IdleState(False, "Claude Code is printing output")
+            return IdleState(False, "Claude Code is printing output", "wait")
         if now - self.last_input < self.quiet:
-            return IdleState(False, "you are typing in the terminal")
+            return IdleState(False, "you are typing in the Claude Code terminal", "typing")
         rep = self.report
         if rep is None or rep.seen < self.output_seq:
-            return IdleState(False, "waiting for the terminal screen")
+            return IdleState(False, "waiting for the terminal screen", "wait")
         if self._busy is not None and any(self._busy.search(ln) for ln in rep.lines):
-            return IdleState(False, "Claude Code is working")
+            return IdleState(False, "Claude Code is working", "wait")
+        if self._not_ready is not None:
+            hit = next((m for ln in rep.lines if (m := self._not_ready.search(ln))), None)
+            if hit is not None:
+                return IdleState(False, f"Claude Code says “{hit.group(0)}”", "blocked")
         found = self.find_prompt(rep)
         if found is None:
-            return IdleState(False, "Claude Code is not at its prompt")
+            return IdleState(
+                False,
+                "Claude Code is not at its prompt (a question or a dialog is open in its terminal)",
+                "blocked",
+            )
         if found:
-            return IdleState(False, "the prompt already contains text")
-        return IdleState(True)
+            return IdleState(False, "Claude Code's input is not empty", "input", found)
+        return IdleState(True, "", "idle")
 
     def find_prompt(self, rep: ScreenReport) -> str | None:
-        """The typed text after the bottom-most prompt marker (``""`` = empty input), or
-        ``None`` without a prompt among the last :data:`PROMPT_SEARCH_ROWS` rows with
-        content."""
+        """The typed text in Claude Code's input box (``""`` = empty; several lines joined
+        with ``\\n``), or ``None`` when no input box is among the last
+        :data:`PROMPT_SEARCH_ROWS` rows with content (see the module docstring)."""
         if self._prompt is None:
             return None
         rows = [i for i, ln in enumerate(rep.lines) if ln.strip()]
-        for i in reversed(rows[-PROMPT_SEARCH_ROWS:]):
-            line = rep.lines[i]
-            m = self._prompt.search(line)
+        recent = rows[-PROMPT_SEARCH_ROWS:]
+        rules = [i for i in recent if _RULE.match(rep.lines[i])]
+        # the bottom-most pair of rules with the prompt marker right below the upper one
+        for lower_idx in range(len(rules) - 1, 0, -1):
+            top, bottom = rules[lower_idx - 1], rules[lower_idx]
+            body = [i for i in range(top + 1, bottom) if rep.lines[i].strip()]
+            if not body:
+                continue
+            first = body[0]
+            m = self._prompt.search(rep.lines[first])
             if m is None:
                 continue
-            solid = rep.solid[i] if i < len(rep.solid) else line
-            return _strip_box(solid[m.end() :])
+            parts = [_strip_box(self._solid(rep, first)[m.end() :])]
+            parts += [_strip_box(_unbox(self._solid(rep, i))) for i in body[1:]]
+            return "\n".join(p for p in parts if p)
         return None
+
+    @staticmethod
+    def _solid(rep: ScreenReport, i: int) -> str:
+        return rep.solid[i] if i < len(rep.solid) else rep.lines[i]
 
 
 def _compile(pattern: str) -> re.Pattern[str] | None:
@@ -139,6 +212,11 @@ def _compile(pattern: str) -> re.Pattern[str] | None:
         return re.compile(pattern, re.IGNORECASE)
     except re.error:
         return None
+
+
+def _unbox(text: str) -> str:
+    s = text.strip()
+    return s[1:] if s.startswith(("│", "|")) else s
 
 
 def _strip_box(text: str) -> str:
