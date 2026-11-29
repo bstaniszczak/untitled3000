@@ -4,7 +4,8 @@ Built from the GitLab API documentation (``glab`` is not installed on the develo
 machine; the tests use a fake ``glab``). Endpoints, all under
 ``projects/<url-encoded path>/merge_requests``:
 
-* list / view: ``GET merge_requests?state=…&scope=…&reviewer_username=…``, ``GET …/:iid``
+* list / view: ``GET merge_requests?state=…&scope=…&reviewer_username=…`` (conditional:
+  ``If-None-Match`` with the page's last ``ETag``, ``304`` = the page kept), ``GET …/:iid``
   (+ ``…/approvals``, ``projects/:id/pipelines/:pid/jobs`` for the checks),
 * files: ``GET …/:iid/diffs`` (GitLab ≥ 15.7; falls back to ``…/:iid/changes``),
 * threads: ``GET …/:iid/discussions`` (+ ``…/draft_notes``, the viewer's pending review),
@@ -420,11 +421,21 @@ def parse_diff_entry(e: Mapping[str, Any]) -> ChangedFile:
     )
 
 
+LIST_CACHE_SIZE = 32  # list pages kept per repository for conditional requests
+
+
 class GitLabRepo(ForgeRepo):
     kind = "gitlab"
     comments_outside_diff = True
     can_unapprove = True
     can_request_changes = False
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # list endpoint → (ETag, page): asked again with If-None-Match, 304 = the same page
+        self._lists: dict[str, tuple[str, Page[ChangeRequest]]] = {}
+        # merge request number → the running discussions request (threads + comments share it)
+        self._discussions_running: dict[int, asyncio.Future[list[dict[str, Any]]]] = {}
 
     @property
     def _mr(self) -> str:
@@ -480,11 +491,23 @@ class GitLabRepo(ForgeRepo):
             params["scope"] = "assigned_to_me"
         elif filter == "review_requested":
             params["reviewer_username"] = await self.viewer()
-        data = await self._api(f"{self._mr}?{urlencode(params)}")
-        rows = _dicts(data)
+        endpoint = f"{self._mr}?{urlencode(params)}"
+        known = self._lists.get(endpoint)
+        res = await self.cli.api_conditional(
+            endpoint, host=self.ref.host, etag=known[0] if known is not None else None
+        )
+        if res.not_modified and known is not None:
+            return known[1]
+        rows = _dicts(res.data)
         items = tuple(parse_merge_request(r) for r in rows)
         nxt = str(page + 1) if len(rows) >= per_page else None
-        return Page(items, nxt, None)
+        result = Page(items, nxt, None)
+        self._lists.pop(endpoint, None)
+        if res.etag:
+            self._lists[endpoint] = (res.etag, result)
+            while len(self._lists) > LIST_CACHE_SIZE:
+                del self._lists[next(iter(self._lists))]
+        return result
 
     async def get(self, number: int) -> ChangeRequest:
         mr_data, approvals = await asyncio.gather(
@@ -565,9 +588,29 @@ class GitLabRepo(ForgeRepo):
         return [parse_diff_entry(r) for r in rows]
 
     async def _discussions(self, cr: ChangeRequest) -> list[dict[str, Any]]:
-        return _dicts(
-            await self._api(f"{self._mr}/{cr.number}/discussions?per_page=100", paginate=True)
-        )
+        """All discussions of ``cr``; callers that ask while a request for the same merge
+        request is running (``threads`` + ``comments`` of one details load) share it."""
+        number = cr.number
+        running = self._discussions_running.get(number)
+        if running is None or running.get_loop() is not asyncio.get_running_loop():
+
+            async def fetch() -> list[dict[str, Any]]:
+                return _dicts(
+                    await self._api(f"{self._mr}/{number}/discussions?per_page=100", paginate=True)
+                )
+
+            task = asyncio.ensure_future(fetch())
+            self._discussions_running[number] = task
+
+            def forget(t: asyncio.Future[list[dict[str, Any]]]) -> None:
+                if self._discussions_running.get(number) is t:
+                    del self._discussions_running[number]
+                if not t.cancelled():
+                    t.exception()  # retrieved: every waiter may have gone meanwhile
+
+            task.add_done_callback(forget)
+            running = task
+        return await asyncio.shield(running)
 
     async def _draft_notes(self, cr: ChangeRequest) -> list[dict[str, Any]]:
         try:
