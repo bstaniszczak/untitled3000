@@ -18,23 +18,6 @@ minor versions may still change settings, commands and the plugin API.
   dragging it to Applications, remove the download's quarantine flag once with
   `xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"` (see
   [Installing and updating](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/install.md#macos)).
-
-## [0.2.1] - 2026-11-29
-
-### Added
-- **Review comments from the pull / merge request diff**: the *diff* tab of a changed file
-  (Code Review pane ▸ *Files changed* ▸ *diff*) shows the review threads at their diff lines
-  on both sides, with reply / resolve / edit / delete / apply suggestion, and takes new
-  comments — *Comment on Line / Selection…*, the right-click menu, or a click in the margin.
-  Comments follow the line's side: **removed lines can now be commented on** (GitHub
-  `LEFT`, GitLab `old_line`); a range may go from a removed to an added line within one
-  hunk; suggested changes only on the new side. Works for pull / merge requests that are
-  not checked out too (single comments). If the pull / merge request got new commits since
-  the diff was opened, nothing is posted and a refresh of the diff is offered.
-- The README and the plugins guide list our plugins and where they live
-  ([untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins)).
-
-### Fixed
 - **Git: Show Git Commands is readable for WSL projects**: each entry starts with the
   command itself (`glab api projects/…`, `git status …`) instead of the `wsl.exe -d … --cd …`
   part that pushed it out of sight; long commands are shortened in the middle. Below it:
@@ -53,6 +36,21 @@ minor versions may still change settings, commands and the plugin API.
   conditionally (an unchanged list is a cheap `304`); the details of the selected one load
   their parts side by side, and GitLab's threads and comments share one request (6
   requests in 3 rounds instead of 7 in 5).
+
+## [0.2.1] - 2026-11-29
+
+### Added
+- **Review comments from the pull / merge request diff**: the *diff* tab of a changed file
+  (Code Review pane ▸ *Files changed* ▸ *diff*) shows the review threads at their diff lines
+  on both sides, with reply / resolve / edit / delete / apply suggestion, and takes new
+  comments — *Comment on Line / Selection…*, the right-click menu, or a click in the margin.
+  Comments follow the line's side: **removed lines can now be commented on** (GitHub
+  `LEFT`, GitLab `old_line`); a range may go from a removed to an added line within one
+  hunk; suggested changes only on the new side. Works for pull / merge requests that are
+  not checked out too (single comments). If the pull / merge request got new commits since
+  the diff was opened, nothing is posted and a refresh of the diff is offered.
+- The README and the plugins guide list our plugins and where they live
+  ([untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins)).
 
 ## [0.2.0] - 2026-11-29
 
