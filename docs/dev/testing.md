@@ -68,11 +68,14 @@ it is skipped without one, and is an error instead when `U3K_TEST_REQUIRE_WEBVIE
 | Linux | `ubuntu-22.04` | push of a branch, pull request | `pytest -m "not gui"`, then `-m gui` **one process per test file** (`.github/scripts/gui-tests-per-file.sh`), each under `dbus-run-session -- xvfb-run -a` |
 | macOS | `macos-latest` | push of a tag `v*`, or *Run workflow* with "macOS" ticked | `pytest -m "gui or not gui"` |
 
-All jobs can also be started by hand (*Actions → Tests → Run workflow*). One process
-running all the GUI tests on Linux crashed inside GTK (SIGSEGV) after ~150-200 windows,
-each time in another test, while every file passes on its own; one process per file
-keeps a crash to its file, and the job's summary names the files that failed with their
-exit code (139 = SIGSEGV). The Windows runner starts at 1024x768; the job sets
+All jobs can also be started by hand (*Actions → Tests → Run workflow*). A native crash
+(SIGSEGV) kills the whole pytest process and the report of every test after it, so on
+Linux each GUI test file runs in its own process; the job's summary names the files that
+failed with their exit code (139 = SIGSEGV). WebKitGTK sometimes crashes (SIGSEGV in JavaScriptCore) when a
+window with a web view (terminal, preview, tutorial) is destroyed at the end of a test —
+seen on `main` too, about one run in two of `test_terminal.py` under WSLg; a file that
+crashes runs once more, with a warning in the job's summary, and fails the job only if
+it crashes again. The Windows runner starts at 1024x768; the job sets
 1920x1080 (Windows clamps a window to the display, and the status bar tests need a frame
 wider than 1024 px). Linux builds
 wxPython from its sdist (no Linux wheels on PyPI) as the release builds do; the built wheel

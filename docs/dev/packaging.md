@@ -384,7 +384,7 @@ machines).
   most likely WSLg running out of something. GUI windows also take the keyboard focus
   while the tests run: quiet windows are the default on Windows only, see
   [testing](testing.md#running-the-tests).) The Linux CI job splits its run the same way, and runs
-the GUI tests one process per file (the same crash happened there in one long run). Windows-only
+the GUI tests one process per file (a native crash stays in its file). Windows-only
   tests (drive letters, UNC / WSL paths, winget) and the three preview tests that read page
   state through `RunScript` results (blocked by the CSP in WebKitGTK) are skipped there.
 
