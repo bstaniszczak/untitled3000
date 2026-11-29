@@ -110,9 +110,14 @@ class ProcessJob:
         return bool(_kernel32.TerminateJobObject(self._job, exit_code))
 
     def close(self) -> None:
-        if self._job is not None:
-            _kernel32.CloseHandle(self._job)
-            self._job = None
+        kernel32 = _kernel32  # None while the interpreter shuts down (module globals cleared)
+        if self._job is not None and kernel32 is not None:
+            kernel32.CloseHandle(self._job)
+        self._job = None
 
     def __del__(self) -> None:
-        self.close()
+        # at interpreter exit Windows closes the handle itself (kill-on-close still applies)
+        try:  # noqa: SIM105 — no contextlib here: module globals may already be gone
+            self.close()
+        except Exception:
+            pass
