@@ -42,6 +42,7 @@ from untitled3000.services.forge.models import (
     Suggestion,
     ThreadLocation,
 )
+from untitled3000.services.forge.patch import PatchThread, place_threads, position_from_patch
 from untitled3000.services.forge.provider import BranchInfo, ForgeRepo, position_from_diff
 from untitled3000.services.forge.remotes import RepoRef, detect_repo, parse_remote_url
 from untitled3000.services.forge.runner import ForgeCli
@@ -81,6 +82,7 @@ __all__ = [
     "NoForgeRemote",
     "NotInDiff",
     "Page",
+    "PatchThread",
     "PendingReview",
     "RepoRef",
     "Review",
@@ -91,6 +93,8 @@ __all__ = [
     "detect_repo",
     "parse_remote_url",
     "parse_suggestions",
+    "place_threads",
     "position_from_diff",
+    "position_from_patch",
     "settings_from",
 ]

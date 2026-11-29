@@ -16,6 +16,7 @@ import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from untitled3000.core.gitdiff import DiffLine
 from untitled3000.core.review_lines import LineMap, find_diff_line, old_line_outside_hunks
@@ -49,6 +50,10 @@ from untitled3000.services.forge.runner import ForgeCli
 from untitled3000.services.forge.suggestions import suggestion_edit
 from untitled3000.services.git.errors import GitException
 from untitled3000.services.git.repo import GitRepo
+
+if TYPE_CHECKING:
+    from untitled3000.core.patch_lines import PatchMap
+    from untitled3000.services.forge.patch import PatchThread
 
 
 @dataclass(frozen=True, slots=True)
@@ -568,6 +573,40 @@ class ForgeRepo(ABC):
             start_sha=cr.start_sha or cr.base_sha,
             in_diff=d_end is not None and (h_start is None or d_start is not None),
         )
+
+    async def threads_in_patch(
+        self,
+        cr: ChangeRequest,
+        pmap: PatchMap,
+        files: Sequence[ChangedFile],
+        threads: Sequence[ReviewThread],
+    ) -> list[PatchThread]:
+        """``threads`` placed on the rows of a diff tab showing ``files`` of ``cr`` (read at
+        ``cr.head_sha``); see :mod:`untitled3000.services.forge.patch`. GitLab threads of
+        another version are checked against the commented line's text, read from the
+        commits locally (``git show``; not placed when the commit is missing)."""
+        from untitled3000.services.forge.patch import needs_text, place_threads
+
+        texts: dict[str, str | None] = {}
+        for t in threads:
+            if needs_text(t, cr.head_sha):
+                texts[t.id] = await self._commented_line(t)
+        return place_threads(pmap, files, threads, head_sha=cr.head_sha, texts=texts)
+
+    async def _commented_line(self, t: ReviewThread) -> str | None:
+        p = t.position
+        line = t.original_line or t.line
+        if p is None or not line or t.path is None:
+            return None
+        if t.side == "old":
+            commit, path = p.base_sha, t.old_path or p.old_path or t.path
+        else:
+            commit, path = p.head_sha, t.path
+        text = await self._text_at(commit, path)
+        if text is None:
+            return None
+        rows = text.splitlines()
+        return rows[line - 1] if 0 < line <= len(rows) else None
 
     async def suggestion_edit(
         self,

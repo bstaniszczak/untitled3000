@@ -503,17 +503,11 @@ def files_html(
 
 
 def patch_text(f: ChangedFile) -> str:
-    """A change request file's patch as a unified diff (headers + hunks) for a diff tab."""
-    old = f.old_path or f.path
-    a = "/dev/null" if f.status == "added" else f"a/{old}"
-    b = "/dev/null" if f.status == "deleted" else f"b/{f.path}"
-    head = f"diff --git a/{old} b/{f.path}\n--- {a}\n+++ {b}\n"
-    if f.binary:
-        return head + "(binary file)\n"
-    if f.patch is None:
-        return head + "(the diff is too large to show — open the change request in the browser)\n"
-    body = f.patch if f.patch.endswith("\n") else f.patch + "\n"
-    return head + body
+    """A change request file's patch as a unified diff (headers + hunks) for a diff tab
+    (``services.forge.patch.patch_text``, which the comment rows are mapped from)."""
+    from untitled3000.services.forge.patch import patch_text as text
+
+    return text([f])
 
 
 def details_html(
