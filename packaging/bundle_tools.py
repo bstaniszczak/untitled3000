@@ -60,7 +60,10 @@ MACHINE = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "
 )
 OS = "windows" if IS_WIN else "macos" if IS_MAC else "linux"
 
-#: The standalone Python: uv installs the newest patch release of this version.
+#: The standalone Python bundled for users' projects (run / debug a project without a venv,
+#: basedpyright's fallback interpreter): uv installs the newest patch release of this
+#: version. Independent of the Python the editor itself runs on (``requires-python`` in
+#: pyproject.toml, ``.python-version``): change only this line to bundle another version.
 PYTHON_REQUEST = "3.12"
 
 RIPGREP_VERSION = "16.0.0"
@@ -242,8 +245,19 @@ def _uv() -> str:
     return uv
 
 
+def stdlib_dir(root: Path) -> Path:
+    """The standard library folder of a standalone Python on macOS / Linux:
+    ``<root>/lib/python3.N`` for whichever version :data:`PYTHON_REQUEST` installed."""
+    found = sorted(
+        d for d in (root / "lib").glob("python3.*") if d.is_dir() and d.name[8:].isdigit()
+    )
+    if len(found) != 1:
+        raise SystemExit(f"bundle: expected one lib/python3.N folder in {root}, found {found}")
+    return found[0]
+
+
 def _python_ignore(root: Path) -> Callable[[str, list[str]], set[str]]:
-    stdlib = (root / "Lib") if IS_WIN else next((root / "lib").glob("python3.*"))
+    stdlib = (root / "Lib") if IS_WIN else stdlib_dir(root)
     dynload = (root / "DLLs") if IS_WIN else stdlib / "lib-dynload"
 
     def ignore(d: str, names: list[str]) -> set[str]:
@@ -281,7 +295,7 @@ def precompile_stdlib(exe: Path, out: Path) -> None:
     compile again. ``unchecked-hash`` .pyc files are used without comparing the sources'
     timestamps, which the copies into the dmg / Applications may change — so Python never
     tries to rewrite them. (~18 MB unpacked for 3.12.)"""
-    lib = next((out / "lib").glob("python3.*"))
+    lib = stdlib_dir(out)
     argv = [str(exe), "-I", "-m", "compileall", "-q", "-j", "0"]
     _run([*argv, "--invalidation-mode", "unchecked-hash", str(lib)], cwd=out)
 
