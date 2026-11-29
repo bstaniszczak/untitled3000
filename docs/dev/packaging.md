@@ -41,7 +41,9 @@ hand. That workflow is the only one: no per-push CI, the tests run locally.
   `platform.restore_child_environment()` gives child processes the user's value back.
 - **Icons**: `tools/gen_icons.py` draws the icon and writes the window PNGs
   (`data/icons/`), `packaging/icons/untitled3000.ico` and `.icns` (written by hand, no Mac
-  needed). Re-run only when the design changes; the files are committed.
+  needed). The `.icns` puts the artwork on a squircle plate on Apple's icon grid
+  (`mac_master`): macOS 26+ shows any other shape inside a small grey plate. Re-run only when
+  the design changes; the files are committed.
 - **Bundled tools**: ruff, basedpyright + Node.js, a standalone Python, ripgrep and (Windows)
   MinGit — see [Bundled tools](#bundled-tools-complete-package).
 - **`--self-test`** (`ui/selftest.py`): the installed app checks itself — documentation tab

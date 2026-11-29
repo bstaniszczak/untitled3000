@@ -12,6 +12,9 @@ minor versions may still change settings, commands and the plugin API.
 - **macOS: the physical Control key works in key bindings** as `super` (`super+r` is ⌃R).
   wxPython 4.3 reports it only as a raw Control key, so it was dropped and Control+R ran
   whatever plain `r` is bound to.
+- **macOS: a proper app icon**: the Dock and Finder showed the bare artwork shrunk inside the
+  system's grey placeholder plate (macOS 26+ does that to icons that aren't a rounded square).
+  The macOS icon now has its own plate on Apple's icon grid with the artwork large on it.
 
 ## [0.2.2] - 2026-11-29
 

@@ -8,8 +8,14 @@ Outputs (committed; re-run only when the design changes):
   AppImage / ``.desktop`` icon (256 px);
 * ``packaging/icons/untitled3000.ico`` — Windows exe + installer (PNG-compressed entries,
   16…256 px; Windows Vista and later read those);
-* ``packaging/icons/untitled3000.icns`` — macOS bundle icon (PNG entries ``ic07``…``ic10``,
-  128…1024 px; written by hand, so no ``iconutil`` / Mac is needed to regenerate it).
+* ``packaging/icons/untitled3000.icns`` — macOS bundle icon (PNG entries ``ic07``…``ic14``,
+  32…1024 px; written by hand, so no ``iconutil`` / Mac is needed to regenerate it).
+
+macOS gets its own composition (:func:`mac_master`): since Big Sur app icons are a rounded
+square ("squircle") plate on Apple's icon grid, and macOS 26+ puts any other shape — like the
+bare transparent artwork — into a small grey plate of its own. The artwork sits large on a
+light plate (824 px of the 1024 px canvas, the grid's margin left transparent for the
+system's shadow); Windows and Linux keep the bare artwork.
 
 The design: the artwork in ``packaging/icons/untitled3000-source.png`` (a retro CRT terminal
 with a prompt and a sparkle, the same as the logo in ``data/images/logo.png``).
@@ -18,6 +24,7 @@ with a prompt and a sparkle, the same as the logo in ``data/images/logo.png``).
 from __future__ import annotations
 
 import io
+import math
 import struct
 from pathlib import Path
 
@@ -32,7 +39,22 @@ SOURCE = PACKAGING_ICONS / "untitled3000-source.png"
 MASTER = 1024
 WINDOW_SIZES = (16, 24, 32, 48, 64, 128, 256)
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
-ICNS_TYPES = ((b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024))
+ICNS_TYPES = (
+    (b"ic11", 32),  # 16 pt @2x
+    (b"ic12", 64),  # 32 pt @2x
+    (b"ic07", 128),
+    (b"ic08", 256),
+    (b"ic13", 256),  # 128 pt @2x
+    (b"ic09", 512),
+    (b"ic14", 512),  # 256 pt @2x
+    (b"ic10", 1024),
+)
+# Apple's macOS icon grid (1024 px canvas): the plate and the artwork on it
+MAC_PLATE = 824  # px, centred: a 100 px transparent margin for the system's shadow
+MAC_SUPERELLIPSE = 5.0  # exponent of the plate's continuous-corner outline
+MAC_ART = 0.80  # the artwork's longer side, relative to the plate
+MAC_PLATE_TOP = (250, 246, 255)  # a light lavender gradient: the artwork's dark outline reads
+MAC_PLATE_BOTTOM = (222, 206, 247)
 
 
 def load_master(size: int = MASTER) -> wx.Image:
@@ -45,6 +67,60 @@ def load_master(size: int = MASTER) -> wx.Image:
     if (img.GetWidth(), img.GetHeight()) != (size, size):
         img = img.Scale(size, size, wx.IMAGE_QUALITY_HIGH)
     return img
+
+
+def _art_bbox(img: wx.Image, threshold: int = 16) -> wx.Rect:
+    """The bounding box of the artwork's visible pixels."""
+    w, h = img.GetWidth(), img.GetHeight()
+    alpha = img.GetAlphaBuffer()
+    xs = [x for x in range(w) if any(alpha[y * w + x] > threshold for y in range(0, h, 2))]
+    ys = [y for y in range(h) if any(alpha[y * w + x] > threshold for x in range(0, w, 2))]
+    return wx.Rect(xs[0], ys[0], xs[-1] - xs[0] + 1, ys[-1] - ys[0] + 1)
+
+
+def _superellipse(gc: wx.GraphicsContext, x: float, y: float, size: float) -> wx.GraphicsPath:
+    path = gc.CreatePath()
+    r = size / 2
+    steps = 720
+    for i in range(steps + 1):
+        t = 2 * math.pi * i / steps
+        c, s = math.cos(t), math.sin(t)
+        px = x + r + r * math.copysign(abs(c) ** (2 / MAC_SUPERELLIPSE), c)
+        py = y + r + r * math.copysign(abs(s) ** (2 / MAC_SUPERELLIPSE), s)
+        if i == 0:
+            path.MoveToPoint(px, py)
+        else:
+            path.AddLineToPoint(px, py)
+    path.CloseSubpath()
+    return path
+
+
+def mac_master(art: wx.Image, size: int = MASTER) -> wx.Image:
+    """The macOS icon: the artwork, large, on a squircle plate on Apple's icon grid."""
+    bmp = wx.Bitmap(size, size, 32)
+    bmp.UseAlpha()
+    dc = wx.MemoryDC(bmp)
+    dc.SetBackground(wx.Brush(wx.Colour(0, 0, 0, 0)))
+    dc.Clear()
+    gc = wx.GraphicsContext.Create(dc)
+    plate = MAC_PLATE * size / MASTER
+    margin = (size - plate) / 2
+    gc.SetPen(wx.TRANSPARENT_PEN)
+    gc.SetBrush(
+        gc.CreateLinearGradientBrush(
+            0, margin, 0, margin + plate, wx.Colour(*MAC_PLATE_TOP), wx.Colour(*MAC_PLATE_BOTTOM)
+        )
+    )
+    gc.FillPath(_superellipse(gc, margin, margin, plate))
+    box = _art_bbox(art)
+    cropped = art.GetSubImage(box)
+    scale = plate * MAC_ART / max(box.width, box.height)
+    w, h = round(box.width * scale), round(box.height * scale)
+    cropped = cropped.Scale(w, h, wx.IMAGE_QUALITY_HIGH)
+    gc.DrawBitmap(wx.Bitmap(cropped), (size - w) / 2, (size - h) / 2, w, h)
+    del gc
+    dc.SelectObject(wx.NullBitmap)
+    return bmp.ConvertToImage()
 
 
 def png_bytes(img: wx.Image, size: int) -> bytes:
@@ -82,8 +158,9 @@ def main() -> None:
     (PACKAGING_ICONS / "untitled3000.ico").write_bytes(
         ico_bytes([(s, png_bytes(master, s)) for s in ICO_SIZES])
     )
+    mac = mac_master(master)
     (PACKAGING_ICONS / "untitled3000.icns").write_bytes(
-        icns_bytes([(kind, png_bytes(master, s)) for kind, s in ICNS_TYPES])
+        icns_bytes([(kind, png_bytes(mac, s)) for kind, s in ICNS_TYPES])
     )
     print(f"icons written to {DATA_ICONS} and {PACKAGING_ICONS}")
 
