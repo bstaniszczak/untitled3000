@@ -171,5 +171,6 @@ Key bindings are written with `ctrl` (see [Key bindings](keybindings.md)); on ma
 means the **Command (⌘)** key — **Cmd+S** saves, **Cmd+Shift+P** opens the command palette,
 and menus show ⌘. `alt` is the **Option (⌥)** key. Shortcut labels (palette, menus, context
 menus, the status bar) are shown the Mac way: `ctrl+shift+p` as **⇧⌘P**, the chord
-`ctrl+k, ctrl+o` as **⌘K ⌘O**, Enter as ↩, Escape as ⎋. The physical **Control** key is not a
-modifier for our bindings.
+`ctrl+k, ctrl+o` as **⌘K ⌘O**, Enter as ↩, Escape as ⎋. The physical **Control (⌃)** key is
+`super` in bindings: `super+r` is **⌃R** (no default binding uses it, so Control+letter keeps
+the text field's own behaviour, e.g. ⌃A / ⌃E move to the line start / end).

@@ -9,6 +9,9 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Fixed
+- **macOS: the physical Control key works in key bindings** as `super` (`super+r` is ⌃R).
+  wxPython 4.3 reports it only as a raw Control key, so it was dropped and Control+R ran
+  whatever plain `r` is bound to.
 - `"python": ".venv"` in `.untitled/project.json` (a venv folder name without a path) is
   found again; it was looked up as a command on PATH and failed.
 - **macOS: the downloaded app no longer opens as "damaged"**. The build ran the bundled
