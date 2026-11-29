@@ -4,7 +4,7 @@ Claude Code runs in the editor's integrated terminal (the real `claude` command 
 tool, logged in with your own account — the editor stores no tokens). The **Claude
 actions** send it a question about the code you are looking at, without copying names
 and line numbers by hand: right-click a function, pick *Claude ▸ Explain this*, and the
-question arrives in Claude Code's prompt together with the file and the lines it is about.
+question is sent to Claude Code together with the file and the lines it is about.
 
 ## Before you start
 
@@ -58,7 +58,7 @@ shapes/geometry.py (lines 12-30): * — type your question after it.
 
 | Key | Does |
 |---|---|
-| **Enter** | send |
+| **Enter** | send (submitted in Claude Code at once) |
 | **Escape** | cancel (back to the editor) |
 | **↑ / ↓** | earlier prompts sent from the box in this window (↓ past the newest brings back what you were typing) |
 
@@ -67,21 +67,43 @@ editor's shortcuts do not fire while you type there.
 
 ## What happens when you send
 
-1. The file and the lines become an **at-mention** in Claude Code's prompt (through the
-   editor's IDE connection to Claude Code), so Claude reads exactly that code.
-2. The prompt is **typed into Claude Code** in the terminal — only while Claude Code is
-   idle at its prompt.
+**One action is one prompt, and it is submitted** — you never have to go to the terminal
+and press Enter:
+
+1. The prompt starts with Claude Code's own **file reference**, exactly what Claude Code
+   types itself for an at-mention — `@shapes/geometry.py#L12-30 Explain what the method
+   …` — so Claude reads exactly those lines (`claude.reference: false` leaves it out).
+2. It is **pasted into Claude Code** in the terminal (one paste, also when it has several
+   lines) and then **Enter** is pressed as a separate key once Claude Code has taken the
+   paste. With `claude.auto_submit: false` it is only pasted, for you to edit and send.
 3. The **status bar** says how it went, and the terminal comes to the front (with the
    keyboard focus; `claude.focus_terminal: false` keeps the focus in the editor):
 
 | Status bar | Meaning |
 |---|---|
-| *Sent to Claude Code in terminal 1* | typed in |
-| *Queued for Claude Code in terminal 1: it is busy …* | Claude Code is working; the prompt is typed as soon as it is back at its prompt |
-| *⚠ Not sent to Claude Code in terminal 1: …* | refused, with the reason (it has ended, the terminal cannot type into it …). From the prompt box, the box stays open with your text |
+| *Sent to Claude Code in terminal t1* | pasted and submitted |
+| *Pasted into Claude Code in terminal t1 — edit it there and press Enter* | `claude.auto_submit` is off |
+| *Waiting for Claude Code in terminal t1: it is busy …* | Claude Code is working (its spinner runs); the prompt is sent as soon as it is back at an empty prompt |
+| *⚠ Not sent to Claude Code in terminal t1: …* | refused, with the reason: a question or dialog is open in its terminal (folder trust, a permission question …), it says *Not logged in*, you are typing there, it has ended … From the prompt box, the box stays open with your text |
 
-When the project has **several** Claude Code terminals, the first action asks which one
-(newest first) and later ones use the same one while it runs.
+**A prompt that waits** — only while Claude Code is busy — is shown on the right of the
+status bar: *1 prompt waiting for Claude Code — click to cancel* (or **Claude: Cancel
+Waiting Prompt**). There is never more than one per terminal: a newer action replaces it.
+It expires after `terminal.claude.queue_timeout_s` (5 minutes) with a message, and it is
+dropped — not mixed in — when text appears in Claude Code's input meanwhile.
+
+**Claude Code's input is not empty** (you typed something there): nothing is sent until
+you choose — **Replace it** (the editor clears the input with Escape, Escape and sends the
+prompt), **Append to it** (your text and the prompt are sent together) or **Cancel**.
+
+**Several Claude Code terminals in one project**: the actions — and the selection and
+at-mentions — go to the **active** one: the Claude Code terminal you focused or used last.
+The first action asks which one (the active one first); after that the status bar shows
+*→ Claude Code in t2* — click it (or **Claude: Choose Claude Code Terminal…**) to pick
+another. Clicking into another Claude Code terminal makes that one active.
+
+**Mention Selection** only adds the reference to Claude Code's input (it sends no
+question, so there is nothing to submit) — type your question there and press Enter.
 
 Changed files reload in the editor by themselves when Claude Code edits them.
 
@@ -136,5 +158,9 @@ be used in such `when` clauses ([Key bindings](keybindings.md)).
 | `claude.prompt_presets` | the five above | the presets of the Claude menu |
 | `claude.ask_template` | `About {target} in {path} (lines {lines}): ` | the prompt box's starting text |
 | `claude.focus_terminal` | `true` | after sending, the keyboard focus goes to the Claude Code terminal |
+| `claude.auto_submit` | `true` | submit the prompt (paste + Enter); `false` = only paste it |
+| `claude.reference` | `true` | start the prompt with `@path#L12-30` |
+| `claude.broadcast_selection` | `false` | with several Claude Code terminals, send the selection to all of them |
+| `terminal.claude.queue_timeout_s` | `300` | how long a prompt waits for a busy Claude Code |
 
 All settings: [reference](reference/settings.md#claude).

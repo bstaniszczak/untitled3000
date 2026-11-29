@@ -38,7 +38,13 @@ third-party editors, so re-check these when the pinned version changes:
   ``~/.claude/ide`` is always scanned. A ``claude`` inside WSL also scans
   ``$USERPROFILE/.claude/ide`` (converted to ``/mnt/<drive>/…``; asked from
   ``powershell.exe`` when the variable is missing) and ``/mnt/c/Users/*/.claude/ide``
-  (every Windows user, hard-coded ``/mnt/c``). Every ``*.lock`` file, newest first.
+  (every Windows user, hard-coded ``/mnt/c``). Every ``*.lock`` file, newest first
+  (re-read 2026-11-29: the bundle's ``ICo()``).
+* **What the model can use**: of the IDE's tools only ``getDiagnostics`` and
+  ``executeCode`` — every other ``mcp__ide__*`` tool is filtered out; ``openFile`` is never
+  called. ``openDiff`` is called by Claude Code itself in the permission question of an
+  Edit / Write (global config ``diffTool`` ``"auto"``, any connected IDE), followed by
+  ``close_tab`` after every answer (``docs/dev/claude-bridge.md``).
 * **Lock fields read**: ``workspaceFolders``, ``pid``, ``ideName`` (display only),
   ``transport`` (``"ws"`` → ``ws://<host>:<port>``, anything else → legacy SSE
   ``http://<host>:<port>/sse``), ``runningInWindows`` (``true`` = the IDE runs on Windows),

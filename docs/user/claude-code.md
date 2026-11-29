@@ -2,9 +2,10 @@
 
 Untitled 3000 works with [Claude Code](https://docs.anthropic.com/en/docs/claude-code) the
 way VS Code and the JetBrains IDEs do: Claude Code, running in the editor's terminal, is
-connected to the editor. It sees which file you are in and what you selected, it can open
-files and read your problems (diagnostics), and when it wants to change a file it shows the
-change in a **diff tab** first — you accept or reject it there.
+connected to the editor. It sees which file you are in and what you selected, it reads your
+problems (diagnostics), and when it asks for permission to change a file it shows the
+change in a **diff tab** — you accept or reject it there. File paths it prints in the
+terminal (`feeds/views.py:15`) open in the editor with **Ctrl+click**.
 
 The editor does not run Claude itself and does not talk to Anthropic: it hosts the real
 `claude` program, which keeps its own login and subscription. Everything between the editor
@@ -21,12 +22,47 @@ profile). The editor starts the project's *bridge* — a small local server that
 connects to — before `claude` starts, and tells it where to connect, so it is connected
 right away; you don't need `/ide`.
 
-- All Claude Code terminals of a project share its bridge. A project inside WSL
-  (`\\wsl.localhost\<distro>\…`) runs the distribution's own `claude`; it gets Linux paths
-  from the editor (see [WSL](#projects-inside-wsl)).
+- All Claude Code terminals of a project share its bridge; each one has its own connection
+  point (port and lock file), so the editor knows which Claude Code is which. A project
+  inside WSL (`\\wsl.localhost\<distro>\…`) runs the distribution's own `claude`; it gets
+  Linux paths from the editor (see [WSL](#projects-inside-wsl)).
 - The bridge stops when the project's last Claude Code terminal closes.
 - A `claude` you started yourself in another terminal can connect too, while the project's
-  bridge is running: type `/ide` in it and pick *Untitled 3000*.
+  bridge is running: type `/ide` in it and pick *Untitled 3000* (one entry per Claude Code
+  terminal of the project).
+
+### Several Claude Code terminals
+
+With two or more Claude Code terminals in a project, your selection and the at-mentions go
+to the **active** one only — the Claude Code terminal you clicked into (or that a Claude
+action used) last; the status bar shows it as *→ Claude Code in t2* (click: choose
+another). `claude.broadcast_selection: true` sends the selection to all of them.
+
+### Another Claude Code login or configuration (`CLAUDE_CONFIG_DIR`)
+
+Claude Code keeps its login and settings in `~/.claude` — or in the folder the variable
+`CLAUDE_CONFIG_DIR` names (e.g. an alias `claude-cp='CLAUDE_CONFIG_DIR=~/.claude-cp
+claude'`). The editor's Claude Code terminals get it from, first match wins:
+
+1. the profile's own `env` — e.g. a second profile in your user settings:
+
+   ```jsonc
+   "terminal": {"profiles": {"claude_cp": {
+     "name": "Claude Code (cp)", "kind": "claude", "command": ["claude"],
+     "env": {"CLAUDE_CONFIG_DIR": "~/.claude-cp"}
+   }}}
+   ```
+
+   (*Terminal: New Terminal… ▸ Claude Code (cp)*; `"terminal": {"claude_profile":
+   "claude_cp"}` in a project's `.untitled/project.json` makes it that project's Claude
+   Code);
+2. the project: `.untitled/project.json` → `{"claude": {"config_dir": "~/.claude-cp"}}`;
+3. the setting `claude.config_dir` (empty = Claude Code's default).
+
+`~` is the home folder **where claude runs**: your Windows profile folder for a Windows
+project, the Linux home inside the distribution for a project inside WSL. Claude Code
+finds the editor either way: it also looks into `~/.claude/ide` when `CLAUDE_CONFIG_DIR`
+is set, which is where the editor announces itself.
 
 ## The status bar
 
@@ -56,16 +92,32 @@ connected), **Restart Bridge** and **Close All Diff Tabs**.
 
 ## What Claude Code can do in the editor
 
-- **Open a file** — at a line, a range or a piece of text. The tab comes to the front, the
-  keyboard focus stays in the terminal.
-- **Save a file** you have open (when it asks for it, e.g. before running tests).
 - **Propose a change** — in a diff tab (below).
+- **Read the problems** the language servers found ("what problems does the IDE report?").
+
+**What it cannot do: open a file in the editor.** Claude Code 2.1.x gives its model only
+two of the editor's tools — the problems (`getDiagnostics`) and running code in a
+notebook; opening files, the list of tabs and saving are not offered to it at all (also
+in VS Code). So when you ask *"open views.py at line 15"*, Claude Code cannot do it through
+the editor; it may answer that it cannot, or try a program it knows (such as VS Code's
+`code -g`). Instead:
+
+- **Ctrl+click** a path it printed — `feeds/views.py:15`, `src/app.py:12:5`,
+  `File "…", line 42` — and the file opens in the editor at that line (see
+  [Terminal](terminal.md#file-links));
+- or Goto Anything (**Ctrl+P**) with `views.py:15`.
 
 ## Diff tabs: accept or reject
 
-When Claude Code wants to edit or create a file (and you have not allowed its edits
-automatically in Claude Code), the editor opens a tab named like
-`✻ [Claude Code] app.py (1a2b3c) ⧉`:
+When Claude Code **asks for permission** to edit or create a file, the editor opens a tab
+named like `✻ [Claude Code] app.py (1a2b3c) ⧉`, and Claude Code's terminal shows *Opened
+changes in Untitled 3000 ⧉*. This needs Claude Code's **Diff tool** set to `auto` (its
+default; `/config` → *Diff tool*). Claude Code shows no diff — neither here nor in its
+terminal — when it does not ask: edits allowed automatically are written at once. Claude
+Code 2.1.x **starts in *auto* mode** (*⏵⏵ auto mode on* under its input), where it decides
+itself which edits need no question; *accept edits* mode and allow rules in its settings
+skip the question too. To review every edit as a diff, switch to the default mode with
+**Shift+Tab** in Claude Code (until the mode line no longer says *auto* / *accept edits*). Answering the question in the terminal instead works too; the diff tab then closes.
 
 - a bar on top: *Claude Code proposes to change app.py*, the path, how many lines are added
   and removed, **Accept** and **Reject**;
@@ -128,3 +180,13 @@ connect to when the editor starts it.
 - **WSL: `Claude: unreachable`** — the reason is in Bridge Status… (e.g. the distribution
   has no network). Mirrored networking avoids most WSL problems.
 - **WSL: `Claude: blocked`** — the Windows firewall; see [Projects inside WSL](#projects-inside-wsl).
+- **Files or diffs open in VS Code** — Claude Code itself never opens VS Code for a
+  terminal connected to Untitled 3000: either its model ran `code …` as a command (it
+  cannot open files in the editor, see [above](#what-claude-code-can-do-in-the-editor) —
+  tell it to print the path instead, then Ctrl+click it), or something in your Claude Code
+  configuration does it (a hook in `~/.claude/settings.json`, `/config` → *Diff tool*).
+  The editor does not pass VS Code's or another IDE's terminal variables (`TERM_PROGRAM`,
+  `VSCODE_*` …) or those of a Claude Code session it was started from to its terminals,
+  so Claude Code does not think it runs inside VS Code.
+- **No diff tab for an edit** — Claude Code did not ask for permission (its mode is *accept
+  edits* / *auto*, or the edit was allowed by a rule), or its *Diff tool* is `terminal`.
