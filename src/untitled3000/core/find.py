@@ -6,7 +6,7 @@ which is what Scintilla uses.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 MAX_MATCHES = 100_000
 
@@ -43,6 +43,8 @@ class Match:
     end: int
     groups: tuple[str | None, ...] = ()
     text: str = ""
+    # the regex match itself (search context: lookarounds, named groups) for replacements
+    re_match: re.Match[str] | None = field(default=None, compare=False, repr=False)
 
 
 def find_all(
@@ -62,7 +64,7 @@ def find_all(
             continue  # skip repeated empty matches at the same spot
         s_b = prev_b + len(text[prev_c : m.start()].encode("utf-8"))
         e_b = s_b + len(m.group(0).encode("utf-8"))
-        out.append(Match(s_b, e_b, m.groups(), m.group(0)))
+        out.append(Match(s_b, e_b, m.groups(), m.group(0), m))
         prev_c, prev_b = m.end(), e_b
         if len(out) >= limit:
             break
@@ -94,9 +96,12 @@ def expand_replacement(query: FindQuery, m: Match, template: str) -> str:
     and ``$1``/``${name}``; literal mode inserts ``template`` as-is."""
     if not query.regex:
         return template
-    rx = query.compile()
-    # re-match the matched text to get a real re.Match for expand()
-    real = rx.fullmatch(m.text) if m.text else None
+    # the match from the search itself: re-matching only its text loses the context that
+    # lookarounds see, and with it which groups took part
+    real = m.re_match
+    if real is None:
+        rx = query.compile()
+        real = rx.fullmatch(m.text) if m.text else None
     py_template = _DOLLAR_GROUP.sub(lambda g: "\\g<" + g.group(1).strip("{}") + ">", template)
     if real is None:
         try:

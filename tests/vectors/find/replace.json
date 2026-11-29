@@ -246,6 +246,60 @@
         "template": "y"
       },
       "expected": []
+    },
+    {
+      "id": "lookbehind_decides_the_group",
+      "input": {
+        "text": "xa",
+        "query": {
+          "pattern": "(?:(?<=x)(a)|(a))",
+          "regex": true
+        },
+        "template": "[\\1|\\2]"
+      },
+      "expected": [
+        {
+          "start_utf8": 1,
+          "end_utf8": 2,
+          "replacement": "[a|]"
+        }
+      ]
+    },
+    {
+      "id": "named_group_with_lookahead",
+      "input": {
+        "text": "hi! yo",
+        "query": {
+          "pattern": "(?P<w>\\w+)(?=!)",
+          "regex": true
+        },
+        "template": "<\\g<w>>"
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 2,
+          "replacement": "<hi>"
+        }
+      ]
+    },
+    {
+      "id": "escapes_in_template_with_lookahead",
+      "input": {
+        "text": "a;b",
+        "query": {
+          "pattern": "\\w(?=;)",
+          "regex": true
+        },
+        "template": "\\g<0>\\n"
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 1,
+          "replacement": "a\n"
+        }
+      ]
     }
   ]
 }

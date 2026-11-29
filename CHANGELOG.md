@@ -25,6 +25,10 @@ minor versions may still change settings, commands and the plugin API.
   projects without a virtual environment stays 3.12.
 
 ### Fixed
+- **Replace with a regular expression** uses the match as the search found it: with
+  lookarounds the wrong group could be inserted (`(?:(?<=x)(a)|(a))` → `` instead of ``),
+  named groups came out empty and `
+` / `	` stayed literal.
 - **macOS: the physical Control key works in key bindings** as `super` (`super+r` is ⌃R).
   wxPython 4.3 reports it only as a raw Control key, so it was dropped and Control+R ran
   whatever plain `r` is bound to.
