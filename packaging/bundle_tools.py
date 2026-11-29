@@ -272,6 +272,20 @@ def _python_ignore(root: Path) -> Callable[[str, list[str]], set[str]]:
     return ignore
 
 
+def precompile_stdlib(exe: Path, out: Path) -> None:
+    """Byte-compile the bundled standard library (and pip) in place, macOS / Linux only.
+
+    macOS: the app bundle is signed; a ``__pycache__`` the interpreter writes into it later
+    (when it runs a user's project without a venv) would no longer match the signature.
+    Linux: the AppImage is read-only, so nothing is ever cached and every start would
+    compile again. ``unchecked-hash`` .pyc files are used without comparing the sources'
+    timestamps, which the copies into the dmg / Applications may change — so Python never
+    tries to rewrite them. (~18 MB unpacked for 3.12.)"""
+    lib = next((out / "lib").glob("python3.*"))
+    argv = [str(exe), "-I", "-m", "compileall", "-q", "-j", "0"]
+    _run([*argv, "--invalidation-mode", "unchecked-hash", str(lib)], cwd=out)
+
+
 def bundle_python(tools: Path, lic: Path, cache: Path) -> dict[str, Any]:
     uv = _uv()
     inst = cache / f"python-{OS}-{MACHINE}"
@@ -297,6 +311,8 @@ def bundle_python(tools: Path, lic: Path, cache: Path) -> dict[str, Any]:
     # Never `strip` these binaries: uv already installs the "stripped" builds, and binutils
     # 2.38 (Ubuntu 22.04) breaks their symbol versions even with --strip-debug.
     shutil.copytree(root, out, symlinks=True, ignore=_python_ignore(root))
+    if not IS_WIN:
+        precompile_stdlib(dst_exe, out)
     version = _run([str(dst_exe), "-c", "import sys; print(sys.version.split()[0])"])
     for name in ("LICENSE.txt", "LICENSE"):
         for f in [root / name, *(root / "lib").glob(f"python3.*/{name}")]:

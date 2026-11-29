@@ -243,3 +243,15 @@ def test_git_falls_back_to_the_bundled_mingit(
     # a configured git.path that does not exist is an error, never the bundle
     with pytest.raises(GitNotFound):
         GitRunner(str(tmp_path / "nope" / "git.exe")).executable()
+
+
+def test_bundled_stdlib_is_precompiled_with_unchecked_hashes() -> None:
+    """macOS / Linux: the bundled Python's stdlib is byte-compiled at build time with
+    ``unchecked-hash`` .pyc files, so the installed app never writes ``__pycache__`` into
+    its (signed / read-only) bundle — a write would break the macOS signature."""
+    text = (Path(__file__).resolve().parents[1] / "packaging" / "bundle_tools.py").read_text(
+        encoding="utf-8"
+    )
+    assert "def precompile_stdlib(" in text
+    assert '"--invalidation-mode", "unchecked-hash"' in text
+    assert "if not IS_WIN:\n        precompile_stdlib(dst_exe, out)" in text

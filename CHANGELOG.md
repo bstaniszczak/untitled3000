@@ -18,6 +18,9 @@ minor versions may still change settings, commands and the plugin API.
   dragging it to Applications, remove the download's quarantine flag once with
   `xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"` (see
   [Installing and updating](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/install.md#macos)).
+- The bundled Python's standard library comes precompiled on macOS and Linux, so the
+  installed app never writes bytecode into its own (signed / read-only) bundle, and the
+  bundled Python starts faster from the read-only AppImage.
 - **Git: Show Git Commands is readable for WSL projects**: each entry starts with the
   command itself (`glab api projects/…`, `git status …`) instead of the `wsl.exe -d … --cd …`
   part that pushed it out of sight; long commands are shortened in the middle. Below it:
