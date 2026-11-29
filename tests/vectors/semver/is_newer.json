@@ -1,0 +1,77 @@
+{
+  "description": "candidate is a higher version than current; false when either is not a version.",
+  "cases": [
+    {
+      "id": "newer",
+      "input": {
+        "candidate": "v1.2.0",
+        "current": "v1.1.9"
+      },
+      "expected": true
+    },
+    {
+      "id": "same_spelled_differently",
+      "input": {
+        "candidate": "v1.2.0",
+        "current": "1.2.0"
+      },
+      "expected": false
+    },
+    {
+      "id": "older",
+      "input": {
+        "candidate": "1.0.0",
+        "current": "1.0.1"
+      },
+      "expected": false
+    },
+    {
+      "id": "candidate_not_a_version",
+      "input": {
+        "candidate": "main",
+        "current": "v1.0.0"
+      },
+      "expected": false
+    },
+    {
+      "id": "current_not_a_version",
+      "input": {
+        "candidate": "v1.0.0",
+        "current": "main"
+      },
+      "expected": false
+    },
+    {
+      "id": "release_after_dev",
+      "input": {
+        "candidate": "v0.2.0",
+        "current": "0.2.0.dev0"
+      },
+      "expected": true
+    },
+    {
+      "id": "older_release_not_after_dev",
+      "input": {
+        "candidate": "v0.1.1",
+        "current": "0.2.0.dev0"
+      },
+      "expected": false
+    },
+    {
+      "id": "dev_after_dev",
+      "input": {
+        "candidate": "0.2.0.dev1",
+        "current": "0.2.0.dev0"
+      },
+      "expected": true
+    },
+    {
+      "id": "release_after_rc",
+      "input": {
+        "candidate": "1.0.0",
+        "current": "1.0.0-rc.2"
+      },
+      "expected": true
+    }
+  ]
+}

@@ -265,6 +265,53 @@ def selection_from_changes(inp: dict[str, Any]) -> Any:
     return [list(r) for r in selections_from_changes(changes)]
 
 
+# ------------------------------------------------------------------------------ semver
+
+
+def semver_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import semver
+
+    try:
+        v = semver.parse(inp["text"])
+    except semver.SemverError as e:
+        return {"error": _code(str(e), {"leading zero": "leading_zero", "": "invalid"})}
+    return {
+        "major": v.major,
+        "minor": v.minor,
+        "patch": v.patch,
+        "pre": list(v.pre),
+        "build": list(v.build),
+        "is_prerelease": v.is_prerelease,
+        "is_development": v.is_development,
+        "text": str(v),
+    }
+
+
+def semver_compare(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import semver
+
+    a, b = semver.parse(inp["a"]), semver.parse(inp["b"])
+    return -1 if a < b else 1 if a > b else 0
+
+
+def semver_sort(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import semver
+
+    return sorted(inp["versions"], key=semver.parse)
+
+
+def semver_newest(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import semver
+
+    return semver.newest(inp["tags"], include_prerelease=inp.get("include_prerelease", False))
+
+
+def semver_is_newer(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import semver
+
+    return semver.is_newer(inp["candidate"], inp["current"])
+
+
 # ------------------------------------------------------------------------------ positions
 
 
@@ -360,6 +407,90 @@ def textpos_span(inp: dict[str, Any]) -> Any:
     return span.contains(_to_pos(inp["pos"]), inclusive_end=inp["inclusive_end"])
 
 
+# ------------------------------------------------------------------------------ plugin_manifest
+
+
+def plugin_manifest_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import ManifestError, parse_manifest
+
+    try:
+        m = parse_manifest(inp["manifest"])
+    except ManifestError as e:
+        return {"problems": e.problems}
+    return {
+        "name": m.name,
+        "version": m.version,
+        "entry_module": m.entry_module,
+        "entry_function": m.entry_function,
+        "title": m.title,
+        "description": m.description,
+        "author": m.author,
+        "min_editor_version": m.min_editor_version,
+        "activation": [str(e) for e in m.activation],
+        "commands": [
+            {
+                "id": c.id,
+                "title": c.title,
+                "description": c.description,
+                "kind": c.kind,
+                "when": c.when,
+            }
+            for c in m.commands
+        ],
+        "keymap": [
+            {"keys": list(k.keys), "command": k.command, "args": dict(k.args), "when": k.when}
+            for k in m.keymap
+        ],
+        "setting_defaults": m.setting_defaults(),
+        "menu": [
+            {"menu": e.menu, "command": e.command, "args": dict(e.args), "caption": e.caption}
+            for e in m.menu
+        ],
+        "warnings": list(m.warnings),
+    }
+
+
+def plugin_manifest_activation(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import parse_activation, parse_manifest
+
+    if "event" in inp:
+        try:
+            e = parse_activation(inp["event"])
+        except ValueError:
+            return {"error": "unknown_activation_event"}
+        return {"kind": e.kind, "arg": e.arg}
+    m = parse_manifest(inp["manifest"])
+    if inp["kind"] == "on_startup" and "arg" not in inp:
+        return m.activates_on_startup()
+    return m.activates_on(inp["kind"], inp.get("arg", ""))
+
+
+def plugin_manifest_compatible(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import check_compatible, parse_manifest
+
+    m = parse_manifest(
+        {
+            "name": "p",
+            "version": "1.0.0",
+            "entry": "m:f",
+            "min_editor_version": inp["min_editor_version"],
+        }
+    )
+    return check_compatible(m, inp["editor_version"])
+
+
+def plugin_manifest_menu(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import MenuContribution, merge_menu, order_menus
+
+    if "contributions" not in inp:
+        return order_menus(inp["spec"])
+    contribs = [
+        MenuContribution(c["menu"], c["command"], c.get("args", {}), c.get("caption"))
+        for c in inp["contributions"]
+    ]
+    return merge_menu(inp["spec"], contribs)
+
+
 # ------------------------------------------------------------------------------ find
 
 _FIND_ERRORS = {
@@ -440,6 +571,11 @@ ADAPTERS: dict[str, Adapter] = {
     "selection/find_all": selection_find_all,
     "selection/steps": selection_steps,
     "selection/from_changes": selection_from_changes,
+    "semver/parse": semver_parse,
+    "semver/compare": semver_compare,
+    "semver/sort": semver_sort,
+    "semver/newest": semver_newest,
+    "semver/is_newer": semver_is_newer,
     "positions/length": positions_length,
     "positions/convert": positions_convert,
     "positions/advance": positions_advance,
@@ -450,6 +586,10 @@ ADAPTERS: dict[str, Adapter] = {
     "textpos/advance": textpos_advance,
     "textpos/lsp": textpos_lsp,
     "textpos/span": textpos_span,
+    "plugin_manifest/parse": plugin_manifest_parse,
+    "plugin_manifest/activation": plugin_manifest_activation,
+    "plugin_manifest/compatible": plugin_manifest_compatible,
+    "plugin_manifest/menu": plugin_manifest_menu,
     "find/find_all": find_find_all,
     "find/next_match": find_next_match,
     "find/replace": find_replace,

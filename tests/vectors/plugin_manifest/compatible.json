@@ -1,0 +1,46 @@
+{
+  "description": "min_editor_version check: null when the editor is new enough, else the reason shown to the user.",
+  "cases": [
+    {
+      "id": "too_old",
+      "input": {
+        "min_editor_version": "2.0.0",
+        "editor_version": "0.0.1"
+      },
+      "expected": "needs Untitled 3000 2.0.0 or newer (this is 0.0.1)"
+    },
+    {
+      "id": "equal",
+      "input": {
+        "min_editor_version": "2.0.0",
+        "editor_version": "2.0.0"
+      },
+      "expected": null
+    },
+    {
+      "id": "newer",
+      "input": {
+        "min_editor_version": "0.1.0",
+        "editor_version": "0.2.2"
+      },
+      "expected": null
+    },
+    {
+      "id": "dev_build_before_release",
+      "description": "A development build is older than its release",
+      "input": {
+        "min_editor_version": "0.2.0",
+        "editor_version": "0.2.0.dev0"
+      },
+      "expected": "needs Untitled 3000 0.2.0 or newer (this is 0.2.0-dev.0)"
+    },
+    {
+      "id": "v_prefix",
+      "input": {
+        "min_editor_version": "v0.1.0",
+        "editor_version": "0.1.0"
+      },
+      "expected": null
+    }
+  ]
+}

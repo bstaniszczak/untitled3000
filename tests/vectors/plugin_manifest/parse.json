@@ -1,0 +1,959 @@
+{
+  "description": "plugin.json validation. A valid manifest → its parsed contents (keys normalised, setting_defaults as a tree under the plugin's name, unknown keys as warnings); an invalid one → problems: every problem found, in order, with its message (quoted values are shown as in the messages, between single quotes).",
+  "cases": [
+    {
+      "id": "full",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.2.0",
+          "entry": "main:activate",
+          "min_editor_version": "0.0.1",
+          "activation": [
+            "on_startup",
+            "on_command:demo.go",
+            "on_syntax:python"
+          ],
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.go",
+                "title": "Demo: Go",
+                "kind": "text",
+                "description": "Go."
+              },
+              {
+                "id": "demo.hidden"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "Ctrl+Alt+G"
+                ],
+                "command": "demo.go",
+                "when": "editor_focus"
+              }
+            ],
+            "settings": {
+              "colour": {
+                "default": "red",
+                "description": "a colour"
+              },
+              "deep.flag": {
+                "default": true
+              }
+            },
+            "menu": [
+              {
+                "menu": "&Edit",
+                "command": "demo.go",
+                "caption": "Go!"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "name": "demo",
+        "version": "1.2.0",
+        "entry_module": "main",
+        "entry_function": "activate",
+        "title": "demo",
+        "description": "",
+        "author": "",
+        "min_editor_version": "0.0.1",
+        "activation": [
+          "on_startup",
+          "on_command:demo.go",
+          "on_syntax:python"
+        ],
+        "commands": [
+          {
+            "id": "demo.go",
+            "title": "Demo: Go",
+            "description": "Go.",
+            "kind": "text",
+            "when": null
+          },
+          {
+            "id": "demo.hidden",
+            "title": null,
+            "description": null,
+            "kind": "window",
+            "when": null
+          }
+        ],
+        "keymap": [
+          {
+            "keys": [
+              "ctrl+alt+g"
+            ],
+            "command": "demo.go",
+            "args": {},
+            "when": "editor_focus"
+          }
+        ],
+        "setting_defaults": {
+          "demo": {
+            "colour": "red",
+            "deep": {
+              "flag": true
+            }
+          }
+        },
+        "menu": [
+          {
+            "menu": "Edit",
+            "command": "demo.go",
+            "args": {},
+            "caption": "Go!"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "id": "minimal",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run"
+        }
+      },
+      "expected": {
+        "name": "demo",
+        "version": "1.0.0",
+        "entry_module": "pkg.mod",
+        "entry_function": "run",
+        "title": "demo",
+        "description": "",
+        "author": "",
+        "min_editor_version": "0.0.0",
+        "activation": [],
+        "commands": [],
+        "keymap": [],
+        "setting_defaults": {},
+        "menu": [],
+        "warnings": []
+      }
+    },
+    {
+      "id": "display_name_is_title",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "display_name": "Demo Plugin",
+          "author": "Me",
+          "description": "Does things"
+        }
+      },
+      "expected": {
+        "name": "demo",
+        "version": "1.0.0",
+        "entry_module": "pkg.mod",
+        "entry_function": "run",
+        "title": "Demo Plugin",
+        "description": "Does things",
+        "author": "Me",
+        "min_editor_version": "0.0.0",
+        "activation": [],
+        "commands": [],
+        "keymap": [],
+        "setting_defaults": {},
+        "menu": [],
+        "warnings": []
+      }
+    },
+    {
+      "id": "unknown_keys_are_warnings",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.2.0",
+          "entry": "main:activate",
+          "min_editor_version": "0.0.1",
+          "activation": [
+            "on_startup",
+            "on_command:demo.go",
+            "on_syntax:python"
+          ],
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.go",
+                "title": "Demo: Go",
+                "kind": "text",
+                "description": "Go."
+              },
+              {
+                "id": "demo.hidden"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "Ctrl+Alt+G"
+                ],
+                "command": "demo.go",
+                "when": "editor_focus"
+              }
+            ],
+            "settings": {
+              "colour": {
+                "default": "red",
+                "description": "a colour"
+              },
+              "deep.flag": {
+                "default": true
+              }
+            },
+            "menu": [
+              {
+                "menu": "&Edit",
+                "command": "demo.go",
+                "caption": "Go!"
+              }
+            ],
+            "themes": []
+          },
+          "homepage": "https://x"
+        }
+      },
+      "expected": {
+        "name": "demo",
+        "version": "1.2.0",
+        "entry_module": "main",
+        "entry_function": "activate",
+        "title": "demo",
+        "description": "",
+        "author": "",
+        "min_editor_version": "0.0.1",
+        "activation": [
+          "on_startup",
+          "on_command:demo.go",
+          "on_syntax:python"
+        ],
+        "commands": [
+          {
+            "id": "demo.go",
+            "title": "Demo: Go",
+            "description": "Go.",
+            "kind": "text",
+            "when": null
+          },
+          {
+            "id": "demo.hidden",
+            "title": null,
+            "description": null,
+            "kind": "window",
+            "when": null
+          }
+        ],
+        "keymap": [
+          {
+            "keys": [
+              "ctrl+alt+g"
+            ],
+            "command": "demo.go",
+            "args": {},
+            "when": "editor_focus"
+          }
+        ],
+        "setting_defaults": {
+          "demo": {
+            "colour": "red",
+            "deep": {
+              "flag": true
+            }
+          }
+        },
+        "menu": [
+          {
+            "menu": "Edit",
+            "command": "demo.go",
+            "args": {},
+            "caption": "Go!"
+          }
+        ],
+        "warnings": [
+          "unknown key 'homepage' ignored",
+          "unknown contribution 'themes' ignored"
+        ]
+      }
+    },
+    {
+      "id": "schema_key_allowed",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "$schema": "https://example.invalid/plugin.schema.json"
+        }
+      },
+      "expected": {
+        "name": "demo",
+        "version": "1.0.0",
+        "entry_module": "pkg.mod",
+        "entry_function": "run",
+        "title": "demo",
+        "description": "",
+        "author": "",
+        "min_editor_version": "0.0.0",
+        "activation": [],
+        "commands": [],
+        "keymap": [],
+        "setting_defaults": {},
+        "menu": [],
+        "warnings": []
+      }
+    },
+    {
+      "id": "not_an_object",
+      "input": {
+        "manifest": [
+          1,
+          2
+        ]
+      },
+      "expected": {
+        "problems": [
+          "the manifest must be a JSON object"
+        ]
+      }
+    },
+    {
+      "id": "empty_object",
+      "input": {
+        "manifest": {}
+      },
+      "expected": {
+        "problems": [
+          "'name' '' must be lower case letters, digits and _ (starting with a letter)",
+          "'version' '' is not a semantic version (x.y.z)",
+          "'entry' '' must look like 'module:function'"
+        ]
+      }
+    },
+    {
+      "id": "every_problem_at_once",
+      "input": {
+        "manifest": {
+          "name": "Bad Name",
+          "version": "one",
+          "entry": "nope",
+          "min_editor_version": "0.0.1",
+          "activation": [
+            "x"
+          ],
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.go",
+                "title": "Demo: Go",
+                "kind": "text",
+                "description": "Go."
+              },
+              {
+                "id": "demo.hidden"
+              },
+              {
+                "id": "NoDot",
+                "kind": "weird"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "Ctrl+Alt+G"
+                ],
+                "command": "demo.go",
+                "when": "editor_focus"
+              },
+              {
+                "keys": [
+                  "hyper+x"
+                ],
+                "command": "demo.go"
+              }
+            ],
+            "settings": {
+              "colour": {
+                "default": "red",
+                "description": "a colour"
+              },
+              "deep.flag": {
+                "default": true
+              },
+              "Bad Key": {
+                "default": 1
+              },
+              "nodefault": {
+                "description": "x"
+              }
+            },
+            "menu": [
+              {
+                "menu": "&Edit",
+                "command": "demo.go",
+                "caption": "Go!"
+              },
+              {
+                "command": "demo.go"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "'name' 'Bad Name' must be lower case letters, digits and _ (starting with a letter)",
+          "'version' 'one' is not a semantic version (x.y.z)",
+          "'entry' 'nope' must look like 'module:function'",
+          "unknown activation event 'x' (on_startup, on_command:<id>, on_syntax:<name>)",
+          "commands[2]: id 'NoDot' must look like 'area.verb_object'",
+          "commands[2]: 'kind' must be one of application, window, text",
+          "keymap[1]: unknown modifier 'hyper' in 'hyper+x'",
+          "settings['Bad Key']: key must be lower case words separated by dots",
+          "settings['nodefault']: must be an object with a \"default\" (and a \"description\")",
+          "menu[1]: needs 'menu' (e.g. \"Edit\") and 'command'"
+        ]
+      }
+    },
+    {
+      "id": "duplicate_command_and_bad_when",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.2.0",
+          "entry": "main:activate",
+          "min_editor_version": "0.0.1",
+          "activation": [
+            "on_startup",
+            "on_command:demo.go",
+            "on_syntax:python"
+          ],
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.go",
+                "title": "Demo: Go",
+                "kind": "text",
+                "description": "Go."
+              },
+              {
+                "id": "demo.hidden"
+              },
+              {
+                "id": "demo.go"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "Ctrl+Alt+G"
+                ],
+                "command": "demo.go",
+                "when": "editor_focus &&"
+              }
+            ],
+            "settings": {
+              "colour": {
+                "default": "red",
+                "description": "a colour"
+              },
+              "deep.flag": {
+                "default": true
+              }
+            },
+            "menu": [
+              {
+                "menu": "&Edit",
+                "command": "demo.go",
+                "caption": "Go!"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "commands[2]: duplicate command id 'demo.go'",
+          "keymap[0]: unexpected end of 'editor_focus &&'"
+        ]
+      }
+    },
+    {
+      "id": "name_rules",
+      "input": {
+        "manifest": {
+          "name": "9lives",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run"
+        }
+      },
+      "expected": {
+        "problems": [
+          "'name' '9lives' must be lower case letters, digits and _ (starting with a letter)"
+        ]
+      }
+    },
+    {
+      "id": "name_too_long",
+      "input": {
+        "manifest": {
+          "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run"
+        }
+      },
+      "expected": {
+        "problems": [
+          "'name' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' must be lower case letters, digits and _ (starting with a letter)"
+        ]
+      }
+    },
+    {
+      "id": "name_max_length",
+      "input": {
+        "manifest": {
+          "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run"
+        }
+      },
+      "expected": {
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "version": "1.0.0",
+        "entry_module": "pkg.mod",
+        "entry_function": "run",
+        "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "description": "",
+        "author": "",
+        "min_editor_version": "0.0.0",
+        "activation": [],
+        "commands": [],
+        "keymap": [],
+        "setting_defaults": {},
+        "menu": [],
+        "warnings": []
+      }
+    },
+    {
+      "id": "name_not_a_string",
+      "input": {
+        "manifest": {
+          "name": 5,
+          "version": "1.0.0",
+          "entry": "pkg.mod:run"
+        }
+      },
+      "expected": {
+        "problems": [
+          "'name' must be a string",
+          "'name' '' must be lower case letters, digits and _ (starting with a letter)"
+        ]
+      }
+    },
+    {
+      "id": "version_v_prefix",
+      "description": "A v prefix is a valid semantic version",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "v1.0.0",
+          "entry": "pkg.mod:run"
+        }
+      },
+      "expected": {
+        "name": "demo",
+        "version": "v1.0.0",
+        "entry_module": "pkg.mod",
+        "entry_function": "run",
+        "title": "demo",
+        "description": "",
+        "author": "",
+        "min_editor_version": "0.0.0",
+        "activation": [],
+        "commands": [],
+        "keymap": [],
+        "setting_defaults": {},
+        "menu": [],
+        "warnings": []
+      }
+    },
+    {
+      "id": "version_prerelease",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0-rc.1",
+          "entry": "pkg.mod:run"
+        }
+      },
+      "expected": {
+        "name": "demo",
+        "version": "1.0.0-rc.1",
+        "entry_module": "pkg.mod",
+        "entry_function": "run",
+        "title": "demo",
+        "description": "",
+        "author": "",
+        "min_editor_version": "0.0.0",
+        "activation": [],
+        "commands": [],
+        "keymap": [],
+        "setting_defaults": {},
+        "menu": [],
+        "warnings": []
+      }
+    },
+    {
+      "id": "entry_dotted_module",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "a.b.c:f"
+        }
+      },
+      "expected": {
+        "name": "demo",
+        "version": "1.0.0",
+        "entry_module": "a.b.c",
+        "entry_function": "f",
+        "title": "demo",
+        "description": "",
+        "author": "",
+        "min_editor_version": "0.0.0",
+        "activation": [],
+        "commands": [],
+        "keymap": [],
+        "setting_defaults": {},
+        "menu": [],
+        "warnings": []
+      }
+    },
+    {
+      "id": "entry_bad",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "a.b"
+        }
+      },
+      "expected": {
+        "problems": [
+          "'entry' 'a.b' must look like 'module:function'"
+        ]
+      }
+    },
+    {
+      "id": "min_editor_version_bad",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "min_editor_version": "soon"
+        }
+      },
+      "expected": {
+        "problems": [
+          "'min_editor_version' 'soon' is not a semantic version"
+        ]
+      }
+    },
+    {
+      "id": "activation_not_a_list",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "activation": "on_startup"
+        }
+      },
+      "expected": {
+        "problems": [
+          "'activation' must be a list of strings"
+        ]
+      }
+    },
+    {
+      "id": "activation_not_a_string",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "activation": [
+            3
+          ]
+        }
+      },
+      "expected": {
+        "problems": [
+          "activation event 3 must be a string"
+        ]
+      }
+    },
+    {
+      "id": "contributes_not_an_object",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "contributes": []
+        }
+      },
+      "expected": {
+        "problems": [
+          "'contributes' must be an object"
+        ]
+      }
+    },
+    {
+      "id": "contribution_types",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "contributes": {
+            "commands": {},
+            "keymap": {},
+            "settings": [],
+            "menu": {}
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "'contributes.commands' must be a list",
+          "'contributes.keymap' must be a list",
+          "'contributes.settings' must be an object",
+          "'contributes.menu' must be a list"
+        ]
+      }
+    },
+    {
+      "id": "command_fields",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "contributes": {
+            "commands": [
+              "demo.x",
+              {
+                "id": "demo.a",
+                "title": 1,
+                "description": 2,
+                "when": 3
+              },
+              {
+                "id": "demo.b",
+                "kind": "application",
+                "when": "a == "
+              },
+              {
+                "id": "demo.c",
+                "kind": "window",
+                "when": "editor_focus"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "commands[0]: must be an object",
+          "commands[1]: 'title' must be a string",
+          "commands[1]: 'description' must be a string",
+          "commands[1]: 'when' must be a string",
+          "commands[2]: expected token in 'a == '"
+        ]
+      }
+    },
+    {
+      "id": "keymap_fields",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "contributes": {
+            "keymap": [
+              "ctrl+x",
+              {
+                "keys": [],
+                "command": "demo.a"
+              },
+              {
+                "keys": [
+                  "f5"
+                ]
+              },
+              {
+                "keys": [
+                  "f6"
+                ],
+                "command": "demo.a",
+                "args": []
+              },
+              {
+                "keys": [
+                  "ctrl+"
+                ],
+                "command": "demo.a"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "keymap[0]: must be an object",
+          "keymap[1]: 'keys' must be a non-empty list of strings",
+          "keymap[2]: 'command' is missing",
+          "keymap[3]: 'args' must be an object",
+          "keymap[4]: bad key: 'ctrl+'"
+        ]
+      }
+    },
+    {
+      "id": "settings_fields",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "contributes": {
+            "settings": {
+              "ok.key": {
+                "default": [
+                  1,
+                  2
+                ],
+                "description": "a list"
+              },
+              "Bad": {
+                "default": 1
+              },
+              "x": 5,
+              "y": {
+                "default": null,
+                "description": 7
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "settings['Bad']: key must be lower case words separated by dots",
+          "settings['x']: must be an object with a \"default\" (and a \"description\")",
+          "settings['y']: 'description' must be a string"
+        ]
+      }
+    },
+    {
+      "id": "settings_ok",
+      "description": "A null default is a value",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "contributes": {
+            "settings": {
+              "a.b.c": {
+                "default": 1
+              },
+              "a.d": {
+                "default": null
+              },
+              "_private": {
+                "default": "x"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "name": "demo",
+        "version": "1.0.0",
+        "entry_module": "pkg.mod",
+        "entry_function": "run",
+        "title": "demo",
+        "description": "",
+        "author": "",
+        "min_editor_version": "0.0.0",
+        "activation": [],
+        "commands": [],
+        "keymap": [],
+        "setting_defaults": {
+          "demo": {
+            "a": {
+              "b": {
+                "c": 1
+              },
+              "d": null
+            },
+            "_private": "x"
+          }
+        },
+        "menu": [],
+        "warnings": []
+      }
+    },
+    {
+      "id": "menu_fields",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "contributes": {
+            "menu": [
+              "Edit",
+              {
+                "menu": "&&",
+                "command": "demo.a"
+              },
+              {
+                "menu": "Tools",
+                "command": "demo.a",
+                "args": [],
+                "caption": 5
+              },
+              {
+                "menu": " &View ",
+                "command": "demo.b",
+                "args": {
+                  "x": 1
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "menu[0]: must be an object",
+          "menu[1]: needs 'menu' (e.g. \"Edit\") and 'command'",
+          "menu[2]: 'args' must be an object",
+          "menu[2]: 'caption' must be a string"
+        ]
+      }
+    }
+  ]
+}

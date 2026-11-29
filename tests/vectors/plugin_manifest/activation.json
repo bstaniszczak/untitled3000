@@ -1,0 +1,436 @@
+{
+  "description": "Activation events: event → {kind, arg} (on_startup, on_command:<id>, on_syntax:<name>) or {error: unknown_activation_event}; manifest + kind (+ arg) → whether that editor event activates the plugin (a contributed command always activates it on its first run; kind on_startup without arg asks for startup activation).",
+  "cases": [
+    {
+      "id": "event_startup",
+      "input": {
+        "event": "on_startup"
+      },
+      "expected": {
+        "kind": "on_startup",
+        "arg": ""
+      }
+    },
+    {
+      "id": "event_command",
+      "input": {
+        "event": "on_command:demo.go"
+      },
+      "expected": {
+        "kind": "on_command",
+        "arg": "demo.go"
+      }
+    },
+    {
+      "id": "event_syntax",
+      "input": {
+        "event": "on_syntax:python"
+      },
+      "expected": {
+        "kind": "on_syntax",
+        "arg": "python"
+      }
+    },
+    {
+      "id": "event_arg_with_colon",
+      "input": {
+        "event": "on_command:a:b"
+      },
+      "expected": {
+        "kind": "on_command",
+        "arg": "a:b"
+      }
+    },
+    {
+      "id": "event_unknown",
+      "input": {
+        "event": "on_tuesday"
+      },
+      "expected": {
+        "error": "unknown_activation_event"
+      }
+    },
+    {
+      "id": "event_missing_arg",
+      "input": {
+        "event": "on_command:"
+      },
+      "expected": {
+        "error": "unknown_activation_event"
+      }
+    },
+    {
+      "id": "event_syntax_without_arg",
+      "input": {
+        "event": "on_syntax"
+      },
+      "expected": {
+        "error": "unknown_activation_event"
+      }
+    },
+    {
+      "id": "event_startup_with_arg",
+      "input": {
+        "event": "on_startup:x"
+      },
+      "expected": {
+        "error": "unknown_activation_event"
+      }
+    },
+    {
+      "id": "event_bare_word",
+      "input": {
+        "event": "startup"
+      },
+      "expected": {
+        "error": "unknown_activation_event"
+      }
+    },
+    {
+      "id": "syntax_listed",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.2.0",
+          "entry": "main:activate",
+          "min_editor_version": "0.0.1",
+          "activation": [
+            "on_syntax:markdown"
+          ],
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.go",
+                "title": "Demo: Go",
+                "kind": "text",
+                "description": "Go."
+              },
+              {
+                "id": "demo.hidden"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "Ctrl+Alt+G"
+                ],
+                "command": "demo.go",
+                "when": "editor_focus"
+              }
+            ],
+            "settings": {
+              "colour": {
+                "default": "red",
+                "description": "a colour"
+              },
+              "deep.flag": {
+                "default": true
+              }
+            },
+            "menu": [
+              {
+                "menu": "&Edit",
+                "command": "demo.go",
+                "caption": "Go!"
+              }
+            ]
+          }
+        },
+        "kind": "on_syntax",
+        "arg": "markdown"
+      },
+      "expected": true
+    },
+    {
+      "id": "syntax_not_listed",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.2.0",
+          "entry": "main:activate",
+          "min_editor_version": "0.0.1",
+          "activation": [
+            "on_syntax:markdown"
+          ],
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.go",
+                "title": "Demo: Go",
+                "kind": "text",
+                "description": "Go."
+              },
+              {
+                "id": "demo.hidden"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "Ctrl+Alt+G"
+                ],
+                "command": "demo.go",
+                "when": "editor_focus"
+              }
+            ],
+            "settings": {
+              "colour": {
+                "default": "red",
+                "description": "a colour"
+              },
+              "deep.flag": {
+                "default": true
+              }
+            },
+            "menu": [
+              {
+                "menu": "&Edit",
+                "command": "demo.go",
+                "caption": "Go!"
+              }
+            ]
+          }
+        },
+        "kind": "on_syntax",
+        "arg": "python"
+      },
+      "expected": false
+    },
+    {
+      "id": "contributed_command",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.2.0",
+          "entry": "main:activate",
+          "min_editor_version": "0.0.1",
+          "activation": [
+            "on_syntax:markdown"
+          ],
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.go",
+                "title": "Demo: Go",
+                "kind": "text",
+                "description": "Go."
+              },
+              {
+                "id": "demo.hidden"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "Ctrl+Alt+G"
+                ],
+                "command": "demo.go",
+                "when": "editor_focus"
+              }
+            ],
+            "settings": {
+              "colour": {
+                "default": "red",
+                "description": "a colour"
+              },
+              "deep.flag": {
+                "default": true
+              }
+            },
+            "menu": [
+              {
+                "menu": "&Edit",
+                "command": "demo.go",
+                "caption": "Go!"
+              }
+            ]
+          }
+        },
+        "kind": "on_command",
+        "arg": "demo.hidden"
+      },
+      "expected": true
+    },
+    {
+      "id": "other_command",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.2.0",
+          "entry": "main:activate",
+          "min_editor_version": "0.0.1",
+          "activation": [
+            "on_syntax:markdown"
+          ],
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.go",
+                "title": "Demo: Go",
+                "kind": "text",
+                "description": "Go."
+              },
+              {
+                "id": "demo.hidden"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "Ctrl+Alt+G"
+                ],
+                "command": "demo.go",
+                "when": "editor_focus"
+              }
+            ],
+            "settings": {
+              "colour": {
+                "default": "red",
+                "description": "a colour"
+              },
+              "deep.flag": {
+                "default": true
+              }
+            },
+            "menu": [
+              {
+                "menu": "&Edit",
+                "command": "demo.go",
+                "caption": "Go!"
+              }
+            ]
+          }
+        },
+        "kind": "on_command",
+        "arg": "other.cmd"
+      },
+      "expected": false
+    },
+    {
+      "id": "listed_command_not_contributed",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "activation": [
+            "on_command:x.y"
+          ]
+        },
+        "kind": "on_command",
+        "arg": "x.y"
+      },
+      "expected": true
+    },
+    {
+      "id": "no_startup",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.2.0",
+          "entry": "main:activate",
+          "min_editor_version": "0.0.1",
+          "activation": [
+            "on_syntax:markdown"
+          ],
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.go",
+                "title": "Demo: Go",
+                "kind": "text",
+                "description": "Go."
+              },
+              {
+                "id": "demo.hidden"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "Ctrl+Alt+G"
+                ],
+                "command": "demo.go",
+                "when": "editor_focus"
+              }
+            ],
+            "settings": {
+              "colour": {
+                "default": "red",
+                "description": "a colour"
+              },
+              "deep.flag": {
+                "default": true
+              }
+            },
+            "menu": [
+              {
+                "menu": "&Edit",
+                "command": "demo.go",
+                "caption": "Go!"
+              }
+            ]
+          }
+        },
+        "kind": "on_startup"
+      },
+      "expected": false
+    },
+    {
+      "id": "startup",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.2.0",
+          "entry": "main:activate",
+          "min_editor_version": "0.0.1",
+          "activation": [
+            "on_startup",
+            "on_command:demo.go",
+            "on_syntax:python"
+          ],
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.go",
+                "title": "Demo: Go",
+                "kind": "text",
+                "description": "Go."
+              },
+              {
+                "id": "demo.hidden"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "Ctrl+Alt+G"
+                ],
+                "command": "demo.go",
+                "when": "editor_focus"
+              }
+            ],
+            "settings": {
+              "colour": {
+                "default": "red",
+                "description": "a colour"
+              },
+              "deep.flag": {
+                "default": true
+              }
+            },
+            "menu": [
+              {
+                "menu": "&Edit",
+                "command": "demo.go",
+                "caption": "Go!"
+              }
+            ]
+          }
+        },
+        "kind": "on_startup"
+      },
+      "expected": true
+    }
+  ]
+}

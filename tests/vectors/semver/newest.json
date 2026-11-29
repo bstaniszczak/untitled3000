@@ -1,0 +1,91 @@
+{
+  "description": "The tag with the highest version; tags that are not versions are skipped, so are pre-releases unless include_prerelease; two spellings of one version: the first listed wins. null when there is none.",
+  "cases": [
+    {
+      "id": "skips_prereleases",
+      "input": {
+        "tags": [
+          "latest",
+          "v1.2.0",
+          "v1.10.0",
+          "v2.0.0-rc.1",
+          "1.9.9",
+          "release-2024"
+        ]
+      },
+      "expected": "v1.10.0"
+    },
+    {
+      "id": "with_prereleases",
+      "input": {
+        "tags": [
+          "latest",
+          "v1.2.0",
+          "v1.10.0",
+          "v2.0.0-rc.1",
+          "1.9.9",
+          "release-2024"
+        ],
+        "include_prerelease": true
+      },
+      "expected": "v2.0.0-rc.1"
+    },
+    {
+      "id": "no_versions",
+      "input": {
+        "tags": [
+          "latest",
+          "main"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "empty",
+      "input": {
+        "tags": []
+      },
+      "expected": null
+    },
+    {
+      "id": "first_spelling_wins",
+      "input": {
+        "tags": [
+          "v1.0.0",
+          "1.0.0"
+        ]
+      },
+      "expected": "v1.0.0"
+    },
+    {
+      "id": "first_spelling_wins_reversed",
+      "input": {
+        "tags": [
+          "1.0.0",
+          "v1.0.0"
+        ]
+      },
+      "expected": "1.0.0"
+    },
+    {
+      "id": "only_prereleases",
+      "input": {
+        "tags": [
+          "v1.0.0-rc.1",
+          "v1.0.0-beta"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "dev_is_a_prerelease",
+      "input": {
+        "tags": [
+          "0.2.0.dev0",
+          "0.1.0"
+        ]
+      },
+      "expected": "0.1.0"
+    }
+  ]
+}
