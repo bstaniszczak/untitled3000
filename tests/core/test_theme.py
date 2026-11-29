@@ -35,3 +35,88 @@ def test_missing_ui_colour_with_fallback() -> None:
     assert t.color("x", "#000000") == "#000000"
     with pytest.raises(KeyError):
         t.color("x")
+
+
+# -- the built-in themes ------------------------------------------------------------------------
+THEMES_DIR = package_data_dir() / "themes"
+
+
+def _lum(h: str) -> float:
+    out = []
+    for i in (1, 3, 5):
+        c = int(h[i : i + 2], 16) / 255
+        out.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]
+
+
+def contrast(a: str, b: str) -> float:
+    """WCAG contrast ratio of two #rrggbb colours."""
+    hi, lo = sorted((_lum(a), _lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_light_theme_is_the_counterpart_of_the_dark_one() -> None:
+    dark = load_theme(THEMES_DIR / "untitled-dark.jsonc")
+    light = load_theme(THEMES_DIR / "untitled-light.jsonc")
+    assert dark.dark and not light.dark
+    assert light.name == "Untitled Light"
+    assert set(dark.ui) - set(light.ui) == set()  # every key the dark theme styles
+    assert set(dark.scopes) == set(light.scopes)
+    for key in ("background", "chrome_background", "tab_active_background", "popup_background"):
+        assert _lum(light.color(key)) > 0.7, key  # light surfaces …
+        assert _lum(dark.color(key)) < 0.1, key  # … where the dark theme has dark ones
+    # styles keep their role: bold / italic as in the dark theme
+    for name, style in dark.scopes.items():
+        assert (light.scopes[name].bold, light.scopes[name].italic) == (style.bold, style.italic)
+
+
+# (text, background, minimum contrast): body text 4.5, secondary text / marks 3
+READABLE = [
+    ("foreground", "background", 4.5),
+    ("foreground", "line_highlight", 4.5),
+    ("foreground", "selection", 4.5),
+    ("chrome_foreground", "chrome_background", 4.5),
+    ("tab_active_foreground", "tab_active_background", 4.5),
+    ("tab_inactive_foreground", "tab_inactive_background", 4.5),
+    ("status_foreground", "status_background", 4.5),
+    ("palette_foreground", "palette_background", 4.5),
+    ("palette_foreground", "palette_selected", 4.5),
+    ("palette_match", "palette_background", 4.5),
+    ("popup_foreground", "popup_background", 4.5),
+    ("conflict_foreground", "conflict_background", 4.5),
+    ("palette_hint", "palette_background", 3.0),
+    ("popup_detail", "popup_background", 3.0),
+    ("gutter_foreground", "gutter_background", 3.0),
+    ("git_blame", "background", 3.0),
+    ("tree_ignored", "chrome_background", 3.0),
+    ("diagnostic_error", "background", 3.0),
+    ("diagnostic_warning", "background", 3.0),
+    ("diagnostic_info", "background", 3.0),
+]
+
+
+@pytest.mark.parametrize("name", ["untitled-dark", "untitled-light"])
+def test_builtin_themes_are_readable(name: str) -> None:
+    t = load_theme(THEMES_DIR / f"{name}.jsonc")
+    low = [
+        (fg, bg, round(contrast(t.color(fg), t.color(bg)), 2))
+        for fg, bg, minimum in READABLE
+        if contrast(t.color(fg), t.color(bg)) < minimum
+    ]
+    assert low == []
+    bg = t.color("background")
+    scopes = {s: round(contrast(st.fg, bg), 2) for s, st in t.scopes.items() if st.fg}
+    assert {s: r for s, r in scopes.items() if r < 4.5} == {}
+
+
+def test_light_theme_reaches_the_terminal_and_the_markdown_preview() -> None:
+    from untitled3000.core.markdown.assets import theme_vars
+    from untitled3000.services.terminal.theme import LIGHT, xterm_theme
+
+    light = load_theme(THEMES_DIR / "untitled-light.jsonc")
+    xt = xterm_theme(light)
+    assert xt["background"] == "#ffffff" and xt["foreground"] == "#1f2328"
+    assert xt["green"] == LIGHT[2] and xt["brightWhite"] == LIGHT[15]  # the light palette
+    css = theme_vars(light)
+    assert css["dark"] is False
+    assert css["--u3k-bg"] == "#ffffff" and css["--u3k-link"] == "#0969da"

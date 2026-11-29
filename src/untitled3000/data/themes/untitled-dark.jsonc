@@ -62,6 +62,7 @@
     "git_tree_renamed": "#73c991",
     "git_tree_conflicted": "#e4676b",
     "git_tree_ignored": "#6e7681",
+    "tree_ignored": "#6e7681",
     "git_conflict_ours": "#1f3d2b",
     "git_conflict_theirs": "#1b3150",
     "git_conflict_base": "#33313b",

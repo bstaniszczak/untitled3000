@@ -6,6 +6,7 @@ leave the mouse and keyboard alone meanwhile)::
     uv run python tools/gen_screenshots.py              # every shot
     uv run python tools/gen_screenshots.py palette git-diff   # only these
     uv run python tools/gen_screenshots.py --list       # the shots and what they need
+    uv run python tools/gen_screenshots.py --theme light --out shots/ editor-overview
 
 What it does (docs/dev/screenshots.md):
 
@@ -13,7 +14,8 @@ What it does (docs/dev/screenshots.md):
   history with a fixed author and fixed dates, then changes a few files (modified, staged,
   untracked) so the git gutter and the Changes pane always show the same thing;
 * starts the editor in this process like the GUI tests do: a temporary ``U3K_HOME`` (your
-  own settings are never read or touched), the default dark theme, Consolas 11, no caret
+  own settings are never read or touched), the dark theme (``--theme light``: the light
+  one; ``--out DIR``: save the images there instead of the docs), Consolas 11, no caret
   blinking, no inline blame, a fixed client size (:data:`CLIENT_DIP` logical pixels) on the
   primary monitor;
 * drives the UI into each state with named commands, waits for the asynchronous parts (git
@@ -880,7 +882,7 @@ def start_editor(project: Path) -> tuple[wx.App, Application, MainFrame]:
     app = Application(default_paths())
     register_builtin_commands(app.registry)
     app.plugins.start()
-    apply_native_appearance(wx_app, "dark")
+    apply_native_appearance(wx_app, "light" if not app.theme.dark else "dark")
     frame = MainFrame(app)
     area = wx.Display(0).GetClientArea()  # the primary monitor
     frame.SetPosition(_add(area.GetTopLeft(), wx.Point(16, 16)))
@@ -904,7 +906,7 @@ def prepare_tree(s: Studio) -> None:
     wait(lambda: sb.find_item(s.path("tests/test_geometry.py")) is not None, "tests/ expanded")
 
 
-def run(names: list[str]) -> int:
+def run(names: list[str], *, theme: str = "dark", out: Path = IMAGES) -> int:
     chosen = [sh for sh in SHOTS if not names or sh.name in names]
     unknown = set(names) - {sh.name for sh in SHOTS}
     if unknown:
@@ -917,6 +919,8 @@ def run(names: list[str]) -> int:
     os.environ.update(git_env(home))
     git = shutil.which("git")
     project = make_project(home, git)
+    SETTINGS["theme"] = f"untitled-{theme}"
+    SETTINGS["ui"] = {"dark_mode": "on" if theme == "dark" else "off"}
     write_settings(home / "home" / "config")
     from untitled3000.ui.preview import webview_available
 
@@ -959,7 +963,8 @@ def run(names: list[str]) -> int:
                 failed += 1
                 print(f"FAIL {sh.name}: the image is blank")
                 continue
-            size = save_png(img, IMAGES / f"{sh.name}.png")
+            out.mkdir(parents=True, exist_ok=True)
+            size = save_png(img, out / f"{sh.name}.png")
             print(
                 f"ok   {sh.name}.png  {img.GetWidth()}x{img.GetHeight()}  "
                 f"{size // 1024} KB  ({time.monotonic() - t0:.1f} s)"
@@ -979,13 +984,19 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0] if __doc__ else None)
     p.add_argument("shots", nargs="*", help="shot names (default: all)")
     p.add_argument("--list", action="store_true", help="list the shots and exit")
+    p.add_argument(
+        "--theme", choices=("dark", "light"), default="dark", help="built-in theme (default dark)"
+    )
+    p.add_argument(
+        "--out", type=Path, default=IMAGES, help="folder for the images (default: the docs)"
+    )
     args = p.parse_args(argv)
     if args.list:
         for sh in SHOTS:
             needs = f"  [needs {', '.join(sh.needs)}]" if sh.needs else ""
             print(f"{sh.name:24} {sh.what}{needs}")
         return 0
-    return run(args.shots)
+    return run(args.shots, theme=args.theme, out=args.out)
 
 
 if __name__ == "__main__":

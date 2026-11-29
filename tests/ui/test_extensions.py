@@ -132,7 +132,8 @@ def test_pane_is_built_when_shown_and_kept_in_the_layout(frame: Any) -> None:
 def test_menu_contribution(frame: Any) -> None:
     bar = frame.GetMenuBar()
     labels = [bar.GetMenuLabelText(i) for i in range(bar.GetMenuCount())]
-    assert labels[-2:] == ["Dummy Menu", "Help"]  # a new menu goes before Help
+    # a new menu goes before Preferences and Help, which always close the menu bar
+    assert labels[-3:] == ["Dummy Menu", "Preferences", "Help"]
     menu = bar.GetMenu(labels.index("Dummy Menu"))
     assert [i.GetItemLabelText() for i in menu.GetMenuItems()] == ["Ping the Dummy"]
 

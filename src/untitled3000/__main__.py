@@ -258,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not (args.bench_startup or args.self_test):
         app.updates.start()  # timers only: the check runs in the background, later
+    app.settings_problems.start()  # a timer: settings files are checked after startup
 
     self_test = None
     if args.self_test:

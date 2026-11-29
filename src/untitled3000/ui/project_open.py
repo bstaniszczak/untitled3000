@@ -112,6 +112,7 @@ class ProjectOpener:
             cached or ProjectLayer(root / ".untitled" / "project.json", None, [])
         )
         app = frame.app
+        app.settings_problems.project_changed()
 
         async def work() -> ProjectLayer:
             file = root / ".untitled" / "project.json"
@@ -136,6 +137,7 @@ class ProjectOpener:
             self._expand[path_key(root)] = list(rels)
 
     def _ready(self, root: Path, prep: ProjectPrep) -> None:
+        from untitled3000.core.ignore import tree_ignored_mode
         from untitled3000.ui.main_frame import DEFAULT_IGNORED, is_hidden
         from untitled3000.ui.sidebar import Sidebar
 
@@ -146,17 +148,21 @@ class ProjectOpener:
             self._layers[path_key(root)] = prep.layer
             for err in prep.layer.errors:
                 app.show_error(f"Settings error: {err.message}")
+            app.settings_problems.project_changed()  # check its project.json too
             pindex = app.project_index(root, prep.layer.excludes, rules=prep.rules)
             frame.sidebar = Sidebar(
                 frame.files_pane,
                 app,
                 root,
                 on_open=frame.open_file,
-                ignored=lambda p, is_dir: (
+                # the project's ignore rules: greyed out / hidden / shown (files.tree_ignored)
+                ignored=pindex.is_ignored,
+                # never shown: .git, caches; hidden files with files.show_hidden off
+                hidden=lambda p, is_dir: (
                     p.name in DEFAULT_IGNORED
-                    or pindex.is_ignored(p, is_dir)
                     or (not app.settings.get("files.show_hidden", True) and is_hidden(p))
                 ),
+                mode=lambda: tree_ignored_mode(app.settings.get("files.tree_ignored", "dim")),
             )
             frame.sidebar.apply_theme(app.theme)
             frame.files_pane.set_content(frame.sidebar)

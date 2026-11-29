@@ -229,6 +229,7 @@ def _derived(ui: dict[str, Color], accent: Color | None) -> dict[str, Color]:
         "git_conflict_marker": mix(fg, bg, 0.15),
         "git_blame": mix(fg, bg, 0.45),
         "git_tree_ignored": mix(fg, bg, 0.45),
+        "tree_ignored": mix(fg, bg, 0.45),
         "debug_console_info": mix(fg, bg, 0.55),
         "diagnostic_hint": mix(fg, bg, 0.55),
         "diagnostic_unnecessary": mix(fg, bg, 0.5),

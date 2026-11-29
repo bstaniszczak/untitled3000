@@ -2,7 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from untitled3000.core.ignore import IgnoreRules, clean_excludes, find_git_dir
+import pytest
+
+from untitled3000.core.ignore import (
+    TREE_IGNORED_MODES,
+    IgnoreRules,
+    clean_excludes,
+    find_git_dir,
+    tree_ignored_mode,
+    tree_visibility,
+)
 
 
 def write(root: Path, rel: str, text: str = "") -> Path:
@@ -165,3 +174,33 @@ def test_rg_globs(tmp_path: Path) -> None:
     assert "!.git" in globs
     assert "!__pycache__" in globs
     assert globs[-2:] == ["!node_modules", "!*.min.js"]
+
+
+def test_tree_ignored_mode_defaults_to_dim() -> None:
+    assert TREE_IGNORED_MODES[0] == "dim"
+    assert tree_ignored_mode("hide") == "hide"
+    assert tree_ignored_mode(" Show ") == "show"
+    for bad in ("", "grey", None, 1, True):
+        assert tree_ignored_mode(bad) == "dim"
+
+
+@pytest.mark.parametrize(
+    ("mode", "ignored", "want"),
+    [
+        ("dim", True, "dim"),
+        ("dim", False, "normal"),
+        ("hide", True, None),
+        ("hide", False, "normal"),
+        ("show", True, "normal"),
+        ("show", False, "normal"),
+        ("bogus", True, "dim"),  # unknown → the default
+    ],
+)
+def test_tree_visibility_modes(mode: str, ignored: bool, want: str | None) -> None:
+    assert tree_visibility(mode, always_hidden=False, ignored=ignored) == want
+
+
+@pytest.mark.parametrize("mode", ["dim", "hide", "show"])
+def test_always_hidden_entries_stay_hidden_in_every_mode(mode: str) -> None:
+    assert tree_visibility(mode, always_hidden=True, ignored=True) is None
+    assert tree_visibility(mode, always_hidden=True, ignored=False) is None

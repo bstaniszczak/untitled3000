@@ -28,6 +28,7 @@ from untitled3000.core.events import (
 )
 from untitled3000.core.keymap import KeyResolver, format_keys
 from untitled3000.core.paths import display_name, normalize_path
+from untitled3000.core.plugin_manifest import order_menus
 from untitled3000.core.reload import LineMap, ReloadAction, decide
 from untitled3000.core.session import ViewState
 from untitled3000.core.syntax import detect_syntax
@@ -179,6 +180,7 @@ class MainFrame(wx.Frame):
 
         # Goto Anything "#": (query, refresh) -> rows; set by the LSP features
         self.lsp = LspBridge(self)
+        app.settings_problems.attach_window(self)  # squiggles + Problems rows of settings files
         # Goto Anything "#": (query, refresh) -> rows, answered by the language servers
         self.workspace_symbols: Any = lambda q, refresh: self.lsp.features.workspace_symbol_items(
             q, refresh
@@ -364,6 +366,7 @@ class MainFrame(wx.Frame):
         plugins = getattr(self.app, "plugins", None)
         if plugins is not None:
             spec = plugins.extend_menu(spec)  # menu entries from plugin manifests
+        spec = order_menus(spec)  # … always before Preferences and Help
         bar = wx.MenuBar()
         self._menu_ids.clear()
         with wx.LogNull():  # shortcut text is deliberately unparseable (no accelerators)
@@ -787,6 +790,7 @@ class MainFrame(wx.Frame):
         self.panes.mgr.Update()
         self.project_root = None
         self.app.settings_loader.set_project_file(None)
+        self.app.settings_problems.project_changed()
         self.SetTitle("Untitled 3000")
         self.git.project_changed()
         self.debug.project_changed()
@@ -845,6 +849,7 @@ class MainFrame(wx.Frame):
             self.SetTitle(f"{display_name(root)} — Untitled 3000")
         else:
             self.app.settings_loader.set_project_file(None)
+            self.app.settings_problems.project_changed()
             self.SetTitle("Untitled 3000")
         if ws.sidebar is not None:
             self.sidebar = ws.sidebar
@@ -1703,6 +1708,8 @@ class MainFrame(wx.Frame):
             page.configure(self.app.settings, self.app.theme)
         if "theme" in evt.keys:
             self.apply_chrome_theme()
+        if self.sidebar is not None and evt.keys & {"files.tree_ignored", "files.show_hidden"}:
+            self.sidebar.refresh_all()  # ignored / hidden entries appear or go
         self.git.settings_changed()
         self.forge.settings_changed()
         self._update_status()

@@ -22,9 +22,45 @@ default → user → default[syntax] → user[syntax] → project → project[sy
 right layer when one of them is saved (`Application.on_file_saved`). A parse error keeps the
 previous layer and is reported.
 
+## Settings validation
+
+`core/settings_check.py` (no wx, no I/O) checks a settings file's *text* — the
+`core/jsonc_edit` span tree, so every finding has a position:
+
+- `build_schema(default_tree, plugin_tree=…, open_namespaces=…, syntaxes=…)` turns the
+  default tree (`default_tree_from_text`: read from the text, an object that appears twice is
+  merged rather than "last one wins") into `SchemaNode`s. Objects whose default is `{}` and
+  `null` defaults are open; `_WILDCARDS` (`lsp.servers`, `terminal.profiles`) take free
+  names checked against the union of the shipped entries' keys; `_OPEN` lists values that are
+  not checked at all; `_ALSO` lists extra accepted types (`files.watch.force_polling`: a
+  list too).
+- `check_settings_text(text, schema, kind=…, theme_names=…)` → `SettingsProblem`s (message,
+  key, char offsets, 0-based line / UTF-8 byte column, severity, code). `kind`:
+  `"settings"`, `"syntax"` (a `<config>/syntax/<name>.jsonc` file), `"project"` (only
+  `settings` / `syntax` of project.json; `PROJECT_KEYS` and plugin sections are project
+  config). Unknown keys are relocated by searching the schema for the same name and scoring
+  each place by how many of the value's settings fit there; else `difflib` finds a sibling.
+- `ui/settings_problems.py` (`app.settings_problems`) reads the files on the executor after
+  startup (`start()`), on save (`file_saved()`), on project changes and plugin-layer changes,
+  and fills one app-wide `DiagnosticStore` (server `"settings"`). `ProblemsPane.add_store`
+  lists it in every window; `LspBridge.watch_store` paints it on any view of those files
+  (with or without a language server) and shifts it with edits until the next check.
+
+**A new open section** (free keys) → add its path to `_WILDCARDS` / `_OPEN` or give it a `{}`
+default; `tests/core/test_settings_check.py` runs the whole default file through the
+checker in three layouts, so a false positive fails there.
+
 ## Themes
 
-`data/themes/<name>.jsonc` (user themes in `<config>/themes/`):
+`data/themes/<name>.jsonc` (user themes in `<config>/themes/`). Built in: `untitled-dark`
+(the default) and `untitled-light`, its counterpart with the same keys and roles;
+`core.theme.THEME_ALIASES` maps `"dark"` / `"light"` to them (`resolve_theme_name`,
+used by `Application.load_theme`, which falls back to `DEFAULT_THEME` and leaves the
+reporting to the settings check). `tests/core/test_theme.py` checks that the light theme
+has every key and scope of the dark one and that text / background pairs of both reach
+WCAG contrast (4.5 for text, 3 for secondary text and marks) — a new `ui` key goes into
+both themes. Keys whose code fallbacks are tuned for dark backgrounds (`review_*`,
+`plugin_highlight`) are set explicitly in the light theme.
 
 ```jsonc
 {
@@ -37,7 +73,8 @@ previous layer and is reported.
 
 - `ui` keys used today: background, foreground, caret, selection, additional_selection,
   line_highlight, gutter_*, fold_*, indent_guide, whitespace, brace_*, ruler, chrome_*,
-  tab_*, palette_*, status_*, minimap_viewport, find_highlight, sidebar_* (optional). Missing
+  tab_*, palette_*, status_*, minimap_viewport, find_highlight, tree_ignored (ignored entries
+  in the Files tree), sidebar_* (optional). Missing
   keys fall back to `background`/`foreground` where sensible (`Theme.color(key, fallback)`).
 - `scopes`: style = `fg`, `bg`, `bold`, `italic`, `underline`. Dotted scope names fall back
   to their parent (`string.doc` → `string` → `default`).

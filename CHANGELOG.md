@@ -49,10 +49,27 @@ minor versions may still change settings, commands and the plugin API.
   refreshed by itself when the service's image changes (after you copied once) and by hand
   after a `pip install` into a running container; a one-time hint offers it when imports do
   not resolve. Works for projects on Windows, inside WSL, on Linux and macOS.
+- **Ignored files in the Files tree**: files and folders ignored by `.gitignore`,
+  `.git/info/exclude` or the project's `exclude` are now shown greyed out instead of being
+  left out, so nothing seems to be missing (setting `files.tree_ignored`: `"dim"`,
+  `"hide"` for the old behaviour, or `"show"`). Goto Anything and Find in Files still skip
+  them.
+- **Settings problems**: keys that are not settings (with the right place — "did you mean
+  the top-level `markdown` section?" — or the right spelling), values of the wrong type and
+  themes that do not exist are reported in the Problems pane and as squiggles in the open
+  settings file, with a "settings: N problems — click to see" notice after startup and
+  after saving. The valid keys still apply.
+- **A light theme**: `"theme": "untitled-light"` (or just `"light"`; `"dark"` works for
+  the default theme) — the counterpart of Untitled Dark for the editor, tabs, panes,
+  minimap, terminal, Markdown preview and the Docker / Code Review panes. A theme that is
+  not found is reported, and the default theme is used.
 
 ### Fixed
 - Attaching to debugpy on another OS (a Linux container from Windows): breakpoints no longer
   stay unverified with "Breakpoint in file that does not exist".
+- The **Preferences** menu is always second to last, just before **Help**: menus added by
+  the terminal, Docker, Claude Code, plugins … now go before it instead of between it and
+  Help.
 
 ## [0.1.1] - 2026-11-28
 

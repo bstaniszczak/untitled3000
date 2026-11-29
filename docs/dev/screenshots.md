@@ -39,7 +39,8 @@ A shot whose requirement is missing is skipped; its old image stays.
   committed state; keep it small and neutral.
 - **The editor** starts in the script's process, like the GUI tests: a temporary
   `U3K_HOME` (the real configuration is never read or written) with the settings in
-  `SETTINGS` — the default dark theme, Consolas 11, no caret blinking, no inline blame (it
+  `SETTINGS` — the default dark theme (`--theme light` for the light one, `--out DIR` to
+  write the images elsewhere than the docs), Consolas 11, no caret blinking, no inline blame (it
   shows relative times), no hover popups, no update / plugin checks, no `gh` / `glab` — and
   a client area of `CLIENT_DIP` logical pixels on the primary monitor. The caret of the
   active tab is drawn as if the editor had the focus (`SetSTCFocus`), because the window

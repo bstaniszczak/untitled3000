@@ -1,6 +1,7 @@
 """Problems pane: every diagnostic of the project (dockable AUI pane ``problems``).
 
-A virtual list over ``core.diagnostics.DiagnosticStore`` (filled by the LSP bridge):
+A virtual list over ``core.diagnostics.DiagnosticStore`` (filled by the LSP bridge) plus
+the app-wide *extra* stores (:meth:`ProblemsPane.add_store`: the settings problems):
 severity, message, source/code, file and line. Severity toggles filter it, "current file"
 limits it to the active tab. Enter / double-click opens the location; F8 / Shift+F8 walk
 the problems in the editor (``lsp.next_problem`` / ``lsp.prev_problem``).
@@ -83,6 +84,8 @@ class ProblemsPane(wx.Panel):
         super().__init__(parent)
         self.frame = frame
         self.store: DiagnosticStore | None = None
+        self.extra: list[DiagnosticStore] = []  # shown in every workspace (settings files)
+        self._extra_subs: list[Disposable] = []
         self.rows: list[ProblemRow] = []
         self._sub: Disposable | None = None
         self._timer: Cancellable | None = None
@@ -149,6 +152,17 @@ class ProblemsPane(wx.Panel):
             self._sub = store.subscribe(lambda uris: self._schedule())
         self.refresh()
 
+    def add_store(self, store: DiagnosticStore) -> None:
+        """Also list ``store``'s diagnostics, whatever the active workspace."""
+        if any(s is store for s in self.extra):
+            return
+        self.extra.append(store)
+        self._extra_subs.append(store.subscribe(lambda uris: self._schedule()))
+        self._schedule()
+
+    def stores(self) -> list[DiagnosticStore]:
+        return ([self.store] if self.store is not None else []) + self.extra
+
     def _schedule(self) -> None:
         if self._timer is None:
             self._timer = self.frame.app.dispatcher.call_later(REFRESH_DELAY, self.refresh)
@@ -157,17 +171,16 @@ class ProblemsPane(wx.Panel):
         self._timer = None
         if not self or not self._built:
             return
-        store = self.store
-        if store is None:
-            self.rows = []
-        else:
-            severities = {s for s, b in self.toggles.items() if b.GetValue()}
-            rows = store.problems(severities)
-            if self.current_only.GetValue():
-                key = self._active_key()
-                rows = [r for r in rows if key is not None and uri_key(r.uri) == key]
-            self.rows = rows
-        counts = store.counts() if store is not None else None
+        stores = self.stores()
+        severities = {s for s, b in self.toggles.items() if b.GetValue()}
+        rows = [r for store in stores for r in store.problems(severities)]
+        if self.current_only.GetValue():
+            key = self._active_key()
+            rows = [r for r in rows if key is not None and uri_key(r.uri) == key]
+        self.rows = rows
+        counts = None
+        for store in stores:
+            counts = store.counts() if counts is None else counts + store.counts()
         for sev, b in self.toggles.items():
             n = 0
             if counts is not None:
