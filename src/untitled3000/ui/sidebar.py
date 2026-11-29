@@ -7,6 +7,13 @@ of its *expanded* descendants, keeping expansion and selection.
 ``decorate(path, is_dir) -> colour | None`` (set by the git bridge) colours items, e.g. by git
 status; ``refresh_decorations()`` re-applies it to every loaded item.
 
+What is listed: ``hidden(path, is_dir)`` entries never (built-in names such as ``.git`` and
+caches, hidden files with ``files.show_hidden`` off); entries ``ignored(path, is_dir)`` by
+the project's ignore rules follow ``mode()`` — the setting ``files.tree_ignored``
+(``core.ignore.tree_visibility``): ``"dim"`` greys them out (theme ``tree_ignored``; the
+children of an ignored folder too), ``"hide"`` leaves them out, ``"show"`` shows them
+normally. :meth:`Sidebar.refresh_all` re-lists every loaded folder (the setting changed).
+
 Inline name editing (New File / New Folder / Rename; ui/file_ops.py does the disk work):
 ``begin_new`` / ``begin_rename`` open the label editor on a temporary / the item;
 ``commit_edit`` validates the typed name (``core.fileops.validate_name``) and hands it to the
@@ -28,6 +35,7 @@ import wx
 
 from untitled3000 import platform
 from untitled3000.core.async_bridge import run_async
+from untitled3000.core.ignore import tree_visibility
 from untitled3000.core.paths import display_name
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
@@ -48,6 +56,7 @@ class _Node:
     path: Path
     is_dir: bool
     loaded: bool = False
+    dim: bool = False  # ignored by the project's rules, shown greyed out
 
 
 @dataclass
@@ -63,19 +72,39 @@ class _Edit:
     busy: bool = False  # the disk operation runs
 
 
-def _list_dir(path: Path, ignored: IgnorePredicate) -> tuple[list[str], list[str]]:
-    dirs: list[str] = []
-    files: list[str] = []
+Entry = tuple[str, bool]  # (name, dim)
+
+
+def _list_dir(
+    path: Path,
+    hidden: IgnorePredicate,
+    ignored: IgnorePredicate,
+    mode: str,
+    parent_dim: bool = False,
+) -> tuple[list[Entry], list[Entry]]:
+    """Sorted (folders, files) of ``path`` to show (runs on the executor). ``parent_dim``:
+    ``path`` itself is ignored — everything in it is, too (no rule lookups needed)."""
+    dirs: list[Entry] = []
+    files: list[Entry] = []
     with os.scandir(path) as it:
         for e in it:
             try:
                 is_dir = e.is_dir()
             except OSError:
                 continue
-            if ignored(Path(e.path), is_dir):
+            p = Path(e.path)
+            if hidden(p, is_dir):
                 continue
-            (dirs if is_dir else files).append(e.name)
-    key = str.casefold
+            show = tree_visibility(
+                mode, always_hidden=False, ignored=parent_dim or ignored(p, is_dir)
+            )
+            if show is None:
+                continue
+            (dirs if is_dir else files).append((e.name, show == "dim"))
+
+    def key(entry: Entry) -> str:
+        return entry[0].casefold()
+
     return sorted(dirs, key=key), sorted(files, key=key)
 
 
@@ -87,12 +116,17 @@ class Sidebar(wx.Panel):
         root: Path,
         on_open: Callable[[Path], None],
         ignored: IgnorePredicate | None = None,
+        *,
+        hidden: IgnorePredicate | None = None,
+        mode: Callable[[], str] | None = None,
     ) -> None:
         super().__init__(parent)
         self.app = app
         self.root = root
         self.on_open = on_open
-        self.ignored: IgnorePredicate = ignored or (lambda p, d: p.name in DEFAULT_IGNORED)
+        self.hidden: IgnorePredicate = hidden or (lambda p, d: p.name in DEFAULT_IGNORED)
+        self.ignored: IgnorePredicate = ignored or (lambda p, d: False)
+        self.mode: Callable[[], str] = mode or (lambda: "hide")
         self.tree = wx.TreeCtrl(
             self,
             style=wx.TR_HAS_BUTTONS
@@ -116,6 +150,7 @@ class Sidebar(wx.Panel):
         self._pending_expand: set[str] = set()  # relative paths to expand once loaded
         self.decorate: Decorator | None = None
         self._fg = self.tree.GetForegroundColour()
+        self._dim_fg = wx.Colour(128, 128, 128)
         self._edit: _Edit | None = None
 
         self.tree.Bind(wx.EVT_TREE_ITEM_EXPANDING, self._on_expanding)
@@ -136,6 +171,11 @@ class Sidebar(wx.Panel):
         self.tree.SetForegroundColour(fg)
         self.SetBackgroundColour(bg)
         self._fg = fg
+        self._dim_fg = colour(
+            theme.color(
+                "tree_ignored", theme.color("git_tree_ignored", theme.color("gutter_foreground"))
+            )
+        )
         self.refresh_decorations()
 
     # -- model helpers ----------------------------------------------------------------------
@@ -193,13 +233,15 @@ class Sidebar(wx.Panel):
         path = node.path
         gen = self._pending.get(path, 0) + 1
         self._pending[path] = gen
-        ignored = self.ignored
+        hidden, ignored, mode, parent_dim = self.hidden, self.ignored, self.mode(), node.dim
 
-        async def work() -> tuple[list[str], list[str]]:
+        async def work() -> tuple[list[Entry], list[Entry]]:
             loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(None, _list_dir, path, ignored)
+            return await loop.run_in_executor(
+                None, _list_dir, path, hidden, ignored, mode, parent_dim
+            )
 
-        def done(result: tuple[list[str], list[str]]) -> None:
+        def done(result: tuple[list[Entry], list[Entry]]) -> None:
             if not self or self._pending.get(path) != gen:
                 return  # a newer refresh of this folder superseded us
             item_now = self.root_item if path == self.root else self.find_item(path)
@@ -219,7 +261,7 @@ class Sidebar(wx.Panel):
 
         run_async(self.app.runtime, self.app.dispatcher, work(), on_done=done, on_error=failed)
 
-    def _populate(self, item: wx.TreeItemId, dirs: list[str], files: list[str]) -> None:
+    def _populate(self, item: wx.TreeItemId, dirs: list[Entry], files: list[Entry]) -> None:
         node = self._node(item)
         assert node is not None
         if self._edit_in(item):
@@ -229,14 +271,14 @@ class Sidebar(wx.Panel):
         self.tree.Freeze()
         try:
             self.tree.DeleteChildren(item)
-            for name in dirs:
+            for name, dim in dirs:
                 child = self.tree.AppendItem(item, name)
-                self.tree.SetItemData(child, _Node(node.path / name, True))
+                self.tree.SetItemData(child, _Node(node.path / name, True, dim=dim))
                 self.tree.SetItemHasChildren(child, True)
                 self._decorate_item(child, node.path / name, True)
-            for name in files:
+            for name, dim in files:
                 child = self.tree.AppendItem(item, name)
-                self.tree.SetItemData(child, _Node(node.path / name, False))
+                self.tree.SetItemData(child, _Node(node.path / name, False, dim=dim))
                 self._decorate_item(child, node.path / name, False)
             node.loaded = True
             if not dirs and not files:
@@ -260,8 +302,12 @@ class Sidebar(wx.Panel):
 
     # -- decorations (git status colours) -----------------------------------------------------
     def _decorate_item(self, item: wx.TreeItemId, path: Path, is_dir: bool) -> None:
-        c = self.decorate(path, is_dir) if self.decorate is not None else None
-        want = c if c is not None else self._fg
+        node = self._node(item)
+        if node is not None and node.dim:
+            want = self._dim_fg  # ignored: greyed out, whatever its git status
+        else:
+            c = self.decorate(path, is_dir) if self.decorate is not None else None
+            want = c if c is not None else self._fg
         if self.tree.GetItemTextColour(item) != want:
             self.tree.SetItemTextColour(item, want)
 
@@ -282,6 +328,12 @@ class Sidebar(wx.Panel):
         if n is not None:
             self._decorate_item(self.root_item, n.path, True)
         walk(self.root_item)
+
+    def is_dimmed(self, path: Path) -> bool | None:
+        """Whether a shown item is greyed out as ignored (None: not shown)."""
+        item = self.item_of(path)
+        node = self._node(item) if item is not None else None
+        return node.dim if node else None
 
     def colour_of(self, path: Path) -> wx.Colour | None:
         """Text colour of a loaded item (tests)."""
@@ -337,6 +389,11 @@ class Sidebar(wx.Panel):
         # those are new (unloaded) nodes, so each re-lists itself → recursive refresh.
         self._load(item)
         self.app.flash(f"Refreshing {node.path.name or node.path}…")
+
+    def refresh_all(self) -> None:
+        """Re-list the whole tree, keeping expansion and selection (``files.tree_ignored`` /
+        ``files.show_hidden`` changed); quietly, unlike :meth:`refresh_folder`."""
+        self._load(self.root_item)
 
     def reload_folder(
         self,

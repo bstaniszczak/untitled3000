@@ -441,7 +441,11 @@ def test_project_settings_and_excludes(u3k, tmp_path: Path) -> None:
     u3k.open_folder(root)
     wait_project(u3k)
     sb = u3k.sidebar
-    assert pump(lambda: _children(sb, sb.root_item) == [".untitled", "src", "a.py"])
+    # excluded entries are greyed out (files.tree_ignored "dim", the default)
+    want = [".untitled", "node_modules", "src", "a.py", "x.log"]
+    assert pump(lambda: _children(sb, sb.root_item) == want)
+    assert sb.is_dimmed(root / "node_modules") and sb.is_dimmed(root / "x.log")
+    assert not sb.is_dimmed(root / "src")
     assert u3k.app.settings.get("editor.tab_size") == 3
     view = u3k.new_file()
     assert view.GetTabWidth() == 3

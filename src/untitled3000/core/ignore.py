@@ -44,6 +44,32 @@ BUILTIN_IGNORES: tuple[str, ...] = (
 IGNORE_FILES: tuple[str, ...] = (".gitignore", ".ignore", ".rgignore")  # increasing precedence
 
 
+#: ``files.tree_ignored``: what the Files tree does with ignored entries (the default first)
+TREE_IGNORED_MODES: tuple[str, ...] = ("dim", "hide", "show")
+
+
+def tree_ignored_mode(value: object) -> str:
+    """The ``files.tree_ignored`` mode for a setting value (unknown values → the default)."""
+    v = str(value).strip().lower() if isinstance(value, str) else ""
+    return v if v in TREE_IGNORED_MODES else TREE_IGNORED_MODES[0]
+
+
+def tree_visibility(mode: str, *, always_hidden: bool, ignored: bool) -> str | None:
+    """How the Files tree shows an entry: ``None`` = not at all, ``"dim"`` = greyed out,
+    ``"normal"``. ``always_hidden``: built-in names (``.git``, caches) and hidden files with
+    ``files.show_hidden`` off — never shown; ``ignored``: the project's ignore rules
+    (.gitignore, .ignore / .rgignore, .git/info/exclude, project excludes; an entry inside an
+    ignored folder counts as ignored)."""
+    if always_hidden:
+        return None
+    if not ignored:
+        return "normal"
+    mode = tree_ignored_mode(mode)
+    if mode == "hide":
+        return None
+    return "dim" if mode == "dim" else "normal"
+
+
 def clean_excludes(patterns: Iterable[str]) -> tuple[str, ...]:
     """Normalise project ``exclude`` entries: strip, ``\\`` → ``/``, drop empty/negated/comments."""
     out: list[str] = []

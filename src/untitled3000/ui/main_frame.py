@@ -1705,6 +1705,8 @@ class MainFrame(wx.Frame):
             page.configure(self.app.settings, self.app.theme)
         if "theme" in evt.keys:
             self.apply_chrome_theme()
+        if self.sidebar is not None and evt.keys & {"files.tree_ignored", "files.show_hidden"}:
+            self.sidebar.refresh_all()  # ignored / hidden entries appear or go
         self.git.settings_changed()
         self.forge.settings_changed()
         self._update_status()

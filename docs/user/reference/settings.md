@@ -48,6 +48,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `files.default_eol` | `"\n"` | *editing.* line ending for new files: "\n" (LF) or "\r\n" (CRLF); existing files keep theirs |
 | `files.atomic_save` | `true` | *editing.* save via a temporary file + rename (safer on crash); falls back to direct write if not possible |
 | `files.show_hidden` | `true` | *editing.* show hidden files and folders (dot-files, Windows "hidden" attribute) in the Files pane; .git & caches are always hidden |
+| `files.tree_ignored` | `"dim"` | *editing.* files and folders ignored by the project (.gitignore, .ignore / .rgignore, .git/info/exclude, the project's "exclude") in the Files pane: "dim" = shown greyed out, "hide" = left out, "show" = shown normally; .git & caches are always hidden, Goto Anything and Find in Files always skip ignored files |
 | `files.large_file_threshold_mb` | `5` | *editing.* above this size the minimap is disabled (and later LSP) to keep editing fast |
 | `files.associations` | `{}` | *editing.* map file-name globs to syntaxes, e.g. {"*.mpy.txt": "python"}; replaced as a whole by higher layers |
 | `files.watch.poll_active_ms` | `1000` | *editing.* how often the file in the active tab is checked when native change notifications don't work (WSL, network drives) |

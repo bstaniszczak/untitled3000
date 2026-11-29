@@ -37,7 +37,8 @@ previous layer and is reported.
 
 - `ui` keys used today: background, foreground, caret, selection, additional_selection,
   line_highlight, gutter_*, fold_*, indent_guide, whitespace, brace_*, ruler, chrome_*,
-  tab_*, palette_*, status_*, minimap_viewport, find_highlight, sidebar_* (optional). Missing
+  tab_*, palette_*, status_*, minimap_viewport, find_highlight, tree_ignored (ignored entries
+  in the Files tree), sidebar_* (optional). Missing
   keys fall back to `background`/`foreground` where sensible (`Theme.color(key, fallback)`).
 - `scopes`: style = `fg`, `bg`, `bold`, `italic`, `underline`. Dotted scope names fall back
   to their parent (`string.doc` → `string` → `default`).

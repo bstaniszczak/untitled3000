@@ -49,6 +49,11 @@ minor versions may still change settings, commands and the plugin API.
   refreshed by itself when the service's image changes (after you copied once) and by hand
   after a `pip install` into a running container; a one-time hint offers it when imports do
   not resolve. Works for projects on Windows, inside WSL, on Linux and macOS.
+- **Ignored files in the Files tree**: files and folders ignored by `.gitignore`,
+  `.git/info/exclude` or the project's `exclude` are now shown greyed out instead of being
+  left out, so nothing seems to be missing (setting `files.tree_ignored`: `"dim"`,
+  `"hide"` for the old behaviour, or `"show"`). Goto Anything and Find in Files still skip
+  them.
 
 ### Fixed
 - Attaching to debugpy on another OS (a Linux container from Windows): breakpoints no longer

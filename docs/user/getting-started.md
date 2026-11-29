@@ -297,6 +297,34 @@ The project root itself can't be renamed or deleted here.
   run in the background; errors (permission denied, file in use, name too long) appear in the
   status bar.
 
+#### Ignored files in the tree (greyed out, hidden or shown)
+
+The project's **ignore rules** decide what Goto Anything, Find in Files and the file index
+skip:
+
+- `.gitignore` files (in the project, its sub-folders and the folders above it up to the git
+  repository's root), and ripgrep's `.ignore` / `.rgignore`;
+- `.git/info/exclude` of the repository — a place for ignores that are not committed (e.g.
+  `.claude/` or `.idea/`);
+- the project's `"exclude"` list in `.untitled/project.json`.
+
+In the Files pane the setting **`files.tree_ignored`** says what happens to them:
+
+| Value | In the tree |
+|---|---|
+| `"dim"` (default) | shown, **greyed out** — and so is everything inside an ignored folder |
+| `"hide"` | left out (if a file or folder seems to be missing, it is probably ignored by one of the rules above) |
+| `"show"` | shown like every other file |
+
+```jsonc
+{ "files": { "tree_ignored": "hide" } }
+```
+
+Changing it updates the tree at once. Whatever the value: `.git`, `__pycache__` and the tool
+caches (`.mypy_cache`, `.ruff_cache`, `.pytest_cache`) are never shown; **`files.show_hidden`**
+still decides about dot-files and files with the Windows *hidden* attribute; Goto Anything,
+Find in Files and the file index always skip ignored files.
+
 ## Where next
 - [Editing](editing.md) — multiple selections and carets, find/replace, Markdown preview
 - [Code intelligence](language-servers.md) — completion, go to definition, rename, problems
