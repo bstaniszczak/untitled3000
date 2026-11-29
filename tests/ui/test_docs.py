@@ -97,7 +97,8 @@ def test_every_referenced_image_exists_and_has_alt_text() -> None:
     missing = [
         f"{page.relative_to(ROOT)}: {href}"
         for page, _alt, href in links
-        if not (page.parent / href.split("#")[0]).is_file()
+        if not href.startswith(("https://", "http://"))  # badges in the README
+        and not (page.parent / href.split("#")[0]).is_file()
     ]
     assert missing == [], "images not found (regenerate: uv run python tools/gen_screenshots.py)"
     no_alt = [f"{page.relative_to(ROOT)}: {href}" for page, alt, href in links if not alt.strip()]
