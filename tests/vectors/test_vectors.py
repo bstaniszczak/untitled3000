@@ -7,6 +7,7 @@ with ``expected``. The files are plain JSON, so any other tool can run them too.
 from __future__ import annotations
 
 import json
+import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,13 @@ def _code(msg: str, table: Mapping[str, str]) -> str:
         if fragment in msg:
             return code
     raise AssertionError(f"no error code for message {msg!r}")
+
+
+def _write_tree(root: Path, files: Mapping[str, str]) -> None:
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode("utf-8"))
 
 
 # ------------------------------------------------------------------------------ patch_lines
@@ -312,6 +320,51 @@ def semver_is_newer(inp: dict[str, Any]) -> Any:
     return semver.is_newer(inp["candidate"], inp["current"])
 
 
+# ------------------------------------------------------------------------------ ignore
+
+
+def ignore_rules(inp: dict[str, Any]) -> Any:
+    """``files`` are written under a fresh directory that also gets an empty ``.git`` folder
+    (the enclosing work tree: parent ignore files and ``.git/info/exclude`` apply up to it);
+    ``root`` is the project root inside it (``""``: that directory itself)."""
+    from untitled3000.core.ignore import IgnoreRules
+
+    with tempfile.TemporaryDirectory() as tmp:
+        top = Path(tmp)
+        (top / ".git").mkdir()
+        _write_tree(top, inp.get("files", {}))
+        root = top / inp["root"] if inp.get("root") else top
+        root.mkdir(parents=True, exist_ok=True)
+        rules = IgnoreRules.for_root(
+            root, inp.get("excludes", []), use_ignore_files=inp.get("use_ignore_files", True)
+        )
+        return [rules.is_ignored(q["path"], q["is_dir"]) for q in inp["queries"]]
+
+
+def ignore_clean_excludes(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.ignore import clean_excludes
+
+    return list(clean_excludes(inp["patterns"]))
+
+
+def ignore_rg_globs(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.ignore import IgnoreRules
+
+    with tempfile.TemporaryDirectory() as tmp:
+        return IgnoreRules.for_root(tmp, inp["excludes"], use_ignore_files=False).rg_globs()
+
+
+def ignore_tree_visibility(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.ignore import tree_ignored_mode, tree_visibility
+
+    return {
+        "mode": tree_ignored_mode(inp["mode"]),
+        "visibility": tree_visibility(
+            inp["mode"], always_hidden=inp["always_hidden"], ignored=inp["ignored"]
+        ),
+    }
+
+
 # ------------------------------------------------------------------------------ positions
 
 
@@ -553,6 +606,66 @@ def find_replace(inp: dict[str, Any]) -> Any:
     return [{"start_utf8": m.start, "end_utf8": m.end, "replacement": r} for m, r in pairs]
 
 
+# ------------------------------------------------------------------------------ settings
+
+
+def settings_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import jsonc
+    from untitled3000.core.settings import parse_settings_object
+
+    try:
+        d = parse_settings_object(inp["object"])
+    except jsonc.JsoncError as e:
+        code = _code(
+            e.msg, {"must contain an object": "not_an_object", '"syntax"': "bad_syntax_section"}
+        )
+        return {"error": code}
+    return {"general": d.general, "syntax": d.syntax}
+
+
+def settings_resolve(inp: dict[str, Any]) -> Any:
+    """The layers as files (``default``, ``user``, ``user_syntax/<name>``, ``project``) read
+    by the real loader; ``plugins`` is set directly, as the plugin host does."""
+    from untitled3000.core.settings import Settings, SettingsLoader, parse_settings_object
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        files = {"default.jsonc": inp.get("default"), "user.jsonc": inp.get("user")}
+        files |= {f"syntax/{k}.jsonc": v for k, v in inp.get("user_syntax", {}).items()}
+        files["project.json"] = inp.get("project")
+        _write_tree(d, {k: json.dumps(v) for k, v in files.items() if v is not None})
+        (d / "syntax").mkdir(exist_ok=True)
+        s = Settings()
+        loader = SettingsLoader(
+            s,
+            default_file=d / "default.jsonc",
+            user_file=d / "user.jsonc",
+            user_syntax_dir=d / "syntax",
+            project_file=d / "project.json" if "project" in inp else None,
+        )
+        loader.load_all()
+        assert not loader.errors, loader.errors
+        if "plugins" in inp:
+            s.set_layer("plugins", parse_settings_object(inp["plugins"]))
+        out: list[Any] = []
+        for q in inp["queries"]:
+            syntax = q.get("syntax")
+            if q.get("effective"):
+                out.append(s.effective(syntax=syntax))
+            else:
+                has = s.has(q["key"], syntax=syntax)
+                out.append({"has": has, "value": s.get(q["key"], syntax=syntax)})
+        return out
+
+
+def settings_changed(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.settings import Settings, parse_settings_object
+
+    s = Settings()
+    s.set_layer("user", parse_settings_object(inp["before"]))
+    return sorted(s.set_layer("user", parse_settings_object(inp["after"])))
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -576,6 +689,10 @@ ADAPTERS: dict[str, Adapter] = {
     "semver/sort": semver_sort,
     "semver/newest": semver_newest,
     "semver/is_newer": semver_is_newer,
+    "ignore/rules": ignore_rules,
+    "ignore/clean_excludes": ignore_clean_excludes,
+    "ignore/rg_globs": ignore_rg_globs,
+    "ignore/tree_visibility": ignore_tree_visibility,
     "positions/length": positions_length,
     "positions/convert": positions_convert,
     "positions/advance": positions_advance,
@@ -593,6 +710,9 @@ ADAPTERS: dict[str, Adapter] = {
     "find/find_all": find_find_all,
     "find/next_match": find_next_match,
     "find/replace": find_replace,
+    "settings/parse": settings_parse,
+    "settings/resolve": settings_resolve,
+    "settings/changed": settings_changed,
 }
 
 

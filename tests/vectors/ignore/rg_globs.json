@@ -1,0 +1,36 @@
+{
+  "description": "--glob arguments for ripgrep: !<name> for each built-in name (sorted), then !<exclude> for each cleaned project exclude.",
+  "cases": [
+    {
+      "id": "excludes",
+      "input": {
+        "excludes": [
+          "node_modules",
+          "*.min.js"
+        ]
+      },
+      "expected": [
+        "!.git",
+        "!.mypy_cache",
+        "!.pytest_cache",
+        "!.ruff_cache",
+        "!__pycache__",
+        "!node_modules",
+        "!*.min.js"
+      ]
+    },
+    {
+      "id": "none",
+      "input": {
+        "excludes": []
+      },
+      "expected": [
+        "!.git",
+        "!.mypy_cache",
+        "!.pytest_cache",
+        "!.ruff_cache",
+        "!__pycache__"
+      ]
+    }
+  ]
+}
