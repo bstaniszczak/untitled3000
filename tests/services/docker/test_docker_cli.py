@@ -219,12 +219,12 @@ def test_for_project_takes_files_and_profiles(tmp_path: Path) -> None:
 
     cfg = ProjectDocker("web", ("compose.yaml", "compose.dev.yaml"), ("dev",))
     cli = DockerCli.for_project(tmp_path, cfg, docker=["docker"])
-    assert cli.compose_args("ps") == [
+    assert cli.compose_args("ps") == [  # relative to the project, as absolute paths
         "compose",
         "-f",
-        "compose.yaml",
+        str(tmp_path / "compose.yaml"),
         "-f",
-        "compose.dev.yaml",
+        str(tmp_path / "compose.dev.yaml"),
         "--profile",
         "dev",
         "ps",
@@ -240,7 +240,8 @@ def test_configured_cli_from_settings_and_project_json(tmp_path: Path) -> None:
     project = {"docker": {"service": "web", "compose_files": ["a.yaml"], "profiles": ["dev"]}}
     cli = configured_cli(tmp_path, docker_path="/usr/local/bin/docker", project=project)
     assert cli.docker == ("/usr/local/bin/docker",)
-    assert cli.compose_args("ps") == ["compose", "-f", "a.yaml", "--profile", "dev", "ps"]
+    a = str(tmp_path / "a.yaml")
+    assert cli.compose_args("ps") == ["compose", "-f", a, "--profile", "dev", "ps"]
     fake_cmd = configured_cli(tmp_path, docker_path="/x/docker", docker=["py", "fake.py"])
     assert fake_cmd.docker == ("py", "fake.py")  # an explicit command wins (tests)
     assert configured_cli(tmp_path).docker == ("docker",)

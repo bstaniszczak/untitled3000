@@ -199,11 +199,20 @@ def explain(
             "No project open.", "Open a folder with a compose file to see its services."
         )
     if state == "no_compose":
+        if problem:  # project.json names compose files that are not there
+            return Explanation(
+                "The compose file named in .untitled/project.json was not found.",
+                f'{problem}\n\nCheck "docker": {{"compose_files": […]}} in '
+                ".untitled/project.json (relative to the project, absolute or ~/…; Docker: "
+                "Configure Project…), then press Refresh.",
+            )
         return Explanation(
             "This project has no compose file.",
             "Docker support works with docker compose projects: compose.yaml, compose.yml, "
             "docker-compose.yaml or docker-compose.yml in the project folder. For other "
-            'names set "docker": {"compose_files": ["…"]} in .untitled/project.json.',
+            'names — or compose files in another folder or repository — set "docker": '
+            '{"compose_files": ["…"]} in .untitled/project.json (Docker: Configure '
+            "Project…).",
         )
     if state == "checking":
         return Explanation("Checking Docker…")

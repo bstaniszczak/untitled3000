@@ -95,6 +95,18 @@ def test_refresh_points_basedpyright_at_the_copy(u3k: Any, env: Env) -> None:
     )
 
 
+def test_project_json_service_is_picked_up_at_once(u3k: Any, env: Env) -> None:
+    frame = u3k
+    ctl = open_project(frame, env, service="web")
+    info = ctl.known(env.root)
+    assert info.configured_service == "web"
+    cfg = env.root / ".untitled" / "project.json"
+    cfg.write_text(json.dumps({"docker": {"service": "worker"}}), "utf-8")
+    frame.app.on_file_saved(cfg)
+    assert pump(lambda: info.configured_service == "worker", timeout=10)
+    assert info.config.service == "worker" and info.has_compose
+
+
 def test_asks_for_the_service_and_remembers_it(u3k: Any, env: Env) -> None:
     frame = u3k
     ctl = open_project(frame, env, service=None)  # web and worker both build an image
@@ -150,7 +162,16 @@ def test_stale_without_auto_refresh(u3k: Any, env: Env) -> None:
     assert "stale" in frame._status_action[0]  # pyright: ignore[reportPrivateUsage]
 
 
-def test_hint_once_for_unresolved_imports(u3k: Any, env: Env) -> None:
+DIAG = {
+    "range": {"start": {"line": 0, "character": 5}, "end": {"line": 0, "character": 11}},
+    "message": 'Import "django.http" could not be resolved',
+    "severity": 1,
+    "code": "reportMissingImports",
+    "source": "basedpyright",
+}
+
+
+def test_offer_for_unresolved_imports_stays_in_the_status_field(u3k: Any, env: Env) -> None:
     frame = u3k
     ctl = open_project(frame, env)
     hub = frame.app.lsp
@@ -158,22 +179,42 @@ def test_hint_once_for_unresolved_imports(u3k: Any, env: Env) -> None:
     uri = (env.root / "catalog" / "views.py").as_uri()
     proj.docs["x"] = object()
     hub._notify(proj)  # pyright: ignore[reportPrivateUsage]
-    diag = {
-        "range": {"start": {"line": 0, "character": 5}, "end": {"line": 0, "character": 11}},
-        "message": 'Import "django.http" could not be resolved',
-        "severity": 1,
-        "code": "reportMissingImports",
-        "source": "basedpyright",
-    }
-    proj.store.set(uri, "basedpyright", [diag], 1)
+    proj.store.set(uri, "basedpyright", [DIAG], 1)
     action = frame._status_action  # pyright: ignore[reportPrivateUsage]
     assert action is not None and "click to copy them" in action[0]
-    assert pump(lambda: env.cache.read_state(env.root).hinted, timeout=5)
-    frame.set_status_message("")
-    proj.store.set(uri, "basedpyright", [dict(diag, message="again")], 2)
-    assert frame._status_action is None  # pyright: ignore[reportPrivateUsage]  # once only
-    action[1]()  # the click starts the copy
+    # another message replaces the transient one: the status field keeps offering it
+    frame.set_status_message("something else")
+    assert frame.ext.status.text("docker_packages") == "⇣ Copy container packages — click"
+    assert not env.cache.read_state(env.root).dismissed  # nothing persisted by the offer
+    ctl.field_clicked(frame)  # the click on the field starts the copy
     assert pump(lambda: refreshed(ctl, env), timeout=20)
+    assert frame.ext.status.text("docker_packages") == ""  # collapsed: copied
+    proj.docs.clear()
+    hub.release(proj)
+
+
+def test_offer_for_diagnostics_published_before_the_controller(u3k: Any, env: Env) -> None:
+    """A restored session starts basedpyright before the packages controller exists; its
+    diagnostics are already in the store and no new event comes: they count anyway."""
+    import untitled3000.ui.docker_packages.controller as mod
+
+    frame = u3k
+    hub = frame.app.lsp
+    old = mod._controllers.pop(frame.app, None)  # pyright: ignore[reportPrivateUsage]
+    if old is not None:
+        hub.listeners.remove(old._on_lsp_project)  # pyright: ignore[reportPrivateUsage]
+    cfg = env.root / ".untitled"
+    cfg.mkdir(exist_ok=True)
+    (cfg / "project.json").write_text(json.dumps({"docker": {"service": "web"}}), "utf-8")
+    proj = hub.project(env.root)
+    proj.docs["x"] = object()
+    proj.store.set((env.root / "catalog" / "views.py").as_uri(), "basedpyright", [DIAG], 1)
+    ctl = mod.controller(frame.app)  # created now, after the diagnostics
+    ctl.docker_argv = env.docker_argv()
+    frame.open_folder(env.root)
+    wait_project(frame)
+    assert pump(lambda: (i := ctl.known(env.root)) is not None and i.offer, timeout=10)
+    assert pump(lambda: "Copy container packages" in frame.ext.status.text("docker_packages"))
     proj.docs.clear()
     hub.release(proj)
 
@@ -207,8 +248,11 @@ def test_clear_and_cancel(u3k: Any, env: Env) -> None:
     frame.run_command("docker.clear_python_packages")
     info = ctl.known(env.root)
     assert pump(lambda: info.active is None, timeout=10)
-    assert not env.cache.project_dir(env.root).exists()
+    assert pump(lambda: env.cache.read_state(env.root).dismissed, timeout=5)  # no offer again
+    assert env.cache.manifests(env.root) == []  # the copies are gone
     assert frame.app.lsp.overlay(env.root, dp.OVERLAY_NAME) is None
+    msg = frame.status.GetStatusText(0)
+    assert msg.startswith("Removed the copied Python packages of web ("), msg
     # a slow copy, cancelled from the status field
     big = {f"pkg/m{i}.py": b"x" * 2000 for i in range(400)}
     site_tar(env.tar, extra=big)
@@ -220,7 +264,72 @@ def test_clear_and_cancel(u3k: Any, env: Env) -> None:
     ctl.docker_argv = env.docker_argv()
     frame.run_command("docker.refresh_python_packages")
     assert pump(lambda: "packages" in frame.ext.status.text("docker_packages"), timeout=20)
-    frame.run_command("docker.cancel_python_packages")
+    ctl.field_clicked(frame)  # "click to cancel"
     assert info.job is None and frame.ext.status.text("docker_packages") == ""
     assert pump(lambda: not list(env.cache.project_dir(env.root).glob("*.partial")), timeout=20)
     assert info.active is None
+
+
+VERSION = json.dumps({"Client": {"Version": "28.4.0"}, "Server": {"Version": "28.4.0"}})
+
+
+def test_docker_pane_shows_and_copies_the_packages(u3k: Any, env: Env) -> None:
+    frame = u3k
+    env.responses["version --format json"] = {"stdout": VERSION}
+    env.responses["compose version --short"] = {"stdout": "2.39.4\n"}
+    env.responses["compose events --json"] = {"lines": ["x"], "delay": 0.2, "forever": True}
+    ctl = open_project(frame, env)
+    pane_ctl = frame.ext.get("docker")
+    pane_ctl.docker_command = env.docker_argv()
+    frame.SetSize((1400, 900))
+    frame.run_command("docker.toggle_pane")
+    st = pane_ctl.current()
+    assert pump(lambda: st.ready, timeout=15), st.problem
+    pane = pane_ctl.pane
+    assert pump(lambda: pane.packages_row.IsShown(), timeout=10)
+    assert pane.packages_button.GetLabel() == dp.COPY_LABEL
+    assert "not copied" in pane.packages_text.GetLabel()
+    pane_ctl.packages_action()  # the button
+    assert pump(lambda: refreshed(ctl, env), timeout=20)
+    assert pump(lambda: "Python packages of web copied" in pane.packages_text.GetLabel())
+    assert pane.packages_button.GetLabel() == "Refresh Python Packages"
+    pane_ctl.close()
+
+
+def test_debugger_opens_the_copy_through_the_real_provider(u3k: Any, env: Env) -> None:
+    """``_reveal_frame`` of a library frame debugpy reports for a Windows client
+    (``\\usr\\local\\…``, a ``sourceReference``) opens the cached file — the real
+    ``docker_sitepackages`` provider, not a stand-in."""
+    from untitled3000.services.dap.models import Source, StackFrame
+
+    frame = u3k
+    ctl = open_project(frame, env)
+    dbg = frame.debug
+    lib = "\\" + f"{SITE}/django/http/response.py".lstrip("/").replace("/", "\\")
+    seen: list[str] = []
+
+    class Stub:  # the adapter: asked only when no local copy exists
+        def source(self, ref: int, path: str | None = None) -> Any:
+            import concurrent.futures
+
+            seen.append(path or "")
+            f: concurrent.futures.Future[str] = concurrent.futures.Future()
+            f.set_result("def x():\n    pass\n")
+            return f
+
+    dbg._manager = Stub()  # pyright: ignore[reportPrivateUsage]
+    try:
+        # no copy yet: read-only from the container, with advice in the Debug Console
+        dbg._reveal_frame(StackFrame(1, "f", Source("response.py", lib, 3), 1, 0))
+        title = "response.py (container, read-only)"
+        assert pump(lambda: any(v.buffer.title == title for v in frame.views()), timeout=5)
+        assert seen == [lib]
+        assert any("Refresh Container Python Packages" in n for n in dbg._library_notes)
+        frame.run_command("docker.refresh_python_packages")
+        assert pump(lambda: refreshed(ctl, env), timeout=20)
+        copy = ctl.known(env.root).copy_dir / "0" / "django" / "http" / "response.py"
+        dbg._reveal_frame(StackFrame(2, "f", Source("response.py", lib, 3), 1, 0))
+        assert pump(lambda: frame.find_view(copy) is not None, timeout=5)
+        assert seen == [lib]  # the adapter was not asked again
+    finally:
+        dbg._manager = None  # pyright: ignore[reportPrivateUsage]

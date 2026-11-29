@@ -301,6 +301,23 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `terminal.claude.bridge_timeout_s` | `5` | *Claude Code.* a Claude Code terminal waits at most this long for the IDE bridge to get ready before claude is started without it |
 | `terminal.claude.env_via` | `"argv"` | *Claude Code.* how the bridge's environment variables reach a claude inside WSL: "argv" = env NAME=value … on the wsl.exe command line, "wslenv" = through WSLENV |
 
+## `docker`
+
+| Key | Default | Description |
+|---|---|---|
+| `docker.docker_path` | `""` | *Docker pane --- (docker compose projects; see docs/user/docker.md). Nothing talks to docker until the Docker pane is shown or a Docker command runs..* the docker program for projects on this computer; empty = docker on PATH (e.g. "C:/Program Files/Docker/Docker/resources/bin/docker.exe", "/usr/local/bin/docker"); a project inside WSL always uses the docker of its distribution |
+| `docker.live` | `true` | *Docker pane --- (docker compose projects; see docs/user/docker.md). Nothing talks to docker until the Docker pane is shown or a Docker command runs..* while the Docker pane is visible, follow docker compose events and update the containers' state at once (false = only after actions and Refresh) |
+| `docker.log_tail` | `500` | *Docker pane --- (docker compose projects; see docs/user/docker.md). Nothing talks to docker until the Docker pane is shown or a Docker command runs..* a log tab starts with this many of the service's last lines, then follows new ones |
+| `docker.max_lines` | `10000` | *Docker pane --- (docker compose projects; see docs/user/docker.md). Nothing talks to docker until the Docker pane is shown or a Docker command runs..* lines a log tab or the Output tab keeps (older ones are dropped) |
+| `docker.terminal_profile` | `"compose"` | *terminals in containers.* the terminal profile (kind "compose") that Docker: Open Shell, Run Command and Run Tests use |
+| `docker.run_mode` | `"auto"` | *terminals in containers.* how a shell / command reaches its service: "auto" = docker compose exec when the service runs, else compose run --rm (a new container, removed afterwards); "exec"; "run" |
+| `docker.test_command` | `"pytest"` | *terminals in containers.* what Docker: Run Tests in Container runs; a project's .untitled/project.json "docker": {"test_command": "…"} wins |
+| `docker.service` | `""` | *project.* the compose service that runs the project's Python (e.g. "web"); empty = the only service that builds an image or uses a Python image, asked once when several do. Per project also "docker": {"service": "web"} in .untitled/project.json (wins) |
+| `docker.python_packages_auto_refresh` | `true` | *language servers: the container's Python packages.* after you copied a service's packages once for a project, copy them again by themselves when its image changes (rebuild); false = only show that the copy is stale (refresh with "Docker: Refresh Container Python Packages") |
+| `docker.python_packages_keep` | `2` | *language servers: the container's Python packages.* copies kept per project, one per image version (the copy in use is always kept; older ones are deleted; at least 1) |
+| `docker.python_packages_hint` | `true` | *language servers: the container's Python packages.* in a compose project without a local .venv whose imports do not resolve, offer in the status bar (and the Docker pane) to copy the container's packages (nothing is copied without your click) |
+| `docker.python_packages_check_s` | `30` | *language servers: the container's Python packages.* when the window comes back to the front, check at most this often (seconds) whether the service's image changed (0 = only when the project opens and after a refresh) |
+
 ## `claude`
 
 | Key | Default | Description |
@@ -308,16 +325,6 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `claude.prompt_presets` | `[{"name": "Explain this", "template": "Explain what {target} in {path} (lines {lines}) does and how it works."}, {"name": "Where is it used", "template": "Where is {target} from {path} used in this project? List the call sites and how each one uses it."}, {"name": "Write tests", "template": "Write tests for {target} in {path} (lines {lines}), following the conventions of the existing tests in this project."}, {"name": "Refactor", "template": "Refactor {target} in {path} (lines {lines}) to make it simpler and easier to read without changing its behaviour. Explain the changes."}, {"name": "Document", "template": "Write documentation for {target} in {path} (lines {lines}): a docstring / doc comment in the usual {language} style, plus comments where the code is not obvious."}]` | *Claude actions.* prompts of the Claude submenu, sent about the code at the caret (the selection, else the function / method / class around the caret, else the line): {"name": shown in the menu, "template": the prompt}; placeholders {target} (in words: the method `Shape.area`), {symbol} (qualified name), {kind} (function, method, class, section …), {path} (relative to the project), {lines} (12-30), {language} (syntax id), {selection} (the selected text, else the symbol's source); other braces stay as typed. The list is replaced as a whole by a higher settings layer |
 | `claude.ask_template` | `"About {target} in {path} (lines {lines}): "` | *Claude actions.* what "Ask Claude…" puts into the prompt box before you type (same placeholders as prompt_presets) |
 | `claude.focus_terminal` | `true` | *Claude actions.* after sending, give the keyboard focus to the Claude Code terminal (false = only bring it to the front, the focus stays in the editor) |
-
-## `docker`
-
-| Key | Default | Description |
-|---|---|---|
-| `docker.service` | `""` | *project --- (docker compose projects; docs/user/docker.md).* the compose service that runs the project's Python (e.g. "web"); empty = the only service that builds an image or uses a Python image, asked once when several do. Per project also "docker": {"service": "web"} in .untitled/project.json (wins) |
-| `docker.python_packages_auto_refresh` | `true` | *language servers: the container's Python packages.* after you copied a service's packages once for a project, copy them again by themselves when its image changes (rebuild); false = only show that the copy is stale (refresh with "Docker: Refresh Container Python Packages") |
-| `docker.python_packages_keep` | `2` | *language servers: the container's Python packages.* copies kept per project, one per image version (the copy in use is always kept; older ones are deleted; at least 1) |
-| `docker.python_packages_hint` | `true` | *language servers: the container's Python packages.* in a compose project without a local .venv whose imports do not resolve, offer once in the status bar to copy the container's packages (nothing is copied without your click) |
-| `docker.python_packages_check_s` | `30` | *language servers: the container's Python packages.* when the window comes back to the front, check at most this often (seconds) whether the service's image changed (0 = only when the project opens and after a refresh) |
 
 ## `plugins`
 

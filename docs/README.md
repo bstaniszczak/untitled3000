@@ -11,6 +11,9 @@
 - [Key bindings](user/keybindings.md) — how to change shortcuts: key names, chords, `when`
   clauses, examples
 - [Settings](user/settings.md) — settings files, layering, per-syntax and per-project settings
+- [Project configuration](user/project-json.md) — every key of `.untitled/project.json`
+  (name, exclude, python, settings, syntax, terminal, micropython, docker — also compose
+  files in another folder or repository), creating it with a template, applied on save
 - [Code intelligence](user/language-servers.md) — language servers (basedpyright, ruff, clangd):
   problems, completion, hover, go to definition, references, rename, formatting, code
   actions, symbols; Django and MicroPython stubs

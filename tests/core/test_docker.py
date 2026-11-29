@@ -3,30 +3,40 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sys
 from pathlib import Path
 
 import pytest
 
 from untitled3000.core.docker import (
+    PROJECT_DOCKER_KEYS,
     BindMount,
     ComposeError,
+    ComposeOptions,
     ComposeService,
     ContainerMapper,
     DockerPlace,
     ProjectDocker,
+    cli_path,
     compose_file_present,
+    compose_options,
     default_compose_files,
     docker_argv,
     docker_place,
+    editor_path,
     find_compose_file,
+    missing_compose_files,
     parse_compose_config,
     parse_event,
     parse_ps,
     project_docker,
+    wsl_home,
 )
 
 IS_WINDOWS = sys.platform == "win32"
+SPLIT = Path(__file__).resolve().parents[1] / "fixtures" / "docker_split"
 
 
 def _config(source: str, *, extra_binds: list[dict[str, object]] | None = None) -> str:
@@ -302,3 +312,122 @@ def test_default_compose_files_from_compose_file_variable(tmp_path: Path) -> Non
         encoding="utf-8",
     )
     assert default_compose_files(tmp_path, env={}) == ["x.yaml", "y.yaml"]
+
+
+# ------------------------------------------- compose files outside the project (project.json)
+def test_project_docker_separate_repository_keys() -> None:
+    cfg = project_docker(
+        {
+            "docker": {
+                "compose_files": "../deploy/docker-compose.yml",
+                "project_directory": " ../deploy ",
+                "env_files": ["../deploy/web.env", None],
+                "project_name": "stack",
+            }
+        }
+    )
+    assert cfg.compose_files == ("../deploy/docker-compose.yml",)
+    assert cfg.project_directory == "../deploy"
+    assert cfg.env_files == ("../deploy/web.env",)
+    assert cfg.project_name == "stack"
+    assert {"compose_files", "project_directory", "env_files"} <= set(PROJECT_DOCKER_KEYS)
+
+
+def test_compose_options_on_the_host(tmp_path: Path) -> None:
+    root = tmp_path / "code" / "shop"
+    home = str(tmp_path / "home")
+    cfg = ProjectDocker(
+        compose_files=("../../deploy/docker-compose.yml", "~/stacks/extra.yml"),
+        project_directory="../../deploy",
+        env_files=("../../deploy/web.env",),
+        project_name="stack",
+        profiles=("dev",),
+    )
+    opts = compose_options(cfg, docker_place(root), home=home)
+    deploy = tmp_path / "deploy"
+    extra = os.path.normpath(os.path.join(home, "stacks/extra.yml"))
+    assert opts.files == (str(deploy / "docker-compose.yml"), extra)
+    assert opts.project_directory == str(deploy)
+    assert opts.args() == [
+        "-f",
+        str(deploy / "docker-compose.yml"),
+        "-f",
+        extra,
+        "--project-directory",
+        str(deploy),
+        "--env-file",
+        str(deploy / "web.env"),
+        "-p",
+        "stack",
+        "--profile",
+        "dev",
+    ]
+    assert ComposeOptions().args() == []
+    absolute = str(tmp_path / "abs.yml")
+    only = compose_options(ProjectDocker(compose_files=(absolute,)), docker_place(root))
+    assert only.files == (absolute,) and only.problems == ()
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="UNC paths")
+def test_compose_options_inside_wsl() -> None:
+    place = docker_place(r"\\wsl.localhost\Ubuntu-22.04\home\me\projects\code\shop")
+    cfg = ProjectDocker(
+        compose_files=(
+            "../../deploy/docker-compose.yml",
+            "~/deploy/b.yml",
+            "/srv/c.yml",
+            r"\\wsl$\Ubuntu-22.04\home\me\d.yml",
+            r"C:\stacks\e.yml",
+            r"\\wsl.localhost\Debian\f.yml",
+        ),
+        env_files=("..\\..\\deploy\\web.env",),
+    )
+    opts = compose_options(cfg, place)
+    assert opts.files == (
+        "/home/me/projects/deploy/docker-compose.yml",
+        "/home/me/deploy/b.yml",
+        "/srv/c.yml",
+        "/home/me/d.yml",
+        "/mnt/c/stacks/e.yml",
+    )
+    assert opts.env_files == ("/home/me/projects/deploy/web.env",)
+    assert len(opts.problems) == 1 and "Debian" in opts.problems[0]  # another distribution
+    unc = Path(r"\\wsl.localhost\Ubuntu-22.04\home\me\d.yml")
+    assert editor_path("/home/me/d.yml", place) == unc
+    # ~ of a project outside /home/<user>: no guessing
+    outside = docker_place(r"\\wsl.localhost\Ubuntu-22.04\srv\shop")
+    with pytest.raises(ValueError, match="absolute path"):
+        cli_path("~/x.yml", outside)
+
+
+def test_wsl_home() -> None:
+    assert wsl_home("/home/me/projects/x") == "/home/me"
+    assert wsl_home("/root/x") == "/root"
+    assert wsl_home("/srv/x") is None and wsl_home("/home") is None
+
+
+def _split(tmp_path: Path) -> Path:
+    """The fixture's shape: ``deploy/`` (compose) next to the code folder ``shop/``."""
+    base = tmp_path / "split"
+    shutil.copytree(SPLIT / "deploy", base / "deploy")
+    (base / "shop").mkdir()
+    return base / "shop"
+
+
+def test_compose_files_in_a_sibling_folder(tmp_path: Path) -> None:
+    root = _split(tmp_path)
+    cfg = ProjectDocker(compose_files=("../deploy/docker-compose.yml",))
+    assert compose_file_present(root, cfg)
+    assert missing_compose_files(root, cfg) == []
+    gone = ProjectDocker(compose_files=("../deploy/nope.yml",))
+    assert not compose_file_present(root, gone)
+    assert missing_compose_files(root, gone) == [str(root.parent / "deploy" / "nope.yml")]
+
+
+def test_bind_mount_from_a_sibling_compose_maps_the_project(tmp_path: Path) -> None:
+    """compose resolves ``../shop`` against the compose file's folder: the bind source is
+    the project folder itself, so the mapping works although the compose file is elsewhere."""
+    root = _split(tmp_path)
+    m = ContainerMapper.for_service(_web(str(root)), docker_place(root))
+    assert m.to_container(root / "catalog" / "views.py") == "/app/catalog/views.py"
+    assert m.to_editor("/app/catalog/views.py") == root / "catalog" / "views.py"

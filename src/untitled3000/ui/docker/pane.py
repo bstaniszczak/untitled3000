@@ -6,6 +6,9 @@ Layout (built the first time the pane is shown — startup budget):
 * a header — the project and the Docker versions, or what is being checked;
 * a tool row — Refresh; for the selected service Start, Stop, Restart, Rebuild, Pull, Logs,
   Shell; **All ▾** (the same for every service); Cancel while an operation runs;
+* the container's Python packages for the language server (``ui/docker_packages``): what is
+  copied / the progress, with *Copy Python packages for code intelligence* / *Refresh* /
+  *Cancel Copying*;
 * an explanation instead of the list when Docker can't be used (no compose file, no CLI,
   engine down, no Compose v2) — with how to fix it;
 * the services (Service, State, Health, Ports, Containers; double-click = logs, right-click
@@ -187,6 +190,22 @@ class DockerPane(wx.Panel):
         )
         outer.Add(tools, 0, wx.EXPAND | wx.ALL, 4)
 
+        # the container's Python packages for the language server (ui/docker_packages)
+        self.packages_row = wx.Panel(self)
+        prow = wx.BoxSizer(wx.HORIZONTAL)
+        self.packages_button = wx.Button(self.packages_row, label="", style=wx.BU_EXACTFIT)
+        self.packages_button.SetToolTip(
+            "Copy the service's Python packages (site-packages) into a local cache, so the "
+            "language server resolves imports and go to definition opens library files"
+        )
+        self.packages_button.Bind(wx.EVT_BUTTON, lambda e: self.controller.packages_action())
+        self.packages_text = wx.StaticText(self.packages_row, label="")
+        prow.Add(self.packages_button, 0, wx.RIGHT | wx.ALIGN_CENTER_VERTICAL, 6)
+        prow.Add(self.packages_text, 1, wx.ALIGN_CENTER_VERTICAL)
+        self.packages_row.SetSizer(prow)
+        self.packages_row.Hide()
+        outer.Add(self.packages_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
+
         self.message = wx.Panel(self)
         ms = wx.BoxSizer(wx.VERTICAL)
         self.headline = wx.StaticText(self.message, label="")
@@ -252,9 +271,9 @@ class DockerPane(wx.Panel):
         bg = styling.colour(theme.color("chrome_background", theme.color("background")))
         fg = styling.colour(theme.color("chrome_foreground", theme.color("foreground")))
         content = styling.colour(theme.color("background"))
-        for w in (self, self.message, self.split):
+        for w in (self, self.message, self.split, self.packages_row):
             w.SetBackgroundColour(bg)
-        for w in (self.header, self.headline, self.details):
+        for w in (self.header, self.headline, self.details, self.packages_text):
             w.SetBackgroundColour(bg)
             w.SetForegroundColour(fg)
         self.list.SetBackgroundColour(content)
@@ -325,8 +344,27 @@ class DockerPane(wx.Panel):
         self.split.Show(ready or (st is not None and (len(st.output) > 0 or bool(st.logs))))
         if st is not None:
             self.update_rows(st)
+        self.update_packages(st, layout=False)
         self._enable()
         self.Layout()
+
+    def update_packages(self, st: ProjectDockerState | None, *, layout: bool = True) -> None:
+        """The container packages line: state / progress and the copy / cancel button."""
+        if not self.built or st is not self.st:
+            return
+        line = self.controller.packages_line(st)
+        shown = line is not None
+        if line is not None:
+            if self.packages_text.GetLabel() != line.text:
+                self.packages_text.SetLabel(line.text)
+            if self.packages_button.GetLabel() != line.button:
+                self.packages_button.SetLabel(line.button)
+        if self.packages_row.IsShown() != shown:
+            self.packages_row.Show(shown)
+            layout = True
+        if layout:
+            self.packages_row.Layout()
+            self.Layout()
 
     def update_rows(self, st: ProjectDockerState) -> None:
         if not self.built or st is not self.st:

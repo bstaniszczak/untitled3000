@@ -264,3 +264,77 @@ def test_sample_project_inside_wsl(tmp_path: Path) -> None:
             timeout=60,
             creationflags=_FLAGS,
         )
+
+
+SPLIT = Path(__file__).resolve().parents[2] / "fixtures" / "docker_split"
+
+
+def _split_cli(root: Path, name: str) -> DockerCli:
+    from untitled3000.services.docker import configured_cli
+
+    project = {
+        "docker": {
+            "compose_files": ["../deploy/docker-compose.yml"],
+            "env_files": ["../deploy/web.env"],
+            "project_name": name,
+        }
+    }
+    return configured_cli(root, project=project)
+
+
+def test_compose_file_in_a_sibling_folder_maps_the_project(tmp_path: Path) -> None:
+    """Opt-in, read-only for the engine (``compose config``: nothing is built or started):
+    the compose file lives next to the code folder (a deployment repository) and mounts it;
+    the bind source is the project, so the editor's files map into the container."""
+    _opt_in()
+    base = tmp_path / "split"
+    shutil.copytree(SPLIT / "deploy", base / "deploy")
+    shutil.copytree(SAMPLE, base / "shop")
+    root = base / "shop"
+    cli = _split_cli(root, f"u3k-test-{secrets.token_hex(4)}")
+    info = run(cli.detect())
+    if not info.ok:
+        pytest.skip(f"Docker is not usable here: {info.problem}")
+    cfg = run(cli.config())
+    web = cfg.service("web")
+    assert web is not None and cfg.name == cli.options.project_name
+    mapper = ContainerMapper.for_service(web, cli.place)
+    assert mapper.to_container(root / "catalog" / "views.py") == "/app/catalog/views.py"
+
+
+def test_compose_file_in_a_sibling_folder_inside_wsl(tmp_path: Path) -> None:
+    _opt_in()
+    distro = _wsl_distro_with_docker()
+    if distro is None:
+        pytest.skip("no running WSL distribution with docker compose")
+    from untitled3000.core.paths import wsl_path
+    from untitled3000.services.wsl import find_wsl
+
+    exe = find_wsl()
+    assert exe is not None
+    tag = secrets.token_hex(4)
+    linux = f"/tmp/u3k-test-{tag}"
+    staged = tmp_path / "split"
+    shutil.copytree(SPLIT / "deploy", staged / "deploy")
+    shutil.copytree(SAMPLE, staged / "shop")
+    src = "/mnt/" + staged.drive[0].lower() + staged.as_posix()[2:]
+    copy = f'mkdir -p "{linux}" && cp -r "{src}/." "{linux}"'
+    subprocess.run(
+        [exe, "-d", distro, "--exec", "sh", "-c", copy],
+        check=True,
+        timeout=60,
+        creationflags=_FLAGS,
+    )
+    try:
+        root = wsl_path(distro, linux + "/shop")
+        cli = _split_cli(root, f"u3k-test-{tag}")
+        assert cli.compose_files == (f"{linux}/deploy/docker-compose.yml",)
+        cfg = run(cli.config())
+        web = cfg.service("web")
+        assert web is not None and web.binds[0].source == linux + "/shop"
+        mapper = ContainerMapper.for_service(web, cli.place)
+        assert mapper.to_container(Path(root) / "catalog" / "views.py") == "/app/catalog/views.py"
+    finally:
+        subprocess.run(
+            [exe, "-d", distro, "--exec", "rm", "-rf", linux], timeout=60, creationflags=_FLAGS
+        )

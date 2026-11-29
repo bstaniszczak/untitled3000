@@ -783,6 +783,7 @@ class MainFrame(wx.Frame):
     def close_folder(self) -> None:
         """Back to no project (scratch workspace): remove the file tree and project settings."""
         self.opener.cancel()
+        self.opener.unwatch_config(self.project_root)
         if self.sidebar is not None:
             self.files_pane.set_content(None)
             self.sidebar = None
@@ -889,6 +890,7 @@ class MainFrame(wx.Frame):
 
     def discard_workspace(self, ws: Any) -> None:
         """Free a parked workspace that fell out of the warm set (its session is on disk)."""
+        self.opener.unwatch_config(ws.root)
         for page in ws.pages:
             if page.view.buffer.path is not None:
                 self.app.watcher.unwatch_file(page.view.buffer.path)
@@ -1310,6 +1312,7 @@ class MainFrame(wx.Frame):
             self._status_timer.Stop()
         for s in self._subs:
             s.dispose()
+        self.opener.unwatch_all()
         if self in self.app.windows:
             self.app.windows.remove(self)
         if self.palette:

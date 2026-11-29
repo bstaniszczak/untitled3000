@@ -324,14 +324,33 @@ class ProjectDocker:
                "profiles": ["dev"], "test_command": "pytest -q"}
 
     ``service`` is the project's default service (shell, tests, debugging);
-    ``compose_files`` (relative to the project) replace compose's own choice of file;
-    ``profiles`` are compose profiles to enable; ``test_command`` is what "Docker: Run
-    Tests" runs (empty = ``pytest``)."""
+    ``compose_files`` replace compose's own choice of file — relative to the project,
+    absolute or ``~/…``, so they may live outside it (a separate deployment repository);
+    ``project_directory`` (``--project-directory``), ``env_files`` (``--env-file``) and
+    ``project_name`` (``-p``) are passed to every compose command when set; ``profiles``
+    are compose profiles to enable; ``test_command`` is what "Docker: Run Tests" runs
+    (empty = ``pytest``). Paths are kept as written: :func:`compose_options` resolves
+    them for where docker runs."""
 
     service: str = ""
     compose_files: tuple[str, ...] = ()
     profiles: tuple[str, ...] = ()
     test_command: str = ""
+    project_directory: str = ""
+    env_files: tuple[str, ...] = ()
+    project_name: str = ""
+
+
+#: the keys of project.json "docker" (the template and the user guide list them all)
+PROJECT_DOCKER_KEYS = (
+    "service",
+    "test_command",
+    "compose_files",
+    "project_directory",
+    "env_files",
+    "project_name",
+    "profiles",
+)
 
 
 def project_docker(project: Any) -> ProjectDocker:
@@ -343,19 +362,160 @@ def project_docker(project: Any) -> ProjectDocker:
 
     def strs(v: Any) -> tuple[str, ...]:
         if isinstance(v, str):
-            return (v,) if v.strip() else ()
+            return (v.strip(),) if v.strip() else ()
         if isinstance(v, list):
-            return tuple(str(x) for x in v if isinstance(x, str) and x.strip())
+            return tuple(x.strip() for x in v if isinstance(x, str) and x.strip())
         return ()
 
-    service = section.get("service")
-    test = section.get("test_command")
+    def text(key: str) -> str:
+        v = section.get(key)
+        return v.strip() if isinstance(v, str) else ""
+
     return ProjectDocker(
-        service=service.strip() if isinstance(service, str) else "",
+        service=text("service"),
         compose_files=strs(section.get("compose_files")),
         profiles=strs(section.get("profiles")),
-        test_command=test.strip() if isinstance(test, str) else "",
+        test_command=text("test_command"),
+        project_directory=text("project_directory"),
+        env_files=strs(section.get("env_files")),
+        project_name=text("project_name"),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ComposeOptions:
+    """The compose flags of a project, with every path as the docker CLI sees it (absolute;
+    Linux paths for a project inside WSL): ``-f`` files, ``--project-directory``,
+    ``--env-file``, ``-p`` and ``--profile``. ``problems``: paths that could not be resolved
+    (left out, shown to the user)."""
+
+    files: tuple[str, ...] = ()
+    project_directory: str = ""
+    env_files: tuple[str, ...] = ()
+    project_name: str = ""
+    profiles: tuple[str, ...] = ()
+    problems: tuple[str, ...] = ()
+
+    def args(self) -> list[str]:
+        """The flags after ``docker compose`` (none when nothing is configured: compose
+        then picks ``compose.yaml`` / ``docker-compose.yml`` in the project itself)."""
+        out: list[str] = []
+        for f in self.files:
+            out += ["-f", f]
+        if self.project_directory:
+            out += ["--project-directory", self.project_directory]
+        for e in self.env_files:
+            out += ["--env-file", e]
+        if self.project_name:
+            out += ["-p", self.project_name]
+        for p in self.profiles:
+            out += ["--profile", p]
+        return out
+
+    def with_files(self, files: Sequence[str]) -> ComposeOptions:
+        return ComposeOptions(
+            tuple(files),
+            self.project_directory,
+            self.env_files,
+            self.project_name,
+            self.profiles,
+            self.problems,
+        )
+
+
+def wsl_home(linux_path: str) -> str | None:
+    """The home folder a Linux path lies in (``/home/me/projects/x`` → ``/home/me``,
+    ``/root/x`` → ``/root``), ``None`` elsewhere — ``~`` of a project inside WSL without
+    asking the distribution for ``$HOME``."""
+    parts = posixpath.normpath(linux_path).split("/")
+    if len(parts) >= 3 and parts[1] == "home" and parts[2]:
+        return f"/home/{parts[2]}"
+    if len(parts) >= 2 and parts[1] == "root":
+        return "/root"
+    return None
+
+
+def cli_path(path: str, place: DockerPlace, *, home: str | None = None) -> str:
+    """A project.json path (relative to the project, absolute, ``~/…``) as the docker CLI
+    at ``place`` sees it: absolute and normalised. For a project inside WSL a UNC path of
+    the same distribution or ``C:\\…`` becomes the Linux path (``/mnt/c/…``) and ``~`` is
+    the home folder the project lies in. ``home`` overrides the host's home folder (tests).
+    Raises :class:`ValueError` with a readable reason. Pure string work."""
+    p = path.strip()
+    if not p:
+        raise ValueError("empty path")
+    if place.distro is not None:
+        if p == "~" or p.startswith(("~/", "~\\")):
+            base = wsl_home(place.cwd)
+            if base is None:
+                raise ValueError(
+                    f"{p}: ~ is unknown for a project outside /home/<user> — use an absolute path"
+                )
+            return posixpath.normpath(base + "/" + p[2:].replace("\\", "/"))
+        if wsl_parts(p) is not None or _is_windows_path(p):
+            try:
+                return place.host_mapper.to_target(p)
+            except PathNotMappable as e:
+                raise ValueError(str(e)) from None
+        p = p.replace("\\", "/")
+        if p.startswith("/"):
+            return posixpath.normpath(p)
+        return posixpath.normpath(posixpath.join(place.cwd or "/", p))
+    if p == "~" or p.startswith(("~/", "~\\")):
+        base = home if home is not None else os.path.expanduser("~")
+        return os.path.normpath(os.path.join(base, p[2:]))
+    if os.path.isabs(p):
+        return os.path.normpath(p)
+    return os.path.normpath(os.path.join(place.cwd, p))
+
+
+def editor_path(cli: str, place: DockerPlace) -> Path:
+    """The editor's spelling of a path the docker CLI uses (UNC for a project inside WSL)."""
+    if place.distro is None:
+        return Path(cli)
+    return place.host_mapper.to_host(cli)
+
+
+def compose_options(
+    config: ProjectDocker, place: DockerPlace, *, home: str | None = None
+) -> ComposeOptions:
+    """:class:`ComposeOptions` of a project's ``"docker"`` object at ``place`` (pure)."""
+    problems: list[str] = []
+
+    def resolve(p: str, what: str) -> str | None:
+        try:
+            return cli_path(p, place, home=home)
+        except ValueError as e:
+            problems.append(f'"docker": {what}: {e}')
+            return None
+
+    files = tuple(r for f in config.compose_files if (r := resolve(f, "compose_files")))
+    envs = tuple(r for f in config.env_files if (r := resolve(f, "env_files")))
+    directory = (
+        resolve(config.project_directory, "project_directory") or ""
+        if config.project_directory
+        else ""
+    )
+    return ComposeOptions(
+        files, directory, envs, config.project_name, config.profiles, tuple(problems)
+    )
+
+
+def missing_compose_files(
+    root: str | os.PathLike[str], config: ProjectDocker, *, home: str | None = None
+) -> list[str]:
+    """The configured ``compose_files`` that do not exist (editor spelling), plus the paths
+    that could not be resolved. Reads the file system."""
+    place = docker_place(root)
+    opts = compose_options(config, place, home=home)
+    out = list(opts.problems)
+    for f in opts.files:
+        try:
+            if not editor_path(f, place).is_file():
+                out.append(str(editor_path(f, place)))
+        except (OSError, PathNotMappable) as e:
+            out.append(f"{f}: {e}")
+    return out
 
 
 def compose_file_present(
@@ -364,11 +524,18 @@ def compose_file_present(
     environ: Mapping[str, str] | None = None,
 ) -> bool:
     """Whether the project at ``root`` is a compose project: one of ``config``'s
-    ``compose_files`` exists, ``COMPOSE_FILE`` is set (host projects only — it does not
-    reach a WSL distribution), or :func:`find_compose_file` finds one. Reads the file
-    system: not on the GUI thread for UNC paths."""
+    ``compose_files`` exists (they may lie outside the project), ``COMPOSE_FILE`` is set
+    (host projects only — it does not reach a WSL distribution), or :func:`find_compose_file`
+    finds one. Reads the file system: not on the GUI thread for UNC paths."""
     if config is not None and config.compose_files:
-        return any((Path(root) / f).is_file() for f in config.compose_files)
+        place = docker_place(root)
+        for f in compose_options(config, place).files:
+            try:
+                if editor_path(f, place).is_file():
+                    return True
+            except (OSError, PathNotMappable):
+                continue
+        return False
     if environ is not None and environ.get("COMPOSE_FILE") and wsl_parts(root) is None:
         return True
     return find_compose_file(root) is not None

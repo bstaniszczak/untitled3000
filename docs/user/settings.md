@@ -65,6 +65,10 @@ A project is a folder; the optional file `.untitled/project.json` inside it may 
 }
 ```
 
+**Project: Open Project Settings** opens the file (and creates a commented template when it
+is missing); saving applies it at once. All keys — also `python`, `terminal`,
+`micropython`, `docker` — are listed in [Project configuration](project-json.md).
+
 ## Precedence
 
 Lowest to highest:

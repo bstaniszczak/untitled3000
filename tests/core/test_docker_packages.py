@@ -216,8 +216,10 @@ def test_manifest_round_trip_and_validation() -> None:
 
 
 def test_project_state_round_trip() -> None:
-    s = ProjectState(r"D:\shop", enabled=True, hinted=True, service="web")
+    s = ProjectState(r"D:\shop", enabled=True, dismissed=True, service="web")
     assert ProjectState.from_json(s.to_json()) == s
+    # the old "hinted" flag was set even when nobody saw the hint: it no longer counts
+    assert not ProjectState.from_json({"hinted": True}).dismissed
     assert ProjectState.from_json(None) == ProjectState() and not ProjectState().enabled
 
 
@@ -290,7 +292,7 @@ def test_wants_hint() -> None:
         {"has_compose": False},
         {"has_venv": True},  # a local venv: its packages are what the user wants
         {"has_copy": True},
-        {"state": ProjectState(hinted=True)},  # once only
+        {"state": ProjectState(dismissed=True)},  # Clear / Stop Offering
         {"state": ProjectState(enabled=True)},
         {"enabled": False},  # docker.python_packages_hint
     ):
@@ -356,6 +358,29 @@ def test_status_lines(tmp_path: Path) -> None:
         f"stale — the image changed (now 999999999999): run {cmd}"
         in dp.status_lines(stale, refresh_command=cmd)[1]
     )
+
+
+def test_pane_line() -> None:
+    m = manifest("a", "sha256:36b42da15077aa", 1.0)
+    assert dp.pane_line(PackagesStatus()).button == dp.COPY_LABEL
+    assert "not copied" in dp.pane_line(PackagesStatus()).text
+    assert dp.pane_line(PackagesStatus(), unresolved=True).text.startswith("Imports unresolved")
+    busy = dp.pane_line(PackagesStatus(copying="web packages 42% (10 files)"))
+    assert busy.copying and busy.button == "Cancel Copying" and "42%" in busy.text
+    ok = dp.pane_line(PackagesStatus("web", m))
+    assert ok.text.startswith("Python packages of web copied ") and "stale" not in ok.text
+    assert ok.button == "Refresh Python Packages"
+    stale = dp.pane_line(PackagesStatus("web", m, current_image="sha256:999"))
+    assert "stale: the image changed" in stale.text
+    assert "engine down" in dp.pane_line(PackagesStatus(problem="engine down")).text
+
+
+def test_removed_message() -> None:
+    assert dp.removed_message("web", 53_500_000) == (
+        "Removed the copied Python packages of web (53.5 MB); the language server no longer "
+        "uses them"
+    )
+    assert dp.removed_message("", 0).startswith("Removed the copied Python packages (0 kB)")
 
 
 def test_config_snippet() -> None:

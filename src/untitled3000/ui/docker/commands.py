@@ -80,6 +80,21 @@ def toggle_pane(ctx: CommandContext) -> None:
     _docker(ctx).toggle_pane()
 
 
+@COMMANDS.command(
+    "docker.configure_project", title="Docker: Configure Project…", is_enabled=_has_project
+)
+def configure_project(ctx: CommandContext) -> None:
+    """Open `.untitled/project.json` to set the project's Docker options; when it does not
+    exist yet it is created with a `"docker"` section filled from the compose file — the
+    services to choose from (`docker compose config`), a default service, the test
+    command — and every other key explained: `compose_files` (also in another folder or
+    repository), `project_directory`, `env_files`, `project_name`, `profiles`. Saving it
+    applies it at once."""
+    from untitled3000.ui.project_settings import open_project_settings
+
+    open_project_settings(ctx.window, docker_section=True, docker=_docker(ctx).docker_prefix())
+
+
 @COMMANDS.command("docker.refresh", title="Docker: Refresh", is_enabled=_has_project)
 def refresh(ctx: CommandContext) -> None:
     """Check Docker again (after starting Docker Desktop, adding a compose file …) and reload

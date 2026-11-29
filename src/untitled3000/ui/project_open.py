@@ -56,6 +56,7 @@ class ProjectOpener:
         self._expand: dict[str, list[str]] = {}  # project key → folders to expand when ready
         self._layers: dict[str, ProjectLayer] = {}  # project key → last applied project.json
         self._pending = 0  # preparations in flight
+        self._watched: dict[str, Path] = {}  # project key → root whose project.json is watched
 
     @property
     def pending(self) -> bool:
@@ -125,6 +126,54 @@ class ProjectOpener:
 
         run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=lambda e: None)
 
+    # -- .untitled/project.json --------------------------------------------------------------
+    def watch_config(self, root: Path) -> None:
+        """Watch ``root``'s project.json while the project is open in this window (shown or
+        warm); a change reaches every feature at once (``Application.project_config_changed``)."""
+        key = path_key(root)
+        if key not in self._watched:
+            self._watched[key] = root
+            self.frame.app.watch_project_config(root)
+
+    def unwatch_config(self, root: Path | None) -> None:
+        if root is None:
+            return
+        found = self._watched.pop(path_key(root), None)
+        if found is not None:
+            self.frame.app.unwatch_project_config(found)
+
+    def unwatch_all(self) -> None:
+        for root in list(self._watched.values()):
+            self.unwatch_config(root)
+
+    def config_changed(self, root: Path) -> None:
+        """``root``'s project.json changed: its settings layer is read again (in the
+        background) when it is the shown project, else when it is shown next."""
+        frame = self.frame
+        self._layers.pop(path_key(root), None)
+        if (
+            not frame
+            or frame.project_root is None
+            or path_key(frame.project_root) != path_key(root)
+        ):
+            return
+        app = frame.app
+
+        async def work() -> ProjectLayer:
+            file = root / ".untitled" / "project.json"
+            return await asyncio.get_running_loop().run_in_executor(None, read_project_layer, file)
+
+        def done(layer: ProjectLayer) -> None:
+            if (
+                frame
+                and frame.project_root is not None
+                and path_key(frame.project_root) == path_key(root)
+            ):
+                self._layers[path_key(root)] = layer
+                app.settings_loader.set_project_layer(layer)  # notifies only if it changed
+
+        run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=lambda e: None)
+
     def expand_when_ready(self, root: Path | None, rels: list[str]) -> None:
         """Folders to expand in ``root``'s tree (now if the tree exists, else once ready)."""
         if root is None or not rels:
@@ -146,6 +195,7 @@ class ProjectOpener:
         with trace.span("project_ready"):
             app.settings_loader.set_project_layer(prep.layer)  # SettingsChanged → tabs
             self._layers[path_key(root)] = prep.layer
+            self.watch_config(root)
             for err in prep.layer.errors:
                 app.show_error(f"Settings error: {err.message}")
             app.settings_problems.project_changed()  # check its project.json too

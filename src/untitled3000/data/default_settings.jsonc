@@ -355,6 +355,13 @@
     "terminal_profile": "compose", // the terminal profile (kind "compose") that Docker: Open Shell, Run Command and Run Tests use
     "run_mode": "auto", // how a shell / command reaches its service: "auto" = docker compose exec when the service runs, else compose run --rm (a new container, removed afterwards); "exec"; "run"
     "test_command": "pytest", // what Docker: Run Tests in Container runs; a project's .untitled/project.json "docker": {"test_command": "…"} wins
+    // --- project ---
+    "service": "", // the compose service that runs the project's Python (e.g. "web"); empty = the only service that builds an image or uses a Python image, asked once when several do. Per project also "docker": {"service": "web"} in .untitled/project.json (wins)
+    // --- language servers: the container's Python packages ---
+    "python_packages_auto_refresh": true, // after you copied a service's packages once for a project, copy them again by themselves when its image changes (rebuild); false = only show that the copy is stale (refresh with "Docker: Refresh Container Python Packages")
+    "python_packages_keep": 2, // copies kept per project, one per image version (the copy in use is always kept; older ones are deleted; at least 1)
+    "python_packages_hint": true, // in a compose project without a local .venv whose imports do not resolve, offer in the status bar (and the Docker pane) to copy the container's packages (nothing is copied without your click)
+    "python_packages_check_s": 30, // when the window comes back to the front, check at most this often (seconds) whether the service's image changed (0 = only when the project opens and after a refresh)
   },
 
   "claude": {
@@ -369,16 +376,6 @@
     ],
     "ask_template": "About {target} in {path} (lines {lines}): ", // what "Ask Claude…" puts into the prompt box before you type (same placeholders as prompt_presets)
     "focus_terminal": true, // after sending, give the keyboard focus to the Claude Code terminal (false = only bring it to the front, the focus stays in the editor)
-  },
-
-  "docker": {
-    // --- project --- (docker compose projects; docs/user/docker.md)
-    "service": "", // the compose service that runs the project's Python (e.g. "web"); empty = the only service that builds an image or uses a Python image, asked once when several do. Per project also "docker": {"service": "web"} in .untitled/project.json (wins)
-    // --- language servers: the container's Python packages ---
-    "python_packages_auto_refresh": true, // after you copied a service's packages once for a project, copy them again by themselves when its image changes (rebuild); false = only show that the copy is stale (refresh with "Docker: Refresh Container Python Packages")
-    "python_packages_keep": 2, // copies kept per project, one per image version (the copy in use is always kept; older ones are deleted; at least 1)
-    "python_packages_hint": true, // in a compose project without a local .venv whose imports do not resolve, offer once in the status bar to copy the container's packages (nothing is copied without your click)
-    "python_packages_check_s": 30, // when the window comes back to the front, check at most this often (seconds) whether the service's image changed (0 = only when the project opens and after a refresh)
   },
 
   "plugins": {

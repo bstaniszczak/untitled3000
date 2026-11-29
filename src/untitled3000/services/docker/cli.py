@@ -32,10 +32,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from untitled3000.core.docker import (
+    ComposeOptions,
     ComposeProject,
     ContainerState,
     DockerPlace,
     ProjectDocker,
+    compose_options,
     docker_argv,
     docker_place,
     parse_compose_config,
@@ -96,6 +98,29 @@ def configured_cli(
     return DockerCli.for_project(root, project_docker(project), docker=cmd, env=env)
 
 
+def read_project_docker(root: str | os.PathLike[str]) -> ProjectDocker:
+    """The ``"docker"`` object of ``<root>/.untitled/project.json`` (blocking: a file read;
+    missing / broken file → defaults)."""
+    from pathlib import Path
+
+    from untitled3000.core.docker import project_docker
+    from untitled3000.core.project import CONFIG_DIR, CONFIG_FILE, load_project_config
+
+    cfg, _err = load_project_config(Path(root) / CONFIG_DIR / CONFIG_FILE)
+    return project_docker(cfg.raw)
+
+
+async def project_cli(
+    root: str | os.PathLike[str],
+    *,
+    docker: Sequence[str] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> DockerCli:
+    """A :class:`DockerCli` with the project.json as it is on disk now (read in a thread)."""
+    config = await asyncio.to_thread(read_project_docker, root)
+    return DockerCli.for_project(root, config, docker=docker, env=env)
+
+
 async def _merged(*streams: asyncio.StreamReader) -> AsyncIterator[list[bytes]]:
     """Line batches of several streams in arrival order, until all of them ended."""
     # unbounded: the sentinel must never wait for a consumer that is gone
@@ -142,13 +167,30 @@ class DockerCli:
         env: Mapping[str, str] | None = None,
         compose_files: Sequence[str] = (),
         profiles: Sequence[str] = (),
+        options: ComposeOptions | None = None,
     ) -> None:
         self.root = os.fspath(root)
         self.place: DockerPlace = docker_place(root)
         self.docker: tuple[str, ...] = tuple(docker or ("docker",))
         self.env = dict(env or {})
-        self.compose_files = tuple(compose_files)  # extra -f files (settings / overrides)
-        self.profiles = tuple(profiles)
+        #: -f files, --project-directory, --env-file, -p, --profile (CLI spelling)
+        self.options = options or ComposeOptions(tuple(compose_files), profiles=tuple(profiles))
+
+    @property
+    def compose_files(self) -> tuple[str, ...]:
+        """The ``-f`` files (empty = compose's own discovery in the project folder)."""
+        return self.options.files
+
+    @property
+    def profiles(self) -> tuple[str, ...]:
+        return self.options.profiles
+
+    def with_compose_files(self, files: Sequence[str]) -> DockerCli:
+        """The same CLI with other ``-f`` files (the debug override added); every other
+        option (project directory, env files, project name, profiles) is kept."""
+        return DockerCli(
+            self.root, docker=self.docker, env=self.env, options=self.options.with_files(files)
+        )
 
     @classmethod
     def for_project(
@@ -160,22 +202,18 @@ class DockerCli:
         env: Mapping[str, str] | None = None,
     ) -> DockerCli:
         """The CLI for a project with its ``.untitled/project.json`` ``"docker"`` options
-        (:func:`~untitled3000.core.docker.project_docker`: compose files, profiles)."""
+        (:func:`~untitled3000.core.docker.project_docker`: compose files — also outside the
+        project —, project directory, env files, project name, profiles), resolved for
+        where docker runs (:func:`~untitled3000.core.docker.compose_options`)."""
         cfg = config or ProjectDocker()
-        return cls(
-            root, docker=docker, env=env, compose_files=cfg.compose_files, profiles=cfg.profiles
-        )
+        return cls(root, docker=docker, env=env, options=compose_options(cfg, docker_place(root)))
 
     # -- argv ------------------------------------------------------------------------------
     def compose_args(self, *args: str) -> list[str]:
-        """``compose [-f …] [--profile …] <args>`` (``-f`` only when files are configured —
-        otherwise compose picks ``compose.yaml`` / ``docker-compose.yml`` itself)."""
-        head: list[str] = ["compose"]
-        for f in self.compose_files:
-            head += ["-f", f]
-        for p in self.profiles:
-            head += ["--profile", p]
-        return [*head, *args]
+        """``compose [-f …] [--project-directory …] [--env-file …] [-p …] [--profile …]
+        <args>`` (``-f`` only when files are configured — otherwise compose picks
+        ``compose.yaml`` / ``docker-compose.yml`` itself)."""
+        return ["compose", *self.options.args(), *args]
 
     def argv(self, args: Sequence[str]) -> tuple[list[str], str | None]:
         """``(argv, cwd)`` for ``docker <args>`` at this project's place."""

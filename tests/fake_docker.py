@@ -7,9 +7,10 @@ The state file (written by the test) maps a command key to a response::
                    "compose logs -f web": {"lines": ["a", "b"], "delay": 0.05}},
      "calls": "<path of a JSONL file that records every call>"}
 
-The key is the arguments joined by spaces, after dropping ``-f <file>`` / ``--profile <p>``
-pairs; a missing key answers rc 1 "unknown command". ``lines`` + ``delay`` stream output
-line by line (``"forever": true`` keeps the last line repeating — for ``-f`` streams that
+The key is the arguments joined by spaces, after dropping compose's own ``-f <file>`` /
+``--profile <p>`` / ``--project-directory <d>`` / ``--env-file <e>`` / ``-p <name>`` pairs;
+a missing key answers rc 1 "unknown command". ``lines`` + ``delay`` stream output line by
+line (``"forever": true`` keeps the last line repeating — for ``-f`` streams that
 must be killed); ``"stdout_file": <path>`` writes that file's bytes unchanged (binary output
 such as ``cp <ctr>:<path> -``, a tar archive; with ``"chunk": n, "delay": s`` slowly). Used
 by the Docker support tests; never talks to a real engine.
@@ -24,12 +25,14 @@ from pathlib import Path
 
 
 def _key(args: list[str]) -> str:
-    """Arguments joined by spaces, without compose's own ``-f`` / ``--profile`` options
-    (only those right after ``compose``, not e.g. ``logs -f``)."""
+    """Arguments joined by spaces, without compose's own options (``-f``, ``--profile``,
+    ``--project-directory``, ``--env-file``, ``-p`` — only those right after ``compose``,
+    not e.g. ``logs -f``)."""
     if args[:1] != ["compose"]:
         return " ".join(args)
     rest = args[1:]
-    while len(rest) >= 2 and rest[0] in ("-f", "--file", "--profile"):
+    own = ("-f", "--file", "--profile", "--project-directory", "--env-file", "-p")
+    while len(rest) >= 2 and rest[0] in own:
         rest = rest[2:]
     return " ".join(["compose", *rest])
 
