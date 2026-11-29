@@ -755,7 +755,7 @@ type SendStatus = Literal["sent", "queued", "refused", "input"]
 #: What to do when Claude Code's input already holds text: ``refuse`` (answer ``input``
 #: with the text, the caller asks the user), ``replace`` it, or ``append`` to it.
 type InputMode = Literal["refuse", "replace", "append"]
-type PromptEventKind = Literal["queued", "sent", "expired", "cancelled", "dropped"]
+type PromptEventKind = Literal["queued", "sent", "expired", "cancelled", "dropped", "failed"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -786,7 +786,8 @@ class WaitingPrompt:
 class PromptEvent:
     """What happened to a waiting prompt: ``queued``, ``sent`` (typed after all),
     ``expired``, ``cancelled`` or ``dropped`` (``reason``: the input was not empty any more,
-    a newer prompt replaced it, the process ended …)."""
+    a newer prompt replaced it, the process ended …); ``failed``: a prompt answered ``sent``
+    was not typed after all (``reason``: Claude Code's input could not be cleared)."""
 
     kind: PromptEventKind
     terminal_id: str

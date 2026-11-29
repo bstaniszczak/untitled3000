@@ -200,12 +200,21 @@ hooks) → `running` → `exited` / `failed`.
   it expires after `terminal.claude.queue_timeout_s`, checked on every screen report and
   every 0.25 s; `waiting_prompts()`, `cancel_waiting(terminal_id=None)`,
   `on_prompt_event(listener)` (`PromptEvent` `queued` / `sent` / `expired` / `cancelled` /
-  `dropped`) let the actions show it in the status bar. When the input shows text by the
-  time it is idle, the waiting prompt is **dropped**, never appended;
-- `input` — the input already holds `draft`: nothing typed; the caller asks the user and
-  calls again with `if_input="replace"` (the clear keys `terminal.claude.clear_input_keys`,
-  Escape, Escape `CLEAR_KEY_DELAY` apart — Ctrl+L did *not* clear it in 2.1.332 — then the
-  paste) or `"append"` (a space + the paste);
+  `dropped` / `failed`) let the actions show it in the status bar. When the input shows
+  text by the time it is idle, the waiting prompt is **dropped**, never appended — with
+  `if_input="replace"` only text other than the draft seen when it was queued
+  (`_Waiting.draft`) drops it;
+- `input` — the input already holds `draft` (`if_input="refuse"`): nothing typed; the
+  caller asks the user and calls again with `if_input="replace"` or `"append"` (a space +
+  the paste). The Claude actions pass `replace` at once (`claude.confirm_replace_input`
+  false, the default). **Replace**: the clear keys `terminal.claude.clear_input_keys`
+  (Escape, Escape `CLEAR_KEY_DELAY` apart — Ctrl+L did *not* clear it in 2.1.332) are typed
+  only when there is a draft — on an input without typed text Escape twice opens Claude
+  Code's **Rewind** dialog, which swallowed the paste (the "Replace did nothing" bug: the
+  IDE chip was read as a draft); then the paste waits for a screen report newer than the
+  last key (asked for as soon as the redraw settled) that shows the empty input — a
+  dialog instead → one Escape closes it, still text or no report within
+  `CLEAR_VERIFY_MAX` (3 s) → nothing pasted; both emit `PromptEvent("failed", reason)`;
 - `refused` — no such terminal, not Claude Code, the process ended, a dialog / menu on the
   screen, *Not logged in*, the user typing there, or busy with `queue=False`.
 
@@ -223,7 +232,10 @@ no line matching `terminal.claude.busy_pattern` (`esc to interrupt`, or the spin
 `terminal.claude.prompt_pattern` (`❯` / `>`); its text after the marker (further lines
 joined) must be empty in the report's `solid` lines, which blank every dim or grey cell
 (bright black, the 256-colour greys, low-saturation RGB greys), so a grey placeholder
-counts as empty; (3) no keystroke by the user for `quiet_ms` (else `typing`). Menus — the
+counts as empty, and so does Claude Code's **IDE context chip** at the start of the input
+line (`[⧉ In views.py]`, `[⧉ 3 lines selected]` — blue, so not blanked; removed with
+`terminal.claude.context_chip_pattern`); (3) no keystroke by the user for `quiet_ms`
+(else `typing`). Menus — the
 folder-trust question (`❯ No, exit`), the onboarding theme picker (`❯ ✔ Auto …`), permission
 questions — use the same `❯` but are not framed by two rules: `blocked`. Fixtures of the
 real 2.1.332 screens are in `test_terminal_prompt.py`.
@@ -245,8 +257,13 @@ real 2.1.332 screens are in `test_terminal_prompt.py`.
   (process alive, output while parked), close warning for Claude Code, launch hooks + bridge
   env, `claude.config_dir` from the settings / project, PromptSink with a fake PTY (one
   waiting prompt that is replaced, expires, is cancelled or dropped; a non-empty input,
-  replace with Escape Escape, append; dialogs and typing refused; bracketed paste + Enter),
+  replace with Escape Escape and the cleared screen checked (Rewind closed, text that stayed
+  never mixed), the IDE chip alone never cleared, a waiting replace keeping text typed
+  meanwhile; append; dialogs and typing refused; bracketed paste + Enter),
   the active target following the focus, links (existence check, cache, open at the line).
 - `tests/manual/claude_tui_probe.py` — the real Claude Code TUI with an empty temporary
   `CLAUDE_CONFIG_DIR`: its screens through the heuristic, paste + Enter submits, Escape
-  Escape clears (`uv run --with pyte python tests/manual/claude_tui_probe.py`).
+  Escape clears (`uv run --with pyte python tests/manual/claude_tui_probe.py`); with
+  `--chip-only` only the bridge part (nothing submitted): the IDE chip after
+  `selection_changed`, Escape Escape on the chip alone → Rewind, replace = clear keys →
+  cleared screen (chip kept) → paste.

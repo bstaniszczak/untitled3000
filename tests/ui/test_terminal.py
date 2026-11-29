@@ -428,7 +428,9 @@ def test_prompt_sink_input_dialogs_and_expiry(term: Any, u3k: Any, monkeypatch: 
     assert (r.status, r.draft) == ("input", "my own text") and fake.writes == []
     r = term.send_when_idle(target, "hello\n", if_input="replace")
     assert r.status == "sent"
-    # Escape, Escape (0.35 s apart: "Esc again to clear"), the paste, Enter on its own
+    # Escape, Escape (0.35 s apart: "Esc again to clear"), then — once the screen shows the
+    # empty input — the paste, Enter on its own
+    _cleared(fake, t, term, IDLE)
     want = [*CLEAR_INPUT, f"{PASTE_START}hello{PASTE_END}", "\r"]
     assert pump(lambda: fake.writes == want, timeout=5), fake.writes
     now[0] += 5
@@ -468,6 +470,118 @@ def test_prompt_sink_input_dialogs_and_expiry(term: Any, u3k: Any, monkeypatch: 
     assert term.send_when_idle(target, "cancel me").status == "queued"
     assert term.cancel_waiting() == 1 and events[-1].kind == "cancelled"
     assert term.cancel_waiting() == 0
+    term.kill(t)
+
+
+def _cleared(fake: FakePty, t: Any, term: Any, screen: dict[str, Any]) -> None:
+    """The clear keys were typed: Claude Code redraws, the page reports ``screen``."""
+    from untitled3000.services.terminal.prompt import CLEAR_INPUT
+
+    assert pump(lambda: fake.writes[-len(CLEAR_INPUT) :] == list(CLEAR_INPUT), timeout=5)
+    before = t.seq
+    fake.emit("\x1b[2K")  # the redraw after the second Escape
+    assert pump(lambda: t.seq > before, timeout=5)
+    term.page_screen(t.id, {**screen, "seen": t.seq})
+
+
+CHIP = {  # Claude Code 2.1.332 with the bridge: the IDE context chip, nothing typed
+    "lines": ["", RULE, "\u276f [\u29c9 In views.py]", RULE],
+    "solid": ["", RULE, "\u276f [\u29c9 In views.py]", RULE],
+}
+CHIP_TYPED = {
+    "lines": ["", RULE, "\u276f [\u29c9 3 lines selected] my own text", RULE],
+    "solid": ["", RULE, "\u276f [\u29c9 3 lines selected] my own text", RULE],
+}
+REWIND = {  # what Escape twice opens on an input without typed text
+    "lines": ["", RULE, "  Rewind", "  \u276f (current)", "  Enter to continue · Esc to cancel"],
+    "solid": [],
+}
+
+
+def test_replace_never_clears_an_input_holding_only_the_ide_chip(
+    term: Any, u3k: Any, monkeypatch: Any
+) -> None:
+    """Escape twice on an input without typed text opens Claude Code's Rewind dialog, which
+    swallowed the prompt ("Replace did not work"): the chip alone is an empty input."""
+    fake, t, target, now = _fake_claude(term, u3k, monkeypatch)
+    fake.emit("\x1b[?2004h")
+    assert pump(lambda: t.modes.bracketed_paste, timeout=5)
+    now[0] += 5
+    term.page_screen(t.id, {**CHIP, "seen": t.seq})
+    r = term.send_when_idle(target, "explain\n", if_input="refuse")
+    assert r.status == "sent"  # not "input": nothing to ask about
+    want = [f"{PASTE_START}explain{PASTE_END}", "\r"]
+    assert pump(lambda: fake.writes == want, timeout=3), fake.writes
+    # typed text after the chip is the draft — without the chip
+    now[0] += 5
+    term.page_screen(t.id, {**CHIP_TYPED, "seen": t.seq})
+    r = term.send_when_idle(target, "x")
+    assert (r.status, r.draft) == ("input", "my own text")
+    term.kill(t)
+
+
+def test_replace_checks_the_cleared_screen_before_pasting(
+    term: Any, u3k: Any, monkeypatch: Any
+) -> None:
+    from untitled3000.services.terminal.prompt import CLEAR_INPUT
+
+    fake, t, target, now = _fake_claude(term, u3k, monkeypatch)
+    events: list[Any] = []
+    term.on_prompt_event(events.append)
+    fake.emit("\x1b[?2004h")
+    assert pump(lambda: t.modes.bracketed_paste, timeout=5)
+    # a dialog instead of the cleared input (Rewind): closed again, nothing pasted
+    now[0] += 5
+    term.page_screen(t.id, {**CHIP_TYPED, "seen": t.seq})
+    assert term.send_when_idle(target, "first\n", if_input="replace").status == "sent"
+    _cleared(fake, t, term, REWIND)
+    assert pump(lambda: bool(events) and events[-1].kind == "failed", timeout=5), events
+    assert "dialog" in events[-1].reason
+    assert fake.writes == [*CLEAR_INPUT, "\x1b"]
+    # the text stayed: never mixed with the prompt
+    fake.writes.clear()
+    now[0] += 5
+    term.page_screen(t.id, {**CHIP_TYPED, "seen": t.seq})
+    assert term.send_when_idle(target, "second\n", if_input="replace").status == "sent"
+    _cleared(fake, t, term, CHIP_TYPED)
+    assert pump(lambda: events[-1].reason == "Claude Code's input could not be cleared", timeout=5)
+    assert fake.writes == list(CLEAR_INPUT)
+    # cleared (the chip stays): pasted and submitted
+    fake.writes.clear()
+    now[0] += 5
+    term.page_screen(t.id, {**CHIP_TYPED, "seen": t.seq})
+    assert term.send_when_idle(target, "third\n", if_input="replace").status == "sent"
+    _cleared(fake, t, term, CHIP)
+    want = [*CLEAR_INPUT, f"{PASTE_START}third{PASTE_END}", "\r"]
+    assert pump(lambda: fake.writes == want, timeout=5), fake.writes
+    term.kill(t)
+
+
+def test_waiting_replace_prompt_keeps_what_was_typed_while_it_waited(
+    term: Any, u3k: Any, monkeypatch: Any
+) -> None:
+    fake, t, target, now = _fake_claude(term, u3k, monkeypatch)
+    events: list[Any] = []
+    term.on_prompt_event(events.append)
+    fake.emit("\x1b[?2004h")
+    assert pump(lambda: t.modes.bracketed_paste, timeout=5)
+    busy = ["✻ Working… (esc to interrupt)"]
+    # queued while busy with "my own text" in the input: that text is replaced later
+    now[0] += 5
+    term.page_screen(t.id, {"lines": busy + CHIP_TYPED["lines"], "seen": t.seq})
+    assert term.send_when_idle(target, "later\n", if_input="replace").status == "queued"
+    term.page_screen(t.id, {**CHIP_TYPED, "seen": t.seq})
+    _cleared(fake, t, term, CHIP)
+    assert pump(lambda: f"{PASTE_START}later{PASTE_END}" in fake.writes, timeout=5)
+    assert [e.kind for e in events][-2:] == ["queued", "sent"]
+    # queued with an empty input; the user typed meanwhile: dropped, the text kept
+    fake.writes.clear()
+    now[0] += 5
+    term.page_screen(t.id, {"lines": busy + CHIP["lines"], "seen": t.seq})
+    assert term.send_when_idle(target, "again\n", if_input="replace").status == "queued"
+    term.page_screen(t.id, {**CHIP_TYPED, "seen": t.seq})
+    assert pump(lambda: events[-1].kind == "dropped", timeout=3)
+    assert events[-1].reason == "Claude Code's input is not empty" and fake.writes == []
     term.kill(t)
 
 

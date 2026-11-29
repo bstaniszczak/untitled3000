@@ -97,6 +97,14 @@ minor versions may still change settings, commands and the plugin API.
 - Switching the theme (or `ui.dark_mode`) now switches the native scroll bars, title bar,
   menus, status bar and other native controls of the open windows at once, in both
   directions — before, they kept the old mode until a restart.
+- Claude actions asked "Claude Code's input isn't empty" every time the editor was
+  connected: Claude Code's file / selection chip (`[⧉ In views.py]`) was read as typed text
+  — it now counts as an empty input (`terminal.claude.context_chip_pattern`). Choosing
+  *Replace* did nothing because Escape, Escape on that empty input opened Claude Code's
+  Rewind dialog, which swallowed the prompt: the clear keys are now typed only when there
+  is text, and the prompt is pasted once the screen shows the cleared input. Text typed in
+  Claude Code's input is now replaced without asking; `claude.confirm_replace_input: true`
+  brings back the *Replace / Append / Cancel* question.
 - Claude actions put only the at-mention into Claude Code's input and left the prompt
   queued; clearing the input later released the queued prompts one by one. One action is
   now one submitted prompt; a non-empty Claude Code input asks *replace / append /

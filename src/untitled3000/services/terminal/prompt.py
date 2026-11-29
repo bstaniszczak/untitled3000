@@ -19,7 +19,11 @@ cannot be read from the cursor position. :class:`IdleTracker` therefore combines
       framed like that, so they never count as the prompt;
    d. the **input is empty** — every cell after the marker (and every further line of the
       box) is blank in the report's ``solid`` lines, which blank *dim / grey* cells, so the
-      placeholder (``Try "…"``) counts as empty while typed text does not;
+      placeholder (``Try "…"``) counts as empty while typed text does not — and neither
+      does the **IDE context chip** (``chip_pattern``): with the editor's bridge connected
+      Claude Code shows the current file / selection as ``[⧉ In views.py]`` or
+      ``[⧉ 3 lines selected]`` (blue, not grey) right after the marker, as part of the
+      input line; it is context Claude Code attaches by itself, not typed text;
 3. **the user is not typing** — no keystroke for ``quiet`` seconds (text the editor typed
    itself only counts as "Claude Code is about to work").
 
@@ -27,7 +31,13 @@ Verified against Claude Code 2.1.332's real screens (a pseudo console, an empty
 ``CLAUDE_CONFIG_DIR``, nothing typed): idle = ``────`` / ``U+276F`` / ``────`` / status line;
 the trust question lists ``U+276F No, exit`` without rules around it; the onboarding's theme
 picker ``U+276F ✔ Auto (match terminal)`` likewise; without credentials the status line says
-``Not logged in · run /login``.
+``Not logged in · run /login``. With the bridge connected (``selection_changed``) the
+input line reads ``U+276F [⧉ In views.py]`` (caret only) / ``U+276F [⧉ 3 lines selected]``;
+typed text follows the chip (``U+276F [⧉ In views.py] my text``). Escape twice clears the
+typed text and keeps the chip — but on an input with **no** typed text (only the chip, or
+nothing) Escape twice opens Claude Code's **Rewind** dialog ("Restore the code and/or
+conversation to the point before…"), which swallows a paste: the clear keys are only typed
+when there is text to clear, and the terminal checks the cleared screen before pasting.
 
 :meth:`IdleTracker.state` answers an :class:`IdleState` whose ``kind`` tells the terminal
 what to do: ``idle`` → type now; ``wait`` (working, printing, starting) → the prompt may
@@ -56,12 +66,20 @@ DEFAULT_BUSY_PATTERN = r"esc to interrupt|\u2026\s*\(\d+(\.\d+)?[smh]\b"
 DEFAULT_PROMPT_PATTERN = r"^\s*[\u2502|]?\s*[>\u276f](\s|$)"
 #: Claude Code cannot take a prompt (it would only answer with an error).
 DEFAULT_NOT_READY_PATTERN = r"Not logged in"
+#: Claude Code's IDE context chip in its input line (``[⧉ In views.py]``,
+#: ``[⧉ 3 lines selected]``, U+29C9) — context it attaches by itself, not typed text.
+DEFAULT_CHIP_PATTERN = r"\[\u29c9[^\]]*\]"
 PROMPT_SEARCH_ROWS = 12  # the input box must be among the last rows with content
-#: Escape twice ("Esc again to clear") clears Claude Code's whole input — checked in the real
-#: 2.1.332 TUI (Ctrl+L, its ``chat:clearInput`` binding, did not clear it there); the keys
-#: are written :data:`CLEAR_KEY_DELAY` apart (two Escapes at once read as Alt+Escape).
+#: Escape twice ("Esc again to clear") clears the text typed in Claude Code's input —
+#: checked in the real 2.1.332 TUI (Ctrl+L, its ``chat:clearInput`` binding, did not clear
+#: it there); the keys are written :data:`CLEAR_KEY_DELAY` apart (two Escapes at once read
+#: as Alt+Escape). Only typed when the input holds text: on an empty input (the IDE chip
+#: alone counts as empty) Escape twice opens the Rewind dialog.
 CLEAR_INPUT = ("\x1b", "\x1b")
 CLEAR_KEY_DELAY = 0.35  # s
+#: After the clear keys the paste waits for a screen report showing the empty input — at
+#: most this long; then the prompt is not typed (never mixed into text that stayed).
+CLEAR_VERIFY_MAX = 3.0  # s
 #: Enter is pressed only once the output after the paste was quiet this long (at most
 #: :data:`SUBMIT_SETTLE_MAX` s more), so Claude Code has taken the whole paste.
 SUBMIT_SETTLE = 0.1  # s
@@ -107,6 +125,7 @@ class IdleTracker:
     busy_pattern: str = DEFAULT_BUSY_PATTERN
     prompt_pattern: str = DEFAULT_PROMPT_PATTERN
     not_ready_pattern: str = DEFAULT_NOT_READY_PATTERN
+    chip_pattern: str = DEFAULT_CHIP_PATTERN
     last_output: float = float("-inf")
     last_input: float = float("-inf")  # the user's keystrokes
     last_typed: float = float("-inf")  # text the editor typed (a prompt)
@@ -115,9 +134,16 @@ class IdleTracker:
     _busy: re.Pattern[str] | None = field(default=None, repr=False)
     _prompt: re.Pattern[str] | None = field(default=None, repr=False)
     _not_ready: re.Pattern[str] | None = field(default=None, repr=False)
+    _chip: re.Pattern[str] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
-        self.configure(self.quiet, self.busy_pattern, self.prompt_pattern, self.not_ready_pattern)
+        self.configure(
+            self.quiet,
+            self.busy_pattern,
+            self.prompt_pattern,
+            self.not_ready_pattern,
+            self.chip_pattern,
+        )
 
     def configure(
         self,
@@ -125,13 +151,15 @@ class IdleTracker:
         busy_pattern: str,
         prompt_pattern: str,
         not_ready_pattern: str = DEFAULT_NOT_READY_PATTERN,
+        chip_pattern: str = DEFAULT_CHIP_PATTERN,
     ) -> None:
         self.quiet = max(0.05, float(quiet))
         self.busy_pattern, self.prompt_pattern = busy_pattern, prompt_pattern
-        self.not_ready_pattern = not_ready_pattern
+        self.not_ready_pattern, self.chip_pattern = not_ready_pattern, chip_pattern
         self._busy = _compile(busy_pattern)
         self._prompt = _compile(prompt_pattern)
         self._not_ready = _compile(not_ready_pattern)
+        self._chip = _compile(chip_pattern)
 
     def output(self, now: float) -> None:
         self.last_output = now
@@ -178,8 +206,8 @@ class IdleTracker:
 
     def find_prompt(self, rep: ScreenReport) -> str | None:
         """The typed text in Claude Code's input box (``""`` = empty; several lines joined
-        with ``\\n``), or ``None`` when no input box is among the last
-        :data:`PROMPT_SEARCH_ROWS` rows with content (see the module docstring)."""
+        with ``\\n``; IDE context chips left out), or ``None`` when no input box is among
+        the last :data:`PROMPT_SEARCH_ROWS` rows with content (see the module docstring)."""
         if self._prompt is None:
             return None
         rows = [i for i, ln in enumerate(rep.lines) if ln.strip()]
@@ -195,10 +223,13 @@ class IdleTracker:
             m = self._prompt.search(rep.lines[first])
             if m is None:
                 continue
-            parts = [_strip_box(self._solid(rep, first)[m.end() :])]
+            parts = [_strip_box(self._without_chips(self._solid(rep, first)[m.end() :]))]
             parts += [_strip_box(_unbox(self._solid(rep, i))) for i in body[1:]]
             return "\n".join(p for p in parts if p)
         return None
+
+    def _without_chips(self, text: str) -> str:
+        return self._chip.sub(" ", text) if self._chip is not None else text
 
     @staticmethod
     def _solid(rep: ScreenReport, i: int) -> str:

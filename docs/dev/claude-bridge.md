@@ -167,6 +167,12 @@ on the GUI thread (path mapping) and sends it on the loop.
   actions therefore no longer use it for prompts: they type the same reference as part of
   the prompt (`claude_target.mention_ref`) and submit it (docs/dev/terminal.md, PromptSink);
   only *Mention Selection* still sends `at_mentioned`.
+- **The context chip**: with a selection reported, Claude Code 2.1.332 draws
+  `[⧉ In views.py]` (caret only) or `[⧉ N lines selected]` at the start of its input line
+  (RGB 71,130,200); the terminal's idle heuristic does not count it as typed text
+  (`terminal.claude.context_chip_pattern`, docs/dev/terminal.md). Reproduced with
+  `tests/manual/claude_tui_probe.py --chip-only` (the real `claude`, an empty temporary
+  `CLAUDE_CONFIG_DIR`, this bridge sending `selection_changed`).
 
 ## WSL
 

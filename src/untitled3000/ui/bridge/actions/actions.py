@@ -11,8 +11,10 @@ the prompt box), then — **one action, one prompt**:
    break: it is submitted;
 2. ``PromptSink.send_when_idle(target, text)`` — the terminal types it into that Claude Code
    when it is idle at its prompt with an empty input; while it works the prompt waits (one
-   per terminal, it expires, the status bar shows it — click to cancel); when Claude Code's
-   input already holds text the user is asked: replace it, append to it, or cancel;
+   per terminal, it expires, the status bar shows it — click to cancel); text already in
+   Claude Code's input is replaced (``claude.confirm_replace_input``: the user is asked
+   first — replace it, append to it, or cancel); the IDE context chip (``[⧉ In x.py]``) is
+   not text;
 3. the result in the status bar, the terminal brought to the front.
 
 **Which Claude Code** (several in one project): the registry's active target — the Claude
@@ -385,10 +387,15 @@ class ClaudeActions:
         text: str,
         *,
         view: EditorView | None = None,
-        if_input: InputMode = "refuse",
+        if_input: InputMode | None = None,
     ) -> SendResult:
         """Type the prompt (``compose``) into the target's Claude Code and submit it; report
-        the result in the status bar. A non-empty Claude Code input asks first."""
+        the result in the status bar. Text in Claude Code's input is replaced
+        (``if_input`` ``None`` = ``replace``, or ``refuse`` with
+        ``claude.confirm_replace_input``: then the user is asked first)."""
+        if if_input is None:
+            confirm = bool(self._setting(view, "claude.confirm_replace_input", False))
+            if_input = "refuse" if confirm else "replace"
         live = self._alive(target)
         if live is None:
             result = SendResult("refused", "that Claude Code is no longer running")
@@ -546,6 +553,8 @@ class ClaudeActions:
             self.frame.show_error(
                 f"The waiting prompt was not sent to {label}: its input is not empty any more"
             )
+        elif event.kind == "failed":
+            self.frame.show_error(f"Not sent to {label}: {event.reason}")
         self.update_status()
 
     # -- the editor's right-click menu -----------------------------------------------------

@@ -215,7 +215,7 @@ def test_preset_on_the_method_at_the_caret(env: Env) -> None:
             "@shapes/geometry.py#L4-5 Explain what the method `Shape.area` in "
             "shapes/geometry.py (lines 4-5) does and how it works.\n",
             True,
-            "refuse",
+            "replace",  # text in Claude Code's input is replaced without asking
         )
     ]
     assert env.bridge.calls == []
@@ -313,8 +313,26 @@ def test_auto_submit_off_only_pastes(env: Env) -> None:
 
 
 # -- a non-empty Claude Code input -----------------------------------------------------------
+def test_non_empty_input_is_replaced_without_asking(env: Env) -> None:
+    _caret(env.view, 4, 10)
+    env.run("claude.run_preset", name="Explain this")
+    assert pump(lambda: bool(env.terminal.calls))
+    assert env.terminal.calls[0][3] == "replace"
+    panel = env.frame.palette
+    assert panel is None or not panel.IsShown()
+    assert env.status == "Sent to Claude Code in terminal t1"
+    # the terminal could not clear the input after all: said so, nothing typed
+    for fn in env.terminal.listeners:
+        fn(PromptEvent("failed", "t1", "Claude Code's input could not be cleared"))
+    want = "Not sent to Claude Code in terminal t1: Claude Code's input could not be cleared"
+    assert want in env.status
+
+
 def test_non_empty_input_asks_replace_append_or_cancel(env: Env) -> None:
     _caret(env.view, 4, 10)
+    env.frame.app.settings.set_layer(
+        "user", parse_settings_object({"claude": {"confirm_replace_input": True}})
+    )
     env.terminal.results = [SendResult("input", "Claude Code's input is not empty", "fix it")]
     env.run("claude.run_preset", name="Explain this")
     assert pump(lambda: bool(env.terminal.calls))
@@ -460,7 +478,7 @@ def test_prompt_box_enter_escape_history(env: Env) -> None:
     bar._on_key(_key(wx.WXK_RETURN))
     assert not bar.IsShown()
     assert env.terminal.calls == [
-        ("t1", "@shapes/geometry.py#L4-5 " + prefill.strip() + " why a float?\n", True, "refuse")
+        ("t1", "@shapes/geometry.py#L4-5 " + prefill.strip() + " why a float?\n", True, "replace")
     ]
     assert env.bridge.calls == []
     # again: Up recalls the sent prompt, Down brings the draft back, Escape cancels
