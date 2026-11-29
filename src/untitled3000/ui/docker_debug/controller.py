@@ -74,6 +74,7 @@ class DockerDebugController:
         self._last: _Session | None = None  # the last service-mode session (restart command)
         self._services: dict[tuple[str, str], _Service] = {}
         self._restart_next = False  # the next prepare restarts the service first
+        self._preferred_service = ""  # project.json "docker": {"service"} (read by _load)
         self._restarting = False  # our session ends because of a restart
         self._pending_notes: tuple[str, ...] = ()
 
@@ -107,14 +108,18 @@ class DockerDebugController:
         from untitled3000.services.docker import DockerCli
         from untitled3000.services.docker.debug import DockerDebugRunner
 
+        known: DockerCli | None = None
         if self.docker_command is not None:  # tests: the fake
-            return DockerDebugRunner(DockerCli(root, docker=self.docker_command), cache_root())
-        if self.frame.ext.has("docker"):
+            cli = DockerCli(root, docker=self.docker_command)
+        elif self.frame.ext.has("docker"):
             pane = self.frame.ext.get("docker")
             known = pane.cli_for(root)  # docker_path + project.json files / profiles
             cli = known if known is not None else DockerCli(root, docker=pane.docker_prefix())
-            return DockerDebugRunner(cli, cache_root())
-        return DockerDebugRunner(DockerCli(root), cache_root())
+        else:
+            cli = DockerCli(root)
+        runner = DockerDebugRunner(cli, cache_root())
+        runner.needs_config = known is None  # read project.json before the first docker call
+        return runner
 
     def _console(self) -> Any:
         return self.bridge.panes.console
@@ -183,6 +188,7 @@ class DockerDebugController:
             post(mark)
 
         async def work() -> DebugTarget:
+            await runner.configure()
             if restart and spec.mode == "service":
                 await runner.restart_service(spec.service, emit=emit)
             return await runner.start(
@@ -353,10 +359,14 @@ class DockerDebugController:
             self._services.pop(key, None)
             self.frame.set_status_message(f'"{name}" runs normally again')
 
+        async def work() -> None:
+            await runner.configure()
+            await runner.restore(name)
+
         run_async(
             self.app.runtime,
             self.app.dispatcher,
-            runner.restore(name),
+            work(),
             on_done=done,
             on_error=lambda e: self.frame.show_error(f"Docker: {e}"),
         )
@@ -378,6 +388,10 @@ class DockerDebugController:
             return
         self._restart_next = True
         bridge._launch(s.config, None, variables=s.variables)  # pyright: ignore[reportPrivateUsage]
+
+    def _preferred_first(self, names: list[str]) -> list[str]:
+        """``names`` with the project's service (project.json, read by ``_load``) first."""
+        return sorted(names, key=lambda n: n != self._preferred_service)
 
     def _pick_service(
         self, names: list[str], then: Callable[[str], None], placeholder: str
@@ -407,12 +421,17 @@ class DockerDebugController:
             from untitled3000.services.dap import DebugManager
 
             def launch() -> LaunchFile:
+                from untitled3000.core.docker import project_docker
+
                 project = Project.open(root)
+                # project.json "docker": {"service": …} comes first in the pickers
+                self._preferred_service = project_docker(project.config.raw).service
                 return load_launch_file(
                     project.launch_path, root=root, known_types=DebugManager.known_types()
                 )
 
             lf = await asyncio.to_thread(launch)
+            await runner.configure()
             return await runner.cli.config(), lf
 
         run_async(
@@ -444,7 +463,7 @@ class DockerDebugController:
                     " ".join(s.command) or "(the image's command)",
                     ("service", s.name),
                 )
-                for s in project.services
+                for s in sorted(project.services, key=lambda s: s.name != self._preferred_service)
             ]
             if not items:
                 self.frame.set_status_message("The compose project has no services")
@@ -528,7 +547,7 @@ class DockerDebugController:
                 return
             if service is None and len(names) > 1:
                 self._pick_service(
-                    names,
+                    self._preferred_first(names),
                     lambda s: self._add_config(project, lf, template_id, s, script),
                     "Which service?",
                 )

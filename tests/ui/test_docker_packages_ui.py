@@ -95,6 +95,18 @@ def test_refresh_points_basedpyright_at_the_copy(u3k: Any, env: Env) -> None:
     )
 
 
+def test_project_json_service_is_picked_up_at_once(u3k: Any, env: Env) -> None:
+    frame = u3k
+    ctl = open_project(frame, env, service="web")
+    info = ctl.known(env.root)
+    assert info.configured_service == "web"
+    cfg = env.root / ".untitled" / "project.json"
+    cfg.write_text(json.dumps({"docker": {"service": "worker"}}), "utf-8")
+    frame.app.on_file_saved(cfg)
+    assert pump(lambda: info.configured_service == "worker", timeout=10)
+    assert info.config.service == "worker" and info.has_compose
+
+
 def test_asks_for_the_service_and_remembers_it(u3k: Any, env: Env) -> None:
     frame = u3k
     ctl = open_project(frame, env, service=None)  # web and worker both build an image

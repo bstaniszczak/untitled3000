@@ -1,0 +1,16 @@
+# Sample for Untitled 3000's tests (not a real application): the compose file lives in its
+# own folder (a separate "deployment" repository) next to the code folder it builds and
+# mounts. Tests copy tests/fixtures/docker_sample to ../shop; the editor opens ../shop as
+# the project with "docker": {"compose_files": ["../deploy/docker-compose.yml"]}.
+services:
+  web:
+    build:
+      context: ../shop
+    working_dir: /app
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - ../shop:/app
+    environment:
+      DJANGO_SETTINGS_MODULE: shop.settings
+    env_file:
+      - web.env

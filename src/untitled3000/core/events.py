@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 from untitled3000.core.async_bridge import Cancellable
@@ -150,3 +151,12 @@ class SettingsChanged:
 @dataclass(frozen=True, slots=True)
 class WindowClosing:
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectConfigChanged:
+    """A project's ``.untitled/project.json`` was saved in the editor, created, changed on
+    disk or deleted (``root``: the project folder). Features that read their own section
+    (``"docker"``, ``"terminal"`` …) read it again."""
+
+    root: Path

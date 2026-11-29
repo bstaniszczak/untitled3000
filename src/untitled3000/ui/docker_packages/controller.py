@@ -77,6 +77,7 @@ class ProjectPackages:
     has_compose: bool = False
     has_venv: bool = False
     configured_service: str = ""  # .untitled/project.json "docker": {"service": …}
+    config: Any = None  # core.docker.ProjectDocker of project.json (compose files …)
     state: dp.ProjectState = field(default_factory=dp.ProjectState)
     active: dp.Manifest | None = None
     copy_dir: Path | None = None
@@ -90,6 +91,23 @@ class ProjectPackages:
     started_at: float = 0.0
 
 
+def read_project_config(root: Path) -> dict[str, Any]:
+    """Whether the project uses compose (its files may lie outside it) and its
+    ``"docker": {"service": …}`` (blocking: reads project.json and the compose files)."""
+    import os
+
+    from untitled3000.core.docker import compose_file_present, project_docker
+    from untitled3000.core.project import CONFIG_DIR, CONFIG_FILE, load_project_config
+
+    cfg, _err = load_project_config(root / CONFIG_DIR / CONFIG_FILE)
+    docker = project_docker(cfg.raw)
+    return {
+        "compose": compose_file_present(root, docker, os.environ),
+        "service": docker.service,
+        "config": docker,
+    }
+
+
 class PackagesController:
     def __init__(self, app: Application) -> None:
         self.app = app
@@ -101,6 +119,9 @@ class PackagesController:
         hub.detail_providers.append(self.detail_lines)
         hub.menu_providers.append(self.menu_entries)
         hub.listeners.append(self._on_lsp_project)
+        from untitled3000.core.events import ProjectConfigChanged
+
+        self._config_sub = app.bus.on(ProjectConfigChanged, self._config_changed)
 
     # -- plumbing ---------------------------------------------------------------------------
     @property
@@ -116,11 +137,16 @@ class PackagesController:
         return default if value is None else value
 
     def cli(self, root: Path) -> DockerCli:
+        """The project's docker CLI: the Docker pane's (it follows project.json), else one
+        from the project.json read when the project was loaded — compose files, project
+        directory, env files and project name apply either way."""
         from untitled3000.services.docker.cli import DockerCli
 
+        known_info = self.known(root)
+        config = known_info.config if known_info is not None else None
         docker = self.docker_argv
         if docker is not None:  # tests: the fake
-            return DockerCli(root, docker=docker)
+            return DockerCli.for_project(root, config, docker=docker)
         for window in [w for w in self.app.windows if w]:  # app-wide: any window's pane
             pane = window.ext.get("docker") if window.ext.has("docker") else None
             known = pane.cli_for(root) if pane is not None else None
@@ -128,7 +154,8 @@ class PackagesController:
                 return known
         from untitled3000.services.docker import docker_command
 
-        return DockerCli(root, docker=docker_command(str(self.setting("docker_path", "") or "")))
+        prefix = docker_command(str(self.setting("docker_path", "") or ""))
+        return DockerCli.for_project(root, config, docker=prefix)
 
     def info(self, root: Path) -> ProjectPackages:
         key = path_key(root)
@@ -177,17 +204,11 @@ class PackagesController:
         root, cache = info.root, self.cache
 
         def load() -> dict[str, Any]:
-            from untitled3000.core.docker import find_compose_file
-            from untitled3000.core.project import CONFIG_DIR, CONFIG_FILE, load_project_config
             from untitled3000.services.lsp.servers import find_venv
 
-            cfg, _err = load_project_config(root / CONFIG_DIR / CONFIG_FILE)
-            docker = cfg.get("docker")
-            service = docker.get("service") if isinstance(docker, dict) else None
             return {
-                "compose": find_compose_file(root) is not None,
+                **read_project_config(root),
                 "venv": find_venv(root) is not None,
-                "service": service if isinstance(service, str) else "",
                 "state": cache.read_state(root),
                 "active": cache.active(root),
             }
@@ -199,6 +220,7 @@ class PackagesController:
         info.has_compose = bool(data["compose"])
         info.has_venv = bool(data["venv"])
         info.configured_service = str(data["service"])
+        info.config = data["config"]
         info.state = data["state"]
         active = data["active"]
         if active is not None:
@@ -207,6 +229,22 @@ class PackagesController:
         for cb in callbacks:
             cb()
         self._refresh_ui(info)
+
+    def _config_changed(self, ev: Any) -> None:
+        """project.json changed: the compose files and ``"docker": {"service": …}`` are
+        read again at once (the next copy uses them)."""
+        info = self.known(ev.root)
+        if info is None or not info.loaded:
+            return
+        root = info.root
+
+        def got(data: dict[str, Any]) -> None:
+            info.has_compose = bool(data["compose"])
+            info.configured_service = str(data["service"])
+            info.config = data["config"]
+            self._refresh_ui(info)
+
+        self._blocking(read_project_config, root, then=got)
 
     # -- workspace / window events ------------------------------------------------------------
     def project_shown(self, root: Path | None) -> None:
@@ -605,6 +643,7 @@ class PackagesController:
         return out
 
     def close(self) -> None:
+        self._config_sub.dispose()
         for info in self.projects.values():
             if info.job is not None:
                 info.job.cancel()

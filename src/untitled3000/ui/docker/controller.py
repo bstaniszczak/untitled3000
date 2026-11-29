@@ -209,6 +209,9 @@ class DockerController:
         self._snap_mode = "auto"
         self.snapshot_settings()
         self._settings_sub = self.app.settings.subscribe(self.snapshot_settings)
+        from untitled3000.core.events import ProjectConfigChanged
+
+        self._config_sub = self.app.bus.on(ProjectConfigChanged, self.project_config_changed)
 
     @property
     def docker_command(self) -> list[str] | None:
@@ -239,10 +242,24 @@ class DockerController:
 
     def cli_for(self, root: Path) -> DockerCli | None:
         """The configured :class:`DockerCli` of ``root`` once the pane has detected it
-        (``docker.docker_path`` + the project.json compose files / profiles), else None —
-        the debugging and container-packages features use it so all three agree."""
+        (``docker.docker_path`` + the project.json compose options), else None — also while
+        it is checked again (project.json changed): the debugging and container-packages
+        features then read project.json themselves, so all three agree."""
         st = self.states.get(path_key(root))
-        return st.cli if st is not None else None
+        return st.cli if st is not None and st.state != "checking" else None
+
+    def project_config_changed(self, ev: Any) -> None:
+        """``.untitled/project.json`` of ``ev.root`` changed (``ProjectConfigChanged``): a
+        project whose Docker was checked already is checked again with the new compose
+        options and service at once; one never checked reads it when it is."""
+        if self.closed:
+            return
+        st = self.states.get(path_key(ev.root))
+        if st is None or (st.state == "checking" and st.detecting is None and not st.waiting):
+            return
+        self.redetect(st)
+        if self._is_current(st):
+            self.frame.set_status_message("Docker: .untitled/project.json changed — reloaded")
 
     def docker_prefix(self) -> list[str] | None:
         """The docker command prefix from the settings (``docker.docker_path``; None = PATH)."""
@@ -350,6 +367,7 @@ class DockerController:
         """The window closes: every docker child process is killed."""
         self.closed = True
         self._settings_sub.dispose()
+        self._config_sub.dispose()
         for st in self.states.values():
             self._drop(st)
 
@@ -402,19 +420,26 @@ class DockerController:
             self.pane.show_project(st)
 
         async def job() -> tuple[Any, ...]:
-            from untitled3000.core.docker import compose_file_present, project_docker
+            from untitled3000.core.docker import (
+                compose_file_present,
+                missing_compose_files,
+                project_docker,
+            )
             from untitled3000.core.project import load_project_config
             from untitled3000.services.docker import configured_cli
 
-            def read() -> tuple[dict[str, Any], ProjectDocker, bool]:
+            def read() -> tuple[dict[str, Any], ProjectDocker, bool, list[str]]:
                 cfg_raw, _err = load_project_config(root / ".untitled" / "project.json")
                 cfg = project_docker(cfg_raw.raw)
-                return cfg_raw.raw, cfg, compose_file_present(root, cfg, environ)
+                present = compose_file_present(root, cfg, environ)
+                missing = missing_compose_files(root, cfg) if cfg.compose_files else []
+                return cfg_raw.raw, cfg, present, missing
 
-            raw, cfg, present = await asyncio.to_thread(read)
+            raw, cfg, present, missing = await asyncio.to_thread(read)
             cli = configured_cli(root, project=raw, docker=docker)
             if not present:
-                return cfg, cli, None, "no_compose", "", None, []
+                problem = "; ".join(f"not found: {m}" for m in missing)
+                return cfg, cli, None, "no_compose", problem, None, []
             info = await cli.detect()
             if not info.ok:
                 state: PaneState = (

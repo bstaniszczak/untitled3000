@@ -104,6 +104,19 @@ class DockerDebugRunner:
         self.cli = cli
         self.cache = cache
         self.token: Callable[[], str] = lambda: secrets.token_hex(3)  # one-off names (tests)
+        #: ``cli`` lacks the project.json options: :meth:`configure` reads them first
+        self.needs_config = False
+
+    async def configure(self) -> DockerDebugRunner:
+        """Read the project.json ``"docker"`` options (compose files — also outside the
+        project —, project directory, env files, name, profiles) into ``cli`` if it was made
+        without them; once per runner."""
+        if self.needs_config:
+            from untitled3000.services.docker.cli import project_cli
+
+            self.cli = await project_cli(self.cli.root, docker=self.cli.docker, env=self.cli.env)
+            self.needs_config = False
+        return self
 
     # -- compose files ----------------------------------------------------------------------
     def base_files(self) -> list[str]:
@@ -123,13 +136,8 @@ class DockerDebugRunner:
             raise DockerError(f"the debug override is not reachable from WSL: {e}") from None
 
     def _with_files(self, files: list[str]) -> DockerCli:
-        return DockerCli(
-            self.cli.root,
-            docker=self.cli.docker,
-            env=self.cli.env,
-            compose_files=files,
-            profiles=self.cli.profiles,
-        )
+        # keeps --project-directory / --env-file / -p: the override joins the same project
+        return self.cli.with_compose_files(files)
 
     async def _files(self, override: Path | None) -> DockerCli:
         files = await asyncio.to_thread(self.base_files)

@@ -519,6 +519,101 @@ def test_compose_profile_without_a_compose_file_fails_readably(
     assert "no compose file" in (t.error or "")
 
 
+SPLIT = Path(__file__).resolve().parents[1] / "fixtures" / "docker_split"
+
+
+def _split_project(tmp_path: Path, docker_cfg: dict[str, Any]) -> Path:
+    """The fixture's shape: ``deploy/`` (compose + env file) next to the code ``shop/``."""
+    base = tmp_path / "split"
+    shutil.copytree(SPLIT / "deploy", base / "deploy")
+    shutil.copytree(SAMPLE, base / "shop")
+    root = normalize_path(base / "shop")
+    (root / ".untitled").mkdir()
+    (root / ".untitled" / "project.json").write_text(
+        json.dumps({"docker": docker_cfg}), encoding="utf-8"
+    )
+    return root
+
+
+def _compose_head(call: list[str]) -> list[str]:
+    """compose's own options of a recorded call (before the subcommand)."""
+    out: list[str] = []
+    rest = call[1:]
+    while len(rest) >= 2 and rest[0].startswith("-"):
+        out += rest[:2]
+        rest = rest[2:]
+    return out
+
+
+def test_compose_files_in_a_separate_folder(
+    u3k: Any, docker: Any, fake: Fake, tmp_path: Path
+) -> None:
+    """The compose file (and an env file) live next to the project, as in a separate
+    deployment repository; every compose call names them, the bind mount maps the project."""
+    root = _split_project(
+        tmp_path,
+        {
+            "compose_files": ["../deploy/docker-compose.yml"],
+            "env_files": ["../deploy/web.env"],
+            "project_name": "stack",
+            "service": "web",
+        },
+    )
+    ready_docker(fake, root)
+    open_project(u3k, root)
+    st = show(u3k, docker)
+    assert st.state == "ready", st.problem
+    deploy = root.parent / "deploy"
+    compose = [c for c in fake.calls() if c[:1] == ["compose"] and "version" not in c]
+    assert compose
+    for call in compose:
+        assert _compose_head(call) == [
+            "-f",
+            str(deploy / "docker-compose.yml"),
+            "--env-file",
+            str(deploy / "web.env"),
+            "-p",
+            "stack",
+        ]
+    from untitled3000.core.docker import ContainerMapper
+
+    web = st.project.service("web")
+    mapper = ContainerMapper.for_service(web, st.cli.place)
+    assert mapper.to_container(root / "catalog" / "views.py") == "/app/catalog/views.py"
+
+
+def test_configured_compose_file_missing_is_explained(
+    u3k: Any, docker: Any, fake: Fake, tmp_path: Path
+) -> None:
+    root = _split_project(tmp_path, {"compose_files": ["../elsewhere/compose.yaml"]})
+    open_project(u3k, root)
+    st = show(u3k, docker)
+    assert st.state == "no_compose"
+    assert "was not found" in docker.pane.headline.GetLabel()
+    assert "elsewhere" in docker.pane.details.GetLabel()
+    assert fake.calls() == []
+
+
+def test_project_json_changes_apply_at_once(
+    u3k: Any, docker: Any, fake: Fake, sample: Path
+) -> None:
+    """Saving .untitled/project.json in the editor (or changing it on disk) re-reads the
+    Docker options right away: Run Tests then uses the new service."""
+    ready_docker(fake, sample)
+    open_project(u3k, sample)
+    st = show(u3k, docker)
+    assert st.ready and st.config.service == ""
+    cfg = sample / ".untitled" / "project.json"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(json.dumps({"docker": {"service": "worker"}}), encoding="utf-8")
+    u3k.app.on_file_saved(cfg)  # what saving the tab does
+    assert pump(lambda: st.ready and st.config.service == "worker", timeout=15)
+    # changed outside the editor: the file watcher reports it
+    cfg.write_text(json.dumps({"docker": {"service": "web", "test_command": "pytest -x"}}), "utf-8")
+    assert pump(lambda: st.ready and st.config.test_command == "pytest -x", timeout=20)
+    assert st.config.service == "web"
+
+
 def test_window_close_stops_everything(u3k: Any, docker: Any, fake: Fake, sample: Path) -> None:
     ready_docker(fake, sample)
     open_project(u3k, sample)

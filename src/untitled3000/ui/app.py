@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from collections.abc import Callable, Hashable
@@ -13,9 +14,9 @@ import wx
 from untitled3000.core import keymap as keymap_mod
 from untitled3000.core.async_bridge import AsyncRuntime, Callback, Cancellable, DispatchQueue
 from untitled3000.core.commands import CommandContext, CommandRegistry
-from untitled3000.core.events import EventBus, SettingsChanged
+from untitled3000.core.events import EventBus, ProjectConfigChanged, SettingsChanged
 from untitled3000.core.keymap import Keymap, KeymapError
-from untitled3000.core.paths import AppPaths, package_data_dir
+from untitled3000.core.paths import AppPaths, package_data_dir, path_key
 from untitled3000.core.project import RecentProjects
 from untitled3000.core.session import GlobalState, SessionStore, WindowGeometry
 from untitled3000.core.settings import Settings, SettingsLoader
@@ -174,6 +175,7 @@ class Application:
             ]
         )
         self.recent_commands = list(self.state.palette_mru.get("commands", []))
+        self._project_configs: dict[str, list[Any]] = {}  # project.json key → [root, refs]
         self.watcher = FileWatcher(
             self.runtime,
             # sink runs on the async loop thread → hop to the GUI thread
@@ -192,8 +194,51 @@ class Application:
         }
 
     def _on_disk_event(self, ev: WatchEvent) -> None:
+        watched = self._project_configs.get(path_key(ev.path))
+        if watched is not None:
+            self.project_config_changed(watched[0])
         for w in list(self.windows):
             w.handle_disk_event(ev)
+
+    # -- .untitled/project.json --------------------------------------------------------------
+    def watch_project_config(self, root: Path) -> None:
+        """Watch ``root``'s ``.untitled/project.json`` (reference counted per window that has
+        the project open; the file need not exist yet)."""
+        from untitled3000.core.project import CONFIG_DIR, CONFIG_FILE
+
+        file = root / CONFIG_DIR / CONFIG_FILE
+        key = path_key(file)
+        entry = self._project_configs.get(key)
+        if entry is not None:
+            entry[1] += 1
+            return
+        self._project_configs[key] = [root, 1]
+        try:
+            self.watcher.watch_file(file)
+        except Exception:  # a closed watcher at shutdown
+            log.debug("watching %s failed", file, exc_info=True)
+
+    def unwatch_project_config(self, root: Path) -> None:
+        from untitled3000.core.project import CONFIG_DIR, CONFIG_FILE
+
+        file = root / CONFIG_DIR / CONFIG_FILE
+        key = path_key(file)
+        entry = self._project_configs.get(key)
+        if entry is None:
+            return
+        entry[1] -= 1
+        if entry[1] <= 0:
+            del self._project_configs[key]
+            with contextlib.suppress(Exception):
+                self.watcher.unwatch_file(file)
+
+    def project_config_changed(self, root: Path) -> None:
+        """``root``'s project.json was saved, created, changed or deleted: the project
+        settings layer and every feature with its own section (Docker …) read it again."""
+        for w in list(self.windows):
+            if w:
+                w.opener.config_changed(root)
+        self.bus.emit(ProjectConfigChanged(root))
 
     # -- errors -----------------------------------------------------------------------------
     def _report_error(self, who: str, exc: BaseException) -> None:
@@ -250,7 +295,14 @@ class Application:
         self.bus.emit(SettingsChanged(frozenset(keys)))
 
     def on_file_saved(self, path: Path) -> None:
-        """Hot reload: settings, keymap and theme files take effect when saved."""
+        """Hot reload: settings, keymap and theme files take effect when saved; a saved
+        ``.untitled/project.json`` reaches every feature at once (own saves are not
+        reported by the file watcher)."""
+        from untitled3000.core.project import CONFIG_DIR, CONFIG_FILE
+
+        if path.name == CONFIG_FILE and path.parent.name == CONFIG_DIR:
+            watched = self._project_configs.get(path_key(path))
+            self.project_config_changed(watched[0] if watched else path.parent.parent)
         resolved = path.resolve()
         changed = self.settings_loader.reload_for(path)
         if changed is not None:

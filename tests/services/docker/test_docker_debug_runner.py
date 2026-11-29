@@ -139,6 +139,53 @@ def test_service_mode_keeps_the_users_extra_files(tmp_path: Path) -> None:
     assert up[:5] == ["compose", "-f", "compose.yaml", "-f", "compose.override.yaml"]
 
 
+def test_override_keeps_the_project_json_compose_options(tmp_path: Path) -> None:
+    """Compose files in another folder, an env file and a project name (project.json) stay
+    on every call when the debug override is added — it joins the same compose project."""
+    runner = _runner(
+        tmp_path,
+        {
+            "compose up -d web": {},
+            f"compose exec -T web {PROBE}": {"stdout": LISTEN},
+            "compose ps --all --format json": {"stdout": _ps()},
+        },
+    )
+    root = tmp_path / "shop"
+    (root / ".untitled").mkdir()
+    (root / ".untitled" / "project.json").write_text(
+        json.dumps(
+            {
+                "docker": {
+                    "compose_files": ["../deploy/docker-compose.yml"],
+                    "env_files": ["../deploy/web.env"],
+                    "project_name": "stack",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    runner.needs_config = True  # made without project.json (the pane had not checked yet)
+    _run(runner.configure())
+    _run(runner.start(DockerDebugSpec("web"), host_port=5678))
+    deploy = tmp_path / "deploy"
+    override = override_path(tmp_path / "cache", root, "web")
+    up = next(c for c in _calls(tmp_path) if c[-3:] == ["up", "-d", "web"])
+    assert up == [
+        "compose",
+        "-f",
+        str(deploy / "docker-compose.yml"),
+        "-f",
+        str(override),
+        "--env-file",
+        str(deploy / "web.env"),
+        "-p",
+        "stack",
+        "up",
+        "-d",
+        "web",
+    ]
+
+
 def test_debugpy_missing_is_recognised(tmp_path: Path) -> None:
     runner = _runner(
         tmp_path,
