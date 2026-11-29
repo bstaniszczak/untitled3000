@@ -36,6 +36,17 @@ def test_menu_items_register_no_accelerators(u3k) -> None:
     assert with_accel == []
 
 
+def test_preferences_and_help_close_the_menu_bar(u3k) -> None:
+    """Subsystems (Terminal, Docker, Claude, Debug …) add menus: they go before
+    Preferences, which is always second to last, just before Help — also after a rebuild."""
+    for _ in range(2):
+        bar = u3k.GetMenuBar()
+        labels = [bar.GetMenuLabelText(i) for i in range(bar.GetMenuCount())]
+        assert labels[-2:] == ["Preferences", "Help"]
+        assert "Terminal" in labels and "Docker" in labels
+        u3k.rebuild_menus()
+
+
 def _open(frame, path: Path):
     frame.open_file(path)
     assert pump(

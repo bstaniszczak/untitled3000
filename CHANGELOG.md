@@ -53,6 +53,9 @@ minor versions may still change settings, commands and the plugin API.
 ### Fixed
 - Attaching to debugpy on another OS (a Linux container from Windows): breakpoints no longer
   stay unverified with "Breakpoint in file that does not exist".
+- The **Preferences** menu is always second to last, just before **Help**: menus added by
+  the terminal, Docker, Claude Code, plugins … now go before it instead of between it and
+  Help.
 
 ## [0.1.1] - 2026-11-28
 

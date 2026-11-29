@@ -364,11 +364,30 @@ def _menu(raw: Any, problems: list[str]) -> list[MenuContribution]:
     return out
 
 
+#: Top-level menus that always close the menu bar, in this order (captions without ``&``,
+#: case ignored): menus added by subsystems and plugins go before them.
+TAIL_MENUS = ("preferences", "help")
+
+
+def _menu_key(top: Any) -> str:
+    return str(top.get("caption", "")).replace("&", "").casefold() if isinstance(top, dict) else ""
+
+
+def order_menus(spec: list[Any]) -> list[Any]:
+    """``spec`` with the :data:`TAIL_MENUS` moved to the end (Preferences second to last,
+    Help last); every other menu keeps its relative order. A new list; ``spec`` itself is
+    not modified."""
+    tail = [next((t for t in spec if _menu_key(t) == key), None) for key in TAIL_MENUS]
+    head = [t for t in spec if _menu_key(t) not in TAIL_MENUS]
+    return head + [t for t in tail if t is not None]
+
+
 def merge_menu(spec: list[Any], contribs: Iterable[MenuContribution]) -> list[Any]:
     """A menu spec (``default_menu.jsonc`` shape) plus contributed entries: appended (after
     one separator) to the top-level menu with that caption (``&`` and case ignored), or to a
-    new menu before Help. ``spec`` itself is not modified. Used for plugin manifests and for
-    the window's subsystems (``ui/extensions.py``)."""
+    new menu before Preferences and Help (:func:`order_menus`). ``spec`` itself is not
+    modified. Used for plugin manifests and for the window's subsystems
+    (``ui/extensions.py``)."""
     contribs = list(contribs)
     if not contribs:
         return spec
@@ -377,7 +396,7 @@ def merge_menu(spec: list[Any], contribs: Iterable[MenuContribution]) -> list[An
     def find(caption: str) -> dict[str, Any] | None:
         key = caption.replace("&", "").casefold()
         for top in spec:
-            if str(top.get("caption", "")).replace("&", "").casefold() == key:
+            if _menu_key(top) == key:
                 return top
         return None
 
@@ -386,8 +405,8 @@ def merge_menu(spec: list[Any], contribs: Iterable[MenuContribution]) -> list[An
         top = find(c.menu)
         if top is None:
             top = {"caption": c.menu, "children": []}
-            help_at = next((i for i, t in enumerate(spec) if find("help") is t), len(spec))
-            spec.insert(help_at, top)
+            tail_at = next((i for i, t in enumerate(spec) if _menu_key(t) in TAIL_MENUS), None)
+            spec.insert(len(spec) if tail_at is None else tail_at, top)
             separated.add(id(top))
         if id(top) not in separated:
             top["children"].append("-")

@@ -28,6 +28,7 @@ from untitled3000.core.events import (
 )
 from untitled3000.core.keymap import KeyResolver, format_keys
 from untitled3000.core.paths import display_name, normalize_path
+from untitled3000.core.plugin_manifest import order_menus
 from untitled3000.core.reload import LineMap, ReloadAction, decide
 from untitled3000.core.session import ViewState
 from untitled3000.core.syntax import detect_syntax
@@ -364,6 +365,7 @@ class MainFrame(wx.Frame):
         plugins = getattr(self.app, "plugins", None)
         if plugins is not None:
             spec = plugins.extend_menu(spec)  # menu entries from plugin manifests
+        spec = order_menus(spec)  # … always before Preferences and Help
         bar = wx.MenuBar()
         self._menu_ids.clear()
         with wx.LogNull():  # shortcut text is deliberately unparseable (no accelerators)
