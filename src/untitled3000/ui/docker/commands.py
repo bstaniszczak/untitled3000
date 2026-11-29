@@ -84,12 +84,14 @@ def toggle_pane(ctx: CommandContext) -> None:
     "docker.configure_project", title="Docker: Configure Project…", is_enabled=_has_project
 )
 def configure_project(ctx: CommandContext) -> None:
-    """Open `.untitled/project.json` to set the project's Docker options; when it does not
-    exist yet it is created with a `"docker"` section filled from the compose file — the
-    services to choose from (`docker compose config`), a default service, the test
-    command — and every other key explained: `compose_files` (also in another folder or
-    repository), `project_directory`, `env_files`, `project_name`, `profiles`. Saving it
-    applies it at once."""
+    """Open `.untitled/project.json` at its `"docker"` section to set the project's Docker
+    options. A missing section is written first — into a new file, or added to the existing
+    one with its comments and layout kept (undoable when the file is open) — filled from the
+    compose file: the services to choose from (`docker compose config`), a default service,
+    the test command, and every other key commented out with what it does: `compose_files`
+    (also in another folder or repository), `project_directory`, `env_files`,
+    `project_name`, `profiles`. A file with a syntax error is not changed: it opens at the
+    error. Saving it applies it at once."""
     from untitled3000.ui.project_settings import open_project_settings
 
     open_project_settings(ctx.window, docker_section=True, docker=_docker(ctx).docker_prefix())

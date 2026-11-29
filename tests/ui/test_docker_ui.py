@@ -638,6 +638,97 @@ def test_configure_project_creates_project_json_from_compose(
     assert cfg.read_text(encoding="utf-8") == '{"docker": {"service": "worker"}}'
 
 
+def _status(u3k: Any) -> str:
+    from untitled3000.ui.main_frame import SB_MESSAGE
+
+    return u3k.status.GetStatusText(SB_MESSAGE)
+
+
+def _caret_line(view: Any) -> str:
+    return view.GetLine(view.GetCurrentLine())
+
+
+MINE = '// my project\n{\n    "name": "shop", // the title\n    "exclude": ["dist"]\n}\n'
+
+
+def test_configure_project_adds_the_docker_section_on_disk(
+    u3k: Any, docker: Any, fake: Fake, sample: Path
+) -> None:
+    """project.json without "docker", not open: the section is added on disk (the user's
+    comments and indentation kept), the file opens at it and applies at once."""
+    from untitled3000.core import jsonc
+
+    ready_docker(fake, sample)
+    open_project(u3k, sample)
+    st = show(u3k, docker)
+    assert st.ready and st.config.service == ""
+    cfg = sample / ".untitled" / "project.json"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_bytes(MINE.replace("\n", "\r\n").encode())
+    u3k.run_command("docker.configure_project")
+    assert pump(lambda: u3k.find_view(cfg) is not None, timeout=15)
+    raw = cfg.read_bytes().decode()
+    assert raw.startswith('// my project\r\n{\r\n    "name": "shop", // the title\r\n')
+    assert "\n" not in raw.replace("\r\n", "")  # its line endings
+    assert '\r\n    "docker": {\r\n        // services in the compose file: web, worker' in raw
+    data = jsonc.loads(raw)
+    assert data["name"] == "shop" and data["docker"] == {"service": "web", "test_command": "pytest"}
+    view = u3k.find_view(cfg)
+    assert pump(lambda: _caret_line(view).lstrip().startswith('"docker": {'))
+    assert pump(lambda: st.ready and st.config.service == "web", timeout=15)  # applied
+    # again: it has the section now — only opened there, never changed
+    view.GotoPos(0)
+    u3k.run_command("docker.configure_project")
+    assert pump(lambda: _caret_line(view).lstrip().startswith('"docker": {'))
+    assert cfg.read_bytes().decode() == raw
+
+
+def test_configure_project_edits_the_open_file_as_one_undo_step(
+    u3k: Any, docker: Any, fake: Fake, sample: Path
+) -> None:
+    from untitled3000.core import jsonc
+
+    ready_docker(fake, sample)
+    open_project(u3k, sample)
+    cfg = sample / ".untitled" / "project.json"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_bytes(MINE.encode())
+    u3k.open_file(cfg)
+    assert pump(lambda: u3k.find_view(cfg) is not None, timeout=10)
+    view = u3k.find_view(cfg)
+    view.GotoPos(0)
+    view.AddText("// unsaved\n")  # the tab's text counts, not the disk
+    before = view.GetText()
+    u3k.run_command("docker.configure_project")
+    assert pump(lambda: '"docker": {' in view.GetText(), timeout=15)
+    text = view.GetText()
+    assert text.startswith("// unsaved\n// my project\n")
+    assert jsonc.loads(text)["docker"] == {"service": "web", "test_command": "pytest"}
+    assert _caret_line(view).lstrip().startswith('"docker": {')
+    assert cfg.read_bytes() == MINE.encode()  # the disk waits for Save
+    assert view.GetModify() and "save" in _status(u3k)
+    view.Undo()
+    assert view.GetText() == before
+
+
+def test_configure_project_leaves_a_broken_file_alone(
+    u3k: Any, docker: Any, fake: Fake, sample: Path
+) -> None:
+    ready_docker(fake, sample)
+    open_project(u3k, sample)
+    cfg = sample / ".untitled" / "project.json"
+    cfg.parent.mkdir(exist_ok=True)
+    broken = '{\n  "name": "shop"\n  "exclude": []\n}\n'
+    cfg.write_bytes(broken.encode())
+    u3k.run_command("docker.configure_project")
+    assert pump(lambda: u3k.find_view(cfg) is not None, timeout=15)
+    view = u3k.find_view(cfg)
+    assert pump(lambda: view.GetCurrentLine() == 2)  # at the error
+    assert "syntax error" in _status(u3k)
+    assert cfg.read_bytes() == broken.encode()
+    assert view.GetText() == broken
+
+
 def test_open_project_settings_without_docker(u3k: Any, tmp_path: Path) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()

@@ -9,11 +9,17 @@ and **every key is optional**.
   you need.
 - **Docker: Configure Project…** (Docker menu) does the same, and fills the `"docker"`
   section from your compose file: the services to choose from, a default service and the
-  test command.
+  test command. When the file exists without a `"docker"` section, the command adds one
+  (in place of a commented-out `// "docker": …` line, else at the end) and opens the file
+  there; your comments and layout stay as they are. If the file is open in a tab, the
+  section goes into the tab (**Ctrl+Z** takes it back; save to apply), otherwise it is
+  written to the file. With a `"docker"` section already there, the file just opens at it.
+  A file with a syntax error is not changed: it opens at the error, and the status bar
+  says what is wrong.
 - **Saving applies it at once.** This also works for changes made outside the editor (a
   `git pull`, another editor): the file is watched while the project is open. For a project
   inside WSL, an outside change is noticed within about five seconds.
-- An existing file is never overwritten.
+- An existing file is never overwritten — at most the `"docker"` section is added, as above.
 
 ## All keys
 

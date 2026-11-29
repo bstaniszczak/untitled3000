@@ -116,7 +116,13 @@ of every value, key and comma; same syntax as `core/jsonc`), and:
   is set (nested, and top-level dotted keys such as `"editor.font_size"`), or inserts it
   into the deepest existing object along the path (a new namespace is written multi-line),
   with `note` as a trailing `// comment`;
-- `append_items(text, items, header=…)` adds one-line items at the end of a top-level list.
+- `append_items(text, items, header=…)` adds one-line items at the end of a top-level list;
+- `append_to_list(text, path, items)` appends (multi-line) items to a nested list and returns
+  where the first one starts (launch.json configurations);
+- `member_at(text, key)` → offset of a top-level member (or `None`; `JsoncError` for a broken
+  file), `add_member(text, key, source)` adds a multi-line member with its comments (the
+  project.json `"docker"` section) in place of a whole-line `// "key": …` comment, else at
+  the end, re-indented to the file's indentation step.
 
 Inserted lines copy the siblings' indentation, CRLF files stay CRLF, the file's
 trailing-comma style is kept. App-owned files keep using `jsonstore` / `jsonc.dumps`.

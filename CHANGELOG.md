@@ -71,7 +71,9 @@ minor versions may still change settings, commands and the plugin API.
   and the container packages all use them.
 - **Project: Open Project Settings** and **Docker: Configure Project…** open
   `.untitled/project.json` and create it first, when missing, with a commented template;
-  the Docker one fills in the compose services, a default service and the test command.
+  the Docker one fills in the compose services, a default service and the test command,
+  and adds that `"docker"` section to an existing file that has none (comments and
+  formatting kept; undoable when the file is open), opening the file at it.
   Every project.json key is described on one page of the user guide.
 
 ### Fixed

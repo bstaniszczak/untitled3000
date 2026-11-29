@@ -6,6 +6,7 @@ from untitled3000.core import jsonc
 from untitled3000.core.docker import PROJECT_DOCKER_KEYS, ProjectDocker, project_docker
 from untitled3000.core.project_template import (
     DockerTemplate,
+    add_docker_section,
     guess_test_command,
     project_template,
 )
@@ -50,3 +51,32 @@ def test_guess_test_command() -> None:
     assert guess_test_command(["manage.py", "pytest.ini"]) == "pytest"
     assert guess_test_command(["manage.py", "pyproject.toml"]) == "pytest"
     assert guess_test_command([]) == "pytest"
+
+
+def test_add_docker_section_to_the_template_without_one() -> None:
+    """A project.json made by Open Project Settings: the section takes the place of its
+    commented-out "docker" line - the same file as a new one with the section."""
+    t = DockerTemplate(("web", "worker"), "web", "pytest", ("compose.yaml",))
+    out, at = add_docker_section(project_template(), t)
+    assert out == project_template(docker=t)
+    assert out[at:].startswith('"docker": {')
+
+
+def test_add_docker_section_keeps_the_users_file() -> None:
+    text = (
+        '// shop\r\n{\r\n\t"name": "shop", // the title\r\n'
+        '\t"exclude": ["dist"] /* built */\r\n}\r\n'
+    )
+    t = DockerTemplate(("web",), "web", "python manage.py test", ())
+    out, at = add_docker_section(text, t)
+    assert out.startswith('// shop\r\n{\r\n\t"name": "shop", // the title\r\n')
+    assert '"exclude": ["dist"], /* built */' in out
+    assert "\n" not in out.replace("\r\n", "")  # CRLF kept
+    assert '\r\n\t"docker": {\r\n\t\t// services in the compose file: web\r\n' in out
+    assert out[at:].startswith('"docker": {')
+    data = jsonc.loads(out)
+    assert data["name"] == "shop" and data["exclude"] == ["dist"]
+    expected = ProjectDocker(service="web", test_command="python manage.py test")
+    assert project_docker(data) == expected
+    for key in PROJECT_DOCKER_KEYS:  # every key explained, as in a new file
+        assert f'"{key}"' in out
