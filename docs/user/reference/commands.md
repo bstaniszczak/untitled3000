@@ -248,10 +248,12 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 |---|---|---|---|---|---|
 | `help.check_for_updates` | Help: Check for Updates… |  |  | window | Ask GitHub now whether a newer Untitled 3000 release exists (one anonymous request, regardless of updates.check and the interval). Answers "You have the latest version", opens the release notes with a Download button, or says why GitHub could not be reached. Nothing is downloaded or installed. |
 | `help.command_reference` | Help: Command Reference |  |  | window | Open the list of all commands with their ids, args and default keys. |
+| `help.create_tutorial_project` | Help: Create Tutorial Project… |  |  | window | Copy the tutorial's sample project (Bookshelf, a small Django app with tests, a README and a docker compose file) into a new folder ``bookshelf`` inside a folder you pick, give it a short git history and open it as the project, with the tutorial beside it. |
 | `help.edit_docs_page` | Help: Open Documentation Source |  | `page`: str = `'README.md'` | window | Open a documentation page's Markdown source in a tab (instead of the rendered view). |
 | `help.keybindings_guide` | Help: Key Bindings Guide |  |  | window | Open the guide explaining how to configure keyboard shortcuts. |
 | `help.open_docs` | Help: Documentation |  | `page`: str = `'README.md'` | window | Show a documentation page (default: the index) in the documentation tab: rendered only, links between pages open in the same tab, ← / → (Alt+Left / Alt+Right) go back and forward. |
 | `help.settings_reference` | Help: Settings Reference |  |  | window | Open the list of all settings with defaults and descriptions. |
+| `help.tutorial` | Help: Tutorial |  |  | window | Show the tutorial — a tour of the editor's main features on a small Django project — in the documentation tab (the first page of the user guide). |
 | `help.whats_new` | Help: What's New |  |  | window | Show the changelog (CHANGELOG.md, shipped with the editor) in the documentation tab: what changed in each version, newest first. |
 
 ## `line_tools.*`

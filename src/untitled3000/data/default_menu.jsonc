@@ -275,6 +275,8 @@
     { "command": "plugins.show_log" },
   ]},
   { "caption": "&Help", "children": [
+    { "command": "help.tutorial" },
+    { "command": "help.create_tutorial_project" },
     { "command": "help.open_docs" },
     { "command": "help.command_reference" },
     { "command": "help.keybindings_guide" },
