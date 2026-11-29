@@ -271,24 +271,51 @@ PyInstaller (`Untitled 3000.app`: `CFBundleIdentifier com.mstaniszczak.untitled3
 versions from `versions.py`, `.icns`, "Open With" for text files, dark mode allowed) →
 ad-hoc code signature (`codesign --sign -`; Apple silicon refuses unsigned code;
 `U3K_SIGN_IDENTITY` takes a Developer ID) → `--bench-startup` and `--self-test` of the app →
-`hdiutil` `.dmg` with the app and an Applications link. With the tools (before signing): they
-go to `Contents/Resources/tools`; every Mach-O file in there (node, ruff, rg, the Python
-interpreter, `libpython3.12.dylib` and its extension modules) is signed on its own
-(`codesign --force --sign -`, quarantine attributes cleared first) because
-`codesign --deep` does not sign loose code in `Resources`; then the app is signed and
-verified (`--deep --strict`), four tools are verified one by one, `bundle_tools.py
---check-only` runs each of them, and the self-test runs a second time with
+the **final signature** → `hdiutil` `.dmg` with the app and an Applications link → the dmg
+checked. With the tools (before signing): they go to `Contents/Resources/tools`; every
+Mach-O file in there (node, ruff, rg, the Python interpreter, `libpython3.12.dylib` and its
+extension modules) is signed on its own (`codesign --force --sign -`, quarantine attributes
+cleared first) because `codesign --deep` does not sign loose code in `Resources`; then the
+app is signed and verified (`--deep --strict`), four tools are verified one by one,
+`bundle_tools.py --check-only` runs each of them, and the self-test runs a second time with
 `PATH=/usr/bin:/bin` (the app adds Homebrew / `~/.local/bin` itself, so a ruff installed
 there legitimately wins; the script then prints a note instead of failing).
+
+**The signature seals every file of the bundle.** A file added, removed or changed after
+`codesign` — e.g. a `__pycache__` the bundled Python writes into its stdlib while
+`--check-only` or the self-test runs it from inside the `.app` — breaks the seal, and
+Gatekeeper then reports a downloaded copy as *"damaged and can't be opened"* instead of
+*"cannot verify the developer"* (the likely cause of the "damaged" reports up to 0.2.1,
+whose script signed before those runs). So the script:
+
+1. signs once **for the runs** (tools, then the app) and records a manifest of the bundle
+   (`packaging/bundle_manifest.py write`: every path with size + SHA-256, symlinks, folders);
+2. runs the tools and the self-tests with `PYTHONDONTWRITEBYTECODE=1`, `PYTHONPYCACHEPREFIX`,
+   `NODE_COMPILE_CACHE` and `RUFF_CACHE_DIR` pointing to a temporary folder
+   (`NODE_DISABLE_COMPILE_CACHE=1`);
+3. compares the bundle with that manifest (`compare --remove-added`): anything a run still
+   wrote is listed and deleted, a changed or removed file of the build stops the build;
+4. signs **again, as the last change to the bundle** (each tool's Mach-O files, then the app
+   with `--deep`), verifies with `codesign --verify --deep --strict --verbose=2` (an invalid
+   signature stops the build) and records the manifest of the signed app;
+5. builds the dmg (`ditto` into a staging folder, `hdiutil create`, retried), then **mounts
+   it read-only** (`hdiutil attach -nobrowse -readonly` on a temporary mount point), verifies
+   the signature of the app *inside* the image and compares it with the signed manifest
+   (nothing added, removed or changed), and detaches it. `spctl --assess --type execute -vv`
+   is printed for information only — it rejects an ad-hoc signature, which is expected.
+
+`tests/test_macos_build.py` checks the manifest tool and this order of steps in the script.
 
 **What to look at in the log** (first Mac build with the tools): the `bundle:` lines
 (versions, sizes, `check …` lines incl. both `LSP initialize`), `signed N Mach-O files`
 (at least node, ruff, rg, `python3.12`, `libpython3.12.dylib` and the Python's extension
 modules), no `codesign --verify` error, `SELFTEST bundled ok` and
-`SELFTEST lsp ok — basedpyright running (bundled), ruff running (bundled)`. Gatekeeper: an
-app copied from elsewhere keeps the quarantine flag on everything inside — the
-`xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"` below covers the tools
-too. A Developer ID signature (`U3K_SIGN_IDENTITY`) + notarisation would additionally need
+`SELFTEST lsp ok — basedpyright running (bundled), ruff running (bundled)`, no
+`warning: removed, written into the bundle by a run` line (if there is one: find out what
+wrote it and point its cache elsewhere), and `manifest: … matches manifest-signed.json` for
+the app inside the dmg. Gatekeeper: an app copied from elsewhere keeps the quarantine flag
+on everything inside — the `xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"`
+below covers the tools too. A Developer ID signature (`U3K_SIGN_IDENTITY`) + notarisation would additionally need
 the hardened runtime and entitlements for Node.js (JIT: `com.apple.security.cs.allow-jit`,
 `allow-unsigned-executable-memory`) and the Python (`disable-library-validation` for
 extension modules in user venvs) — not done yet.
@@ -407,7 +434,7 @@ repository; never "larger runners"). Jobs:
 | `check` | `ubuntu-latest` | version from `pyproject.toml`; on a tag push `tools/release_check.py <tag>` (tag = `v` + version, a dated, non-empty CHANGELOG section) — fails before anything is built |
 | `build-windows` | `windows-latest` | Inno Setup from the runner image (Chocolatey install of a pinned version if missing; `U3K_ISCC`), checks the Edge WebView2 runtime (installs it if missing), `build_windows.ps1` (bundled tools), `selftest_windows.ps1` on the portable zip → `setup.exe` + `portable.zip` |
 | `build-linux` | `ubuntu-22.04` | apt packages, `build_linux.sh` under `xvfb-run` (see [Linux](#linux-appimage-built-on-ubuntu-2204)) → `.AppImage` + `.zsync` |
-| `build-macos` | `macos-latest` (arm64) | `build_macos.sh` (ad-hoc signature, self-tests) → `.dmg` |
+| `build-macos` | `macos-latest` (arm64) | `build_macos.sh` (self-tests, then the final ad-hoc signature; the dmg mounted read-only and the app in it verified) → `.dmg` |
 | `release` | `ubuntu-latest` | tag pushes only, after all three builds: `release_check.py <tag> --notes-file …`, downloads the packages, writes `SHA256SUMS.txt`, `gh release create <tag> --verify-tag [--prerelease] --title "Untitled 3000 X.Y.Z" --notes-file …` with the five packages + checksums; a re-run of an already published tag replaces the assets (`gh release upload --clobber`) |
 
 Details: `permissions: contents: read` for everything, `contents: write` only for the
@@ -469,4 +496,8 @@ one asset of an existing release, e.g. after a failed build job.)
 - *Linux: `GLIBC_2.xx not found`* — the AppImage was built on a newer system than the one
   running it; build on Ubuntu 22.04.
 - *macOS: "is damaged and can't be opened"* — quarantine on an ad-hoc signed app:
-  `xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"`.
+  `xattr -dr com.apple.quarantine "/Applications/Untitled 3000.app"`. If it persists
+  without the flag, check the signature: `codesign --verify --deep --strict --verbose=2
+  "/Applications/Untitled 3000.app"` — *"a sealed resource is missing or invalid"* /
+  *"file added"* means the bundle changed after signing (the build's manifest checks should
+  have caught that; see [macOS](#macos-app-in-a-dmg-built-on-a-mac)).
