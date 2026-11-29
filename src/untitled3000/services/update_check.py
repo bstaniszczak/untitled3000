@@ -306,6 +306,7 @@ def http_get(url: str, *, etag: str | None, user_agent: str, timeout: float) -> 
             new_etag = resp.headers.get("ETag")
             status = int(resp.status)
     except urllib.error.HTTPError as e:
+        e.close()  # its response body: Python 3.15 warns when it is left to the collector
         if e.code == 304:
             return HttpAnswer(304, e.headers.get("ETag") or etag)
         if e.code == 404:
