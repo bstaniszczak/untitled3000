@@ -131,7 +131,10 @@ def env(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Env]:
 def test_starts_with_utf8_and_reports_diagnostics(env: Env) -> None:
     env.rec.wait(ServerStateEvent, lambda e: e.state == "running", TIMEOUT)
     client = env.m._servers["clangd"].client  # pyright: ignore[reportPrivateUsage]
-    assert client is not None and client.encoding == "utf-8"
+    assert client is not None
+    # the server's own words, so a failure says which clangd answered what
+    offered = (client.server_info, client.capabilities.get("positionEncoding"))
+    assert client.encoding == "utf-8", offered
     main = env.uri("src/main.cpp")
     ev = env.rec.wait(DiagnosticsEvent, lambda e: e.uri == main and bool(e.diagnostics), TIMEOUT)
     (d,) = [x for x in ev.diagnostics if "undefined_name" in x["message"]]

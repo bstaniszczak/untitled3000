@@ -91,6 +91,23 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+      - name: A desktop-sized display (the image starts at 1024x768)
+        # Windows clamps a window to the display, and the status bar tests need a frame
+        # wider than 1024 px (tests/ui/test_extensions.py says so when it doesn't get it)
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop }
+          catch { Write-Warning "Set-DisplayResolution failed: $_" }
+          Add-Type -AssemblyName System.Windows.Forms
+          "display: " + [System.Windows.Forms.SystemInformation]::VirtualScreen
+      - name: Tools found on PATH (what the real-server tests run against)
+        shell: pwsh
+        run: |
+          foreach ($t in "clangd", "rg", "docker") {
+              $c = Get-Command $t -ErrorAction SilentlyContinue
+              if ($c) { "${t}: $($c.Source)"; & $c.Source --version 2>&1 | Select-Object -First 1 }
+              else { "${t}: not found" }
+          }
       - name: Edge WebView2 runtime (preview, terminal, documentation viewer)
         shell: pwsh
         run: ./.github/scripts/ensure-webview2.ps1
