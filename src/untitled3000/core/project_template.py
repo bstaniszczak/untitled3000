@@ -92,6 +92,23 @@ def docker_section(t: DockerTemplate) -> list[str]:
     return out
 
 
+def docker_member_source(t: DockerTemplate) -> str:
+    """The ``"docker"`` object of :func:`docker_section` as JSONC source for
+    ``jsonc_edit.add_member`` (``{`` … ``}``, two spaces per level)."""
+    inner = docker_section(t)[1:-1]
+    return "\n".join(["{", *(line[2:] for line in inner), "}"])
+
+
+def add_docker_section(text: str, t: DockerTemplate) -> tuple[str, int]:
+    """An existing project.json ``text`` with the ``"docker"`` section of ``t`` added at the
+    end of the object — the comments and layout of the rest kept — and the offset of
+    ``"docker"``. Raises :class:`~untitled3000.core.jsonc.JsoncError` for a file that does
+    not parse (or is not an object)."""
+    from untitled3000.core.jsonc_edit import add_member
+
+    return add_member(text, "docker", docker_member_source(t))
+
+
 def project_template(*, docker: DockerTemplate | None = None) -> str:
     """The whole file (JSONC, LF line endings, ends with a newline)."""
     lines = [

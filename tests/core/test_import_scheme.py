@@ -67,8 +67,8 @@ def test_convert_user_scheme(base: dict[str, Any]) -> None:
     assert ui["caret"] == "#ff8800"
     assert ui["line_highlight"] == "#343434"  # 10 % of the foreground over the background
     assert ui["selection"] == "#585858"
-    # every ui key of the base theme is produced
-    assert set(base["ui"]) <= set(ui)
+    # every ui key of the base theme is produced, except the optional ones the scheme lacks
+    assert set(base["ui"]) - set(ui) == {"selection_foreground"}
     # semantic colours come from the base theme
     assert ui["diagnostic_error"] == base["ui"]["diagnostic_error"]
     sc = t["scopes"]
@@ -92,6 +92,23 @@ def test_convert_light_scheme_derives_chrome(base: dict[str, Any]) -> None:
     assert ui["palette_match"] == ui["popup_match"] == "#0066cc"  # the accent
     assert ui["chrome_background"] != base["ui"]["chrome_background"]
     assert ui["tab_active_background"] == "#fafafa"
+
+
+def test_selection_foreground_only_when_the_scheme_sets_it(base: dict[str, Any]) -> None:
+    scheme = {
+        "globals": {
+            "background": "#000000",
+            "foreground": "#ffffff",
+            "selection_foreground": "#ffcc00",
+        },
+        "rules": [],
+    }
+    conv = cs.convert(scheme, name="S", base_theme=base)
+    assert conv.theme["ui"]["selection_foreground"] == "#ffcc00"
+    assert "selection_foreground" in conv.mapped_globals
+    del scheme["globals"]["selection_foreground"]
+    # absent: selected text keeps its syntax colours (no neutral grey made up for it)
+    assert "selection_foreground" not in cs.convert(scheme, name="S", base_theme=base).theme["ui"]
 
 
 def test_rule_priority_per_property(base: dict[str, Any]) -> None:

@@ -78,12 +78,7 @@ def apply_base_style(ed: stc.StyledTextCtrl, theme: Theme, face: str, size: int)
 
     ed.SetCaretForeground(colour(theme.color("caret", fg)))
     ed.SetAdditionalCaretForeground(colour(theme.color("caret", fg)))
-    ed.SetSelBackground(True, colour(theme.color("selection")))
-    ed.SetSelAlpha(stc.STC_ALPHA_NOALPHA)
-    ed.SetAdditionalSelBackground(
-        colour(theme.color("additional_selection", theme.color("selection")))
-    )
-    ed.SetAdditionalSelAlpha(stc.STC_ALPHA_NOALPHA)
+    apply_selection_colours(ed, theme)
     ed.SetCaretLineBackground(colour(theme.color("line_highlight", bg)))
     ed.SetWhitespaceForeground(True, colour(theme.color("whitespace", fg)))
     ed.SetEdgeColour(colour(theme.color("ruler", fg)))
@@ -104,6 +99,37 @@ def apply_base_style(ed: stc.StyledTextCtrl, theme: Theme, face: str, size: int)
         ed.MarkerDefine(marker, symbol, fold_bg, marker_fg)
         ed.MarkerSetBackground(marker, marker_fg)
         ed.MarkerSetForeground(marker, fold_bg)
+
+
+def apply_selection_colours(ed: stc.StyledTextCtrl, theme: Theme, *, active: bool = True) -> None:
+    """Selection colours of ``ed``: ``selection`` / ``additional_selection`` while it has the
+    focus (``active``), ``selection_inactive`` for every selection otherwise.
+
+    Selected text is drawn in ``selection_foreground`` when the theme sets it, else in its own
+    syntax colours. wxSTC turns a selection foreground on by default (the system's highlight
+    text colour, white), which made selected text white in a light theme.
+
+    The Scintilla in wxPython 4.3 (5.0.0) has no inactive-selection colours of its own
+    (``SC_ELEMENT_SELECTION_INACTIVE_*`` / ``SCI_SETSELECTIONLAYER`` came with 5.0.1; the
+    messages are ignored), so the editor swaps the colours itself on focus changes
+    (``EditorView.show_selection_active``).
+    """
+    selection = theme.color("selection")
+    if active:
+        main = selection
+        extra = theme.color("additional_selection", selection)
+    else:
+        main = extra = theme.color("selection_inactive", selection)
+    ed.SetSelBackground(True, colour(main))
+    ed.SetSelAlpha(stc.STC_ALPHA_NOALPHA)
+    ed.SetAdditionalSelBackground(colour(extra))
+    ed.SetAdditionalSelAlpha(stc.STC_ALPHA_NOALPHA)
+    text = theme.ui.get("selection_foreground")
+    if text:
+        ed.SetSelForeground(True, colour(text))
+        ed.SetAdditionalSelForeground(colour(text))
+    else:
+        ed.SetSelForeground(False, colour(theme.color("foreground")))
 
 
 def apply_syntax(ed: stc.StyledTextCtrl, theme: Theme, syntax: str) -> None:

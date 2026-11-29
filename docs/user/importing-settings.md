@@ -189,6 +189,7 @@ adjusters are ignored and reported.
 |---|---|
 | `background`, `foreground`, `caret`, `selection`, `line_highlight`, `find_highlight`, `fold_marker` | the same names |
 | `inactive_selection` | `selection_inactive` |
+| `selection_foreground` | `selection_foreground` (left out when the scheme has none: selected text keeps its syntax colours, as in Sublime) |
 | `gutter` | `gutter_background`, `fold_margin` |
 | `gutter_foreground`, `gutter_foreground_highlight` | `gutter_foreground`, `gutter_active_foreground` |
 | `invisibles` | `whitespace` |

@@ -71,11 +71,23 @@ both themes. Keys whose code fallbacks are tuned for dark backgrounds (`review_*
 }
 ```
 
-- `ui` keys used today: background, foreground, caret, selection, additional_selection,
-  line_highlight, gutter_*, fold_*, indent_guide, whitespace, brace_*, ruler, chrome_*,
+- `ui` keys used today: background, foreground, caret, selection, selection_inactive,
+  selection_foreground (optional), additional_selection, line_highlight, gutter_*, fold_*, indent_guide, whitespace, brace_*, ruler, chrome_*,
   tab_*, palette_*, status_*, minimap_viewport, find_highlight, tree_ignored (ignored entries
   in the Files tree), sidebar_* (optional). Missing
   keys fall back to `background`/`foreground` where sensible (`Theme.color(key, fallback)`).
+- Selections (`ui/editor/styling.apply_selection_colours`): `selection` /
+  `additional_selection` while the editor has the focus, `selection_inactive` for all of them
+  otherwise — `EditorView` swaps them on `EVT_SET_FOCUS` / `EVT_KILL_FOCUS`, because the
+  Scintilla of wxPython 4.3 (5.0.0) has no inactive-selection colours of its own
+  (`SCI_SETELEMENTCOLOUR` with `SC_ELEMENT_SELECTION_INACTIVE_*` and
+  `SCI_SETSELECTIONLAYER` arrived in 5.0.1 and are ignored). The find panel keeps the view
+  active while the focus is in it (`show_selection_active`): the current match is the
+  selection. Selected text uses `selection_foreground`; without it the text keeps its
+  syntax colours (wxSTC's own default, the system's white highlight text, is switched off).
+  The importer only writes `selection_foreground` when the Sublime scheme sets it.
+  `tests/core/test_theme.py` checks the selection and current-match (find highlight drawn
+  over the selection) contrast.
 - `scopes`: style = `fg`, `bg`, `bold`, `italic`, `underline`. Dotted scope names fall back
   to their parent (`string.doc` → `string` → `default`).
 
@@ -104,7 +116,13 @@ of every value, key and comma; same syntax as `core/jsonc`), and:
   is set (nested, and top-level dotted keys such as `"editor.font_size"`), or inserts it
   into the deepest existing object along the path (a new namespace is written multi-line),
   with `note` as a trailing `// comment`;
-- `append_items(text, items, header=…)` adds one-line items at the end of a top-level list.
+- `append_items(text, items, header=…)` adds one-line items at the end of a top-level list;
+- `append_to_list(text, path, items)` appends (multi-line) items to a nested list and returns
+  where the first one starts (launch.json configurations);
+- `member_at(text, key)` → offset of a top-level member (or `None`; `JsoncError` for a broken
+  file), `add_member(text, key, source)` adds a multi-line member with its comments (the
+  project.json `"docker"` section) in place of a whole-line `// "key": …` comment, else at
+  the end, re-indented to the file's indentation step.
 
 Inserted lines copy the siblings' indentation, CRLF files stay CRLF, the file's
 trailing-comma style is kept. App-owned files keep using `jsonstore` / `jsonc.dumps`.

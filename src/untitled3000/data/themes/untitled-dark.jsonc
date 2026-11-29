@@ -9,6 +9,7 @@
     "caret": "#aeafad",
     "selection": "#264f78",
     "selection_inactive": "#3a3d41",
+    "selection_foreground": "#ffffff",
     "additional_selection": "#20476a",
     "line_highlight": "#2a2b2e",
     "gutter_background": "#1e1f22",

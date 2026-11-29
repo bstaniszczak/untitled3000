@@ -84,7 +84,9 @@ minor versions may still change settings, commands and the plugin API.
   and the container packages all use them.
 - **Project: Open Project Settings** and **Docker: Configure Project…** open
   `.untitled/project.json` and create it first, when missing, with a commented template;
-  the Docker one fills in the compose services, a default service and the test command.
+  the Docker one fills in the compose services, a default service and the test command,
+  and adds that `"docker"` section to an existing file that has none (comments and
+  formatting kept; undoable when the file is open), opening the file at it.
   Every project.json key is described on one page of the user guide.
 
 ### Fixed
@@ -112,6 +114,12 @@ minor versions may still change settings, commands and the plugin API.
   how to get the local copy.
 - *Docker: Clear Container Python Packages* now says what it removed, e.g. "Removed the
   copied Python packages of web (53.5 MB)", instead of "… freed".
+- Selected text, and with it the current Find match, was drawn white whatever the theme —
+  hard to read in the light theme. Selected text now takes the theme's
+  `selection_foreground` (dark in the light theme, white as before in the dark one; without
+  it, the text keeps its syntax colours), and a selection in an editor without the focus
+  uses the theme's `selection_inactive` colour. While you type in the find panel the
+  current match keeps the focused selection colour.
 
 ## [0.1.1] - 2026-11-28
 

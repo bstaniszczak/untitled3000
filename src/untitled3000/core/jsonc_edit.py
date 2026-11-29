@@ -200,10 +200,13 @@ def _indent_at(text: str, pos: int) -> str:
     return m.group(0) if m else ""
 
 
+_LINE_REST = re.compile(r"[ \t]*(?:/\*(?:(?!\*/)[^\n])*\*/[ \t]*)*(?://[^\n]*)?(?=\r?\n|$)")
+
+
 def _after_line_comment(text: str, pos: int) -> int:
-    """``pos`` moved past trailing spaces and a ``// comment`` on the same line, if the rest
-    of that line holds nothing else; else ``pos`` unchanged."""
-    m = re.compile(r"[ \t]*(?://[^\n]*)?(?=\r?\n|$)").match(text, pos)
+    """``pos`` moved past trailing spaces, ``/* comments */`` and a ``// comment`` on the
+    same line, if the rest of that line holds nothing else; else ``pos`` unchanged."""
+    m = _LINE_REST.match(text, pos)
     if m is None:
         return pos
     end = m.end()
@@ -351,6 +354,96 @@ def set_member(text: str, path: Sequence[str], value: Any, *, note: str | None =
         depth += 1
     siblings = [(m.key_start, m.value.end, m.comma) for m in node.members]
     return _insert_entries(text, node, siblings, [_nested_entry(path[depth:], value, note)])
+
+
+def member_at(text: str, key: str) -> int | None:
+    """Offset of the top-level member ``key`` (its quoted name; the last one when it appears
+    twice, as the parsers use the last), ``None`` without one. Raises
+    :class:`~untitled3000.core.jsonc.JsoncError` when the text is not valid JSONC or not an
+    object."""
+    root = parse(text)
+    if root is None:
+        return None
+    if root.kind != "object":
+        raise jsonc.JsoncError("the file must contain an object", 1, 1)
+    found = [m.key_start for m in root.members if m.key == key]
+    return found[-1] if found else None
+
+
+def _reindent(source: str, unit: str) -> str:
+    """Two leading spaces per level in ``source``'s lines → ``unit`` per level."""
+    if unit == "  ":
+        return source
+    out = []
+    for line in source.split("\n"):
+        stripped = line.lstrip(" ")
+        out.append(unit * ((len(line) - len(stripped)) // 2) + stripped)
+    return "\n".join(out)
+
+
+def _commented_out(text: str, root: Node, name: str) -> tuple[int, int] | None:
+    """(start, end) of a whole-line ``// "name": …`` comment directly in ``root`` (the
+    commented-out example of a member), without its line break; ``None`` without one."""
+    line = re.compile(r"^[ \t]*//[ \t]*" + re.escape(name) + r"[ \t]*:[^\r\n]*", re.M)
+    for m in line.finditer(text, root.start, root.end):
+        at = m.start()
+        inside = any(mm.key_start <= at < mm.value.end for mm in root.members)
+        # between a value and its comma (a comma on a later line): no place for a member
+        before_comma = any(
+            mm.value.end <= at and mm.comma is not None and mm.comma > at for mm in root.members
+        )
+        if not inside and not before_comma:
+            return m.start(), m.end()
+    return None
+
+
+def add_member(text: str, key: str, source: str) -> tuple[str, int]:
+    """``text`` (an object) with ``"key": source`` added to the top-level object, and the
+    offset of the new member's name.
+
+    The member takes the place of a whole-line ``// "key": …`` comment in the object (the
+    commented-out example a template leaves), else it goes at the end. ``source`` is JSONC
+    (comments allowed); ``\\n`` starts a new line at the member's indentation, and two
+    leading spaces per level become the file's indentation step. The caller checks that
+    ``key`` is not there yet (:func:`member_at`). An empty text becomes ``{ … }``. Raises
+    :class:`~untitled3000.core.jsonc.JsoncError` like :func:`member_at`.
+    """
+    root = parse(text)
+    if root is None:
+        text = _empty_root(text, "{}")
+        root = parse(text)
+        assert root is not None
+    if root.kind != "object":
+        raise jsonc.JsoncError("the file must contain an object", 1, 1)
+    siblings = [(m.key_start, m.value.end, m.comma) for m in root.members]
+    name = dumps_inline(key)
+    example = _commented_out(text, root, name)
+    if example is not None:
+        line = text[example[0] : example[1]]
+        indent = line[: len(line) - len(line.lstrip(" \t"))]
+    else:
+        indent = _child_indent(text, root, [s[0] for s in siblings])
+    parent = _indent_at(text, root.start)
+    step = indent[len(parent) :] if indent.startswith(parent) and len(indent) > len(parent) else ""
+    body = f"{name}: {_reindent(source, step or '  ')}"
+    if example is not None:
+        start, end = example
+        before = [m for m in root.members if m.value.end <= start]
+        after = any(m.key_start >= end for m in root.members)
+        comma = after or (before[-1].comma is not None if before else True)
+        nl = _newline(text)
+        member = indent + _render(_Entry(body), comma=comma, nl=nl, indent=indent)
+        out = text[:start] + member + text[end:]
+        at = start + len(indent)
+        if before and before[-1].comma is None:  # the member before it needs a comma now
+            out = out[: before[-1].value.end] + "," + out[before[-1].value.end :]
+            at += 1
+        return out, at
+    out = _insert_entries(text, root, siblings, [_Entry(body)])
+    # the new line (a commented-out "key" further down does not start a line like this)
+    head = _newline(text) + indent + name + ":"
+    at = out.find(head, siblings[-1][1] if siblings else root.start)
+    return out, (at + len(head) - len(name) - 1) if at >= 0 else 0
 
 
 # -- arrays ------------------------------------------------------------------------------------

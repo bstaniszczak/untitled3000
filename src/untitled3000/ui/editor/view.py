@@ -96,6 +96,8 @@ class EditorView(stc.StyledTextCtrl):
         self._font_delta = 0
         self.overrides: dict[str, object] = {}  # view-local settings (toggles), highest priority
         self._sel_state: SelectionState | None = None
+        # selections in the focused colours (``selection``) or not (``selection_inactive``)
+        self._selection_active = False
         self._restored_dirty = False
         self.is_preview = False  # transient Goto Anything preview tab
         self._collect_changes: list[tuple[str, int, int]] | None = None  # during undo/redo
@@ -168,6 +170,8 @@ class EditorView(stc.StyledTextCtrl):
         self.Bind(stc.EVT_STC_CHARADDED, self._on_char_added)
         self.Bind(stc.EVT_STC_MARGINCLICK, self._on_margin_click)
         self.Bind(stc.EVT_STC_ZOOM, lambda e: self._update_number_margin())
+        self.Bind(wx.EVT_SET_FOCUS, self._on_set_focus)
+        self.Bind(wx.EVT_KILL_FOCUS, self._on_kill_focus)
 
     # -- configuration ----------------------------------------------------------------------
     def configure(self, settings: Settings, theme: Theme) -> None:
@@ -182,6 +186,8 @@ class EditorView(stc.StyledTextCtrl):
             stc.STC_TECHNOLOGY_DIRECTWRITE if tech == "directwrite" else stc.STC_TECHNOLOGY_DEFAULT
         )
         styling.apply_base_style(self, theme, face, max(4, size))
+        if not self._selection_active:
+            styling.apply_selection_colours(self, theme, active=False)
         styling.apply_syntax(self, theme, self.buffer.syntax)
         from untitled3000.ui.find_panel import define_find_indicator
 
@@ -231,6 +237,29 @@ class EditorView(stc.StyledTextCtrl):
             self.journal.reset(clean=False)
             if not self.GetModify() and not self._restored_dirty:
                 self.journal.mark_saved()
+
+    def _on_set_focus(self, evt: wx.FocusEvent) -> None:
+        evt.Skip()
+        self.show_selection_active(True)
+
+    def _on_kill_focus(self, evt: wx.FocusEvent) -> None:
+        evt.Skip()
+        self.show_selection_active(False)
+
+    @property
+    def selection_active(self) -> bool:
+        return self._selection_active
+
+    def show_selection_active(self, active: bool) -> None:
+        """Paint the selections in the theme's focused colours or in ``selection_inactive``.
+
+        Follows the focus of this view; the find panel keeps the view active while the focus
+        is in it (the current match is the selection)."""
+        if active == self._selection_active:
+            return
+        self._selection_active = active
+        if self._theme is not None:
+            styling.apply_selection_colours(self, self._theme, active=active)
 
     def setting(self, key: str, default: Any = None) -> Any:
         """Effective setting for this view: overrides → project/user/default (per syntax)."""

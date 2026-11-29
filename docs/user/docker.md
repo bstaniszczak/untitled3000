@@ -13,7 +13,8 @@ Desktop on Linux — and a compose file: in the project folder (`compose.yaml`, 
 `docker-compose.yaml` or `docker-compose.yml`), or anywhere else — another folder, a separate
 deployment repository — named in `.untitled/project.json`
 ([Compose files in another folder](#compose-files-in-another-folder-or-repository)).
-**Docker: Configure Project…** creates that file for you, filled from the compose file.
+**Docker: Configure Project…** creates that file for you, filled from the compose file
+(or adds the `"docker"` section to the file you already have).
 Compose files are highlighted as YAML,
 Dockerfiles (`Dockerfile`, `Containerfile`, `Dockerfile.dev`, `*.dockerfile`) as Dockerfiles.
 
@@ -118,7 +119,10 @@ The profile's `env` goes into the container (`docker compose exec -e NAME=value`
 first choice in the pickers — goes into `.untitled/project.json`.
 **Docker: Configure Project…** creates the file when it is missing: the services of your
 compose file are listed, a default service and the test command are filled in, and every
-other key is explained in a comment. When the file exists, the command just opens it.
+other key is explained in a comment. When the file exists but has no `"docker"` section,
+the command adds the same section to it — your comments and formatting are kept; in an open
+tab it is one undoable edit (save to apply). With a section already there, the command opens
+the file at it; a file with a syntax error is left alone and opens at the error.
 
 ```jsonc
 {

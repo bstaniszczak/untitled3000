@@ -75,6 +75,10 @@ READABLE = [
     ("foreground", "background", 4.5),
     ("foreground", "line_highlight", 4.5),
     ("foreground", "selection", 4.5),
+    ("foreground", "selection_inactive", 4.5),
+    ("selection_foreground", "selection", 4.5),
+    ("selection_foreground", "selection_inactive", 4.5),
+    ("selection_foreground", "additional_selection", 4.5),
     ("chrome_foreground", "chrome_background", 4.5),
     ("tab_active_foreground", "tab_active_background", 4.5),
     ("tab_inactive_foreground", "tab_inactive_background", 4.5),
@@ -107,6 +111,30 @@ def test_builtin_themes_are_readable(name: str) -> None:
     bg = t.color("background")
     scopes = {s: round(contrast(st.fg, bg), 2) for s, st in t.scopes.items() if st.fg}
     assert {s: r for s, r in scopes.items() if r < 4.5} == {}
+
+
+def _over(top: str, bottom: str, alpha: int) -> str:
+    """``top`` at opacity ``alpha`` (0-255) over ``bottom``, as Scintilla blends indicators."""
+    mixed = (
+        round((int(top[i : i + 2], 16) * alpha + int(bottom[i : i + 2], 16) * (255 - alpha)) / 255)
+        for i in (1, 3, 5)
+    )
+    return "#" + "".join(f"{c:02x}" for c in mixed)
+
+
+@pytest.mark.parametrize("name", ["untitled-dark", "untitled-light"])
+def test_find_matches_are_readable(name: str) -> None:
+    """The current Find match is the selection with the match highlight drawn over it; its
+    text is ``selection_foreground``. The other matches keep their syntax colours."""
+    from untitled3000.ui.find_panel import FIND_ALPHA
+
+    t = load_theme(THEMES_DIR / f"{name}.jsonc")
+    current = _over(t.color("find_highlight"), t.color("selection"), FIND_ALPHA)
+    assert contrast(t.color("selection_foreground"), current) >= 4.5, current
+    other = _over(t.color("find_highlight"), t.color("background"), FIND_ALPHA)
+    assert contrast(t.color("foreground"), other) >= 4.5, other
+    # the current match stands apart from the others
+    assert contrast(current, other) >= 1.3, (current, other)
 
 
 def test_light_theme_reaches_the_terminal_and_the_markdown_preview() -> None:
