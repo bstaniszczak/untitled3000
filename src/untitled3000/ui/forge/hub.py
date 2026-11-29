@@ -254,7 +254,10 @@ class ForgeHub:
                 fs.version += 1
             self._notify(fs)
             if repo0 is None and self._inbox is not None:
-                self._inbox.logged_in()  # e.g. logged in since the inbox found no host
+                # e.g. logged in since the inbox found no host, or a repository inside a WSL
+                # distribution whose glab the inbox has not looked for yet
+                root = fs.git_state.repo.root if fs.git_state else None
+                self._inbox.logged_in(str(root) if root is not None else None)
             if on_done is not None:
                 on_done(fs)
             self._again_check(fs)

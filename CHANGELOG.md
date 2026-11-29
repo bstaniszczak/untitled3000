@@ -43,6 +43,9 @@ minor versions may still change settings, commands and the plugin API.
   early.** Its list is the review inbox's answer; until the first one arrives (many seconds
   for a GitLab project inside WSL) the pane shows *Loading…*, and a failed check of the
   repository's host is shown with its reason instead of an empty list.
+- **Review requests from a glab installed only inside WSL appear within seconds**, not at
+  the next poll minutes later: when a repository inside a WSL distribution the review
+  inbox has not looked at becomes usable, it checks again at once.
 
 ## [0.2.1] - 2026-11-29
 
