@@ -514,3 +514,16 @@ def test_new_items_needs_a_previous_snapshot() -> None:
     b = WaitingReview("gitlab", "gitlab.com", "x/y", 1, "b", "u")
     assert new_items(None, InboxSnapshot((a,))) == []
     assert new_items(InboxSnapshot((a,)), InboxSnapshot((a, b))) == [b]
+
+
+def test_a_repository_in_an_unseen_wsl_distribution_is_new() -> None:
+    """A repository inside a WSL distribution the inbox has not looked at yet is "new" —
+    the window then polls at once instead of waiting minutes for a glab installed only
+    inside WSL to be found."""
+    box = inbox()
+    unc = r"\\wsl.localhost\Ubuntu-22.04\home\me\payment"
+    assert box.is_new_distribution(unc)
+    assert not box.is_new_distribution(r"D:\work\shop")  # not inside WSL
+    box.set_roots([unc])
+    assert not box.is_new_distribution(r"\\wsl$\ubuntu-22.04\home\me\other")  # same distro
+    assert box.is_new_distribution(r"\\wsl.localhost\Debian\home\me\x")
