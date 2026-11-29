@@ -6,8 +6,18 @@ import shutil
 
 import pytest
 
+#: Fixtures that open wx windows (``tests/ui/conftest.py``); a test using one of them — or a
+#: fixture that depends on one — is a ``gui`` test (``item.fixturenames`` is the closure).
+GUI_FIXTURES = frozenset({"wx_app", "u3k"})
+
 
 def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers",
+        "gui: opens wx windows (set automatically for tests using the wx_app / u3k fixtures); "
+        'deselected by default (addopts -m "not gui"): run them with -m gui, '
+        'everything with -m "gui or not gui"',
+    )
     config.addinivalue_line(
         "markers",
         "wsl_integration: runs programs inside a running WSL distribution "
@@ -20,6 +30,15 @@ def pytest_configure(config: pytest.Config) -> None:
         "tests/fixtures/docker_sample under a unique compose project name and remove it "
         "afterwards (down --rmi local -v) — nothing else is touched",
     )
+
+
+@pytest.hookimpl(tryfirst=True)  # before pytest's own -m deselection sees the items
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Mark every test that opens wx windows ``gui`` (``uv run pytest`` leaves them out)."""
+    for item in items:
+        uses_wx = not GUI_FIXTURES.isdisjoint(getattr(item, "fixturenames", ()))
+        if uses_wx:
+            item.add_marker(pytest.mark.gui)
 
 
 _FORGE_TOKENS = (
