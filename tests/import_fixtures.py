@@ -7,6 +7,8 @@ import json
 import zipfile
 from pathlib import Path
 
+from untitled3000.core.importers.resources import platform_name
+
 PREFERENCES = """// user preferences
 {
 \t"font_size": 13,
@@ -120,7 +122,9 @@ def make_install(root: Path, *, keymap: bool = True, user_scheme: bool = True) -
     (user / "Python.sublime-settings").write_text(PYTHON_SETTINGS, encoding="utf-8")
     (user / "LSP.sublime-settings").write_text('{"clients": {}}', encoding="utf-8")
     if keymap:
-        (user / "Default (Windows).sublime-keymap").write_text(KEYMAP, encoding="utf-8")
+        # Windows' (what the logic tests name) and this platform's (what the UI imports)
+        for plat in dict.fromkeys(("Windows", platform_name())):
+            (user / f"Default ({plat}).sublime-keymap").write_text(KEYMAP, encoding="utf-8")
     if user_scheme:
         (user / "My Scheme.sublime-color-scheme").write_text(
             json.dumps(USER_SCHEME), encoding="utf-8"

@@ -263,9 +263,11 @@ def test_keymap_plan(env: dict[str, Any]) -> None:
 
 
 def test_keymap_plan_for_another_platform_and_missing_files(env: dict[str, Any]) -> None:
-    plan = build(env, parts=["keymap"], platform="Linux")
+    # the fake install has Windows' keymap and this platform's: ask for a third one
+    other = next(p for p in ("Linux", "OSX") if p != resources.platform_name())
+    plan = build(env, parts=["keymap"], platform=other)
     assert plan.is_empty
-    assert any("Default (Linux).sublime-keymap" in n for n in plan.notes)
+    assert any(f"Default ({other}).sublime-keymap" in n for n in plan.notes)
 
 
 def test_color_scheme_plan_activates_the_theme(env: dict[str, Any]) -> None:
