@@ -239,3 +239,17 @@ def test_subsystem_commands_and_documented_keys(with_dummy: None, monkeypatch: A
     monkeypatch.setattr(dummy_subsystem, "CONTEXT_KEYS", {"editor_focus": "clash"})
     with pytest.raises(ValueError):
         all_context_keys()
+
+
+def test_status_message_field_keeps_room_in_a_narrow_window(frame: Any) -> None:
+    # every field shown: the fixed fields add up to about a 1280 px window
+    frame.SetSize((1280, 860))
+    frame.SendSizeEvent()
+    frame._apply_status_widths()
+    bar = frame.status
+    assert bar.GetFieldRect(0).width >= 250, frame._status_fitted
+    assert frame._status_widths[0] == -1  # the requested widths are kept as they were
+    frame.SetSize((2400, 860))
+    frame.SendSizeEvent()
+    frame._apply_status_widths()
+    assert frame._status_fitted == frame._status_widths  # room enough: nothing shrinks

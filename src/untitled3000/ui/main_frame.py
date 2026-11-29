@@ -32,6 +32,7 @@ from untitled3000.core.paths import display_name, normalize_path
 from untitled3000.core.plugin_manifest import order_menus
 from untitled3000.core.reload import LineMap, ReloadAction, decide
 from untitled3000.core.session import ViewState
+from untitled3000.core.status_layout import fit_widths
 from untitled3000.core.syntax import detect_syntax
 from untitled3000.core.textfile import (
     BinaryFileError,
@@ -219,6 +220,7 @@ class MainFrame(wx.Frame):
         self._git_text = ""  # SB_GIT = branch (+ the branch's pull / merge request)
         self._review_text = ""
         self._status_widths: list[int] = []
+        self._status_fitted: list[int] = []  # what SetStatusWidths got
         self.status = self.CreateStatusBar(self.ext.status.count())
         self.ext.status.attach(
             self.status,
@@ -226,6 +228,7 @@ class MainFrame(wx.Frame):
             run_command=lambda cid: self.run_command(cid, None, "menu"),
         )
         self.status.Bind(wx.EVT_LEFT_UP, self._on_status_click)
+        self.status.Bind(wx.EVT_SIZE, self._on_status_size)
 
         self.build_menu()
         self.apply_chrome_theme()
@@ -1006,9 +1009,16 @@ class MainFrame(wx.Frame):
             need = self.status.GetTextExtent(text)[0] + 24
             widths[SB_GIT] = max(STATUS_FIELDS[SB_GIT], min(need, 520))
         widths += self.ext.status.widths()  # the subsystems' fields
-        if widths != self._status_widths:
-            self._status_widths = widths
-            self.status.SetStatusWidths(widths)
+        self._status_widths = widths  # as asked for; the bar may get them narrower:
+        # the message field (status messages, errors) keeps room in a narrow window
+        fitted = fit_widths(widths, self.status.GetClientSize().width)
+        if fitted != self._status_fitted:
+            self._status_fitted = fitted
+            self.status.SetStatusWidths(fitted)
+
+    def _on_status_size(self, evt: wx.SizeEvent) -> None:
+        evt.Skip()
+        self._apply_status_widths()
 
     def _attach_lsp_later(self, view: EditorView) -> None:
         from untitled3000.core import startup_trace as trace
