@@ -27,7 +27,7 @@ from untitled3000.core.events import (
     DirtyChanged,
     SettingsChanged,
 )
-from untitled3000.core.keymap import KeyResolver, format_keys
+from untitled3000.core.keymap import Keymap, KeyResolver, format_keys, shortcut
 from untitled3000.core.paths import display_name, normalize_path
 from untitled3000.core.plugin_manifest import order_menus
 from untitled3000.core.reload import LineMap, ReloadAction, decide
@@ -132,7 +132,7 @@ class MainFrame(wx.Frame):
         from untitled3000.ui.panes import PaneManager, PaneSpec
 
         self.panes = PaneManager(self, self.center)
-        self.files_pane = _FilesPane(self)
+        self.files_pane = _FilesPane(self, app.keymap)
         self.panes.add(PaneSpec("files", "Files", "left", (260, 400)), self.files_pane)
         self.minimap = Minimap(self, int(app.settings.get("editor.minimap_width", 110)))
         self.panes.add(
@@ -1756,6 +1756,7 @@ class MainFrame(wx.Frame):
 
     def rebuild_menus(self) -> None:
         self.build_menu()
+        self.files_pane.refresh_hint()  # it names the Open Folder / Switch Project keys
 
     def _on_activate(self, evt: wx.ActivateEvent) -> None:
         if not evt.GetActive():
@@ -1774,17 +1775,27 @@ class MainFrame(wx.Frame):
 class _FilesPane(wx.Panel):
     """Container of the "files" pane: the project's file tree, or a hint without a project."""
 
-    def __init__(self, parent: wx.Window) -> None:
+    def __init__(self, parent: wx.Window, keymap: Keymap) -> None:
         super().__init__(parent)
+        self.keymap = keymap
         self._sizer = wx.BoxSizer(wx.VERTICAL)
-        self.hint = wx.StaticText(
-            self,
-            label="No folder open.\n\nCtrl+K, Ctrl+O — Open Folder\nCtrl+Alt+P — Switch Project",
-            style=wx.ALIGN_CENTRE_HORIZONTAL,
-        )
+        self.hint = wx.StaticText(self, label=self.hint_text(), style=wx.ALIGN_CENTRE_HORIZONTAL)
         self._sizer.Add(self.hint, 0, wx.ALL | wx.EXPAND, 16)
         self.SetSizer(self._sizer)
         self.content: wx.Window | None = None
+
+    def hint_text(self) -> str:
+        """The shortcuts as bound now (the user's key map too), labelled for the platform."""
+        open_folder = shortcut(self.keymap, "project.open_folder", fallback=("ctrl+k", "ctrl+o"))
+        switch = shortcut(self.keymap, "project.switch", fallback=("ctrl+alt+p",))
+        return f"No folder open.\n\n{open_folder} — Open Folder\n{switch} — Switch Project"
+
+    def refresh_hint(self) -> None:
+        """After a key map change (the menus are rebuilt then too)."""
+        text = self.hint_text()
+        if self.hint.GetLabel() != text:
+            self.hint.SetLabel(text)
+            self.Layout()
 
     def release_content(self) -> None:
         """Detach the current content without destroying it (warm workspaces)."""

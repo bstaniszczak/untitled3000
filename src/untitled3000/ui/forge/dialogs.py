@@ -10,6 +10,8 @@ from typing import Literal
 
 import wx
 
+from untitled3000.core.keymap import key_label
+
 TITLE = "Code Review"
 
 type CommentMode = Literal["single", "review"]
@@ -149,7 +151,7 @@ def ask_text(
         s = wx.BoxSizer(wx.VERTICAL)
         if prompt:
             s.Add(wx.StaticText(dlg, label=prompt), 0, wx.ALL, 8)
-        text = _text_box(dlg, initial, "Markdown (Ctrl+Enter = OK)", (560, 180))
+        text = _text_box(dlg, initial, f"Markdown ({key_label('ctrl+enter')} = OK)", (560, 180))
         s.Add(text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
         s.Add(dlg.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL), 0, wx.EXPAND | wx.ALL, 8)
         dlg.SetSizerAndFit(s)

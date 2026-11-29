@@ -769,3 +769,19 @@ def test_settings_hot_reload_on_save(u3k) -> None:
     assert pump(lambda: plain.GetTabWidth() == 7)
     # the JSON view keeps the syntax-specific default (2): syntax defaults beat user settings
     assert view.GetTabWidth() == 2
+
+
+def test_no_folder_hint_names_the_bound_keys_for_the_platform(u3k) -> None:
+    from untitled3000.core.keymap import format_keys
+
+    hint = u3k.files_pane.hint.GetLabel()
+    assert format_keys(u3k.app.keymap.keys_for("project.open_folder")) in hint
+    assert format_keys(u3k.app.keymap.keys_for("project.switch")) in hint
+    # a user binding shows up after the key map is applied (menus are rebuilt then)
+    from untitled3000.core.keymap import parse_bindings
+
+    u3k.app.keymap.set_layer(
+        "user", parse_bindings([{"keys": ["f9"], "command": "project.switch"}], source="user")
+    )
+    u3k.rebuild_menus()
+    assert "F9 — Switch Project" in u3k.files_pane.hint.GetLabel()

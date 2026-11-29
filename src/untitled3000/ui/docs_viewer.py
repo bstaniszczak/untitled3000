@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import wx
 
+from untitled3000.core.keymap import key_label
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.preview import MarkdownPreview
 
@@ -30,8 +31,8 @@ class DocsPage(wx.Panel):
         bar = wx.Panel(self)
         self.back_btn = wx.Button(bar, label="←", style=wx.BU_EXACTFIT)
         self.fwd_btn = wx.Button(bar, label="→", style=wx.BU_EXACTFIT)
-        self.back_btn.SetToolTip("Back (Alt+Left)")
-        self.fwd_btn.SetToolTip("Forward (Alt+Right)")
+        self.back_btn.SetToolTip(f"Back ({key_label('alt+left')})")
+        self.fwd_btn.SetToolTip(f"Forward ({key_label('alt+right')})")
         self.title = wx.StaticText(bar, label="")
         self.back_btn.Bind(wx.EVT_BUTTON, lambda e: self.go_back())
         self.fwd_btn.Bind(wx.EVT_BUTTON, lambda e: self.go_forward())

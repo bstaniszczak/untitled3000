@@ -8,8 +8,10 @@ from untitled3000.core.keymap import (
     KeymapError,
     KeyResolver,
     format_keys,
+    key_label,
     normalize_key,
     parse_bindings,
+    shortcut,
 )
 
 
@@ -181,3 +183,32 @@ def test_binding_matches_command() -> None:
     b = Binding(("f5",), "x", {"a": 1})
     assert b.matches_command("x", {"a": 1})
     assert not b.matches_command("x", None)
+
+
+def test_key_label_follows_the_platform() -> None:
+    assert key_label("alt+r", mac=False) == "Alt+R"
+    assert key_label("alt+r", mac=True) == "⌥R"
+    assert key_label("ctrl+k", "ctrl+o", mac=False) == "Ctrl+K, Ctrl+O"
+    assert key_label("ctrl+k", "ctrl+o", mac=True) == "⌘K ⌘O"
+    assert key_label("Shift+Enter", mac=True) == "⇧↩"  # normalised first
+
+
+def test_shortcut_uses_the_bound_keys() -> None:
+    km = Keymap()
+    km.set_layer(
+        "default",
+        parse_bindings(
+            [{"keys": ["ctrl+k", "ctrl+o"], "command": "project.open_folder"}], source="default"
+        ),
+    )
+    assert shortcut(km, "project.open_folder", mac=True) == "⌘K ⌘O"
+    km.set_layer(
+        "user",
+        parse_bindings(
+            [{"keys": ["ctrl+shift+o"], "command": "project.open_folder"}], source="user"
+        ),
+    )
+    assert shortcut(km, "project.open_folder", mac=False) == "Ctrl+Shift+O"  # the user's wins
+    assert shortcut(km, "project.switch", fallback=("ctrl+alt+p",), mac=True) == "⌥⌘P"
+    assert shortcut(km, "project.switch", mac=True) == ""
+    assert shortcut(None, "x", fallback=("f5",), mac=False) == "F5"

@@ -8,6 +8,13 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Fixed
+- **Shortcut hints follow the platform and your key map**: the "No folder open" hint, the
+  Switch Project message and the tooltips of the find panel, the Markdown tab bar, the
+  documentation viewer, the commit message and review comment boxes showed Windows labels
+  (`Ctrl+K, Ctrl+O`) on macOS too; they now read `⌘K ⌘O` there, and the folder hint shows
+  your own binding when you rebind Open Folder / Switch Project.
+
 ## [0.2.2] - 2026-11-29
 
 ### Fixed
