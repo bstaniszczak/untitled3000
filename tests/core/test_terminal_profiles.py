@@ -354,3 +354,34 @@ def test_compose_is_never_the_automatic_default() -> None:
     proj = {"terminal": {"default_profile": "compose"}}
     got = default_profile_id(only, project_root=WIN_ROOT, project=proj, platform="windows")
     assert got == "compose"  # chosen explicitly by the project
+
+
+def test_terminal_env_drops_other_ides_and_parent_claude_sessions() -> None:
+    env = terminal_env(
+        {
+            "PATH": "/bin",
+            "TERM_PROGRAM": "vscode",
+            "VSCODE_IPC_HOOK_CLI": "x",
+            "CURSOR_TRACE_ID": "x",
+            "CLAUDECODE": "1",
+            "CLAUDE_CODE_SSE_PORT": "1234",
+            "CLAUDE_CODE_SESSION_ID": "x",
+            "CLAUDE_CODE_CHILD_SESSION": "1",
+            "CLAUDE_CODE_IDE_HOST_OVERRIDE": "1.2.3.4",
+            "CLAUDE_CONFIG_DIR": "/keep",
+            "CLAUDE_CODE_USE_BEDROCK": "1",
+        }
+    )
+    assert env["PATH"] == "/bin" and env["CLAUDE_CONFIG_DIR"] == "/keep"
+    assert env["CLAUDE_CODE_USE_BEDROCK"] == "1"  # the user's own Claude Code settings stay
+    for gone in (
+        "TERM_PROGRAM",
+        "VSCODE_IPC_HOOK_CLI",
+        "CURSOR_TRACE_ID",
+        "CLAUDECODE",
+        "CLAUDE_CODE_SSE_PORT",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_IDE_HOST_OVERRIDE",
+    ):
+        assert gone not in env

@@ -72,10 +72,25 @@ DROPPED_ENV = frozenset(
     {
         "TERM_PROGRAM",
         "TERM_PROGRAM_VERSION",
+        # another IDE's terminal (Claude Code 2.1.332 then thinks it runs in VS Code /
+        # Cursor / JetBrains: names that IDE, installs its extension, prefers its diffs …)
+        "CURSOR_TRACE_ID",
+        "TERMINAL_EMULATOR",
+        "__CFBUNDLEIDENTIFIER",
+        # a Claude Code session the editor was started from (its IDE connection, its
+        # identity as a parent session)
         "CLAUDECODE",
         "CLAUDE_CODE_ENTRYPOINT",
         "CLAUDE_CODE_SSE_PORT",
+        "CLAUDE_CODE_IDE_HOST_OVERRIDE",
         "ENABLE_IDE_INTEGRATION",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_CHILD_NOTES_DIR",
+        "CLAUDE_CODE_MESSAGING_SOCKET",
+        "CLAUDE_CODE_MESSAGING_TOKEN",
+        "CLAUDE_CODE_SESSION_ATTENDED",
+        "CLAUDE_PID",
         "WEBVIEW2_USER_DATA_FOLDER",
     }
 )
