@@ -935,11 +935,18 @@ def test_review_inbox_github_counter_pane_and_quick_panel(
     assert pane.waiting == {8}
     assert pane.list.GetItemFont(1).GetWeight() == pane.list.GetFont().Bold().GetWeight()
     assert u3k.panes.pane("review").caption == "Pull Requests (1 to review)"
+
     # filtered to the waiting ones: no request, from the inbox
-    n = len(fake.calls("graphql"))
+    # (only list queries count: a background poll may run meanwhile on a loaded machine)
+    def list_calls() -> int:
+        return len(fake.calls("graphql ForgePullRequests")) + len(
+            fake.calls("graphql ForgeSearchPullRequests")
+        )
+
+    n = list_calls()
     u3k.run_command("forge.show_waiting_reviews")
     assert pump(lambda: [c.number for c in pane.rows] == [8], timeout=5)
-    assert pane.filter == "waiting" and len(fake.calls("graphql")) == n
+    assert pane.filter == "waiting" and list_calls() == n
     # quick panel over every repository: elsewhere → the browser, here → the pane
     u3k.run_command("forge.pick_waiting_review")
     qp = u3k.quick_panel()

@@ -4,9 +4,11 @@ import pytest
 
 from untitled3000.core import jsonc
 from untitled3000.core.jsonc_edit import (
+    add_member,
     append_items,
     append_to_list,
     find_values,
+    member_at,
     parse,
     set_member,
 )
@@ -156,3 +158,55 @@ def test_append_to_list_keeps_comments_and_returns_the_place() -> None:
     with pytest.raises(jsonc.JsoncError):
         append_to_list('{"inputs": []}', ["configurations"], ["1"])
     assert append_to_list(LAUNCH, ["configurations"], []) == (LAUNCH, len(LAUNCH))
+
+
+def test_member_at() -> None:
+    assert USER[member_at(USER, "theme") or 0 :].startswith('"theme"')
+    assert member_at(USER, "nothing") is None
+    assert member_at('{"a": 1, "a": 2}', "a") == 9  # the last one wins, as in the parsers
+    assert member_at("// only a comment\n", "a") is None
+    for bad in ('{"a": }', "[1]"):
+        with pytest.raises(jsonc.JsoncError):
+            member_at(bad, "a")
+
+
+def test_add_member_keeps_the_file_and_takes_its_indentation() -> None:
+    text = '// mine\n{\n    "a": 1 // one\n    // tail\n}\n'
+    out, at = add_member(text, "b", '{\n  // note\n  "c": [1],\n}')
+    assert out == (
+        '// mine\n{\n    "a": 1, // one\n    "b": {\n        // note\n        "c": [1],\n'
+        "    }\n    // tail\n}\n"
+    )
+    assert out[at:].startswith('"b": {')
+    assert jsonc.loads(out) == {"a": 1, "b": {"c": [1]}}
+
+
+def test_add_member_replaces_its_commented_out_example() -> None:
+    text = '{\n  "a": 1,\n  // "b": {"x": 1}, // what b does\n  // "c": 2,\n}\n'
+    out, at = add_member(text, "b", '{\n  "x": 2,\n}')
+    assert out == '{\n  "a": 1,\n  "b": {\n    "x": 2,\n  },\n  // "c": 2,\n}\n'
+    assert out[at:].startswith('"b"')
+    # before a member: a comma after it; a member before it without one gets one
+    out, at = add_member('{\n  "a": 1,\n  // "b": 0\n  "c": 3\n}', "b", "2")
+    assert out == '{\n  "a": 1,\n  "b": 2,\n  "c": 3\n}'
+    assert out[at:].startswith('"b": 2,')
+    out, at = add_member('{\n  "a": 1\n  // "b": 0\n}', "b", "2")
+    assert out == '{\n  "a": 1,\n  "b": 2\n}' and out[at:].startswith('"b": 2')
+    # between a value and its comma: at the end instead
+    out, at = add_member('{\n  "a": 1\n  // "b": 0\n  , "c": 3\n}', "b", "2")
+    assert jsonc.loads(out) == {"a": 1, "b": 2, "c": 3} and out[at:].startswith('"b": 2')
+    # a comment inside another value is not the example
+    out, _ = add_member('{\n  "s": {\n    // "b": 1\n  }\n}', "b", "2")
+    assert jsonc.loads(out) == {"s": {}, "b": 2} and '    // "b": 1' in out
+
+
+def test_add_member_crlf_empty_and_one_line() -> None:
+    out, at = add_member('{\r\n  "a": 1,\r\n}\r\n', "b", '{\n  "c": 1\n}')
+    assert out == '{\r\n  "a": 1,\r\n  "b": {\r\n    "c": 1\r\n  },\r\n}\r\n'
+    assert out[at:].startswith('"b"')
+    out, at = add_member("", "b", "1")
+    assert jsonc.loads(out) == {"b": 1} and out[at:].startswith('"b": 1')
+    out, at = add_member('{"a": 1}', "b", "2")
+    assert jsonc.loads(out) == {"a": 1, "b": 2} and out[at:].startswith('"b": 2')
+    with pytest.raises(jsonc.JsoncError):
+        add_member("[]", "b", "1")

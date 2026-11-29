@@ -97,6 +97,7 @@ GLOBALS_MAP: dict[str, tuple[str, ...]] = {
     "caret": ("caret",),
     "selection": ("selection",),
     "inactive_selection": ("selection_inactive",),
+    "selection_foreground": ("selection_foreground",),
     "line_highlight": ("line_highlight",),
     "gutter": ("gutter_background", "fold_margin"),
     "gutter_foreground": ("gutter_foreground",),
@@ -165,6 +166,9 @@ SCOPE_TARGETS: dict[str, str] = {
 # ui keys that mean something (state, severity) — kept from the base theme unless the scheme
 # sets them; they read well on dark and light backgrounds alike
 _SEMANTIC_PREFIXES = ("diagnostic_", "git_", "debug_")
+# ui keys whose absence means something (selected text keeps its syntax colours without
+# ``selection_foreground``, as in Sublime): only set when the scheme sets them
+_OPTIONAL_UI = frozenset({"selection_foreground"})
 
 
 @dataclass
@@ -331,6 +335,8 @@ def convert(
             out_ui[k] = ui[k].hex()
         elif k in derived:
             out_ui[k] = derived[k].hex()
+        elif k in _OPTIONAL_UI:
+            continue
         elif k.startswith(_SEMANTIC_PREFIXES) and k in base_ui:
             out_ui[k] = base_ui[k]
         elif k in base_ui:

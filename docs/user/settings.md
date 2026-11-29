@@ -109,6 +109,12 @@ file reloads it. A name that is not found is reported like other
 [settings problems](#settings-problems) (*theme `foo` not found — available: …*) and the
 default theme is used. Theme format: [developer notes](../dev/settings-themes.md#themes).
 
+Selections: `selection` while the editor has the focus, `selection_inactive` when the focus
+is elsewhere (a pane, the sidebar, another application) — except in the find panel, where
+the current match keeps the focused colour. Selected text is drawn in
+`selection_foreground`; remove that key from your theme to keep the syntax colours inside
+selections.
+
 ## Settings problems
 
 A key the editor does not know does nothing — so the editor checks your settings files and

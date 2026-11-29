@@ -87,7 +87,14 @@ Shared by the pane, debugging and the language-server work; extend it additively
 - **The template** — `core/project_template.py` (pure) + `ui/project_settings.py`:
   *Project: Open Project Settings* / *Docker: Configure Project…* create a commented
   project.json (`open(…, "x")`, never overwriting) — the latter with the compose services
-  from `compose config` (timeout 20 s; a failure only adds a comment).
+  from `compose config` (timeout 20 s; a failure only adds a comment). An existing file
+  without `"docker"` gets the same section through `project_template.add_docker_section` →
+  `jsonc_edit.add_member` (replaces a top-level `// "docker": …` comment line, else appends;
+  the file's indentation step and line endings): into the open tab as one undo step
+  (`_replace_text`, the differing middle only), else read with `read_text_file` and written
+  with `write_text_file(atomic=True)` keeping its encoding / EOL, then
+  `project_config_changed`. `jsonc_edit.member_at` finds an existing section (the caret
+  goes there) or raises `JsoncError` (the file only opens at the error).
 
 ## The pane (`ui/docker/`)
 
