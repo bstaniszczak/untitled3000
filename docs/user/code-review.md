@@ -62,7 +62,9 @@ command).
 ## The Code Review pane
 
 **Code Review: Toggle Pull Requests Pane** (**Ctrl+K, Ctrl+P**) — titled *Pull Requests*
-on GitHub, *Merge Requests* on GitLab; dockable like every pane (by default on the right):
+on GitHub, *Merge Requests* on GitLab; dockable like every pane (by default on the right).
+Every mark and status line it uses is explained in the
+[legend](#legend-marks-and-statuses):
 
 - the repository (or why code review is not available, with the CLI's hint);
 - a filter: *Open*, *Waiting for my review*, *Mine*, *Review requested*, *Assigned to me*,
@@ -278,6 +280,75 @@ diff are single comments (*Start a Review* is offered for the checked-out one on
 | comment on removed lines | in the diff tab (`LEFT`) | in the diff tab (`old_line`) |
 | suggestions | ```` ```suggestion ```` | also ```` ```suggestion:-A+B ```` (lines above / below) |
 | draft | draft pull request | `Draft:` title prefix |
+
+## Legend: marks and statuses
+
+What the marks and status texts of code review mean, by where you see them.
+
+**The list in the Code Review pane**
+
+| Mark | Meaning |
+|---|---|
+| **●** before the number, bold | the pull / merge request of the **current branch** (the one checked out). It is always the first row, whatever the filter — also under *Closed* or *Mine* |
+| **◆** before the number, bold | **waiting for your review** (see [Review requests waiting for you](#review-requests-waiting-for-you)); these come right after the ● row |
+| `[draft]`, `[merged]`, `[closed]` after the title | a draft, or not open any more |
+| *Loading…* | the first load of this filter; nothing to show yet |
+| *Updating…* | the rows are the last answer for this filter, the fresh one is on its way |
+| *Could not load “Filter”: why* + **Retry** | loading failed (the reason in the error colour, with the CLI's hint); the list stays empty, Retry loads it again |
+| *No pull requests match “Filter”.* | the answer was empty (*Waiting for my review*: *No pull requests of this repository are waiting for your review.*) |
+| caption *Pull Requests (2 to review)* | this repository's ones waiting for you |
+
+**The pane's header**: `GitHub · owner/repo` (or `GitLab · group/project`); below it what
+is running, *Refresh failed: …*, or *Your pending review: N comment(s)*. *Loading…* while
+the repository opens; otherwise why code review is not available, with the CLI's hint.
+
+**The details page**
+
+| Mark | Meaning |
+|---|---|
+| **A** / **M** / **D** / **R** / **C** before a file | added, modified, deleted, renamed (`old → new`), copied |
+| `+12 -3` (or `binary`) | lines added / deleted in the file |
+| **💬 N** after a file | N review threads on this file |
+| ✓ / ✗ / … before a check or pipeline job | passed / failed / running (`-`: another state) |
+| *checked out* (green) after the state | it is the current branch's |
+| *Files changed loading…* | the file list is still being read |
+| *resolved by …*, *outdated (made on line N of an older version)*, *pending* after a thread's place | the thread's state; outdated and resolved threads are dimmed |
+
+**The status bar**
+
+| Text | Meaning |
+|---|---|
+| `#12` after the branch | the current branch's pull / merge request; then `draft`, `merged` or `closed` |
+| `✓ approved`, `✗ changes requested`, `review required` | the review decision (open ones only) |
+| `✓ checks`, `✗ checks`, `… checks` | checks / pipeline passed, failed, running |
+| `2 threads` | unresolved review threads |
+| `review: 1 pending` | comments in your pending review, not visible to others yet |
+| **`N to review`** (its own field) | pull / merge requests waiting for your review **across all repositories** and hosts; not shown while nothing waits. Click: the menu of [Review requests waiting for you](#review-requests-waiting-for-you) |
+
+**Review threads in the editor and in the diff tab**
+
+| Mark | Meaning |
+|---|---|
+| speech bubble in the margin (next to the line numbers) | the line has review threads; click it for the thread's actions. In a diff tab a click on a line *without* a bubble starts a new comment there |
+| **▌** stripe on the left of the tinted block below a line | a review thread (annotation), never code |
+| **●** first line of a thread | an open thread |
+| **○** | an outdated thread (made on an older version of the code), dimmed |
+| **✓** | a resolved thread (one line; shown only with *Show Resolved Threads*) |
+| **↳** | a reply |
+| `│` lines under *Suggested change (Code Review: Apply Suggestion):* | the suggested code |
+| `(+2 replies)`, `· suggestion` | compact mode (`forge.threads_in_editor: "compact"`) and resolved threads: hidden replies, a suggestion inside |
+| *— the commented line changed since* | the thread sits at the nearest line, dimmed |
+| *(pending)* | a comment of your pending review |
+| *… (N more lines in the Code Review pane)* | a long comment, shortened; the pane shows all of it |
+
+**Git: Show Git Commands** (also lists the `gh` / `glab` calls of code review)
+
+| Mark | Meaning |
+|---|---|
+| **✗** before the command, error colour | the command failed or timed out |
+| `12:03:04 · 85 ms · ok` on the right | when it started · how long it took (`ms`, from 10 s on `s`) · the result: `ok`, `failed · exit 128`, `failed`, `timeout`, `cancelled` |
+| `running…` | still running |
+| the line below | where it ran (the folder, or `WSL <distribution> · /path`), after the first error line of a failed one |
 
 ## Settings
 

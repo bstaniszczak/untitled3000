@@ -8,6 +8,14 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **A legend of the code review marks** in the user guide
+  ([Code review → Legend](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/code-review.md#legend-marks-and-statuses)):
+  what ● (the current branch's pull / merge request, always first), ◆ and bold rows
+  (waiting for your review), 💬, the thread marks ● ○ ✓ ↳, the *Loading…* / *Updating…* /
+  *Could not load …* + Retry lines, the status bar's `N to review` and the ✗ and
+  `time · duration · result` of *Git: Show Git Commands* mean.
+
 ### Development
 - Language-neutral JSON test cases for the pure logic of fuzzy matching, JSONC, keymaps,
   `when` clauses, multi-cursor selection, versions, ignore rules, positions, plugin
