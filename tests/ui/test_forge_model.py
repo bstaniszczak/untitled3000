@@ -206,3 +206,14 @@ def test_files_section_and_patch_text() -> None:
     assert model.patch_text(files[1]).endswith("+b\n")
     gone = model.patch_text(files[2])
     assert "+++ /dev/null" in gone and "too large" in gone
+
+
+def test_patch_range_label() -> None:
+    from untitled3000.core.patch_lines import parse_patch_text
+
+    m = parse_patch_text("--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n")
+    assert model.patch_range_label(m.selection(4, 4)) == "old line 2 (removed)"
+    assert model.patch_range_label(m.selection(5, 5)) == "new line 2 (added)"
+    assert model.patch_range_label(m.selection(3, 3)) == "new line 1 (unchanged)"
+    assert model.patch_range_label(m.selection(5, 6)) == "new lines 2-3"
+    assert model.patch_range_label(m.selection(4, 5)) == "old line 2 to new line 2"

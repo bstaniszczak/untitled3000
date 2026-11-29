@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from untitled3000.core.patch_lines import PatchRange
     from untitled3000.services.forge import (
         ChangedFile,
         ChangeRequest,
@@ -207,6 +208,20 @@ def comment_lines(anchor: tuple[int, int], caret: tuple[int, int]) -> tuple[int,
 
 def lines_label(line: int, start: int | None) -> str:
     return f"lines {start}-{line}" if start is not None else f"line {line}"
+
+
+_KIND_WORD = {"-": "removed", "+": "added", " ": "unchanged"}
+
+
+def patch_range_label(rng: PatchRange) -> str:
+    """Where a comment from a diff tab goes, sides included: ``old line 15 (removed)``,
+    ``new lines 11-12``, ``old line 3 to new line 3``."""
+    a, b = rng.start, rng.end
+    if not rng.is_range:
+        return f"{b.side} line {b.line} ({_KIND_WORD[b.kind]})"
+    if a.side == b.side:
+        return f"{b.side} lines {a.line}-{b.line}"
+    return f"{a.side} line {a.line} to {b.side} line {b.line}"
 
 
 def default_title(branch: str | None, subject: str | None) -> str:
@@ -469,7 +484,7 @@ def files_html(
     if not current and files:
         out.append(
             f'<br><font color="{c.dim}">Check out the branch to see review threads inline '
-            "in the files.</font>"
+            "in the files; <i>diff</i> shows them (and takes new comments) without it.</font>"
         )
     out.append("</p>")
     if not files:

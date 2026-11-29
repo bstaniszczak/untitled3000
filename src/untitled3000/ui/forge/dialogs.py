@@ -95,17 +95,24 @@ def ask_comment(
     pending: int | None = None,
     allow_review: bool = True,
     initial: str = "",
+    suggestions: bool = True,
 ) -> CommentInput | None:
     """Comment box for a new comment / reply. ``pending`` = comments in the viewer's
     pending review (None: no pending review). Buttons: *Add Single Comment* and *Start a
     Review* / *Add to Review*; Ctrl+Enter = the review button when a review is pending,
-    else the single comment."""
+    else the single comment. ``suggestions`` False: the commented lines are on the old side
+    (a suggested change is not possible there; the hint says so)."""
     dlg = wx.Dialog(parent, title=title, style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
     try:
         s = wx.BoxSizer(wx.VERTICAL)
         if context:
             s.Add(wx.StaticText(dlg, label=context), 0, wx.ALL, 8)
-        text = _text_box(dlg, initial, "Markdown; ```suggestion blocks work", (560, 180))
+        hint = (
+            "Markdown; ```suggestion blocks work"
+            if suggestions
+            else "Markdown (old side: no suggested changes)"
+        )
+        text = _text_box(dlg, initial, hint, (560, 180))
         s.Add(text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
         row = wx.BoxSizer(wx.HORIZONTAL)
         single = wx.Button(dlg, wx.ID_OK, "Add &Single Comment")

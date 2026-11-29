@@ -8,6 +8,17 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Review comments from the pull / merge request diff**: the *diff* tab of a changed file
+  (Code Review pane ▸ *Files changed* ▸ *diff*) shows the review threads at their diff lines
+  on both sides, with reply / resolve / edit / delete / apply suggestion, and takes new
+  comments — *Comment on Line / Selection…*, the right-click menu, or a click in the margin.
+  Comments follow the line's side: **removed lines can now be commented on** (GitHub
+  `LEFT`, GitLab `old_line`); a range may go from a removed to an added line within one
+  hunk; suggested changes only on the new side. Works for pull / merge requests that are
+  not checked out too (single comments). If the pull / merge request got new commits since
+  the diff was opened, nothing is posted and a refresh of the diff is offered.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

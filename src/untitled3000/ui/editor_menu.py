@@ -85,7 +85,14 @@ def entries(frame: MainFrame, view: EditorView) -> list[Entry | None]:
         items = forge.threads_at(view, view.GetCurrentLine())
         if items:
             review += [Entry("forge.reply"), Entry("forge.resolve")]
-            if writable and any(c.is_suggestion for i in items for c in i.thread.comments):
+            tab = forge.patch_tab(view)  # a diff tab applies to the checked-out file
+            applies = writable if tab is None else forge.is_current(tab)
+            if applies and any(
+                c.is_suggestion
+                for i in items
+                if tab is None or i.thread.side == "new"
+                for c in i.thread.comments
+            ):
                 review.append(Entry("forge.apply_suggestion"))
             review.append(Entry("forge.thread_actions"))
         groups.append(review)

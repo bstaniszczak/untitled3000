@@ -228,6 +228,40 @@ service.update_settings(new_settings)        # paths / hosts / list limit change
 `position_from_diff(cr, file, end_line, start_line=None) -> DiffPosition` builds a position
 from `DiffLine`s shown in a diff view (also removed lines, which the working tree lacks).
 
+### Diff tabs (`services/forge/patch.py`, `core/patch_lines.py`)
+
+A change request's diff shown as text (the UI's diff tab) is commentable row by row:
+
+- `patch_text(files)` builds the text (per file `diff --git` / `---` / `+++` + the host's
+  hunks, in order); `core.patch_lines.parse_patch_text(text) -> PatchMap` maps each row
+  (0-based) to a `PatchLine(row, file, hunk, kind, old_line, new_line, text)` or None
+  (headers, `\ No newline`, outside hunks). Hunks are read by the `@@` counts. `PatchLine
+  .side` / `.line`: `-` → old, `+` and context → new (context keeps `old_line`).
+  `PatchMap.files[i]` is `files[i]`. Test vectors: `tests/vectors/patch_lines/`.
+- `PatchMap.selection(a, b) -> PatchRange(start, end)`: the first / last commentable row
+  of the selection, each with its own side; `RangeError.code` `not_in_diff` /
+  `crosses_hunks` / `crosses_files` (neither host accepts a range across hunks).
+- `position_from_patch(cr, file, rng) -> DiffPosition` (via `position_from_diff`), with
+  `cr`'s diff refs — the version the tab was read at. The hosts get:
+
+  | | GitHub (REST / GraphQL) | GitLab (`position`) |
+  |---|---|---|
+  | removed row | `line` = old number, `side: LEFT` | `old_line` |
+  | added row | `line` = new number, `side: RIGHT` | `new_line` |
+  | context row | new number, `RIGHT` | `old_line` + `new_line` |
+  | range | + `start_line` / `start_side` (`startLine` / `startSide`) of the first row | + `line_range {start, end}`: `line_code` from GitLab's counters, `type` `"old"` / `"new"` / null |
+
+  `suggestion_allowed(rng)`: both ends on the new side (the UI refuses a ```` ```suggestion
+  ```` body otherwise).
+- `place_threads(pmap, files, threads, head_sha=, texts=) -> [PatchThread(thread, row,
+  reason)]`: the row `PatchMap.find(file, side, line)` (the last line of a range; `line`,
+  else `original_line`), kept only when this diff still shows the commented line: GitHub —
+  the last line of `diff_hunk` equals the row's text (covers outdated threads and a diff
+  older than the threads); GitLab — `position.head_sha == head_sha` (made on this
+  version), else the commented line's text from `git show` (`texts`; new side at the
+  position's head, old side at its base) must equal the row's; missing commit → not placed.
+  `ForgeRepo.threads_in_patch(cr, pmap, files, threads)` does those git reads.
+
 ### Create
 
 `create()` needs the branch on the remote. No upstream branch, or unpushed commits →
@@ -499,6 +533,30 @@ leaves that line out) → `position_for(cr, rel, line, start_line=…, text=buff
 Review (n pending)*) → `add_comment(…, review=pending or start_review())`. `NotInDiff` →
 `show_error("Cannot comment on line N: <reason>")`. Replies work the same way.
 
+**Diff tabs** (`show_patch(cr, f, threads=…)`, the pane's *diff* link with the pane's
+threads): `git.open_text_tab` + a `PatchTab(view, fs, cr, files, pmap, threads, …)` in
+`bridge.patches` (by `id(view)`; the same file of the same change request again → that tab,
+re-filled when the head differs). `cr` is the version the files were read at. Threads:
+`fs.threads` when it is the checked-out one (`is_current`), else the tab's own copy, read
+with `repo.threads(cr)` and again whenever `fs.last_load` moved past `tab.loaded_at`
+(every state reload, also after each operation). `update_view` → `_update_patch_view`:
+`repo.threads_in_patch` on the loop → `ThreadItem`s with `ThreadLocation(line=row+1)` and
+anchors — `paint`, `visible`, `threads_at`, the bubble menu and `item_at_caret` work as in a
+file tab. The symbols margin stays visible and sensitive in a diff tab: a click on a
+commentable row without a thread → `margin_comment` (that row, or the selection it lies
+in); with threads the bubble menu adds *New Comment on This Line…*. `thread_context(view)`
+gives the commands (reply / resolve / edit / delete) the tab's change request.
+`add_comment` → `_comment_in_patch`: `model.comment_lines` → `pmap.selection` (`RangeError`
+→ status bar) → `position_from_patch`; then on the loop `get(number)` (+ `pending_review`
+for the checked-out one); a different `head_sha` → `dialogs.confirm` → `refresh_patch`
+(get + files, `_set_patch` re-fills the read-only text keeping the scroll position) and
+nothing is posted; else `dialogs.ask_comment(…, allow_review=is_current, suggestions=
+suggestion_allowed(rng))` and a body with a suggestion on the old side is refused.
+*Apply Suggestion* in a diff tab: checked-out change request and new-side threads only →
+opens the working-tree file and runs the file tab's `apply_suggestion` there.
+`forge.refresh` also runs `refresh_patch` for every diff tab of the window's repository;
+`next_thread` in a diff tab cycles its rows.
+
 **Create**: `default_branch` + `head_message` + remote branches → `dialogs.ask_create`
 (defaults: the last commit's subject / body) → `create(…, push=False)`; `BranchNotPushed` →
 `dialogs.confirm("… Push it and create?")` → `create(…, push=True)` (the push goes through
@@ -572,7 +630,9 @@ means the real CLI on PATH.
   to 200 GitHub pull requests per host; GitHub search has no conditional requests.
 - Review inbox: the first poll after a start announces nothing (no "seen" state is kept
   across restarts).
-- UI: threads are shown in the editor only for the checked-out branch's change request
-  (other ones: in the pane); no diff view of a change request yet (comments on removed
-  lines need `position_from_diff` from a diff view); file-level comments are listed in
-  the pane only.
+- UI: threads are shown in file tabs only for the checked-out branch's change request
+  (other ones: in the pane and in their diff tabs); file-level comments are listed in the
+  pane only. Diff tabs of a change request that is not checked out post single comments
+  only (no pending review: **Submit Review** works on the checked-out one). The diff tab
+  shows one file (the pane's *diff* link); `core.patch_lines` and `PatchTab` already handle
+  several.

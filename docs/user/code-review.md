@@ -78,7 +78,8 @@ on GitHub, *Merge Requests* on GitLab; dockable like every pane (by default on t
 **Files changed** lists every file of the pull / merge request: A / M / D / R (added,
 modified, deleted, renamed — `old → new`), `+added -deleted` lines and 💬 the number of
 review threads in it. *diff* shows the file's changes as the forge has them, in a read-only
-tab — works for any pull / merge request, checked out or not. *open* (only for the checked-out
+tab — works for any pull / merge request, checked out or not — with its review threads and
+new comments on any line, removed lines included (see *Comments in the diff*). *open* (only for the checked-out
 one) opens the file from your working tree at its first unresolved thread (else at its first
 change), with the threads shown inline (see *Review comments in the editor*).
 
@@ -210,6 +211,46 @@ of a changed file. A line you changed locally and did not push cannot be comment
 not what reviewers see) — the status bar says why. Comments on the pull request as a whole:
 *add a comment* in the pane, or **Code Review: Add Conversation Comment…**.
 
+## Comments in the diff
+
+The *diff* tab of a file (**Files changed** → *diff* in the pane) is a review view of its
+own, like the *Files changed* page on GitHub / GitLab — for the checked-out pull / merge
+request and for any other one:
+
+- **Review threads** are shown below their diff lines, on both sides, with the same bubble
+  and actions as in the file (*Reply*, *Resolve* / *Unresolve*, *Edit* / *Delete*, *Open in
+  Browser*). An outdated thread is shown only where this diff still has the line it was
+  made on (same side, same line, same text); the others are in the pane. They are read
+  again whenever the pull / merge request reloads.
+- **New comments**: put the caret on a line or select lines, then **Code Review: Comment
+  on Line / Selection…** (**Ctrl+K, Ctrl+C**, or the right-click menu) — or simply **click
+  the margin** left of a line (inside a selection of several lines: comments on the
+  selection; on a line with threads the bubble's menu has *New Comment on This Line…*).
+
+Which side a comment goes to follows the line it is on:
+
+| Line in the diff | Commented side | GitHub | GitLab |
+|---|---|---|---|
+| `-` removed | the **old** version (base) | `side: LEFT` | `old_line` |
+| `+` added | the **new** version (head) | `side: RIGHT` | `new_line` |
+| ` ` unchanged | the new version | `side: RIGHT` | `old_line` + `new_line` |
+
+So **comments on deleted lines** are possible here (the file in your working tree no longer
+has them). A multi-line comment may start on a removed line and end on an added one (the
+two ends keep their own sides), but it must stay within one hunk (one `@@` block); file and
+hunk header lines cannot be commented on. **Suggested changes** (```` ```suggestion ````)
+replace lines of the new version, so they work only when both ends are on the new side —
+on the old side the comment box says so and such a comment is not posted. *Apply
+Suggestion* from a diff tab opens the file and applies it there (only for the checked-out
+pull / merge request).
+
+Before a comment is posted the editor checks that the pull / merge request has no newer
+commits than the diff you see. If it has, nothing is posted and you are offered to
+**refresh the diff** (then comment again); **Code Review: Refresh** also brings open diff
+tabs up to date. For a pull / merge request that is not checked out, comments from the
+diff are single comments (*Start a Review* is offered for the checked-out one only, where
+**Submit Review** works).
+
 ## Reviews
 
 - **Code Review: Start Review** — start a pending review (also started by *Start a Review*
@@ -228,6 +269,7 @@ not what reviewers see) — the status bar says why. Comments on the pull reques
 | verdicts | Comment, Approve, Request changes | Comment, Approve (*Request changes* is not in GitLab's API: the dialog disables it) |
 | un-approve | — (dismissing needs admin rights) | **Code Review: Revoke Approval (GitLab)** |
 | comment on unchanged lines | only inside the diff | any line of a changed file |
+| comment on removed lines | in the diff tab (`LEFT`) | in the diff tab (`old_line`) |
 | suggestions | ```` ```suggestion ```` | also ```` ```suggestion:-A+B ```` (lines above / below) |
 | draft | draft pull request | `Draft:` title prefix |
 

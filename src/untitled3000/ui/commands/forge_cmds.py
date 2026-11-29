@@ -35,7 +35,8 @@ def toggle_pane(ctx: CommandContext) -> None:
 @commands.command("forge.refresh", title="Code Review: Refresh")
 def refresh(ctx: CommandContext) -> None:
     """Reload the current branch's pull / merge request (threads, checks, your pending
-    review) and the pane now. It also reloads by itself after a checkout and every
+    review) and the pane now, and bring open pull / merge request diff tabs up to their
+    latest version. It also reloads by itself after a checkout and every
     `forge.refresh_seconds` while the window is active."""
     _forge(ctx).refresh()
 
@@ -134,7 +135,11 @@ def add_comment(ctx: CommandContext) -> None:
     file in the current branch's pull / merge request: *Add Single Comment* publishes it,
     *Start a Review* / *Add to Review* collects it in your pending review. GitHub accepts
     only lines inside the diff (changed lines and the few around them); lines you changed
-    and did not push cannot be commented on."""
+    and did not push cannot be commented on. In a pull / merge request's **diff tab**
+    (*Files changed* → *diff*, also for one that is not checked out; or click a row's
+    margin there): the row's own side — removed lines on the old side, added and unchanged
+    ones on the new side; a range must stay within one hunk; suggested changes only on
+    the new side."""
     _forge(ctx).add_comment(ctx.view)
 
 
@@ -144,8 +149,9 @@ def reply(ctx: CommandContext) -> None:
     pending review)."""
     f = _forge(ctx)
     item = f.item_at_caret(ctx.view)
-    if item is not None and f.fs is not None and f.fs.current is not None:
-        f.reply(f.fs, f.fs.current, item.thread)
+    found = f.thread_context(ctx.view) if item is not None else None
+    if item is not None and found is not None:
+        f.reply(*found, item.thread)
 
 
 @commands.command(
@@ -156,15 +162,18 @@ def resolve(ctx: CommandContext) -> None:
     shown with Code Review: Show Resolved Threads)."""
     f = _forge(ctx)
     item = f.item_at_caret(ctx.view)
-    if item is not None and f.fs is not None and f.fs.current is not None:
-        f.set_resolved(f.fs, f.fs.current, item.thread, not item.thread.resolved)
+    found = f.thread_context(ctx.view) if item is not None else None
+    if item is not None and found is not None:
+        f.set_resolved(*found, item.thread, not item.thread.resolved)
 
 
 @commands.command("forge.apply_suggestion", title="Code Review: Apply Suggestion", kind="text")
 def apply_suggestion(ctx: CommandContext) -> None:
     """Apply the suggested change of the review thread on the caret's line to the file
     (replaces the commented lines as one undo step; asks first when the code changed since
-    the suggestion was made). Review and commit it yourself."""
+    the suggestion was made). Review and commit it yourself. In a diff tab it opens the file
+    and applies it there — only for the checked-out pull / merge request and new-side
+    threads."""
     f = _forge(ctx)
     item = f.item_at_caret(ctx.view)
     if item is not None and ctx.view is not None:
@@ -194,13 +203,14 @@ def edit_comment(ctx: CommandContext) -> None:
     """Edit your (last) comment in the review thread on the caret's line."""
     f = _forge(ctx)
     item = f.item_at_caret(ctx.view)
-    if item is None or f.fs is None or f.fs.current is None:
+    found = f.thread_context(ctx.view) if item is not None else None
+    if item is None or found is None:
         return
     own = f.own_comments(item.thread)
     if not own:
         ctx.window.set_status_message("You have no comment in this thread")
         return
-    f.edit(f.fs, f.fs.current, own[-1])
+    f.edit(*found, own[-1])
 
 
 @commands.command(
@@ -210,19 +220,21 @@ def delete_comment(ctx: CommandContext) -> None:
     """Delete your (last) comment in the review thread on the caret's line (asks first)."""
     f = _forge(ctx)
     item = f.item_at_caret(ctx.view)
-    if item is None or f.fs is None or f.fs.current is None:
+    found = f.thread_context(ctx.view) if item is not None else None
+    if item is None or found is None:
         return
     own = [c for c in item.thread.comments if c.viewer_can_delete]
     if not own:
         ctx.window.set_status_message("You have no comment in this thread")
         return
-    f.delete(f.fs, f.fs.current, own[-1])
+    f.delete(*found, own[-1])
 
 
 @commands.command("forge.next_thread", title="Code Review: Next Thread")
 def next_thread(ctx: CommandContext) -> None:
     """Go to the next review thread of the current branch's pull / merge request (this
-    file first, then the other files; wraps around)."""
+    file first, then the other files; wraps around). In a diff tab: the next thread of
+    that diff."""
     _forge(ctx).next_thread(ctx.view, True)
 
 

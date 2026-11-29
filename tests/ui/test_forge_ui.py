@@ -1022,3 +1022,383 @@ def test_review_inbox_gitlab_conditional_poll_and_bold_row(u3k, tmp_path: Path) 
     assert len(fake.calls("GET projects/43/merge_requests/6/approvals")) == 1
     assert len(fake.calls("GET projects/42/merge_requests/5/reviewers")) == 1
     assert [w.ref for w in inbox.snapshot.items] == ["!5"]
+
+
+# ------------------------------------------------------------------------------- diff tab
+
+
+def open_diff(frame: Any, number: int = 7, path: str = "src/app.py") -> Any:
+    """Files changed → diff of ``path`` of the selected change request ``number``."""
+    if not frame.panes.is_shown("review"):
+        frame.run_command("forge.toggle_pane")
+    pane = frame.review_pane
+    # the list first: it selects the current branch's one when it arrives
+    assert pump(lambda: pane.built and pane.rows and pane.selected is not None, timeout=TIMEOUT)
+    if pane.selected.number != number:
+        pane.select_number(number)
+    assert pump(
+        lambda: (
+            pane.selected is not None
+            and pane.selected.number == number
+            and not pane.loading_details
+            and pane.files is not None
+        ),
+        timeout=TIMEOUT,
+    )
+    fi = next(i for i, f in enumerate(pane.files or []) if f.path == path)
+    pane.click_link(f"u3k:file:{fi}:diff")
+    assert pump(lambda: frame.forge.patch_tab(frame.active_view()) is not None, timeout=TIMEOUT)
+    view = frame.active_view()
+    assert pump(
+        lambda: (
+            _doc(frame, view) is not None
+            and _doc(frame, view).key is not None
+            and not _doc(frame, view).mapping
+        ),
+        timeout=TIMEOUT,
+    )
+    return view
+
+
+def row(view: Any, text: str) -> int:
+    return view.GetText().split("\n").index(text)
+
+
+def caret(view: Any, first: str, last: str | None = None) -> None:
+    """The caret on the row ``first``, or the rows ``first..last`` selected."""
+    a = view.PositionFromLine(row(view, first))
+    if last is None:
+        view.SetEmptySelection(a)
+    else:
+        view.SetSelection(a, view.GetLineEndPosition(row(view, last)))
+
+
+def diff_threads() -> list[dict[str, Any]]:
+    """Threads with the diff excerpts GitHub stores (ending at the commented line)."""
+    return [
+        thread_node(
+            "T-old",
+            side="LEFT",
+            line=15,
+            comments=(
+                review_comment_node(
+                    2001,
+                    body="Why remove 15?",
+                    diff_hunk="@@ -12,4 +12,3 @@\n line 12\n line 13\n line 14\n-line 15",
+                ),
+            ),
+        ),
+        thread_node(
+            "T-new",
+            line=3,
+            comments=(
+                review_comment_node(
+                    2002,
+                    author="carol",
+                    body="Better:\n```suggestion\nline 3!\n```\n",
+                    diff_hunk="@@ -1,3 +1,3 @@\n line 1\n line 2\n-line 3\n+line three",
+                ),
+            ),
+        ),
+        thread_node(
+            "T-gone",
+            line=None,
+            original_line=15,
+            outdated=True,
+            comments=(
+                review_comment_node(
+                    2003, body="Old remark", diff_hunk="@@ -1 +1 @@\n+something else"
+                ),
+            ),
+        ),
+    ]
+
+
+def test_diff_tab_comments_on_both_sides(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    gh_threads(fake, *diff_threads())
+    loaded(u3k, r, gh=fake)
+    view = open_diff(u3k)
+    assert "💬 3" in u3k.review_pane.html  # the per-file count of the pane is unchanged
+    # threads on their rows, both sides; the outdated one whose line is gone: not here
+    assert decor.thread_lines(view) == sorted([row(view, "+line three"), row(view, "-line 15")])
+    assert "Why remove 15?" in annotation(view, row(view, "-line 15"))
+    assert "carol" in annotation(view, row(view, "+line three"))
+    assert all("Old remark" not in view.AnnotationGetText(i) for i in decor.thread_lines(view))
+    fake.rest("POST", f"{GH}/pulls/7/comments", rest_comment(4001, path="src/app.py"))
+    base = {"commit_id": r.head, "path": "src/app.py"}
+
+    def comment(body: str) -> dict[str, Any]:
+        n = len(fake.calls(f"POST {GH}/pulls/7/comments"))
+        dlg.comments.append(dialogs.CommentInput(body, "single"))
+        u3k.run_command("forge.add_comment")
+        return wait_calls(fake, f"POST {GH}/pulls/7/comments", n + 1)[-1]["body"]
+
+    # a removed line: the old side (impossible in the file tab)
+    caret(view, "-line 3")
+    assert comment("Old") == {**base, "body": "Old", "line": 3, "side": "LEFT"}
+    _, kw = dlg.calls[-1][1]
+    assert "src/app.py — old line 3 (removed)" in kw["context"]
+    assert kw["allow_review"] and not kw["suggestions"]
+    # an added line and a context line: the new side
+    caret(view, "+new a")
+    assert comment("New") == {**base, "body": "New", "line": 11, "side": "RIGHT"}
+    assert dlg.calls[-1][1][1]["suggestions"]
+    caret(view, " line 9")
+    assert comment("Ctx") == {**base, "body": "Ctx", "line": 9, "side": "RIGHT"}
+    # a range from the removed line to the added one
+    caret(view, "-line 3", "+line three")
+    assert comment("Span") == {
+        **base,
+        "body": "Span",
+        "line": 3,
+        "side": "RIGHT",
+        "start_line": 3,
+        "start_side": "LEFT",
+    }
+    # the margin: a click on a row without a thread comments on that row
+    n = len(fake.calls(f"POST {GH}/pulls/7/comments"))
+    dlg.comments.append(dialogs.CommentInput("Gutter", "single"))
+    u3k.forge.margin_comment(view, row(view, " line 12"))
+    got = wait_calls(fake, f"POST {GH}/pulls/7/comments", n + 1)[-1]["body"]
+    assert got == {**base, "body": "Gutter", "line": 14, "side": "RIGHT"}  # old 12 = new 14
+    # refused without a request: a suggestion on the old side, rows of two hunks, a header
+    n = len(fake.calls(f"POST {GH}/pulls/7/comments"))
+    caret(view, "-line 15")
+    dlg.comments.append(dialogs.CommentInput("```suggestion\nx\n```", "single"))
+    u3k.run_command("forge.add_comment")
+    assert pump(lambda: "Not posted: a suggested change" in status(u3k), timeout=TIMEOUT)
+    asked = len(dlg.calls)
+    caret(view, "-line 3", " line 9")
+    u3k.run_command("forge.add_comment")
+    assert "one hunk" in status(u3k)
+    view.SetEmptySelection(0)
+    u3k.run_command("forge.add_comment")
+    assert "cannot be commented on" in status(u3k)
+    assert len(dlg.calls) == asked and len(fake.calls(f"POST {GH}/pulls/7/comments")) == n
+    # the right-click menu: the review group on any row, thread actions on a thread row
+    from untitled3000.ui import editor_menu
+
+    caret(view, "+line three")
+    ids = [e.command for e in editor_menu.entries(u3k, view) if e and e.children is None]
+    assert ids[-5:] == [
+        "forge.add_comment",
+        "forge.reply",
+        "forge.resolve",
+        "forge.apply_suggestion",  # checked out, new side
+        "forge.thread_actions",
+    ]
+    caret(view, "-line 15")
+    ids = [e.command for e in editor_menu.entries(u3k, view) if e and e.children is None]
+    assert "forge.apply_suggestion" not in ids and "forge.reply" in ids
+    view.SetSavePoint()
+
+
+def test_diff_tab_reply_resolve_and_suggestion(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    gh_threads(fake, *diff_threads())
+    fs = loaded(u3k, r, gh=fake)
+    view = open_diff(u3k)
+    caret(view, "-line 15")
+    fake.rest("POST", f"{GH}/pulls/7/comments/2001/replies", rest_comment(3001, body="Done"))
+    dlg.comments.append(dialogs.CommentInput("Done", "single"))
+    u3k.run_command("forge.reply")
+    (call,) = wait_calls(fake, f"POST {GH}/pulls/7/comments/2001/replies")
+    assert call["body"] == {"body": "Done"}
+    fake.graphql("ForgeResolveThread", {"resolveReviewThread": {"thread": {"id": "T-old"}}})
+    u3k.run_command("forge.resolve")
+    (call,) = wait_calls(fake, "graphql ForgeResolveThread")
+    assert call["vars"] == {"id": "T-old"}
+    # thread actions; Apply Suggestion opens the file and applies it there
+    (item,) = u3k.forge.threads_at(view, row(view, "+line three"))
+    labels = [label for label, _ in u3k.forge.thread_actions(item, view)]
+    assert labels[:3] == ["Reply…", "Resolve", "Apply Suggestion from carol"]
+    caret(view, "+line three")
+    u3k.run_command("forge.apply_suggestion")
+    path = r.root / "src" / "app.py"
+    assert pump(
+        lambda: (
+            u3k.find_view(path) is not None
+            and u3k.find_view(path).GetText().splitlines()[2] == "line 3!"
+        ),
+        timeout=TIMEOUT,
+    )
+    u3k.find_view(path).SetSavePoint()
+    # the threads follow the state: a new one after a refresh
+    gh_threads(
+        fake,
+        *diff_threads(),
+        thread_node(
+            "T-more",
+            line=12,
+            comments=(
+                review_comment_node(
+                    2004, body="And this?", diff_hunk="@@ -8,3 +8,5 @@\n line 10\n+new a\n+new b"
+                ),
+            ),
+        ),
+    )
+    u3k.focus_view(view)
+    version = fs.version
+    u3k.forge.refresh()
+    assert pump(lambda: fs.version > version, timeout=TIMEOUT)
+    assert pump(lambda: row(view, "+new b") in decor.thread_lines(view), timeout=TIMEOUT)
+    # next / previous thread within the diff
+    view.SetEmptySelection(0)
+    u3k.run_command("forge.next_thread")
+    assert view.GetCurrentLine() == row(view, "+line three")
+    view.SetSavePoint()
+
+
+def test_diff_tab_head_moved_offers_a_refresh(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    gh_threads(fake, *diff_threads())
+    loaded(u3k, r, gh=fake)
+    view = open_diff(u3k)
+    moved = pr_node(7, head_sha="c" * 40, base_sha=r.base)
+    fake.graphql("ForgePullRequest", {"repository": {"pullRequest": moved}}, vars={"number": 7})
+    caret(view, "-line 3")
+    u3k.run_command("forge.add_comment")  # asked to refresh: no
+    assert pump(lambda: "Not posted: the diff is out of date" in status(u3k), timeout=TIMEOUT)
+    assert dlg.kinds() == ["confirm"] and "new commits" in dlg.calls[0][1]
+    dlg.confirms.append(True)
+    u3k.run_command("forge.add_comment")  # yes: the diff is read again, nothing posted
+    tab = u3k.forge.patch_tab(view)
+    assert pump(lambda: tab.cr.head_sha == "c" * 40, timeout=TIMEOUT)
+    assert "comment" not in dlg.kinds() and not fake.calls(f"POST {GH}/pulls/7/comments")
+    # now it posts, at the new head
+    fake.rest("POST", f"{GH}/pulls/7/comments", rest_comment(4001, path="src/app.py"))
+    dlg.comments.append(dialogs.CommentInput("Now", "single"))
+    caret(view, "-line 3")
+    u3k.run_command("forge.add_comment")
+    (call,) = wait_calls(fake, f"POST {GH}/pulls/7/comments")
+    assert call["body"]["commit_id"] == "c" * 40 and call["body"]["side"] == "LEFT"
+    view.SetSavePoint()
+
+
+def test_diff_tab_of_a_pull_request_not_checked_out(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = github(tmp_path)
+    other_sha = "d" * 40
+    node8 = pr_node(8, title="Another one", author="dave", head="feature/other", head_sha=other_sha)
+    fake.graphql("ForgePullRequest", {"repository": {"pullRequest": node8}}, vars={"number": 8})
+    fake.rest(
+        "GET", f"{GH}/pulls/8/files?per_page=100", None, pages=[[rest_file("src/app.py", r.patch)]]
+    )
+    t8 = thread_node(
+        "T8",
+        side="LEFT",
+        line=3,
+        comments=(review_comment_node(2101, body="On #8", diff_hunk="@@ -1,3 +1,3 @@\n-line 3"),),
+    )
+    fake.graphql(
+        "ForgeReviewThreads",
+        {
+            "repository": {
+                "pullRequest": {
+                    "reviewThreads": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [t8],
+                    }
+                }
+            }
+        },
+        vars={"number": 8},
+    )
+    loaded(u3k, r, gh=fake)
+    view = open_diff(u3k, 8)
+    assert decor.thread_lines(view) == [row(view, "-line 3")]
+    assert "On #8" in annotation(view, row(view, "-line 3"))
+    fake.rest("POST", f"{GH}/pulls/8/comments", rest_comment(4101, path="src/app.py"))
+    posted = thread_node(
+        "T8b",
+        side="LEFT",
+        line=15,
+        comments=(review_comment_node(4101, body="Removed?", diff_hunk="@@ -15 +15 @@\n-line 15"),),
+    )
+    page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [t8, posted]}
+    fake.graphql(  # what #8's threads are after the comment
+        "ForgeReviewThreads",
+        {"repository": {"pullRequest": {"reviewThreads": page}}},
+        vars={"number": 8},
+    )
+    dlg.comments.append(dialogs.CommentInput("Removed?", "single"))
+    caret(view, "-line 15")
+    u3k.run_command("forge.add_comment")
+    (call,) = wait_calls(fake, f"POST {GH}/pulls/8/comments")
+    assert call["body"] == {
+        "body": "Removed?",
+        "commit_id": other_sha,
+        "path": "src/app.py",
+        "line": 15,
+        "side": "LEFT",
+    }
+    _, kw = dlg.calls[-1][1]
+    assert not kw["allow_review"] and "not checked out" in kw["context"]
+    # the tab's threads are read again after the comment (not the checked-out one's)
+    assert pump(lambda: row(view, "-line 15") in decor.thread_lines(view), timeout=TIMEOUT)
+    # a reply on its thread goes to #8
+    caret(view, "-line 3")
+    fake.rest("POST", f"{GH}/pulls/8/comments/2101/replies", rest_comment(3101, body="ok"))
+    dlg.comments.append(dialogs.CommentInput("ok", "single"))
+    u3k.run_command("forge.reply")
+    wait_calls(fake, f"POST {GH}/pulls/8/comments/2101/replies")
+    view.SetSavePoint()
+
+
+def test_gitlab_diff_tab_old_new_and_range(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    r, fake = gitlab(tmp_path)
+    old = gl_position(new_line=None, old_line=15, head_sha=r.head, base_sha=r.base)
+    new = gl_position(new_line=3, head_sha=r.head, base_sha=r.base, start_sha=r.base)
+    fake.rest(
+        "GET",
+        f"{GL}/3/discussions?per_page=100",
+        None,
+        pages=[
+            [
+                gl_discussion("D1", notes=(gl_note(1, position=new, body="Rename?"),)),
+                gl_discussion("D2", notes=(gl_note(2, position=old, body="Keep 15"),)),
+            ]
+        ],
+    )
+    loaded(u3k, r, glab=fake)
+    view = open_diff(u3k, 3)
+    assert decor.thread_lines(view) == sorted([row(view, "+line three"), row(view, "-line 15")])
+    assert "Keep 15" in annotation(view, row(view, "-line 15"))
+    fake.rest("POST", f"{GL}/3/discussions", gl_discussion("DN", notes=(gl_note(70),)))
+    refs = {
+        "position_type": "text",
+        "base_sha": r.base,
+        "start_sha": r.base,
+        "head_sha": r.head,
+        "old_path": "src/app.py",
+        "new_path": "src/app.py",
+    }
+    for text, want in (
+        ("-line 3", {"old_line": 3}),
+        ("+new b", {"new_line": 12}),
+        (" line 9", {"old_line": 9, "new_line": 9}),
+    ):
+        n = len(fake.calls(f"POST {GL}/3/discussions"))
+        caret(view, text)
+        dlg.comments.append(dialogs.CommentInput("n", "single"))
+        u3k.run_command("forge.add_comment")
+        got = wait_calls(fake, f"POST {GL}/3/discussions", n + 1)[-1]["body"]["position"]
+        assert got == {**refs, **want}, text
+    # a range into the pending review (draft notes): line_range with the sides' types
+    fake.rest("POST", f"{GL}/3/draft_notes", gl_draft_note(805))
+    caret(view, "-line 15", " line 16")
+    dlg.comments.append(dialogs.CommentInput("range", "review"))
+    u3k.run_command("forge.add_comment")
+    body = wait_calls(fake, f"POST {GL}/3/draft_notes")[-1]["body"]
+    lr = body["position"]["line_range"]
+    assert (lr["start"]["type"], lr["start"]["old_line"]) == ("old", 15)
+    assert (lr["end"]["type"], lr["end"]["old_line"], lr["end"]["new_line"]) == (None, 16, 17)
+    _, kw = next(v for k, v in reversed(dlg.calls) if k == "comment")
+    assert kw["pending"] == 1  # the existing draft note
+    # resolve the old-side thread
+    caret(view, "-line 15")
+    fake.rest("PUT", f"{GL}/3/discussions/D2", {})
+    u3k.run_command("forge.resolve")
+    (call,) = wait_calls(fake, f"PUT {GL}/3/discussions/D2")
+    assert call["body"] == {"resolved": True}
+    view.SetSavePoint()
