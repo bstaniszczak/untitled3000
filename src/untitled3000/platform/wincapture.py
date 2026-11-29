@@ -8,7 +8,8 @@ screenshots); import only on Windows.
   DirectComposition content (WebView2) into the image.
 * :func:`menu_windows` / :func:`end_menu` — native popup menus are separate top-level
   windows of class ``#32768``, open inside a modal loop; a timer finds and captures them,
-  then closes the menu.
+  then closes the menu. :func:`post_key` sends a key to an open menu (e.g. Up, then Right:
+  the last item's submenu opens), as the keyboard would.
 * :func:`capture_webview2` — ``ICoreWebView2::CapturePreview`` (PNG) through hand-written
   COM vtable calls; ``wx.html2.WebView.GetNativeBackend()`` of the Edge backend is the
   ``ICoreWebView2*``. The result arrives through a completion handler on the GUI thread
@@ -68,6 +69,8 @@ _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(winty
 _user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 _user32.EndMenu.argtypes = []
 _user32.EndMenu.restype = wintypes.BOOL
+_user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+_user32.PostMessageW.restype = wintypes.BOOL
 _ENUM_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 _user32.EnumWindows.argtypes = [_ENUM_PROC, wintypes.LPARAM]
 _user32.EnumWindows.restype = wintypes.BOOL
@@ -132,6 +135,16 @@ def menu_windows() -> list[tuple[int, tuple[int, int, int, int]]]:
 
     _user32.EnumWindows(_ENUM_PROC(visit), 0)
     return found
+
+
+WM_KEYDOWN = 0x0100
+VIRTUAL_KEYS = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "enter": 0x0D}
+
+
+def post_key(hwnd: int, key: str) -> None:
+    """Post a key press (``up``, ``down``, ``left``, ``right``, ``enter``) to the open menu
+    window ``hwnd``: the menu's modal loop handles it like a key on the keyboard."""
+    _user32.PostMessageW(hwnd, WM_KEYDOWN, VIRTUAL_KEYS[key], 0)
 
 
 def end_menu() -> None:
