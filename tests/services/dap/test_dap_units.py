@@ -478,3 +478,16 @@ def test_lldb_dap_python_dll_on_windows(tmp_path: Path, monkeypatch: pytest.Monk
     assert isinstance(p.command, AdapterCommand) and p.command.env is not None
     assert p.command.env["PYTHONHOME"] == str(py)  # a full install: its stdlib
     assert any("python310.dll" in n for n in p.notes)
+
+
+def test_bare_venv_folder_name_in_project_json(tmp_path: Path) -> None:
+    """``"python": ".venv"`` (a folder name without a slash) is the project's venv, not a
+    command looked up on PATH."""
+    root = tmp_path / "proj"
+    root.mkdir()
+    vexe = make_venv(root)  # root/.venv
+    p = resolve_interpreter(root, project_python=".venv", search_path=str(tmp_path / "nothing"))
+    assert p.source == "project" and Path(p.path) == vexe
+    named = make_venv(root, "venv-3.12")
+    q = resolve_interpreter(root, project_python="venv-3.12", search_path=str(tmp_path / "nothing"))
+    assert Path(q.path) == named

@@ -9,6 +9,8 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Fixed
+- `"python": ".venv"` in `.untitled/project.json` (a venv folder name without a path) is
+  found again; it was looked up as a command on PATH and failed.
 - **macOS: the downloaded app no longer opens as "damaged"**. The build ran the bundled
   tools and its self-tests from inside the already signed app, which can write files into
   it and break its signature; the app is now signed last and checked inside the finished

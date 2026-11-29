@@ -85,6 +85,10 @@ def _from_value(value: str, root: Path | None, search_path: str | None) -> str |
             return str(p)
         found = shutil.which(str(p))
         return found
+    # a bare name: a venv folder in the project (".venv", "venv") wins over a command on PATH
+    if root is not None and (root / v).is_dir():
+        exe = root / v / _bin_name() / _exe_name()
+        return str(exe) if exe.is_file() else None
     return shutil.which(v, path=search_path) if search_path is not None else shutil.which(v)
 
 
