@@ -38,7 +38,7 @@ As for the name, naming things is hard. Adding 3000 makes them sound like advanc
 
 Problem solved.
 
-![Untitled 3000 editor overview](docs/user/images/editor-overview.png)
+![The Untitled 3000 window: the file tree and the Outline pane on the left, a Python file with git change bars, the minimap on the right](docs/user/images/editor-overview.png)
 
 ## The philosophy
 
@@ -116,12 +116,50 @@ Review GitHub pull requests and GitLab merge requests directly from the editor, 
 - Reply to discussions.
 - Suggest changes.
 - Submit reviews.
+- See every pull / merge request **waiting for your review** — across all your repositories,
+  GitHub and GitLab alike — in a counter in the status bar.
 
-No need to leave your editor to write a carefully worded version of "Why?"
+No need to leave your editor to write a carefully worded version of "Why?" And "I didn't see
+your review request" is no longer a valid excuse.
+
+### Terminal — a shell without the alt-tab cardio
+
+- An integrated terminal with profiles: PowerShell, your login shell, WSL, a shell inside a
+  Docker container, or your own.
+- Several terminals per project; a project inside WSL opens its own distribution, in the
+  project's Linux folder.
+- Terminals keep running while you switch projects. Your long build doesn't care which file
+  you're looking at.
+
+### Claude Code — a pair programmer that lives in the terminal
+
+Start [Claude Code](https://docs.anthropic.com/en/docs/claude-code) in the built-in terminal
+and it connects to the editor:
+
+- It sees your selection and your open files, and reads the Problems pane.
+- Proposed edits arrive as a diff you **accept or reject** — nothing changes behind your back.
+- Right-click → **Claude**: explain this, where is it used, write tests, refactor, document —
+  or your own prompts, aimed at the function under the caret.
+- Works for projects inside WSL too, with the distribution's own `claude`.
+- Your own Claude Code login. The editor never sees a token.
+
+You still have to read the diff. We checked.
+
+### Docker — your app lives in a container, your editor doesn't mind
+
+For projects run with `docker compose`, on Windows, inside WSL, on Linux and on macOS:
+
+- A Docker pane with the project's services: status, start / stop / restart / rebuild, live
+  logs.
+- A shell in any container, opened in the folder you're editing; tests run in the container.
+- **Debug Python inside the container** — breakpoints in your own files, Django included.
+- Code intelligence for packages that only exist inside the image.
+
+It works on my machine. And now also in my container.
 
 ### Debugger — advanced print statement avoidance
 
-Debug Python with debugpy and C / C++ with lldb-dap.
+Debug Python with debugpy (also inside Docker containers) and C / C++ with lldb-dap.
 
 - Breakpoints.
 - Conditional breakpoints.
@@ -234,7 +272,7 @@ Requirements:
 - glibc 2.35 or newer.
 - GTK 3 and WebKitGTK 4.1.
 
-Download `Untitled3000-x86_64.AppImage`, make it executable and run it.
+Download `untitled3000-<version>-linux-x86_64.AppImage`, make it executable and run it.
 
 ### macOS
 
@@ -245,7 +283,7 @@ Requirements:
 
 Download the `…-macos-arm64.dmg` package.
 
-The application is currently unsigned. On supported macOS versions, you can use Control-click → **Open** to approve the first launch. Consult the installation guide if your version of macOS requires a different procedure.
+The application is currently unsigned, so macOS blocks the first launch. On macOS 15 or newer, try to open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. On older versions, Control-click the app → **Open** → **Open**.
 
 For additional information, updates and removal instructions, see [Installing and updating](docs/user/install.md).
 
@@ -305,6 +343,8 @@ Actual documentation. With words, explanations and everything.
 - [Developer guide](docs/dev/README.md)
 - [Architecture](ARCHITECTURE.md)
 - [Installation and updates](docs/user/install.md)
+- [Terminal](docs/user/terminal.md), [Claude Code](docs/user/claude-code.md) and
+  [Docker](docs/user/docker.md)
 - [Importing settings](docs/user/importing-settings.md)
 - [Changelog](CHANGELOG.md)
 

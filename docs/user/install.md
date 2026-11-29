@@ -140,8 +140,10 @@ WSL (Windows 11, WSLg): the AppImage runs inside a WSL distribution like on a Li
 
 1. Open the `.dmg` and drag **Untitled 3000** onto **Applications**.
 2. The app is not signed with an Apple Developer ID, so the first start is blocked by
-   Gatekeeper: right-click (Control-click) the app in Applications → **Open** → **Open**.
-   On newer macOS versions: *System Settings → Privacy & Security → Open Anyway*.
+   Gatekeeper. On **macOS 15 or newer**: open the app once (it is blocked), then *System
+   Settings → Privacy & Security* → **Open Anyway** next to the message about Untitled 3000,
+   and confirm. On **macOS 11–14**: right-click (Control-click) the app in Applications →
+   **Open** → **Open**.
 
 **Updating**: drag the newer **Untitled 3000** onto Applications and choose **Replace** —
 the app's name and bundle identifier never change, so there is one copy.

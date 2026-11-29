@@ -97,7 +97,9 @@ def test_every_referenced_image_exists_and_has_alt_text() -> None:
     missing = [
         f"{page.relative_to(ROOT)}: {href}"
         for page, _alt, href in links
-        if not (page.parent / href.split("#")[0]).is_file()
+        # remote images (e.g. the README's badges) are not files of the repository
+        if not href.startswith(("http://", "https://"))
+        and not (page.parent / href.split("#")[0]).is_file()
     ]
     assert missing == [], "images not found (regenerate: uv run python tools/gen_screenshots.py)"
     no_alt = [f"{page.relative_to(ROOT)}: {href}" for page, alt, href in links if not alt.strip()]
