@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import wx
 
+from untitled3000.core.keymap import key_label
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.fonts import mono_face
@@ -121,7 +122,7 @@ class GitPane(wx.Panel):
         self.tree.Bind(wx.EVT_TREE_ITEM_MENU, self._on_menu)
         self.tree.Bind(wx.EVT_TREE_KEY_DOWN, self._on_tree_key)
         self.message = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_PROCESS_ENTER, size=(-1, 64))
-        self.message.SetHint("Commit message (Ctrl+Enter to commit)")
+        self.message.SetHint(f"Commit message ({key_label('ctrl+enter')} to commit)")
         self.message.Bind(wx.EVT_KEY_DOWN, self._on_message_key)
         self.amend = wx.CheckBox(self, label="Amend")
         self.amend.SetToolTip("Replace the last commit (its message is filled in)")

@@ -34,6 +34,11 @@ minor versions may still change settings, commands and the plugin API.
 - **macOS: a proper app icon**: the Dock and Finder showed the bare artwork shrunk inside the
   system's grey placeholder plate (macOS 26+ does that to icons that aren't a rounded square).
   The macOS icon now has its own plate on Apple's icon grid with the artwork large on it.
+- **Shortcut hints follow the platform and your key map**: the "No folder open" hint, the
+  Switch Project message and the tooltips of the find panel, the Markdown tab bar, the
+  documentation viewer, the commit message and review comment boxes showed Windows labels
+  (`Ctrl+K, Ctrl+O`) on macOS too; they now read `⌘K ⌘O` there, and the folder hint shows
+  your own binding when you rebind Open Folder / Switch Project.
 
 ### Development
 - Language-neutral JSON test cases for the pure logic of fuzzy matching, JSONC, keymaps,

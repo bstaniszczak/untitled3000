@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from untitled3000.core.commands import CommandContext, CommandSet
+from untitled3000.core.keymap import shortcut
 from untitled3000.core.paths import classify_path, display_name
 from untitled3000.ui.palette import QuickItem
 
@@ -33,7 +34,8 @@ def switch(ctx: CommandContext, path: str | None = None) -> None:
         if p != current and _maybe_dir(p)
     ]
     if not items:
-        w.set_status_message("No other recent projects — open one with Ctrl+K, Ctrl+O")
+        keys = shortcut(ctx.app.keymap, "project.open_folder", fallback=("ctrl+k", "ctrl+o"))
+        w.set_status_message(f"No other recent projects — open one with {keys}")
         return
     w.quick_panel().show(
         items,
