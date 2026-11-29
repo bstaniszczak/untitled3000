@@ -16,6 +16,9 @@ if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
 
 FIND_INDICATOR = 9  # container indicators start at 8
+# fill opacity (0-255) of the match highlight in the editor: drawn over the selection too, so
+# the current match is ``find_highlight`` at this alpha over ``selection`` (tests/core/test_theme)
+FIND_ALPHA = 70
 MAX_HIGHLIGHTS = 20_000
 INCREMENTAL_LIMIT = 2 * 1024 * 1024  # above this size, search only on Enter
 
@@ -26,7 +29,7 @@ def define_find_indicator(ed: stc.StyledTextCtrl, theme: Theme, *, minimap: bool
         FIND_INDICATOR, stc.STC_INDIC_FULLBOX if minimap else stc.STC_INDIC_ROUNDBOX
     )
     ed.IndicatorSetForeground(FIND_INDICATOR, c)
-    ed.IndicatorSetAlpha(FIND_INDICATOR, 200 if minimap else 70)
+    ed.IndicatorSetAlpha(FIND_INDICATOR, 200 if minimap else FIND_ALPHA)
     ed.IndicatorSetOutlineAlpha(FIND_INDICATOR, 220 if minimap else 160)
     ed.IndicatorSetUnder(FIND_INDICATOR, True)
 
@@ -42,6 +45,7 @@ class FindPanel(wx.Panel):
         self._origin = 0
         self._scope: tuple[int, int] | None = None  # "in selection" byte range
         self._highlighted: EditorView | None = None
+        self._kept_active: EditorView | None = None  # see _on_child_focus
         self.replace_mode = False
 
         def toggle(label: str, tip: str) -> wx.ToggleButton:
@@ -119,6 +123,9 @@ class FindPanel(wx.Panel):
         self.btn_replace.Bind(wx.EVT_BUTTON, lambda e: self.replace_next())
         self.btn_replace_all.Bind(wx.EVT_BUTTON, lambda e: self.replace_everything())
         btn_close.Bind(wx.EVT_BUTTON, lambda e: self.close())
+        for child in self.GetChildren():
+            child.Bind(wx.EVT_SET_FOCUS, self._on_child_focus)
+            child.Bind(wx.EVT_KILL_FOCUS, self._on_child_focus)
 
     def apply_theme(self, theme: Theme) -> None:
         bg = colour(theme.color("chrome_background", theme.color("background")))
@@ -129,6 +136,22 @@ class FindPanel(wx.Panel):
             t.SetBackgroundColour(colour(theme.color("background")))
             t.SetForegroundColour(colour(theme.color("foreground")))
         self._theme = theme
+
+    def _on_child_focus(self, evt: wx.FocusEvent) -> None:
+        """The current match is the editor's selection: keep it in the focused selection
+        colours while the focus is in this panel (the view turned them inactive when the focus
+        left it), and let them go inactive when the focus leaves the panel elsewhere. A kill
+        comes before the set of the next control, so moving inside the panel ends active."""
+        evt.Skip()
+        if evt.GetEventType() == wx.wxEVT_SET_FOCUS:
+            view = self.get_view()
+            if view is not None:
+                view.show_selection_active(True)
+            self._kept_active = view
+        else:
+            kept, self._kept_active = self._kept_active, None
+            if kept:  # not destroyed meanwhile
+                kept.show_selection_active(False)
 
     # -- open / close -----------------------------------------------------------------------
     def open(self, *, replace: bool = False, files: bool = False) -> None:

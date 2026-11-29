@@ -18,7 +18,7 @@ import wx.stc as stc
 
 from untitled3000.core.theme import Theme
 from untitled3000.ui.debug.model import History, lines_to_drop
-from untitled3000.ui.editor.styling import colour
+from untitled3000.ui.editor.styling import apply_selection_colours, colour
 from untitled3000.ui.fonts import mono_face
 
 if TYPE_CHECKING:
@@ -114,7 +114,7 @@ class ConsolePane(wx.Panel):
         out.StyleSetBold(IMPORTANT, True)
         out.StyleSetItalic(INFO, True)
         out.SetCaretForeground(fg)
-        out.SetSelBackground(True, colour(theme.color("selection")))
+        apply_selection_colours(out, theme)
         chrome = colour(theme.color("chrome_background", theme.color("background")))
         chrome_fg = colour(theme.color("chrome_foreground", theme.color("foreground")))
         self.SetBackgroundColour(chrome)
