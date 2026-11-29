@@ -3,7 +3,8 @@
 Three builds, one documented script per OS. All of them use one PyInstaller spec and get
 their version from one place. A pushed release tag runs the three scripts on GitHub Actions
 (`.github/workflows/release.yml`, see [Releases](#releases)); they work the same way by
-hand. That workflow is the only one: no per-push CI, the tests run locally.
+hand. The tests have their own workflow (`.github/workflows/tests.yml`,
+[testing → CI](testing.md#ci)); the release workflow builds and self-tests the packages.
 
 | OS | script | runs on (by hand / release workflow) | artefacts in `dist/` |
 |---|---|---|---|
@@ -372,11 +373,12 @@ machines).
   Option. `super` (Windows / Meta key) is only reported on Linux.
 - Tests on Linux (WSL; the GUI tests need WSLg), in two runs:
   `export UV_PROJECT_ENVIRONMENT=~/.cache/untitled3000-build/venv`, then
-  `uv run pytest -q tests/core tests/services tests/test_*.py` and `uv run pytest -q tests/ui`.
+  `uv run pytest -q` (the logic tests) and `uv run pytest -q -m gui`.
   (One run of everything twice ended silently with exit code 1 at ~94 %, inside
   `test_lsp_ui.py`, after ~200 GUI windows; never in the split runs or in isolation —
   most likely WSLg running out of something. GUI windows also take the keyboard focus
-  while the tests run.) Windows-only
+  while the tests run: quiet windows are the default on Windows only, see
+  [testing](testing.md#running-the-tests).) The Linux CI job splits its run the same way. Windows-only
   tests (drive letters, UNC / WSL paths, winget) and the three preview tests that read page
   state through `RunScript` results (blocked by the CSP in WebKitGTK) are skipped there.
 
