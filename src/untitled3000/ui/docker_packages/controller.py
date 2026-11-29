@@ -65,6 +65,7 @@ def controller(app: Application) -> PackagesController:
     c = _controllers.get(app)
     if c is None:
         c = _controllers[app] = PackagesController(app)
+        c.attach_existing()
     return c
 
 
@@ -88,6 +89,7 @@ class ProjectPackages:
     problem: str = ""
     last_check: float = 0.0
     told_stale: str = ""  # image id the user was told about
+    offer: bool = False  # unresolved imports seen this session: the copy is offered
     started_at: float = 0.0
 
 
@@ -388,6 +390,7 @@ class PackagesController:
         dispatcher = self.app.dispatcher
         key = path_key(root)
         info.problem = ""
+        info.offer = False  # taken up
         info.service = service
         info.progress = f"{service}: starting"
         info.started_at = time.monotonic()
@@ -488,15 +491,38 @@ class PackagesController:
             cache.clear(root)
             return size
 
+        service = info.active.service if info.active is not None else info.state.service
+
         def wiped(size: int) -> None:
-            info.state = dp.ProjectState()
             info.active = info.copy_dir = info.current_image = None
             info.problem = ""
+            info.offer = False
+            # no automatic refreshes and no offer any more, until the user copies again
+            self._save_state(info, dp.ProjectState(dismissed=True))
             self.app.lsp.set_overlay(root, dp.OVERLAY_NAME, None)
-            self._tell(root, f"Container packages deleted ({dp.human_size(size)} freed)")
+            self._tell(root, dp.removed_message(service, size))
             self._refresh_ui(info)
 
         self._blocking(wipe, then=wiped)
+
+    def dismiss(self, frame: MainFrame) -> None:
+        """``docker.dismiss_python_packages``: stop offering the copy for this project."""
+        root = frame.project_root
+        if root is None:
+            return
+        info = self.info(root)
+
+        def loaded() -> None:
+            info.offer = False
+            self._save_state(info, info.state.with_(dismissed=True))
+            frame.set_status_message(
+                "The copy of the container's Python packages is no longer offered here "
+                "(Docker: Refresh Container Python Packages still copies them)",
+                timeout=8,
+            )
+            self._refresh_ui(info)
+
+        self.ensure_loaded(info, loaded)
 
     # -- state ------------------------------------------------------------------------------
     def _use(self, info: ProjectPackages, m: dp.Manifest, copy_dir: Path) -> None:
@@ -518,16 +544,29 @@ class PackagesController:
         if pid in self._store_subs or not bool(self.setting("python_packages_hint", True)):
             return
         info = self.info(proj.root)
-        if info.loaded and (info.state.hinted or info.state.enabled or not info.has_compose):
+        if info.loaded and not self._may_offer(info):
             return
         self._store_subs[pid] = proj.store.subscribe(
             lambda uris, p=proj: self._diagnostics(p, uris)
         )
-        self.ensure_loaded(info)
+        # diagnostics published before this subscription (or before the project was
+        # loaded) count too: look at everything the store has now, and again once loaded
+        self.ensure_loaded(info, lambda p=proj: self._diagnostics(p, frozenset(p.store.uris())))
+
+    def attach_existing(self) -> None:
+        """Language servers that started before this controller existed (a session that
+        restored Python tabs at startup): watch their diagnostics as well."""
+        for proj in list(self.app.lsp.projects.values()):
+            self._on_lsp_project(proj)
+
+    def _may_offer(self, info: ProjectPackages) -> bool:
+        return info.has_compose and not (
+            info.state.dismissed or info.state.enabled or info.active is not None
+        )
 
     def _diagnostics(self, proj: ProjectLsp, uris: frozenset[str]) -> None:
         info = self.known(proj.root)
-        if info is None or not info.loaded:
+        if info is None or not info.loaded or id(proj) not in self._store_subs:
             return
         codes = (d.code_text for u in uris for d in proj.store.get(u))
         if not dp.wants_hint(
@@ -538,11 +577,18 @@ class PackagesController:
             codes=codes,
             enabled=bool(self.setting("python_packages_hint", True)),
         ):
-            if info.state.hinted or info.state.enabled or not info.has_compose:
+            if not self._may_offer(info):
                 self._drop_sub(proj)
             return
-        self._save_state(info, info.state.with_(hinted=True))
         self._drop_sub(proj)
+        self.offer(info)
+
+    def offer(self, info: ProjectPackages) -> None:
+        """Unresolved imports in a compose project without packages: the status field keeps
+        offering the copy (click = copy) for the session — a status message alone was
+        overwritten by the next one before anybody saw it — and the Docker pane shows it."""
+        info.offer = True
+        self._refresh_ui(info)
         for w in self.windows_of(info.root):
             w.set_status_action(
                 "Imports unresolved: this project's packages live in its Docker image — "
@@ -592,7 +638,37 @@ class PackagesController:
     def field_text(self, info: ProjectPackages) -> str:
         if info.job is not None:
             return f"⇣ {info.progress} — click to cancel"
+        if info.offer and info.loaded and self._may_offer(info):
+            return "⇣ Copy container packages — click"
         return ""
+
+    def field_clicked(self, frame: MainFrame) -> None:
+        """The status field: cancel a running copy, else start the offered one."""
+        info = self.known(frame.project_root)
+        if info is None:
+            return
+        if info.job is not None:
+            self.cancel(info.root)
+        elif info.offer:
+            self.refresh(frame)
+
+    def pane_line(self, root: Path) -> dp.PaneLine | None:
+        """The Docker pane's container packages line (None: not loaded / no compose; the
+        project is loaded on the way)."""
+        info = self.info(root)
+        if not info.loaded:
+            self.ensure_loaded(info, lambda: self._refresh_ui(info))
+            return None
+        st = self.status(root)
+        return dp.pane_line(st, unresolved=info.offer) if st is not None else None
+
+    def pane_action(self, frame: MainFrame) -> None:
+        """The Docker pane's button: cancel a running copy, else copy / refresh."""
+        info = self.known(frame.project_root)
+        if info is not None and info.job is not None:
+            self.cancel(info.root)
+        else:
+            self.refresh(frame)
 
     def _show_field(self, frame: MainFrame, info: ProjectPackages | None) -> None:
         if not frame or not frame.ext.has("docker_sitepackages"):
@@ -604,6 +680,8 @@ class PackagesController:
     def _refresh_ui(self, info: ProjectPackages) -> None:
         for w in self.windows_of(info.root):
             self._show_field(w, info)
+            if w.ext.has("docker"):  # the Docker pane's packages line
+                w.ext.get("docker").packages_changed()
 
     def window_project_changed(self, frame: MainFrame) -> None:
         self._show_field(frame, self.known(frame.project_root))
@@ -627,8 +705,27 @@ class PackagesController:
     def local_source(self, project_root: Path | None, container_path: str) -> Path | None:
         """The debugger's lookup (``ui/debug/bridge.py`` ``_reveal_frame``): the cached local
         copy of a library file inside the container, or ``None``. No docker call, at most a
-        ``stat``; ``project_root`` None = any project's copy."""
+        ``stat``; ``project_root`` None = any project's copy. A project not looked at yet
+        (the frame stopped before the project was loaded) is loaded for the next lookup."""
+        if project_root is not None:
+            info = self.info(project_root)
+            if not info.loaded:
+                self.ensure_loaded(info)
         return self.local_path(container_path, project_root)
+
+    def library_note(self, project_root: Path | None, container_path: str) -> str:
+        """Why a library frame opens read-only from the container (for the Debug Console),
+        "" when there is nothing to do about it."""
+        info = self.known(project_root)
+        if info is None or not info.loaded or not info.has_compose:
+            return ""
+        if info.active is None:
+            return (
+                "no local copy of the container's Python packages yet — run Docker: Refresh "
+                "Container Python Packages, then select the frame again to open library "
+                "files from the copy"
+            )
+        return ""  # copied; the standard library and the like are not (typeshed covers it)
 
     def path_mappings(self, root: Path) -> list[tuple[str, Path]]:
         """``(container folder, local copy folder)`` for every copied root of the project

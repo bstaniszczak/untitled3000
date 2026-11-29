@@ -418,14 +418,16 @@ class ProjectState:
 
     root: str = ""  # the project folder (for people looking into the cache)
     enabled: bool = False  # the user asked for a copy once (consent for automatic refreshes)
-    hinted: bool = False  # the one-time hint was shown
+    # the user does not want the offer (Clear, or Docker: Stop Offering…); the old "hinted"
+    # key (set when the transient hint fired, even unseen) is ignored on purpose
+    dismissed: bool = False
     service: str = ""  # the service the user picked (when several qualify)
 
     def to_json(self) -> dict[str, Any]:
         return {
             "root": self.root,
             "enabled": self.enabled,
-            "hinted": self.hinted,
+            "dismissed": self.dismissed,
             "service": self.service,
         }
 
@@ -436,7 +438,7 @@ class ProjectState:
         return cls(
             root=str(data.get("root") or ""),
             enabled=bool(data.get("enabled")),
-            hinted=bool(data.get("hinted")),
+            dismissed=bool(data.get("dismissed")),
             service=str(data.get("service") or ""),
         )
 
@@ -548,10 +550,10 @@ def wants_hint(
     codes: Iterable[str],
     enabled: bool = True,
 ) -> bool:
-    """Offer the one-time "copy the container's packages?" hint: a compose project without a
-    local virtual environment, never asked / copied before, with an unresolved import
-    (basedpyright's ``reportMissingImports`` / ``reportMissingModuleSource``)."""
-    if not enabled or not has_compose or has_venv or has_copy or state.enabled or state.hinted:
+    """Offer to copy the container's packages: a compose project without a local virtual
+    environment, without a copy, not dismissed, with an unresolved import (basedpyright's
+    ``reportMissingImports`` / ``reportMissingModuleSource``)."""
+    if not enabled or not has_compose or has_venv or has_copy or state.enabled or state.dismissed:
         return False
     return any(c in MISSING_IMPORT_CODES for c in codes)
 
@@ -682,3 +684,55 @@ def status_lines(st: PackagesStatus, *, refresh_command: str) -> list[str]:
         out.extend(f"  extraPaths: {p}" for p in root_dirs(st.copy_dir, m))
     out.extend(st.extra)
     return out
+
+
+COPY_LABEL = "Copy Python packages for code intelligence"
+
+
+@dataclass(frozen=True, slots=True)
+class PaneLine:
+    """The container packages line of the Docker pane: its text and its button."""
+
+    text: str
+    button: str  # COPY_LABEL / "Refresh Python Packages" / "Cancel Copying"
+    copying: bool = False
+
+
+def pane_line(st: PackagesStatus, *, unresolved: bool = False) -> PaneLine:
+    """What the Docker pane shows about the copy: the progress while copying, the copy in
+    use (stale or not), the last failure, or that nothing is copied (``unresolved``: the
+    language server reported unresolved imports)."""
+    m = st.active
+    if st.copying:
+        return PaneLine(f"Python packages: copying {st.copying}", "Cancel Copying", True)
+    if m is not None:
+        text = (
+            f"Python packages of {m.service} copied {when(m.copied_at)} ({m.files} files, "
+            f"{human_size(m.bytes)}) — the language server uses them"
+        )
+        if st.stale:
+            text += "; stale: the image changed"
+        if st.problem:
+            text += f"; last refresh failed: {st.problem}"
+        return PaneLine(text, "Refresh Python Packages")
+    if st.problem:
+        return PaneLine(f"Python packages: copying failed — {st.problem}", COPY_LABEL)
+    if unresolved:
+        return PaneLine(
+            "Imports unresolved: the project's Python packages live in the image. Copy them so "
+            "the language server (and go to definition) sees them.",
+            COPY_LABEL,
+        )
+    return PaneLine(
+        "Python packages: not copied — imports from the image do not resolve in the editor",
+        COPY_LABEL,
+    )
+
+
+def removed_message(service: str, size: int) -> str:
+    """What *Docker: Clear Container Python Packages* says."""
+    of = f" of {service}" if service else ""
+    return (
+        f"Removed the copied Python packages{of} ({human_size(size)}); the language server "
+        "no longer uses them"
+    )

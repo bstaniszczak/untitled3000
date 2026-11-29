@@ -433,6 +433,8 @@ def test_real_docker_breakpoint_in_with_vat(
     if where == "wsl" and sys.platform != "win32":
         pytest.skip("WSL projects exist on Windows only")
     root, distro = _real_project(where, tmp_path)
+    (root / ".untitled").mkdir(exist_ok=True)
+    (root / ".untitled" / "project.json").write_text('{"docker": {"service": "web"}}', "utf-8")
     web_port, debug_port = _free_port(), _free_port()
     # our temp copy only: the web port of the sample moved to a free one; no root-owned
     # __pycache__ in the bind mount (WSL: the user could not delete it)
@@ -490,6 +492,18 @@ def test_real_docker_breakpoint_in_with_vat(
         assert pump(lambda: any(v.buffer.title == title for v in u3k.views()), timeout=30)
         tab = next(v for v in u3k.views() if v.buffer.title == title)
         assert tab.GetReadOnly() and "def " in tab.GetText()  # Django's source, from debugpy
+        # with the container's packages copied (the LSP cache) the same frame opens the copy
+        packages = u3k.ext.get("docker_sitepackages").get()
+        assert u3k.run_command("docker.refresh_python_packages")
+        assert pump(
+            lambda: (i := packages.known(root)) is not None and i.job is None and i.active,
+            timeout=300,
+        ), packages.known(root)
+        dbg._reveal_frame(lib)
+        where = lib.source.path.replace(chr(92), "/")
+        cached = packages.local_source(root, where)
+        assert cached is not None and cached.is_file(), (where, packages.path_mappings(root))
+        assert pump(lambda: u3k.find_view(cached) is not None, timeout=30)
         assert u3k.run_command("debug.continue")
         assert pump(lambda: bool(answer), timeout=60)
         assert json.loads(answer[0]) == {"net": 100, "gross": 123}

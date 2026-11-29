@@ -839,6 +839,24 @@ class DockerController:
             service, (*prefix, *args), program=program, workdir=workdir, mode=mode, title=title
         )
 
+    # == container packages (ui/docker_packages) ============================================
+    def packages_changed(self) -> None:
+        """The container packages of the shown project changed (copy started, progress,
+        done, cleared, offered): the pane's line follows."""
+        if not self.closed and self.pane.built:
+            self.pane.update_packages(self.current())
+
+    def packages_line(self, st: ProjectDockerState | None) -> Any:
+        """``core.docker_packages.PaneLine`` for the pane, or None (not a compose project,
+        not ready, no packages provider)."""
+        if st is None or not st.ready or not self.frame.ext.has("docker_sitepackages"):
+            return None
+        return self.frame.ext.get("docker_sitepackages").pane_line(st.root)
+
+    def packages_action(self) -> None:
+        if self.frame.ext.has("docker_sitepackages"):
+            self.frame.ext.get("docker_sitepackages").pane_action(self.frame)
+
     # == helpers for commands ==============================================================
     def services(self) -> list[ServiceRow]:
         st = self.current()

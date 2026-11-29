@@ -59,6 +59,18 @@ def cancel_python_packages(ctx: CommandContext) -> None:
 )
 def clear_python_packages(ctx: CommandContext) -> None:
     """Delete this project's copies of the container's packages (frees the disk space) and
-    stop using them; automatic refreshes stop until you copy them again with *Docker:
-    Refresh Container Python Packages*."""
+    stop using them; automatic refreshes and the offer in the status bar stop until you copy
+    them again with *Docker: Refresh Container Python Packages*."""
     _ctl(ctx).clear(ctx.window)
+
+
+@COMMANDS.command(
+    "docker.dismiss_python_packages",
+    title="Docker: Stop Offering Container Python Packages",
+    is_enabled=_installed,
+)
+def dismiss_python_packages(ctx: CommandContext) -> None:
+    """Stop offering (status bar, Docker pane) to copy the container's Python packages in
+    this project, e.g. when the imports are meant to stay unresolved; *Docker: Refresh
+    Container Python Packages* still copies them."""
+    _ctl(ctx).dismiss(ctx.window)

@@ -156,6 +156,7 @@ class DebugBridge:
         self._hover: tuple[EditorView, str] | None = None  # (view, text) of our call tip
         # read-only tabs with sources only the adapter has (container libraries), by path
         self._ref_views: dict[str, EditorView] = {}
+        self._library_notes: set[str] = set()  # Debug Console advice already given
         from untitled3000.ui.debug.panes import DebugPanes
 
         self.panes: DebugPanes = DebugPanes(frame, self)
@@ -1340,14 +1341,22 @@ class DebugBridge:
         where = container_path(src.path) if src.path else ""
         ext = self.frame.ext
         if where and ext.has("docker_sitepackages"):
+            packages = ext.get("docker_sitepackages")
+            root = self.frame.project_root
             try:
-                local = ext.get("docker_sitepackages").local_source(self.frame.project_root, where)
+                local = packages.local_source(root, where)
+                note = "" if local is not None else packages.library_note(root, where)
             except Exception:
                 log.debug("docker_sitepackages lookup failed for %s", where, exc_info=True)
-                local = None
+                local, note = None, ""
             if local is not None:
                 self._reveal(str(local), frame.line)
                 return
+            if note and note not in self._library_notes:
+                self._library_notes.add(note)  # once per session
+                self.panes.console.info(
+                    f"{src.name or where}: read-only from the container: {note}\n"
+                )
         key = where or f"<source {src.source_reference}>"
         view = self._ref_views.get(key)
         if view is not None and view and view in self.frame.views():

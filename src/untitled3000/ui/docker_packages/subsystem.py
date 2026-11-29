@@ -53,10 +53,14 @@ class LazyPackages:
 
     def local_source(self, project_root: Any, container_path: str) -> Any:
         """The debugger's lookup: the cached copy of a container library file or ``None``.
-        Cheap — never creates the controller (no copy is known before a project was shown)
-        and never calls docker."""
+        Cheap — never calls docker. Creates the controller when a debug session needs it
+        before the project's 1 s look (a lookup then starts loading the project's copy)."""
+        return self.get().local_source(project_root, container_path)
+
+    def library_note(self, project_root: Any, container_path: str) -> str:
+        """Why a library file is shown read-only from the container ("" = no advice)."""
         ctl = self.created()
-        return ctl.local_source(project_root, container_path) if ctl is not None else None
+        return ctl.library_note(project_root, container_path) if ctl is not None else ""
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.get(), name)
@@ -78,10 +82,22 @@ def install(frame: MainFrame) -> None:
     ext.provide("docker_sitepackages", lazy)
 
     def clicked(_pos: Any) -> None:
-        lazy.cancel(frame.project_root)  # the field shows only while a copy runs
+        lazy.field_clicked(frame)  # cancel the running copy, or start the offered one
 
     ext.add_status_field(
         StatusField(STATUS_FIELD, 300, order=25, collapse_when_empty=True, on_click=clicked)
+    )
+    from untitled3000.core.plugin_manifest import MenuContribution
+
+    ext.add_menu(
+        [
+            MenuContribution(
+                "Docker", "docker.refresh_python_packages", caption="Copy Python Packages…"
+            ),
+            MenuContribution(
+                "Docker", "docker.clear_python_packages", caption="Clear Python Packages"
+            ),
+        ]
     )
 
     def shown(root: Any, _warm: bool) -> None:
