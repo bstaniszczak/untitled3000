@@ -374,6 +374,8 @@
     "auto_submit": true, // submit the prompts of the Claude actions (presets, Ask Claude…) at once: paste, then Enter; false = only paste them into Claude Code's input, to edit and send yourself
     "reference": true, // start every prompt of the Claude actions with Claude Code's own file reference (@path#L12-30), so it reads those lines; false = only the prompt text
     "broadcast_selection": false, // with several Claude Code terminals in a project, send the editor's selection to all of them (false = only to the active one: the Claude Code terminal focused or used last, shown as "→ Claude Code in t2" in the status bar)
+    // --- Claude Code itself ---
+    "config_dir": "", // Claude Code's configuration folder (CLAUDE_CONFIG_DIR) for the Claude Code terminals, e.g. "~/.claude-work" — another login / settings; empty = Claude Code's default (~/.claude, or CLAUDE_CONFIG_DIR from the editor's environment). "~" is the home folder where claude runs (inside WSL: the Linux home). Per project: "claude": {"config_dir": "…"} in .untitled/project.json (wins); a profile's own env CLAUDE_CONFIG_DIR wins over both
   },
 
   "docker": {

@@ -5,6 +5,7 @@ PromptSink with a fake PTY."""
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 from pathlib import Path
@@ -280,6 +281,37 @@ def test_launch_hook_runs_before_claude_starts(term: Any, u3k: Any) -> None:
     assert "tok" not in str(proc.env)
     term.kill(t)
     assert pump(lambda: targets.get(t.id) is None, timeout=10)
+
+
+def test_claude_config_dir_from_settings_and_the_project(
+    term: Any, u3k: Any, tmp_path: Path
+) -> None:
+    root = tmp_path / "proj"
+    (root / ".untitled").mkdir(parents=True)
+    u3k.workspace.load(root)
+    wait_project(u3k)
+    _settings(u3k)
+    layer = u3k.app.settings.layer("user").general
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({**layer, "claude": {"config_dir": "~/.claude-cp"}})
+    )
+    t = term.start_claude()
+    started(t)
+    assert t.process.env["CLAUDE_CONFIG_DIR"] == str(Path.home() / ".claude-cp")
+    term.kill(t)
+    # the project's .untitled/project.json wins
+    (root / ".untitled" / "project.json").write_text(
+        '{"claude": {"config_dir": "~/.claude-prv"}}', encoding="utf-8"
+    )
+    t2 = term.start_claude()
+    started(t2)
+    assert t2.process.env["CLAUDE_CONFIG_DIR"] == str(Path.home() / ".claude-prv")
+    term.kill(t2)
+    # a shell terminal is left alone
+    t3 = term.new_terminal("py")
+    started(t3)
+    assert t3.process.env.get("CLAUDE_CONFIG_DIR") == os.environ.get("CLAUDE_CONFIG_DIR")
+    term.kill(t3)
 
 
 # == PromptSink with a fake PTY ==============================================================

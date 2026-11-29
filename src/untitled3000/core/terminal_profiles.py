@@ -248,6 +248,56 @@ def claude_profile_id(
     return next((p.id for p in available(profiles, plat) if p.kind == "claude"), None)
 
 
+# == Claude Code's configuration folder =======================================================
+CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR"
+
+
+def claude_config_dir(
+    profile: Profile, *, project: Mapping[str, Any] | None = None, user_setting: str = ""
+) -> str:
+    """``CLAUDE_CONFIG_DIR`` for a Claude Code terminal, unexpanded (``""`` = leave Claude
+    Code's default / the inherited variable alone): the profile's own ``env`` → the
+    project's ``.untitled/project.json`` ``"claude": {"config_dir": …}`` → the setting
+    ``claude.config_dir``."""
+    own = profile.env.get(CONFIG_DIR_ENV)
+    if own:
+        return own
+    if project:
+        section = project.get("claude")
+        value = section.get("config_dir") if isinstance(section, dict) else None
+        if not isinstance(value, str):
+            value = project.get("claude.config_dir")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return user_setting.strip()
+
+
+def needs_home(value: str) -> bool:
+    return value == "~" or value.startswith(("~/", "~\\"))
+
+
+def expand_home(value: str, home: str, *, posix: bool) -> str:
+    """``~`` / ``~/x`` / ``~\\x`` → under ``home`` (where ``claude`` runs: the Windows home,
+    or the Linux ``$HOME`` inside WSL — Claude Code wants an absolute path and expands
+    nothing itself); anything else unchanged."""
+    if not needs_home(value):
+        return value
+    rest = value[2:]
+    if posix:
+        rest = rest.replace("\\", "/")
+        return home.rstrip("/") + ("/" + rest if rest else "")
+    return str(Path(home) / rest) if rest else home
+
+
+def with_config_dir(profile: Profile, config_dir: str) -> Profile:
+    """``profile`` with ``CLAUDE_CONFIG_DIR`` (already expanded) in its environment."""
+    if not config_dir:
+        return profile
+    from dataclasses import replace
+
+    return replace(profile, env={**profile.env, CONFIG_DIR_ENV: config_dir})
+
+
 # == launching ===============================================================================
 def terminal_env(base: Mapping[str, str]) -> dict[str, str]:
     """The editor's environment as a terminal inherits it (:data:`DROPPED_ENV` removed,

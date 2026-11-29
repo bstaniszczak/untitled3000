@@ -488,6 +488,7 @@ class TerminalManager:
         def work() -> tuple[Profile, ClaudeTarget, str | None]:
             from untitled3000.core.project import load_project_config
             from untitled3000.core.terminal_profiles import (
+                claude_config_dir,
                 claude_profile_id,
                 default_profile_id,
                 plan_target,
@@ -511,6 +512,10 @@ class TerminalManager:
                 raise ValueError(f"no terminal profile {pid or ''!r}".replace(" ''", ""))
             profile = profiles[pid]
             target = plan_target(profile, terminal_id=t.id, project_root=root, folder=folder)
+            if profile.kind == "claude":
+                config_dir[0] = claude_config_dir(
+                    profile, project=project, user_setting=user_config_dir
+                )
             program = None
             if target.kind != "wsl" and profile.kind not in resolvers:
                 for cand in program_candidates(profile, env):
@@ -520,11 +525,35 @@ class TerminalManager:
             return profile, target, program
 
         resolvers = dict(self._resolvers)
+        user_config_dir = str(self.app.settings.get("claude.config_dir", "") or "")
+        config_dir = [""]  # the profile's CLAUDE_CONFIG_DIR, unexpanded
 
         async def job() -> tuple[Profile, ClaudeTarget, str | None, ComposeLaunch | None]:
+            from untitled3000.core.terminal_profiles import (
+                expand_home,
+                needs_home,
+                with_config_dir,
+            )
             from untitled3000.services.terminal.pty import find_program
 
             profile, target, program = await asyncio.to_thread(work)
+            wanted = config_dir[0]
+            if wanted and needs_home(wanted):
+                if target.kind == "wsl":  # "~" is the Linux home of that distribution
+                    from untitled3000.services.wsl_env import ENVIRONMENT
+
+                    assert target.distro is not None
+                    net = await ENVIRONMENT.detect(target.distro, boot=True)
+                    if not net.home:
+                        raise ValueError(
+                            f"claude.config_dir {wanted!r}: the home folder in "
+                            f"{target.distro} is unknown — use an absolute Linux path"
+                        )
+                    wanted = expand_home(wanted, net.home, posix=True)
+                else:
+                    home = str(Path.home())
+                    wanted = expand_home(wanted, home, posix=target.kind == "posix")
+            profile = with_config_dir(profile, wanted)
             resolver = resolvers.get(profile.kind)
             if profile.kind == "compose" and resolver is None:
                 raise ValueError("compose profiles need the Docker support")
