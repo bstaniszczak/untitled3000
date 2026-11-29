@@ -8,6 +8,11 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Fixed
+- **macOS: a proper app icon**: the Dock and Finder showed the bare artwork shrunk inside the
+  system's grey placeholder plate (macOS 26+ does that to icons that aren't a rounded square).
+  The macOS icon now has its own plate on Apple's icon grid with the artwork large on it.
+
 ## [0.2.2] - 2026-11-29
 
 ### Fixed
