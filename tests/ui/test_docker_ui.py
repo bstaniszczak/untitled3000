@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from tests.fake_docker import read_lines
 from tests.ui.conftest import pump, wait_project
 from untitled3000.core.paths import normalize_path
 from untitled3000.core.settings import deep_merge, parse_settings_object
@@ -125,10 +126,8 @@ class Fake:
         )
 
     def calls(self) -> list[list[str]]:
-        if not self.calls_file.exists():
-            return []
-        lines = self.calls_file.read_text(encoding="utf-8").splitlines()
-        return [json.loads(line)["args"] for line in lines]
+        # complete lines only: a fake docker may be writing one right now
+        return [json.loads(line)["args"] for line in read_lines(self.calls_file)]
 
     def call_keys(self) -> list[str]:
         return [" ".join(c) for c in self.calls()]

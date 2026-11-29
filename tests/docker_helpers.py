@@ -15,6 +15,7 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
+from tests.fake_docker import read_lines
 from untitled3000.core import docker_packages as dp
 from untitled3000.services.docker import DockerCli
 from untitled3000.services.docker import sitepackages as sp
@@ -142,10 +143,8 @@ class DockerSampleEnv:
         return DockerCli(self.root, docker=self.docker_argv())
 
     def calls(self) -> list[list[str]]:
-        if not self.calls_file.exists():
-            return []
-        lines = self.calls_file.read_text(encoding="utf-8").splitlines()
-        return [json.loads(line)["args"] for line in lines]
+        # complete lines only: a fake docker may be writing one right now
+        return [json.loads(line)["args"] for line in read_lines(self.calls_file)]
 
     def refresh(self, **kw: Any) -> sp.RefreshResult:
         return asyncio.run(sp.refresh(self.cli(), self.root, self.cache, "web", **kw))
