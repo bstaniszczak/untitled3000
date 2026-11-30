@@ -200,10 +200,11 @@ Install plugins directly from Git repositories.
 Our own plugins live in
 [untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins):
 
-| Plugin | What it does |
-|---|---|
-| `black_format` | formats Python files with your project's black |
-| `isort_format` | sorts Python imports with your project's isort |
+| Plugin | What it does | Author |
+|---|---|---|
+| `black_format` | formats Python files with your project's black | [mstaniszczak](https://github.com/mstaniszczak) |
+| `isort_format` | sorts Python imports with your project's isort | [mstaniszczak](https://github.com/mstaniszczak) |
+| `vim` | Vim emulation: modes, motions, operators, registers, macros, `:` commands | [pstankiewicz](https://github.com/pstankiewicz) |
 
 The list is kept up to date in the [plugins guide](docs/user/plugins.md#our-plugins).
 
