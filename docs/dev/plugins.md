@@ -492,7 +492,8 @@ untitled3000-plugins/
   answers in `<data>/plugin_envs.json`). `PluginHost._read_manifest` marks a plugin whose
   private environment is not ready `env_missing` (contributed, never activated);
   `env_ready` loads it again. `PluginManagerUI` calls `envs.ensure` after an install /
-  `_move` and `envs.remove` after an uninstall. `PluginRuntime.add_site_packages` appends a
+  `_move` and `envs.remove` after an uninstall; `restore_missing` re-installs what
+  `plugins.json` lists but the disk lacks. `PluginRuntime.add_site_packages` appends a
   ready private environment's site-packages (`site.addsitedir`) before the import; `dispose`
   removes those `sys.path` entries.
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;

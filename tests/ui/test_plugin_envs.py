@@ -1,11 +1,13 @@
 """Plugin environments in the real editor (``ui/plugins/envs.py``) with a fake uv
 (``tests/fake_uv.py``): created after the install with progress, *environment missing* →
-Retry, cancel, update re-syncs only on changed requirements, uninstall removes it, and
-``env: "project"`` asking before it touches a project's environment."""
+Retry, cancel, update re-syncs only on changed requirements, uninstall removes it, restoring
+plugins listed in ``plugins.json`` but missing on disk, and ``env: "project"`` asking before
+it touches a project's environment."""
 
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,7 @@ import wx
 from tests.plugin_helpers import GIT, PluginRepo, isolated_git_env
 from tests.ui.conftest import pump
 from untitled3000.core.paths import cache_dir
+from untitled3000.core.plugin_store import InstalledPlugin
 from untitled3000.services.plugin_env import PluginEnvs
 from untitled3000.ui import dialogs
 
@@ -205,6 +208,35 @@ def test_uninstall_removes_the_environment(
     monkeypatch.setattr(dialogs, "confirm", lambda *a, **k: True)
     assert u3k.run_command("plugins.uninstall", {"name": NAME})
     assert pump(lambda: NAME not in host.records and not env_dirs(), timeout=20)
+
+
+# -- restore ------------------------------------------------------------------------------------
+def test_restore_installs_listed_plugins_missing_on_disk(
+    host: Any, u3k: Any, repo: PluginRepo, tmp_path: Path
+) -> None:
+    install(host, repo.url)
+    assert settle(host)
+    host.manager.pin(NAME, True)
+    # a new machine: plugins.json came along, the plugin folder and the cache did not
+    shutil.rmtree(u3k.app.paths.plugins_dir / NAME)
+    shutil.rmtree(cache_dir() / "plugin-envs" / NAME)
+    nowhere = (tmp_path / "nowhere").as_uri()
+    host.store.put(InstalledPlugin("gone", nowhere, "v1.0.0", "tag", source="git"))
+    host.store.save()
+    assert [e.name for e in host.manager.missing_on_disk()] == ["gone", NAME]
+    results: list[tuple[int, list[str]]] = []
+    assert host.manager.restore_missing(then=lambda n, failed: results.append((n, failed)))
+    assert pump(lambda: bool(results), timeout=30)
+    assert results == [(1, ["gone"])]
+    assert "Restored 1 plugin; 1 could not be restored (gone)" in status(u3k)
+    assert settle(host)
+    entry = host.store.get(NAME)
+    assert entry.ref == "v1.0.0" and entry.pinned  # its recorded version and pin
+    assert (u3k.app.paths.plugins_dir / NAME / "plugin.json").is_file() and env_dirs()
+    assert host.records[NAME].state == "inactive"
+    assert show_environment(u3k) == "plugin True True fake"
+    assert "restoring from" in host.log.text()
+    assert [e.name for e in host.manager.missing_on_disk()] == ["gone"]  # kept, not dropped
 
 
 # -- env: "project" -------------------------------------------------------------------------------

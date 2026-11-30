@@ -194,6 +194,8 @@ class PluginHost:
         for rec in list(self.records.values()):  # e.g. installed while offline: try again
             if rec.state == "env_missing":
                 self.envs.ensure(rec.name, quiet=True)
+        if bool(self.app.settings.get("plugins.restore_missing", True)):
+            self.manager.restore_missing()  # in plugins.json, but the folder is gone
         self.manager.start_periodic()  # plugins.check_interval_hours while the editor runs
         if bool(self.app.settings.get("plugins.check_updates", True)):
             delay = float(self.app.settings.get("plugins.check_updates_delay_s", 20))

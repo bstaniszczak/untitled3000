@@ -546,6 +546,8 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   without asking (answer remembered per project). Plugin code gets `ctx.environment` (run
   tools from its `bin_dir`; its site-packages is also on `sys.path` while the plugin runs).
   Pure planning `core/plugin_env.py`, uv `services/plugin_env.py`, GUI `ui/plugins/envs.py`.
+- **Restore**: plugins listed in `plugins.json` but missing on disk are installed again
+  after startup (recorded ref, with their environments).
 - **Trust**: a plugin is someone else's code with the editor's full rights → explicit
   install, a pinned ref, no silent code updates; a permission / capability model later.
   Optional central catalogue (one JSON in a repo listing available plugins + URLs) for

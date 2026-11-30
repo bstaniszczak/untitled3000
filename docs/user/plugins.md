@@ -82,6 +82,14 @@ The installed list is `%APPDATA%\Untitled3000\plugins.json` (name, source URL, t
 branch it is installed from, version, enabled; for a plugin of a monorepo also its folder
 `subdir` and tag prefix `tag_prefix`; the installed `commit`; `pinned` when you pinned it).
 
+**On a new machine** (or after copying your settings folder): about a second after the
+start the editor installs, in the background, every plugin `plugins.json` lists whose folder
+is missing — at the tag or branch it records, keeping *disabled* and *pinned* — together
+with the plugins' Python environments, and ends with one message, e.g. *"Restored 3
+plugins — click for the Plugins log"* (plugins that could not be restored are named there
+and in the log). Turn it off with `plugins.restore_missing: false`. Plugins put into the
+folder by hand (no source URL) cannot be restored.
+
 ## Plugins that need Python packages
 
 Some plugins need Python packages from PyPI (a database driver, a parser …); their
@@ -235,6 +243,7 @@ if it keeps getting in the way.
 | `plugins.check_updates_delay_s` | `20` | how long after the start |
 | `plugins.check_interval_hours` | `12` | then again every this many hours while the editor runs (at least 1) |
 | `plugins.auto_update` | `false` | install found updates right away |
+| `plugins.restore_missing` | `true` | after the start, install the plugins `plugins.json` lists but whose folder is missing |
 | `plugins.uv_path` | `""` | the uv for plugin environments when the editor has no bundled one (running from source); `""` = uv on `PATH` |
 | `plugins.save_participant_timeout_ms` | `5000` | how long one save participant may take (unless the plugin sets its own timeout) |
 | `plugins.save_budget_ms` | `10000` | all save participants of one save together |

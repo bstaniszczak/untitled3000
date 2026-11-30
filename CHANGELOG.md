@@ -66,6 +66,11 @@ minor versions may still change settings, commands and the plugin API.
   New commands *Plugins: Retry Plugin Environment…*, *Plugins: Cancel Plugin
   Environment…*; new setting `plugins.uv_path` (`""`: the uv when the editor has no bundled
   one, i.e. running from source).
+- **Plugins are restored on a new machine**: after the start, plugins `plugins.json` lists
+  but whose folder is missing (a new computer, a copied settings folder) are installed again
+  in the background — at the recorded tag / branch, keeping *disabled* / *pinned*, with
+  their Python environments — ending in one notice (*Restored 2 plugins …*; failures named,
+  details in the Plugins log). New setting `plugins.restore_missing` (default `true`).
 - **uv 0.13.10 is bundled** with the Windows, Linux and macOS packages (MIT OR Apache-2.0,
   `tools/uv/`, listed in *Help: About*): plugin environments need nothing installed on the
   machine.
