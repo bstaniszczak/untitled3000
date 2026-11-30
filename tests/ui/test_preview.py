@@ -1,7 +1,10 @@
-"""Markdown preview inside Markdown tabs, in a real WebView2 (skipped without the runtime)."""
+"""Markdown preview inside Markdown tabs, in a real web view (WebView2 / WebKitGTK /
+WKWebView; skipped without one)."""
 
 from __future__ import annotations
 
+import itertools
+import json
 import sys
 import time
 from pathlib import Path
@@ -13,24 +16,48 @@ from tests.ui.conftest import pump
 
 pytestmark = pytest.mark.needs_webview
 
+_TEST_RESULT = "u3k_test_result"  # a message type of the tests only (the preview ignores it)
+_ids = itertools.count(1)
 
-def _js(preview, script: str, timeout: float = 5.0) -> str:
-    """Evaluate ``script`` asynchronously (a synchronous RunScript inside a secondary event
-    loop never returns) and wait for EVT_WEBVIEW_SCRIPT_RESULT."""
+
+def _js(preview, expr: str, timeout: float = 5.0) -> str:
+    """``String(expr)`` evaluated in the page, as the page reports it.
+
+    Through the page's own message channel, as the app talks to it: the script runs via
+    ``MarkdownPreview.run_script`` and posts the value with ``window.wx.postMessage``; the
+    reply arrives as EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED. Not ``RunScriptAsync`` + its
+    result event: wx wraps that script in ``eval()``, which the page's CSP refuses in
+    WebKitGTK and WKWebView ("EvalError: Refused to evaluate a string as JavaScript").
+    Asynchronous either way: a synchronous RunScript inside a secondary event loop never
+    returns."""
     import wx.html2 as html2
 
+    call = next(_ids)
     box: list[str] = []
 
     def got(evt) -> None:
-        box.append(evt.GetString())
+        evt.Skip()  # the preview's own handler sees every message too
+        try:
+            msg = json.loads(evt.GetString())
+        except ValueError, TypeError:
+            return
+        if isinstance(msg, dict) and msg.get("type") == _TEST_RESULT and msg.get("id") == call:
+            box.append(str(msg.get("value")))
 
+    script = (
+        "(function () { var v;"
+        f" try {{ v = String({expr}); }} catch (e) {{ v = 'error: ' + e; }}"
+        " window.wx.postMessage(JSON.stringify("
+        f"{{type: {json.dumps(_TEST_RESULT)}, id: {call}, value: v}}));"
+        " })();"
+    )
     web = preview.web
-    web.Bind(html2.EVT_WEBVIEW_SCRIPT_RESULT, got)
+    web.Bind(html2.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, got)
     try:
-        web.RunScriptAsync(script)
-        assert pump(lambda: bool(box), timeout=timeout), script
+        preview.run_script(script)
+        assert pump(lambda: bool(box), timeout=timeout), expr
     finally:
-        web.Unbind(html2.EVT_WEBVIEW_SCRIPT_RESULT, handler=got)
+        web.Unbind(html2.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, handler=got)
     return box[0]
 
 
@@ -60,10 +87,6 @@ def _open(frame, path: Path):
     return frame.find_view(path.resolve())
 
 
-@pytest.mark.skipif(
-    sys.platform in ("linux", "darwin"),
-    reason="results come through RunScript: WebKitGTK / WKWebView block its eval() (page CSP)",
-)
 def test_markdown_tab_switches_edit_preview_and_side_by_side(u3k, tmp_path: Path) -> None:
     p = tmp_path / "doc.md"
     body = "".join(f"Paragraph {i} zażółć.\n\n" for i in range(200))
@@ -108,10 +131,6 @@ def test_non_markdown_tab_has_no_bar(u3k, tmp_path: Path) -> None:
     assert view.page.preview is None
 
 
-@pytest.mark.skipif(
-    sys.platform in ("linux", "darwin"),
-    reason="results come through RunScript: WebKitGTK / WKWebView block its eval() (page CSP)",
-)
 def test_links_open_other_pages_in_preview_and_external_in_browser(u3k, tmp_path: Path) -> None:
     a = tmp_path / "a.md"
     b = tmp_path / "b.md"
@@ -153,10 +172,6 @@ def test_link_clicked_side_by_side_opens_side_by_side(u3k, tmp_path: Path) -> No
     assert page_b.current_layout() == "split"
 
 
-@pytest.mark.skipif(
-    sys.platform in ("linux", "darwin"),
-    reason="results come through RunScript: WebKitGTK / WKWebView block its eval() (page CSP)",
-)
 def test_help_documentation_tab_navigates_in_place_with_history(u3k) -> None:
     from untitled3000.ui.docs_viewer import DocsPage
 

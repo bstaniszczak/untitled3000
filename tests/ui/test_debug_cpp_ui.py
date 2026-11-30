@@ -2,7 +2,7 @@
 debugger UI (breakpoint margin, stop marks, panes, console, step, exit code), with the
 launch.json "build" step. Marker ``dap_integration``; skipped without clang++ / lldb-dap
 (and, on Windows, without the python310.dll LLVM's lldb needs — see
-``tests/services/dap/test_dap_lldb.py``)."""
+``tests/services/dap/test_dap_lldb.py``; on macOS, while Developer Mode is off)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from tests.lldb_helpers import skip_unless_debugging_allowed
 from tests.ui.conftest import pump
 from untitled3000.core import toolchain
 from untitled3000.core.settings import parse_settings_object
@@ -48,6 +49,7 @@ def _tools() -> tuple[str, str]:
     lldb_dap = toolchain.find_program("lldb-dap", extra_dirs=toolchain.llvm_bin_dirs())
     if clang is None or lldb_dap is None:
         pytest.skip("clang++ / lldb-dap not installed")
+    skip_unless_debugging_allowed()
     python_dir = ""
     dll = toolchain.python_dll_needed(Path(lldb_dap).parent) if IS_WINDOWS else None
     if dll is not None and toolchain.find_dll_dir(dll)[0] is None:

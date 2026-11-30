@@ -64,12 +64,12 @@ def normalize_key(key: str) -> str:
     *mods, main = _split(s)
     main = _KEY_ALIASES.get(main, main)
     if not main:
-        raise KeymapError(f"bad key: {key!r}")
+        raise KeymapError(f"bad key: {jsonc.quote(key)}")
     norm_mods = set()
     for m in mods:
         m = _MOD_ALIASES.get(m, m)
         if m not in MODIFIERS:
-            raise KeymapError(f"unknown modifier {m!r} in {key!r}")
+            raise KeymapError(f"unknown modifier {jsonc.quote(m)} in {jsonc.quote(key)}")
         norm_mods.add(m)
     return "+".join([*(m for m in MODIFIERS if m in norm_mods), main])
 

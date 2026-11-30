@@ -365,7 +365,10 @@ handshake done ≈ 0.8 s, **stopped at the first breakpoint ≈ 0.95 s** after `
   on Windows without the Python DLL: the adapter's lookup, then `U3K_TEST_LLDB_PYTHON_DIR`,
   then known bundles): breakpoint → stack → locals → watch / struct / `std::string` → lldb
   command → step / step out → exit code; condition + logpoint; stop on entry + terminate
-  kills the debuggee; attach by pid + detach keeps it running; missing program.
+  kills the debuggee; attach by pid + detach keeps it running; missing program. On macOS
+  the four that stop a program in the debugger (and the C++ GUI test) skip when
+  `DevToolsSecurity -status` says Developer Mode is disabled — lldb-dap may not control a
+  process then, and they would only time out (`tests/lldb_helpers.py`, asked once per run).
 - `tests/services/dap/test_dap_units.py` (native part) — lookup order, launch / attach
   arguments, `env: null`, errors, gdb command line and `target`, the Python DLL logic
   (monkeypatched); `test_dap_session.py` — the `build` step with the fake adapter (output,

@@ -32,7 +32,7 @@
         "min_editor_version": "0.2.0",
         "editor_version": "0.2.0.dev0"
       },
-      "expected": "needs Untitled 3000 0.2.0 or newer (this is 0.2.0-dev.0)"
+      "expected": "needs Untitled 3000 0.2.0 or newer (this is 0.2.0.dev0)"
     },
     {
       "id": "v_prefix",
@@ -41,6 +41,15 @@
         "editor_version": "0.1.0"
       },
       "expected": null
+    },
+    {
+      "id": "versions_as_written",
+      "description": "Both versions are shown as written, not normalised",
+      "input": {
+        "min_editor_version": "v1.0.0",
+        "editor_version": "0.9.0-rc.1"
+      },
+      "expected": "needs Untitled 3000 v1.0.0 or newer (this is 0.9.0-rc.1)"
     }
   ]
 }

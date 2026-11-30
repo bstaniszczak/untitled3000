@@ -36,14 +36,31 @@ def test_nested_namespaces_and_dotted_keys_mix() -> None:
     assert s.effective()["editor"] == {"font_size": 13, "tab_size": 4, "rulers": [80]}
 
 
-def test_object_values_are_replaced_whole_and_inner_dots_kept() -> None:
+def test_object_values_merge_like_effective_and_inner_dots_kept() -> None:
     d = parse_settings_object({"files": {"associations": {"*.py": "python", "*.x": "plain"}}})
-    u = parse_settings_object({"files.associations": {"*.mpy.txt": "python"}})
+    u = parse_settings_object({"files.associations": {"*.mpy.txt": "python", "*.x": "c"}})
     s = Settings()
     s.set_layer("default", d)
     assert s.get("files.associations") == {"*.py": "python", "*.x": "plain"}
     s.set_layer("user", u)
-    assert s.get("files.associations") == {"*.mpy.txt": "python"}
+    merged = {"*.py": "python", "*.x": "c", "*.mpy.txt": "python"}
+    assert s.get("files.associations") == merged
+    assert s.get("files") == {"associations": merged} == s.effective()["files"]
+    s.get("files.associations")["*.py"] = "changed"  # a copy: the layers stay as they are
+    assert s.get("files.associations") == merged
+
+
+def test_non_object_values_replace_objects_and_namespaces() -> None:
+    s = Settings()
+    s.set_layer("default", parse_settings_object({"a": {"b": {"x": 1}, "c": [1, 2]}}))
+    s.set_layer("user", parse_settings_object({"a.c": [3], "a.b": None}))
+    assert s.get("a.c") == [3]
+    assert s.get("a.b") is None and s.has("a.b")
+    s.set_layer("user", parse_settings_object({"a": 5}))
+    assert s.get("a") == 5
+    assert s.get("a.b", "missing") == "missing" and not s.has("a.b")  # as in effective()
+    s.set_layer("project", parse_settings_object({"a.b": {"y": 2}}))
+    assert s.get("a.b") == {"y": 2} == s.effective()["a"]["b"]
 
 
 def test_syntax_sections_nested() -> None:

@@ -250,6 +250,43 @@
       }
     },
     {
+      "id": "dev_glued_number_is_not_dev",
+      "description": "Only a first identifier that is exactly dev marks a development version",
+      "input": {
+        "text": "1.0.0-dev3"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 0,
+        "patch": 0,
+        "pre": [
+          "dev3"
+        ],
+        "build": [],
+        "is_prerelease": true,
+        "is_development": false,
+        "text": "1.0.0-dev3"
+      }
+    },
+    {
+      "id": "dev_alone",
+      "input": {
+        "text": "1.0.0-dev"
+      },
+      "expected": {
+        "major": 1,
+        "minor": 0,
+        "patch": 0,
+        "pre": [
+          "dev"
+        ],
+        "build": [],
+        "is_prerelease": true,
+        "is_development": true,
+        "text": "1.0.0-dev"
+      }
+    },
+    {
       "id": "err_two_parts",
       "input": {
         "text": "1.2"

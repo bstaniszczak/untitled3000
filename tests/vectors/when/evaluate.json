@@ -1,5 +1,5 @@
 {
-  "description": "when clauses: identifiers are context keys (missing → null, falsy); ! && || and parentheses; == / != compare with a literal ('str', \"str\", number, true, false). ! applies to the comparison after it (!a == 1 is !(a == 1)). Truthiness: false, null, 0, \"\" and empty arrays / objects are false. Empty or null clause → true. Result: true / false, or {error: syntax}.",
+  "description": "when clauses: identifiers are context keys (missing → null, falsy); ! && || and parentheses; == / != compare with a literal ('str', \"str\", number, true, false) as JSON values: a bool equals only a bool (true == 1 is false), a number a number of the same value (2 == 2.0), a string a string; != is the negation. ! applies to the comparison after it (!a == 1 is !(a == 1)). Truthiness: false, null, 0, \"\" and empty arrays / objects are false. Empty or null clause → true. Result: true / false, or {error: syntax}.",
   "cases": [
     {
       "id": "empty",
@@ -712,6 +712,139 @@
         "context": {}
       },
       "expected": true
+    },
+    {
+      "id": "bool_is_not_number_one",
+      "description": "true and 1 are different JSON values",
+      "input": {
+        "when": "flag == 1",
+        "context": {
+          "flag": true,
+          "off": false,
+          "one": 1,
+          "zero": 0
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "bool_neq_number_one",
+      "input": {
+        "when": "flag != 1",
+        "context": {
+          "flag": true,
+          "off": false,
+          "one": 1,
+          "zero": 0
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "number_one_is_not_true",
+      "input": {
+        "when": "one == true",
+        "context": {
+          "flag": true,
+          "off": false,
+          "one": 1,
+          "zero": 0
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "number_one_neq_true",
+      "input": {
+        "when": "one != true",
+        "context": {
+          "flag": true,
+          "off": false,
+          "one": 1,
+          "zero": 0
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "false_is_not_zero",
+      "input": {
+        "when": "off == 0",
+        "context": {
+          "flag": true,
+          "off": false,
+          "one": 1,
+          "zero": 0
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "zero_is_not_false",
+      "input": {
+        "when": "zero == false",
+        "context": {
+          "flag": true,
+          "off": false,
+          "one": 1,
+          "zero": 0
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "zero_neq_false",
+      "input": {
+        "when": "zero != false",
+        "context": {
+          "flag": true,
+          "off": false,
+          "one": 1,
+          "zero": 0
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "literal_true_is_not_one",
+      "description": "A literal on the left compares the same way",
+      "input": {
+        "when": "true == 1",
+        "context": {
+          "flag": true,
+          "off": false,
+          "one": 1,
+          "zero": 0
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "bool_eq_bool",
+      "input": {
+        "when": "off == false && flag != false",
+        "context": {
+          "flag": true,
+          "off": false,
+          "one": 1,
+          "zero": 0
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "missing_is_not_false",
+      "description": "A missing key is null, which is not false",
+      "input": {
+        "when": "missing == false",
+        "context": {
+          "flag": true,
+          "off": false,
+          "one": 1,
+          "zero": 0
+        }
+      },
+      "expected": false
     }
   ]
 }

@@ -1,5 +1,5 @@
 {
-  "description": "plugin.json validation. A valid manifest → its parsed contents (keys normalised, setting_defaults as a tree under the plugin's name, unknown keys as warnings); an invalid one → problems: every problem found, in order, with its message (quoted values are shown as in the messages, between single quotes).",
+  "description": "plugin.json validation. A valid manifest → its parsed contents (keys normalised, setting_defaults as a tree under the plugin's name, unknown keys as warnings); an invalid one → problems: every problem found, in order, with its message (keys and values are shown as they are written in JSON: \"name\": \"Bad Name\", true, null; one problem per wrong value).",
   "cases": [
     {
       "id": "full",
@@ -280,8 +280,8 @@
           }
         ],
         "warnings": [
-          "unknown key 'homepage' ignored",
-          "unknown contribution 'themes' ignored"
+          "unknown key \"homepage\" ignored",
+          "unknown contribution \"themes\" ignored"
         ]
       }
     },
@@ -333,9 +333,9 @@
       },
       "expected": {
         "problems": [
-          "'name' '' must be lower case letters, digits and _ (starting with a letter)",
-          "'version' '' is not a semantic version (x.y.z)",
-          "'entry' '' must look like 'module:function'"
+          "\"name\": \"\" must be lower case letters, digits and _ (starting with a letter)",
+          "\"version\": \"\" is not a semantic version (x.y.z)",
+          "\"entry\": \"\" must look like \"module:function\""
         ]
       }
     },
@@ -411,16 +411,16 @@
       },
       "expected": {
         "problems": [
-          "'name' 'Bad Name' must be lower case letters, digits and _ (starting with a letter)",
-          "'version' 'one' is not a semantic version (x.y.z)",
-          "'entry' 'nope' must look like 'module:function'",
-          "unknown activation event 'x' (on_startup, on_command:<id>, on_syntax:<name>)",
-          "commands[2]: id 'NoDot' must look like 'area.verb_object'",
-          "commands[2]: 'kind' must be one of application, window, text",
-          "keymap[1]: unknown modifier 'hyper' in 'hyper+x'",
-          "settings['Bad Key']: key must be lower case words separated by dots",
-          "settings['nodefault']: must be an object with a \"default\" (and a \"description\")",
-          "menu[1]: needs 'menu' (e.g. \"Edit\") and 'command'"
+          "\"name\": \"Bad Name\" must be lower case letters, digits and _ (starting with a letter)",
+          "\"version\": \"one\" is not a semantic version (x.y.z)",
+          "\"entry\": \"nope\" must look like \"module:function\"",
+          "unknown activation event \"x\" (on_startup, on_command:<id>, on_syntax:<name>)",
+          "commands[2]: \"id\": \"NoDot\" must look like \"area.verb_object\"",
+          "commands[2]: \"kind\": \"weird\" must be one of application, window, text",
+          "keymap[1]: unknown modifier \"hyper\" in \"hyper+x\"",
+          "settings[\"Bad Key\"]: key must be lower case words separated by dots",
+          "settings[\"nodefault\"]: must be an object with a \"default\" (and a \"description\")",
+          "menu[1]: needs \"menu\" (e.g. \"Edit\") and \"command\""
         ]
       }
     },
@@ -482,8 +482,8 @@
       },
       "expected": {
         "problems": [
-          "commands[2]: duplicate command id 'demo.go'",
-          "keymap[0]: unexpected end of 'editor_focus &&'"
+          "commands[2]: duplicate command id \"demo.go\"",
+          "keymap[0]: missing a context key, a value or \"(\" at the end of \"editor_focus &&\""
         ]
       }
     },
@@ -498,7 +498,7 @@
       },
       "expected": {
         "problems": [
-          "'name' '9lives' must be lower case letters, digits and _ (starting with a letter)"
+          "\"name\": \"9lives\" must be lower case letters, digits and _ (starting with a letter)"
         ]
       }
     },
@@ -513,7 +513,7 @@
       },
       "expected": {
         "problems": [
-          "'name' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' must be lower case letters, digits and _ (starting with a letter)"
+          "\"name\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" must be lower case letters, digits and _ (starting with a letter)"
         ]
       }
     },
@@ -554,8 +554,7 @@
       },
       "expected": {
         "problems": [
-          "'name' must be a string",
-          "'name' '' must be lower case letters, digits and _ (starting with a letter)"
+          "\"name\" must be a string, not 5"
         ]
       }
     },
@@ -649,7 +648,7 @@
       },
       "expected": {
         "problems": [
-          "'entry' 'a.b' must look like 'module:function'"
+          "\"entry\": \"a.b\" must look like \"module:function\""
         ]
       }
     },
@@ -665,7 +664,7 @@
       },
       "expected": {
         "problems": [
-          "'min_editor_version' 'soon' is not a semantic version"
+          "\"min_editor_version\": \"soon\" is not a semantic version"
         ]
       }
     },
@@ -681,7 +680,7 @@
       },
       "expected": {
         "problems": [
-          "'activation' must be a list of strings"
+          "\"activation\" must be a list of strings"
         ]
       }
     },
@@ -715,7 +714,7 @@
       },
       "expected": {
         "problems": [
-          "'contributes' must be an object"
+          "\"contributes\" must be an object"
         ]
       }
     },
@@ -736,10 +735,10 @@
       },
       "expected": {
         "problems": [
-          "'contributes.commands' must be a list",
-          "'contributes.keymap' must be a list",
-          "'contributes.settings' must be an object",
-          "'contributes.menu' must be a list"
+          "\"contributes.commands\" must be a list",
+          "\"contributes.keymap\" must be a list",
+          "\"contributes.settings\" must be an object",
+          "\"contributes.menu\" must be a list"
         ]
       }
     },
@@ -776,10 +775,10 @@
       "expected": {
         "problems": [
           "commands[0]: must be an object",
-          "commands[1]: 'title' must be a string",
-          "commands[1]: 'description' must be a string",
-          "commands[1]: 'when' must be a string",
-          "commands[2]: expected token in 'a == '"
+          "commands[1]: \"title\" must be a string, not 1",
+          "commands[1]: \"description\" must be a string, not 2",
+          "commands[1]: \"when\" must be a string, not 3",
+          "commands[2]: missing a value after \"==\" (a 'string', a number, true or false) in \"a == \""
         ]
       }
     },
@@ -822,10 +821,10 @@
       "expected": {
         "problems": [
           "keymap[0]: must be an object",
-          "keymap[1]: 'keys' must be a non-empty list of strings",
-          "keymap[2]: 'command' is missing",
-          "keymap[3]: 'args' must be an object",
-          "keymap[4]: bad key: 'ctrl+'"
+          "keymap[1]: \"keys\" must be a non-empty list of strings",
+          "keymap[2]: \"command\" is missing",
+          "keymap[3]: \"args\" must be an object, not []",
+          "keymap[4]: bad key: \"ctrl+\""
         ]
       }
     },
@@ -859,9 +858,9 @@
       },
       "expected": {
         "problems": [
-          "settings['Bad']: key must be lower case words separated by dots",
-          "settings['x']: must be an object with a \"default\" (and a \"description\")",
-          "settings['y']: 'description' must be a string"
+          "settings[\"Bad\"]: key must be lower case words separated by dots",
+          "settings[\"x\"]: must be an object with a \"default\" (and a \"description\")",
+          "settings[\"y\"]: \"description\" must be a string, not 7"
         ]
       }
     },
@@ -949,9 +948,131 @@
       "expected": {
         "problems": [
           "menu[0]: must be an object",
-          "menu[1]: needs 'menu' (e.g. \"Edit\") and 'command'",
-          "menu[2]: 'args' must be an object",
-          "menu[2]: 'caption' must be a string"
+          "menu[1]: needs \"menu\" (e.g. \"Edit\") and \"command\"",
+          "menu[2]: \"args\" must be an object, not []",
+          "menu[2]: \"caption\" must be a string, not 5"
+        ]
+      }
+    },
+    {
+      "id": "version_and_entry_not_strings",
+      "description": "A value of the wrong type is one problem, shown as JSON (true, not True)",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": true,
+          "entry": 3
+        }
+      },
+      "expected": {
+        "problems": [
+          "\"version\" must be a string, not true",
+          "\"entry\" must be a string, not 3"
+        ]
+      }
+    },
+    {
+      "id": "json_quoting_in_messages",
+      "description": "Values are quoted as in JSON, whatever quotes they contain",
+      "input": {
+        "manifest": {
+          "name": "it's",
+          "version": "1.0.0",
+          "entry": "say \"hi\""
+        }
+      },
+      "expected": {
+        "problems": [
+          "\"name\": \"it's\" must be lower case letters, digits and _ (starting with a letter)",
+          "\"entry\": \"say \\\"hi\\\"\" must look like \"module:function\""
+        ]
+      }
+    },
+    {
+      "id": "wrong_types_in_contributions",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "min_editor_version": false,
+          "contributes": {
+            "commands": [
+              {
+                "id": 7
+              },
+              {
+                "id": "demo.a",
+                "kind": "bogus"
+              }
+            ],
+            "keymap": [
+              {
+                "keys": [
+                  "ctrl+x"
+                ],
+                "command": null
+              }
+            ],
+            "menu": [
+              {
+                "menu": 1,
+                "command": "demo.a"
+              },
+              {
+                "menu": "Edit",
+                "command": []
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "\"min_editor_version\": false is not a semantic version",
+          "commands[0]: \"id\" must be a string, not 7",
+          "commands[1]: \"kind\": \"bogus\" must be one of application, window, text",
+          "keymap[0]: \"command\" must be a string, not null",
+          "menu[0]: \"menu\" must be a string, not 1",
+          "menu[1]: \"command\" must be a string, not []"
+        ]
+      }
+    },
+    {
+      "id": "when_errors_say_what_is_missing",
+      "input": {
+        "manifest": {
+          "name": "demo",
+          "version": "1.0.0",
+          "entry": "pkg.mod:run",
+          "contributes": {
+            "commands": [
+              {
+                "id": "demo.a",
+                "when": "a != "
+              },
+              {
+                "id": "demo.b",
+                "when": "a == b"
+              },
+              {
+                "id": "demo.c",
+                "when": "(a"
+              },
+              {
+                "id": "demo.d",
+                "when": "&& a"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "commands[0]: missing a value after \"!=\" (a 'string', a number, true or false) in \"a != \"",
+          "commands[1]: expected a value after \"==\" (a 'string', a number, true or false), got \"b\" in \"a == b\"",
+          "commands[2]: expected \")\" in \"(a\"",
+          "commands[3]: expected a context key, a value or \"(\", got \"&&\" in \"&& a\""
         ]
       }
     }

@@ -7,7 +7,10 @@ never imports the editor::
 
 It answers from a scripted *state file* and records every call (argv, stdin, the request
 body / GraphQL variables, cwd, a few environment variables) as JSON lines, so tests can
-assert exact requests. :class:`FakeForgeCli` writes the state and reads the calls:
+assert exact requests. The editor runs many fake processes at once, so a record is appended
+under a lock file: appends are not atomic on Windows (the C runtime seeks to the end, then
+writes), and records of concurrent calls would overwrite or garble each other.
+:class:`FakeForgeCli` writes the state and reads the calls:
 
 .. code-block:: python
 
@@ -207,7 +210,8 @@ class FakeForgeCli:
         if not self.calls_path.exists():
             return []
         out: list[dict[str, Any]] = []
-        for line in self.calls_path.read_text(encoding="utf-8").splitlines():
+        text = self.calls_path.read_text(encoding="utf-8")
+        for line in text.split("\n")[:-1]:  # the last piece: "" or a line being written
             if line.strip():
                 c = json.loads(line)
                 if key is None or str(c.get("key", "")).startswith(key):
@@ -957,9 +961,15 @@ def main(argv: list[str]) -> int:
         else:
             rc = _command(state, args, record)
     finally:
-        with open(state["calls"], "a", encoding="utf-8") as f:
-            f.write(json.dumps(record) + "\n")
+        _append_record(state, state_path, record)
     return rc
+
+
+def _append_record(state: dict[str, Any], state_path: Path, record: dict[str, Any]) -> None:
+    """Append ``record`` as one line, one process at a time (see the module doc)."""
+    line = (json.dumps(record) + "\n").encode("utf-8")
+    with _Lock(state_path.with_suffix(".calls.lock")), open(state["calls"], "ab") as f:
+        f.write(line)
 
 
 def _api(

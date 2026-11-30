@@ -168,6 +168,23 @@
         "b": "1.0.0-alpha"
       },
       "expected": 1
+    },
+    {
+      "id": "dev_glued_number_is_text",
+      "description": "dev3 is not the identifier dev: it compares as text, after alpha",
+      "input": {
+        "a": "1.0.0-dev3",
+        "b": "1.0.0-alpha"
+      },
+      "expected": 1
+    },
+    {
+      "id": "dev_alone_before_alpha",
+      "input": {
+        "a": "1.0.0-dev",
+        "b": "1.0.0-alpha"
+      },
+      "expected": -1
     }
   ]
 }

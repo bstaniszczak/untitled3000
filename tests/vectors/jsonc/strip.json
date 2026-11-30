@@ -35,6 +35,14 @@
         "text": "[1, 2]"
       },
       "expected": "[1, 2]"
+    },
+    {
+      "id": "lone_commas_kept",
+      "description": "A comma with no element before it is not trailing: it stays, so the JSON parser reports it",
+      "input": {
+        "text": "[,] {,} [1,,] {\"a\": ,}"
+      },
+      "expected": "[,] {,} [1,,] {\"a\": ,}"
     }
   ]
 }

@@ -31,8 +31,13 @@ A dotted key at the top level means the same and can be mixed with namespaces:
 `{ "editor.font_size": 13 }`. Only keys you set override the defaults — the rest of a
 namespace still comes from lower layers.
 
-Settings whose value is an object (e.g. `files.associations`) are replaced **as a whole**
-by a higher layer; their own keys may contain dots (`"*.mpy.txt": "python"`).
+Settings whose value is an object (e.g. `files.associations`, `lsp.servers`,
+`terminal.profiles`) **merge key by key** with the lower layers, like namespaces: your
+`"files.associations": {"*.mpy.txt": "python"}` adds one association and keeps the others,
+and `"lsp.servers": {"ruff": {"enabled": false}}` changes one field of one server. Their own
+keys may contain dots (`"*.mpy.txt": "python"`). Any other value — a list such as
+`editor.rulers` or `claude.prompt_presets`, a string, a number, `null` — replaces the lower
+layers' value as a whole.
 
 ## Per-syntax settings
 

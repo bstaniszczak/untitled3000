@@ -1,5 +1,5 @@
 {
-  "description": "Layered lookup. Layers: default and user (settings files), user_syntax (<config>/syntax/<name>.jsonc, merged over the user file's syntax.<name>), project (a project.json: its settings and syntax objects), plugins (setting defaults contributed by plugins). get(key, syntax) takes the first layer that has the key, highest priority first: project[syntax], project, user[syntax], default[syntax], user, plugins, default — so a syntax-specific default beats a general user value; without a syntax only project, user, plugins, default. A value found is used whole (an object is not merged with lower layers); null is a value. Queries: {key, syntax} → {has, value} (value null when missing) or {effective: true, syntax} → the deep-merged tree as seen through the chain. Settings are a tree of namespaces addressed by dotted keys; in a file a top-level dotted key (\"editor.font_size\": 11) is merged into the tree, dotted keys inside objects stay as they are, and a \"syntax\" object holds per-syntax trees.",
+  "description": "Layered lookup. Layers: default and user (settings files), user_syntax (<config>/syntax/<name>.jsonc, merged over the user file's syntax.<name>), project (a project.json: its settings and syntax objects), plugins (setting defaults contributed by plugins). get(key, syntax) takes the first layer that has the key, highest priority first: project[syntax], project, user[syntax], default[syntax], user, plugins, default — so a syntax-specific default beats a general user value; without a syntax only project, user, plugins, default. An object is deep-merged over every layer that has one, key by key (get returns the value at that key in the effective tree, so get of a namespace is the merged namespace); any other value (a list, a string, null) of a higher layer replaces the lower layers' value, objects included, and a non-object at a prefix of the key hides the lower layers' values below it; null is a value. Queries: {key, syntax} → {has, value} (value null when missing) or {effective: true, syntax} → the deep-merged tree as seen through the chain. Settings are a tree of namespaces addressed by dotted keys; in a file a top-level dotted key (\"editor.font_size\": 11) is merged into the tree, dotted keys inside objects stay as they are, and a \"syntax\" object holds per-syntax trees.",
   "cases": [
     {
       "id": "resolution_order",
@@ -320,8 +320,8 @@
       ]
     },
     {
-      "id": "object_value_replaced_whole",
-      "description": "get returns the highest layer's object as is; the effective tree merges objects",
+      "id": "object_value_merged",
+      "description": "get merges the layers' objects key by key, as the effective tree does; a namespace is the merged namespace",
       "input": {
         "default": {
           "files": {
@@ -333,7 +333,8 @@
         },
         "user": {
           "files.associations": {
-            "*.mpy.txt": "python"
+            "*.mpy.txt": "python",
+            "*.x": "c"
           }
         },
         "queries": [
@@ -352,6 +353,8 @@
         {
           "has": true,
           "value": {
+            "*.py": "python",
+            "*.x": "c",
             "*.mpy.txt": "python"
           }
         },
@@ -359,6 +362,8 @@
           "has": true,
           "value": {
             "associations": {
+              "*.py": "python",
+              "*.x": "c",
               "*.mpy.txt": "python"
             }
           }
@@ -367,10 +372,224 @@
           "files": {
             "associations": {
               "*.py": "python",
-              "*.x": "plain",
+              "*.x": "c",
               "*.mpy.txt": "python"
             }
           }
+        }
+      ]
+    },
+    {
+      "id": "nested_objects_merged_with_syntax",
+      "description": "objects merge recursively through the whole chain, per-syntax layers included",
+      "input": {
+        "default": {
+          "lsp": {
+            "servers": {
+              "a": {
+                "command": [
+                  "a"
+                ],
+                "languages": [
+                  "python"
+                ],
+                "settings": {
+                  "x": {
+                    "mode": "standard",
+                    "n": 1
+                  }
+                }
+              },
+              "b": {
+                "command": [
+                  "b"
+                ],
+                "languages": [
+                  "python"
+                ]
+              }
+            }
+          }
+        },
+        "user": {
+          "lsp.servers": {
+            "a": {
+              "settings": {
+                "x": {
+                  "mode": "strict"
+                }
+              }
+            },
+            "c": {
+              "command": [
+                "c"
+              ],
+              "languages": [
+                "c"
+              ]
+            }
+          }
+        },
+        "project": {
+          "settings": {
+            "lsp.servers.b.enabled": false
+          },
+          "syntax": {
+            "python": {
+              "lsp": {
+                "servers": {
+                  "a": {
+                    "env": {
+                      "K": "1"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "queries": [
+          {
+            "key": "lsp.servers"
+          },
+          {
+            "key": "lsp.servers.a",
+            "syntax": "python"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": {
+            "a": {
+              "command": [
+                "a"
+              ],
+              "languages": [
+                "python"
+              ],
+              "settings": {
+                "x": {
+                  "mode": "strict",
+                  "n": 1
+                }
+              }
+            },
+            "b": {
+              "command": [
+                "b"
+              ],
+              "languages": [
+                "python"
+              ],
+              "enabled": false
+            },
+            "c": {
+              "command": [
+                "c"
+              ],
+              "languages": [
+                "c"
+              ]
+            }
+          }
+        },
+        {
+          "has": true,
+          "value": {
+            "command": [
+              "a"
+            ],
+            "languages": [
+              "python"
+            ],
+            "settings": {
+              "x": {
+                "mode": "strict",
+                "n": 1
+              }
+            },
+            "env": {
+              "K": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "non_object_replaces_object",
+      "description": "a list, a string or null of a higher layer replaces a lower layer's object (and an object replaces a lower non-object); a non-object at a prefix of the key hides the values below it",
+      "input": {
+        "default": {
+          "a": {
+            "obj": {
+              "x": 1
+            },
+            "list": [
+              1,
+              2
+            ],
+            "s": "text"
+          },
+          "n": {
+            "deep": {
+              "k": 1
+            }
+          }
+        },
+        "user": {
+          "a.obj": null,
+          "a.list": [
+            3
+          ],
+          "a.s": {
+            "y": 2
+          },
+          "n": 5
+        },
+        "queries": [
+          {
+            "key": "a.obj"
+          },
+          {
+            "key": "a.list"
+          },
+          {
+            "key": "a.s"
+          },
+          {
+            "key": "n"
+          },
+          {
+            "key": "n.deep"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": null
+        },
+        {
+          "has": true,
+          "value": [
+            3
+          ]
+        },
+        {
+          "has": true,
+          "value": {
+            "y": 2
+          }
+        },
+        {
+          "has": true,
+          "value": 5
+        },
+        {
+          "has": false,
+          "value": null
         }
       ]
     },

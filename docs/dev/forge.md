@@ -397,8 +397,10 @@ line per host).
 `services/forge/fake.py` is a **standard-library-only script**: `python -I fake.py
 <state.json> <args…>` behaves like `gh` / `glab` for the commands we use, answering from a
 scripted state file and appending every call (argv, stdin, parsed body / GraphQL variables,
-cwd, selected env vars) to a JSON-lines file. `FakeForgeCli` writes the state and reads the
-calls:
+cwd, selected env vars) to a JSON-lines file — under a lock file, because the editor runs
+many fake processes at once and appends are not atomic on Windows (unlocked, records of
+concurrent calls overwrote or garbled each other, and a test waited in vain for a call that
+was made). `FakeForgeCli` writes the state and reads the calls (complete lines only):
 
 ```python
 fake = FakeForgeCli(tmp_path, "gh").login("github.com", "alice")

@@ -116,7 +116,7 @@ def test_invalid_manifest_leaves_nothing_behind(
     r.publish("1.0.0")  # a valid version, the rest stays broken
     with pytest.raises(PluginInstallError, match="invalid plugin") as e:
         run(manager.install(r.url))
-    assert "'entry'" in str(e.value)
+    assert '"entry"' in str(e.value)
     assert leftovers(plugins_dir) == []  # the staging clone is gone too
 
 

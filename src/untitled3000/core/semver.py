@@ -15,8 +15,10 @@ Ordering follows semver §11: numeric core, then a pre-release sorts *before* it
 pre-release identifiers compare numerically when both are numbers, else as text, a numeric
 identifier sorts before a text one, and a longer list wins when the common part is equal.
 Build metadata never affects ordering (or equality). One exception, as in PEP 440: a
-pre-release that starts with ``dev`` sorts before every other pre-release of the same core
-(``1.0.0-dev.3`` < ``1.0.0-alpha`` < ``1.0.0-rc.1`` < ``1.0.0``).
+pre-release whose first identifier is exactly ``dev`` (``-dev``, ``-dev.3``) sorts before
+every other pre-release of the same core (``1.0.0-dev.3`` < ``1.0.0-alpha`` <
+``1.0.0-rc.1`` < ``1.0.0``). Other identifiers that merely start with ``dev`` (``-devel``,
+``-dev3``) are plain text and compare as such.
 """
 
 from __future__ import annotations
@@ -56,7 +58,8 @@ class Version:
 
     @property
     def is_development(self) -> bool:
-        """A development version (``-dev…`` / PEP 440 ``.devN``): a build between releases."""
+        """A development version (first pre-release identifier exactly ``dev``: ``-dev``,
+        ``-dev.N``, PEP 440 ``.devN``): a build between releases."""
         return bool(self.pre) and self.pre[0] == DEV
 
     def _key(self) -> tuple[object, ...]:

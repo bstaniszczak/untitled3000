@@ -5,7 +5,8 @@ The programs are built once per module into a temp folder with ``clang++ -g -O0`
 Windows: the MSVC target, i.e. CodeView debug info in a PDB, what CMake + clang produce by
 default). On Windows LLVM's lldb needs ``python310.dll`` (``docs/dev/debugger.md``): the
 tests use the adapter's own lookup, then ``U3K_TEST_LLDB_PYTHON_DIR``, and skip when neither
-finds it.
+finds it. On macOS the tests that run a program under the debugger skip when Developer Mode is
+off (``DevToolsSecurity -status``: lldb-dap could not launch or attach, they would time out).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from pathlib import Path
 
 import pytest
 from dap_helpers import Recorder, wait_until
+from tests.lldb_helpers import skip_unless_debugging_allowed
 
 from untitled3000.core import toolchain
 from untitled3000.core.breakpoints import BreakpointStore
@@ -136,6 +138,12 @@ def tools(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, DebugSettings
 pytestmark = pytest.mark.dap_integration
 
 
+@pytest.fixture
+def debugging_allowed() -> None:
+    """For the tests that stop a program in the debugger (not noDebug runs, not errors)."""
+    skip_unless_debugging_allowed()
+
+
 def _start(m: DebugManager, root: Path, store: BreakpointStore, config: LaunchConfig) -> int:
     m.set_all_breakpoints(store.snapshot())
     return m.start(config, LaunchVariables(str(root), None)).result(TIMEOUT)
@@ -145,6 +153,7 @@ def _output(rec: Recorder, sid: int) -> str:
     return "".join(e.output for e in rec.of(OutputEvent) if e.session_id == sid)
 
 
+@pytest.mark.usefixtures("debugging_allowed")
 def test_breakpoint_variables_evaluate_step_exit_code(
     make_manager: MakeManager, recorder: Recorder, tools: tuple[Path, DebugSettings]
 ) -> None:
@@ -210,6 +219,7 @@ def test_breakpoint_variables_evaluate_step_exit_code(
     print(f"\n[lldb-dap] stopped at breakpoint {t_stop:.2f}s, step {t_step * 1000:.0f} ms")
 
 
+@pytest.mark.usefixtures("debugging_allowed")
 def test_conditional_breakpoint_and_logpoint(
     make_manager: MakeManager, recorder: Recorder, tools: tuple[Path, DebugSettings]
 ) -> None:
@@ -245,6 +255,7 @@ def test_run_without_debugging_ignores_breakpoints(
     assert "total=30" in _output(recorder, sid)
 
 
+@pytest.mark.usefixtures("debugging_allowed")
 def test_stop_on_entry_and_terminate(
     make_manager: MakeManager, recorder: Recorder, tools: tuple[Path, DebugSettings]
 ) -> None:
@@ -277,6 +288,7 @@ def _alive(pid: int) -> bool:
     return True
 
 
+@pytest.mark.usefixtures("debugging_allowed")
 def test_attach_by_pid_then_detach(
     make_manager: MakeManager, recorder: Recorder, tools: tuple[Path, DebugSettings]
 ) -> None:

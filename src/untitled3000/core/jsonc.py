@@ -1,7 +1,9 @@
 """Tolerant JSON reader: ``//`` and ``/* */`` comments and trailing commas.
 
 Comments are replaced by spaces (newlines kept) and trailing commas by a space, so error
-positions reported by :mod:`json` still match the original text.
+positions reported by :mod:`json` still match the original text. A trailing comma is one
+that follows an element (``[1,]``, ``{"a": 1,}``); a comma with no element before it
+(``[,]``, ``{,}``, the second one of ``[1,,]``) is kept and is an error, as in JSON.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ def strip_jsonc(text: str) -> str:
     i = 0
     in_str = False
     last_comma: int | None = None  # index of a comma that may turn out to be trailing
+    after_element = False  # the last token was a value (not "[", "{", "," or ":")
     while i < n:
         c = text[i]
         if in_str:
@@ -41,6 +44,7 @@ def strip_jsonc(text: str) -> str:
         if c == '"':
             in_str = True
             last_comma = None
+            after_element = True
             i += 1
             continue
         if c == "/" and i + 1 < n and text[i + 1] == "/":
@@ -60,13 +64,17 @@ def strip_jsonc(text: str) -> str:
             i = j + 2
             continue
         if c == ",":
-            last_comma = i
+            # only a comma right after an element may be trailing; a lone one stays (an error)
+            last_comma = i if after_element else None
+            after_element = False
         elif c in "}]":
             if last_comma is not None:
                 out[last_comma] = " "
             last_comma = None
+            after_element = True
         elif not c.isspace():
             last_comma = None
+            after_element = c not in "[{:"
         i += 1
     return "".join(out)
 
@@ -95,6 +103,12 @@ def loads(text: str, *, source: str | None = None) -> Any:
 
 def load(path: Path) -> Any:
     return loads(path.read_text(encoding="utf-8-sig"), source=str(path))
+
+
+def quote(value: Any) -> str:
+    """``value`` as it is written in JSON, on one line (``"text"``, ``true``, ``null``, ``3``):
+    how messages show the values they are about."""
+    return json.dumps(value, ensure_ascii=False, default=str)
 
 
 def dumps(value: Any) -> str:

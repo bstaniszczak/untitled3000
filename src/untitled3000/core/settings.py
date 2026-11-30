@@ -3,9 +3,13 @@
 Settings are a tree of namespaces: ``{"editor": {"font_size": 11}}``. Keys are addressed with
 dotted paths: ``get("editor.font_size")``. In files, a *top-level* dotted key
 (``"editor.font_size": 11``) is accepted too and merged into the tree, so both styles mix.
-Dotted keys *inside* objects are not split, and an object reached by a full key path is a
-plain value (e.g. ``files.associations = {"*.py": "python"}``): a higher layer replaces it
-as a whole.
+Dotted keys *inside* objects are not split (``files.associations = {"*.mpy.txt": "python"}``
+has one key ``*.mpy.txt``).
+
+Objects merge across layers, key by key and recursively: ``get("files.associations")`` is
+the deep merge of every layer's object, exactly the value at that key in :meth:`effective`;
+``get("files")`` is the merged namespace. Any other value (a list, a string, ``null``) of a
+higher layer replaces the lower layers' value as a whole, and replaces an object too.
 
 Resolution chain for ``get(key, syntax=s)``, lowest to highest priority:
 
@@ -40,6 +44,7 @@ log = logging.getLogger(__name__)
 
 LAYERS = ("default", "plugins", "user", "project")
 _MISSING = object()
+_SHADOWED = object()
 
 
 Tree = dict[str, Any]
@@ -50,6 +55,19 @@ def lookup(tree: Tree, key: str) -> Any:
     node: Any = tree
     for part in key.split("."):
         if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
+
+
+def _lookup_parts(tree: Tree, parts: list[str]) -> Any:
+    """Like :func:`lookup`; ``_SHADOWED`` when a proper prefix of the path holds a value
+    that is not an object."""
+    node: Any = tree
+    for part in parts:
+        if not isinstance(node, dict):
+            return _SHADOWED
+        if part not in node:
             return _MISSING
         node = node[part]
     return node
@@ -149,14 +167,37 @@ class Settings:
         ]
 
     def get(self, key: str, default: Any = None, *, syntax: str | None = None) -> Any:
-        for layer in reversed(self._chain(syntax)):
-            v = lookup(layer, key)
-            if v is not _MISSING:
-                return v
-        return default
+        """The value at ``key`` in :meth:`effective` (``default`` when missing): objects are
+        deep-merged over the layers (a fresh copy), any other value is the highest layer's."""
+        v = self._resolve(key, syntax)
+        return default if v is _MISSING else v
 
     def has(self, key: str, *, syntax: str | None = None) -> bool:
-        return any(lookup(layer, key) is not _MISSING for layer in self._chain(syntax))
+        return self._resolve(key, syntax) is not _MISSING
+
+    def _resolve(self, key: str, syntax: str | None) -> Any:
+        # Highest layer first; stop at the first value that is not an object (it replaces
+        # everything below) or at a layer whose value at a prefix of ``key`` is not an object
+        # (it replaces the whole namespace there, as in :meth:`effective`).
+        parts = key.split(".")
+        found: list[Tree] = []
+        for layer in reversed(self._chain(syntax)):
+            v = _lookup_parts(layer, parts)
+            if v is _MISSING:
+                continue
+            if v is _SHADOWED:
+                break
+            if not isinstance(v, dict):
+                if not found:
+                    return v
+                break
+            found.append(v)
+        if not found:
+            return _MISSING
+        out: Tree = {}
+        for v in reversed(found):
+            deep_merge(out, v)
+        return out
 
     def effective(self, *, syntax: str | None = None) -> Tree:
         """Deep-merged settings tree as seen through the chain."""

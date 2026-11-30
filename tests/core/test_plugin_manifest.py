@@ -89,16 +89,16 @@ def test_every_problem_is_reported_at_once() -> None:
         parse_manifest(obj)
     text = " | ".join(e.value.problems)
     for fragment in (
-        "'name'",
-        "'version'",
-        "'entry'",
+        '"name"',
+        '"version"',
+        '"entry"',
         "unknown activation event",
         "NoDot",
-        "'kind'",
+        '"kind"',
         "hyper",
         "Bad Key",
         "nodefault",
-        "needs 'menu'",
+        'needs "menu"',
     ):
         assert fragment in text, fragment
 
@@ -147,7 +147,7 @@ def test_load_and_validate_dir(tmp_path: Path) -> None:
     (d / "pkg" / "mod" / "__init__.py").write_text("")
     assert entry_file(d, m) == d / "pkg" / "mod" / "__init__.py"
     assert validate_plugin_dir(d, editor_version="0.0.1").name == "demo"
-    with pytest.raises(ManifestError, match="expected 'other'"):
+    with pytest.raises(ManifestError, match='expected "other"'):
         validate_plugin_dir(d, editor_version="0.0.1", expected_name="other")
 
 

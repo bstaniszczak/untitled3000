@@ -287,12 +287,14 @@
     },
     {
       "id": "lone_comma_in_array",
-      "description": "Lenient: a lone comma is blanked as a trailing comma, so [,] reads as []",
+      "description": "A trailing comma must follow an element: a lone comma is an error, reported at the comma",
       "input": {
         "text": "[,]"
       },
       "expected": {
-        "value": []
+        "error": "syntax",
+        "line": 1,
+        "column": 2
       }
     },
     {
@@ -301,7 +303,72 @@
         "text": "{,}"
       },
       "expected": {
-        "value": {}
+        "error": "syntax",
+        "line": 1,
+        "column": 2
+      }
+    },
+    {
+      "id": "lone_comma_before_element",
+      "input": {
+        "text": "[ , 1]"
+      },
+      "expected": {
+        "error": "syntax",
+        "line": 1,
+        "column": 3
+      }
+    },
+    {
+      "id": "double_comma",
+      "description": "The second comma has no element before it: the error points at it, not at the first one",
+      "input": {
+        "text": "[1,,]"
+      },
+      "expected": {
+        "error": "syntax",
+        "line": 1,
+        "column": 4
+      }
+    },
+    {
+      "id": "double_comma_with_comment_between",
+      "input": {
+        "text": "[1, /* c */ ,]"
+      },
+      "expected": {
+        "error": "syntax",
+        "line": 1,
+        "column": 13
+      }
+    },
+    {
+      "id": "comma_after_colon",
+      "input": {
+        "text": "{\"a\": ,}"
+      },
+      "expected": {
+        "error": "syntax",
+        "line": 1,
+        "column": 7
+      }
+    },
+    {
+      "id": "trailing_comma_after_nested_values",
+      "input": {
+        "text": "{\"a\": [[], {}, \"x\",], \"b\": {\"c\": null,},}"
+      },
+      "expected": {
+        "value": {
+          "a": [
+            [],
+            {},
+            "x"
+          ],
+          "b": {
+            "c": null
+          }
+        }
       }
     }
   ]
