@@ -14,6 +14,11 @@ minor versions may still change settings, commands and the plugin API.
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
   with `args`, e.g. `{"direction": "left"}` or `{"group": 0}`.
 
+### Fixed
+- **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was
+  opened while the editor was briefly busy in a nested event loop (e.g. while another web
+  view was being set up). The dialog stays modal as before.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added
