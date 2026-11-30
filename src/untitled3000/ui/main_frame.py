@@ -385,6 +385,8 @@ class MainFrame(wx.Frame):
         self._menu_ids.clear()
         with wx.LogNull():  # shortcut text is deliberately unparseable (no accelerators)
             for top in spec:
+                if self.ext.menu_hidden(str(top.get("caption", ""))):
+                    continue  # e.g. Claude while claude.enabled hides the integration
                 menu = wx.Menu()
                 for item in top.get("children", []):
                     if item == "-":

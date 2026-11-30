@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import wx
 
 from tests.ui.conftest import FakeClaudeInstall, pump, wait_project
 from untitled3000.core.claude_target import TargetRegistry, make_target
@@ -74,6 +75,11 @@ def recheck(frame: Any, fake: FakeClaudeInstall, state: str) -> None:
     p.check()
     assert pump(lambda: len(fake.sites) > start)
     assert pump(lambda: p.found() == state)
+
+
+def has_claude_menu_bar(win: Any) -> bool:
+    bar = win.GetMenuBar()
+    return bar.FindMenu("Claude") != wx.NOT_FOUND
 
 
 def palette_ids(frame: Any) -> set[str]:
@@ -189,6 +195,11 @@ def test_true_always_shows_false_always_hides(win: Any, claude_install: FakeClau
     _settings(win, claude={"enabled": False})
     assert not claude_shown(win) and not has_claude_submenu(win)
     assert picker_ids(win) == ["py"]
+    assert not has_claude_menu_bar(win)  # the menu bar's Claude menu goes too
+    _settings(win, claude={"enabled": True})
+    assert has_claude_menu_bar(win)
+    _settings(win, claude={"enabled": False})
+    assert not has_claude_menu_bar(win)
     # back to auto: checked again
     claude_install.state = "missing"
     n = len(claude_install.sites)

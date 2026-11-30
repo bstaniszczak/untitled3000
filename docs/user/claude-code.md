@@ -74,11 +74,12 @@ and the login method, and `!echo $CLAUDE_CONFIG_DIR` the folder it was started w
 ## Without Claude Code installed
 
 You don't need Claude Code to use the editor. When it is not installed, the editor hides
-what only works with it: the *Claude* submenu of the editor's right-click menu, the
+what only works with it: the **Claude** menu of the menu bar, the *Claude* submenu of the
+editor's right-click menu, the
 `Claude: …` commands in the command palette, the Claude Code profile in the terminal's
 profile lists (*New Terminal…*, the pane's **+** menu) and *Terminal: New Claude Code*, and
-the Claude fields of the status bar. The items of the **Claude** menu stay in the menu bar,
-greyed out; **Claude: Check Installation** always works.
+the Claude fields of the status bar. **Claude: Check Installation** stays in the command
+palette and always works.
 
 The setting `claude.enabled` decides:
 

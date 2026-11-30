@@ -9,6 +9,9 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Fixed
+- **`claude.enabled` hides the menu bar's *Claude* menu too.** With the integration hidden
+  (`false`, or `"auto"` without Claude Code) the *Claude* menu stayed in the menu bar while
+  its submenu, commands and terminal profile were gone; it now goes and comes back with them.
 - **Windows: a project's own `.venv` language server works again in an editor started by
   the installer.** Started from the setup's last page (*Launch Untitled 3000*), the editor
   inherited Windows' RedirectionGuard from the setup (Inno Setup 6.7+ turns it on), so

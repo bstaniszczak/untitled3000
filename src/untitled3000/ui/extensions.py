@@ -234,6 +234,7 @@ class FrameExtensions:
         self._context: list[ContextProvider] = []
         self._hooks: list[WorkspaceHook] = []
         self._menus: list[MenuContribution] = []
+        self._menu_hidden: list[tuple[str, Callable[[], bool]]] = []
         self._editor_menu: list[EditorMenuProvider] = []
         self._theme: list[Callable[[Theme], None]] = []
         self._layout: list[Callable[[], None]] = []
@@ -337,6 +338,27 @@ class FrameExtensions:
 
     def extend_menu(self, spec: list[Any]) -> list[Any]:
         return merge_menu(spec, self._menus) if self._menus else spec
+
+    def hide_menu_when(self, caption: str, hidden: Callable[[], bool]) -> Disposable:
+        """Leave the top-level menu ``caption`` out of the menu bar while ``hidden()`` is
+        true (e.g. *Claude* without Claude Code). Call :meth:`refresh_menus` when the answer
+        changes."""
+        self._menu_hidden.append((caption, hidden))
+        self._rebuild_menus()
+
+        def remove() -> None:
+            if (caption, hidden) in self._menu_hidden:
+                self._menu_hidden.remove((caption, hidden))
+            self._rebuild_menus()
+
+        return Disposable(remove)
+
+    def menu_hidden(self, caption: str) -> bool:
+        return any(c == caption and hidden() for c, hidden in self._menu_hidden)
+
+    def refresh_menus(self) -> None:
+        """Rebuild the menu bar (a menu's visibility changed)."""
+        self._rebuild_menus()
 
     def add_editor_menu(self, provider: EditorMenuProvider) -> Disposable:
         """A group of the editor's right-click menu (``ui/editor_menu.py``), after the
