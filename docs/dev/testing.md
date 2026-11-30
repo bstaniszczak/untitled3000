@@ -66,7 +66,7 @@ it is skipped without one, and is an error instead when `U3K_TEST_REQUIRE_WEBVIE
 | Lint | `windows-latest` | push of a branch, pull request | `ruff check .`, `ruff format --check .`, `basedpyright` |
 | Windows | `windows-latest` | push of a branch, pull request | `pytest -m "gui or not gui"` (quiet windows), WebView2 and ripgrep ensured |
 | Linux | `ubuntu-22.04` | push of a branch, pull request | `pytest -m "not gui"`, then `-m gui` **one process per test file** (`.github/scripts/gui-tests-per-file.sh`), each under `dbus-run-session -- xvfb-run -a` |
-| macOS | `macos-latest` | push of a tag `v*`, or *Run workflow* with "macOS" ticked | `pytest -m "gui or not gui"` |
+| macOS | `macos-latest` | push of a tag `v*`, or *Run workflow* with "macOS" ticked | `pytest -m "not gui"`, then `-m gui` one process per test file (the same script) |
 
 All jobs can also be started by hand (*Actions → Tests → Run workflow*). A native crash
 (SIGSEGV) kills the whole pytest process and the report of every test after it, so on

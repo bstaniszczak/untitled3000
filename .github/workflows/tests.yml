@@ -212,7 +212,13 @@ jobs:
       - name: ripgrep (Find in Files tests; skipped without it)
         run: command -v rg || brew install ripgrep
       - run: uv sync --locked
-      - name: All tests (GUI included)
+      - name: Logic tests
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
-        run: uv run pytest -m "gui or not gui"
+        run: uv run pytest -m "not gui"
+      - name: GUI tests (one process per file)
+        if: ${{ !cancelled() }}
+        env:
+          U3K_HOME: ${{ runner.temp }}/u3k-home
+        # one process crashed (SIGSEGV in DispatchTimeout) at 71 % and lost the rest
+        run: bash .github/scripts/gui-tests-per-file.sh

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The GUI tests on Linux, one process (and one Xvfb) per test file.
+# The GUI tests on Linux and macOS, one process per test file.
 #
 # A native crash (SIGSEGV) kills the whole pytest process and with it the report of every
 # test after it; one process per file keeps a crash to its file, and the summary names it
@@ -9,15 +9,25 @@
 # WebKitGTK sometimes crashes when a window with a web view (terminal, preview,
 # tutorial) is destroyed at the end of a test, on main too (docs/dev/testing.md).
 # A file that crashes twice, or fails, fails the job.
+#
+# Linux: each file under its own dbus session and Xvfb. macOS (the tag / by-hand job): the
+# runner's own display, same per-file runs (a crash in one process lost the rest there too).
 set -u
+run_file() {
+    if command -v xvfb-run > /dev/null; then
+        dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m gui "$1"
+    else
+        uv run pytest -m gui "$1"
+    fi
+}
 failed=()
 for f in tests/ui/test_*.py; do
     echo "::group::$f"
-    dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m gui "$f"
+    run_file "$f"
     rc=$?
     if [ "$rc" -eq 139 ]; then
-        echo "::warning file=$f::crashed (SIGSEGV); running it once more (known WebKitGTK teardown crash)"
-        dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m gui "$f"
+        echo "::warning file=$f::crashed (SIGSEGV); running it once more (known web view teardown crash)"
+        run_file "$f"
         rc=$?
     fi
     echo "::endgroup::"
