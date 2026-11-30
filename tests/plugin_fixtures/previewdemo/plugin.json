@@ -1,0 +1,17 @@
+{
+  // preview providers and a tab toolbar (Plugin API 1.2.0): tests/ui/test_plugin_previews.py
+  // (GUI), tests/ui/test_plugin_previews_model.py (no windows)
+  "name": "previewdemo",
+  "display_name": "Preview Demo",
+  "version": "1.0.0",
+  "description": "Test fixture: a side / toggle preview of *.demo files, a bottom / always preview of *.demob files and a tab toolbar.",
+  "entry": "main:activate",
+  "min_editor_version": "0.4.0.dev0",
+  "activation": ["on_startup"],
+  "contributes": {
+    "commands": [
+      {"id": "previewdemo.run", "title": "Preview Demo: Run", "description": "Count a run of the tab (the toolbar's Run button)."},
+      {"id": "previewdemo.toggle_flag", "title": "Preview Demo: Toggle Flag", "description": "Flip the tab's flag (the toolbar's toggle)."}
+    ]
+  }
+}

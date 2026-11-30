@@ -28,6 +28,7 @@ from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.preview_registry import MarkdownContent
 from untitled3000.ui.editor.previews import MarkdownBar, PagePreview, PreviewBar
 from untitled3000.ui.editor.styling import colour
+from untitled3000.ui.editor.tab_toolbar import PageToolbars
 from untitled3000.ui.editor.view import EditorView
 
 if TYPE_CHECKING:
@@ -83,6 +84,7 @@ class EditorPage(wx.Panel):
         self._theme: Theme | None = None
         # the preview of the tab's provider (Markdown, plugins): built when first shown
         self.previews = PagePreview(self)
+        self.toolbars = PageToolbars(self)  # plugins' tab toolbars (built when wanted)
         self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
 
     def configure(self, settings: Settings, theme: Theme) -> None:
@@ -92,6 +94,8 @@ class EditorPage(wx.Panel):
             self._conflict_bar.apply_theme(theme)
         self.previews.sync()
         self.previews.apply_theme(theme)
+        self.toolbars.sync()
+        self.toolbars.apply_theme(theme)
         if self.view.on_configured is not None:
             self.view.on_configured(self.view)
 
@@ -123,6 +127,7 @@ class EditorPage(wx.Panel):
         evt.Skip()
         if evt.GetEventObject() is self:
             self.previews.dispose()
+            self.toolbars.dispose()
 
     @property
     def is_markdown(self) -> bool:

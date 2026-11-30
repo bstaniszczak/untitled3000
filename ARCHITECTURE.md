@@ -512,6 +512,15 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   restart with backoff (given up after 3 crashes in 60 s), `$/shutdown` + 2 s + process
   tree kill on stop; all on the async loop (`services/plugin_backend*.py`). Details:
   `docs/dev/plugin-backends.md`.
+- Preview providers and tab toolbars (API 1.2.0, `ctx.preview_provider`,
+  `ctx.tab_toolbar`): a tab's preview is generic — `ui/editor/previews.py` (`PagePreview`:
+  the split side / bottom, modes toggle / always, the bar, the commands `view.*_preview*`,
+  the per-tab memory in `ViewState.preview`) over providers in `app.previews`
+  (`ui/editor/preview_registry.py`); the Markdown preview is the first, built-in provider
+  (an adapter around `MarkdownPreview`), plugins' providers show a `WebPage` per tab
+  (`ui/plugins/previews.py`). Tab toolbars: `app.tab_toolbars` + native panels above the
+  editor (`ui/editor/tab_toolbar.py`). Pure rules: `core/previews.py`. Details:
+  `docs/dev/markdown-preview.md`, `docs/dev/plugins.md`.
 
 ### Plugin manager (designed 2026-11-28 — minimal, git as the mechanism, no marketplace)
 

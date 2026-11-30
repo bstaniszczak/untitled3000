@@ -142,11 +142,15 @@ menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-11
 `Hover(markdown, region=None)`, `Location(path, line, column=0, title=None)`),
 `web_pane(pane_id, *, title, entry="web/index.html", placement="right") -> WebSurface`
 (1.2.0, [web views](#web-views-api-120)),
+`preview_provider(provider_id, *, title, entry="web/index.html", syntaxes=None, globs=None,
+placement="side", mode="toggle", factory, debounce_ms=300) -> Disposable` and
+`tab_toolbar(toolbar_id, *, syntaxes=None, globs=None, items) -> TabToolbar` (1.2.0,
+[preview providers and tab toolbars](#preview-providers-and-tab-toolbars-api-120)),
 `secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
-`"menu"`, `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
+`"menu"`, `"toolbar"` (1.2.0), `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
 unknown args are reported as a configuration error.
 
 **`Commands`** — `execute(id, args=None) -> bool` (any command, in the active window),
@@ -198,7 +202,10 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `SaveParticipant`; 1.1.0 also: `StatusField`, `TextInput(view, text)`, `TextInputHandler`,
 `ContextValue` (bool / number / string), `CaretStyle` (`"line"` / `"block"`), `ScrollAt`
 (`"top"` / `"center"` / `"bottom"`); 1.2.0: `WebSurface`, `WebDialog`, `PanePlacement`
-(`"right"` / `"left"` / `"bottom"`), `MAX_MESSAGE_BYTES`, `MAX_STATE_BYTES`.
+(`"right"` / `"left"` / `"bottom"`), `MAX_MESSAGE_BYTES`, `MAX_STATE_BYTES`,
+`PreviewSession`, `PreviewFactory`, `PreviewPlacement` (`"side"` / `"bottom"`),
+`PreviewMode` (`"toggle"` / `"always"`), `TabToolbar`, `ToolbarButton`, `ToolbarChoice`,
+`ToolbarLabel`, `ToolbarToggle`, `ToolbarItem`.
 
 ### Rules worth knowing
 
@@ -636,6 +643,119 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   dialog says what is missing; your calls still work, messages are dropped (logged once).
 - Everything goes when your plugin stops: panes are removed (their place is kept), open
   dialogs close with `None`.
+
+### Preview providers and tab toolbars (API 1.2.0)
+
+A **preview provider** shows a page of your plugin next to the editor (or below it) in the
+tabs it applies to — exactly like the editor's Markdown preview, which is one too: a 3D
+view of a CAD script, the plan of a SQL query, a rendered diagram. The editor does the
+layouts, the bar at the bottom of the tab, the keys, the sash and the memory per tab; you
+supply the page (from `web/`, as for [web views](#web-views-api-120)) and a session object
+that hears the tab.
+
+```python
+from untitled3000 import api
+
+
+class ModelView(api.PreviewSession):
+    def __init__(self, view: api.View, surface: api.WebSurface) -> None:
+        self.surface = surface
+        surface.on_message(self.picked)              # u3k.post({...}) from the page
+        self.text_changed(view)
+
+    def text_changed(self, view: api.View) -> None:  # debounced, only while shown
+        self.surface.post({"model": compile_model(view.text())})
+
+    def caret_moved(self, view: api.View, pos: int) -> None:
+        self.surface.post({"highlight": part_at(view, pos)})
+
+    def picked(self, msg: object) -> None: ...
+
+
+def activate(ctx: api.PluginContext) -> None:
+    ctx.preview_provider(
+        "model",
+        title="Model",
+        entry="web/viewer.html",
+        globs=["*.scad"],
+        placement="side",            # or "bottom": the preview below the editor
+        mode="always",               # or "toggle" (default): shown on request
+        factory=ModelView,           # factory(view, surface) -> session | None
+        debounce_ms=300,
+    )
+```
+
+- **Modes** — `"toggle"`: the tab gets the bar *Edit* | *<title>* at the bottom;
+  *View: Toggle Preview* (Ctrl+K, Ctrl+V) switches between the editor and the preview,
+  *View: Toggle Side-by-Side Preview* (Ctrl+K, Ctrl+Shift+V) shows both — split side by
+  side (`placement="side"`) or one above the other (`"bottom"`). `"always"`: split from
+  the start; *View: Toggle Preview Panel* (Ctrl+K, Ctrl+Alt+V — or Ctrl+K, Ctrl+V, or the
+  bar's *Hide* / *Show* button) collapses / expands the preview.
+- **Memory per tab** — layout, which side is shown, the sash, collapsed and the page's own
+  state (`u3k.setState` / `surface.set_state`) are kept with the tab in the session, also
+  for untitled tabs. While your plugin is off the tab shows the editor and keeps that
+  state for when it comes back.
+- **Lazy** — nothing is created when a file is opened: `factory(view, surface)` runs (and
+  the web view is made, ~0.4 s for the first one) the first time a tab shows the preview;
+  an `always` preview of a tab opened in the background waits until the tab is shown.
+- **The session** (`api.PreviewSession` — subclass it or return any object with some of
+  these methods; all optional, all on the GUI thread, exceptions to the Plugins log):
+  `text_changed(view)` — `debounce_ms` (0..10000, default 300) after the last edit, only
+  while the preview is shown, and once when it is shown again after edits;
+  `caret_moved(view, pos)` — at most every 100 ms, the newest character offset, only while
+  shown; `saved(view)`; `shown()` (also right after the factory) / `hidden()`;
+  `dispose()` — the tab closed, the user chose another preview or your plugin stopped.
+  Return None from the factory when you only need the surface.
+- **The surface** is a `WebSurface` per tab (`id` = `<plugin>.<provider id>.<view id>`):
+  `post`, `on_message`, `state` (the tab's, kept in the session), `reload()`, `focus()`
+  (shows the tab and the preview and puts the keyboard into it), `visible`. The page is a
+  normal plugin page (`u3k.post`, `u3k.onMessage`, theme variables, editor keys handed
+  back).
+- **Several providers for one tab** (yours and the Markdown preview for `*.md`, say): the
+  tab shows the one the user picked with *View: Choose Preview…*, else the editor's own
+  first, then by plugin name. Selectors (`syntaxes`, `globs`) as for
+  [hover providers](#hover-and-definition-providers-api-120).
+
+A **tab toolbar** is a row of native controls above the editor of matching tabs — the
+connection and database of a SQL file, Run / Cancel, a read-only flag:
+
+```python
+def activate(ctx: api.PluginContext) -> None:
+    def connections(view: api.View) -> list[str]:
+        return [c.name for c in load_connections()]
+
+    def use(view: api.View, name: str) -> None:
+        CONNECTION[view.id] = name
+        bar.set_value(view, "state", f"connected to {name}")
+
+    bar = ctx.tab_toolbar("sql", globs=["*.sql"], items=[
+        api.ToolbarChoice("conn", choices=connections, on_change=use, tooltip="Connection"),
+        api.ToolbarButton("run", "Run", command="sql_client.run", icon="web/run.svg",
+                          when="sql_client.connected"),
+        api.ToolbarButton("cancel", "Cancel", command="sql_client.cancel",
+                          when="sql_client.running"),
+        api.ToolbarToggle("ro", "Read-only", command="sql_client.toggle_read_only",
+                          checked=lambda view: READ_ONLY.get(view.id, True)),
+        api.ToolbarLabel("state", "not connected"),
+    ])
+```
+
+- Items (frozen dataclasses; ids lower case letters, digits, `_`, unique in the bar):
+  `ToolbarButton(id, label, *, command, args=None, icon=None, tooltip=None, when=None)` —
+  runs `command` for its tab (the tab becomes the active one; `ctx.source == "toolbar"`),
+  disabled while `when` (a [context-key](#context-keys-of-your-own-api-110) expression)
+  does not hold; `icon`: a `.png` / `.svg` of your plugin (path relative to its folder).
+  `ToolbarChoice(id, *, choices, on_change, tooltip=None, width=None)` — `choices` a list
+  or `fn(view) -> list`, `on_change(view, value)` when the user picks.
+  `ToolbarLabel(id, text)`. `ToolbarToggle(id, label, *, command, checked, args=None,
+  tooltip=None)` — pressed while `checked(view)`; a click runs `command`.
+- `TabToolbar.set_value(view, item_id, value)` — per tab: a label's / button's text, the
+  choice's selected entry (kept while it is not among the choices), a toggle's state
+  (until `checked` is read again). `update(view=None)` re-reads callable `choices`,
+  `checked` and the `when` clauses (they are also re-read when the tab is shown, after a
+  toolbar action and when you call `ctx.set_context`). `dispose()` removes the bar.
+- Themed with the editor's chrome colours; Tab moves through the controls, Escape returns
+  to the editor. Built one moment after the tab (never slowing down opening a file).
 
 ### Secrets (API 1.2.0)
 

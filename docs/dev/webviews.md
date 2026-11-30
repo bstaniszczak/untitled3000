@@ -2,7 +2,8 @@
 
 The editor shows HTML in three places: the Markdown preview ([markdown-preview](markdown-preview.md)),
 the terminal ([terminal](terminal.md)) and **plugin pages** — a plugin's own HTML / JS UI in a
-dockable pane or a modal dialog (Plugin API 1.2.0, [plugins → Web views](plugins.md#web-views-api-120)).
+dockable pane or a modal dialog (Plugin API 1.2.0, [plugins → Web views](plugins.md#web-views-api-120))
+or as the preview of a tab ([plugins → Preview providers](plugins.md#preview-providers-and-tab-toolbars-api-120)).
 All of them host a `wx.html2.WebView`: WebView2 (Edge) on Windows, WebKitGTK on Linux,
 WKWebView on macOS.
 
@@ -13,6 +14,7 @@ ui/webview/keys.py       editor shortcuts pressed in a page (keyboard hand-back)
 ui/webview/assets.py     AssetSite / make_handler: a plugin's web/ folder over a URL scheme
 ui/webview/page.py       WebPage: one plugin page + the u3k.js bridge (panes, dialogs, tabs)
 ui/plugins/web.py        PaneSurface, DialogSurface, WebPanes: the plugin API on top
+ui/plugins/previews.py   a tab's preview page (preview providers), PreviewSurface
 core/webview.py          the pure rules: paths, MIME, origins, CSP, envelope, theme, keys
 data/webview/u3k.js      the page side of the bridge (window.u3k)
 platform/webview.py      native calls: scripts without eval(), WebKitGTK scheme security
@@ -196,6 +198,12 @@ hand-back; None in dialogs).
     its own).
   - `plugins.toggle_pane` without `pane` lists the panes; with the key of a pane whose
     plugin is not running it starts the plugin first.
+- **Tab previews** (`ctx.preview_provider`, `ui/plugins/previews.py`): one `WebPage` per
+  tab, a child of the tab's splitter, made by `PluginPreviewContent` the first time the
+  tab's preview is shown (the layouts are the editor's, `ui/editor/previews.py`). Its
+  `PreviewSurface` keeps the state in the tab's preview state (saved with the tab,
+  `ViewState.preview`), not in `misc.web_panes`. Theme pushes come from the tab's
+  `configure`; the key hand-back is the same as for panes.
 - **Dialogs** (`Window.web_dialog`): a `wx.Dialog` with a `WebPage`, shown with `Show()`
   while a `wx.WindowDisabler` disables the other windows — modal for the user, but no
   nested event loop: the plugin's call returns at once. The result is a

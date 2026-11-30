@@ -723,6 +723,9 @@ class PluginRuntime(api.PluginContext):
         if view is not None and not isinstance(view, WxView):
             raise TypeError("view must be an api.View of this editor")
         self.host.ui.context.set(self.name, key, value, view.id if view is not None else None)
+        toolbars = getattr(self.host.app, "tab_toolbars", None)
+        if toolbars is not None:
+            toolbars.context_changed()  # their `when` clauses (API 1.2.0)
 
     def status_field(
         self,
@@ -823,6 +826,55 @@ class PluginRuntime(api.PluginContext):
         placement: api.PanePlacement = "right",
     ) -> api.WebSurface:
         return self.host.ui.web.create(self, pane_id, title=title, entry=entry, placement=placement)
+
+    # -- API 1.2: previews
+    def preview_provider(
+        self,
+        provider_id: str,
+        *,
+        title: str,
+        entry: str = "web/index.html",
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        placement: api.PreviewPlacement = "side",
+        mode: api.PreviewMode = "toggle",
+        factory: api.PreviewFactory,
+        debounce_ms: int = 300,
+    ) -> Disposable:
+        from untitled3000.ui.plugins.previews import make_provider
+
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        provider = make_provider(
+            self,
+            provider_id,
+            title=title,
+            entry=entry,
+            syntaxes=syntaxes,
+            globs=globs,
+            placement=placement,
+            mode=mode,
+            factory=factory,
+            debounce_ms=debounce_ms,
+        )
+        return self.subscriptions.add(self.host.app.previews.add(provider))
+
+    def tab_toolbar(
+        self,
+        toolbar_id: str,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        items: Sequence[api.ToolbarItem],
+    ) -> api.TabToolbar:
+        from untitled3000.ui.plugins.toolbars import PluginTabToolbar
+
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        bar = PluginTabToolbar(self, toolbar_id, syntaxes=syntaxes, globs=globs, items=items)
+        bar.registration = self.host.app.tab_toolbars.add(bar)
+        self.subscriptions.add(Disposable(bar.dispose))
+        return bar
 
     # -- API 1.2: backends
     def backend(

@@ -119,8 +119,11 @@ loads anything from the internet (remote images show as a link).
 ![A Markdown tab on its Preview tab: headings, a table, highlighted Python code and a Mermaid flowchart; the Edit / Preview tabs and the Side by side button at the bottom](images/markdown-preview.png)
 
 - **Side by side** (button on the right of the tabs, or **Ctrl+K, Ctrl+Shift+V**): editor
-  left, preview right, scrolling together — scroll either side. The same button goes back
-  to the tabs. New tabs start with `markdown.preview.layout` (`"tabs"` or `"side_by_side"`).
+  left, preview right, scrolling together — scroll either side; drag the line between them
+  to share the space differently. The same button goes back to the tabs. New tabs start
+  with `markdown.preview.layout` (`"tabs"` or `"side_by_side"`); after that **each tab
+  remembers** how you left it (Edit / Preview / side by side, where the line is), also
+  across restarts.
 - Links: another Markdown file opens in its own tab, on Preview; other files open in the
   editor; web links open in your browser.
 - The Outline pane and **Ctrl+R** list the headings.
@@ -130,6 +133,25 @@ loads anything from the internet (remote images show as a link).
   clickable task checkboxes, font).
 
 ![The same Markdown file side by side: the source on the left, the rendered preview on the right](images/markdown-side-by-side.png)
+
+### Previews of other files
+
+Plugins can show a preview of their own the same way — a 3D view next to a CAD script, a
+query plan below a SQL file. The same keys work in every tab that has a preview:
+
+| Keys | Command | |
+|---|---|---|
+| **Ctrl+K, Ctrl+V** | *View: Toggle Preview* | editor ⇄ preview (from side by side: back to the editor) |
+| **Ctrl+K, Ctrl+Shift+V** | *View: Toggle Side-by-Side Preview* | both at once ⇄ Edit / Preview tabs |
+| **Ctrl+K, Ctrl+Alt+V** | *View: Toggle Preview Panel* | hide / show a preview that is always next to the editor |
+| | *View: Choose Preview…* | which preview a tab shows when several apply |
+
+Some plugin previews are always next to (or below) the editor, with a **Hide** / **Show**
+button at the bottom instead of the Edit / Preview tabs. Plugins may also add a **toolbar**
+above the editor of their files (a connection to pick, *Run*, *Cancel* …); **Tab** moves
+through it and **Escape** goes back to the text. The old command ids
+`markdown.toggle_preview` and `markdown.toggle_side_by_side` still work in your key
+bindings.
 
 ## View
 

@@ -117,6 +117,40 @@ minor versions may still change settings, commands and the plugin API.
     case-insensitive; values: `str` ≤ 2560 bytes UTF-8, no NUL — otherwise `ValueError`.
     The store calls run in a worker thread, never on the GUI thread.
   - `SecretsError(RuntimeError)` — the store refused or failed; never contains a value.
+- **Previews from plugins, a tab toolbar**: a plugin can show a preview next to (or below)
+  the editor of its files — like the Markdown preview: Edit / Preview tabs and side by
+  side, or always next to the editor with a *Hide* / *Show* button — and a toolbar of
+  native controls above them (a connection to pick, *Run*, *Cancel*, a read-only switch).
+  Every tab remembers its preview — Edit / Preview / side by side, where the divider is,
+  hidden or shown — also across restarts, for Markdown tabs too
+  ([Previews of other files](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/editing.md#previews-of-other-files)).
+- Commands `view.toggle_preview` (**Ctrl+K, Ctrl+V**), `view.toggle_preview_layout`
+  (**Ctrl+K, Ctrl+Shift+V**), `view.toggle_preview_panel` (**Ctrl+K, Ctrl+Alt+V**: hide /
+  show a preview that is always shown) and `view.choose_preview` (args: `provider` =
+  `"markdown"` or `"<plugin>.<provider id>"`; without it a list of the previews that apply
+  to the tab).
+- **Plugin API 1.2.0 — preview providers and tab toolbars** (additive; new module
+  `api/previews.py`, re-exported):
+  - `PluginContext.preview_provider(provider_id: str, *, title: str, entry: str =
+    "web/index.html", syntaxes: Sequence[str] | None = None, globs: Sequence[str] | None =
+    None, placement: PreviewPlacement = "side", mode: PreviewMode = "toggle", factory:
+    PreviewFactory, debounce_ms: int = 300) -> Disposable` — a page of the plugin's `web/`
+    folder shown with matching tabs; `factory(view: View, surface: WebSurface) ->
+    PreviewSession | None` runs on the tab's first show; added to `ctx.subscriptions`.
+  - `PreviewSession` (all methods optional): `text_changed(view)` (debounced by
+    `debounce_ms`, only while shown), `saved(view)`, `caret_moved(view, pos: int)`
+    (throttled, 100 ms), `shown()`, `hidden()`, `dispose()`; `PreviewPlacement =
+    Literal["side", "bottom"]`, `PreviewMode = Literal["toggle", "always"]`,
+    `PreviewFactory`.
+  - `PluginContext.tab_toolbar(toolbar_id: str, *, syntaxes: Sequence[str] | None = None,
+    globs: Sequence[str] | None = None, items: Sequence[ToolbarItem]) -> TabToolbar` with
+    the frozen dataclasses `ToolbarButton(id, label, *, command, args=None, icon=None,
+    tooltip=None, when=None)`, `ToolbarChoice(id, *, choices: Sequence[str] |
+    Callable[[View], Sequence[str]], on_change: Callable[[View, str], None], tooltip=None,
+    width=None)`, `ToolbarLabel(id, text)`, `ToolbarToggle(id, label, *, command, checked:
+    Callable[[View], bool], args=None, tooltip=None)`; `TabToolbar`: `id`,
+    `update(view=None)`, `set_value(view, item_id, value)`, `dispose()`. Commands run from
+    a toolbar get `CommandContext.source == "toolbar"`.
 
 ### Changed
 - *Go to Definition* / *Declaration* / *Type Definition* / *Implementation* drop a
@@ -126,6 +160,13 @@ minor versions may still change settings, commands and the plugin API.
   plugin is off), instead of falling back to its default placement.
 - Developers: the web view helpers shared by the Markdown preview, the terminal and plugin
   pages moved from `ui/preview.py` to `ui/webview/` (`ui/preview.py` re-exports them).
+- The Markdown preview commands are now the generic preview commands:
+  `markdown.toggle_preview` → `view.toggle_preview`, `markdown.toggle_side_by_side` →
+  `view.toggle_preview_layout` (same keys; the old ids still work as aliases in key maps
+  and menus, but are no longer listed in the command palette). The Markdown preview is the
+  first preview provider, with the same look and behaviour.
+- Session format: a tab may carry `preview: {provider, layout, shown, sash, collapsed,
+  state}` (its preview's layout and the page's state); older sessions load unchanged.
 
 ## [0.3.0] - 2026-11-30
 
