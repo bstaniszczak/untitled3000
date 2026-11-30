@@ -86,6 +86,7 @@ manifest still loads in an older editor.
 | `activation` | no | extra activation events, see below |
 | `requires` | no | Python packages the plugin needs: PEP 508 requirements (`["requests>=2.31", "psycopg[binary]>=3.2"]`), each package once; no options (`-e`, `--index-url`). See [Python packages](#python-packages-requires-env) |
 | `env` | no | where `requires` come from: `"plugin"` (default) = a private environment the editor creates at install time; `"project"` = the project's own environment |
+| `web` | no | options of your [web views](#web-views-api-120) (API 1.2.0): `{"wasm": true}` lets your pages compile WebAssembly (adds `'wasm-unsafe-eval'` to their CSP; default `false`) |
 | `contributes.commands` | no | `[{id, title, description, kind, when}]` — `kind` = `window` (default) / `text` / `application`; no `title` = hidden from the palette |
 | `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
 | `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`) |
@@ -133,7 +134,9 @@ participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environm
 menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-110)),
 `on_text_input(handler, *, when=None) -> Disposable` (1.1.0, [typed text](#typed-text-the-key-map-cannot-express-api-110)),
 `environment -> Environment` (1.1.0,
-[Python packages](#python-packages-requires-env)).
+[Python packages](#python-packages-requires-env)),
+`web_pane(pane_id, *, title, entry="web/index.html", placement="right") -> WebSurface`
+(1.2.0, [web views](#web-views-api-120)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -160,7 +163,9 @@ it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manife
 `open_file(path, *, line=None, column=0, then=None)` (asynchronous: `then(view)` once it is
 loaded), `new_file(text="", *, title=None, syntax=None) -> View`,
 `status_message(text, timeout=4.0)`, `show_error(text)`,
-`quick_panel(items: [QuickItem], on_select, *, placeholder="", on_cancel=None)`.
+`quick_panel(items: [QuickItem], on_select, *, placeholder="", on_cancel=None)`,
+`web_dialog(entry, *, title, size=(640, 480), data=None) -> WebDialog` (1.2.0,
+[web views](#web-views-api-120)).
 
 **`View`** — `id`, `path`, `syntax`, `is_dirty`, `is_alive`; `text()`,
 `substr(region)`, `length()`, `line_count()`, `line_of(pos)`, `line_region(line)`;
@@ -186,7 +191,8 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 (1.1.0), the types `SaveReason` (`"manual"` / `"auto"` / `"close"`) and
 `SaveParticipant`; 1.1.0 also: `StatusField`, `TextInput(view, text)`, `TextInputHandler`,
 `ContextValue` (bool / number / string), `CaretStyle` (`"line"` / `"block"`), `ScrollAt`
-(`"top"` / `"center"` / `"bottom"`).
+(`"top"` / `"center"` / `"bottom"`); 1.2.0: `WebSurface`, `WebDialog`, `PanePlacement`
+(`"right"` / `"left"` / `"bottom"`), `MAX_MESSAGE_BYTES`, `MAX_STATE_BYTES`.
 
 ### Rules worth knowing
 
@@ -218,7 +224,8 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
   (`Plugins: Show Log`) and shown once in the status bar. If `activate` raises, the plugin
   is marked *failed* until it is reloaded.
 - **Disposal**: everything registered through `ctx` (commands, handlers, `on_dispose`
-  callbacks, tasks, decorations; 1.1.0: context keys, status fields, text input hooks) is
+  callbacks, tasks, decorations; 1.1.0: context keys, status fields, text input hooks;
+  1.2.0: web panes, open web dialogs) is
   undone on disable / reload / uninstall / exit — carets you changed are restored, undo
   groups you left open are ended. Module
   globals survive only until then — the modules are removed from `sys.modules`.
@@ -448,6 +455,103 @@ def half_page_down(view: api.View, cursor_line: int, count: int = 1) -> int:
     first, last = view.visible_lines()
     return min(max(target, first), last)           # the line to put the cursor on
 ```
+
+### Web views (API 1.2.0)
+
+Your own HTML / JS UI — a results grid, a form, a 3D viewer, a waveform on a canvas — in a
+**dockable pane** or a **modal dialog**. The pages come from your plugin's `web/` folder
+only, served by the editor (ES modules, `fetch` of your own JSON / wasm files work), with
+**no network** and no `eval` (a strict CSP the editor adds to every page). Design and
+internals: [web views](webviews.md).
+
+```
+myplugin/
+  plugin.json
+  main.py
+  web/
+    index.html        <script type="module" src="main.js"></script>
+    main.js           import { grid } from "./lib/grid.js";
+    lib/grid.js
+    connect.html
+```
+
+```python
+def activate(ctx: api.PluginContext) -> None:
+    results = ctx.web_pane("results", title="SQL Results", placement="bottom")
+
+    def from_page(msg: dict) -> None:           # u3k.post(...) in the page
+        if msg.get("kind") == "rerun":
+            run_query(msg["sql"])
+
+    results.on_message(from_page)
+
+    def show_rows(rows: list) -> None:
+        results.post({"kind": "rows", "rows": rows})   # → u3k.onMessage in the page
+        results.focus()
+
+    @ctx.command("sql_client.connect", title="SQL: Connect…")
+    def connect(c: api.CommandContext) -> None:
+        dialog = c.window.web_dialog("web/connect.html", title="Connect",
+                                     size=(480, 320), data={"hosts": ["db1", "db2"]})
+        dialog.then(lambda result: result and open_connection(result))
+```
+
+```js
+// web/main.js — window.u3k is always there, before your scripts run
+u3k.onMessage((msg) => { if (msg.kind === "rows") render(msg.rows); });
+document.querySelector("#rerun").onclick = () => u3k.post({ kind: "rerun", sql: editor.value });
+u3k.setState({ sql: editor.value });     // comes back as u3k.state after a restart
+
+// web/connect.js (dialog)
+form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
+```
+
+- **`ctx.web_pane(pane_id, *, title, entry="web/index.html", placement="right")`** →
+  `WebSurface`. `pane_id`: `[a-z][a-z0-9_]*`, unique among your panes; `placement`:
+  `"right"`, `"left"` or `"bottom"` — where it docks the first time (hidden at first).
+  Every window gets the pane (dock, float, stack it like the editor's panes; the layout
+  keeps its place, also while your plugin is off) and a **View** menu entry. The command
+  **`plugins.toggle_pane`** with `{"pane": "<your name>.<pane_id>"}` shows / hides it —
+  bind it in your manifest's `keymap`; it starts your plugin first if it is not running.
+  The page loads when the pane is first shown (a web view costs ~0.4 s once), never at
+  startup otherwise.
+- **`window.web_dialog(entry, *, title, size=(640, 480), data=None)`** → `WebDialog`,
+  returned at once: the dialog is modal for the user (the editor's windows take no input)
+  but nothing waits. The page reads `u3k.data` and ends with `u3k.close(result)`; Escape,
+  the close button or your plugin stopping give `None`. Get the result with
+  `dialog.then(fn)` (GUI thread) or `result = await dialog` in a coroutine you run with
+  `ctx.run_async(...)`. `dialog.done`, `dialog.result()`, `dialog.close(result)`.
+- **`WebSurface`** (panes and dialogs): `id`, `post(message)` (any JSON value; waits until
+  the page has loaded; a pane's goes to its page in every window), `on_message(fn) ->
+  Disposable`, `state` / `set_state(obj)` (JSON, ≤ 512 KB; a pane's is saved in the
+  window's session — the page reads it as `u3k.state`), `reload()`, `focus()` (show the pane
+  and put the keyboard into the page), `visible`. Messages from a page are limited to 4 MB
+  (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged.
+- **The page** (`window.u3k`): `post(msg)`, `onMessage(fn)` (returns an unsubscribe
+  function; messages wait for the first handler), `state`, `setState(obj)`, `data`,
+  `close(result)`, `isDialog`, `theme` (`{name, dark, vars}`) and `onTheme(fn)`. Style with
+  the CSS variables the editor sets on `<html>` and keeps in step with its theme:
+  `--u3k-bg`, `--u3k-fg`, `--u3k-muted`, `--u3k-border`, `--u3k-accent`,
+  `--u3k-selection`, `--u3k-hover`, `--u3k-panel-bg` / `-fg`, `--u3k-input-bg` / `-fg`,
+  `--u3k-error`, `--u3k-warning`, `--u3k-info`, `--u3k-success`, `--u3k-font`,
+  `--u3k-font-size`, `--u3k-mono`, `--u3k-mono-size`; `<html data-theme="dark|light">`.
+- **What a page may do**: load anything from your `web/` folder (relative URLs; `../`
+  never leaves it) — scripts, ES modules, styles, images, fonts, JSON, wasm; inline styles;
+  workers and `blob:` / `data:` images. **Not**: the network (`fetch("https://…")` is
+  blocked — do HTTP in Python and `post` the result), inline `<script>` code or `onclick=`
+  attributes (put code in `.js` files), `eval` / `new Function`, frames. **WebAssembly**:
+  add `"web": {"wasm": true}` to `plugin.json`. Links to `http(s)` open in the browser.
+- **Keys**: a focused page gets typing, Tab, Enter, Escape, arrows and Ctrl+A / C / V / X /
+  Z / Y; the editor's other shortcuts (Ctrl+Shift+P, Ctrl+K …, Ctrl+W, Ctrl+Tab, F-keys)
+  still work. To keep one of them in your page, call `event.preventDefault()` in your own
+  `keydown` handler.
+- Errors in the page (uncaught exceptions, CSP violations) go to the **Plugins log**. To
+  inspect a page, set `"plugins.web_dev_tools": true`: the right-click menu then has
+  *Inspect* (developer tools, console).
+- Without a web view engine (Linux without WebKitGTK, Windows without WebView2) the pane or
+  dialog says what is missing; your calls still work, messages are dropped (logged once).
+- Everything goes when your plugin stops: panes are removed (their place is kept), open
+  dialogs close with `None`.
 
 ### From editor internals to API 1.1 (the Vim plugin's shim)
 

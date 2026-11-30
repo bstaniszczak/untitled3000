@@ -118,6 +118,10 @@ cache, overlay, the debugger's lookup): [docker](docker.md).
 Markdown preview (rendering engine, WebView page, JS API, CSP):
 [markdown-preview](markdown-preview.md).
 
+Web views (what the preview, the terminal and plugin pages share; serving a plugin's
+`web/` folder, the `u3k.js` bridge, CSP, keys, plugin panes and dialogs):
+[webviews](webviews.md).
+
 Git (CLI runner, command log, status / diff / staging patches / blame / branches /
 remotes, gutter line changes, conflict markers; the UI side: repository hub, per-window
 bridge, Changes pane): [git](git.md).

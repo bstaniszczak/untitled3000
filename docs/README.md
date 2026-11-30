@@ -87,6 +87,8 @@
   discovery, the copy (`docker cp … -`), the cache, overlays, the `docker_sitepackages`
   service
 - [Markdown preview](dev/markdown-preview.md)
+- [Web views](dev/webviews.md) — what the preview, the terminal and plugin pages share;
+  serving a plugin's `web/` folder, the `u3k.js` bridge, CSP, keys, plugin panes and dialogs
 - [Git service and UI](dev/git.md)
 - [Debugger (DAP client and UI)](dev/debugger.md) — incl. C / C++ (lldb-dap, gdb, `build`)
 - [Docker support](dev/docker.md) — debugging in a container: the `"docker"` launch block,
