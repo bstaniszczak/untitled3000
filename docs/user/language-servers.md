@@ -94,6 +94,14 @@ command line, server name and version, position encoding, progress, recent log m
 and the last lines it wrote to stderr (what to look at when a server does not start);
 **Problems** opens the Problems pane; **Restart Language Servers**.
 
+**Windows: basedpyright from the project's `.venv` crashes at once** with *"uv trampoline
+failed to spawn Python child process … entity not found (os error 2)"* (or *"No Python
+at …"*): the editor was started by a setup of version 0.2.4 or older (its *Launch Untitled
+3000* checkbox), which passed on a Windows protection that stops every program the editor
+starts from following the folder links uv's Pythons use. Close the editor and start it from
+the Start menu; setups from the next release no longer do this. The editor's log
+(*Help: Open Log File*) says *"started with Windows' RedirectionGuard"* in that case.
+
 ## Settings
 
 All under `lsp` (see the [settings reference](reference/settings.md)):

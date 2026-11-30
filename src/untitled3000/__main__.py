@@ -135,6 +135,14 @@ def main(argv: list[str] | None = None) -> int:
     paths = default_paths()
     setup_logging(paths.log_dir, debug=args.debug)
     log = logging.getLogger("untitled3000")
+    if platform.redirection_guard():
+        log.warning(
+            "started with Windows' RedirectionGuard (inherited from the program that started "
+            "the editor, e.g. an installer): nothing the editor starts can follow junctions "
+            "the user made (uv's Pythons among them), so a project .venv's language server or "
+            "debugger fails ('No Python at', 'uv trampoline failed to spawn Python child "
+            "process'). Start the editor from the Start menu instead."
+        )
 
     wx_app = _create_wx_app()
     wx_app.SetAppName("Untitled 3000")

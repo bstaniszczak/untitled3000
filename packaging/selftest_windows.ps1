@@ -126,6 +126,7 @@ try {
         Check ($r[0] -eq 0 -and $r[1] -match "SELFTEST RESULT ok") "self-test (exit code $($r[0]))"
         Check ($r[1] -match "SELFTEST docs ok") "documentation tab (WebView2)"
         Check ($r[1] -match "SELFTEST preview ok") "Markdown preview (WebView2)"
+        Check ($r[1] -match "SELFTEST lsp_venv ok") "language server from a project's own uv .venv (needs uv on PATH)"
 
         Write-Host "`n== --self-test with PATH = System32 only (everything from the bundle)"
         $minimal = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem"

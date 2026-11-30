@@ -56,7 +56,12 @@ hand. The tests have their own workflow (`.github/workflows/tests.yml`,
   (bundled docs + WebView), a Markdown preview, edit + save, the git gutter in a fresh
   repository (with the editor's own git lookup), every bundled tool runs, and basedpyright
   + ruff on a Python file in a folder without a venv (both `running`, a diagnostic from
-  each, a hover answer; the line says `(bundled)` per server) — prints
+  each, a hover answer; the line says `(bundled)` per server), on Windows that the editor
+  does not run with RedirectionGuard (`redirection_guard`, see the installer below), and a
+  project whose own uv-made `.venv` holds the Python language server (`lsp_venv`,
+  `services/selftest_venv.py`: a tiny offline-built wheel whose console script
+  `basedpyright-langserver` answers `initialize`; on Windows the venv reaches its base Python
+  through a junction like uv's own Pythons; skipped without `uv` on `PATH`) — prints
   `SELFTEST <check> ok|FAIL|skipped` lines and exits 0 / 1. It uses a temporary `U3K_HOME`
   unless one is set. `--bench-startup` prints the start time.
 
@@ -158,8 +163,9 @@ powershell -ExecutionPolicy Bypass -File packaging\smoke_windows.ps1 -Setup dist
 `selftest_windows.ps1` unpacks the portable zip into a temporary folder (no install, no
 registry) and runs its `--self-test` twice like the smoke test below — with the current
 `PATH` and with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
-ruff `(bundled)`, `git: bundled`); it prints the Edge WebView2 runtime version first. The
-release workflow runs it after the build.
+ruff `(bundled)`, `git: bundled`; the first run also `SELFTEST lsp_venv ok`, so `uv` must be
+on `PATH`); it prints the Edge WebView2 runtime version first. The release workflow runs it
+after the build, then the installer smoke test below.
 
 `build_windows.ps1`: `uv sync --locked` → PyInstaller → bundled tools into
 `_internal\tools` (+ their check) → `--bench-startup` self-check of the built exe
@@ -174,11 +180,23 @@ scopes would be two installations), Start-menu entry, optional desktop icon, opt
 an editor runs (`platform.announce_running()` holds the mutex); `[Code]` compares the
 installed `DisplayVersion` (semver, pre-releases before releases) and refuses downgrades.
 `tests/test_packaging.py` checks that the script deletes nothing outside `{app}`.
+`RedirectionGuard=no`: Inno Setup 6.7+ turns Windows' RedirectionGuard on for Setup by
+default, and a Setup that did not elevate (ours never does) passes it on to every program it
+starts — the editor from *Launch Untitled 3000* included. No process can turn it off again,
+and everything the editor starts inherits it, so no junction made by the user can be
+followed: a project `.venv`'s basedpyright died at once (uv's launcher → the venv's
+`python.exe` → `…\uv\python\cpython-3.x-…`, a junction: *"uv trampoline failed to spawn
+Python child process / entity not found (os error 2)"*), and so would terminals, tasks or
+the debugger on such paths. The editor logs a warning when it starts with the guard
+(`platform.redirection_guard()`); `/U3KSELFTEST=1` (release checks only) makes Setup run the
+installed app's `--self-test` itself, hidden, its output in the `/LOG` file.
 
 **Smoke test** `smoke_windows.ps1 -Setup <vN> [-UpgradeSetup <vN+1>]` (refuses to run when the
-editor is already installed for the user): silent per-user install into a temp folder →
-uninstall entry, Start-menu shortcut, `--bench-startup`, `--self-test`, and `--self-test`
-once more with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
+editor is already installed for the user; the release workflow runs it on a fresh runner):
+silent per-user install into a temp folder with `/U3KSELFTEST=1` → the setup log shows
+Setup did not enable RedirectionGuard and the self-test Setup started passed
+(`SELFTEST redirection_guard ok`, `SELFTEST RESULT ok`) → uninstall entry, Start-menu
+shortcut, `--bench-startup`, `--self-test`, and `--self-test` once more with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
 ruff `(bundled)`, the git gutter with `git: bundled`) → (with
 `-UpgradeSetup`) update without `/DIR` lands in the same folder, stale files gone, one
 entry → the older setup is refused → same-version repair with the *Open with* task → a

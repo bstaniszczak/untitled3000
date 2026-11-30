@@ -30,10 +30,21 @@ _kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.
 _kernel32.GetExitCodeProcess.restype = ctypes.c_int
 _kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
 _kernel32.CloseHandle.restype = ctypes.c_int
+_kernel32.GetCurrentProcess.argtypes = []
+_kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+_kernel32.GetProcessMitigationPolicy.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_int,
+    ctypes.c_void_p,
+    ctypes.c_size_t,
+]
+_kernel32.GetProcessMitigationPolicy.restype = ctypes.c_int
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 STILL_ACTIVE = 259
 ERROR_ACCESS_DENIED = 5
+PROCESS_REDIRECTION_TRUST_POLICY = 16  # PROCESS_MITIGATION_POLICY value
+ENFORCE_REDIRECTION_TRUST = 0x1
 
 
 def right_alt_down() -> bool:
@@ -70,3 +81,18 @@ def process_alive(pid: int) -> bool:
         return code.value == STILL_ACTIVE
     finally:
         _kernel32.CloseHandle(handle)
+
+
+def redirection_guard_enforced() -> bool:
+    """Whether this process runs with Windows' RedirectionGuard enforced (the
+    ``ProcessRedirectionTrustPolicy`` mitigation): it cannot follow junctions or symbolic
+    links an unprivileged user created. A process cannot turn it off again, and every
+    process it starts inherits it. ``False`` where Windows does not know the policy."""
+    flags = ctypes.c_uint32()
+    ok = _kernel32.GetProcessMitigationPolicy(
+        _kernel32.GetCurrentProcess(),
+        PROCESS_REDIRECTION_TRUST_POLICY,
+        ctypes.byref(flags),
+        ctypes.sizeof(flags),
+    )
+    return bool(ok) and bool(flags.value & ENFORCE_REDIRECTION_TRUST)

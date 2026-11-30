@@ -27,6 +27,14 @@ Checks (each with a timeout; never blocks the GUI thread — polled with timers)
   ruff reach "running", both report a diagnostic and basedpyright answers a hover; the line
   says for each server whether the bundled copy was used (``packaging/smoke_windows.ps1``
   runs the self-test once more with a PATH without any tools and requires "bundled");
+* **redirection_guard** — Windows: the editor does not run with RedirectionGuard (inherited
+  from the process that started it, e.g. an Inno Setup installer; see
+  :func:`untitled3000.platform.redirection_guard`) — ``packaging/smoke_windows.ps1`` also
+  runs the self-test *from the installer* to check that;
+* **lsp_venv** — a project whose own ``.venv`` (made by ``uv``; on Windows its base Python
+  reached through a junction, like uv's own Pythons) holds the Python language server
+  (:mod:`untitled3000.services.selftest_venv`): uv's launcher ``.exe`` starts and the server
+  answers ``initialize`` (skipped without ``uv`` on PATH);
 * **child_env** — installed Linux builds only: programs we start do not inherit the
   bundle's ``LD_LIBRARY_PATH``.
 
@@ -80,10 +88,12 @@ class SelfTest:
             ("git", self.step_git),
             ("bundled", self.step_bundled),
             ("lsp", self.step_lsp),
+            ("redirection_guard", self.step_redirection_guard),
+            ("lsp_venv", self.step_lsp_venv),
             ("child_env", self.step_child_env),
         ]
         self._current: tuple[str, Iterator[Callable[[], bool]], float] | None = None
-        self._timeouts = {"lsp": LSP_TIMEOUT}
+        self._timeouts = {"lsp": LSP_TIMEOUT, "lsp_venv": LSP_TIMEOUT}
         self._message = ""
 
     # -- driver ---------------------------------------------------------------------------
@@ -337,6 +347,84 @@ class SelfTest:
         ]
         n_diag = len(proj.store.get(doc.uri))
         return f"{', '.join(parts)}; {n_diag} diagnostics, hover ok"
+
+    def step_redirection_guard(self) -> Iterator[Callable[[], bool]]:
+        """Windows: the editor must not run with RedirectionGuard — everything it starts
+        would inherit it and could not follow the user's junctions (uv's Pythons …)."""
+        from untitled3000 import platform
+
+        if sys.platform != "win32":
+            raise _Skip("Windows only")
+        if platform.redirection_guard():
+            raise RuntimeError(
+                "started with RedirectionGuard (inherited from the parent process, e.g. an "
+                "Inno Setup installer): programs it starts cannot follow the user's junctions"
+            )
+        return "not inherited"
+        yield  # a generator like the other steps
+
+    def step_lsp_venv(self) -> Iterator[Callable[[], bool]]:
+        """A project's own ``.venv`` (made by uv) provides the Python language server: its
+        console script — uv's launcher ``.exe`` on Windows — starts and answers
+        ``initialize``."""
+        from untitled3000.core import bundled
+        from untitled3000.core.paths import is_frozen
+        from untitled3000.services import selftest_venv
+        from untitled3000.services.lsp.servers import path_python
+
+        uv = shutil.which("uv")
+        if uv is None:
+            raise _Skip("no uv on PATH")
+        hub = self.frame.app.lsp
+        if not hub.enabled() or "basedpyright" not in hub.servers_for("python"):
+            raise _Skip("basedpyright is not a configured Python language server")
+        shipped = bundled.program("python")
+        python = shipped[0] if shipped else (path_python() if is_frozen() else sys.executable)
+        if python is None:
+            raise _Skip("no Python for the virtual environment")
+        folder = self.tmp / "venv-project"
+        # a few seconds (offline, a private cache): acceptable on the GUI thread here.
+        # Windows: the base Python through a junction, like uv's own Pythons.
+        try:
+            script = selftest_venv.make_project(
+                folder, uv, python, via_link=sys.platform == "win32"
+            )
+        except subprocess.CalledProcessError as e:
+            err = (e.stderr or b"").decode(errors="replace").strip()
+            raise RuntimeError(f"uv failed: {' '.join(map(str, e.cmd))}: {err}") from None
+        p = folder / "self_test.py"
+        p.write_text("x = 1\n", encoding="utf-8")
+        yield from self._open(p)
+        view = self.frame.find_view(normalize_path(p))
+        assert view is not None
+        view.SetFocus()
+        self._message = "the document never reached the language servers"
+        yield lambda: view.lsp_doc is not None
+        proj: Any = view.lsp_doc.project
+
+        def settled() -> bool:
+            st = proj.states.get("basedpyright")
+            self._message = f"basedpyright {st.state if st else 'stopped'}"
+            return st is not None and (
+                st.state in ("running", "missing")
+                or (st.state == "crashed" and not st.will_restart)
+            )
+
+        yield settled
+        details = proj.manager.describe()
+        self._message = "no server details"
+        yield details.done
+        d = next(x for x in details.result() if x.name == "basedpyright")
+        used = d.command[0] if d.command else "?"
+        if d.state != "running":
+            tail = " | ".join(d.stderr) or proj.states["basedpyright"].message
+            tail = " | ".join(tail.splitlines())
+            raise RuntimeError(f"{script.name} from the project's .venv {d.state}: {tail}")
+        if normalize_path(Path(used)) != normalize_path(script):
+            raise RuntimeError(f"started {used}, not the project's {script}")
+        if d.server_info.get("name") != selftest_venv.SERVER_NAME:
+            raise RuntimeError(f"unexpected server: {d.server_info}")
+        return f"{script.name} from the project's .venv answered initialize ({python})"
 
     def step_child_env(self) -> Iterator[Callable[[], bool]]:
         """Programs we start must not see the bundle's libraries (Linux builds)."""

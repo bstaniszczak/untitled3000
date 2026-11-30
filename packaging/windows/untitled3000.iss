@@ -54,6 +54,13 @@ VersionInfoDescription={#AppName} Setup
 ; "install for all users" override: a per-user and an all-users copy would be two
 ; installations.
 PrivilegesRequired=lowest
+; Inno Setup 6.7+ turns Windows' RedirectionGuard on for Setup by default, and a Setup that
+; did not elevate passes it on to everything it starts — including the editor launched from
+; the last page. That editor (and every program it starts: language servers, terminals,
+; debuggers) then cannot follow junctions the user made, e.g. uv's Python links, so a project
+; .venv's basedpyright dies at once. Setup never runs elevated here (nothing to protect
+; against an unprivileged user's links), so it stays off. smoke_windows.ps1 checks it.
+RedirectionGuard=no
 DefaultDirName={autopf}\{#AppName}
 UsePreviousAppDir=yes
 DisableDirPage=auto
@@ -104,6 +111,10 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\shell\open\command";
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; Release checks only (smoke_windows.ps1 passes /U3KSELFTEST=1 with /LOG): the installed app's
+; --self-test started by Setup itself — the way "Launch Untitled 3000" starts it — so the
+; log shows what an editor started by Setup inherits.
+Filename: "{app}\{#AppExe}"; Parameters: "--self-test"; Flags: runhidden waituntilterminated logoutput; Check: SelfTestRequested
 
 [UninstallDelete]
 ; Byte-code caches Python writes next to the bundled debugger sources at run time (inside
@@ -113,6 +124,12 @@ Type: filesandordirs; Name: "{app}\_internal"
 [Code]
 const
   UninstallKey = '{#UninstallRegKey}';
+
+{ /U3KSELFTEST=1: run the installed app's --self-test from Setup (see [Run]). }
+function SelfTestRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:U3KSELFTEST|0}') = '1';
+end;
 
 { Semantic versions: MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]; build metadata is ignored and a
   pre-release sorts before its release (1.0.0-rc.1 < 1.0.0). }
