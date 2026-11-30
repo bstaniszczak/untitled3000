@@ -16,6 +16,14 @@ minor versions may still change settings, commands and the plugin API.
   own version tags `<folder>/vX.Y.Z`; the editor fetches only that folder at that tag (a
   minimal clone per plugin; without git the tag's zip archive) and installs it like any
   other plugin. Updates and update checks look only at that plugin's tags.
+- **Choose a plugin's version** (*Plugins: Choose Plugin Version…*, also in *Manage
+  Installed Plugins*): its version tags, newest first, to update or downgrade; a version
+  other than the newest pins the plugin there. **Pin / unpin** a plugin (*Plugins: Pin
+  Plugin Version…*, *Plugins: Unpin Plugin…*): a pinned plugin gets no update notices and is
+  skipped by *Update all* and `plugins.auto_update`. **Plugins: Update All Plugins** (also
+  the first entry of *Manage Installed Plugins* when updates are known).
+- *Plugins: Manage Installed Plugins* shows each plugin's source as
+  `repository › folder @ tag`.
 
 ### Changed
 - **`plugins.json`** (contract, additive): an installed plugin's record may have `subdir`

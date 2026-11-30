@@ -83,14 +83,25 @@ branch it is installed from, version, enabled; for a plugin of a monorepo also i
 ## Managing
 
 **Plugins: Manage Installed Plugins** lists the built-in and installed plugins with their
-version, pinned tag / branch, source and state (*running*, *not loaded yet*, *disabled*,
-*failed*, *invalid*). Pick one for its actions:
+version, source as `repository › folder @ tag` (e.g.
+`github.com/mstaniszczak/untitled3000-plugins › vim @ v0.1.0`; `@ branch main` for a
+branch), *pinned*, a known update and the state (*running*, *not loaded yet*, *disabled*,
+*failed*, *invalid*). The first entry is **Update all (N)** when updates are known, else
+**Check for Updates**. Pick a plugin for its actions:
 
 - **Disable / Enable** — takes effect at once, no restart: a disabled plugin is stopped and
   everything it added (commands, key bindings, menu entries, highlights) disappears; it
   stays installed. Also: **Plugins: Disable Plugin…** / **Enable Plugin…**. Built-in
   plugins can be disabled too.
-- **Update** — see below.
+- **Update** — to the newest version, see below.
+- **Choose Version…** (**Plugins: Choose Plugin Version…**) — the plugin's version tags,
+  newest first (pre-releases too): pick one to update or **downgrade** to it. Any version
+  but the newest also **pins** the plugin there, so an update check (or
+  `plugins.auto_update`) does not move it back; picking the newest unpins it.
+- **Pin at vX.Y.Z / Unpin** (**Plugins: Pin Plugin Version…**, **Plugins: Unpin
+  Plugin…**) — a pinned plugin stays at its version: no update notices, and *Update all* and
+  `plugins.auto_update` leave it alone. You can still update it by hand (that unpins it) or
+  choose another version.
 - **Reload** — stop it, re-read it from disk, start it again (after editing a plugin).
 - **Uninstall** — asks first, stops the plugin, moves its folder to the Recycle Bin and
   removes it from the list (**Plugins: Uninstall Plugin…**).

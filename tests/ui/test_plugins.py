@@ -231,6 +231,88 @@ def test_update_notice_and_update(host: Any, u3k: Any, repo: PluginRepo) -> None
     assert mgr.updates == {}
 
 
+def panel_items(u3k: Any) -> list[Any]:
+    assert pump(lambda: u3k.palette is not None and u3k.palette.IsShown(), timeout=30)
+    return list(u3k.palette.items)
+
+
+def pick(u3k: Any, text: str) -> None:
+    """Choose the quick panel's item ``text`` (as Enter on it would)."""
+    items = panel_items(u3k)
+    item = next((it for it in items if it.text == text), None)
+    assert item is not None, [it.text for it in items]
+    cb = u3k.palette._on_select
+    u3k.palette.dismiss(accepted=True)
+    cb(item)
+
+
+def test_choose_version_pin_and_update_all(host: Any, u3k: Any, tmp_path: Path) -> None:
+    mono = MonoRepo(tmp_path / "mono")
+    mono.publish("sample_tools", "1.0.0")
+    mono.publish("boom", "4.0.0")
+    mono.publish("sample_tools", "1.1.0")
+    mgr = host.manager
+    install(host, f"{mono.url}", subdir="sample_tools")
+    store = host.store
+    assert store.get("sample_tools").ref == "sample_tools/v1.1.0"
+
+    # the version list: the plugin's tags only, newest first, without the prefix
+    assert u3k.run_command("plugins.choose_version", {"name": "sample_tools"})
+    items = panel_items(u3k)
+    assert [it.text for it in items] == ["v1.1.0", "v1.0.0"]
+    assert items[0].hint == "installed · newest"
+    assert "pins it here" in items[1].hint
+    pick(u3k, "v1.0.0")  # downgrade → pinned
+    assert pump(lambda: not mgr.busy and store.get("sample_tools").ref.endswith("v1.0.0"), 30)
+    assert store.get("sample_tools").pinned
+    assert "Downgraded Sample Tools to v1.0.0 (pinned)" in status(u3k)
+
+    # a pinned plugin is not checked, the list says so
+    done: list[bool] = []
+    mgr.check_updates(then=lambda: done.append(True))
+    assert pump(lambda: bool(done), timeout=30) and mgr.updates == {}
+    assert u3k.run_command("plugins.list")
+    items = panel_items(u3k)
+    assert items[0].text == "Check for Updates"
+    sample = next(it for it in items if it.text == "Sample Tools")
+    assert "sample_tools @ v1.0.0" in sample.hint and "pinned" in sample.hint
+    u3k.palette.dismiss()
+
+    # unpin → the update is found and offered; Update all installs it
+    assert u3k.run_command("plugins.unpin", {"name": "sample_tools"})
+    assert not store.get("sample_tools").pinned
+    done.clear()
+    mgr.check_updates(then=lambda: done.append(True))
+    assert pump(lambda: bool(done), timeout=30)
+    assert mgr.updates["sample_tools"].latest == "sample_tools/v1.1.0"
+    assert u3k.run_command("plugins.list")
+    assert panel_items(u3k)[0].text == "Update all (1)"
+    u3k.palette.dismiss()
+    assert u3k.run_command("plugins.update_all")
+    assert pump(lambda: not mgr.busy and store.get("sample_tools").ref.endswith("v1.1.0"), 30)
+    assert not store.get("sample_tools").pinned and mgr.updates == {}
+
+    # a tag as argument; the newest unpins again
+    assert u3k.run_command("plugins.choose_version", {"name": "sample_tools", "tag": "v1.0.0"})
+    assert pump(lambda: not mgr.busy and store.get("sample_tools").ref.endswith("v1.0.0"), 30)
+    assert store.get("sample_tools").pinned
+    assert u3k.run_command("plugins.choose_version", {"name": "sample_tools", "tag": "v1.1.0"})
+    assert pump(lambda: not mgr.busy and store.get("sample_tools").ref.endswith("v1.1.0"), 30)
+    assert not store.get("sample_tools").pinned
+    assert u3k.run_command("plugins.pin", {"name": "sample_tools"})
+    assert store.get("sample_tools").pinned
+    assert host.records["sample_tools"].state in ("inactive", "active")
+
+
+def test_update_all_checks_first(host: Any, u3k: Any, repo: PluginRepo) -> None:
+    install(host, repo.url)
+    repo.publish("1.0.1")
+    mgr = host.manager
+    assert mgr.updates == {}
+    assert u3k.run_command("plugins.update_all")
+    assert pump(lambda: not mgr.busy and host.store.get("sample_tools").ref == "v1.0.1", 30)
+
+
 def test_auto_update_setting(host: Any, u3k: Any, repo: PluginRepo) -> None:
     install(host, repo.url)
     repo.publish("1.0.1")
