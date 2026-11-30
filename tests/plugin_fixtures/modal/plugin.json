@@ -1,0 +1,22 @@
+{
+  // a tiny modal editor using every Plugin API 1.1.0 addition from the Vim plugin's shim list
+  // (tests/ui/test_plugin_modal.py): its own context keys gate its key bindings
+  "name": "modal",
+  "display_name": "Modal",
+  "version": "1.0.0",
+  "description": "Test fixture: normal / insert / replace modes like Vim's, a mode field in the status bar, a block caret, one undo step per insert session.",
+  "entry": "main:activate",
+  "min_editor_version": "0.3.0.dev0",
+  "activation": ["on_startup"],
+  "contributes": {
+    "commands": [
+      {"id": "modal.feed", "kind": "text", "description": "A key of the modal editor (args: key)."}
+    ],
+    "keymap": [
+      {"keys": ["i"], "command": "modal.feed", "args": {"key": "i"}, "when": "modal.on && modal.mode == 'normal'"},
+      {"keys": ["shift+r"], "command": "modal.feed", "args": {"key": "R"}, "when": "modal.on && modal.mode == 'normal'"},
+      {"keys": ["x"], "command": "modal.feed", "args": {"key": "x"}, "when": "modal.on && modal.mode == 'normal'"},
+      {"keys": ["escape"], "command": "modal.feed", "args": {"key": "escape"}, "when": "modal.on && modal.mode != 'normal'"}
+    ]
+  }
+}
