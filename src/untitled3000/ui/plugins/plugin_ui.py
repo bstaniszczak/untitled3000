@@ -32,6 +32,7 @@ import wx
 
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.plugin_context import ContextStore
+from untitled3000.ui.extensions import WorkspaceHook
 
 if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
@@ -75,10 +76,25 @@ class PluginUI:
     def install(self, frame: MainFrame) -> None:
         """Called once per window while it is built (``ui/plugins/subsystem.py``)."""
         frame.ext.add_context_keys(lambda focus: self.context_keys(frame, focus))
+        frame.ext.add_workspace_hook(
+            WorkspaceHook(shown=lambda _root, warm: self._workspace_shown(frame, warm))
+        )
         for field in list(self.fields.values()):
             field.attach(frame)
         if self._web is not None:
             self._web.install(frame)
+
+    def _workspace_shown(self, frame: MainFrame, warm: bool) -> None:
+        """A layout was loaded (startup, a project opened): declared panes it shows bring
+        their plugins up — a moment later, after the window is painted."""
+        if warm or not self.host.declared_panes():
+            return
+
+        def later() -> None:
+            if frame:
+                self.host.restore_declared_panes(frame)
+
+        self.host.app.dispatcher.call_later(0.3, later)
 
     # -- web panes -------------------------------------------------------------------------
     @property

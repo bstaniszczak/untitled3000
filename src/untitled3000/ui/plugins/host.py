@@ -375,11 +375,39 @@ class PluginHost:
                 w.rebuild_menus()
 
     def menu_contributions(self) -> list[MenuContribution]:
+        """The manifests' menu entries, plus a *View* entry per declared web pane (API
+        1.2.0: it works before the plugin runs)."""
         out: list[MenuContribution] = []
         for rec in self.records.values():
             if rec.contributed and rec.manifest is not None:
                 out.extend(rec.manifest.menu)
+        for key, title in self.declared_panes():
+            out.append(MenuContribution("View", "plugins.toggle_pane", {"pane": key}, title))
         return out
+
+    def declared_panes(self) -> list[tuple[str, str]]:
+        """``(key, title)`` of the web panes the contributing plugins' manifests declare
+        (``contributes.panes``), key ``<plugin>.<pane id>``."""
+        return [
+            (f"{rec.name}.{p.id}", p.title)
+            for rec in self.records.values()
+            if rec.contributed and rec.manifest is not None
+            for p in rec.manifest.panes
+        ]
+
+    def restore_declared_panes(self, frame: MainFrame) -> None:
+        """``frame``'s layout was just loaded: a plugin whose declared pane it shows starts,
+        so the pane is back where it was (other panes come with their plugins anyway)."""
+        if not frame:
+            return
+        for rec in list(self.records.values()):
+            if rec.state != "inactive" or rec.manifest is None:
+                continue
+            for p in rec.manifest.panes:
+                key = f"{rec.name}.{p.id}"
+                if frame.panes.absent_shown(f"plugin.{key}"):
+                    self.activate(rec.name, f"on_pane:{key}")
+                    break
 
     def extend_menu(self, spec: list[Any]) -> list[Any]:
         """``default_menu.jsonc`` spec plus the plugins' menu entries: appended (after a
@@ -421,6 +449,8 @@ class PluginHost:
                         description=mark.description,
                     )
             entry(rt)
+            if rec.manifest.panes:  # declared panes it did not make itself
+                self.ui.web.create_declared(rt)
         except Exception as e:
             for err in rt.dispose():
                 log.debug("dispose after failed activation: %s", err)

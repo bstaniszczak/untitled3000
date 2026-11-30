@@ -892,9 +892,9 @@ class PluginRuntime(api.PluginContext):
         self,
         pane_id: str,
         *,
-        title: str,
-        entry: str = "web/index.html",
-        placement: api.PanePlacement = "right",
+        title: str | None = None,
+        entry: str | None = None,
+        placement: api.PanePlacement | None = None,
     ) -> api.WebSurface:
         return self.host.ui.web.create(self, pane_id, title=title, entry=entry, placement=placement)
 

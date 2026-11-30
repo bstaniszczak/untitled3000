@@ -961,9 +961,9 @@ class PluginContext(abc.ABC):
         self,
         pane_id: str,
         *,
-        title: str,
-        entry: str = "web/index.html",
-        placement: PanePlacement = "right",
+        title: str | None = None,
+        entry: str | None = None,
+        placement: PanePlacement | None = None,
     ) -> WebSurface:
         """A **dockable pane** with a page of your plugin, like the editor's own panes: it
         can be docked left / right / bottom, floated, stacked as a tab; the window's
@@ -972,14 +972,21 @@ class PluginContext(abc.ABC):
 
         * ``pane_id``: lower case letters, digits and ``_`` (``"results"``), unique among
           your panes (``ValueError`` otherwise). Its key is ``<plugin name>.<pane_id>``.
-        * ``entry``: the page, relative to your plugin folder, inside ``web/``.
-          ``placement``: where it docks the first time (``"right"``, ``"left"``,
-          ``"bottom"``); hidden at first.
+        * ``title``: required unless the pane is declared (below). ``entry``: the page,
+          relative to your plugin folder, inside ``web/`` (default ``"web/index.html"``).
+          ``placement``: where it docks the first time (``"right"`` — the default —,
+          ``"left"``, ``"bottom"``); hidden at first.
         * Every window gets the pane and a *View* menu entry; the command
           ``plugins.toggle_pane`` with ``{"pane": "<plugin name>.<pane_id>"}`` shows / hides
           it (bind it in your manifest's ``keymap``; it also starts your plugin when it is
           not running yet). The page loads the first time the pane is shown — never at
           startup otherwise.
+        * **Declared panes** (``contributes.panes`` in ``plugin.json``): their *View* menu
+          entry and ``plugins.toggle_pane`` work before your plugin runs — showing the pane
+          starts it, and right after your ``activate`` the editor makes each declared pane
+          you did not make there. For a declared id this returns that pane, made with the
+          manifest's ``title`` / ``entry`` / ``placement`` unless you pass them (once it
+          exists, the arguments are ignored).
         * The returned :class:`WebSurface` stands for the pane in every window: ``post``
           reaches each window's page, ``on_message`` hears all of them, the state is one
           value (kept in the window's session)."""

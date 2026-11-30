@@ -67,6 +67,7 @@ class FakeFrame:
             status=self.status,
             add_status_field=self.status.add,
             add_context_keys=self._providers.append,
+            add_workspace_hook=lambda _hook: None,
         )
 
     def active_view(self) -> FakeEditor | None:

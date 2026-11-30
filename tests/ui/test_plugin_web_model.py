@@ -36,6 +36,10 @@ class FakeHost:
         self.reports: list[tuple[str, BaseException | None]] = []
         self.activated: list[str] = []
         self.on_activate: Any = None
+        self.declared: list[tuple[str, str]] = []  # (key, title): contributes.panes
+
+    def declared_panes(self) -> list[tuple[str, str]]:
+        return list(self.declared)
 
     def report(self, rec: Any, message: str, exc: BaseException | None = None) -> None:
         self.reports.append((message, exc))
