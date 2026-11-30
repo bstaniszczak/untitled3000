@@ -10,7 +10,9 @@ Grammar::
     atom    := IDENT | literal | "(" expr ")"
     literal := 'str' | "str" | number | true | false
 
-An identifier evaluates to the context value (missing → ``None`` → falsy).
+An identifier evaluates to the context value (missing → ``None`` → falsy). ``==`` / ``!=``
+compare JSON-style: a bool equals only a bool (``flag == 1`` is false when ``flag`` is
+``true``), a number equals a number of the same value (``2 == 2.0``), a string a string.
 Parsed clauses are cached.
 """
 
@@ -37,6 +39,13 @@ _TOKEN = re.compile(
 
 class WhenError(ValueError):
     pass
+
+
+def _equal(a: Any, b: Any) -> bool:
+    """JSON equality: unlike Python's, ``True`` is not ``1`` and ``False`` is not ``0``."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    return a == b
 
 
 def _tokenize(src: str) -> list[tuple[str, str]]:
@@ -106,8 +115,8 @@ class _Parser:
             op = self.take()[1]
             lit = self.literal()
             if op == "==":
-                return lambda c: left(c) == lit
-            return lambda c: left(c) != lit
+                return lambda c: _equal(left(c), lit)
+            return lambda c: not _equal(left(c), lit)
         return left
 
     def atom(self) -> Callable[[Context], Any]:

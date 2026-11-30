@@ -61,7 +61,8 @@ A small expression language over **context keys** (full list in the
 
 - `editor_focus`, `!sidebar_focus`, `a && b`, `a || b`, parentheses
 - comparisons with `==` / `!=` against `'strings'`, numbers, `true` / `false`:
-  `syntax == 'python'`
+  `syntax == 'python'`; as in JSON, `true` and `false` are not numbers (`flag == 1` is false
+  when `flag` is `true`), and a missing key is equal to none of them
 
 If a key has several bindings, the **last matching one wins**: the user keymap comes after
 the defaults, and later entries in a file come after earlier ones. A binding whose `when`
