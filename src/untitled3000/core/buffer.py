@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from untitled3000.core.textfile import TextFormat
 
@@ -34,6 +34,9 @@ class Buffer:
     deleted_on_disk: bool = False  # the file vanished while open (text kept, save recreates it)
     conflict: bool = False  # changed on disk while the buffer had unsaved edits
     title: str | None = None  # tab title of an untitled buffer ("a.py (diff)"); hot exit keeps it
+    # plugin name -> its JSON object for this tab (View.set_state, core/view_state.py); the
+    # session keeps it, untitled tabs included
+    plugin_state: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.path is None and self.untitled_index is None:

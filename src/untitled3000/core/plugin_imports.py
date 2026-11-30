@@ -72,13 +72,22 @@ def scan_source(source: str, file: Path, own: Iterable[str] = ()) -> list[Forbid
     return sorted(out, key=lambda f: (str(f.file), f.line))
 
 
-def scan_plugin(plugin_dir: Path, own: Iterable[str] = ()) -> list[ForbiddenImport]:
+def scan_plugin(
+    plugin_dir: Path, own: Iterable[str] = (), skip: Iterable[str] = ()
+) -> list[ForbiddenImport]:
     """Forbidden imports in every ``*.py`` file of a plugin folder (blocking file I/O);
-    ``own``: more allowed top-level names (the packages of the plugin's environment)."""
+    ``own``: more allowed top-level names (the packages of the plugin's environment);
+    ``skip``: top-level packages / modules of the folder that never run in the editor —
+    its backends (``plugin.json`` ``backends``: they run in their own Python process and
+    may import anything there)."""
+    skipped = frozenset(skip)
     out: list[ForbiddenImport] = []
     for f in sorted(plugin_dir.rglob("*.py")):
         rel = f.relative_to(plugin_dir).parts
         if any(part.startswith(".") or part == "__pycache__" for part in rel):
+            continue
+        top = rel[0] if len(rel) > 1 else f.stem
+        if top in skipped:
             continue
         try:
             text = f.read_text(encoding="utf-8")

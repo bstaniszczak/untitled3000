@@ -1,0 +1,96 @@
+{
+  "description": "mime_type(name): the content type served for a file name, by its suffix (case ignored); unknown: application/octet-stream.",
+  "cases": [
+    {
+      "id": "html",
+      "input": {
+        "name": "index.html"
+      },
+      "expected": "text/html; charset=utf-8"
+    },
+    {
+      "id": "js",
+      "input": {
+        "name": "lib/three.module.js"
+      },
+      "expected": "text/javascript; charset=utf-8"
+    },
+    {
+      "id": "mjs",
+      "input": {
+        "name": "a.MJS"
+      },
+      "expected": "text/javascript; charset=utf-8"
+    },
+    {
+      "id": "css",
+      "input": {
+        "name": "style.css"
+      },
+      "expected": "text/css; charset=utf-8"
+    },
+    {
+      "id": "json",
+      "input": {
+        "name": "data.json"
+      },
+      "expected": "application/json"
+    },
+    {
+      "id": "wasm",
+      "input": {
+        "name": "occt.wasm"
+      },
+      "expected": "application/wasm"
+    },
+    {
+      "id": "svg",
+      "input": {
+        "name": "icon.svg"
+      },
+      "expected": "image/svg+xml"
+    },
+    {
+      "id": "png",
+      "input": {
+        "name": "a.PNG"
+      },
+      "expected": "image/png"
+    },
+    {
+      "id": "woff2",
+      "input": {
+        "name": "f.woff2"
+      },
+      "expected": "font/woff2"
+    },
+    {
+      "id": "glb",
+      "input": {
+        "name": "model.glb"
+      },
+      "expected": "model/gltf-binary"
+    },
+    {
+      "id": "unknown",
+      "input": {
+        "name": "data.bin"
+      },
+      "expected": "application/octet-stream"
+    },
+    {
+      "id": "none",
+      "input": {
+        "name": "README"
+      },
+      "expected": "application/octet-stream"
+    },
+    {
+      "id": "dot_folder",
+      "input": {
+        "name": "a.b/README"
+      },
+      "expected": "application/octet-stream"
+    }
+  ]
+}

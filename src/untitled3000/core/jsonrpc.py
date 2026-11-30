@@ -3,7 +3,9 @@
 This module knows nothing about LSP types: payloads (``params``, ``result``, ``error.data``)
 are plain JSON values (``dict``/``list``/``str``/``int``/``float``/``bool``/``None``). It never
 does I/O either — the caller feeds received bytes in and takes bytes to send out
-(h11-style), which keeps it trivially testable and reusable (LSP now, DAP later).
+(h11-style), which keeps it trivially testable and reusable: the language servers
+(``services/lsp``), the debug adapters' framing (``services/dap``) and plugin backends
+(``services/plugin_backend.py``) all use it. Test vectors: ``tests/vectors/jsonrpc/``.
 
     conn = Connection()
     rid = conn.send_request("initialize", {...})

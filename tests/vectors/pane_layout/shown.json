@@ -1,0 +1,30 @@
+{
+  "description": "part_shown(part): whether a pane part of an AUI perspective shows its pane — its state= bit field without the hidden flag (bit 1, value 2); null when there is no readable state. ';' inside values is escaped with a backslash.",
+  "cases": [
+    {
+      "id": "shown",
+      "input": {"part": "name=plugin.sql.results;caption=Results;state=2099196;dir=3;layer=0"},
+      "expected": true
+    },
+    {
+      "id": "hidden",
+      "input": {"part": "name=plugin.sql.results;caption=Results;state=2099198;dir=3;layer=0"},
+      "expected": false
+    },
+    {
+      "id": "escaped_separator_in_caption",
+      "input": {"part": "name=plugin.a.b;caption=x\\;state=2;state=0;dir=2"},
+      "expected": true
+    },
+    {
+      "id": "no_state",
+      "input": {"part": "name=plugin.a.b;caption=A;dir=2"},
+      "expected": null
+    },
+    {
+      "id": "unreadable_state",
+      "input": {"part": "name=plugin.a.b;state=lots"},
+      "expected": null
+    }
+  ]
+}

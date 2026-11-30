@@ -1,0 +1,75 @@
+{
+  "description": "entry_path(entry): a page given relative to the plugin folder must be a file inside web/ (not under web/__u3k/, written plainly); the result is its path inside web/, or null.",
+  "cases": [
+    {
+      "id": "default",
+      "input": {
+        "entry": "web/index.html"
+      },
+      "expected": "index.html"
+    },
+    {
+      "id": "nested",
+      "input": {
+        "entry": "web/dialogs/connect.html"
+      },
+      "expected": "dialogs/connect.html"
+    },
+    {
+      "id": "backslashes",
+      "input": {
+        "entry": "web\\index.html"
+      },
+      "expected": "index.html"
+    },
+    {
+      "id": "outside",
+      "input": {
+        "entry": "index.html"
+      },
+      "expected": null
+    },
+    {
+      "id": "other_folder",
+      "input": {
+        "entry": "webx/index.html"
+      },
+      "expected": null
+    },
+    {
+      "id": "escape",
+      "input": {
+        "entry": "web/../main.py"
+      },
+      "expected": null
+    },
+    {
+      "id": "folder_only",
+      "input": {
+        "entry": "web/"
+      },
+      "expected": null
+    },
+    {
+      "id": "reserved",
+      "input": {
+        "entry": "web/__u3k/u3k.js"
+      },
+      "expected": null
+    },
+    {
+      "id": "encoded",
+      "input": {
+        "entry": "web/a%20b.html"
+      },
+      "expected": null
+    },
+    {
+      "id": "query",
+      "input": {
+        "entry": "web/index.html?x=1"
+      },
+      "expected": null
+    }
+  ]
+}

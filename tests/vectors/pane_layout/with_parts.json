@@ -1,0 +1,55 @@
+{
+  "description": "with_parts(text, parts): the perspective plus the given pane parts whose pane it lacks, inserted after its last pane part; an empty perspective stays empty; a part whose name does not match its key is left out.",
+  "cases": [
+    {
+      "id": "adds",
+      "input": {
+        "text": "layout2|name=editor;dir=5|dock_size(5,0,0)=10|",
+        "parts": {
+          "plugin.demo.log": "name=plugin.demo.log;caption=Log;dir=2"
+        }
+      },
+      "expected": "layout2|name=editor;dir=5|name=plugin.demo.log;caption=Log;dir=2|dock_size(5,0,0)=10|"
+    },
+    {
+      "id": "present",
+      "input": {
+        "text": "layout2|name=editor;dir=5|name=x;dir=4|",
+        "parts": {
+          "x": "name=x;dir=2"
+        }
+      },
+      "expected": "layout2|name=editor;dir=5|name=x;dir=4|"
+    },
+    {
+      "id": "empty_text",
+      "input": {
+        "text": "",
+        "parts": {
+          "x": "name=x;dir=2"
+        }
+      },
+      "expected": ""
+    },
+    {
+      "id": "mismatch",
+      "input": {
+        "text": "layout2|name=editor;dir=5|",
+        "parts": {
+          "x": "name=y;dir=2"
+        }
+      },
+      "expected": "layout2|name=editor;dir=5|"
+    },
+    {
+      "id": "no_panes",
+      "input": {
+        "text": "layout2|",
+        "parts": {
+          "x": "name=x;dir=2"
+        }
+      },
+      "expected": "layout2|name=x;dir=2|"
+    }
+  ]
+}

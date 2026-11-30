@@ -240,7 +240,11 @@ def _finish(
         raise PluginInstallError(
             f"the folder {subdir!r} must be named after its plugin {manifest.name!r}"
         )
-    forbidden = scan_plugin(source, own=requirement_modules(manifest.requires))
+    forbidden = scan_plugin(
+        source,
+        own=requirement_modules(manifest.requires),
+        skip=[b.package for b in manifest.backends],
+    )
     staging = source
     final = plugins_dir / manifest.name
     if final.exists():

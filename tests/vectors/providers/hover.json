@@ -1,0 +1,129 @@
+{
+  "description": "merge_hovers(lsp, parts): the hover text from the language server's (\"\" = none) and the plugins' plain texts. Language server first, then the plugins by plugin name, then registration seq; blank texts left out; one source: its text alone; several: each under a header line '── label ──' (label \"\" = the plugin name; the language server's is 'Language server'), separated by a blank line.",
+  "cases": [
+    {
+      "id": "nothing",
+      "input": {
+        "lsp": "",
+        "parts": []
+      },
+      "expected": ""
+    },
+    {
+      "id": "lsp_only",
+      "input": {
+        "lsp": "def f() -> int",
+        "parts": []
+      },
+      "expected": "def f() -> int"
+    },
+    {
+      "id": "one_plugin_unlabelled",
+      "input": {
+        "lsp": "",
+        "parts": [
+          {
+            "plugin": "jira",
+            "text": "ABC-1: Fix it\nIn progress",
+            "label": "",
+            "seq": 0
+          }
+        ]
+      },
+      "expected": "ABC-1: Fix it\nIn progress"
+    },
+    {
+      "id": "lsp_and_plugin",
+      "input": {
+        "lsp": "def f()",
+        "parts": [
+          {
+            "plugin": "django_map",
+            "text": "Route: /users/",
+            "label": "Django",
+            "seq": 0
+          }
+        ]
+      },
+      "expected": "── Language server ──\ndef f()\n\n── Django ──\nRoute: /users/"
+    },
+    {
+      "id": "plugin_name_order",
+      "input": {
+        "lsp": "",
+        "parts": [
+          {
+            "plugin": "zeta",
+            "text": "z",
+            "label": "",
+            "seq": 0
+          },
+          {
+            "plugin": "alpha",
+            "text": "a",
+            "label": "",
+            "seq": 0
+          }
+        ]
+      },
+      "expected": "── alpha ──\na\n\n── zeta ──\nz"
+    },
+    {
+      "id": "seq_within_plugin",
+      "input": {
+        "lsp": "",
+        "parts": [
+          {
+            "plugin": "p",
+            "text": "second",
+            "label": "",
+            "seq": 2
+          },
+          {
+            "plugin": "p",
+            "text": "first",
+            "label": "",
+            "seq": 1
+          }
+        ]
+      },
+      "expected": "── p ──\nfirst\n\n── p ──\nsecond"
+    },
+    {
+      "id": "blank_parts_dropped",
+      "input": {
+        "lsp": "  ",
+        "parts": [
+          {
+            "plugin": "a",
+            "text": " \n ",
+            "label": "",
+            "seq": 0
+          },
+          {
+            "plugin": "b",
+            "text": "only b",
+            "label": "",
+            "seq": 0
+          }
+        ]
+      },
+      "expected": "only b"
+    },
+    {
+      "id": "outer_newlines_trimmed",
+      "input": {
+        "lsp": "\nx\n",
+        "parts": [
+          {
+            "plugin": "a",
+            "text": "\ny\n\n",
+            "label": "",
+            "seq": 0
+          }
+        ]
+      },
+      "expected": "── Language server ──\nx\n\n── a ──\ny"
+    }
+  ]
+}

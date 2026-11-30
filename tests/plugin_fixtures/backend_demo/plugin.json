@@ -1,0 +1,18 @@
+{
+  // a plugin with an out-of-process backend (API 1.2.0): tests/services/test_plugin_backend.py,
+  // tests/ui/test_plugin_backend_ui.py
+  "name": "backend_demo",
+  "display_name": "Backend Demo",
+  "version": "1.0.0",
+  "description": "Test fixture: a plugin backend (echo, slow, crash, progress, stdout guard).",
+  "entry": "main:activate",
+  "min_editor_version": "0.0.1",
+  "backends": {
+    "main": { "module": "backend.server", "envs": ["plugin", "project"] }
+  },
+  "contributes": {
+    "commands": [
+      { "id": "backend_demo.echo", "title": "Backend Demo: Echo" }
+    ]
+  }
+}

@@ -1,0 +1,344 @@
+{
+  "description": "A tab's preview state in the session (ViewState.preview). op parse: the state read from raw JSON — each field validated on its own (provider: [a-z0-9_][a-z0-9_.-]*, at most 200 characters; layout tabs | split | null; shown edit | preview; sash a number clamped to 0.05..0.95 and rounded to 4 places, booleans refused; collapsed: only true counts; state: any JSON value up to 512 KB), null when raw is not an object or everything is default. op to_json: what the session stores — null when everything is default; the key state only when it is not null.",
+  "cases": [
+    {
+      "id": "full",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "markdown",
+          "layout": "split",
+          "shown": "preview",
+          "sash": 0.4,
+          "collapsed": false
+        }
+      },
+      "expected": {
+        "provider": "markdown",
+        "layout": "split",
+        "shown": "preview",
+        "sash": 0.4,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "plugin_with_page_state",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "cad.viewer",
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": true,
+          "state": {
+            "camera": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      },
+      "expected": {
+        "provider": "cad.viewer",
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": true,
+        "state": {
+          "camera": [
+            1,
+            2,
+            3
+          ]
+        }
+      }
+    },
+    {
+      "id": "not_an_object",
+      "input": {
+        "op": "parse",
+        "raw": [
+          "markdown"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "null",
+      "input": {
+        "op": "parse",
+        "raw": null
+      },
+      "expected": null
+    },
+    {
+      "id": "empty_object_is_default",
+      "input": {
+        "op": "parse",
+        "raw": {}
+      },
+      "expected": null
+    },
+    {
+      "id": "bad_fields_take_defaults",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "Bad Key!",
+          "layout": "grid",
+          "shown": "both",
+          "sash": "half",
+          "collapsed": "yes"
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "bad_provider_rest_kept",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": 7,
+          "layout": "tabs"
+        }
+      },
+      "expected": {
+        "provider": null,
+        "layout": "tabs",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "sash_clamped_low",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "markdown",
+          "sash": 0.0
+        }
+      },
+      "expected": {
+        "provider": "markdown",
+        "layout": null,
+        "shown": "edit",
+        "sash": 0.05,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "sash_clamped_high",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "markdown",
+          "sash": 1.5
+        }
+      },
+      "expected": {
+        "provider": "markdown",
+        "layout": null,
+        "shown": "edit",
+        "sash": 0.95,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "sash_rounded",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "markdown",
+          "sash": 0.123456
+        }
+      },
+      "expected": {
+        "provider": "markdown",
+        "layout": null,
+        "shown": "edit",
+        "sash": 0.1235,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "sash_bool_refused",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "markdown",
+          "sash": true
+        }
+      },
+      "expected": {
+        "provider": "markdown",
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "sash_int",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "markdown",
+          "sash": 1
+        }
+      },
+      "expected": {
+        "provider": "markdown",
+        "layout": null,
+        "shown": "edit",
+        "sash": 0.95,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "collapsed_only_true",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "x.y",
+          "collapsed": 1
+        }
+      },
+      "expected": {
+        "provider": "x.y",
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "provider_with_dash_and_dot",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "sql-client.results"
+        }
+      },
+      "expected": {
+        "provider": "sql-client.results",
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "provider_too_long",
+      "input": {
+        "op": "parse",
+        "raw": {
+          "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "layout": "split"
+        }
+      },
+      "expected": {
+        "provider": null,
+        "layout": "split",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "default_is_null",
+      "input": {
+        "op": "to_json",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "layout_only",
+      "input": {
+        "op": "to_json",
+        "state": {
+          "provider": null,
+          "layout": "split",
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        }
+      },
+      "expected": {
+        "provider": null,
+        "layout": "split",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false
+      }
+    },
+    {
+      "id": "everything",
+      "input": {
+        "op": "to_json",
+        "state": {
+          "provider": "demo.cad",
+          "layout": "tabs",
+          "shown": "preview",
+          "sash": 0.6,
+          "collapsed": true,
+          "state": {
+            "zoom": 2
+          }
+        }
+      },
+      "expected": {
+        "provider": "demo.cad",
+        "layout": "tabs",
+        "shown": "preview",
+        "sash": 0.6,
+        "collapsed": true,
+        "state": {
+          "zoom": 2
+        }
+      }
+    },
+    {
+      "id": "no_page_state_key_when_null",
+      "input": {
+        "op": "to_json",
+        "state": {
+          "provider": "markdown",
+          "layout": null,
+          "shown": "preview",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        }
+      },
+      "expected": {
+        "provider": "markdown",
+        "layout": null,
+        "shown": "preview",
+        "sash": null,
+        "collapsed": false
+      }
+    }
+  ]
+}

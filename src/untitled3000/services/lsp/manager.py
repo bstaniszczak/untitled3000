@@ -49,6 +49,7 @@ from typing import Any, cast
 
 from untitled3000.core import bundled
 from untitled3000.core.async_bridge import AsyncRuntime
+from untitled3000.core.jsonrpc import ErrorCode, ResponseError
 from untitled3000.core.paths import normalize_path
 from untitled3000.core.positions import split_lines
 from untitled3000.core.textfile import decode_bytes
@@ -73,7 +74,6 @@ from untitled3000.services.lsp.events import (
     once,
 )
 from untitled3000.services.lsp.globs import glob_match
-from untitled3000.services.lsp.jsonrpc import ErrorCode, ResponseError
 from untitled3000.services.lsp.servers import (
     SWITCH_SOURCE_HEADER,
     ServerSpec,

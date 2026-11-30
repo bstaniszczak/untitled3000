@@ -1,7 +1,8 @@
 """The editor's right-click menu (replaces Scintilla's built-in one).
 
 Groups of named commands, separated by lines: undo / redo, the clipboard, code intelligence
-(only while a language server has the file), git hunks (only on a changed line) and code
+(only while a language server has the file; without one *Go to Definition* alone when a
+plugin's definition provider applies), git hunks (only on a changed line) and code
 review (only for a file of the checked-out pull / merge request: *Comment on Line /
 Selection…*, plus the thread actions when the line has a review thread), then the groups
 contributed by subsystems (``frame.ext.add_editor_menu``, e.g. the *Claude* submenu). A
@@ -77,6 +78,8 @@ def entries(frame: MainFrame, view: EditorView) -> list[Entry | None]:
                 Entry("lsp.code_actions", writable),
             ]
         )
+    elif frame.lsp.plugin_providers("definition", view):  # a plugin's (API 1.2.0)
+        groups.append([Entry("lsp.goto_definition")])
     if writable and _git_change_here(view):
         groups.append([Entry("git.stage_hunk"), Entry("git.discard_hunk")])
     forge = frame.forge

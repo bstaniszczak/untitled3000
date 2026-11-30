@@ -1,0 +1,132 @@
+{
+  "description": "A plugin's state for one tab (View.set_state, API 1.2.0): {obj, max_bytes} → {state: the stored copy} or {error: not_an_object | too_large}. The size is the compact JSON text (separators \",\" / \":\", non-ASCII written as is) in UTF-8 bytes; max_bytes null = the default 524288.",
+  "cases": [
+    {
+      "id": "object",
+      "input": {
+        "obj": {
+          "connection": "dev",
+          "limit": 100
+        },
+        "max_bytes": null
+      },
+      "expected": {
+        "state": {
+          "connection": "dev",
+          "limit": 100
+        }
+      }
+    },
+    {
+      "id": "empty_object",
+      "input": {
+        "obj": {},
+        "max_bytes": null
+      },
+      "expected": {
+        "state": {}
+      }
+    },
+    {
+      "id": "nested",
+      "input": {
+        "obj": {
+          "a": [
+            1,
+            {
+              "b": null
+            },
+            true
+          ],
+          "c": 1.5
+        },
+        "max_bytes": null
+      },
+      "expected": {
+        "state": {
+          "a": [
+            1,
+            {
+              "b": null
+            },
+            true
+          ],
+          "c": 1.5
+        }
+      }
+    },
+    {
+      "id": "list_is_not_an_object",
+      "input": {
+        "obj": [
+          1,
+          2
+        ],
+        "max_bytes": null
+      },
+      "expected": {
+        "error": "not_an_object"
+      }
+    },
+    {
+      "id": "string_is_not_an_object",
+      "input": {
+        "obj": "dev",
+        "max_bytes": null
+      },
+      "expected": {
+        "error": "not_an_object"
+      }
+    },
+    {
+      "id": "null_is_not_an_object",
+      "input": {
+        "obj": null,
+        "max_bytes": null
+      },
+      "expected": {
+        "error": "not_an_object"
+      }
+    },
+    {
+      "id": "exactly_the_limit",
+      "description": "{\"a\":\"xxxx\"} is 12 bytes",
+      "input": {
+        "obj": {
+          "a": "xxxx"
+        },
+        "max_bytes": 12
+      },
+      "expected": {
+        "state": {
+          "a": "xxxx"
+        }
+      }
+    },
+    {
+      "id": "one_byte_over",
+      "input": {
+        "obj": {
+          "a": "xxxxx"
+        },
+        "max_bytes": 12
+      },
+      "expected": {
+        "error": "too_large"
+      }
+    },
+    {
+      "id": "utf8_bytes_count",
+      "description": "ą is 2 bytes in UTF-8: {\"a\":\"ąą\"} is 12 bytes",
+      "input": {
+        "obj": {
+          "a": "ąą"
+        },
+        "max_bytes": 11
+      },
+      "expected": {
+        "error": "too_large"
+      }
+    }
+  ]
+}

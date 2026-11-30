@@ -1,0 +1,24 @@
+{
+  "description": "ctx.backend(name, module=…, env=…, args=…, restart=…) checked against the backends plugin.json declares (declared: [{name, module, envs}]). Valid → {name, module, env, args, restart} (module taken from the declaration when not given); invalid → {\"error\": code}: bad_name, bad_env, bad_args, bad_restart, module_required (none given, none declared), bad_module, module_mismatch (another module than declared), env_not_allowed (an env the declaration does not list).",
+  "cases": [
+    {
+      "id": "undeclared_with_module",
+      "input": {"name": "main", "module": "backend.server", "env": "plugin", "args": [], "restart": true, "declared": []},
+      "expected": {"name": "main", "module": "backend.server", "env": "plugin", "args": [], "restart": true}
+    },
+    {
+      "id": "module_from_declaration",
+      "input": {"name": "main", "module": null, "env": "project", "args": ["-v"], "restart": false, "declared": [{"name": "main", "module": "srv", "envs": ["plugin", "project"]}]},
+      "expected": {"name": "main", "module": "srv", "env": "project", "args": ["-v"], "restart": false}
+    },
+    {"id": "bad_name", "input": {"name": "Main", "module": "b", "env": "plugin", "args": [], "restart": true, "declared": []}, "expected": {"error": "bad_name"}},
+    {"id": "bad_env", "input": {"name": "main", "module": "b", "env": "docker", "args": [], "restart": true, "declared": []}, "expected": {"error": "bad_env"}},
+    {"id": "args_string", "input": {"name": "main", "module": "b", "env": "plugin", "args": "-v", "restart": true, "declared": []}, "expected": {"error": "bad_args"}},
+    {"id": "args_not_strings", "input": {"name": "main", "module": "b", "env": "plugin", "args": [1], "restart": true, "declared": []}, "expected": {"error": "bad_args"}},
+    {"id": "restart_not_bool", "input": {"name": "main", "module": "b", "env": "plugin", "args": [], "restart": 1, "declared": []}, "expected": {"error": "bad_restart"}},
+    {"id": "module_required", "input": {"name": "main", "module": null, "env": "plugin", "args": [], "restart": true, "declared": [{"name": "other", "module": "o", "envs": ["plugin"]}]}, "expected": {"error": "module_required"}},
+    {"id": "bad_module", "input": {"name": "main", "module": "backend-server", "env": "plugin", "args": [], "restart": true, "declared": []}, "expected": {"error": "bad_module"}},
+    {"id": "module_mismatch", "input": {"name": "main", "module": "other", "env": "plugin", "args": [], "restart": true, "declared": [{"name": "main", "module": "srv", "envs": ["plugin"]}]}, "expected": {"error": "module_mismatch"}},
+    {"id": "env_not_allowed", "input": {"name": "main", "module": null, "env": "project", "args": [], "restart": true, "declared": [{"name": "main", "module": "srv", "envs": ["plugin"]}]}, "expected": {"error": "env_not_allowed"}}
+  ]
+}

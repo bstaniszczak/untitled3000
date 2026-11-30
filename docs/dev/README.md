@@ -62,7 +62,8 @@ src/untitled3000/
                      (drive types, AltGr, job objects, pick_folder → winfolder: IFileOpenDialog
                      via hand-written COM vtable calls; posixfs: network file systems on
                      Linux / macOS; the installer's mutex; child environment of frozen
-                     builds; windark: live dark / light switch of the native controls)
+                     builds; windark: live dark / light switch of the native controls;
+                     secrets: the OS credential stores — [platform modules](platform.md))
   ui/                thin wx layer: app (Application, WxDispatcher), main_frame, panes
                      (AuiManager panes + per-project perspective), workspace (sessions, hot
                      exit, warm workspaces), editor/ (view, page, styling, lexers), minimap
@@ -118,6 +119,10 @@ cache, overlay, the debugger's lookup): [docker](docker.md).
 Markdown preview (rendering engine, WebView page, JS API, CSP):
 [markdown-preview](markdown-preview.md).
 
+Web views (what the preview, the terminal and plugin pages share; serving a plugin's
+`web/` folder, the `u3k.js` bridge, CSP, keys, plugin panes and dialogs):
+[webviews](webviews.md).
+
 Git (CLI runner, command log, status / diff / staging patches / blame / branches /
 remotes, gutter line changes, conflict markers; the UI side: repository hub, per-window
 bridge, Changes pane): [git](git.md).
@@ -156,7 +161,9 @@ editor, diff tabs, the fake Claude client): [claude-bridge](claude-bridge.md).
 
 Plugins (the API `untitled3000.api`, manifests, the host: lazy activation, contributions,
 isolation, the Plugins log; the manager: install from git at a semver tag, update check,
-`plugins.json`; built-in plugins in `untitled3000/plugins/`): [plugins](plugins.md).
+`plugins.json`; built-in plugins in `untitled3000/plugins/`): [plugins](plugins.md). A
+plugin's out-of-process worker (JSON-RPC runner, lifecycle, WSL / Docker transports):
+[plugin backends](plugin-backends.md).
 
 Packaging (PyInstaller spec, Windows installer, Linux AppImage, macOS .dmg, updates in
 place, `--self-test`, what is OS-specific and where; releases: changelog, tags,

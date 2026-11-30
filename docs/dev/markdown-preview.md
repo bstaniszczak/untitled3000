@@ -120,10 +120,10 @@ would otherwise navigate away); the page itself never navigates.
 
 ### Host → page (`RunScript`, build calls with `script_call`)
 
-Always through `MarkdownPreview.run_script` (fire and forget): on Windows that is wx's
-`RunScriptAsync`; on Linux / macOS the script goes straight to WebKitGTK / WKWebView
-(`platform/webview.py`), because wx wraps scripts in `eval()` and the page's CSP forbids
-`eval` there. Results of scripts are therefore not available on Linux / macOS — the page
+Always through `MarkdownPreview.run_script` (fire and forget; it calls the shared
+`ui.webview.run_script`): on Windows that is wx's `RunScriptAsync`; on Linux / macOS the
+script goes straight to WebKitGTK / WKWebView (`platform/webview.py`), because wx wraps
+scripts in `eval()` and the page's CSP forbids `eval` there. Results of scripts are therefore not available on Linux / macOS — the page
 reports back with messages (`ready`, `rendered`, …) instead.
 
 **`U3K.setTheme(vars)`** — `vars` is a flat object: keys starting with `--` are set as CSS
@@ -224,16 +224,52 @@ run, inline `onclick` does not run, `fetch("https://…")` fails with a `connect
 violation, every page under `docs/` renders without messages. `setDocument` of a 1.6 MB HTML
 page through `RunScript` takes ~100 ms.
 
-## UI side (`ui/preview.py`, `ui/editor/page.py`)
+## UI side (`ui/preview.py`, `ui/editor/previews.py`, `ui/editor/preview_registry.py`)
 
-Design: the preview belongs to the Markdown tab, not to a side pane.
+Design: the preview belongs to the Markdown tab, not to a side pane. Since 0.4 the Markdown
+preview is the first **preview provider** (Plugin API 1.2.0): the tab's split, the bar, the
+commands and the per-tab memory are the editor's generic code (`PagePreview`, below), the
+same for plugins' previews ([plugins → Preview providers](plugins.md#preview-providers-and-tab-toolbars-api-120)).
+`MarkdownProvider` (key `markdown`, syntaxes `["markdown"]`, placement `side`, mode
+`toggle`, default layout from `markdown.preview.layout`) is registered first in
+`app.previews` (`PreviewRegistry`); its `MarkdownContent` is a thin adapter around the
+unchanged `MarkdownPreview` widget — `shown()` → `ensure_built()` + `refresh()` +
+`sync_scroll(force=True)`, `text_changed()` → `text_changed()` (its own debounce,
+`markdown.preview.debounce_ms`), `scrolled()` → `sync_scroll()`, `focus()` → False (the
+bar takes the focus). Links, task toggles, scroll sync and the shell are as before.
+
+- `PagePreview` (`page.previews`, one per tab) chooses the tab's provider
+  (`core/previews.choose_provider`: the remembered one, else built-in first, then by plugin
+  name), builds the `PreviewBar` one dispatcher turn after the tab, and realises the tab's
+  `PreviewState` (`core/previews.py`): `parts()` says whether editor / preview are visible;
+  split → `SplitVertically` (`side`) or `SplitHorizontally` (`bottom`) at the remembered
+  share (`sash`, a drag of the sash updates it; gravity = the share); tabs → the
+  splitter's only window is the editor or the preview. The content (and its web view) is
+  made the first time the preview is shown while the tab is not hidden by the notebook —
+  else on the tab's first `EVT_SHOW`.
+- Commands (`ui/commands/view_cmds.py`): `view.toggle_preview` (Ctrl+K, Ctrl+V),
+  `view.toggle_preview_layout` (Ctrl+K, Ctrl+Shift+V), `view.toggle_preview_panel`
+  (Ctrl+K, Ctrl+Alt+V: collapses an `always` preview; elsewhere = toggle preview),
+  `view.choose_preview`. The 0.3 ids `markdown.toggle_preview` /
+  `markdown.toggle_side_by_side` stay as aliases (no palette title).
+- Memory: the tab's state goes into the session (`ViewState.preview`,
+  [sessions](sessions.md)); `apply_view_state` hands it back to `page.previews.restore()`.
+  A layout the user never chose stays `null`, so `markdown.preview.layout` still decides.
+- Old entry points stay for callers that only know Markdown: `page.show_markdown()`,
+  `toggle_markdown()`, `toggle_markdown_layout()`, `current_layout()`, `md_bar`,
+  `md_shown`, `md_layout`, `preview` (the `MarkdownPreview` once shown),
+  `MarkdownBar` (= `PreviewBar`).
+
+What every web surface needs — the backend choice, `webview_available()` /
+`missing_webview_text()`, the WebView2 data folder, `add_script_handler` (with the lifetime
+fix) and `run_script` — lives in `ui/webview/` ([web views](webviews.md)), shared with the
+terminal and plugin pages; `ui/preview.py` re-exports those names. The preview keeps its own
+`file:` shell (plugin pages are served differently: a URL scheme per plugin, ES modules).
 
 - `EditorPage` keeps the editor in a `wx.SplitterWindow` (`view.page` points back to the
-  page — the view's parent is the splitter). Markdown tabs get a `MarkdownBar`:
-  owner-drawn **Edit | Preview** tabs hanging from the editor + a *Side by side* button.
-  `show_markdown("edit"|"preview", layout="tabs"|"split")`, `toggle_markdown()`
-  (Ctrl+K, Ctrl+V), `toggle_markdown_layout()` (Ctrl+K, Ctrl+Shift+V). Default layout:
-  `markdown.preview.layout`.
+  page — the view's parent is the splitter). Tabs with a provider get a `PreviewBar`:
+  owner-drawn **Edit | Preview** tabs hanging from the editor + a *Side by side* button
+  (an `always` provider: its title + *Hide* / *Show*).
 - `MarkdownPreview` (one per Markdown tab) creates its WebView on first show, loads the
   shell once and drives it with **`RunScriptAsync`** only — a synchronous `RunScript`
   called while handling a WebView message (or inside a secondary event loop such as the

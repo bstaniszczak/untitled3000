@@ -272,6 +272,14 @@ class FrameExtensions:
         if on_shown is not None:
             self._pane_shown[spec.name] = on_shown
 
+    def remove_pane(self, name: str) -> None:
+        """Take a pane added with :meth:`add_pane` out again (a plugin stopped) and destroy
+        its window; the layout keeps its place for when it comes back."""
+        self._pane_shown.pop(name, None)
+        window = self.frame.panes.remove(name)
+        if window is not None:
+            window.Destroy()
+
     # -- status bar ------------------------------------------------------------------------
     def add_status_field(self, spec: StatusField) -> Disposable:
         return self.status.add(spec)

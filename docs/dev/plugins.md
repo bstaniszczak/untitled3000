@@ -86,10 +86,13 @@ manifest still loads in an older editor.
 | `activation` | no | extra activation events, see below |
 | `requires` | no | Python packages the plugin needs: PEP 508 requirements (`["requests>=2.31", "psycopg[binary]>=3.2"]`), each package once; no options (`-e`, `--index-url`). See [Python packages](#python-packages-requires-env) |
 | `env` | no | where `requires` come from: `"plugin"` (default) = a private environment the editor creates at install time; `"project"` = the project's own environment |
+| `web` | no | options of your [web views](#web-views-api-120) (API 1.2.0): `{"wasm": true}` lets your pages compile WebAssembly (adds `'wasm-unsafe-eval'` to their CSP; default `false`) |
+| `backends` | no | `{"<name>": {"module": "backend.server", "envs": ["plugin", "project"]}}` — modules that run as [plugin backends](plugin-backends.md) in their own Python process (API 1.2.0); `envs` default `["plugin"]`. Their package is skipped by the import check below |
 | `contributes.commands` | no | `[{id, title, description, kind, when}]` — `kind` = `window` (default) / `text` / `application`; no `title` = hidden from the palette |
 | `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
 | `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`) |
 | `contributes.menu` | no | `[{menu, command, args, caption}]` — appended (after a separator) to the top-level menu with that caption (`"Edit"`, `"View"` …); an unknown caption makes a new menu before Preferences and Help (they always close the menu bar) |
+| `contributes.panes` | no | `[{id, title, entry, placement}]` — [web panes](#web-views-api-120) known before your code runs (API 1.2.0): a *View* menu entry each, `plugins.toggle_pane` starts your plugin; `entry` default `"web/index.html"`, `placement` `"right"` (default) / `"left"` / `"bottom"` |
 
 Contributions are registered **from the manifest, without importing your code**: the
 palette, menus and key bindings work before the plugin ever runs.
@@ -114,7 +117,7 @@ A command listed in the manifest must be **implemented** at activation (with
 `when` win. A command registered at activation but *not* in the manifest becomes a normal
 command of yours (visible only after activation).
 
-## The API (`untitled3000.api`, `VERSION = "1.1.0"`)
+## The API (`untitled3000.api`, `VERSION = "1.2.0"`)
 
 The module docstrings are the reference; the overview. **1.1.0** (editor 0.3.0) added save
 participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environment`
@@ -133,11 +136,22 @@ participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environm
 menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-110)),
 `on_text_input(handler, *, when=None) -> Disposable` (1.1.0, [typed text](#typed-text-the-key-map-cannot-express-api-110)),
 `environment -> Environment` (1.1.0,
-[Python packages](#python-packages-requires-env)).
+[Python packages](#python-packages-requires-env)),
+`hover_provider(fn, *, syntaxes=None, globs=None, timeout=1.0)` /
+`definition_provider(fn, *, syntaxes=None, globs=None, timeout=2.0) -> Disposable` (1.2.0,
+[hover and definition providers](#hover-and-definition-providers-api-120); values
+`Hover(markdown, region=None)`, `Location(path, line, column=0, title=None)`),
+`web_pane(pane_id, *, title=None, entry=None, placement=None) -> WebSurface`
+(1.2.0, [web views](#web-views-api-120)),
+`preview_provider(provider_id, *, title, entry="web/index.html", syntaxes=None, globs=None,
+placement="side", mode="toggle", factory, debounce_ms=300) -> Disposable` and
+`tab_toolbar(toolbar_id, *, syntaxes=None, globs=None, items) -> TabToolbar` (1.2.0,
+[preview providers and tab toolbars](#preview-providers-and-tab-toolbars-api-120)),
+`secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
-`"menu"`, `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
+`"menu"`, `"toolbar"` (1.2.0), `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
 unknown args are reported as a configuration error.
 
 **`Commands`** — `execute(id, args=None) -> bool` (any command, in the active window),
@@ -152,15 +166,21 @@ unknown args are reported as a configuration error.
 | `file_closed` | `path` |
 | `view_activated` | `view` (None: no tab left), `path` |
 | `settings_changed` | `keys` (dotted keys, e.g. `{"hello.greeting"}`) |
+| `text_changed` (1.2.0) | `view`, `path` — once per pause in typing ([editor events](#editor-events-api-120)) |
+| `caret_moved` (1.2.0) | `view`, `path`, `pos` (the main caret's character offset; throttled) |
 
 **`Settings`** — `get(key, default=None, *, syntax=None)` (any setting, as the user sees
 it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest).
 
 **`Window`** — `project_root`, `active_view()`, `views()`,
 `open_file(path, *, line=None, column=0, then=None)` (asynchronous: `then(view)` once it is
-loaded), `new_file(text="", *, title=None, syntax=None) -> View`,
+loaded), `new_file(text="", *, title=None, syntax=None, state=None) -> View` (`state`:
+1.2.0, [per-tab state](#per-tab-state-api-120)),
 `status_message(text, timeout=4.0)`, `show_error(text)`,
-`quick_panel(items: [QuickItem], on_select, *, placeholder="", on_cancel=None)`.
+`quick_panel(items: [QuickItem], on_select, *, placeholder="", on_cancel=None)`,
+`web_dialog(entry, *, title, size=(640, 480), data=None) -> WebDialog` (1.2.0,
+[web views](#web-views-api-120)), `groups() -> [TabGroup]`, `active_group() -> int`,
+`focus_group(target) -> bool` (1.2.0, [tab groups](#tab-groups-api-120)).
 
 **`View`** — `id`, `path`, `syntax`, `is_dirty`, `is_alive`; `text()`,
 `substr(region)`, `length()`, `line_count()`, `line_of(pos)`, `line_region(line)`;
@@ -177,7 +197,8 @@ scrolling (1.1.0, [below](#scrolling-by-lines-api-110)): `visible_lines() -> (fi
 `shift_line(line, n) -> line`;
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
-`clear_decorations(key=None)`.
+`clear_decorations(key=None)`; `get_state() -> dict`, `set_state(state)` (1.2.0,
+[per-tab state](#per-tab-state-api-120)).
 
 **Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
@@ -186,7 +207,13 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 (1.1.0), the types `SaveReason` (`"manual"` / `"auto"` / `"close"`) and
 `SaveParticipant`; 1.1.0 also: `StatusField`, `TextInput(view, text)`, `TextInputHandler`,
 `ContextValue` (bool / number / string), `CaretStyle` (`"line"` / `"block"`), `ScrollAt`
-(`"top"` / `"center"` / `"bottom"`).
+(`"top"` / `"center"` / `"bottom"`); 1.2.0: `WebSurface`, `WebDialog`, `PanePlacement`
+(`"right"` / `"left"` / `"bottom"`), `MAX_MESSAGE_BYTES`, `MAX_STATE_BYTES`,
+`PreviewSession`, `PreviewFactory`, `PreviewPlacement` (`"side"` / `"bottom"`),
+`PreviewMode` (`"toggle"` / `"always"`), `TabToolbar`, `ToolbarButton`, `ToolbarChoice`,
+`ToolbarLabel`, `ToolbarToggle`, `ToolbarItem`,
+`TabGroup(index, views, active_view, rect)`, `GroupDirection` (`"left"` / `"right"` /
+`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`.
 
 ### Rules worth knowing
 
@@ -218,7 +245,8 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
   (`Plugins: Show Log`) and shown once in the status bar. If `activate` raises, the plugin
   is marked *failed* until it is reloaded.
 - **Disposal**: everything registered through `ctx` (commands, handlers, `on_dispose`
-  callbacks, tasks, decorations; 1.1.0: context keys, status fields, text input hooks) is
+  callbacks, tasks, decorations; 1.1.0: context keys, status fields, text input hooks;
+  1.2.0: web panes, open web dialogs) is
   undone on disable / reload / uninstall / exit — carets you changed are restored, undo
   groups you left open are ended. Module
   globals survive only until then — the modules are removed from `sys.modules`.
@@ -449,6 +477,447 @@ def half_page_down(view: api.View, cursor_line: int, count: int = 1) -> int:
     return min(max(target, first), last)           # the line to put the cursor on
 ```
 
+### Hover and definition providers (API 1.2.0)
+
+Two functions put your knowledge next to the language servers': what shows in the **hover
+tip** (the mouse resting over text, or *LSP: Show Hover Info*, Ctrl+K Ctrl+I) and where
+**Go to Definition** (F12, the editor's context menu) goes. Both work in files without a
+language server too.
+
+```python
+import re
+from untitled3000 import api
+
+ISSUE = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
+
+
+def activate(ctx: api.PluginContext) -> None:
+    def hover(view: api.View, pos: int) -> api.Hover | None:
+        line = view.line_region(view.line_of(pos))           # GUI thread: read what you need
+        text = view.substr(line)
+        for m in ISSUE.finditer(text):
+            if line.begin + m.start() <= pos <= line.begin + m.end():
+                key = m.group()
+                region = api.Region(line.begin + m.start(), line.begin + m.end())
+
+                async def fetch() -> api.Hover:                 # the editor's asyncio loop
+                    issue = await jira_issue(key)                 # no API calls in here
+                    return api.Hover(f"**{key}** {issue.title}\n\n_{issue.status}_", region)
+
+                return fetch()
+        return None
+
+    ctx.hover_provider(hover, globs=["*.py", "*.md"], timeout=2.0)
+
+    def definition(view: api.View, pos: int) -> list[api.Location]:
+        name = route_name_at(view, pos)                           # e.g. reverse('user-list')
+        view_fn = ROUTES.get(name) if name else None
+        if view_fn is None:
+            return []
+        return [api.Location(view_fn.path, view_fn.line, title=f"{name} → {view_fn.qualname}")]
+
+    ctx.definition_provider(definition, syntaxes=["python", "html"])
+```
+
+- **`fn(view, pos)`** — `pos` is the character offset hovered (or at the caret). A hover
+  provider returns `api.Hover(markdown, region=None)` or None; a definition provider a
+  list of `api.Location(path, line, column=0, title=None)` (0-based line, column in
+  characters) or None / `[]`. Either may return an **awaitable** instead.
+- **Which files** — `syntaxes` (syntax ids) and `globs`: a glob without `/` matches the
+  file name (`"*.html"`, `"urls.py"`), one with `/` the path relative to the project root
+  (`"templates/**/*.html"`); `"**/templates/*.html"` matches anywhere. None = no
+  restriction, both = both must hold; an untitled tab matches no glob. Case is ignored on
+  Windows.
+- **Threads and time** — `fn` runs on the GUI thread: return at once (a call over 50 ms is
+  noted in the Plugins log). **Prefer async** for anything slow — a request, a query, a
+  file scan: read what you need from `view` first, then return a coroutine; it runs on the
+  editor's asyncio loop, where you must not call the API. All providers that apply are
+  asked side by side, with the language server, and nothing waits on the GUI thread.
+- **Timeouts and errors** — after `timeout` seconds (default 1 s for hovers, 2 s for
+  definitions) a coroutine is cancelled and the provider skipped; so is one that raises or
+  returns something else. Skips go to the **Plugins log** only (*Plugins: Show Log*),
+  never to the status bar: a hover is not worth an error message.
+- **Stale answers** — an answer is dropped when the mouse moved on, the caret moved, the
+  text changed or another tab became active before it arrived.
+- **How hovers merge** — the language server's text first, then each plugin's in
+  plugin-name order; when there are several sources each gets a `── title ──` header (the
+  manifest's title). Problems at that spot come before all of them. Markdown is shown as
+  plain text exactly like a language server's (code blocks kept; emphasis, links and HTML
+  entities reduced to text) — nothing is ever rendered as HTML, so text from issue
+  trackers or databases is safe to pass on. `region` (character offsets) places the tip
+  at its start when no language server answered.
+- **How definitions merge** — the union of the language server's targets and the
+  plugins' (server first, then plugin-name order), each file + line once (a plugin's
+  title is kept for a target the server found too). One target opens at once, several are
+  listed with your titles (and the place as a hint, previewed as you move), none says
+  *No definition found*.
+- **Mouse watching costs nothing** in tabs no hover provider applies to: the editor
+  decides per tab when you register or dispose of a provider and when a tab's file or
+  syntax changes.
+
+### Web views (API 1.2.0)
+
+Your own HTML / JS UI — a results grid, a form, a 3D viewer, a waveform on a canvas — in a
+**dockable pane** or a **modal dialog**. The pages come from your plugin's `web/` folder
+only, served by the editor (ES modules, `fetch` of your own JSON / wasm files work), with
+**no network** and no `eval` (a strict CSP the editor adds to every page). Design and
+internals: [web views](webviews.md).
+
+```
+myplugin/
+  plugin.json
+  main.py
+  web/
+    index.html        <script type="module" src="main.js"></script>
+    main.js           import { grid } from "./lib/grid.js";
+    lib/grid.js
+    connect.html
+```
+
+```python
+def activate(ctx: api.PluginContext) -> None:
+    results = ctx.web_pane("results", title="SQL Results", placement="bottom")
+
+    def from_page(msg: dict) -> None:           # u3k.post(...) in the page
+        if msg.get("kind") == "rerun":
+            run_query(msg["sql"])
+
+    results.on_message(from_page)
+
+    def show_rows(rows: list) -> None:
+        results.post({"kind": "rows", "rows": rows})   # → u3k.onMessage in the page
+        results.focus()
+
+    @ctx.command("sql_client.connect", title="SQL: Connect…")
+    def connect(c: api.CommandContext) -> None:
+        dialog = c.window.web_dialog("web/connect.html", title="Connect",
+                                     size=(480, 320), data={"hosts": ["db1", "db2"]})
+        dialog.then(lambda result: result and open_connection(result))
+```
+
+```js
+// web/main.js — window.u3k is always there, before your scripts run
+u3k.onMessage((msg) => { if (msg.kind === "rows") render(msg.rows); });
+document.querySelector("#rerun").onclick = () => u3k.post({ kind: "rerun", sql: editor.value });
+u3k.setState({ sql: editor.value });     // comes back as u3k.state after a restart
+
+// web/connect.js (dialog)
+form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
+```
+
+- **`ctx.web_pane(pane_id, *, title=None, entry=None, placement=None)`** →
+  `WebSurface`. `pane_id`: `[a-z][a-z0-9_]*`, unique among your panes; `title` is required
+  unless the pane is declared (below); `entry` default `"web/index.html"`; `placement`:
+  `"right"` (default), `"left"` or `"bottom"` — where it docks the first time (hidden at
+  first).
+  Every window gets the pane (dock, float, stack it like the editor's panes; the layout
+  keeps its place, also while your plugin is off) and a **View** menu entry. The command
+  **`plugins.toggle_pane`** with `{"pane": "<your name>.<pane_id>"}` shows / hides it —
+  bind it in your manifest's `keymap`; it starts your plugin first if it is not running.
+  The page loads when the pane is first shown (a web view costs ~0.4 s once), never at
+  startup otherwise.
+- **Declared panes** (`contributes.panes` in `plugin.json`): a pane made only in
+  `activate` has no *View* entry until your plugin runs. Declare it and its entry (and the
+  row in *Plugins: Toggle Pane…*) is there from the start; showing it starts your plugin.
+  Right after `activate` the editor makes every declared pane you did not make yourself, so
+  `ctx.web_pane("results")` (no other arguments) just returns it — the manifest's title /
+  entry / placement unless you pass others when you make it first. A window whose saved
+  layout shows a declared pane starts your plugin shortly after startup, so the pane comes
+  back where it was.
+
+  ```jsonc
+  "contributes": {
+    "panes": [{"id": "results", "title": "SQL Results", "entry": "web/results.html",
+               "placement": "bottom"}]
+  }
+  ```
+- **`window.web_dialog(entry, *, title, size=(640, 480), data=None)`** → `WebDialog`,
+  returned at once: the dialog is modal for the user (the editor's windows take no input)
+  but nothing waits. The page reads `u3k.data` and ends with `u3k.close(result)`; Escape,
+  the close button or your plugin stopping give `None`. Get the result with
+  `dialog.then(fn)` (GUI thread) or `result = await dialog` in a coroutine you run with
+  `ctx.run_async(...)`. `dialog.done`, `dialog.result()`, `dialog.close(result)`.
+- **`WebSurface`** (panes and dialogs): `id`, `post(message)` (any JSON value; waits until
+  the page has loaded — the newest 1000; a pane's goes to its page in every window),
+  `on_message(fn) -> Disposable`, `state` / `set_state(obj)` (JSON, ≤ 512 KB; a pane's is saved in the
+  window's session — the page reads it as `u3k.state`), `reload()`, `focus()` (show the pane
+  and put the keyboard into the page), `visible`. Messages from a page are limited to 4 MB
+  (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged.
+- **The page** (`window.u3k`): `post(msg)`, `onMessage(fn)` (returns an unsubscribe
+  function; messages wait for the first handler, which gets them at once, inside the
+  `onMessage` call — register it after the document is parsed: a module script, `defer`,
+  or `DOMContentLoaded`), `state`, `setState(obj)`, `data`,
+  `close(result)`, `isDialog`, `theme` (`{name, dark, vars}`) and `onTheme(fn)`. Style with
+  the CSS variables the editor sets on `<html>` and keeps in step with its theme:
+  `--u3k-bg`, `--u3k-fg`, `--u3k-muted`, `--u3k-border`, `--u3k-accent`,
+  `--u3k-selection`, `--u3k-hover`, `--u3k-panel-bg` / `-fg`, `--u3k-input-bg` / `-fg`,
+  `--u3k-error`, `--u3k-warning`, `--u3k-info`, `--u3k-success`, `--u3k-font`,
+  `--u3k-font-size`, `--u3k-mono`, `--u3k-mono-size`; `<html data-theme="dark|light">`.
+- **What a page may do**: load anything from your `web/` folder (relative URLs; `../`
+  never leaves it) — scripts, ES modules, styles, images, fonts, JSON, wasm; inline styles;
+  workers and `blob:` / `data:` images. **Not**: the network (`fetch("https://…")` is
+  blocked — do HTTP in Python and `post` the result), inline `<script>` code or `onclick=`
+  attributes (put code in `.js` files), `eval` / `new Function`, frames. **WebAssembly**:
+  add `"web": {"wasm": true}` to `plugin.json`. Links to `http(s)` open in the browser.
+- **Keys**: a focused page gets typing, Tab, Enter, Escape, arrows and Ctrl+A / C / V / X /
+  Z / Y; the editor's other shortcuts (Ctrl+Shift+P, Ctrl+K …, Ctrl+W, Ctrl+Tab, F-keys)
+  still work. To keep one of them in your page, call `event.preventDefault()` in your own
+  `keydown` handler.
+- Errors in the page (uncaught exceptions, CSP violations) go to the **Plugins log**. To
+  inspect a page, set `"plugins.web_dev_tools": true`: the right-click menu then has
+  *Inspect* (developer tools, console).
+- Without a web view engine (Linux without WebKitGTK, Windows without WebView2) the pane or
+  dialog says what is missing; your calls still work, messages are dropped (logged once).
+- Everything goes when your plugin stops: panes are removed (their place is kept), open
+  dialogs close with `None`.
+
+### Preview providers and tab toolbars (API 1.2.0)
+
+A **preview provider** shows a page of your plugin next to the editor (or below it) in the
+tabs it applies to — exactly like the editor's Markdown preview, which is one too: a 3D
+view of a CAD script, the plan of a SQL query, a rendered diagram. The editor does the
+layouts, the bar at the bottom of the tab, the keys, the sash and the memory per tab; you
+supply the page (from `web/`, as for [web views](#web-views-api-120)) and a session object
+that hears the tab.
+
+```python
+from untitled3000 import api
+
+
+class ModelView(api.PreviewSession):
+    def __init__(self, view: api.View, surface: api.WebSurface) -> None:
+        self.surface = surface
+        surface.on_message(self.picked)              # u3k.post({...}) from the page
+        self.text_changed(view)
+
+    def text_changed(self, view: api.View) -> None:  # debounced, only while shown
+        self.surface.post({"model": compile_model(view.text())})
+
+    def caret_moved(self, view: api.View, pos: int) -> None:
+        self.surface.post({"highlight": part_at(view, pos)})
+
+    def picked(self, msg: object) -> None: ...
+
+
+def activate(ctx: api.PluginContext) -> None:
+    ctx.preview_provider(
+        "model",
+        title="Model",
+        entry="web/viewer.html",
+        globs=["*.scad"],
+        placement="side",            # or "bottom": the preview below the editor
+        mode="always",               # or "toggle" (default): shown on request
+        factory=ModelView,           # factory(view, surface) -> session | None
+        debounce_ms=300,
+    )
+```
+
+- **Modes** — `"toggle"`: the tab gets the bar *Edit* | *<title>* at the bottom;
+  *View: Toggle Preview* (Ctrl+K, Ctrl+V) switches between the editor and the preview,
+  *View: Toggle Side-by-Side Preview* (Ctrl+K, Ctrl+Shift+V) shows both — split side by
+  side (`placement="side"`) or one above the other (`"bottom"`). `"always"`: split from
+  the start; *View: Toggle Preview Panel* (Ctrl+K, Ctrl+Alt+V — or Ctrl+K, Ctrl+V, or the
+  bar's *Hide* / *Show* button) collapses / expands the preview.
+- **Memory per tab** — layout, which side is shown, the sash, collapsed and the page's own
+  state (`u3k.setState` / `surface.set_state`) are kept with the tab in the session, also
+  for untitled tabs. While your plugin is off the tab shows the editor and keeps that
+  state for when it comes back.
+- **Lazy** — nothing is created when a file is opened: `factory(view, surface)` runs (and
+  the web view is made, ~0.4 s for the first one) the first time a tab shows the preview;
+  an `always` preview of a tab opened in the background waits until the tab is shown.
+- **The session** (`api.PreviewSession` — subclass it or return any object with some of
+  these methods; all optional, all on the GUI thread, exceptions to the Plugins log):
+  `text_changed(view)` — `debounce_ms` (0..10000, default 300) after the last edit, only
+  while the preview is shown, and once when it is shown again after edits;
+  `caret_moved(view, pos)` — at most every 100 ms, the newest character offset, only while
+  shown; `saved(view)`; `shown()` (also right after the factory) / `hidden()`;
+  `dispose()` — the tab closed, the user chose another preview or your plugin stopped.
+  Return None from the factory when you only need the surface.
+- **The surface** is a `WebSurface` per tab (`id` = `<plugin>.<provider id>.<view id>`):
+  `post`, `on_message`, `state` (the tab's, kept in the session), `reload()`, `focus()`
+  (shows the tab and the preview and puts the keyboard into it), `visible`. The page is a
+  normal plugin page (`u3k.post`, `u3k.onMessage`, theme variables, editor keys handed
+  back).
+- **Several providers for one tab** (yours and the Markdown preview for `*.md`, say): the
+  tab shows the one the user picked with *View: Choose Preview…*, else the editor's own
+  first, then by plugin name. Selectors (`syntaxes`, `globs`) as for
+  [hover providers](#hover-and-definition-providers-api-120).
+
+A **tab toolbar** is a row of native controls above the editor of matching tabs — the
+connection and database of a SQL file, Run / Cancel, a read-only flag:
+
+```python
+def activate(ctx: api.PluginContext) -> None:
+    def connections(view: api.View) -> list[str]:
+        return [c.name for c in load_connections()]
+
+    def use(view: api.View, name: str) -> None:
+        CONNECTION[view.id] = name
+        bar.set_value(view, "state", f"connected to {name}")
+
+    bar = ctx.tab_toolbar("sql", globs=["*.sql"], items=[
+        api.ToolbarChoice("conn", choices=connections, on_change=use, tooltip="Connection"),
+        api.ToolbarButton("run", "Run", command="sql_client.run", icon="web/run.svg",
+                          when="sql_client.connected"),
+        api.ToolbarButton("cancel", "Cancel", command="sql_client.cancel",
+                          when="sql_client.running"),
+        api.ToolbarToggle("ro", "Read-only", command="sql_client.toggle_read_only",
+                          checked=lambda view: READ_ONLY.get(view.id, True)),
+        api.ToolbarLabel("state", "not connected"),
+    ])
+```
+
+- Items (frozen dataclasses; ids lower case letters, digits, `_`, unique in the bar):
+  `ToolbarButton(id, label, *, command, args=None, icon=None, tooltip=None, when=None)` —
+  runs `command` for its tab (the tab becomes the active one; `ctx.source == "toolbar"`),
+  disabled while `when` (a [context-key](#context-keys-of-your-own-api-110) expression)
+  does not hold; `icon`: a `.png` / `.svg` of your plugin (path relative to its folder).
+  `ToolbarChoice(id, *, choices, on_change, tooltip=None, width=None)` — `choices` a list
+  or `fn(view) -> list`, `on_change(view, value)` when the user picks.
+  `ToolbarLabel(id, text)`. `ToolbarToggle(id, label, *, command, checked, args=None,
+  tooltip=None)` — pressed while `checked(view)`; a click runs `command`.
+- `TabToolbar.set_value(view, item_id, value)` — per tab: a label's / button's text, the
+  choice's selected entry (kept while it is not among the choices), a toggle's state
+  (until `checked` is read again). `update(view=None)` re-reads callable `choices`,
+  `checked` and the `when` clauses (they are also re-read when the tab is shown, after a
+  toolbar action and when you call `ctx.set_context`). `dispose()` removes the bar.
+- Themed with the editor's chrome colours; Tab moves through the controls, Escape returns
+  to the editor. Built one moment after the tab (never slowing down opening a file).
+
+### Per-tab state (API 1.2.0)
+
+Remember something **per tab** — the connection a SQL console runs against, a Vim mark —
+across restarts: `view.set_state({...})` stores a JSON object with the tab, the session
+saves it (hot exit included, **untitled tabs too**: an empty untitled tab you keep state for
+comes back as well, clean), `view.get_state()` returns a copy (`{}` when none).
+
+```python
+@ctx.command("sql_client.new_console", title="SQL: New Console")
+def new_console(c: api.CommandContext) -> None:
+    c.window.new_file(title="SQL console", syntax="sql", state={"connection": "dev"})
+
+def run_query(c: api.CommandContext) -> None:
+    conn = c.view.get_state().get("connection")      # what this tab runs against
+```
+
+- **Your own namespace**: each plugin sees and changes only its own object of a tab.
+  `set_state({})` removes it. A JSON object (dict with string keys, JSON values; no NaN),
+  at most 512 KB as JSON (`api.MAX_STATE_BYTES`) — else `TypeError` / `ValueError`. A copy
+  is stored: change your dict and set it again.
+- `window.new_file(..., state={...})` sets it **before** anyone hears of the tab
+  (`file_opened`); a tab restored from the session has it before its `file_opened` too.
+- It stays with the tab (moved to another group, *Save As*), survives disabling your plugin
+  and is removed when your plugin is **uninstalled**.
+- Session format: `"plugin_state": {"<plugin>": {...}}` per tab ([sessions](sessions.md#plugins-state-per-tab)).
+
+### Editor events (API 1.2.0)
+
+`ctx.events.on("text_changed", fn)` and `ctx.events.on("caret_moved", fn)` follow typing
+in every tab of every window:
+
+- **`text_changed`** — a tab's text changed: `event.view`, `event.path`. **Debounced** per
+  tab: one event when typing pauses for `plugins.text_changed_delay_ms` (default 300 ms),
+  not one per key. Re-lint, re-parse or refresh a preview here.
+- **`caret_moved`** — a tab's caret or selection moved: `event.view`, `event.path`,
+  `event.pos` (the main caret's character offset). **Throttled** per tab: at most one per
+  50 ms; the last position of a burst always arrives. An update that moved nothing is not
+  reported.
+- **No cost while nobody listens**: the editor watches its editors for these only from the
+  first `on(...)` to the last subscription disposed. Handlers run after the edit / move
+  (never inside it) on the GUI thread — keep them quick, do slow work with `run_async`.
+
+### Tab groups (API 1.2.0)
+
+The editor area can be split into **tab groups** side by side / stacked (*View: Split
+Right / Down*, dragging a tab to an edge). For a modal editor's `Ctrl-W` moves:
+
+```python
+w = c.window
+w.focus_group("left")          # Ctrl-W h   (also "right", "up", "down")
+w.focus_group("next")          # Ctrl-W w   (display order, wraps around)
+w.focus_group("previous")      # Ctrl-W p   (the group active before)
+w.focus_group(0)               # by index
+for g in w.groups():           # [TabGroup(index, views, active_view, rect)]
+    print(g.index, g.rect, g.active_view)
+```
+
+- `window.groups()` — display order (left to right, top to bottom); `views`: the group's
+  editor tabs in tab order; `active_view`: the tab it shows (None: another kind of tab);
+  `rect`: `(x, y, width, height)` relative to the editor area — compare them to see which
+  group is where. `window.active_group()` — the active one's index.
+- `window.focus_group(target) -> bool`: activates the group and puts the keyboard focus into
+  its shown tab; False when there is no such group (nothing changes). Directions use the
+  groups' real positions: the nearest group on that side; when several are equally near
+  (the other side is split into rows), the one level with the caret; no wrap-around. A bad
+  direction raises `ValueError`.
+
+### Secrets (API 1.2.0)
+
+`ctx.secrets` keeps passwords and tokens (a database password, a Jira API token) in the
+**OS credential store** — never put them in settings, files of the project or logs:
+
+| OS | Store | Where the user sees it |
+|---|---|---|
+| Windows | Credential Manager (generic credential `untitled3000/plugin/<plugin>/<key>`, upper-case letters written `^` + lower case: `Prod` → `^prod`) | *Control Panel → Credential Manager → Windows Credentials* |
+| macOS | Keychain (generic password, service `untitled3000`, account `plugin/<plugin>/<key>`) | *Keychain Access* |
+| Linux | Secret Service via libsecret (schema `org.untitled3000.Secret`, attributes `plugin`, `key`) | *Passwords and Keys* (Seahorse), KWallet |
+
+| Member | |
+|---|---|
+| `await secrets.get(key) -> str \| None` | the value (None: none saved) |
+| `await secrets.set(key, value)` | save / replace it |
+| `await secrets.delete(key) -> bool` | forget it (False: there was none) |
+| `await secrets.prompt(key, title, *, message="", remember=True) -> str \| None` | ask the user in a password dialog; None = cancelled |
+| `secrets.available -> bool` | False: no store — values live in memory for the session |
+
+```python
+async def connect(c: api.CommandContext) -> None:
+    password = await ctx.secrets.get("db.prod") or await ctx.secrets.prompt(
+        "db.prod", "Password for prod", message="postgres://app@db1:5432/app"
+    )
+    if password is None:
+        return                       # the user cancelled
+    try:
+        ...                          # connect
+    except AuthenticationError:
+        await ctx.secrets.delete("db.prod")   # a wrong one: ask again next time
+
+@ctx.command("sql.connect", title="SQL: Connect")
+def connect_cmd(c: api.CommandContext) -> None:
+    ctx.run_async(connect(c))
+```
+
+- **Coroutines**: every method calls the store in a worker thread (macOS and Linux may show
+  their unlock prompt meanwhile) — await them from a coroutine (`ctx.run_async(coro)`, a
+  save participant's awaitable, your backend code), never block the GUI thread on them.
+- **Your keys only**: the editor prefixes them with your plugin's name; another plugin
+  cannot read them. Keys are 1 to 128 characters — ASCII letters, digits and `_ . - @ :`,
+  starting with a letter or digit — and **case-sensitive** on every OS (`"Token"` and
+  `"token"` are two secrets; Windows, whose credential names ignore case, gets upper-case
+  letters encoded as `^` + the lower-case letter: `Prod` → `^prod`). A value is a `str` of at most
+  **2560 bytes** in UTF-8 (Windows' limit, applied everywhere) without NUL. Anything else
+  raises `ValueError` at once.
+- **`prompt`** always asks (call `get` first to use a saved value). The dialog says which
+  plugin asks; *Remember in the system keychain* starts as `remember`. Ticked: the value is
+  saved like `set`. Unticked: it is kept in memory until the editor quits (`get` returns
+  it) and a value saved earlier is deleted. A plugin that stops while the dialog is open
+  gets None.
+- **No store** (Linux without a keyring daemon — headless, WSLg, a bare window manager):
+  values are kept in memory for the session, `available` is False, the user is warned once
+  (status bar + Plugins log) and the dialog's check box is disabled. `available` is exact
+  once the editor has checked the store (it starts when you first touch `ctx.secrets`;
+  every method awaits the check).
+- **Errors**: the store refusing (the user did not unlock the keychain, no permission)
+  raises `api.SecretsError`; its message never contains the value. A value that could not
+  be saved is still kept for the session.
+- **Never log a secret** yourself: the editor keeps them out of its logs, the Plugins log,
+  exceptions and `repr`, but `ctx.log.info(f"token {token}")` would write it.
+- **Uninstalling** does not delete secrets silently: the editor keeps the *names* (never
+  values) of saved keys in `plugin-secrets.json` in its data folder and, after an
+  uninstall, asks *Also remove the plugin's saved secrets?*; *Plugins: Forget Saved
+  Secrets…* deletes them any time. Reinstalling a plugin finds the ones kept.
+- A plugin that also supports older editors checks `hasattr(ctx, "secrets")`.
+
 ### From editor internals to API 1.1 (the Vim plugin's shim)
 
 Before 1.1 the [Vim plugin](https://github.com/mstaniszczak/untitled3000-plugins/tree/main/vim)
@@ -470,6 +939,27 @@ of those uses has an API now (editor 0.3.0, `"min_editor_version": "0.3.0"`):
 | `scroll(view, "lines", n, line)` | Ctrl-E / Ctrl-Y | `view.scroll_lines(n)` (negative: up), then keep the cursor on screen: `first, last = view.visible_lines()`, `min(max(line, first), last)` |
 | `scroll(view, "half" / "page", n, line)` | Ctrl-D / U (half a page), Ctrl-F / B (a page minus 2) | `page = view.page_lines()`, `delta = n * max(page // 2, 1)` (or `max(page - 2, 1)`), `target = view.shift_line(line, delta)`, `view.scroll_lines(delta)`, then clamp `target` to `view.visible_lines()` — see [scrolling](#scrolling-by-lines-api-110) |
 | `diagnostics(…)`, `watch_raw_keys(…)`, `GUARD_LOG` | *Vim: Diagnose*, `debug_keys` | not in the API (diagnostics of editor internals); keep them optional or report the plugin's own state |
+
+### Backends (API 1.2.0)
+
+`ctx.backend(name="main", *, module=None, env="plugin", args=(), restart=True) ->
+api.Backend` runs a module of your plugin in **its own Python process** — your private
+environment (`env="plugin"`) or the project's interpreter (`env="project"`, also inside WSL
+or the project's Docker container) — and talks to it with JSON-RPC: `await
+backend.request(method, params, timeout=…, on_progress=…)`, `backend.notify(…)`,
+`backend.on_notification(…)`, `cancel_all()`, `await stop()`. Use it for libraries that
+must not run in the editor's process (database drivers, CAD kernels, the project's Django):
+a hang times out, a crash is restarted, the editor keeps working. The module defines
+`setup(server)` and registers handlers with `@server.method("name")`; it runs under the
+editor's stdlib-only runner (Python ≥ 3.10). Declare it in `plugin.json`
+(`"backends": {"main": {"module": "backend.server", "envs": ["plugin"]}}`): its package may
+then import anything without the import warning. The whole story — protocol, lifecycle,
+errors, transports — is in **[Plugin backends](plugin-backends.md)**.
+
+```python
+backend = ctx.backend("main")
+ctx.run_async(backend.request("query", {"sql": sql}, timeout=60), on_done=show_rows)
+```
 
 ## Imports (v1)
 
@@ -686,6 +1176,17 @@ untitled3000-plugins/
   rows (`GetFirstVisibleLine`, `LinesOnScreen`, `DocLineFromVisible`, `VisibleFromDocLine`,
   `WrapCount`, `SetFirstVisibleLine`); the arithmetic (`zt` / `zz` / `zb` rows, clamping)
   is the pure `core/view_scroll.py` (vectors `tests/vectors/view_scroll/`).
+- Secrets (API 1.2.0): `PluginRuntime.secrets` → `ui/plugins/secrets.PluginSecrets` (the
+  `api.Secrets`; validation first, then the blocking `services/secrets.SecretService` in
+  the loop's executor; `prompt` posts `dialogs.ask_secret` to the GUI thread through the
+  dispatcher and gets the answer back with `call_soon_threadsafe`). `PluginHost.secrets`
+  (one per editor) holds the OS store (`platform/secrets.native_store()`: `wincred.py`,
+  `mackeychain.py`, `libsecret.py` — [platform modules](platform.md)), the session memory,
+  one lock for every store call, the once-per-session warning and the index
+  `<data>/plugin-secrets.json` (names only). Naming, key / value rules and the index
+  operations are the pure `core/secrets_naming.py` (vectors `tests/vectors/secrets/`).
+  `plugins.forget_secrets` and the question after `plugins.uninstall` use
+  `secrets.forget` / `offer_forget_after_uninstall`.
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.

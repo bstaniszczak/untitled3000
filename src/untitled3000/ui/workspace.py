@@ -37,6 +37,7 @@ from untitled3000.core.session import (
 )
 from untitled3000.core.textfile import TextFormat
 from untitled3000.core.undo_journal import JournalSnapshot
+from untitled3000.core.view_state import keep_plugins
 
 if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
@@ -64,7 +65,10 @@ def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | N
         if view.GetLineCount() < 200_000
         else []
     )
-    keep_text = view.dirty or (b.is_untitled and view.GetLength() > 0)
+    unsaved = view.dirty or (b.is_untitled and view.GetLength() > 0)
+    # an empty untitled tab is kept too while a plugin keeps state for it (a SQL console)
+    keep_text = unsaved or (b.is_untitled and bool(b.plugin_state))
+    page = getattr(view, "page", None)
     state = ViewState(
         path=b.path,
         untitled_id=None if b.path else str(b.untitled_index),
@@ -76,10 +80,12 @@ def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | N
         selections=view.selections(),
         first_visible_line=view.DocLineFromVisible(view.GetFirstVisibleLine()),
         folded_lines=folded,
-        dirty=keep_text,
+        dirty=unsaved,
         buffer_id=_buffer_id(view) if keep_text else None,
         disk_mtime_ns=b.disk_mtime_ns,
         disk_size=b.disk_size,
+        preview=page.previews.session_state() if page is not None else None,
+        plugin_state=dict(b.plugin_state),
     )
     return state, ((view.GetText(), b.fmt) if keep_text else None)
 
@@ -136,6 +142,9 @@ def capture(frame: MainFrame) -> tuple[Session, DirtyBuffers, Histories]:
     debug = getattr(frame, "debug", None)
     if debug is not None:
         misc["debug"] = debug.capture()  # breakpoints, watches, last launch configuration
+    plugins = getattr(frame.app, "plugins", None)
+    if plugins is not None and plugins.ui.web_states:
+        misc["web_panes"] = plugins.ui.web_session()  # plugin web panes' states (API 1.2.0)
     session = Session(
         project_root=frame.project_root,
         groups=groups or [GroupState()],
@@ -165,6 +174,9 @@ def apply_view_state(view: EditorView, state: ViewState) -> None:
     view.SetFirstVisibleLine(
         view.VisibleFromDocLine(min(state.first_visible_line, view.GetLineCount() - 1))
     )
+    page = getattr(view, "page", None)
+    if state.preview is not None and page is not None:
+        page.previews.restore(state.preview)  # layout, sash, … of the tab's preview
 
 
 def restore(
@@ -179,6 +191,9 @@ def restore(
     debug = getattr(frame, "debug", None)
     if debug is not None:  # before the tabs: their breakpoint markers come from it
         debug.restore_state(session.project_root, session.misc.get("debug"))
+    plugins = getattr(frame.app, "plugins", None)
+    if plugins is not None:
+        plugins.ui.restore_web_session(session.misc.get("web_panes"))
     lazy = frame.lazy
     nb = frame.notebook
     shown: dict[int, Any] = {}  # group index → its placeholder to show
@@ -193,9 +208,12 @@ def restore(
             gids = nb.prepare_groups(
                 len(groups), session.misc.get("tab_layout"), layout.orientation, layout.ratios
             )
+            known = plugins.knows_plugin if plugins is not None else None
             for gi, group in enumerate(groups):
                 wanted = group.tabs[min(group.active, len(group.tabs) - 1)] if group.tabs else None
                 for state in group.tabs:
+                    if state.plugin_state and known is not None:  # not of uninstalled plugins
+                        state.plugin_state = keep_plugins(state.plugin_state, known)
                     text = buffers.get(state.buffer_id or "")
                     if text is None and state.path is None:
                         continue  # an empty untitled tab
@@ -411,4 +429,5 @@ def restored_buffer(state: ViewState, fmt: TextFormat) -> Buffer:
     # an untitled tab with its own title (a diff tab: "a.py (diff)") keeps it
     if buffer.path is None and state.display_name and state.display_name != buffer.display_name:
         buffer.title = state.display_name
+    buffer.plugin_state = dict(state.plugin_state)
     return buffer

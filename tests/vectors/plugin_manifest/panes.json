@@ -1,0 +1,272 @@
+{
+  "description": "The manifest's \"contributes.panes\" (API 1.2.0): web panes declared before the plugin runs \u2014 [{\"id\", \"title\", \"entry\" (default \"web/index.html\"), \"placement\" (right / left / bottom, default right)}]. Each case's manifest is merged into {\"name\": \"p\", \"version\": \"1.0.0\", \"entry\": \"m:f\"}; the result is {panes: [{id, title, entry, placement}], warnings} or {problems}.",
+  "cases": [
+    {
+      "id": "none",
+      "input": {
+        "manifest": {}
+      },
+      "expected": {
+        "panes": [],
+        "warnings": []
+      }
+    },
+    {
+      "id": "defaults",
+      "description": "entry web/index.html, placement right",
+      "input": {
+        "manifest": {
+          "contributes": {
+            "panes": [
+              {
+                "id": "results",
+                "title": "Results"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "panes": [
+          {
+            "id": "results",
+            "title": "Results",
+            "entry": "web/index.html",
+            "placement": "right"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "id": "full",
+      "description": "the title is trimmed; the order is kept",
+      "input": {
+        "manifest": {
+          "contributes": {
+            "panes": [
+              {
+                "id": "results",
+                "title": "Query Results",
+                "entry": "web/results.html",
+                "placement": "bottom"
+              },
+              {
+                "id": "schema",
+                "title": " Schema ",
+                "entry": "web/schema/index.html",
+                "placement": "left"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "panes": [
+          {
+            "id": "results",
+            "title": "Query Results",
+            "entry": "web/results.html",
+            "placement": "bottom"
+          },
+          {
+            "id": "schema",
+            "title": "Schema",
+            "entry": "web/schema/index.html",
+            "placement": "left"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "id": "unknown_key",
+      "input": {
+        "manifest": {
+          "contributes": {
+            "panes": [
+              {
+                "id": "a",
+                "title": "A",
+                "icon": "x"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "panes": [
+          {
+            "id": "a",
+            "title": "A",
+            "entry": "web/index.html",
+            "placement": "right"
+          }
+        ],
+        "warnings": [
+          "panes[0]: unknown key \"icon\" ignored"
+        ]
+      }
+    },
+    {
+      "id": "not_a_list",
+      "input": {
+        "manifest": {
+          "contributes": {
+            "panes": {
+              "id": "a"
+            }
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "\"contributes.panes\" must be a list, not {\"id\": \"a\"}"
+        ]
+      }
+    },
+    {
+      "id": "not_an_object",
+      "input": {
+        "manifest": {
+          "contributes": {
+            "panes": [
+              "a"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "panes[0]: must be an object"
+        ]
+      }
+    },
+    {
+      "id": "bad_id",
+      "input": {
+        "manifest": {
+          "contributes": {
+            "panes": [
+              {
+                "id": "Results",
+                "title": "R"
+              },
+              {
+                "title": "No id"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "panes[0]: \"id\": \"Results\" must be lower case letters, digits and _ (starting with a letter)",
+          "panes[1]: \"id\": null must be lower case letters, digits and _ (starting with a letter)"
+        ]
+      }
+    },
+    {
+      "id": "duplicate_id",
+      "input": {
+        "manifest": {
+          "contributes": {
+            "panes": [
+              {
+                "id": "a",
+                "title": "A"
+              },
+              {
+                "id": "a",
+                "title": "B"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "panes[1]: duplicate pane id \"a\""
+        ]
+      }
+    },
+    {
+      "id": "bad_title",
+      "input": {
+        "manifest": {
+          "contributes": {
+            "panes": [
+              {
+                "id": "a"
+              },
+              {
+                "id": "b",
+                "title": "  "
+              },
+              {
+                "id": "c",
+                "title": 3
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "panes[0]: \"title\" must be a non-empty string, not null",
+          "panes[1]: \"title\" must be a non-empty string, not \"  \"",
+          "panes[2]: \"title\" must be a non-empty string, not 3"
+        ]
+      }
+    },
+    {
+      "id": "bad_entry",
+      "description": "only the form is checked here; whether the file exists, when the pane is made",
+      "input": {
+        "manifest": {
+          "contributes": {
+            "panes": [
+              {
+                "id": "a",
+                "title": "A",
+                "entry": "main.py"
+              },
+              {
+                "id": "b",
+                "title": "B",
+                "entry": "web/../x.html"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "panes[0]: \"entry\": \"main.py\" must be a file in the folder web/ of the plugin (e.g. \"web/index.html\")",
+          "panes[1]: \"entry\": \"web/../x.html\" must be a file in the folder web/ of the plugin (e.g. \"web/index.html\")"
+        ]
+      }
+    },
+    {
+      "id": "bad_placement",
+      "input": {
+        "manifest": {
+          "contributes": {
+            "panes": [
+              {
+                "id": "a",
+                "title": "A",
+                "placement": "top"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "panes[0]: \"placement\": \"top\" must be \"right\", \"left\" or \"bottom\""
+        ]
+      }
+    }
+  ]
+}

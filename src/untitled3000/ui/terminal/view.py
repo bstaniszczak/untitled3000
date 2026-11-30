@@ -86,7 +86,7 @@ class TerminalView(wx.Panel):
         self.built = True
         import wx.html2 as html2
 
-        from untitled3000.ui.preview import (
+        from untitled3000.ui.webview import (
             add_script_handler,
             missing_webview_text,
             webview_available,
@@ -94,7 +94,7 @@ class TerminalView(wx.Panel):
         )
 
         if not webview_available():
-            text = missing_webview_text().replace("The preview", "The terminal")
+            text = missing_webview_text("The terminal")
             self._sizer.Add(wx.StaticText(self, label=text), 1, wx.EXPAND | wx.ALL, 12)
             self.Layout()
             return False

@@ -32,7 +32,8 @@ def signature_help(ctx: CommandContext) -> None:
 @commands.command("lsp.hover", title="LSP: Show Hover Info", kind="text")
 def hover(ctx: CommandContext) -> None:
     """Show the type / documentation of the symbol at the caret and any problem there (the
-    same appears when the mouse rests over code; `lsp.hover_delay_ms`)."""
+    same appears when the mouse rests over code; `lsp.hover_delay_ms`). Plugins' hover
+    providers add their text — also in files without a language server."""
     if ctx.view is not None:
         _features(ctx).hover(ctx.view)
 
@@ -40,7 +41,8 @@ def hover(ctx: CommandContext) -> None:
 @commands.command("lsp.goto_definition", title="LSP: Go to Definition", kind="text")
 def goto_definition(ctx: CommandContext) -> None:
     """Jump to where the symbol at the caret is defined (several places → a list with
-    preview)."""
+    preview). Plugins' definition providers add their targets — also in files without a
+    language server."""
     if ctx.view is not None:
         _features(ctx).goto(ctx.view, "definition")
 

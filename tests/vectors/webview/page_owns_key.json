@@ -1,0 +1,194 @@
+{
+  "description": "page_owns_key(key): true when a key (core/keymap spelling) stays in a focused web page; false when it goes back to the editor if bound.",
+  "cases": [
+    {
+      "id": "a",
+      "input": {
+        "key": "a"
+      },
+      "expected": true
+    },
+    {
+      "id": "shift_a",
+      "input": {
+        "key": "shift+a"
+      },
+      "expected": true
+    },
+    {
+      "id": "enter",
+      "input": {
+        "key": "enter"
+      },
+      "expected": true
+    },
+    {
+      "id": "shift_tab",
+      "input": {
+        "key": "shift+tab"
+      },
+      "expected": true
+    },
+    {
+      "id": "tab",
+      "input": {
+        "key": "tab"
+      },
+      "expected": true
+    },
+    {
+      "id": "escape",
+      "input": {
+        "key": "escape"
+      },
+      "expected": true
+    },
+    {
+      "id": "left",
+      "input": {
+        "key": "left"
+      },
+      "expected": true
+    },
+    {
+      "id": "ctrl_left",
+      "input": {
+        "key": "ctrl+left"
+      },
+      "expected": true
+    },
+    {
+      "id": "ctrl_shift_end",
+      "input": {
+        "key": "ctrl+shift+end"
+      },
+      "expected": true
+    },
+    {
+      "id": "alt_backspace",
+      "input": {
+        "key": "alt+backspace"
+      },
+      "expected": true
+    },
+    {
+      "id": "ctrl_a",
+      "input": {
+        "key": "ctrl+a"
+      },
+      "expected": true
+    },
+    {
+      "id": "ctrl_c",
+      "input": {
+        "key": "ctrl+c"
+      },
+      "expected": true
+    },
+    {
+      "id": "ctrl_shift_z",
+      "input": {
+        "key": "ctrl+shift+z"
+      },
+      "expected": true
+    },
+    {
+      "id": "super_v",
+      "input": {
+        "key": "super+v"
+      },
+      "expected": true
+    },
+    {
+      "id": "ctrl_v",
+      "input": {
+        "key": "ctrl+v"
+      },
+      "expected": true
+    },
+    {
+      "id": "ctrl_shift_p",
+      "input": {
+        "key": "ctrl+shift+p"
+      },
+      "expected": false
+    },
+    {
+      "id": "ctrl_k",
+      "input": {
+        "key": "ctrl+k"
+      },
+      "expected": false
+    },
+    {
+      "id": "ctrl_w",
+      "input": {
+        "key": "ctrl+w"
+      },
+      "expected": false
+    },
+    {
+      "id": "ctrl_tab",
+      "input": {
+        "key": "ctrl+tab"
+      },
+      "expected": false
+    },
+    {
+      "id": "ctrl_shift_tab",
+      "input": {
+        "key": "ctrl+shift+tab"
+      },
+      "expected": false
+    },
+    {
+      "id": "ctrl_p",
+      "input": {
+        "key": "ctrl+p"
+      },
+      "expected": false
+    },
+    {
+      "id": "f5",
+      "input": {
+        "key": "f5"
+      },
+      "expected": false
+    },
+    {
+      "id": "shift_f3",
+      "input": {
+        "key": "shift+f3"
+      },
+      "expected": false
+    },
+    {
+      "id": "alt_1",
+      "input": {
+        "key": "alt+1"
+      },
+      "expected": false
+    },
+    {
+      "id": "ctrl_alt_a",
+      "input": {
+        "key": "ctrl+alt+a"
+      },
+      "expected": false
+    },
+    {
+      "id": "ctrl_pageup",
+      "input": {
+        "key": "ctrl+pageup"
+      },
+      "expected": false
+    },
+    {
+      "id": "ctrl_plus",
+      "input": {
+        "key": "ctrl++"
+      },
+      "expected": false
+    }
+  ]
+}

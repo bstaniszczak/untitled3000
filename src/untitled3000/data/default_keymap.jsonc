@@ -107,8 +107,9 @@
   { "keys": ["ctrl+k", "ctrl+t"], "command": "view.toggle_outline" },
   // not Ctrl+M: Windows never delivers Ctrl+M to the key hook (it is a carriage return)
   { "keys": ["ctrl+k", "ctrl+e"], "command": "view.toggle_problems" },
-  { "keys": ["ctrl+k", "ctrl+v"], "command": "markdown.toggle_preview" },
-  { "keys": ["ctrl+k", "ctrl+shift+v"], "command": "markdown.toggle_side_by_side" },
+  { "keys": ["ctrl+k", "ctrl+v"], "command": "view.toggle_preview" },
+  { "keys": ["ctrl+k", "ctrl+shift+v"], "command": "view.toggle_preview_layout" },
+  { "keys": ["ctrl+k", "ctrl+alt+v"], "command": "view.toggle_preview_panel" },
   { "keys": ["alt+left"], "command": "docs.back", "when": "docs_active" },
   { "keys": ["alt+right"], "command": "docs.forward", "when": "docs_active" },
   // language servers

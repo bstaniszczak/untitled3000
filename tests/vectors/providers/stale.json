@@ -1,0 +1,69 @@
+{
+  "description": "is_stale(start, now): an answer is dropped unless the tab (view), its text version and the anchor (caret offset for a command, the mouse's dwell count for hovering) are all the same as when the request was made.",
+  "cases": [
+    {
+      "id": "same",
+      "input": {
+        "start": {
+          "view": 1,
+          "version": 5,
+          "anchor": 10
+        },
+        "now": {
+          "view": 1,
+          "version": 5,
+          "anchor": 10
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "text_changed",
+      "input": {
+        "start": {
+          "view": 1,
+          "version": 5,
+          "anchor": 10
+        },
+        "now": {
+          "view": 1,
+          "version": 6,
+          "anchor": 10
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "caret_moved",
+      "input": {
+        "start": {
+          "view": 1,
+          "version": 5,
+          "anchor": 10
+        },
+        "now": {
+          "view": 1,
+          "version": 5,
+          "anchor": 11
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "other_tab",
+      "input": {
+        "start": {
+          "view": 1,
+          "version": 5,
+          "anchor": 10
+        },
+        "now": {
+          "view": 2,
+          "version": 5,
+          "anchor": 10
+        }
+      },
+      "expected": true
+    }
+  ]
+}

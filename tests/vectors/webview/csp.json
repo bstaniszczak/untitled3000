@@ -1,0 +1,21 @@
+{
+  "description": "build_csp(origin, wasm): the Content Security Policy injected into every plugin page.",
+  "cases": [
+    {
+      "id": "edge",
+      "input": {
+        "origin": "https://demo.u3k",
+        "wasm": false
+      },
+      "expected": "default-src 'self' https://demo.u3k; script-src 'self' https://demo.u3k; style-src 'self' https://demo.u3k 'unsafe-inline'; img-src 'self' https://demo.u3k data: blob:; font-src 'self' https://demo.u3k data:; media-src 'self' https://demo.u3k data: blob:; connect-src 'self' https://demo.u3k; worker-src 'self' https://demo.u3k blob:; object-src 'none'; frame-src 'none'; base-uri 'self' https://demo.u3k; form-action 'none'"
+    },
+    {
+      "id": "webkit_wasm",
+      "input": {
+        "origin": "u3k://demo",
+        "wasm": true
+      },
+      "expected": "default-src 'self' u3k://demo; script-src 'self' u3k://demo 'wasm-unsafe-eval'; style-src 'self' u3k://demo 'unsafe-inline'; img-src 'self' u3k://demo data: blob:; font-src 'self' u3k://demo data:; media-src 'self' u3k://demo data: blob:; connect-src 'self' u3k://demo; worker-src 'self' u3k://demo blob:; object-src 'none'; frame-src 'none'; base-uri 'self' u3k://demo; form-action 'none'"
+    }
+  ]
+}

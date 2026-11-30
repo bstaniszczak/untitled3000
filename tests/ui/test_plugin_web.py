@@ -1,0 +1,202 @@
+"""Plugin web views (API 1.2.0) in the real editor: the fixture plugin ``webdemo``
+(tests/plugin_fixtures/webdemo) installed from a local bare git repository — a pane
+(``ctx.web_pane``) and a dialog (``Window.web_dialog``) with real web views (skipped
+without one; CI requires them).
+
+Without windows: ``test_plugin_web_model.py``; the asset server alone:
+``test_webview_assets.py``."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import wx
+import wx.aui
+
+from tests.plugin_helpers import GIT, PluginRepo, isolated_git_env
+from tests.ui.conftest import pump
+from untitled3000.ui import webview as shared
+
+pytestmark = pytest.mark.needs_webview
+
+MODULE = "u3k_plugins.webdemo.main"
+KEY = "webdemo.demo"
+PANE = "plugin.webdemo.demo"
+
+
+@pytest.fixture
+def webdemo(u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The installed + active ``webdemo`` plugin's module (``SEEN``, ``RESULTS``,
+    ``SURFACES``)."""
+    if GIT is None:
+        pytest.skip("git not found")
+    for k, v in isolated_git_env(tmp_path / "gitcfg").items():
+        monkeypatch.setenv(k, v)
+    host = u3k.app.plugins
+    host.start(defer=False)
+    repo = PluginRepo(tmp_path / "remote", "webdemo")
+    repo.publish("1.0.0")
+    mgr = host.manager
+    assert mgr.install(repo.url)
+    assert pump(lambda: not mgr.busy, timeout=30)
+    assert host.records["webdemo"].state == "active"  # on_startup
+    module = sys.modules[MODULE]
+    module.SEEN.clear()
+    module.RESULTS.clear()
+    yield module
+    host.shutdown()
+    for mod in [m for m in sys.modules if m.startswith("u3k_plugins")]:
+        del sys.modules[mod]
+
+
+def _page(frame: Any) -> Any:
+    return frame.app.plugins.ui.web.panes[KEY].page_in(frame)
+
+
+def _loaded(module: Any) -> list[dict[str, Any]]:
+    return [m for m in module.SEEN if isinstance(m, dict) and m.get("kind") == "loaded"]
+
+
+def test_pane_is_lazy_and_toggles_from_the_view_menu_command(u3k: Any, webdemo: Any) -> None:
+    frame = u3k
+    assert frame.panes.pane(PANE).IsOk()
+    assert not frame.panes.is_shown(PANE)
+    page = _page(frame)
+    assert page is not None and not page.built  # no web view before the first show
+    assert frame.run_command("plugins.toggle_pane", {"pane": KEY})
+    assert frame.panes.is_shown(PANE)
+    assert pump(lambda: bool(_loaded(webdemo)), timeout=20), webdemo.SEEN
+    report = _loaded(webdemo)[0]
+    assert report["module"] is True
+    assert report["json"] is True
+    assert report["wasm"] is True  # "web": {"wasm": true} in the manifest
+    assert report["network"] == "blocked"
+    assert report["dark"] is frame.app.theme.dark
+    assert report["bg"] == frame.app.theme.ui.get("background")
+    assert report["origin"] == page.site.origin
+    assert frame.run_command("plugins.toggle_pane", {"pane": KEY})
+    assert not frame.panes.is_shown(PANE)
+    # the View menu has the entry
+    bar = frame.GetMenuBar()
+    view = bar.GetMenu(bar.FindMenu("View"))
+    assert any(i.GetItemLabelText() == "Web Demo" for i in view.GetMenuItems())
+
+
+def test_pane_messages_both_ways_and_state(u3k: Any, webdemo: Any) -> None:
+    frame = u3k
+    pane = webdemo.SURFACES["pane"]
+    pane.post({"kind": "early"})  # before the page exists: waits for it
+    pane.focus()
+    assert pump(lambda: bool(_loaded(webdemo)), timeout=20)
+    page = _page(frame)
+    shared.run_script(page.web, 'u3k.post({kind: "ping", text: "hi"});')
+    assert pump(lambda: {"kind": "ping", "text": "hi"} in webdemo.SEEN, timeout=10)
+    shared.run_script(page.web, "u3k.setState({a: 1});")
+    assert pump(lambda: {"kind": "got", "m": {"kind": "early"}} in webdemo.SEEN, timeout=10)
+    assert pump(lambda: {"kind": "got", "m": {"kind": "echo", "text": "hi"}} in webdemo.SEEN)
+    assert pump(lambda: pane.state == {"a": 1}, timeout=10)
+    webdemo.SEEN.clear()
+    pane.reload()
+    assert pump(lambda: bool(_loaded(webdemo)), timeout=20)
+    assert _loaded(webdemo)[0]["state"] == {"a": 1}
+    # kept in the session
+    from untitled3000.ui.workspace import capture
+
+    session, _b, _h = capture(frame)
+    assert session.misc["web_panes"][KEY] == {"a": 1}
+
+
+def test_pane_keeps_its_place_while_the_plugin_is_off(u3k: Any, webdemo: Any) -> None:
+    frame = u3k
+    host = frame.app.plugins
+    frame.run_command("plugins.toggle_pane", {"pane": KEY})
+    info = frame.panes.pane(PANE)
+    info.Left().Row(3)
+    frame.panes.update()
+    host.disable("webdemo")
+    assert not frame.panes.pane(PANE).IsOk()
+    saved = frame.panes.save()
+    assert f"name={PANE};" in saved  # still in the layout the session saves
+    host.enable("webdemo")
+    assert pump(lambda: frame.panes.pane(PANE).IsOk(), timeout=10)
+    back = frame.panes.pane(PANE)
+    assert back.dock_direction == wx.aui.AUI_DOCK_LEFT and back.dock_row == 3
+    assert frame.panes.is_shown(PANE)
+
+
+def test_dialog_result_from_the_page_and_from_escape(u3k: Any, webdemo: Any) -> None:
+    frame = u3k
+    assert frame.run_command("webdemo.ask", {"question": "Name?"})
+    dialog = webdemo.SURFACES["dialog"]
+    assert not dialog.done and dialog.visible
+    assert not frame.IsEnabled()  # modal: the editor takes no input meanwhile
+    ready = {"kind": "dialog_ready", "data": {"question": "Name?"}}
+    assert pump(lambda: ready in webdemo.SEEN, timeout=20), webdemo.SEEN
+    dialog.post({"kind": "fill", "text": "Marcin"})
+    dialog.post({"kind": "submit"})
+    assert pump(lambda: dialog.done, timeout=10)
+    assert dialog.result() == {"answer": "Marcin", "sum": 2}
+    assert pump(lambda: webdemo.RESULTS == [{"answer": "Marcin", "sum": 2}])
+    assert frame.IsEnabled()
+    # Escape / the close button: None
+    assert frame.run_command("webdemo.ask")
+    second = webdemo.SURFACES["dialog"]
+    assert pump(lambda: second._page is not None and second._page.ready, timeout=20)
+    shared.run_script(
+        second._page.web,
+        'window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", code: "Escape"}));',
+    )
+    assert pump(lambda: second.done, timeout=10)
+    assert second.result() is None
+    assert frame.IsEnabled()
+
+
+def test_dialog_can_be_awaited_from_a_coroutine(u3k: Any, webdemo: Any) -> None:
+    frame = u3k
+    rt = frame.app.plugins.records["webdemo"].runtime
+    window = rt.window
+    dialog = window.web_dialog("web/dialog.html", title="Await", data={"question": "?"})
+    results: list[Any] = []
+
+    async def wait() -> Any:
+        return await dialog
+
+    rt.run_async(wait(), on_done=results.append)
+    assert pump(lambda: dialog._page is not None and dialog._page.ready, timeout=20)
+    dialog.close({"answer": "x"})
+    assert pump(lambda: results == [{"answer": "x"}], timeout=10)
+
+
+def test_plugin_stop_closes_its_dialog_with_none(u3k: Any, webdemo: Any) -> None:
+    frame = u3k
+    assert frame.run_command("webdemo.ask")
+    dialog = webdemo.SURFACES["dialog"]
+    frame.app.plugins.disable("webdemo")
+    assert dialog.done and dialog.result() is None
+    assert frame.IsEnabled()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the page forwards keys on Windows only")
+def test_editor_shortcut_pressed_in_the_page_runs_in_the_editor(u3k: Any, webdemo: Any) -> None:
+    frame = u3k
+    webdemo.SURFACES["pane"].focus()
+    assert pump(lambda: bool(_loaded(webdemo)), timeout=20)
+    page = _page(frame)
+    shared.run_script(
+        page.web,
+        'document.body.dispatchEvent(new KeyboardEvent("keydown", {code: "KeyP", key: "P",'
+        " ctrlKey: true, shiftKey: true, bubbles: true}));",
+    )
+    assert pump(lambda: bool(frame.palette and frame.palette.IsShown()), timeout=10)
+
+
+def test_page_keeps_typing_keys_on_linux_and_macos(u3k: Any, webdemo: Any) -> None:
+    webdemo.SURFACES["pane"].focus()
+    page = _page(u3k)
+    assert pump(lambda: page.web is not None, timeout=20)
+    owns = page.web.owns_key
+    assert owns("a") and owns("ctrl+c") and owns("enter")
+    assert not owns("ctrl+shift+p") and not owns("ctrl+k")

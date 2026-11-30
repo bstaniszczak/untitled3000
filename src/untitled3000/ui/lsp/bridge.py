@@ -12,6 +12,9 @@
 * The status bar field ``SB_LSP`` shows the active project's servers through their start
   (starting → initializing → ``$/progress`` → ready, ``ui/lsp/status.py``); clicking it
   offers the server details (``show_details``), Problems and a restart.
+* Plugins' hover / definition providers (API 1.2.0, ``ui/plugins/providers.py``) are asked
+  next to the servers (``features.py`` merges); a tab without a server watches the mouse
+  only while a hover provider applies to it (:meth:`LspBridge.sync_plugin_hover`).
 * Servers start when the first document of their language is attached — after the first
   paint, never blocking: requests wait for a starting server inside the manager, the
   Outline uses the editor's own parser until the server is ready.
@@ -143,6 +146,7 @@ class LspBridge:
         if doc is not None or not self.wants(view):
             if doc is None:
                 self.repaint(view)  # an extra store's diagnostics (settings files)
+                self.sync_plugin_hover(view)
             return
         assert path is not None
         proj = self.hub.project(self.root_for(path))
@@ -170,12 +174,39 @@ class LspBridge:
         if view:
             decorations.clear(view)
             self.repaint(view)
+            self.sync_plugin_hover(view)  # plugins' hovers go on without the server
         try:
             doc.manager.close(doc.uri)
         finally:
             self.hub.doc_closed(doc.project, doc.uri)
         self.sync_problems()
         self.update_status()
+
+    # -- plugin providers (API 1.2.0) -------------------------------------------------------
+    def plugin_providers(self, kind: str, view: EditorView) -> list[Any]:
+        """The plugins' hover / definition providers for ``view`` (``[]`` at once when no
+        plugin registered one) — ``ui/plugins/providers.ProviderEntry``."""
+        host = getattr(self.frame.app, "plugins", None)
+        if host is None:
+            return []
+        return host.provider_entries(kind, view, self.frame.project_root)
+
+    def sync_plugin_hover(self, view: EditorView) -> None:
+        """A tab without a language server watches the mouse only while a plugin's hover
+        provider applies to it (no dwell events otherwise)."""
+        if not view or view.lsp_doc is not None:
+            return
+        if self.plugin_providers("hover", view):
+            self.features.bind_hover(view)
+        elif view.hover_bound and self._features is not None:
+            self._features.unbind_hover(view)
+
+    def plugin_hover_changed(self) -> None:
+        """Hover providers were registered or removed: every tab decides again."""
+        if not self.frame:
+            return
+        for view in self.frame.all_views():
+            self.sync_plugin_hover(view)
 
     def saved(self, view: EditorView) -> None:
         doc: ViewDoc | None = view.lsp_doc

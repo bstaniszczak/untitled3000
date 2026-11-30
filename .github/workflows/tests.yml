@@ -122,6 +122,8 @@ jobs:
       - name: All tests (GUI included; quiet windows, the local default on Windows)
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
+          # plugin secrets against the real Credential Manager (throwaway names, removed)
+          U3K_REAL_SECRETS: "1"
         run: uv run pytest -m "gui or not gui"
 
   linux:
@@ -181,6 +183,8 @@ jobs:
       - name: Logic tests
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
+          # plugin backends in a real container (the runner has Docker)
+          U3K_TEST_DOCKER: "1"
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m "not gui"
       - name: GUI tests (Xvfb, one process per file)
         if: ${{ !cancelled() }}
@@ -212,6 +216,8 @@ jobs:
       - name: Logic tests
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
+          # plugin secrets against the real Keychain (throwaway names, removed)
+          U3K_REAL_SECRETS: "1"
         run: uv run pytest -m "not gui"
       - name: GUI tests (one process per file)
         if: ${{ !cancelled() }}

@@ -1,6 +1,8 @@
 """The plugins' part of every editor window (Plugin API 1.1.0): context keys set with
 ``ctx.set_context``, status bar fields made with ``ctx.status_field`` and the typed-text
-hooks of ``ctx.on_text_input``.
+hooks of ``ctx.on_text_input``; since 1.2.0 the web panes of ``ctx.web_pane``
+(:attr:`PluginUI.web`, ``ui/plugins/web.py``) and their saved states, and the editors'
+``text_changed`` / ``caret_moved`` events (:attr:`PluginUI.view_events`).
 
 One :class:`PluginUI` per :class:`~.host.PluginHost` (``host.ui``). Each window gets it
 through the subsystem ``ui/plugins/subsystem.py`` (``install(frame)``, also for windows
@@ -30,11 +32,14 @@ import wx
 
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.plugin_context import ContextStore
+from untitled3000.ui.extensions import WorkspaceHook
 
 if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
+    from untitled3000.ui.plugins.view_events import ViewEvents
+    from untitled3000.ui.plugins.web import WebPanes
 
 
 class WindowField(Protocol):
@@ -59,13 +64,91 @@ class PluginUI:
         self.context = ContextStore()
         self.fields: dict[str, WindowField] = {}  # "plugin:<plugin>.<name>" -> field
         self.text_hooks: list[TextHook] = []
+        # web panes (API 1.2.0, ui/plugins/web.py): made on first use; their states
+        # ("<plugin>.<pane id>" -> JSON value) are saved with every window's session
+        self._web: WebPanes | None = None
+        self.web_states: dict[str, Any] = {}
+        # text_changed / caret_moved (API 1.2.0, ui/plugins/view_events.py): made with the
+        # first listener; until then no editor is hooked
+        self._view_events: ViewEvents | None = None
 
     # -- windows ---------------------------------------------------------------------------
     def install(self, frame: MainFrame) -> None:
         """Called once per window while it is built (``ui/plugins/subsystem.py``)."""
         frame.ext.add_context_keys(lambda focus: self.context_keys(frame, focus))
+        frame.ext.add_workspace_hook(
+            WorkspaceHook(shown=lambda _root, warm: self._workspace_shown(frame, warm))
+        )
         for field in list(self.fields.values()):
             field.attach(frame)
+        if self._web is not None:
+            self._web.install(frame)
+
+    def _workspace_shown(self, frame: MainFrame, warm: bool) -> None:
+        """A layout was loaded (startup, a project opened): declared panes it shows bring
+        their plugins up — a moment later, after the window is painted."""
+        if warm or not self.host.declared_panes():
+            return
+
+        def later() -> None:
+            if frame:
+                self.host.restore_declared_panes(frame)
+
+        self.host.app.dispatcher.call_later(0.3, later)
+
+    # -- web panes -------------------------------------------------------------------------
+    @property
+    def web(self) -> WebPanes:
+        if self._web is None:
+            from untitled3000.ui.plugins.web import WebPanes
+
+            self._web = WebPanes(self.host, self.web_states)
+        return self._web
+
+    def web_session(self) -> dict[str, Any]:
+        """The panes' states for a window's session (``misc.web_panes``)."""
+        return dict(self.web_states)
+
+    def restore_web_session(self, raw: object) -> None:
+        """States from a session; a pane that exists keeps its own."""
+        if not isinstance(raw, dict):
+            return
+        live = self._web.panes if self._web is not None else {}
+        for key, value in raw.items():
+            if isinstance(key, str) and key not in live:
+                self.web_states[key] = value
+
+    # -- editor events ---------------------------------------------------------------------
+    @property
+    def view_events(self) -> ViewEvents:
+        if self._view_events is None:
+            from untitled3000.ui.plugins.view_events import ViewEvents
+
+            self._view_events = ViewEvents(
+                dispatcher=self.host.app.dispatcher,
+                emit=self.host.emit_view_event,
+                views=self._all_views,
+                delay=self._text_changed_delay,
+            )
+        return self._view_events
+
+    def view_added(self, ed: EditorView) -> None:
+        """A new editor in some window (``MainFrame._add_view``): hooked when a plugin
+        listens to ``text_changed`` / ``caret_moved``; nothing otherwise."""
+        if self._view_events is not None:
+            self._view_events.view_added(ed)
+
+    def _all_views(self) -> list[EditorView]:
+        out: list[EditorView] = []
+        for frame in list(self.host.app.windows):
+            if frame:
+                out.extend(frame.all_views())
+        return out
+
+    def _text_changed_delay(self) -> float:
+        ms = self.host.app.settings.get("plugins.text_changed_delay_ms", 300)
+        ok = isinstance(ms, int | float) and not isinstance(ms, bool) and ms >= 0
+        return float(ms) / 1000 if ok else 0.3
 
     # -- context keys ----------------------------------------------------------------------
     def context_keys(self, frame: MainFrame, focus: wx.Window | None) -> dict[str, Any]:

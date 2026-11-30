@@ -259,7 +259,7 @@ where relevant, and exposing results via events/callbacks — never wx.
   ignore rules; updated incrementally by the file watcher (§9a); feeds Goto Anything.
 - **lsp**: own client over stdio, in layers (decision 2026-11-27; was: "typed with
   `lsprotocol`"):
-  - `services/lsp/jsonrpc.py` — sans-IO JSON-RPC 2.0: `Content-Length` framing, request id
+  - `core/jsonrpc.py` — sans-IO JSON-RPC 2.0: `Content-Length` framing, request id
     correlation, notifications, server→client requests, batches, `$/cancelRequest`. Knows
     nothing about LSP types (payloads are plain JSON values).
   - `services/lsp/types.py` — hand-written `TypedDict`s for the LSP 3.17 subset we use,
@@ -504,6 +504,23 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   saved as it is; otherwise the result is applied as a minimal edit in one undo step
   (`core/minimal_edit.py`). No participants = the unchanged save path. Saves that must
   finish first (closing) wait at most `plugins.save_close_budget_ms` with input disabled.
+- Plugin backends (API 1.2.0, `ctx.backend`): the out-of-process escape hatch from
+  "plugins run in-process" — a module of the plugin runs in its own Python (the plugin's
+  environment, or the project's: locally, in its WSL distribution or its Docker container)
+  under a stdlib-only runner shipped with the editor (`api/backend_runtime/`, Python ≥ 3.10),
+  spoken to with JSON-RPC 2.0 over stdio (`core/jsonrpc.py`, the LSP framing). Lazy start,
+  restart with backoff (given up after 3 crashes in 60 s), `$/shutdown` + 2 s + process
+  tree kill on stop; all on the async loop (`services/plugin_backend*.py`). Details:
+  `docs/dev/plugin-backends.md`.
+- Preview providers and tab toolbars (API 1.2.0, `ctx.preview_provider`,
+  `ctx.tab_toolbar`): a tab's preview is generic — `ui/editor/previews.py` (`PagePreview`:
+  the split side / bottom, modes toggle / always, the bar, the commands `view.*_preview*`,
+  the per-tab memory in `ViewState.preview`) over providers in `app.previews`
+  (`ui/editor/preview_registry.py`); the Markdown preview is the first, built-in provider
+  (an adapter around `MarkdownPreview`), plugins' providers show a `WebPage` per tab
+  (`ui/plugins/previews.py`). Tab toolbars: `app.tab_toolbars` + native panels above the
+  editor (`ui/editor/tab_toolbar.py`). Pure rules: `core/previews.py`. Details:
+  `docs/dev/markdown-preview.md`, `docs/dev/plugins.md`.
 
 ### Plugin manager (designed 2026-11-28 — minimal, git as the mechanism, no marketplace)
 

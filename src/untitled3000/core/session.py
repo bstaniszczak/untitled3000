@@ -51,6 +51,7 @@ from untitled3000.core.jsonstore import (
 from untitled3000.core.paths import normalize_path, path_key
 from untitled3000.core.textfile import TextFormat
 from untitled3000.core.undo_journal import JournalSnapshot
+from untitled3000.core.view_state import parse_states
 from untitled3000.platform import IS_WINDOWS
 
 log = logging.getLogger(__name__)
@@ -104,6 +105,14 @@ def _opt_path(v: Any) -> Path | None:
     return Path(v) if isinstance(v, str) and v else None
 
 
+def _preview(v: Any) -> dict[str, Any] | None:
+    """A tab's preview state, validated and normalised (``core/previews.py``)."""
+    from untitled3000.core.previews import parse_state, state_to_json
+
+    state = parse_state(v)
+    return state_to_json(state) if state is not None else None
+
+
 def is_valid_buffer_id(buffer_id: str) -> bool:
     return bool(_BUFFER_ID.match(buffer_id))
 
@@ -134,6 +143,11 @@ class ViewState:
     buffer_id: str | None = None
     disk_mtime_ns: int | None = None
     disk_size: int | None = None
+    # the tab's preview (core/previews.py: provider, layout, shown, sash, collapsed, state);
+    # None: nothing to remember
+    preview: dict[str, Any] | None = None
+    # plugin name -> its JSON object for this tab (Plugin API 1.2.0, core/view_state.py)
+    plugin_state: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def fmt(self) -> TextFormat:
@@ -156,6 +170,10 @@ class ViewState:
             "disk_mtime_ns": self.disk_mtime_ns,
             "disk_size": self.disk_size,
         }
+        if self.preview is not None:
+            d["preview"] = self.preview
+        if self.plugin_state:  # only when a plugin keeps something: older files stay as they were
+            d["plugin_state"] = self.plugin_state
         return d
 
     @classmethod
@@ -186,6 +204,8 @@ class ViewState:
             buffer_id=buffer_id,
             disk_mtime_ns=_opt_int(d.get("disk_mtime_ns")),
             disk_size=_opt_int(d.get("disk_size")),
+            preview=_preview(d.get("preview")),
+            plugin_state=parse_states(d.get("plugin_state")),
         )
 
 

@@ -1,0 +1,796 @@
+{
+  "description": "Window.focus_group (API 1.2.0): which tab group a direction names. rects: every group's [x, y, width, height] in display order (left to right, top to bottom; the gaps are the sashes); current: the active group's index; target: left / right / up / down / next / previous; ref: a point [x, y] (the caret) that picks among equally near groups, null = the current group's middle; recent: group indexes in the order they were active, oldest first. Expected: the index, null when there is none, or {error: unknown_direction | no_such_group}.",
+  "cases": [
+    {
+      "id": "two_right",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            200
+          ]
+        ],
+        "current": 0,
+        "target": "right",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 1
+    },
+    {
+      "id": "two_left_from_right",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            200
+          ]
+        ],
+        "current": 1,
+        "target": "left",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 0
+    },
+    {
+      "id": "two_left_edge",
+      "description": "nothing on that side: no wrap-around",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            200
+          ]
+        ],
+        "current": 0,
+        "target": "left",
+        "ref": null,
+        "recent": []
+      },
+      "expected": null
+    },
+    {
+      "id": "two_up",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            200
+          ]
+        ],
+        "current": 0,
+        "target": "up",
+        "ref": null,
+        "recent": []
+      },
+      "expected": null
+    },
+    {
+      "id": "two_down",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            200
+          ]
+        ],
+        "current": 1,
+        "target": "down",
+        "ref": null,
+        "recent": []
+      },
+      "expected": null
+    },
+    {
+      "id": "rows_right_by_ref_low",
+      "description": "two groups equally near: the one at the caret's height",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            98
+          ],
+          [
+            104,
+            102,
+            96,
+            98
+          ]
+        ],
+        "current": 0,
+        "target": "right",
+        "ref": [
+          50,
+          150
+        ],
+        "recent": []
+      },
+      "expected": 2
+    },
+    {
+      "id": "rows_right_by_ref_high",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            98
+          ],
+          [
+            104,
+            102,
+            96,
+            98
+          ]
+        ],
+        "current": 0,
+        "target": "right",
+        "ref": [
+          50,
+          20
+        ],
+        "recent": []
+      },
+      "expected": 1
+    },
+    {
+      "id": "rows_right_ref_in_the_sash",
+      "description": "between the two rows: the closer one (2 from the upper row, 3 from the lower)",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            98
+          ],
+          [
+            104,
+            102,
+            96,
+            98
+          ]
+        ],
+        "current": 0,
+        "target": "right",
+        "ref": [
+          50,
+          99
+        ],
+        "recent": []
+      },
+      "expected": 1
+    },
+    {
+      "id": "rows_right_middle",
+      "description": "no ref: the current group's middle (y 100) is 2 from the lower row, 3 from the upper",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            98
+          ],
+          [
+            104,
+            102,
+            96,
+            98
+          ]
+        ],
+        "current": 0,
+        "target": "right",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 2
+    },
+    {
+      "id": "rows_left",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            98
+          ],
+          [
+            104,
+            102,
+            96,
+            98
+          ]
+        ],
+        "current": 2,
+        "target": "left",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 0
+    },
+    {
+      "id": "rows_down",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            98
+          ],
+          [
+            104,
+            102,
+            96,
+            98
+          ]
+        ],
+        "current": 1,
+        "target": "down",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 2
+    },
+    {
+      "id": "rows_up",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            98
+          ],
+          [
+            104,
+            102,
+            96,
+            98
+          ]
+        ],
+        "current": 2,
+        "target": "up",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 1
+    },
+    {
+      "id": "rows_up_from_top",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            98
+          ],
+          [
+            104,
+            102,
+            96,
+            98
+          ]
+        ],
+        "current": 1,
+        "target": "up",
+        "ref": null,
+        "recent": []
+      },
+      "expected": null
+    },
+    {
+      "id": "three_right_nearest",
+      "description": "the nearest group, not the one behind it",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            50,
+            100
+          ],
+          [
+            54,
+            0,
+            50,
+            100
+          ],
+          [
+            108,
+            0,
+            50,
+            100
+          ]
+        ],
+        "current": 0,
+        "target": "right",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 1
+    },
+    {
+      "id": "three_left_nearest",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            50,
+            100
+          ],
+          [
+            54,
+            0,
+            50,
+            100
+          ],
+          [
+            108,
+            0,
+            50,
+            100
+          ]
+        ],
+        "current": 2,
+        "target": "left",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 1
+    },
+    {
+      "id": "grid_up_by_ref_right",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            100
+          ],
+          [
+            104,
+            0,
+            96,
+            100
+          ],
+          [
+            0,
+            104,
+            200,
+            96
+          ]
+        ],
+        "current": 2,
+        "target": "up",
+        "ref": [
+          150,
+          150
+        ],
+        "recent": []
+      },
+      "expected": 1
+    },
+    {
+      "id": "grid_up_by_ref_left",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            100
+          ],
+          [
+            104,
+            0,
+            96,
+            100
+          ],
+          [
+            0,
+            104,
+            200,
+            96
+          ]
+        ],
+        "current": 2,
+        "target": "up",
+        "ref": [
+          10,
+          150
+        ],
+        "recent": []
+      },
+      "expected": 0
+    },
+    {
+      "id": "grid_down",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            100
+          ],
+          [
+            104,
+            0,
+            96,
+            100
+          ],
+          [
+            0,
+            104,
+            200,
+            96
+          ]
+        ],
+        "current": 1,
+        "target": "down",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 2
+    },
+    {
+      "id": "grid_right_from_bottom",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            100
+          ],
+          [
+            104,
+            0,
+            96,
+            100
+          ],
+          [
+            0,
+            104,
+            200,
+            96
+          ]
+        ],
+        "current": 2,
+        "target": "right",
+        "ref": null,
+        "recent": []
+      },
+      "expected": null
+    },
+    {
+      "id": "next",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            50,
+            100
+          ],
+          [
+            54,
+            0,
+            50,
+            100
+          ],
+          [
+            108,
+            0,
+            50,
+            100
+          ]
+        ],
+        "current": 0,
+        "target": "next",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 1
+    },
+    {
+      "id": "next_wraps",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            50,
+            100
+          ],
+          [
+            54,
+            0,
+            50,
+            100
+          ],
+          [
+            108,
+            0,
+            50,
+            100
+          ]
+        ],
+        "current": 2,
+        "target": "next",
+        "ref": null,
+        "recent": []
+      },
+      "expected": 0
+    },
+    {
+      "id": "next_single_group",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            100
+          ]
+        ],
+        "current": 0,
+        "target": "next",
+        "ref": null,
+        "recent": []
+      },
+      "expected": null
+    },
+    {
+      "id": "previous",
+      "description": "recent: the groups made active, oldest first (the current one last)",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            50,
+            100
+          ],
+          [
+            54,
+            0,
+            50,
+            100
+          ],
+          [
+            108,
+            0,
+            50,
+            100
+          ]
+        ],
+        "current": 1,
+        "target": "previous",
+        "ref": null,
+        "recent": [
+          0,
+          2,
+          1
+        ]
+      },
+      "expected": 2
+    },
+    {
+      "id": "previous_none",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            50,
+            100
+          ],
+          [
+            54,
+            0,
+            50,
+            100
+          ],
+          [
+            108,
+            0,
+            50,
+            100
+          ]
+        ],
+        "current": 1,
+        "target": "previous",
+        "ref": null,
+        "recent": [
+          1
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "previous_skips_gone_groups",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            50,
+            100
+          ],
+          [
+            54,
+            0,
+            50,
+            100
+          ],
+          [
+            108,
+            0,
+            50,
+            100
+          ]
+        ],
+        "current": 1,
+        "target": "previous",
+        "ref": null,
+        "recent": [
+          0,
+          5,
+          1
+        ]
+      },
+      "expected": 0
+    },
+    {
+      "id": "unknown_direction",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            200
+          ]
+        ],
+        "current": 0,
+        "target": "sideways",
+        "ref": null,
+        "recent": []
+      },
+      "expected": {
+        "error": "unknown_direction"
+      }
+    },
+    {
+      "id": "bad_current",
+      "input": {
+        "rects": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            104,
+            0,
+            96,
+            200
+          ]
+        ],
+        "current": 2,
+        "target": "next",
+        "ref": null,
+        "recent": []
+      },
+      "expected": {
+        "error": "no_such_group"
+      }
+    }
+  ]
+}

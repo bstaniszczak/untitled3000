@@ -1,0 +1,185 @@
+{
+  "description": "Argument checks of ctx.preview_provider / ctx.tab_toolbar. check valid_provider_id → bool (1-64 of a-z 0-9 _); check_debounce → the value, or {error: type} (not an int; bool refused) / {error: value} (outside 0..10000); check_placement (side | bottom) and check_mode (toggle | always) → the value or {error: value}.",
+  "cases": [
+    {
+      "id": "id_ok",
+      "input": {
+        "check": "valid_provider_id",
+        "value": "viewer"
+      },
+      "expected": true
+    },
+    {
+      "id": "id_digits",
+      "input": {
+        "check": "valid_provider_id",
+        "value": "plan_2"
+      },
+      "expected": true
+    },
+    {
+      "id": "id_upper",
+      "input": {
+        "check": "valid_provider_id",
+        "value": "Viewer"
+      },
+      "expected": false
+    },
+    {
+      "id": "id_dash",
+      "input": {
+        "check": "valid_provider_id",
+        "value": "my-view"
+      },
+      "expected": false
+    },
+    {
+      "id": "id_empty",
+      "input": {
+        "check": "valid_provider_id",
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "id": "id_dot",
+      "input": {
+        "check": "valid_provider_id",
+        "value": "a.b"
+      },
+      "expected": false
+    },
+    {
+      "id": "id_not_str",
+      "input": {
+        "check": "valid_provider_id",
+        "value": 3
+      },
+      "expected": false
+    },
+    {
+      "id": "id_too_long",
+      "input": {
+        "check": "valid_provider_id",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expected": false
+    },
+    {
+      "id": "debounce_default",
+      "input": {
+        "check": "check_debounce",
+        "value": 300
+      },
+      "expected": 300
+    },
+    {
+      "id": "debounce_zero",
+      "input": {
+        "check": "check_debounce",
+        "value": 0
+      },
+      "expected": 0
+    },
+    {
+      "id": "debounce_max",
+      "input": {
+        "check": "check_debounce",
+        "value": 10000
+      },
+      "expected": 10000
+    },
+    {
+      "id": "debounce_over",
+      "input": {
+        "check": "check_debounce",
+        "value": 10001
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "debounce_negative",
+      "input": {
+        "check": "check_debounce",
+        "value": -1
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "debounce_float",
+      "input": {
+        "check": "check_debounce",
+        "value": 1.5
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "debounce_bool",
+      "input": {
+        "check": "check_debounce",
+        "value": true
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "placement_side",
+      "input": {
+        "check": "check_placement",
+        "value": "side"
+      },
+      "expected": "side"
+    },
+    {
+      "id": "placement_bottom",
+      "input": {
+        "check": "check_placement",
+        "value": "bottom"
+      },
+      "expected": "bottom"
+    },
+    {
+      "id": "placement_right",
+      "input": {
+        "check": "check_placement",
+        "value": "right"
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "mode_toggle",
+      "input": {
+        "check": "check_mode",
+        "value": "toggle"
+      },
+      "expected": "toggle"
+    },
+    {
+      "id": "mode_always",
+      "input": {
+        "check": "check_mode",
+        "value": "always"
+      },
+      "expected": "always"
+    },
+    {
+      "id": "mode_none",
+      "input": {
+        "check": "check_mode",
+        "value": null
+      },
+      "expected": {
+        "error": "value"
+      }
+    }
+  ]
+}

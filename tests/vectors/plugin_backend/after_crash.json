@@ -1,0 +1,16 @@
+{
+  "description": "Restart policy after a backend crash: the earlier crash times (seconds, oldest first) and the time of this one → the crash times still counted (older than 60 s forgotten, this one included) and the restart delay in seconds (0.5 doubled for each counted crash before this one), or null = give up (the 3rd crash within 60 s).",
+  "cases": [
+    {"id": "first", "input": {"crashes": [], "now": 100.0}, "expected": {"crashes": [100.0], "delay": 0.5}},
+    {"id": "second", "input": {"crashes": [100.0], "now": 110.0}, "expected": {"crashes": [100.0, 110.0], "delay": 1.0}},
+    {"id": "third_gives_up", "input": {"crashes": [100.0, 110.0], "now": 120.0}, "expected": {"crashes": [100.0, 110.0, 120.0], "delay": null}},
+    {"id": "old_crashes_forgotten", "input": {"crashes": [10.0, 30.0], "now": 120.0}, "expected": {"crashes": [120.0], "delay": 0.5}},
+    {"id": "exactly_60_s_still_counts", "input": {"crashes": [60.0], "now": 120.0}, "expected": {"crashes": [60.0, 120.0], "delay": 1.0}},
+    {"id": "one_old_one_recent", "input": {"crashes": [0.0, 100.0], "now": 120.0}, "expected": {"crashes": [100.0, 120.0], "delay": 1.0}},
+    {
+      "id": "custom_limits",
+      "input": {"crashes": [1.0, 2.0, 3.0], "now": 4.0, "max_crashes": 5, "window": 10.0, "backoff": 1.0},
+      "expected": {"crashes": [1.0, 2.0, 3.0, 4.0], "delay": 8.0}
+    }
+  ]
+}
