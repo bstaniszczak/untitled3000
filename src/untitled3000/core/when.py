@@ -18,6 +18,7 @@ Parsed clauses are cached.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping
 from functools import lru_cache
@@ -41,6 +42,13 @@ class WhenError(ValueError):
     pass
 
 
+def _q(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False)
+
+
+_VALUE = "a 'string', a number, true or false"
+
+
 def _equal(a: Any, b: Any) -> bool:
     """JSON equality: unlike Python's, ``True`` is not ``1`` and ``False`` is not ``0``."""
     if isinstance(a, bool) or isinstance(b, bool):
@@ -55,7 +63,7 @@ def _tokenize(src: str) -> list[tuple[str, str]]:
     while pos < len(src):
         m = _TOKEN.match(src, pos)
         if not m or m.end() == pos:
-            raise WhenError(f"bad token at {pos} in {src!r}")
+            raise WhenError(f"bad token at {pos} in {_q(src)}")
         kind = m.lastgroup or ""
         out.append((kind, m.group(kind)))
         pos = m.end()
@@ -74,14 +82,15 @@ class _Parser:
     def take(self, value: str | None = None) -> tuple[str, str]:
         t = self.peek()
         if t is None or (value is not None and t[1] != value):
-            raise WhenError(f"expected {value or 'token'} in {self.src!r}")
+            what = _q(value) if value is not None else "more"
+            raise WhenError(f"expected {what} in {_q(self.src)}")
         self.i += 1
         return t
 
     def parse(self) -> Predicate:
         p = self.or_()
         if self.peek() is not None:
-            raise WhenError(f"unexpected {self.peek()[1]!r} in {self.src!r}")  # type: ignore[index]
+            raise WhenError(f"unexpected {_q(self.peek()[1])} in {_q(self.src)}")  # type: ignore[index]
         return lambda ctx: bool(p(ctx))
 
     def or_(self) -> Callable[[Context], Any]:
@@ -113,7 +122,7 @@ class _Parser:
         t = self.peek()
         if t and t[1] in ("==", "!="):
             op = self.take()[1]
-            lit = self.literal()
+            lit = self.literal(after=op)
             if op == "==":
                 return lambda c: _equal(left(c), lit)
             return lambda c: not _equal(left(c), lit)
@@ -122,7 +131,7 @@ class _Parser:
     def atom(self) -> Callable[[Context], Any]:
         t = self.peek()
         if t is None:
-            raise WhenError(f"unexpected end of {self.src!r}")
+            raise WhenError(f'missing a context key, a value or "(" at the end of {_q(self.src)}')
         if t[1] == "(":
             self.take()
             inner = self.or_()
@@ -135,7 +144,11 @@ class _Parser:
         value = self.literal()
         return lambda c: value
 
-    def literal(self) -> Any:
+    def literal(self, *, after: str | None = None) -> Any:
+        where = f"after {_q(after)} " if after else ""
+        t = self.peek()
+        if t is None:
+            raise WhenError(f"missing a value {where}({_VALUE}) in {_q(self.src)}")
         kind, text = self.take()
         if kind == "str":
             return text[1:-1]
@@ -143,7 +156,11 @@ class _Parser:
             return float(text) if "." in text else int(text)
         if kind == "ident" and text in ("true", "false"):
             return text == "true"
-        raise WhenError(f"expected literal, got {text!r} in {self.src!r}")
+        if after is None:  # an operand (atom): an identifier or "(" were fine too
+            raise WhenError(
+                f'expected a context key, a value or "(", got {_q(text)} in {_q(self.src)}'
+            )
+        raise WhenError(f"expected a value {where}({_VALUE}), got {_q(text)} in {_q(self.src)}")
 
 
 @lru_cache(maxsize=1024)

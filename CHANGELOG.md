@@ -20,6 +20,11 @@ minor versions may still change settings, commands and the plugin API.
 - **A lone comma in a settings, keymap or project file** (`[,]`, `{,}`, `[1,,]`) is an
   error at that comma, as the settings check already said; the file used to load as if the
   comma were not there. A trailing comma after the last element stays fine.
+- **Plugin manifest problems read better**: a value of the wrong type is one problem
+  (`"version" must be a string, not true`), not two; keys and values are shown as in JSON
+  (`true`, double quotes) instead of Python's spelling; *needs Untitled 3000 … or newer*
+  shows the versions as written (`0.2.0.dev0`, not `0.2.0-dev.0`); a broken `when` clause
+  says what is missing (`missing a value after "==" … in "a == "`).
 - **macOS and Linux: closing a window with a terminal, a Markdown preview or the
   documentation** could crash the editor: a message from the page that arrived after its
   web view was destroyed reached freed memory. The page's message handler is now removed

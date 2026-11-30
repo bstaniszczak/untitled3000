@@ -68,8 +68,10 @@ or from another plugin (`ctx.commands.execute("hello.say_hello", {"name": "x"})`
 
 ## The manifest (`plugin.json`)
 
-JSONC (comments and trailing commas are fine). Every problem is reported at once; unknown
-keys are warnings, so a newer manifest still loads in an older editor.
+JSONC (comments and trailing commas are fine). Every problem is reported at once, one per
+wrong value, with keys and values written as in JSON (`"name": "Bad Name" must be lower
+case …`, `"version" must be a string, not true`); unknown keys are warnings, so a newer
+manifest still loads in an older editor.
 
 | Key | Required | Meaning |
 |---|---|---|

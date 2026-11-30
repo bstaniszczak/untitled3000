@@ -6,8 +6,9 @@ titles in the palette, key bindings, menu entries, setting defaults) comes from 
 manifest, so it is parsed and checked here without importing anything.
 
 :func:`parse_manifest` returns a :class:`Manifest` or raises :class:`ManifestError` with
-*every* problem found (an author fixes them in one go); unknown keys are only warnings
-(:attr:`Manifest.warnings`) so a newer manifest still loads in an older editor.
+*every* problem found (an author fixes them in one go), one per wrong value; unknown keys are
+only warnings (:attr:`Manifest.warnings`) so a newer manifest still loads in an older editor.
+Messages show keys and values as they are written in JSON (``"name": "Bad Name"``, ``true``).
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ from typing import Any, Literal
 from untitled3000.core import jsonc, semver
 from untitled3000.core import when as when_mod
 from untitled3000.core.keymap import KeymapError, normalize_key
+
+_q = jsonc.quote
 
 MANIFEST_FILE = "plugin.json"
 
@@ -151,15 +154,17 @@ def parse_activation(text: str) -> ActivationEvent:
     if sep and arg and kind in ("on_command", "on_syntax"):
         return ActivationEvent(kind, arg)  # type: ignore[arg-type]
     raise ValueError(
-        f"unknown activation event {text!r} (on_startup, on_command:<id>, on_syntax:<name>)"
+        f"unknown activation event {_q(text)} (on_startup, on_command:<id>, on_syntax:<name>)"
     )
 
 
-def _str(obj: Mapping[str, Any], key: str, problems: list[str], *, where: str = "") -> str:
+def _str(obj: Mapping[str, Any], key: str, problems: list[str], *, where: str = "") -> str | None:
+    """``obj[key]`` ("" when missing); None (and a problem) when it is not a string, so the
+    caller skips its own checks of the value — one problem per wrong value."""
     v = obj.get(key, "")
     if not isinstance(v, str):
-        problems.append(f"{where}{key!r} must be a string")
-        return ""
+        problems.append(f"{where}{_q(key)} must be a string, not {_q(v)}")
+        return None
     return v
 
 
@@ -170,33 +175,33 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
         raise ManifestError(source, ["the manifest must be a JSON object"])
     for k in obj:
         if k not in _TOP_KEYS:
-            warnings.append(f"unknown key {k!r} ignored")
+            warnings.append(f"unknown key {_q(k)} ignored")
 
     name = _str(obj, "name", problems)
-    if not NAME_RE.match(name):
+    if name is not None and not NAME_RE.match(name):
         problems.append(
-            f"'name' {name!r} must be lower case letters, digits and _ (starting with a letter)"
+            f'"name": {_q(name)} must be lower case letters, digits and _ (starting with a letter)'
         )
     version = _str(obj, "version", problems)
-    if not semver.is_valid(version):
-        problems.append(f"'version' {version!r} is not a semantic version (x.y.z)")
+    if version is not None and not semver.is_valid(version):
+        problems.append(f'"version": {_q(version)} is not a semantic version (x.y.z)')
     entry = _str(obj, "entry", problems)
-    m = _ENTRY_RE.match(entry)
-    if m is None:
-        problems.append(f"'entry' {entry!r} must look like 'module:function'")
+    m = _ENTRY_RE.match(entry) if entry is not None else None
+    if entry is not None and m is None:
+        problems.append(f'"entry": {_q(entry)} must look like "module:function"')
     min_ver = obj.get("min_editor_version", "0.0.0")
     if not isinstance(min_ver, str) or not semver.is_valid(min_ver):
-        problems.append(f"'min_editor_version' {min_ver!r} is not a semantic version")
+        problems.append(f'"min_editor_version": {_q(min_ver)} is not a semantic version')
         min_ver = "0.0.0"
 
     activation: list[ActivationEvent] = []
     act = obj.get("activation", [])
     if not isinstance(act, list):
-        problems.append("'activation' must be a list of strings")
+        problems.append('"activation" must be a list of strings')
         act = []
     for a in act:
         if not isinstance(a, str):
-            problems.append(f"activation event {a!r} must be a string")
+            problems.append(f"activation event {_q(a)} must be a string")
             continue
         try:
             activation.append(parse_activation(a))
@@ -205,11 +210,11 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
 
     contrib = obj.get("contributes", {})
     if not isinstance(contrib, dict):
-        problems.append("'contributes' must be an object")
+        problems.append('"contributes" must be an object')
         contrib = {}
     for k in contrib:
         if k not in _CONTRIB_KEYS:
-            warnings.append(f"unknown contribution {k!r} ignored")
+            warnings.append(f"unknown contribution {_q(k)} ignored")
     commands = _commands(contrib.get("commands", []), problems)
     keymap = _keymap(contrib.get("keymap", []), problems)
     settings = _settings(contrib.get("settings", {}), problems)
@@ -217,15 +222,15 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
 
     if problems:
         raise ManifestError(source, problems)
-    assert m is not None
+    assert m is not None and name is not None and version is not None
     return Manifest(
         name=name,
         version=version,
         entry_module=m.group("module"),
         entry_function=m.group("func"),
-        display_name=_str(obj, "display_name", warnings),
-        description=_str(obj, "description", warnings),
-        author=_str(obj, "author", warnings),
+        display_name=_str(obj, "display_name", warnings) or "",
+        description=_str(obj, "description", warnings) or "",
+        author=_str(obj, "author", warnings) or "",
         min_editor_version=min_ver,
         activation=tuple(activation),
         commands=tuple(commands),
@@ -238,7 +243,7 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
 
 def _commands(raw: Any, problems: list[str]) -> list[CommandContribution]:
     if not isinstance(raw, list):
-        problems.append("'contributes.commands' must be a list")
+        problems.append('"contributes.commands" must be a list')
         return []
     out: list[CommandContribution] = []
     seen: set[str] = set()
@@ -248,22 +253,24 @@ def _commands(raw: Any, problems: list[str]) -> list[CommandContribution]:
             problems.append(f"{where}must be an object")
             continue
         cid = _str(c, "id", problems, where=where)
-        if not _COMMAND_RE.match(cid):
-            problems.append(f"{where}id {cid!r} must look like 'area.verb_object'")
+        if cid is None:
+            cid = ""
+        elif not _COMMAND_RE.match(cid):
+            problems.append(f'{where}"id": {_q(cid)} must look like "area.verb_object"')
         elif cid in seen:
-            problems.append(f"{where}duplicate command id {cid!r}")
+            problems.append(f"{where}duplicate command id {_q(cid)}")
         seen.add(cid)
         title = c.get("title")
         if title is not None and not isinstance(title, str):
-            problems.append(f"{where}'title' must be a string")
+            problems.append(f'{where}"title" must be a string, not {_q(title)}')
             title = None
         desc = c.get("description")
         if desc is not None and not isinstance(desc, str):
-            problems.append(f"{where}'description' must be a string")
+            problems.append(f'{where}"description" must be a string, not {_q(desc)}')
             desc = None
         kind = c.get("kind", "window")
         if kind not in _KINDS:
-            problems.append(f"{where}'kind' must be one of {', '.join(_KINDS)}")
+            problems.append(f'{where}"kind": {_q(kind)} must be one of {", ".join(_KINDS)}')
             kind = "window"
         when = _when(c, where, problems)
         out.append(CommandContribution(cid, title, desc, kind, when))
@@ -275,7 +282,7 @@ def _when(obj: Mapping[str, Any], where: str, problems: list[str]) -> str | None
     if when is None:
         return None
     if not isinstance(when, str):
-        problems.append(f"{where}'when' must be a string")
+        problems.append(f'{where}"when" must be a string, not {_q(when)}')
         return None
     try:
         when_mod.compile_when(when)
@@ -287,7 +294,7 @@ def _when(obj: Mapping[str, Any], where: str, problems: list[str]) -> str | None
 
 def _keymap(raw: Any, problems: list[str]) -> list[KeyContribution]:
     if not isinstance(raw, list):
-        problems.append("'contributes.keymap' must be a list")
+        problems.append('"contributes.keymap" must be a list')
         return []
     out: list[KeyContribution] = []
     for i, b in enumerate(raw):
@@ -297,7 +304,7 @@ def _keymap(raw: Any, problems: list[str]) -> list[KeyContribution]:
             continue
         keys = b.get("keys")
         if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
-            problems.append(f"{where}'keys' must be a non-empty list of strings")
+            problems.append(f'{where}"keys" must be a non-empty list of strings')
             continue
         try:
             norm = tuple(normalize_key(k) for k in keys)
@@ -305,24 +312,24 @@ def _keymap(raw: Any, problems: list[str]) -> list[KeyContribution]:
             problems.append(f"{where}{e}")
             continue
         command = _str(b, "command", problems, where=where)
-        if not command:
-            problems.append(f"{where}'command' is missing")
+        if command == "":
+            problems.append(f'{where}"command" is missing')
         args = b.get("args", {})
         if not isinstance(args, dict):
-            problems.append(f"{where}'args' must be an object")
+            problems.append(f'{where}"args" must be an object, not {_q(args)}')
             args = {}
         when = _when(b, where, problems)
-        out.append(KeyContribution(norm, command, args, when))
+        out.append(KeyContribution(norm, command or "", args, when))
     return out
 
 
 def _settings(raw: Any, problems: list[str]) -> list[SettingContribution]:
     if not isinstance(raw, dict):
-        problems.append("'contributes.settings' must be an object")
+        problems.append('"contributes.settings" must be an object')
         return []
     out: list[SettingContribution] = []
     for key, spec in raw.items():
-        where = f"settings[{key!r}]: "
+        where = f"settings[{_q(key)}]: "
         if not _SETTING_RE.match(key):
             problems.append(f"{where}key must be lower case words separated by dots")
             continue
@@ -331,7 +338,7 @@ def _settings(raw: Any, problems: list[str]) -> list[SettingContribution]:
             continue
         desc = spec.get("description", "")
         if not isinstance(desc, str):
-            problems.append(f"{where}'description' must be a string")
+            problems.append(f'{where}"description" must be a string, not {_q(desc)}')
             desc = ""
         out.append(SettingContribution(key, spec["default"], desc))
     return out
@@ -339,7 +346,7 @@ def _settings(raw: Any, problems: list[str]) -> list[SettingContribution]:
 
 def _menu(raw: Any, problems: list[str]) -> list[MenuContribution]:
     if not isinstance(raw, list):
-        problems.append("'contributes.menu' must be a list")
+        problems.append('"contributes.menu" must be a list')
         return []
     out: list[MenuContribution] = []
     for i, e in enumerate(raw):
@@ -347,18 +354,21 @@ def _menu(raw: Any, problems: list[str]) -> list[MenuContribution]:
         if not isinstance(e, dict):
             problems.append(f"{where}must be an object")
             continue
-        menu = _str(e, "menu", problems, where=where).replace("&", "").strip()
+        raw_menu = _str(e, "menu", problems, where=where)
         command = _str(e, "command", problems, where=where)
+        if raw_menu is None or command is None:  # reported: not a string
+            continue
+        menu = raw_menu.replace("&", "").strip()
         if not menu or not command:
-            problems.append(f"{where}needs 'menu' (e.g. \"Edit\") and 'command'")
+            problems.append(f'{where}needs "menu" (e.g. "Edit") and "command"')
             continue
         args = e.get("args", {})
         if not isinstance(args, dict):
-            problems.append(f"{where}'args' must be an object")
+            problems.append(f'{where}"args" must be an object, not {_q(args)}')
             args = {}
         caption = e.get("caption")
         if caption is not None and not isinstance(caption, str):
-            problems.append(f"{where}'caption' must be a string")
+            problems.append(f'{where}"caption" must be a string, not {_q(caption)}')
             caption = None
         out.append(MenuContribution(menu, command, args, caption))
     return out
@@ -442,11 +452,14 @@ def entry_file(plugin_dir: Path, manifest: Manifest) -> Path | None:
 
 
 def check_compatible(manifest: Manifest, editor_version: str) -> str | None:
-    """Why this editor cannot run the plugin (``min_editor_version``), else None."""
+    """Why this editor cannot run the plugin (``min_editor_version``), else None. Both
+    versions are shown as written (``0.2.0.dev0``, ``v1.0.0``), not normalised."""
     need = semver.parse(manifest.min_editor_version)
     have = semver.parse(editor_version)
     if have < need:
-        return f"needs Untitled 3000 {need} or newer (this is {have})"
+        return (
+            f"needs Untitled 3000 {manifest.min_editor_version} or newer (this is {editor_version})"
+        )
     return None
 
 
@@ -458,12 +471,12 @@ def validate_plugin_dir(
     manifest = load_manifest(plugin_dir)
     problems: list[str] = []
     if expected_name is not None and manifest.name != expected_name:
-        problems.append(f"the manifest's name is {manifest.name!r}, expected {expected_name!r}")
+        problems.append(f"the manifest's name is {_q(manifest.name)}, expected {_q(expected_name)}")
     why = check_compatible(manifest, editor_version)
     if why:
         problems.append(why)
     if entry_file(plugin_dir, manifest) is None:
-        problems.append(f"entry module {manifest.entry_module!r} not found")
+        problems.append(f"entry module {_q(manifest.entry_module)} not found")
     if problems:
         raise ManifestError(str(plugin_dir / MANIFEST_FILE), problems)
     return manifest

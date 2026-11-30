@@ -105,6 +105,12 @@ def load(path: Path) -> Any:
     return loads(path.read_text(encoding="utf-8-sig"), source=str(path))
 
 
+def quote(value: Any) -> str:
+    """``value`` as it is written in JSON, on one line (``"text"``, ``true``, ``null``, ``3``):
+    how messages show the values they are about."""
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
 def dumps(value: Any) -> str:
     """Write plain JSON (comments are not preserved) — only for app-owned files."""
     return json.dumps(value, indent=2, ensure_ascii=False) + "\n"
