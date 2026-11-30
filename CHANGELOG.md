@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Added
 - **Plugins can format a file as it is saved** (save participants): before a file is
   written, the save participants of the installed plugins for that kind of file (e.g. isort,
