@@ -1,5 +1,6 @@
 """Plugin API 1.1.0 additions in the real editor, through a plugin's runtime (the built-in
-``line_tools`` plugin's ``ctx``): context keys (``ctx.set_context``).
+``line_tools`` plugin's ``ctx``): context keys (``ctx.set_context``), status bar fields
+(``ctx.status_field``).
 
 The fixture plugin using all of them through its manifest (key bindings gated by its own
 context keys): ``test_plugin_modal.py``."""
@@ -71,3 +72,77 @@ def test_context_keys_go_when_the_plugin_stops(host: Any, rt: Any, u3k: Any) -> 
     assert not host.ui.context
     rt.set_context("line_tools.on", True)  # a stopped runtime is ignored
     assert not host.ui.context
+
+
+# -- status bar fields ---------------------------------------------------------------------------
+def _spec(frame: Any, key: str) -> Any:
+    return next(f for f in frame.ext.status.fields if f.name == key)
+
+
+def test_status_field_shows_text_with_its_width_and_order(host: Any, rt: Any, u3k: Any) -> None:
+    bar = u3k.ext.status
+    field = rt.status_field("mode", width=170, order=5)
+    key = "plugin:line_tools.mode"
+    assert field.name == "mode" and field.text == ""
+    assert bar.index(key) == bar.fixed  # order 5: before every subsystem field (10+)
+    field.set("NORMAL")
+    assert field.text == "NORMAL"
+    assert u3k.status.GetStatusText(bar.index(key)) == "NORMAL"
+    assert bar.widths()[bar.index(key) - bar.fixed] == 170
+    # collapse_when_empty: no room until it has text
+    cmd = rt.status_field("cmd", width=300, order=6, collapse_when_empty=True)
+    ckey = "plugin:line_tools.cmd"
+    assert bar.widths()[bar.index(ckey) - bar.fixed] == 0
+    cmd.set(":w")
+    assert bar.widths()[bar.index(ckey) - bar.fixed] == 300
+    assert u3k.status.GetStatusText(bar.index(ckey)) == ":w"
+    with pytest.raises(ValueError, match="exists already"):
+        rt.status_field("mode")
+    with pytest.raises(ValueError):
+        rt.status_field("bad name")
+    with pytest.raises(TypeError):
+        field.set(3)  # type: ignore[arg-type]
+    # dispose: gone; the plugin stopping removes the rest
+    field.dispose()
+    field.dispose()
+    with pytest.raises(KeyError):
+        bar.index(key)
+    assert rt.status_field("mode").name == "mode"  # the name is free again
+    host.deactivate("line_tools")
+    assert not any(f.name.startswith("plugin:line_tools.") for f in bar.fields)
+    assert not host.ui.fields
+
+
+def test_status_field_click_and_menu_run_guarded(host: Any, rt: Any, u3k: Any) -> None:
+    clicks: list[str] = []
+    rt.status_field("a", on_click=lambda: clicks.append("a"))
+    rt.status_field("b", menu=lambda: [("Sort Lines", "line_tools.sort_lines")])
+    rt.status_field("c", on_click=lambda: 1 / 0)
+    with pytest.raises(ValueError):
+        rt.status_field("d", on_click=lambda: None, menu=lambda: [])
+    _spec(u3k, "plugin:line_tools.a").on_click(None)
+    assert clicks == ["a"]
+    assert _spec(u3k, "plugin:line_tools.b").menu() == [("Sort Lines", "line_tools.sort_lines")]
+    _spec(u3k, "plugin:line_tools.c").on_click(None)  # the error goes to the Plugins log
+    assert any("status field c click failed" in e.message for e in host.log.entries)
+
+
+def test_status_field_in_every_window(host: Any, rt: Any, u3k: Any) -> None:
+    from tests.ui.conftest import new_window
+
+    field = rt.status_field("mode", width=120)
+    field.set("NORMAL")
+    w2 = new_window(u3k.app)  # opened later: gets the field with the last text
+    key = "plugin:line_tools.mode"
+    assert w2.status.GetStatusText(w2.ext.status.index(key)) == "NORMAL"
+    from untitled3000.ui.plugins.wx_api import WxWindow
+
+    field.set("INSERT", window=WxWindow(w2, rt))  # only there
+    assert w2.status.GetStatusText(w2.ext.status.index(key)) == "INSERT"
+    assert u3k.status.GetStatusText(u3k.ext.status.index(key)) == "NORMAL"
+    field.set("VISUAL")
+    assert w2.status.GetStatusText(w2.ext.status.index(key)) == "VISUAL"
+    assert u3k.status.GetStatusText(u3k.ext.status.index(key)) == "VISUAL"
+    field.dispose()
+    with pytest.raises(KeyError):
+        w2.ext.status.index(key)

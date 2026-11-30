@@ -26,8 +26,9 @@ handlers run). Do slow work with :meth:`PluginContext.run_async`; its callbacks 
 on the GUI thread.
 
 **Versions**: 1.1.0 added save participants (:meth:`PluginContext.on_will_save`,
-:class:`WillSave`), :meth:`View.set_text` and context keys of your own
-(:meth:`PluginContext.set_context`). A plugin that also supports older editors checks
+:class:`WillSave`), :meth:`View.set_text`, context keys of your own
+(:meth:`PluginContext.set_context`) and status bar fields
+(:meth:`PluginContext.status_field`). A plugin that also supports older editors checks
 ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
 """
 
@@ -61,6 +62,7 @@ __all__ = [
     "SaveParticipant",
     "SaveReason",
     "Settings",
+    "StatusField",
     "Subscriptions",
     "Task",
     "View",
@@ -413,6 +415,31 @@ class Task(abc.ABC):
     def done(self) -> bool: ...
 
 
+class StatusField(abc.ABC):
+    """A status bar field of your own (:meth:`PluginContext.status_field`), shown in every
+    editor window. Added in API 1.1.0."""
+
+    @property
+    @abc.abstractmethod
+    def name(self) -> str:
+        """The name it was created with."""
+
+    @property
+    @abc.abstractmethod
+    def text(self) -> str:
+        """The text last set (in any window)."""
+
+    @abc.abstractmethod
+    def set(self, text: str, *, window: Window | None = None) -> None:
+        """Show ``text`` ("" = empty) in every window, or only in ``window``. A window
+        opened later starts with the text last set."""
+
+    @abc.abstractmethod
+    def dispose(self) -> None:
+        """Remove the field from every window (it is removed anyway when the plugin
+        stops); calling it again does nothing."""
+
+
 class Subscriptions:
     """Things to undo when the plugin stops (disposed in reverse order)."""
 
@@ -573,6 +600,34 @@ class PluginContext(abc.ABC):
           so set a key when your state changes (a mode switch), not lazily.
         * Your keys are removed when the plugin stops. A missing key is ``None`` in
           ``when`` (falsy: ``!vim.on`` is true).
+        """
+
+    @abc.abstractmethod
+    def status_field(
+        self,
+        name: str,
+        *,
+        width: int = 150,
+        order: int = 100,
+        collapse_when_empty: bool = False,
+        on_click: Callable[[], None] | None = None,
+        menu: Callable[[], Sequence[tuple[str, str]]] | None = None,
+    ) -> StatusField:
+        """A **status bar field** of your own in every editor window (windows opened later
+        get it too); added to the plugin's subscriptions. Added in API 1.1.0.
+
+        * ``name``: letters, digits and ``_``, unique among your fields (``ValueError``
+          otherwise).
+        * ``width`` in pixels, fixed: the text stays visible however narrow the window
+          (the editor's message field gives way). ``collapse_when_empty``: the field takes
+          no room while its text is empty (e.g. a command line shown only while typing).
+        * ``order``: the position among the fields after the editor's own (message … git),
+          lower = further left; the editor's: MicroPython board 10, debug session 20,
+          Claude Code 40, review requests 50. Ties: creation order.
+        * A click on the field while it shows text calls ``on_click()`` or, with ``menu``,
+          pops up ``menu()`` = ``[(label, command id), …]`` (the command runs in that
+          window).
+        * ``field.set(text)`` changes the text, ``field.dispose()`` removes the field.
         """
 
 

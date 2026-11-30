@@ -34,7 +34,7 @@ SUBSYSTEMS: tuple[str, ...] = (
     "untitled3000.ui.docker.subsystem",  # after the terminal: resolves its compose profiles
     "untitled3000.ui.docker_debug.subsystem",
     "untitled3000.ui.docker_packages.subsystem",
-    "untitled3000.ui.plugins.subsystem",  # plugins' context keys (Plugin API 1.1.0)
+    "untitled3000.ui.plugins.subsystem",  # plugins: context keys, status fields (API 1.1.0)
 )
 
 

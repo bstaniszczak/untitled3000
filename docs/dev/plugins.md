@@ -126,7 +126,9 @@ on older editors checks `hasattr(ctx, "on_will_save")` first (or sets
 `run_async(work, *, on_done, on_error) -> Task`, `on_dispose(fn)`,
 `on_will_save(participant, *, order=100, languages=None, timeout=None) -> Disposable`
 (1.1.0, [below](#save-participants-api-110)),
-`set_context(key, value, *, view=None)` (1.1.0, [context keys](#context-keys-of-your-own-api-110)).
+`set_context(key, value, *, view=None)` (1.1.0, [context keys](#context-keys-of-your-own-api-110)),
+`status_field(name, *, width=150, order=100, collapse_when_empty=False, on_click=None,
+menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-110)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -324,6 +326,33 @@ ctx.set_context("vim.mode", "normal", view=view)    # this tab only
   set the key when your state changes. A missing key is `None` (falsy) in `when`.
 - Your keys vanish when the plugin stops. Document them in your README; the editor's key
   reference lists plugin keys only as `<plugin>.*`.
+
+### Status bar fields (API 1.1.0)
+
+`ctx.status_field(name, *, width=150, order=100, collapse_when_empty=False, on_click=None,
+menu=None)` adds a field of your own to the status bar of every editor window (windows
+opened later get it too) and returns an `api.StatusField`: `set(text, *, window=None)`,
+`text`, `name`, `dispose()`.
+
+```python
+mode = ctx.status_field("mode", width=170, order=5)
+cmdline = ctx.status_field("cmdline", width=420, order=6, collapse_when_empty=True)
+mode.set("-- INSERT --")                      # every window
+mode.set("NORMAL", window=c.window)           # one window
+```
+
+- `name`: letters, digits and `_`, unique among your fields (`ValueError` otherwise).
+- `width` in pixels is **fixed**: the text stays readable however narrow the window is (the
+  editor's message field gives way). With `collapse_when_empty` the field takes no room
+  while its text is empty.
+- `order` places it among the fields after the editor's own (message … git); lower is
+  further left. The editor uses MicroPython board 10, debug session 20, Claude Code 40,
+  review requests 50; ties keep creation order.
+- A click on the field (while it shows text) calls `on_click()` or, with `menu`, pops up
+  `menu()` = `[(label, command id), …]` — give one of them. Errors in them go to the
+  Plugins log like any other callback.
+- A window opened later starts with the text last set. The field is removed when the plugin
+  stops (or with `dispose()`). For a short message use `window.status_message` instead.
 
 ## Imports (v1)
 

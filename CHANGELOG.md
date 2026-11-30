@@ -49,8 +49,19 @@ minor versions may still change settings, commands and the plugin API.
     window's active tab while the focus is elsewhere), overrides a global value and is
     forgotten when the tab closes. Removed when the plugin stops. The key reference lists
     plugin keys as `<plugin>.*`.
+  - `PluginContext.status_field(name: str, *, width: int = 150, order: int = 100,
+    collapse_when_empty: bool = False, on_click: Callable[[], None] | None = None, menu:
+    Callable[[], Sequence[tuple[str, str]]] | None = None) -> StatusField` — a status bar
+    field of the plugin's own in every window (also windows opened later), added to
+    `ctx.subscriptions`. `name`: letters, digits, `_`, unique per plugin (`ValueError`);
+    `width` fixed pixels; `collapse_when_empty`: no room while empty; `order` among the
+    contributed fields (the editor's: 10 MicroPython, 20 debug, 40 Claude Code, 50 review
+    requests); a click on a non-empty field calls `on_click()` or pops up `menu()` =
+    `[(label, command id)]` (not both: `ValueError`). New abstract class `StatusField`:
+    `name`, `text`, `set(text: str, *, window: Window | None = None)` (every window, or
+    one; `TypeError` for a non-str), `dispose()` (idempotent).
   `PluginContext` and `View` gained abstract methods: a test double that subclasses them
-  must implement `on_will_save` / `set_text` / `set_context`. Plugins supporting older editors check
+  must implement `on_will_save` / `set_text` / `set_context` / `status_field`. Plugins supporting older editors check
   `hasattr(ctx, "on_will_save")`.
 - Settings `plugins.save_participant_timeout_ms` (5000), `plugins.save_budget_ms` (10000),
   `plugins.save_close_budget_ms` (5000), `plugins.save_order` (`[]`).
