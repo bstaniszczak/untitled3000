@@ -182,6 +182,10 @@ minor versions may still change settings, commands and the plugin API.
     the groups' positions on screen (no wrap-around); `next` wraps in display order,
     `previous` is the group active before.
 - Setting `plugins.text_changed_delay_ms` (default `300`).
+- **`view.focus_group`**: focus another tab group from the keyboard. `direction` is
+  `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
+  `Window.focus_group`), or `group` an index in display order. No default key; bind it
+  with `args`, e.g. `{"direction": "left"}` or `{"group": 0}`.
 
 ### Changed
 - Session format: a tab in `session.json` may carry `"plugin_state": {"<plugin>": {...}}`

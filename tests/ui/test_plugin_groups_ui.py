@@ -47,3 +47,36 @@ def test_two_split_groups(u3k: Any) -> None:
     assert w.focus_group(1)
     assert w.active_view() == right
     assert not w.focus_group(2)
+
+
+def test_focus_group_command(u3k: Any) -> None:
+    """``view.focus_group`` (keys, other plugins) picks the group as ``Window.focus_group``."""
+    frame = u3k
+    w = _window(frame)
+    left = w.new_file("left", title="L")
+    right = w.new_file("right", title="R")
+    assert not frame.run_command("view.focus_group", {"direction": "left"})  # one group
+    assert frame.run_command("view.split_right")
+    pump(lambda: False, timeout=0.1)
+    status = frame.status.GetStatusText
+
+    def run(args: dict[str, Any]) -> None:
+        assert frame.run_command("view.focus_group", args)
+        pump(lambda: False, timeout=0.02)
+
+    run({"direction": "left"})
+    assert w.active_view() == left
+    run({"direction": "left"})
+    assert w.active_view() == left and "No tab group left" in status(0)
+    run({"direction": "next"})
+    assert w.active_view() == right
+    run({"direction": "previous"})
+    assert w.active_view() == left
+    run({})  # "next" by default
+    assert w.active_view() == right
+    run({"group": 0})
+    assert w.active_view() == left
+    run({"group": 2})
+    assert w.active_view() == left and "No tab group 2 (there are 2)" in status(0)
+    run({"direction": "top"})
+    assert "direction must be one of left, right, up, down, next, previous" in status(0)
