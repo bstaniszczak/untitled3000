@@ -412,11 +412,19 @@ def _fake_claude(term: Any, u3k: Any, monkeypatch: Any) -> tuple[Any, Any, Any, 
     term.clock = lambda: now[0]
     t = term.start_claude()
     assert pump(lambda: t.state == "running" and t.process.state == "running", timeout=10)
-    # the tests answer the app's screen requests themselves (page_screen); the real page
-    # would answer too, at a time of its own (slow in WKWebView), and overwrite the staged one
+    # the tests stage the screen reports themselves (page_screen). The real page reports too -
+    # on the app's "report" call and by itself once the output settles (quiet_ms) - at a time
+    # of its own (slow in WKWebView) and with a screen only the fake output drew, which reads
+    # as "no prompt" / a dialog. Reports from the page carry a cursor row, staged ones do not.
     view = term.view
     real_call = view.call
     monkeypatch.setattr(view, "call", lambda fn, *a: None if fn == "report" else real_call(fn, *a))
+    staged_screen = term.page_screen
+    monkeypatch.setattr(
+        term,
+        "page_screen",
+        lambda tid, msg: None if "cursor" in msg else staged_screen(tid, msg),
+    )
     target = u3k.ext.get("claude_targets").get(t.id)
     return fake, t, target, now
 
