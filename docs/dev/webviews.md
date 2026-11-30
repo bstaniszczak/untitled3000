@@ -173,8 +173,8 @@ hand-back; None in dialogs).
 - `ensure_built()` creates the web view (first show only) — never at startup. Without an
   engine it shows the missing-runtime text and returns False; `send` then returns False
   (the owner logs "messages dropped" once).
-- `send(json_text)` / `apply_theme(json_text)` queue until the page's `ready`; `reload()`
-  loads the page again (boot data read anew) and drops the queue.
+- `send(json_text)` / `apply_theme(json_text)` queue until the page's `ready` (the newest
+  1000); `reload()` loads the page again (boot data read anew) and drops the queue.
 - Navigation stays on the plugin's origin; `http(s)` / `mailto` links open in the system
   browser, anything else is refused. New windows likewise. Browser accelerator keys (F5,
   Ctrl+F, Ctrl+P) are off; the context menu and developer tools only with

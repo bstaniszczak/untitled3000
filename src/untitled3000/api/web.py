@@ -57,8 +57,8 @@ class WebSurface(abc.ABC):
     @abc.abstractmethod
     def post(self, message: Any) -> None:
         """Send a JSON value to the page's ``u3k.onMessage`` handlers. Before the page has
-        loaded the messages wait (in order); a pane shown in several windows gets it in each.
-        ``TypeError``: not JSON data; ``ValueError``: larger than 64 MB as JSON."""
+        loaded the messages wait (in order, the newest 1000); a pane shown in several windows
+        gets it in each. ``TypeError``: not JSON data; ``ValueError``: larger than 64 MB as JSON."""
 
     @abc.abstractmethod
     def on_message(self, handler: Callable[[Any], None]) -> Disposable:

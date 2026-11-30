@@ -522,8 +522,8 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   `dialog.then(fn)` (GUI thread) or `result = await dialog` in a coroutine you run with
   `ctx.run_async(...)`. `dialog.done`, `dialog.result()`, `dialog.close(result)`.
 - **`WebSurface`** (panes and dialogs): `id`, `post(message)` (any JSON value; waits until
-  the page has loaded; a pane's goes to its page in every window), `on_message(fn) ->
-  Disposable`, `state` / `set_state(obj)` (JSON, ≤ 512 KB; a pane's is saved in the
+  the page has loaded — the newest 1000; a pane's goes to its page in every window),
+  `on_message(fn) -> Disposable`, `state` / `set_state(obj)` (JSON, ≤ 512 KB; a pane's is saved in the
   window's session — the page reads it as `u3k.state`), `reload()`, `focus()` (show the pane
   and put the keyboard into the page), `visible`. Messages from a page are limited to 4 MB
   (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged.

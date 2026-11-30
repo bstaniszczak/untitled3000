@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 EXTERNAL = ("http://", "https://", "mailto:")
+MAX_QUEUED = 1000  # calls kept for a page that has not loaded yet (the newest win)
 
 
 class WebPage(wx.Panel):
@@ -72,6 +73,7 @@ class WebPage(wx.Panel):
         self.page_focused = False
         self.loads = 0  # pages loaded (tests)
         self._queue: list[str] = []
+        self._dropped = False
         self._handler: Any = None
         self._sizer = wx.BoxSizer(wx.VERTICAL)
         self.SetSizer(self._sizer)
@@ -149,6 +151,11 @@ class WebPage(wx.Panel):
             return False
         script = f"window.u3k && u3k.{fn}({json_text});"
         if not self.ready:
+            if len(self._queue) >= MAX_QUEUED:  # a page never shown: keep the newest
+                if not self._dropped:
+                    log.warning("%s: page not loaded, older messages dropped", self.site.label)
+                    self._dropped = True
+                del self._queue[0]
             self._queue.append(script)
             return True
         shared.run_script(self.web, script)
