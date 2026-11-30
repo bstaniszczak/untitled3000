@@ -164,6 +164,8 @@ def test_status_fields_in_every_window_and_later_ones(host: FakeHost) -> None:
     mode.set("ignored")  # a disposed field does nothing
     rt.dispose()
     assert w1.status.fields == [] and w2.status.fields == [] and not host.ui.fields
+    with pytest.raises(RuntimeError):
+        rt.status_field("late")  # a stale callback after the plugin stopped
 
 
 def test_status_field_click_and_menu_are_guarded(host: FakeHost) -> None:

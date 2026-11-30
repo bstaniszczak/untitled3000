@@ -662,6 +662,8 @@ class PluginRuntime(api.PluginContext):
         on_click: Callable[[], None] | None = None,
         menu: Callable[[], Sequence[tuple[str, str]]] | None = None,
     ) -> api.StatusField:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
         if not isinstance(name, str) or _FIELD_NAME.fullmatch(name) is None:
             raise ValueError(f"status field name {name!r}: use letters, digits and _")
         for what, value in (("width", width), ("order", order)):
@@ -695,6 +697,8 @@ class PluginRuntime(api.PluginContext):
     ) -> Disposable:
         from untitled3000.core.when import compile_when
 
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
         if not callable(handler):
             raise TypeError("a text input handler must be a function")
         if when is not None and not isinstance(when, str):

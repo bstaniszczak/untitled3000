@@ -57,7 +57,8 @@ minor versions may still change settings, commands and the plugin API.
     `width` fixed pixels; `collapse_when_empty`: no room while empty; `order` among the
     contributed fields (the editor's: 10 MicroPython, 20 debug, 40 Claude Code, 50 review
     requests); a click on a non-empty field calls `on_click()` or pops up `menu()` =
-    `[(label, command id)]` (not both: `ValueError`). New abstract class `StatusField`:
+    `[(label, command id)]` (not both: `ValueError`; after the plugin stopped:
+    `RuntimeError`). New abstract class `StatusField`:
     `name`, `text`, `set(text: str, *, window: Window | None = None)` (every window, or
     one; `TypeError` for a non-str), `dispose()` (idempotent).
   - `View.set_caret(style: CaretStyle | None = None, *, overtype: bool | None = None) ->
@@ -76,7 +77,8 @@ minor versions may still change settings, commands and the plugin API.
     focused editor that no key binding took (AltGr / Option letters, dead-key
     compositions, any layout's letters; not Enter / Tab / Backspace / Escape / Ctrl or
     Command combinations, paste or IME), just before it is inserted; returning `True`
-    consumes it. `when`: called only while that clause holds (a bad clause: `ValueError`).
+    consumes it. `when`: called only while that clause holds (a bad clause: `ValueError`;
+    after the plugin stopped: `RuntimeError`).
     Handlers run in registration order, the first `True` wins; an exception is logged and
     the text inserted. New frozen dataclass `TextInput(view: View, text: str)`,
     `TextInputHandler = Callable[[TextInput], bool | None]`.
