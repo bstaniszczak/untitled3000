@@ -48,8 +48,9 @@ def test_set_context_global_and_per_view(host: Any, rt: Any, u3k: Any) -> None:
     rt.set_context("line_tools.on", None)
     assert "line_tools.on" not in keys(u3k, a)
     # closing a tab forgets its values
+    bid = b.buffer.id
     assert u3k.close_view(b)
-    assert pump(lambda: "line_tools.mode" not in host.ui.context.keys(b.buffer.id))
+    assert pump(lambda: "line_tools.mode" not in host.ui.context.keys(bid))
     assert keys(u3k, a)["line_tools.mode"] == "insert"
 
 
