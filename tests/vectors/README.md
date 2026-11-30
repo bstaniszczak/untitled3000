@@ -82,3 +82,4 @@ behaviour as plain data.
 | `minimal_edit` | `edits`, `line_endings` | `core/minimal_edit.py`: the smallest edits from one text to another (code points + UTF-8), a tool's line endings |
 | `save_participants` | `order`, `timeout`, `limits`, `save_order` | `core/save_participants.py`: which save participants run, in which order, with how much time |
 | `claude_presence` | `visible`, `parse_enabled`, `site` | `core/claude_presence.py`: `claude.enabled`, the installation check and a running Claude Code → is the Claude integration shown; where the check looks |
+| `jsonrpc` | `frames`, `session` | `core/jsonrpc.py`: `Content-Length` framing, request ids and correlation, `$/cancelRequest`, error objects, malformed messages (language servers, plugin backends) |

@@ -259,7 +259,7 @@ where relevant, and exposing results via events/callbacks — never wx.
   ignore rules; updated incrementally by the file watcher (§9a); feeds Goto Anything.
 - **lsp**: own client over stdio, in layers (decision 2026-11-27; was: "typed with
   `lsprotocol`"):
-  - `services/lsp/jsonrpc.py` — sans-IO JSON-RPC 2.0: `Content-Length` framing, request id
+  - `core/jsonrpc.py` — sans-IO JSON-RPC 2.0: `Content-Length` framing, request id
     correlation, notifications, server→client requests, batches, `$/cancelRequest`. Knows
     nothing about LSP types (payloads are plain JSON values).
   - `services/lsp/types.py` — hand-written `TypedDict`s for the LSP 3.17 subset we use,

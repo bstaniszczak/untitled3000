@@ -2,7 +2,7 @@
 
 :class:`LanguageClient` runs on the async loop only (not thread-safe; the manager is its
 only user). It spawns the server (``services.process.spawn``: no console window, job
-object), pumps stdout through :class:`~untitled3000.services.lsp.jsonrpc.Connection`,
+object), pumps stdout through :class:`~untitled3000.core.jsonrpc.Connection`,
 drains stderr into the log (keeping a short tail for crash messages) and answers the
 server→client requests that need no UI:
 
@@ -28,10 +28,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+from untitled3000.core import jsonrpc
 from untitled3000.core.positions import Encoding
 from untitled3000.services import process
 from untitled3000.services.lsp import capabilities as caps_mod
-from untitled3000.services.lsp import jsonrpc
 from untitled3000.services.lsp import types as T
 from untitled3000.services.lsp.servers import ServerSpec, lookup_section
 

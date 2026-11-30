@@ -963,7 +963,100 @@ def view_scroll_clamp_line(inp: dict[str, Any]) -> Any:
     return clamp_line(inp["line"], inp["count"])
 
 
+# ------------------------------------------------------------------------------ jsonrpc
+
+_JSONRPC_ERRORS = {
+    "header block too long": "header_too_long",
+    "Content-Length": "bad_content_length",
+    "invalid JSON": "invalid_json",
+    "empty batch": "empty_batch",
+    "request with invalid id": "invalid_id",
+    "error response without id": "error_without_id",
+    "response for unknown id": "unknown_id",
+    "not a JSON-RPC message": "not_jsonrpc",
+}
+
+
+def jsonrpc_frames(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.jsonrpc import FrameParser, ProtocolError
+
+    parser = FrameParser()
+    out: list[Any] = []
+    for chunk in inp["chunks"]:
+        for body in parser.feed(chunk.encode("utf-8")):
+            if isinstance(body, ProtocolError):
+                out.append({"error": _code(body.message, _JSONRPC_ERRORS)})
+            else:
+                out.append(body)
+    return out
+
+
+def _jsonrpc_event(ev: Any) -> dict[str, Any]:
+    from untitled3000.core import jsonrpc as J
+
+    match ev:
+        case J.Request():
+            return {"type": "request", "id": ev.id, "method": ev.method, "params": ev.params}
+        case J.Notification():
+            return {"type": "notification", "method": ev.method, "params": ev.params}
+        case J.Response():
+            return {"type": "response", "id": ev.id, "method": ev.method, "result": ev.result}
+        case J.ErrorResponse():
+            e = ev.error
+            return {
+                "type": "error",
+                "id": ev.id,
+                "method": ev.method,
+                "code": e.code,
+                "message": e.message,
+                "data": e.data,
+            }
+        case _:
+            return {"type": "protocol_error", "error": _code(ev.message, _JSONRPC_ERRORS)}
+
+
+def jsonrpc_session(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import jsonrpc as J
+
+    conn = J.Connection()
+
+    def sent() -> list[Any]:
+        out = J.FrameParser().feed(conn.data_to_send())
+        assert not any(isinstance(x, J.ProtocolError) for x in out)
+        return out
+
+    results: list[Any] = []
+    for step in inp["steps"]:
+        op = step["op"]
+        if op == "request":
+            rid = conn.send_request(step["method"], step.get("params"))
+            results.append({"id": rid, "sent": sent()})
+        elif op == "notify":
+            conn.send_notification(step["method"], step.get("params"))
+            results.append({"sent": sent()})
+        elif op == "respond":
+            conn.send_response(step["id"], step["result"])
+            results.append({"sent": sent()})
+        elif op == "error":
+            conn.send_error(step["id"], step["code"], step["message"], step.get("data"))
+            results.append({"sent": sent()})
+        elif op == "cancel":
+            conn.cancel(step["id"])
+            results.append({"sent": sent()})
+        elif op == "receive":
+            data = b"".join(J.encode_frame(m) for m in step["messages"])
+            events = [_jsonrpc_event(e) for e in conn.receive(data)]
+            results.append({"events": events, "sent": sent()})
+        elif op == "pending":
+            results.append({"pending": [[k, v] for k, v in conn.pending_requests.items()]})
+        else:
+            raise AssertionError(f"unknown op {op!r}")
+    return results
+
+
 ADAPTERS: dict[str, Adapter] = {
+    "jsonrpc/frames": jsonrpc_frames,
+    "jsonrpc/session": jsonrpc_session,
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
     "patch_lines/find": patch_lines_find,

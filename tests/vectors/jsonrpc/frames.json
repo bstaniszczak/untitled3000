@@ -1,0 +1,54 @@
+{
+  "description": "Content-Length framing (the LSP base protocol): the byte chunks received, in order (strings, UTF-8 encoded; Content-Length counts UTF-8 bytes) → the decoded bodies, each a JSON value or {\"error\": code} for a frame that cannot be read (bad_content_length, invalid_json, header_too_long: more than 65536 bytes without a blank line). Header names are case-insensitive, other headers are ignored, a body may be split across chunks and one chunk may hold several frames; the stream goes on after a bad frame.",
+  "cases": [
+    {
+      "id": "one_frame",
+      "input": {"chunks": ["Content-Length: 12\r\n\r\n{\"method\":1}"]},
+      "expected": [{"method": 1}]
+    },
+    {
+      "id": "utf8_length_counts_bytes",
+      "input": {"chunks": ["Content-Length: 12\r\n\r\n{\"t\":\"żó\"}"]},
+      "expected": [{"t": "żó"}]
+    },
+    {
+      "id": "split_across_chunks",
+      "input": {"chunks": ["Content-Len", "gth: 7\r\n", "\r\n{\"a\":", "1}"]},
+      "expected": [{"a": 1}]
+    },
+    {
+      "id": "two_frames_in_one_chunk",
+      "input": {"chunks": ["Content-Length: 2\r\n\r\n[]Content-Length: 4\r\n\r\nnull"]},
+      "expected": [[], null]
+    },
+    {
+      "id": "other_headers_and_case",
+      "input": {
+        "chunks": [
+          "content-length: 2\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n{}"
+        ]
+      },
+      "expected": [{}]
+    },
+    {
+      "id": "missing_length_then_good_frame",
+      "input": {"chunks": ["X-Other: 1\r\n\r\nContent-Length: 1\r\n\r\n7"]},
+      "expected": [{"error": "bad_content_length"}, 7]
+    },
+    {
+      "id": "negative_length",
+      "input": {"chunks": ["Content-Length: -1\r\n\r\n"]},
+      "expected": [{"error": "bad_content_length"}]
+    },
+    {
+      "id": "bad_json_then_good_frame",
+      "input": {"chunks": ["Content-Length: 5\r\n\r\n{nopeContent-Length: 4\r\n\r\ntrue"]},
+      "expected": [{"error": "invalid_json"}, true]
+    },
+    {
+      "id": "incomplete_body_waits",
+      "input": {"chunks": ["Content-Length: 10\r\n\r\n{\"a\":"]},
+      "expected": []
+    }
+  ]
+}
