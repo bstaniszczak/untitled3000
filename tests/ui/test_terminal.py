@@ -636,13 +636,12 @@ def test_focusing_a_claude_terminal_makes_it_active(term: Any, u3k: Any, monkeyp
     b = term.start_claude()
     assert pump(lambda: a.state == "running" and b.state == "running", timeout=10)
     reg = u3k.ext.get("claude_targets")
-    root = reg.get(a.id).project_root
-    # the real page reports its own focus whenever it likes (WebView2 on the runner focused
-    # a before the test did, so focusing it changed nothing): start from b being active
-    term.page_focus(b.id, True)
-    assert reg.active_for(root).terminal_id == b.id
+    # start from b chosen: the real page may already have reported a focus while pumping
+    # (WebView2 on Windows), and focusing an already active terminal changes nothing
+    reg.set_active(b.id)
     seen: list[Any] = []
     reg.on_active_change(seen.append)
+    root = reg.get(a.id).project_root
     term.page_focus(a.id, True)
     assert reg.active_for(root).terminal_id == a.id and seen
     term.select(b.id, focus=False)
