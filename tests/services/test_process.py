@@ -120,6 +120,25 @@ def test_cancel_kills_process_tree(tmp_path: Path) -> None:
     assert not _grows(tmp_path / "child.txt")
 
 
+def test_kill_tree_after_the_parent_exited_kills_what_it_left(tmp_path: Path) -> None:
+    """A parent that exits by itself (a plugin backend after ``$/shutdown``, a language
+    server after ``exit``) leaves its children running: ``kill_tree`` still ends them."""
+    script = (
+        "import subprocess, sys\n"
+        f"subprocess.Popen([sys.executable, '-c', {_beat(tmp_path / 'child.txt')!r}])\n"
+    )
+
+    async def main() -> None:
+        proc = await process.spawn([sys.executable, "-c", script], stdout=False, stderr=False)
+        assert await proc.wait() == 0
+        _wait_exists(tmp_path / "child.txt")
+        await process.kill_tree(proc)
+
+    asyncio.run(main())
+    time.sleep(0.2)  # let any in-flight write finish
+    assert not _grows(tmp_path / "child.txt")
+
+
 def test_leaving_block_early_kills(tmp_path: Path) -> None:
     script = "import sys, time\nprint('ready', flush=True)\ntime.sleep(30)\n"
 
