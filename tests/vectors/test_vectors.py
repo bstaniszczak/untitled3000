@@ -544,6 +544,62 @@ def plugin_manifest_menu(inp: dict[str, Any]) -> Any:
     return merge_menu(inp["spec"], contribs)
 
 
+# ------------------------------------------------------------------------------ plugin_source
+
+
+def plugin_source_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_source import SpecError, parse_spec
+
+    try:
+        s = parse_spec(inp["text"])
+    except SpecError as e:
+        return {"error": e.code}
+    return {
+        "url": s.url,
+        "path": s.subdir,
+        "ref": s.ref,
+        "kind": s.kind,
+        "tag_prefix": s.tag_prefix,
+    }
+
+
+def plugin_source_versions(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_source import newest_tag, version_tags
+
+    tags, prefix = inp["tags"], inp["prefix"]
+    return {
+        "tags": version_tags(tags, prefix),
+        "newest": newest_tag(tags, prefix),
+        "newest_pre": newest_tag(tags, prefix, include_prerelease=True),
+    }
+
+
+def plugin_source_is_newer(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_source import is_newer_tag
+
+    return is_newer_tag(inp["candidate"], inp["current"], inp["prefix"])
+
+
+def plugin_source_label(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_source import source_label
+
+    return source_label(
+        inp["repo_url"], inp["subdir"], inp["ref"], inp["ref_kind"], inp["tag_prefix"]
+    )
+
+
+def plugin_source_changelog_url(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_source import changelog_url
+
+    return changelog_url(inp["repo_url"], inp["subdir"], inp["ref"])
+
+
+def plugin_source_check_due(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_source import check_due
+
+    return check_due(inp["last"], inp["now"], inp["interval_hours"])
+
+
 # ------------------------------------------------------------------------------ find
 
 _FIND_ERRORS = {
@@ -723,6 +779,12 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_manifest/activation": plugin_manifest_activation,
     "plugin_manifest/compatible": plugin_manifest_compatible,
     "plugin_manifest/menu": plugin_manifest_menu,
+    "plugin_source/parse": plugin_source_parse,
+    "plugin_source/versions": plugin_source_versions,
+    "plugin_source/is_newer": plugin_source_is_newer,
+    "plugin_source/label": plugin_source_label,
+    "plugin_source/changelog_url": plugin_source_changelog_url,
+    "plugin_source/check_due": plugin_source_check_due,
     "find/find_all": find_find_all,
     "find/next_match": find_next_match,
     "find/replace": find_replace,
