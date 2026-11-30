@@ -7,14 +7,15 @@
 # integrates it):
 #   Co-authored-by: …
 #   Claude-Session: …
-#   Signed-off-by: / Assisted-by: … anthropic / claude / openai / codex …   (a human's passes)
+#   Signed-off-by: / Assisted-by: … anthropic / claude / openai / codex / gemini / google …
+#                                                                          (a human's passes)
 #   any …-by: trailer with a noreply@anthropic.com / noreply@openai.com address
-#   [🤖] Generated with / by [Claude Code] / [OpenAI] Codex …                (tool footer)
-# The product names alone ("Claude Code", "Codex") in a subject or body are fine.
+#   [🤖] Generated with / by [Claude Code] / [OpenAI] Codex / [Google] Gemini … (tool footer)
+# The product names alone ("Claude Code", "Codex", "Gemini") in a subject or body are fine.
 # Prints the offending lines and exits 1; exits 0 when the text is clean.
 # Used by .githooks/commit-msg and by the history-guard workflow.
 
-pattern='^[[:space:]]*(co-authored-by:|claude-session:|(signed-off|assisted)-by:.*(anthropic|claude|openai|codex)|[a-z-]+-by:.*noreply@(anthropic|openai)\.com|(🤖[[:space:]]*)?generated (with|by) \[?(claude code|(openai )?codex))'
+pattern='^[[:space:]]*(co-authored-by:|claude-session:|(signed-off|assisted)-by:.*(anthropic|claude|openai|codex|gemini|google)|[a-z-]+-by:.*noreply@(anthropic|openai)\.com|(🤖[[:space:]]*)?generated (with|by) \[?(claude code|(openai )?codex|(google )?gemini))'
 
 if grep -inE "$pattern"; then
     exit 1
