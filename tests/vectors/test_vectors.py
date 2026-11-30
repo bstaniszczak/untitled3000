@@ -1056,6 +1056,84 @@ def providers_timeout(inp: dict[str, Any]) -> Any:
         return {"error": "value"}
 
 
+# ------------------------------------------------------------------------------ previews
+
+
+def _preview_state(d: Mapping[str, Any]) -> Any:
+    from untitled3000.core.previews import PreviewState
+
+    return PreviewState(**d)
+
+
+def _preview_json(s: Any) -> dict[str, Any]:
+    return {
+        "provider": s.provider,
+        "layout": s.layout,
+        "shown": s.shown,
+        "sash": s.sash,
+        "collapsed": s.collapsed,
+        "state": s.state,
+    }
+
+
+def previews_transitions(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import previews
+
+    state = _preview_state(inp["state"])
+    mode, default = inp["mode"], inp["default"]
+    op = inp["op"]
+    if op == "parts":
+        editor, preview = previews.parts(state, mode, default)
+        layout = previews.effective_layout(state, mode, default)
+        return {"editor": editor, "preview": preview, "layout": layout}
+    if op == "show":
+        new = previews.show(state, inp["shown"], layout=inp["layout"], mode=mode)
+    else:
+        new = getattr(previews, op)(state, mode, default)
+    return None if new is None else _preview_json(new)
+
+
+def previews_state(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.previews import parse_state, state_to_json
+
+    if inp["op"] == "parse":
+        state = parse_state(inp["raw"])
+        return None if state is None else _preview_json(state)
+    return state_to_json(_preview_state(inp["state"]))
+
+
+def previews_sash(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.previews import sash_position, sash_ratio
+
+    if inp["op"] == "ratio":
+        return sash_ratio(inp["position"], inp["total"])
+    return sash_position(inp["ratio"], inp["total"], default=inp["default"], minimum=inp["minimum"])
+
+
+def previews_choose(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.previews import Candidate, choose_provider, order_providers
+
+    cands = [Candidate(c["key"], c["plugin"], c["seq"]) for c in inp["candidates"]]
+    return {
+        "chosen": choose_provider(cands, inp["remembered"]),
+        "order": order_providers(cands),
+    }
+
+
+def previews_arguments(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import previews
+
+    check = inp["check"]
+    if check not in ("valid_provider_id", "check_debounce", "check_placement", "check_mode"):
+        raise AssertionError(f"unknown check {check}")
+    try:
+        return getattr(previews, check)(inp["value"])
+    except TypeError:
+        return {"error": "type"}
+    except ValueError:
+        return {"error": "value"}
+
+
 # ------------------------------------------------------------------------------ webview
 
 
@@ -1423,6 +1501,11 @@ ADAPTERS: dict[str, Adapter] = {
     "providers/targets": providers_targets,
     "providers/stale": providers_stale,
     "providers/timeout": providers_timeout,
+    "previews/transitions": previews_transitions,
+    "previews/state": previews_state,
+    "previews/sash": previews_sash,
+    "previews/choose": previews_choose,
+    "previews/arguments": previews_arguments,
     "webview/asset_path": _webview_call("asset_path"),
     "webview/entry_path": _webview_call("entry_path"),
     "webview/uri_path": _webview_call("uri_path"),

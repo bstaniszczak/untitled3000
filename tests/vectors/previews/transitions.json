@@ -1,0 +1,516 @@
+{
+  "description": "Preview state transitions (core/previews.py). op: toggle_preview | toggle_layout | toggle_panel | show | parts; state: a tab's PreviewState (every field); mode: the provider's mode (toggle | always); default: the provider's default layout (tabs | split); show also takes shown (edit | preview) and layout (null: keep). expected: the new state (null: not applicable), or for parts {editor, preview, layout} — what is visible and the layout in effect.",
+  "cases": [
+    {
+      "id": "tabs_edit_to_preview",
+      "input": {
+        "op": "toggle_preview",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": null,
+        "shown": "preview",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "tabs_preview_to_edit",
+      "input": {
+        "op": "toggle_preview",
+        "state": {
+          "provider": null,
+          "layout": "tabs",
+          "shown": "preview",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "tabs",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "split_back_to_editor",
+      "input": {
+        "op": "toggle_preview",
+        "state": {
+          "provider": null,
+          "layout": "split",
+          "shown": "preview",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "tabs",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "default_split_back_to_editor",
+      "input": {
+        "op": "toggle_preview",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "split"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "tabs",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "always_collapses",
+      "input": {
+        "op": "toggle_preview",
+        "state": {
+          "provider": "demo.cad",
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "always",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": "demo.cad",
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": true,
+        "state": null
+      }
+    },
+    {
+      "id": "always_expands",
+      "input": {
+        "op": "toggle_preview",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": true,
+          "state": null
+        },
+        "mode": "always",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "layout_tabs_to_split_keeps_shown",
+      "input": {
+        "op": "toggle_layout",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "preview",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "split",
+        "shown": "preview",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "layout_split_to_tabs_edit",
+      "input": {
+        "op": "toggle_layout",
+        "state": {
+          "provider": null,
+          "layout": "split",
+          "shown": "preview",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "tabs",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "layout_default_split_to_tabs",
+      "input": {
+        "op": "toggle_layout",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "split"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "tabs",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "layout_always_not_applicable",
+      "input": {
+        "op": "toggle_layout",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": 0.3,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "always",
+        "default": "tabs"
+      },
+      "expected": null
+    },
+    {
+      "id": "panel_always_collapse",
+      "input": {
+        "op": "toggle_panel",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": 0.3,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "always",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": null,
+        "shown": "edit",
+        "sash": 0.3,
+        "collapsed": true,
+        "state": null
+      }
+    },
+    {
+      "id": "panel_toggle_mode_is_toggle_preview",
+      "input": {
+        "op": "toggle_panel",
+        "state": {
+          "provider": null,
+          "layout": "split",
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "tabs",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "show_preview_keeps_layout",
+      "input": {
+        "op": "show",
+        "state": {
+          "provider": null,
+          "layout": "split",
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs",
+        "shown": "preview",
+        "layout": null
+      },
+      "expected": {
+        "provider": null,
+        "layout": "split",
+        "shown": "preview",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "show_with_layout",
+      "input": {
+        "op": "show",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs",
+        "shown": "edit",
+        "layout": "split"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "split",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "show_preview_expands_always",
+      "input": {
+        "op": "show",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": true,
+          "state": null
+        },
+        "mode": "always",
+        "default": "tabs",
+        "shown": "preview",
+        "layout": null
+      },
+      "expected": {
+        "provider": null,
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "show_edit_always_unchanged",
+      "input": {
+        "op": "show",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": true,
+          "state": null
+        },
+        "mode": "always",
+        "default": "tabs",
+        "shown": "edit",
+        "layout": null
+      },
+      "expected": {
+        "provider": null,
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": true,
+        "state": null
+      }
+    },
+    {
+      "id": "parts_tabs_edit",
+      "input": {
+        "op": "parts",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "editor": true,
+        "preview": false,
+        "layout": "tabs"
+      }
+    },
+    {
+      "id": "parts_tabs_preview",
+      "input": {
+        "op": "parts",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "preview",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "editor": false,
+        "preview": true,
+        "layout": "tabs"
+      }
+    },
+    {
+      "id": "parts_split",
+      "input": {
+        "op": "parts",
+        "state": {
+          "provider": null,
+          "layout": "split",
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "editor": true,
+        "preview": true,
+        "layout": "split"
+      }
+    },
+    {
+      "id": "parts_default_split",
+      "input": {
+        "op": "parts",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "split"
+      },
+      "expected": {
+        "editor": true,
+        "preview": true,
+        "layout": "split"
+      }
+    },
+    {
+      "id": "parts_always",
+      "input": {
+        "op": "parts",
+        "state": {
+          "provider": null,
+          "layout": "tabs",
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "always",
+        "default": "tabs"
+      },
+      "expected": {
+        "editor": true,
+        "preview": true,
+        "layout": "split"
+      }
+    },
+    {
+      "id": "parts_always_collapsed",
+      "input": {
+        "op": "parts",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": true,
+          "state": null
+        },
+        "mode": "always",
+        "default": "tabs"
+      },
+      "expected": {
+        "editor": true,
+        "preview": false,
+        "layout": "split"
+      }
+    }
+  ]
+}
