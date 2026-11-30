@@ -74,7 +74,7 @@ behaviour as plain data.
 | `positions` | `length`, `convert`, `advance`, `lines` | `core/positions.py`: UTF-8 / UTF-16 / code point columns |
 | `textpos` | `line_index`, `offset`, `position`, `advance`, `lsp`, `span` | `core/textpos.py`: (line, UTF-8 column) positions and offsets |
 | `plugin_manifest` | `parse`, `activation`, `compatible`, `menu`, `environment` | `core/plugin_manifest.py`: validation and its messages (`environment`: `requires`, `env`) |
-| `plugin_env` | `requirement`, `key`, `plan`, `layout`, `missing`, `choice` | `core/plugin_env.py`: plugin environments — requirements, the environment's key, what to create / keep / remove, venv paths, `env: "project"` checks and remembered answers |
+| `plugin_env` | `requirement`, `key`, `plan`, `layout`, `missing`, `choice`, `modules` | `core/plugin_env.py`: plugin environments — requirements, the environment's key, what to create / keep / remove, venv paths, `env: "project"` checks and remembered answers |
 | `plugin_source` | `parse`, `versions`, `is_newer`, `label`, `changelog_url`, `check_due` | `core/plugin_source.py`: install spec, per-plugin version tags (monorepos), source labels and links, periodic update checks |
 | `find` | `find_all`, `next_match`, `replace` | `core/find.py`: regex / case / whole word, replacement groups |
 | `settings` | `parse`, `resolve`, `changed` | `core/settings.py`: layers default / plugins / user / project, per syntax |

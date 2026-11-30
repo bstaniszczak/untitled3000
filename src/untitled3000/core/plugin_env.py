@@ -79,6 +79,13 @@ class Requirement:
         """The normalised name (PEP 503) — what two spellings of a package share."""
         return normalize_name(self.name)
 
+    @property
+    def module(self) -> str:
+        """The import name a package usually has (``python-dateutil`` → ``python_dateutil``;
+        a guess — ``PyYAML`` is imported as ``yaml``): the import check at install time
+        accepts it before the environment exists."""
+        return self.key.replace("-", "_")
+
 
 def normalize_name(name: str) -> str:
     """``Foo.Bar_baz`` → ``foo-bar-baz`` (PEP 503)."""
@@ -103,6 +110,32 @@ def parse_requirement(text: str) -> Requirement | None:
         m["url"] or "",
         (m["marker"] or "").strip(),
     )
+
+
+def requirement_modules(requires: Iterable[str]) -> set[str]:
+    """:attr:`Requirement.module` of every valid requirement."""
+    out: set[str] = set()
+    for text in requires:
+        req = parse_requirement(text)
+        if req is not None:
+            out.add(req.module)
+    return out
+
+
+def importable_names(entries: Iterable[str]) -> set[str]:
+    """Top-level import names of a site-packages folder from its entry names: packages
+    (folders), modules (``six.py``, ``_cffi_backend.cp315-win_amd64.pyd``) — not metadata
+    (``*.dist-info``, ``*.egg-info``), ``__pycache__`` or ``.pth`` files."""
+    out: set[str] = set()
+    for name in entries:
+        if name.startswith((".", "__")) or name.endswith((".dist-info", ".egg-info", ".pth")):
+            continue
+        stem = name.split(".", 1)[0]
+        if "." in name and not name.endswith((".py", ".pyd", ".so")):
+            continue
+        if stem.isidentifier():
+            out.add(stem)
+    return out
 
 
 # -- what a plugin needs ------------------------------------------------------------------------

@@ -622,6 +622,7 @@ def plugin_env_requirement(inp: dict[str, Any]) -> Any:
     return {
         "name": r.name,
         "key": r.key,
+        "module": r.module,
         "extras": list(r.extras),
         "specifier": r.specifier,
         "url": r.url,
@@ -662,6 +663,14 @@ def plugin_env_missing(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_env import missing_packages
 
     return missing_packages(inp["requires"], inp["installed"])
+
+
+def plugin_env_modules(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_env import importable_names, requirement_modules
+
+    if "requires" in inp:
+        return sorted(requirement_modules(inp["requires"]))
+    return sorted(importable_names(inp["entries"]))
 
 
 def plugin_env_choice(inp: dict[str, Any]) -> Any:
@@ -918,6 +927,7 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_env/layout": plugin_env_layout,
     "plugin_env/missing": plugin_env_missing,
     "plugin_env/choice": plugin_env_choice,
+    "plugin_env/modules": plugin_env_modules,
     "plugin_source/parse": plugin_source_parse,
     "plugin_source/versions": plugin_source_versions,
     "plugin_source/is_newer": plugin_source_is_newer,

@@ -1,0 +1,56 @@
+{
+  "description": "Top-level import names: names = from the entries of a site-packages folder (packages = folders, modules = .py / .pyd / .so files with any ABI tag; not *.dist-info, *.egg-info, .pth, __pycache__, dot files or other files), sorted; from_requires = the usual import name of each valid requirement (normalised name with - as _), sorted.",
+  "cases": [
+    {
+      "id": "site_packages",
+      "input": {
+        "entries": [
+          "six.py",
+          "psycopg",
+          "psycopg-3.2.1.dist-info",
+          "_cffi_backend.cp315-win_amd64.pyd",
+          "yaml",
+          "PyYAML-6.0.dist-info",
+          "distutils-precedence.pth",
+          "__pycache__",
+          ".lock",
+          "README.txt",
+          "_virtualenv.py",
+          "regex.cpython-315-x86_64-linux-gnu.so",
+          "foo.egg-info"
+        ]
+      },
+      "expected": [
+        "_cffi_backend",
+        "_virtualenv",
+        "psycopg",
+        "regex",
+        "six",
+        "yaml"
+      ]
+    },
+    {
+      "id": "empty",
+      "input": {
+        "entries": []
+      },
+      "expected": []
+    },
+    {
+      "id": "from_requires",
+      "input": {
+        "requires": [
+          "python-dateutil>=2",
+          "Foo.Bar",
+          "psycopg[binary]",
+          "-e ."
+        ]
+      },
+      "expected": [
+        "foo_bar",
+        "psycopg",
+        "python_dateutil"
+      ]
+    }
+  ]
+}
