@@ -1,6 +1,7 @@
 """The plugins' part of every editor window (Plugin API 1.1.0): context keys set with
 ``ctx.set_context``, status bar fields made with ``ctx.status_field`` and the typed-text
-hooks of ``ctx.on_text_input``.
+hooks of ``ctx.on_text_input``; since 1.2.0 the web panes of ``ctx.web_pane``
+(:attr:`PluginUI.web`, ``ui/plugins/web.py``) and their saved states.
 
 One :class:`PluginUI` per :class:`~.host.PluginHost` (``host.ui``). Each window gets it
 through the subsystem ``ui/plugins/subsystem.py`` (``install(frame)``, also for windows
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
+    from untitled3000.ui.plugins.web import WebPanes
 
 
 class WindowField(Protocol):
@@ -59,6 +61,10 @@ class PluginUI:
         self.context = ContextStore()
         self.fields: dict[str, WindowField] = {}  # "plugin:<plugin>.<name>" -> field
         self.text_hooks: list[TextHook] = []
+        # web panes (API 1.2.0, ui/plugins/web.py): made on first use; their states
+        # ("<plugin>.<pane id>" -> JSON value) are saved with every window's session
+        self._web: WebPanes | None = None
+        self.web_states: dict[str, Any] = {}
 
     # -- windows ---------------------------------------------------------------------------
     def install(self, frame: MainFrame) -> None:
@@ -66,6 +72,30 @@ class PluginUI:
         frame.ext.add_context_keys(lambda focus: self.context_keys(frame, focus))
         for field in list(self.fields.values()):
             field.attach(frame)
+        if self._web is not None:
+            self._web.install(frame)
+
+    # -- web panes -------------------------------------------------------------------------
+    @property
+    def web(self) -> WebPanes:
+        if self._web is None:
+            from untitled3000.ui.plugins.web import WebPanes
+
+            self._web = WebPanes(self.host, self.web_states)
+        return self._web
+
+    def web_session(self) -> dict[str, Any]:
+        """The panes' states for a window's session (``misc.web_panes``)."""
+        return dict(self.web_states)
+
+    def restore_web_session(self, raw: object) -> None:
+        """States from a session; a pane that exists keeps its own."""
+        if not isinstance(raw, dict):
+            return
+        live = self._web.panes if self._web is not None else {}
+        for key, value in raw.items():
+            if isinstance(key, str) and key not in live:
+                self.web_states[key] = value
 
     # -- context keys ----------------------------------------------------------------------
     def context_keys(self, frame: MainFrame, focus: wx.Window | None) -> dict[str, Any]:

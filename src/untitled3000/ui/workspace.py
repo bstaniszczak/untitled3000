@@ -136,6 +136,9 @@ def capture(frame: MainFrame) -> tuple[Session, DirtyBuffers, Histories]:
     debug = getattr(frame, "debug", None)
     if debug is not None:
         misc["debug"] = debug.capture()  # breakpoints, watches, last launch configuration
+    plugins = getattr(frame.app, "plugins", None)
+    if plugins is not None and plugins.ui.web_states:
+        misc["web_panes"] = plugins.ui.web_session()  # plugin web panes' states (API 1.2.0)
     session = Session(
         project_root=frame.project_root,
         groups=groups or [GroupState()],
@@ -179,6 +182,9 @@ def restore(
     debug = getattr(frame, "debug", None)
     if debug is not None:  # before the tabs: their breakpoint markers come from it
         debug.restore_state(session.project_root, session.misc.get("debug"))
+    plugins = getattr(frame.app, "plugins", None)
+    if plugins is not None:
+        plugins.ui.restore_web_session(session.misc.get("web_panes"))
     lazy = frame.lazy
     nb = frame.notebook
     shown: dict[int, Any] = {}  # group index → its placeholder to show

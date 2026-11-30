@@ -1,0 +1,129 @@
+"""Web views of a plugin (API 1.2.0): its own HTML / JS UI in a dockable pane or a modal
+dialog. Re-exported by :mod:`untitled3000.api`; author guide: ``docs/dev/plugins.md``, "Web
+views (API 1.2.0)".
+
+The pages come from the plugin's ``web/`` folder only (served through the editor, ES
+modules and ``fetch`` of local files work), with no network access. In the page the bridge
+``window.u3k`` is always there::
+
+    u3k.onMessage((msg) => render(msg));   // surface.post(msg) arrives here
+    u3k.post({run: "select 1"});           // → surface.on_message(fn)
+    u3k.setState({tab: 2});                // → surface.state (panes: kept in the session)
+    u3k.close({ok: true});                 // dialogs: the result
+
+Messages are JSON values (dict / list / str / int / float / bool / None).
+"""
+
+from __future__ import annotations
+
+import abc
+import concurrent.futures
+from collections.abc import Callable, Generator
+from typing import Any, Literal
+
+from untitled3000.core.disposable import Disposable
+
+__all__ = [
+    "MAX_MESSAGE_BYTES",
+    "MAX_STATE_BYTES",
+    "PanePlacement",
+    "WebDialog",
+    "WebSurface",
+]
+
+type PanePlacement = Literal["right", "left", "bottom"]
+
+MAX_MESSAGE_BYTES = 4 * 1024 * 1024
+"""The largest message a page may send (JSON text, UTF-8); bigger ones are dropped."""
+MAX_STATE_BYTES = 512 * 1024
+"""The largest state (:meth:`WebSurface.set_state` / ``u3k.setState``)."""
+
+
+class WebSurface(abc.ABC):
+    """A plugin page shown by the editor: a pane (:meth:`PluginContext.web_pane`) or a
+    dialog (:meth:`Window.web_dialog`). Added in API 1.2.0.
+
+    Every method is called on the GUI thread. Nothing fails when the page is not loaded
+    yet (messages wait for it) or there is no web view engine at all (Linux without
+    WebKitGTK, Windows without WebView2: the surface shows why, messages are dropped and
+    logged once)."""
+
+    @property
+    @abc.abstractmethod
+    def id(self) -> str:
+        """``<plugin name>.<pane id>`` for a pane, ``<plugin name>.dialog.<n>`` for a
+        dialog."""
+
+    @abc.abstractmethod
+    def post(self, message: Any) -> None:
+        """Send a JSON value to the page's ``u3k.onMessage`` handlers. Before the page has
+        loaded the messages wait (in order); a pane shown in several windows gets it in each.
+        ``TypeError``: not JSON data; ``ValueError``: larger than 64 MB as JSON."""
+
+    @abc.abstractmethod
+    def on_message(self, handler: Callable[[Any], None]) -> Disposable:
+        """``handler(message)`` for every ``u3k.post(message)`` of the page (on the GUI
+        thread; an exception goes to the Plugins log). Added to the plugin's subscriptions;
+        ``dispose()`` removes the handler."""
+
+    @property
+    @abc.abstractmethod
+    def state(self) -> Any:
+        """The page's saved state (``u3k.setState`` or :meth:`set_state`; None at first).
+        A pane's state is kept in the window's session, so it survives a restart."""
+
+    @abc.abstractmethod
+    def set_state(self, state: Any) -> None:
+        """Replace the state (a JSON value, at most :data:`MAX_STATE_BYTES`); the page sees
+        it as ``u3k.state`` the next time it loads (:meth:`reload`, a restart)."""
+
+    @abc.abstractmethod
+    def reload(self) -> None:
+        """Load the page again (e.g. after you changed its files)."""
+
+    @abc.abstractmethod
+    def focus(self) -> None:
+        """Show the surface (a pane in the active window) and put the keyboard focus into
+        the page."""
+
+    @property
+    @abc.abstractmethod
+    def visible(self) -> bool:
+        """Shown in some window (a pane may be hidden; a dialog is visible until closed)."""
+
+
+class WebDialog(WebSurface):
+    """A modal dialog with a plugin page (:meth:`Window.web_dialog`) — and the result the
+    page ends it with. Added in API 1.2.0.
+
+    Await it in a coroutine (``result = await dialog``, e.g. inside
+    :meth:`PluginContext.run_async`), or get the result on the GUI thread with
+    :meth:`then`. The result is what the page passed to ``u3k.close(result)``; ``None``
+    when the user pressed Escape or closed the dialog, or the plugin stopped."""
+
+    @property
+    @abc.abstractmethod
+    def done(self) -> bool:
+        """The dialog has closed."""
+
+    @abc.abstractmethod
+    def result(self) -> Any:
+        """The result; ``RuntimeError`` while the dialog is open."""
+
+    @abc.abstractmethod
+    def then(self, fn: Callable[[Any], None]) -> None:
+        """Call ``fn(result)`` on the GUI thread once the dialog has closed (at once when it
+        already has)."""
+
+    @abc.abstractmethod
+    def close(self, result: Any = None) -> None:
+        """Close the dialog from the plugin's side with ``result``."""
+
+    @abc.abstractmethod
+    def future(self) -> concurrent.futures.Future[Any]:
+        """The result as a :class:`concurrent.futures.Future` (set on the GUI thread)."""
+
+    def __await__(self) -> Generator[Any, None, Any]:
+        import asyncio
+
+        return asyncio.wrap_future(self.future()).__await__()

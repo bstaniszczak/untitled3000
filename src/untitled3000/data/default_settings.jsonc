@@ -406,6 +406,8 @@
     "save_budget_ms": 10000, // all save participants of one save together, in milliseconds; the ones that don't get a turn in time are skipped — the file is always saved
     "save_close_budget_ms": 5000, // the same for saves that must finish before the editor goes on (closing a tab or the window, Save before a rename or a debug session): the editor waits at most this long, painting but not taking input
     "save_order": [], // plugin names whose save participants run first, in this order (e.g. ["isort_format", "black_format"]); the others follow in the order the plugins ask for
+    // --- web views --- (plugins' own HTML pages in panes and dialogs; see docs/dev/plugins.md)
+    "web_dev_tools": false, // for plugin authors: plugin pages get the web view's right-click menu with "Inspect" (developer tools: console, network, elements); applies to pages created after the change
   },
 
   "updates": {

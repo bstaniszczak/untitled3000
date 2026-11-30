@@ -350,6 +350,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `plugins.save_budget_ms` | `10000` | *save participants --- (plugins that change a file just before it is saved, e.g. a formatter; see docs/user/plugins.md).* all save participants of one save together, in milliseconds; the ones that don't get a turn in time are skipped — the file is always saved |
 | `plugins.save_close_budget_ms` | `5000` | *save participants --- (plugins that change a file just before it is saved, e.g. a formatter; see docs/user/plugins.md).* the same for saves that must finish before the editor goes on (closing a tab or the window, Save before a rename or a debug session): the editor waits at most this long, painting but not taking input |
 | `plugins.save_order` | `[]` | *save participants --- (plugins that change a file just before it is saved, e.g. a formatter; see docs/user/plugins.md).* plugin names whose save participants run first, in this order (e.g. ["isort_format", "black_format"]); the others follow in the order the plugins ask for |
+| `plugins.web_dev_tools` | `false` | *web views --- (plugins' own HTML pages in panes and dialogs; see docs/dev/plugins.md).* for plugin authors: plugin pages get the web view's right-click menu with "Inspect" (developer tools: console, network, elements); applies to pages created after the change |
 
 ## `updates`
 

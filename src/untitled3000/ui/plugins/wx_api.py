@@ -353,6 +353,30 @@ class WxWindow(api.Window):
 
         self.frame.quick_panel().show(rows, chosen, placeholder=placeholder, on_cancel=cancelled)
 
+    # -- API 1.2: web
+    def web_dialog(
+        self,
+        entry: str,
+        *,
+        title: str,
+        size: tuple[int, int] = (640, 480),
+        data: Any = None,
+    ) -> api.WebDialog:
+        from untitled3000.core.webview import MAX_POST_BYTES, encode_json
+        from untitled3000.ui.plugins.web import DialogSurface, check_entry
+
+        rt = self._rt
+        if rt.stopped:
+            raise RuntimeError("the plugin has stopped")
+        rel = check_entry(rt.path, entry)
+        if not isinstance(title, str):
+            raise TypeError(f"title must be a str, not {type(title).__name__}")
+        w, h = (_int("size", v) for v in size)
+        if w <= 0 or h <= 0:
+            raise ValueError("size must be positive (width, height)")
+        encode_json(data, max_bytes=MAX_POST_BYTES, what="dialog data")
+        return DialogSurface(rt, self.frame, entry=rel, title=title, size=(w, h), data=data)
+
 
 # -- the rest of the context -----------------------------------------------------------------
 class _Commands(api.Commands):
@@ -753,6 +777,17 @@ class PluginRuntime(api.PluginContext):
         pred = compile_when(when) if when else None  # WhenError is a ValueError
         hook = _TextInputHook(self, handler, pred)
         return self.subscriptions.add(self.host.ui.add_text_hook(hook))
+
+    # -- API 1.2: web
+    def web_pane(
+        self,
+        pane_id: str,
+        *,
+        title: str,
+        entry: str = "web/index.html",
+        placement: api.PanePlacement = "right",
+    ) -> api.WebSurface:
+        return self.host.ui.web.create(self, pane_id, title=title, entry=entry, placement=placement)
 
     # -- editor side -------------------------------------------------------------------------
     def add_site_packages(self, info: EnvInfo) -> None:

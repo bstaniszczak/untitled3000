@@ -33,9 +33,10 @@ groups across events (:meth:`View.begin_undo_group`), a hook for typed text
 (:meth:`PluginContext.on_text_input`), scrolling by lines (:meth:`View.visible_lines`,
 :meth:`View.scroll_to_line`, :meth:`View.scroll_lines`, :meth:`View.page_lines`,
 :meth:`View.shift_line`) and the plugin's Python environment
-(:attr:`PluginContext.environment`, :class:`Environment`). A plugin that also supports
-older editors checks ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using
-them.
+(:attr:`PluginContext.environment`, :class:`Environment`). 1.2.0 added web views of a
+plugin's own HTML / JS (:meth:`PluginContext.web_pane`, :meth:`Window.web_dialog`,
+:class:`WebSurface`, :class:`WebDialog`). A plugin that also supports older editors
+checks ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
 """
 
 from __future__ import annotations
@@ -49,8 +50,13 @@ from typing import Any, Literal
 
 from untitled3000.core.disposable import Disposable
 
+# -- API 1.2: web
+from .web import MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PanePlacement, WebDialog, WebSurface
+
 __all__ = [
     "EVENTS",
+    "MAX_MESSAGE_BYTES",
+    "MAX_STATE_BYTES",
     "VERSION",
     "CaretStyle",
     "CommandContext",
@@ -64,6 +70,7 @@ __all__ = [
     "Events",
     "HighlightStyle",
     "Logger",
+    "PanePlacement",
     "PluginContext",
     "QuickItem",
     "Region",
@@ -77,6 +84,8 @@ __all__ = [
     "TextInput",
     "TextInputHandler",
     "View",
+    "WebDialog",
+    "WebSurface",
     "WillSave",
     "Window",
     "command",
@@ -466,6 +475,30 @@ class Window(abc.ABC):
         """Show a fuzzy-filtered list (like the command palette); ``on_select(item)`` runs
         when the user picks one."""
 
+    # -- API 1.2: web
+    @abc.abstractmethod
+    def web_dialog(
+        self,
+        entry: str,
+        *,
+        title: str,
+        size: tuple[int, int] = (640, 480),
+        data: Any = None,
+    ) -> WebDialog:
+        """Show a **modal dialog** with a page of your plugin and return at once; the
+        result arrives later (await the returned :class:`WebDialog`, or ``.then(fn)``).
+        Added in API 1.2.0.
+
+        * ``entry``: the page, relative to your plugin folder, inside ``web/``
+          (``"web/connect.html"``; ``ValueError`` otherwise). ``size``: the dialog's
+          client size in pixels (scaled for the display). ``data``: any JSON value, the
+          page reads it as ``u3k.data``.
+        * The page ends the dialog with ``u3k.close(result)``; Escape and the close
+          button end it with ``None``. While it is open the editor's windows take no
+          input, but nothing waits: the call returns at once, the GUI keeps running.
+        * The dialog is a :class:`WebSurface` too: ``post`` / ``on_message`` talk to the
+          page while it is open (e.g. "test connection")."""
+
 
 class Commands(abc.ABC):
     @abc.abstractmethod
@@ -767,6 +800,35 @@ class PluginContext(abc.ABC):
           ``True`` wins. It runs on the GUI thread for each character: return at once (no
           I/O, no waiting). An exception goes to the Plugins log and the text is inserted.
         """
+
+    # -- API 1.2: web
+    @abc.abstractmethod
+    def web_pane(
+        self,
+        pane_id: str,
+        *,
+        title: str,
+        entry: str = "web/index.html",
+        placement: PanePlacement = "right",
+    ) -> WebSurface:
+        """A **dockable pane** with a page of your plugin, like the editor's own panes: it
+        can be docked left / right / bottom, floated, stacked as a tab; the window's
+        layout (also per project) keeps where it is. Added in API 1.2.0; added to the
+        plugin's subscriptions (the pane goes when the plugin stops, its place is kept).
+
+        * ``pane_id``: lower case letters, digits and ``_`` (``"results"``), unique among
+          your panes (``ValueError`` otherwise). Its key is ``<plugin name>.<pane_id>``.
+        * ``entry``: the page, relative to your plugin folder, inside ``web/``.
+          ``placement``: where it docks the first time (``"right"``, ``"left"``,
+          ``"bottom"``); hidden at first.
+        * Every window gets the pane and a *View* menu entry; the command
+          ``plugins.toggle_pane`` with ``{"pane": "<plugin name>.<pane_id>"}`` shows / hides
+          it (bind it in your manifest's ``keymap``; it also starts your plugin when it is
+          not running yet). The page loads the first time the pane is shown — never at
+          startup otherwise.
+        * The returned :class:`WebSurface` stands for the pane in every window: ``post``
+          reaches each window's page, ``on_message`` hears all of them, the state is one
+          value (kept in the window's session)."""
 
 
 # -- module-level command decorator ---------------------------------------------------------
