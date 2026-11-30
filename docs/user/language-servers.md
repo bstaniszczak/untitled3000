@@ -104,25 +104,24 @@ All under `lsp` (see the [settings reference](reference/settings.md)):
 - `lsp.clangd` — clangd's options ([C and C++](cpp.md#clangd-settings)).
 - `lsp.servers` — the servers and their command lines, languages, own settings and the
   features *not* to take from them (`disabled_features`). basedpyright runs in `standard`
-  type checking mode by default. Changing `lsp.servers` in your user or project settings
-  replaces the whole list, so copy every server you want to keep. Example — basedpyright in
-  strict mode and ruff with line length 100:
+  type checking mode by default. What you set in your user or project settings is merged
+  with the built-in servers field by field, so write only what you change; turn a built-in
+  server off with `"enabled": false` (a list such as `command` or `languages` is replaced
+  whole). Servers you add come after the built-in ones. Example — basedpyright in strict
+  mode, ruff with line length 100 and without hover, clangd off, and one server of your own:
 
 ```jsonc
 "lsp": {
   "servers": {
     "basedpyright": {
-      "command": ["basedpyright-langserver", "--stdio"],
-      "languages": ["python"],
       "settings": {"basedpyright": {"analysis": {"typeCheckingMode": "strict"}}},
     },
     "ruff": {
-      "command": ["ruff", "server"],
-      "languages": ["python"],
       "disabled_features": ["hover"],
       "initialization_options": {"settings": {"lineLength": 100}},
     },
-    "clangd": {"command": ["clangd"], "languages": ["cpp", "c"]},
+    "clangd": {"enabled": false},
+    "taplo": {"command": ["taplo", "lsp", "stdio"], "languages": ["toml"]},
   },
 },
 ```

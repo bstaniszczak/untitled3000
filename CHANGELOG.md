@@ -9,6 +9,14 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Fixed
+- **Settings whose value is an object merge across the layers**, as the documentation of
+  the terminal profiles always said: `files.associations` in a project adds to your user
+  associations, and `lsp.servers` in your settings changes only the fields you write —
+  `"lsp.servers.clangd.enabled": false` turns clangd off and keeps basedpyright and ruff
+  (it used to drop every other server, and a server you only gave a `command` lost its
+  languages). A built-in server you don't want: `"enabled": false`. Lists, strings and
+  `null` still replace the lower layers' value. Plugins see the same merged values from
+  `ctx.settings.get`.
 - **macOS and Linux: closing a window with a terminal, a Markdown preview or the
   documentation** could crash the editor: a message from the page that arrived after its
   web view was destroyed reached freed memory. The page's message handler is now removed

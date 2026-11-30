@@ -50,7 +50,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `files.show_hidden` | `true` | *editing.* show hidden files and folders (dot-files, Windows "hidden" attribute) in the Files pane; .git & caches are always hidden |
 | `files.tree_ignored` | `"dim"` | *editing.* files and folders ignored by the project (.gitignore, .ignore / .rgignore, .git/info/exclude, the project's "exclude") in the Files pane: "dim" = shown greyed out, "hide" = left out, "show" = shown normally; .git & caches are always hidden, Goto Anything and Find in Files always skip ignored files |
 | `files.large_file_threshold_mb` | `5` | *editing.* above this size the minimap is disabled (and later LSP) to keep editing fast |
-| `files.associations` | `{}` | *editing.* map file-name globs to syntaxes, e.g. {"*.mpy.txt": "python"}; replaced as a whole by higher layers |
+| `files.associations` | `{}` | *editing.* map file-name globs to syntaxes, e.g. {"*.mpy.txt": "python"}; merged with the lower layers' associations (a higher layer's glob wins) |
 | `files.watch.poll_active_ms` | `1000` | *editing.* how often the file in the active tab is checked when native change notifications don't work (WSL, network drives) |
 | `files.watch.poll_background_ms` | `5000` | *editing.* the same for files in the other tabs |
 | `files.watch.force_polling` | `false` | *editing.* true, or a list of path globs (e.g. ["X:\\*"]) that are always polled instead of using native notifications |
@@ -116,7 +116,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `lsp.request_timeout_s` | `10` | *general.* stop waiting for a language server's answer after this many seconds |
 | `lsp.auto_complete` | `true` | *general.* completions pop up while you type an identifier or after a trigger character such as "."; false = only with Ctrl+Space |
 | `lsp.hover_delay_ms` | `500` | *general.* show type / documentation when the mouse rests over code this long (0 = never; Ctrl+K Ctrl+I shows it at the caret) |
-| `lsp.servers.basedpyright.command` | `["basedpyright-langserver", "--stdio"]` | *language servers.* server command line; the program is looked up in the project's .venv / venv, then on PATH, then among the tools bundled with the installed editor, then next to the editor. Note: lsp.servers is replaced as a whole by a higher settings layer, so list every server you want when you change it |
+| `lsp.servers.basedpyright.command` | `["basedpyright-langserver", "--stdio"]` | *language servers.* server command line; the program is looked up in the project's .venv / venv, then on PATH, then among the tools bundled with the installed editor, then next to the editor. Note: lsp.servers merges with the built-in servers field by field, so set only what you change (e.g. lsp.servers.basedpyright.command); turn a built-in server off with "enabled": false |
 | `lsp.servers.basedpyright.languages` | `["python"]` | *language servers.* syntaxes (language ids) this server is started for; it starts with the first such file |
 | `lsp.servers.basedpyright.enabled` | `true` | *language servers.* false = never start this server |
 | `lsp.servers.basedpyright.disabled_features` | `[]` | *language servers.* features not to take from this server: completion, completion_resolve, hover, signature_help, definition, declaration, type_definition, implementation, references, rename, prepare_rename, formatting, range_formatting, code_actions, code_action_resolve, execute_command, document_symbols, workspace_symbols, diagnostics |

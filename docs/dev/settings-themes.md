@@ -16,7 +16,10 @@
 4. Regenerate docs: `uv run python tools/gen_docs.py`.
 
 Model (`core/settings.py`): each layer is a nested tree; `get("a.b.c")` walks it; top-level
-dotted keys in files are normalised into the tree (`normalize_tree`). Chain:
+dotted keys in files are normalised into the tree (`normalize_tree`). `get` returns the value
+at the key in `effective()`: objects (namespaces, `files.associations`, `lsp.servers`,
+`terminal.profiles`) are deep-merged over the layers and returned as a fresh copy; any other
+value is the highest layer's, as is (don't mutate a list you got). Chain:
 default → user → default[syntax] → user[syntax] → project → project[syntax]
 (+ view overrides in `EditorView.overrides`). `SettingsLoader` knows the files and reloads the
 right layer when one of them is saved (`Application.on_file_saved`). A parse error keeps the
