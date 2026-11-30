@@ -160,7 +160,7 @@ def drive_type(path: str) -> DriveType:
 
     try:
         t = windows.get_drive_type(path)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return "unknown"
     if t in (windows.DRIVE_FIXED, windows.DRIVE_RAMDISK):
         return "local"
@@ -204,6 +204,22 @@ def pid_alive(pid: int) -> bool:
     except OSError:
         return False
     return True
+
+
+# -- quiet test windows (tests/ui/conftest.py) --------------------------------------------------
+def hide_from_taskbar(hwnd: int) -> bool:
+    """Keep the not yet shown top-level window ``hwnd`` off the taskbar and Alt+Tab.
+
+    For the GUI tests' quiet windows only — the editor never calls it. Windows: a hidden
+    owner window and no ``WS_EX_APPWINDOW`` (``winquiet.py``); True when that worked.
+    False elsewhere: the caller sets wx's ``FRAME_NO_TASKBAR`` style instead (honoured
+    after creation by wxGTK; macOS has no per-window taskbar buttons).
+    """
+    if not IS_WINDOWS or not hwnd:
+        return False
+    from untitled3000.platform import winquiet
+
+    return winquiet.hide_from_taskbar(hwnd)
 
 
 # -- window capture (tools/gen_screenshots.py) ------------------------------------------------
@@ -264,7 +280,7 @@ def capture_web_view(native: object, done: Callable[[bytes | None], None]) -> bo
         return False
     try:
         handle = int(native)  # pyright: ignore[reportArgumentType]  (sip.voidptr)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     from untitled3000.platform import wincapture
 

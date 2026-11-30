@@ -1,0 +1,114 @@
+{
+  "description": "Position → byte offset with LSP clamping: a line past the end means the end of the text, a column past the line's content means its end (before the break). snap true (the line index) also moves a column inside a multi-byte character back to its first byte; snap false (the plain line-lookup protocol) does not. Positions are (0-based line, UTF-8 byte column) — col_utf8 — and offsets are UTF-8 byte offsets into the whole text (offset_utf8); \\n, \\r\\n and \\r break lines, a trailing break starts a last, empty line.",
+  "cases": [
+    {
+      "id": "start",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "pos": {
+          "line": 0,
+          "col_utf8": 0
+        },
+        "snap": true
+      },
+      "expected": 0
+    },
+    {
+      "id": "second_line",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "pos": {
+          "line": 1,
+          "col_utf8": 1
+        },
+        "snap": true
+      },
+      "expected": 12
+    },
+    {
+      "id": "column_past_line_end",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "pos": {
+          "line": 0,
+          "col_utf8": 99
+        },
+        "snap": true
+      },
+      "expected": 10
+    },
+    {
+      "id": "line_past_end",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "pos": {
+          "line": 99,
+          "col_utf8": 0
+        },
+        "snap": true
+      },
+      "expected": 18
+    },
+    {
+      "id": "inside_emoji_snaps",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "pos": {
+          "line": 1,
+          "col_utf8": 3
+        },
+        "snap": true
+      },
+      "expected": 12
+    },
+    {
+      "id": "inside_emoji_no_snap",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "pos": {
+          "line": 1,
+          "col_utf8": 3
+        },
+        "snap": false
+      },
+      "expected": 14
+    },
+    {
+      "id": "crlf_column_past_end",
+      "description": "Never inside the \\r\\n",
+      "input": {
+        "text": "ab\r\ncd",
+        "pos": {
+          "line": 0,
+          "col_utf8": 3
+        },
+        "snap": true
+      },
+      "expected": 2
+    },
+    {
+      "id": "last_empty_line",
+      "input": {
+        "text": "a\n",
+        "pos": {
+          "line": 1,
+          "col_utf8": 0
+        },
+        "snap": false
+      },
+      "expected": 2
+    },
+    {
+      "id": "empty_text",
+      "input": {
+        "text": "",
+        "pos": {
+          "line": 3,
+          "col_utf8": 3
+        },
+        "snap": true
+      },
+      "expected": 0
+    }
+  ]
+}

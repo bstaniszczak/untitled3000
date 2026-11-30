@@ -1,0 +1,374 @@
+{
+  "description": "Fuzzy filter: the candidates that match, best first (score, then shorter text, then input order), each with its matched positions (0-based code point indices); limit cuts the list.",
+  "cases": [
+    {
+      "id": "boundary_beats_scattered",
+      "input": {
+        "query": "save",
+        "candidates": [
+          "Selection: Split Into Lines",
+          "File: Save",
+          "View: Toggle Side Bar"
+        ]
+      },
+      "expected": [
+        {
+          "text": "File: Save",
+          "positions": [
+            6,
+            7,
+            8,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "id": "consecutive_beats_gaps",
+      "input": {
+        "query": "save",
+        "candidates": [
+          "s_a_v_e_x",
+          "savex"
+        ]
+      },
+      "expected": [
+        {
+          "text": "savex",
+          "positions": [
+            0,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "text": "s_a_v_e_x",
+          "positions": [
+            0,
+            2,
+            4,
+            6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "word_beats_acronym",
+      "description": "A word typed in full beats the same letters as word starts",
+      "input": {
+        "query": "save",
+        "candidates": [
+          "Search: All Visible Entries",
+          "File: Save"
+        ]
+      },
+      "expected": [
+        {
+          "text": "File: Save",
+          "positions": [
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "text": "Search: All Visible Entries",
+          "positions": [
+            0,
+            8,
+            12,
+            20
+          ]
+        }
+      ]
+    },
+    {
+      "id": "camel_case_boundaries",
+      "input": {
+        "query": "mf",
+        "candidates": [
+          "MainFrame.py",
+          "manifest.json"
+        ]
+      },
+      "expected": [
+        {
+          "text": "MainFrame.py",
+          "positions": [
+            0,
+            4
+          ]
+        },
+        {
+          "text": "manifest.json",
+          "positions": [
+            0,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "id": "path_prefers_basename",
+      "input": {
+        "query": "editor",
+        "candidates": [
+          "src/editor/view.py",
+          "src/view/editor.py"
+        ],
+        "path": true
+      },
+      "expected": [
+        {
+          "text": "src/view/editor.py",
+          "positions": [
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ]
+        },
+        {
+          "text": "src/editor/view.py",
+          "positions": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "id": "path_exact_stem_beats_longer_name",
+      "input": {
+        "query": "goto",
+        "candidates": [
+          "bench/goto_anything.py",
+          "src/core/goto.py",
+          "docs/goto-notes.md"
+        ],
+        "path": true
+      },
+      "expected": [
+        {
+          "text": "src/core/goto.py",
+          "positions": [
+            9,
+            10,
+            11,
+            12
+          ]
+        },
+        {
+          "text": "docs/goto-notes.md",
+          "positions": [
+            5,
+            6,
+            7,
+            8
+          ]
+        },
+        {
+          "text": "bench/goto_anything.py",
+          "positions": [
+            6,
+            7,
+            8,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "id": "limit_and_stable_order",
+      "description": "Equal scores and lengths keep the input order",
+      "input": {
+        "query": "a",
+        "candidates": [
+          "aa",
+          "ab",
+          "ac",
+          "ad"
+        ],
+        "limit": 2
+      },
+      "expected": [
+        {
+          "text": "aa",
+          "positions": [
+            0
+          ]
+        },
+        {
+          "text": "ab",
+          "positions": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shorter_text_first",
+      "input": {
+        "query": "ab",
+        "candidates": [
+          "abcdef",
+          "abc"
+        ]
+      },
+      "expected": [
+        {
+          "text": "abc",
+          "positions": [
+            0,
+            1
+          ]
+        },
+        {
+          "text": "abcdef",
+          "positions": [
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "non_matches_dropped",
+      "input": {
+        "query": "zz",
+        "candidates": [
+          "abc",
+          "zaz",
+          "zz"
+        ]
+      },
+      "expected": [
+        {
+          "text": "zz",
+          "positions": [
+            0,
+            1
+          ]
+        },
+        {
+          "text": "zaz",
+          "positions": [
+            0,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "id": "empty_query_keeps_all",
+      "description": "Every candidate matches with score 0: shorter first",
+      "input": {
+        "query": "",
+        "candidates": [
+          "bb",
+          "a",
+          "ccc"
+        ]
+      },
+      "expected": [
+        {
+          "text": "a",
+          "positions": []
+        },
+        {
+          "text": "bb",
+          "positions": []
+        },
+        {
+          "text": "ccc",
+          "positions": []
+        }
+      ]
+    },
+    {
+      "id": "commands",
+      "input": {
+        "query": "tc",
+        "candidates": [
+          "Toggle Comment",
+          "Text: Copy",
+          "Tab: Close",
+          "Find: Toggle Case"
+        ]
+      },
+      "expected": [
+        {
+          "text": "Tab: Close",
+          "positions": [
+            0,
+            5
+          ]
+        },
+        {
+          "text": "Text: Copy",
+          "positions": [
+            0,
+            6
+          ]
+        },
+        {
+          "text": "Toggle Comment",
+          "positions": [
+            0,
+            7
+          ]
+        },
+        {
+          "text": "Find: Toggle Case",
+          "positions": [
+            6,
+            13
+          ]
+        }
+      ]
+    },
+    {
+      "id": "files",
+      "input": {
+        "query": "setjs",
+        "candidates": [
+          "data/default_settings.jsonc",
+          "src/settings.py",
+          "docs/set.js",
+          "tests/test_settings.py"
+        ],
+        "path": true
+      },
+      "expected": [
+        {
+          "text": "docs/set.js",
+          "positions": [
+            5,
+            6,
+            7,
+            9,
+            10
+          ]
+        },
+        {
+          "text": "data/default_settings.jsonc",
+          "positions": [
+            13,
+            14,
+            15,
+            22,
+            23
+          ]
+        }
+      ]
+    }
+  ]
+}

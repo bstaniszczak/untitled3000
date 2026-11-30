@@ -1,0 +1,539 @@
+{
+  "description": "In-buffer find: every match of query (regex, case_sensitive, whole_word; all false by default) within the optional byte range [start_utf8, end_utf8), with its text and capture groups (null for a group that did not take part). Repeated empty regex matches at one spot are reported once. Offsets are UTF-8 byte offsets (start_utf8 / end_utf8, the editor's native unit); matching itself works on characters: \\w, word boundaries and case folding are Unicode-aware (Polish letters are word characters). Regex patterns use the common subset (classes, groups, quantifiers, anchors, \\w, \\d, \\s, \\b); ^ and $ match at every line. Errors: empty_pattern, invalid_regex, bad_replacement.",
+  "cases": [
+    {
+      "id": "literal_case_insensitive",
+      "input": {
+        "text": "Żółw foo FOO foobar\nżółw foo_x foo",
+        "query": {
+          "pattern": "foo"
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 8,
+          "end_utf8": 11,
+          "text": "foo",
+          "groups": []
+        },
+        {
+          "start_utf8": 12,
+          "end_utf8": 15,
+          "text": "FOO",
+          "groups": []
+        },
+        {
+          "start_utf8": 16,
+          "end_utf8": 19,
+          "text": "foo",
+          "groups": []
+        },
+        {
+          "start_utf8": 31,
+          "end_utf8": 34,
+          "text": "foo",
+          "groups": []
+        },
+        {
+          "start_utf8": 37,
+          "end_utf8": 40,
+          "text": "foo",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "case_sensitive",
+      "input": {
+        "text": "Żółw foo FOO foobar\nżółw foo_x foo",
+        "query": {
+          "pattern": "foo",
+          "case_sensitive": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 8,
+          "end_utf8": 11,
+          "text": "foo",
+          "groups": []
+        },
+        {
+          "start_utf8": 16,
+          "end_utf8": 19,
+          "text": "foo",
+          "groups": []
+        },
+        {
+          "start_utf8": 31,
+          "end_utf8": 34,
+          "text": "foo",
+          "groups": []
+        },
+        {
+          "start_utf8": 37,
+          "end_utf8": 40,
+          "text": "foo",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "whole_word",
+      "description": "Not foobar, not foo_x",
+      "input": {
+        "text": "Żółw foo FOO foobar\nżółw foo_x foo",
+        "query": {
+          "pattern": "foo",
+          "whole_word": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 8,
+          "end_utf8": 11,
+          "text": "foo",
+          "groups": []
+        },
+        {
+          "start_utf8": 12,
+          "end_utf8": 15,
+          "text": "FOO",
+          "groups": []
+        },
+        {
+          "start_utf8": 37,
+          "end_utf8": 40,
+          "text": "foo",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "unicode_case_and_words",
+      "input": {
+        "text": "Żółw foo FOO foobar\nżółw foo_x foo",
+        "query": {
+          "pattern": "żółw",
+          "whole_word": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 7,
+          "text": "Żółw",
+          "groups": []
+        },
+        {
+          "start_utf8": 23,
+          "end_utf8": 30,
+          "text": "żółw",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "literal_regex_chars",
+      "description": "Literal mode escapes the pattern",
+      "input": {
+        "text": "a.b axb a.b",
+        "query": {
+          "pattern": "a.b"
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 3,
+          "text": "a.b",
+          "groups": []
+        },
+        {
+          "start_utf8": 8,
+          "end_utf8": 11,
+          "text": "a.b",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "regex_dot",
+      "input": {
+        "text": "a.b axb",
+        "query": {
+          "pattern": "a.b",
+          "regex": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 3,
+          "text": "a.b",
+          "groups": []
+        },
+        {
+          "start_utf8": 4,
+          "end_utf8": 7,
+          "text": "axb",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "regex_groups",
+      "input": {
+        "text": "Żółw foo FOO foobar\nżółw foo_x foo",
+        "query": {
+          "pattern": "(f)(o+)",
+          "regex": true,
+          "case_sensitive": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 8,
+          "end_utf8": 11,
+          "text": "foo",
+          "groups": [
+            "f",
+            "oo"
+          ]
+        },
+        {
+          "start_utf8": 16,
+          "end_utf8": 19,
+          "text": "foo",
+          "groups": [
+            "f",
+            "oo"
+          ]
+        },
+        {
+          "start_utf8": 31,
+          "end_utf8": 34,
+          "text": "foo",
+          "groups": [
+            "f",
+            "oo"
+          ]
+        },
+        {
+          "start_utf8": 37,
+          "end_utf8": 40,
+          "text": "foo",
+          "groups": [
+            "f",
+            "oo"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "optional_group_unmatched",
+      "input": {
+        "text": "ab a",
+        "query": {
+          "pattern": "a(b)?",
+          "regex": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 2,
+          "text": "ab",
+          "groups": [
+            "b"
+          ]
+        },
+        {
+          "start_utf8": 3,
+          "end_utf8": 4,
+          "text": "a",
+          "groups": [
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "id": "regex_alternation_whole_word",
+      "description": "whole_word wraps the whole alternation",
+      "input": {
+        "text": "cat category dog dogs",
+        "query": {
+          "pattern": "cat|dog",
+          "regex": true,
+          "whole_word": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 3,
+          "text": "cat",
+          "groups": []
+        },
+        {
+          "start_utf8": 13,
+          "end_utf8": 16,
+          "text": "dog",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "regex_multiline_anchors",
+      "input": {
+        "text": "ab\nab\n",
+        "query": {
+          "pattern": "^ab$",
+          "regex": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 2,
+          "text": "ab",
+          "groups": []
+        },
+        {
+          "start_utf8": 3,
+          "end_utf8": 5,
+          "text": "ab",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "empty_matches_at_line_starts",
+      "input": {
+        "text": "a\nb\n",
+        "query": {
+          "pattern": "^",
+          "regex": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 0,
+          "text": "",
+          "groups": []
+        },
+        {
+          "start_utf8": 2,
+          "end_utf8": 2,
+          "text": "",
+          "groups": []
+        },
+        {
+          "start_utf8": 4,
+          "end_utf8": 4,
+          "text": "",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "empty_match_after_match",
+      "description": "The empty match right after aa is skipped",
+      "input": {
+        "text": "baac",
+        "query": {
+          "pattern": "a*",
+          "regex": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 0,
+          "text": "",
+          "groups": []
+        },
+        {
+          "start_utf8": 1,
+          "end_utf8": 3,
+          "text": "aa",
+          "groups": []
+        },
+        {
+          "start_utf8": 4,
+          "end_utf8": 4,
+          "text": "",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "range_restriction",
+      "input": {
+        "text": "Żółw foo FOO foobar\nżółw foo_x foo",
+        "query": {
+          "pattern": "foo"
+        },
+        "start_utf8": 9,
+        "end_utf8": 22
+      },
+      "expected": [
+        {
+          "start_utf8": 12,
+          "end_utf8": 15,
+          "text": "FOO",
+          "groups": []
+        },
+        {
+          "start_utf8": 16,
+          "end_utf8": 19,
+          "text": "foo",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "range_cuts_match",
+      "input": {
+        "text": "foofoo",
+        "query": {
+          "pattern": "foo"
+        },
+        "start_utf8": 1,
+        "end_utf8": 6
+      },
+      "expected": [
+        {
+          "start_utf8": 3,
+          "end_utf8": 6,
+          "text": "foo",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "range_end_past_text",
+      "input": {
+        "text": "ab ab",
+        "query": {
+          "pattern": "ab"
+        },
+        "start_utf8": 1,
+        "end_utf8": 999
+      },
+      "expected": [
+        {
+          "start_utf8": 3,
+          "end_utf8": 5,
+          "text": "ab",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "emoji_offsets",
+      "input": {
+        "text": "😀x😀x",
+        "query": {
+          "pattern": "x"
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 4,
+          "end_utf8": 5,
+          "text": "x",
+          "groups": []
+        },
+        {
+          "start_utf8": 9,
+          "end_utf8": 10,
+          "text": "x",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "crlf",
+      "input": {
+        "text": "a\r\nb",
+        "query": {
+          "pattern": "b$",
+          "regex": true
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 3,
+          "end_utf8": 4,
+          "text": "b",
+          "groups": []
+        }
+      ]
+    },
+    {
+      "id": "no_match",
+      "input": {
+        "text": "abc",
+        "query": {
+          "pattern": "z"
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "empty_text",
+      "input": {
+        "text": "",
+        "query": {
+          "pattern": "a"
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "error_empty_pattern",
+      "input": {
+        "text": "Żółw foo FOO foobar\nżółw foo_x foo",
+        "query": {
+          "pattern": ""
+        }
+      },
+      "expected": {
+        "error": "empty_pattern"
+      }
+    },
+    {
+      "id": "error_invalid_regex",
+      "input": {
+        "text": "Żółw foo FOO foobar\nżółw foo_x foo",
+        "query": {
+          "pattern": "(",
+          "regex": true
+        }
+      },
+      "expected": {
+        "error": "invalid_regex"
+      }
+    },
+    {
+      "id": "literal_paren_is_fine",
+      "input": {
+        "text": "f(x)",
+        "query": {
+          "pattern": "("
+        }
+      },
+      "expected": [
+        {
+          "start_utf8": 1,
+          "end_utf8": 2,
+          "text": "(",
+          "groups": []
+        }
+      ]
+    }
+  ]
+}

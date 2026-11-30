@@ -1,0 +1,305 @@
+{
+  "description": "Replace All: (match, replacement) for every match. Literal mode inserts the template as is; regex mode expands \\1 / \\g<name> and $1 / ${name} group references (\\0, $0 and \\g<0> are the whole match) and escapes like \\n. A reference to a group that does not exist is bad_replacement. Offsets are UTF-8 byte offsets (start_utf8 / end_utf8, the editor's native unit); matching itself works on characters: \\w, word boundaries and case folding are Unicode-aware (Polish letters are word characters). Regex patterns use the common subset (classes, groups, quantifiers, anchors, \\w, \\d, \\s, \\b); ^ and $ match at every line. Errors: empty_pattern, invalid_regex, bad_replacement.",
+  "cases": [
+    {
+      "id": "literal",
+      "input": {
+        "text": "ółw ółw",
+        "query": {
+          "pattern": "ółw"
+        },
+        "template": "X"
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 5,
+          "replacement": "X"
+        },
+        {
+          "start_utf8": 6,
+          "end_utf8": 11,
+          "replacement": "X"
+        }
+      ]
+    },
+    {
+      "id": "literal_template_as_is",
+      "input": {
+        "text": "xa.by",
+        "query": {
+          "pattern": "a.b"
+        },
+        "template": "$1\\n"
+      },
+      "expected": [
+        {
+          "start_utf8": 1,
+          "end_utf8": 4,
+          "replacement": "$1\\n"
+        }
+      ]
+    },
+    {
+      "id": "backslash_groups",
+      "input": {
+        "text": "x jan@host y",
+        "query": {
+          "pattern": "(\\w+)@(\\w+)",
+          "regex": true
+        },
+        "template": "\\2:\\1"
+      },
+      "expected": [
+        {
+          "start_utf8": 2,
+          "end_utf8": 10,
+          "replacement": "host:jan"
+        }
+      ]
+    },
+    {
+      "id": "dollar_groups",
+      "input": {
+        "text": "x jan@host y",
+        "query": {
+          "pattern": "(\\w+)@(\\w+)",
+          "regex": true
+        },
+        "template": "$2:$1"
+      },
+      "expected": [
+        {
+          "start_utf8": 2,
+          "end_utf8": 10,
+          "replacement": "host:jan"
+        }
+      ]
+    },
+    {
+      "id": "whole_match",
+      "input": {
+        "text": "ab",
+        "query": {
+          "pattern": "b",
+          "regex": true
+        },
+        "template": "[$0|\\g<0>]"
+      },
+      "expected": [
+        {
+          "start_utf8": 1,
+          "end_utf8": 2,
+          "replacement": "[b|b]"
+        }
+      ]
+    },
+    {
+      "id": "named_groups",
+      "input": {
+        "text": "k=v",
+        "query": {
+          "pattern": "(?P<key>\\w)=(?P<val>\\w)",
+          "regex": true
+        },
+        "template": "${val}=\\g<key>"
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 3,
+          "replacement": "v=k"
+        }
+      ]
+    },
+    {
+      "id": "newline_escape",
+      "input": {
+        "text": "a,b",
+        "query": {
+          "pattern": ",",
+          "regex": true
+        },
+        "template": "\\n"
+      },
+      "expected": [
+        {
+          "start_utf8": 1,
+          "end_utf8": 2,
+          "replacement": "\n"
+        }
+      ]
+    },
+    {
+      "id": "unmatched_group_is_empty",
+      "input": {
+        "text": "a",
+        "query": {
+          "pattern": "a(b)?",
+          "regex": true
+        },
+        "template": "[\\1]"
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 1,
+          "replacement": "[]"
+        }
+      ]
+    },
+    {
+      "id": "dollar_not_a_group",
+      "input": {
+        "text": "a",
+        "query": {
+          "pattern": "a",
+          "regex": true
+        },
+        "template": "$x$"
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 1,
+          "replacement": "$x$"
+        }
+      ]
+    },
+    {
+      "id": "case_insensitive_groups",
+      "input": {
+        "text": "Foo",
+        "query": {
+          "pattern": "(f)(oo)",
+          "regex": true
+        },
+        "template": "\\2\\1"
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 3,
+          "replacement": "ooF"
+        }
+      ]
+    },
+    {
+      "id": "whole_word_groups",
+      "input": {
+        "text": "ab abc",
+        "query": {
+          "pattern": "(a)(b)",
+          "regex": true,
+          "whole_word": true
+        },
+        "template": "\\2\\1"
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 2,
+          "replacement": "ba"
+        }
+      ]
+    },
+    {
+      "id": "error_missing_group",
+      "input": {
+        "text": "ab",
+        "query": {
+          "pattern": "(a)",
+          "regex": true
+        },
+        "template": "\\2"
+      },
+      "expected": {
+        "error": "bad_replacement"
+      }
+    },
+    {
+      "id": "range",
+      "input": {
+        "text": "a a a",
+        "query": {
+          "pattern": "a"
+        },
+        "template": "b",
+        "start_utf8": 1,
+        "end_utf8": 4
+      },
+      "expected": [
+        {
+          "start_utf8": 2,
+          "end_utf8": 3,
+          "replacement": "b"
+        }
+      ]
+    },
+    {
+      "id": "no_matches",
+      "input": {
+        "text": "abc",
+        "query": {
+          "pattern": "z"
+        },
+        "template": "y"
+      },
+      "expected": []
+    },
+    {
+      "id": "lookbehind_decides_the_group",
+      "input": {
+        "text": "xa",
+        "query": {
+          "pattern": "(?:(?<=x)(a)|(a))",
+          "regex": true
+        },
+        "template": "[\\1|\\2]"
+      },
+      "expected": [
+        {
+          "start_utf8": 1,
+          "end_utf8": 2,
+          "replacement": "[a|]"
+        }
+      ]
+    },
+    {
+      "id": "named_group_with_lookahead",
+      "input": {
+        "text": "hi! yo",
+        "query": {
+          "pattern": "(?P<w>\\w+)(?=!)",
+          "regex": true
+        },
+        "template": "<\\g<w>>"
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 2,
+          "replacement": "<hi>"
+        }
+      ]
+    },
+    {
+      "id": "escapes_in_template_with_lookahead",
+      "input": {
+        "text": "a;b",
+        "query": {
+          "pattern": "\\w(?=;)",
+          "regex": true
+        },
+        "template": "\\g<0>\\n"
+      },
+      "expected": [
+        {
+          "start_utf8": 0,
+          "end_utf8": 1,
+          "replacement": "a\n"
+        }
+      ]
+    }
+  ]
+}

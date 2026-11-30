@@ -1,0 +1,173 @@
+{
+  "description": "Ordering (semver §11): numeric core; a pre-release sorts before its release; numeric identifiers compare as numbers and before text ones; a longer identifier list wins when the common part is equal; build metadata is ignored. Exception (PEP 440): a pre-release whose first identifier is exactly dev sorts before every other pre-release of the same core. Result: -1 (a < b), 0 or 1.",
+  "cases": [
+    {
+      "id": "equal",
+      "input": {
+        "a": "1.2.3",
+        "b": "1.2.3"
+      },
+      "expected": 0
+    },
+    {
+      "id": "v_prefix_equal",
+      "input": {
+        "a": "v1.2.3",
+        "b": "1.2.3"
+      },
+      "expected": 0
+    },
+    {
+      "id": "build_ignored",
+      "input": {
+        "a": "1.0.0+a",
+        "b": "1.0.0+b"
+      },
+      "expected": 0
+    },
+    {
+      "id": "patch",
+      "input": {
+        "a": "1.0.0",
+        "b": "1.0.1"
+      },
+      "expected": -1
+    },
+    {
+      "id": "minor_numeric",
+      "input": {
+        "a": "1.9.0",
+        "b": "1.10.0"
+      },
+      "expected": -1
+    },
+    {
+      "id": "major",
+      "input": {
+        "a": "2.0.0",
+        "b": "1.99.99"
+      },
+      "expected": 1
+    },
+    {
+      "id": "pre_before_release",
+      "input": {
+        "a": "1.0.0-rc.1",
+        "b": "1.0.0"
+      },
+      "expected": -1
+    },
+    {
+      "id": "pre_after_lower_release",
+      "input": {
+        "a": "1.0.1-alpha",
+        "b": "1.0.0"
+      },
+      "expected": 1
+    },
+    {
+      "id": "numeric_ident_numeric",
+      "input": {
+        "a": "1.0.0-beta.2",
+        "b": "1.0.0-beta.11"
+      },
+      "expected": -1
+    },
+    {
+      "id": "numeric_before_text",
+      "input": {
+        "a": "1.0.0-1",
+        "b": "1.0.0-alpha"
+      },
+      "expected": -1
+    },
+    {
+      "id": "text_ascii_order",
+      "input": {
+        "a": "1.0.0-Beta",
+        "b": "1.0.0-alpha"
+      },
+      "expected": -1
+    },
+    {
+      "id": "longer_wins",
+      "input": {
+        "a": "1.0.0-alpha",
+        "b": "1.0.0-alpha.1"
+      },
+      "expected": -1
+    },
+    {
+      "id": "alpha_beta",
+      "input": {
+        "a": "1.0.0-alpha.beta",
+        "b": "1.0.0-beta"
+      },
+      "expected": -1
+    },
+    {
+      "id": "dev_before_alpha",
+      "input": {
+        "a": "1.0.0-dev.5",
+        "b": "1.0.0-alpha"
+      },
+      "expected": -1
+    },
+    {
+      "id": "dev_before_numeric",
+      "input": {
+        "a": "1.0.0-dev",
+        "b": "1.0.0-0"
+      },
+      "expected": -1
+    },
+    {
+      "id": "pep440_dev_before_rc",
+      "input": {
+        "a": "1.0.0.dev5",
+        "b": "1.0.0-rc.1"
+      },
+      "expected": -1
+    },
+    {
+      "id": "pep440_dev_equals_semver_dev",
+      "input": {
+        "a": "0.2.0.dev0",
+        "b": "0.2.0-dev.0"
+      },
+      "expected": 0
+    },
+    {
+      "id": "dev_numbers",
+      "input": {
+        "a": "0.2.0.dev1",
+        "b": "0.2.0.dev0"
+      },
+      "expected": 1
+    },
+    {
+      "id": "dev_before_release",
+      "input": {
+        "a": "0.2.0.dev0",
+        "b": "0.2.0"
+      },
+      "expected": -1
+    },
+    {
+      "id": "dev_after_older_release",
+      "input": {
+        "a": "0.2.0.dev0",
+        "b": "0.1.1"
+      },
+      "expected": 1
+    },
+    {
+      "id": "devel_is_text",
+      "input": {
+        "a": "1.0.0-devel",
+        "b": "1.0.0-alpha"
+      },
+      "expected": 1
+    }
+  ]
+}

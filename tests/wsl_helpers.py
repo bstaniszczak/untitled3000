@@ -37,7 +37,7 @@ def distro_with_git() -> str | None:
         out = subprocess.run(
             [exe, "-l", "--running", "-q"], capture_output=True, timeout=10, creationflags=_FLAGS
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     for name in parse_distro_list(out.stdout):
         if name.casefold() in INTERNAL_DISTROS:
@@ -49,7 +49,7 @@ def distro_with_git() -> str | None:
                 timeout=30,
                 creationflags=_FLAGS,
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except OSError, subprocess.TimeoutExpired:
             continue
         if probe.returncode == 0 and probe.stdout.startswith(b"git version"):
             return name

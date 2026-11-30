@@ -1,0 +1,40 @@
+{
+  "description": "strip_jsonc: comments and trailing commas replaced by spaces, newlines kept, so the result has the original length (in code points) and line structure.",
+  "cases": [
+    {
+      "id": "line_comment",
+      "input": {
+        "text": "{\"a\": 1} // c\n"
+      },
+      "expected": "{\"a\": 1}     \n"
+    },
+    {
+      "id": "block_comment_over_lines",
+      "input": {
+        "text": "{/* a\nb */ \"k\": [1,],}"
+      },
+      "expected": "{    \n     \"k\": [1 ] }"
+    },
+    {
+      "id": "strings_untouched",
+      "input": {
+        "text": "[\"//\", \"/* */\", \",\"]"
+      },
+      "expected": "[\"//\", \"/* */\", \",\"]"
+    },
+    {
+      "id": "trailing_comma_with_whitespace",
+      "input": {
+        "text": "[1,\n  ]"
+      },
+      "expected": "[1 \n  ]"
+    },
+    {
+      "id": "non_trailing_commas_kept",
+      "input": {
+        "text": "[1, 2]"
+      },
+      "expected": "[1, 2]"
+    }
+  ]
+}

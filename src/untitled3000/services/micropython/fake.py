@@ -854,7 +854,7 @@ class FakeBoard:
                     if codeop.compile_command(line, "<stdin>", "single") is None:
                         pending.append(line)
                         continue
-                except (SyntaxError, ValueError, OverflowError):
+                except SyntaxError, ValueError, OverflowError:
                     pass
                 src = line
             self._interactive(src)
@@ -954,7 +954,7 @@ class FakeBoard:
                 else compile(src, filename, "exec", dont_inherit=True)
             )
             return eval(code, self._ns), ""
-        except (_PowerOff, _HardReset, _SoftReset):
+        except _PowerOff, _HardReset, _SoftReset:
             raise
         except SystemExit:
             return None, ""
@@ -1042,6 +1042,10 @@ class FakeBoard:
                 if src is None:
                     continue
                 mod = types.ModuleType(name)
+                # no __spec__ / __loader__ (both None here): Python 3.15's linecache warns
+                # about a spec without a loader when a traceback passes through the module
+                mod.__dict__.pop("__spec__", None)
+                mod.__dict__.pop("__loader__", None)
                 mod.__dict__["__builtins__"] = self._builtins
                 mod.__file__ = printed
                 if pkg:
@@ -1302,7 +1306,7 @@ class FakeDeviceServer:
                 if not data:
                     break
                 conn.write(data)
-        except (OSError, SerialException):
+        except OSError, SerialException:
             pass
         finally:
             conn.close()
@@ -1316,7 +1320,7 @@ class FakeDeviceServer:
                 data = conn.read_some(0.1)
                 if data:
                     client.sendall(data)
-        except (OSError, SerialException):
+        except OSError, SerialException:
             pass
         finally:
             with contextlib.suppress(OSError):

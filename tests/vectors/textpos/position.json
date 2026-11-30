@@ -1,0 +1,82 @@
+{
+  "description": "Byte offset → position (offsets clamped into the text; an offset inside a line break is that line's end). Positions are (0-based line, UTF-8 byte column) — col_utf8 — and offsets are UTF-8 byte offsets into the whole text (offset_utf8); \\n, \\r\\n and \\r break lines, a trailing break starts a last, empty line.",
+  "cases": [
+    {
+      "id": "start",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "offset_utf8": 0
+      },
+      "expected": {
+        "line": 0,
+        "col_utf8": 0
+      }
+    },
+    {
+      "id": "after_multibyte",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "offset_utf8": 4
+      },
+      "expected": {
+        "line": 0,
+        "col_utf8": 4
+      }
+    },
+    {
+      "id": "line_two",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "offset_utf8": 17
+      },
+      "expected": {
+        "line": 1,
+        "col_utf8": 6
+      }
+    },
+    {
+      "id": "past_end",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "offset_utf8": 10000
+      },
+      "expected": {
+        "line": 2,
+        "col_utf8": 0
+      }
+    },
+    {
+      "id": "negative",
+      "input": {
+        "text": "zażółć\nx😀y\n",
+        "offset_utf8": -3
+      },
+      "expected": {
+        "line": 0,
+        "col_utf8": 0
+      }
+    },
+    {
+      "id": "inside_crlf",
+      "input": {
+        "text": "ab\r\ncd",
+        "offset_utf8": 3
+      },
+      "expected": {
+        "line": 0,
+        "col_utf8": 2
+      }
+    },
+    {
+      "id": "after_crlf",
+      "input": {
+        "text": "ab\r\ncd",
+        "offset_utf8": 4
+      },
+      "expected": {
+        "line": 1,
+        "col_utf8": 0
+      }
+    }
+  ]
+}

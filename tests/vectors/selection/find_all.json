@@ -1,0 +1,121 @@
+{
+  "description": "Non-overlapping, case-sensitive occurrences of needle as [start, end); whole_word drops occurrences touching word characters. An empty needle finds nothing. Offsets are UTF-8 byte offsets into text (the editor's native unit), hence the _utf8 field names. Word characters: ASCII letters, digits, _ and every non-ASCII byte.",
+  "cases": [
+    {
+      "id": "literal",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "needle": "foo",
+        "whole_word": false
+      },
+      "expected": [
+        [
+          0,
+          3
+        ],
+        [
+          4,
+          7
+        ],
+        [
+          15,
+          18
+        ],
+        [
+          19,
+          22
+        ],
+        [
+          25,
+          28
+        ]
+      ]
+    },
+    {
+      "id": "whole_word",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "needle": "foo",
+        "whole_word": true
+      },
+      "expected": [
+        [
+          0,
+          3
+        ],
+        [
+          15,
+          18
+        ],
+        [
+          25,
+          28
+        ]
+      ]
+    },
+    {
+      "id": "non_overlapping",
+      "input": {
+        "text": "aaaa",
+        "needle": "aa",
+        "whole_word": false
+      },
+      "expected": [
+        [
+          0,
+          2
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "whole_word_after_rejected",
+      "description": "A rejected hit retries one byte later",
+      "input": {
+        "text": "aa aaa aa",
+        "needle": "aa",
+        "whole_word": true
+      },
+      "expected": [
+        [
+          0,
+          2
+        ],
+        [
+          7,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "empty_needle",
+      "input": {
+        "text": "abc",
+        "needle": "",
+        "whole_word": false
+      },
+      "expected": []
+    },
+    {
+      "id": "multibyte",
+      "input": {
+        "text": "żółw żółwie żółw",
+        "needle": "żółw",
+        "whole_word": true
+      },
+      "expected": [
+        [
+          0,
+          7
+        ],
+        [
+          18,
+          25
+        ]
+      ]
+    }
+  ]
+}

@@ -3,7 +3,8 @@
 Three builds, one documented script per OS. All of them use one PyInstaller spec and get
 their version from one place. A pushed release tag runs the three scripts on GitHub Actions
 (`.github/workflows/release.yml`, see [Releases](#releases)); they work the same way by
-hand. That workflow is the only one: no per-push CI, the tests run locally.
+hand. The tests have their own workflow (`.github/workflows/tests.yml`,
+[testing → CI](testing.md#ci)); the release workflow builds and self-tests the packages.
 
 | OS | script | runs on (by hand / release workflow) | artefacts in `dist/` |
 |---|---|---|---|
@@ -41,9 +42,16 @@ hand. That workflow is the only one: no per-push CI, the tests run locally.
   `platform.restore_child_environment()` gives child processes the user's value back.
 - **Icons**: `tools/gen_icons.py` draws the icon and writes the window PNGs
   (`data/icons/`), `packaging/icons/untitled3000.ico` and `.icns` (written by hand, no Mac
-  needed). Re-run only when the design changes; the files are committed.
+  needed). The `.icns` puts the artwork on a squircle plate on Apple's icon grid
+  (`mac_master`): macOS 26+ shows any other shape inside a small grey plate. Re-run only when
+  the design changes; the files are committed.
 - **Bundled tools**: ruff, basedpyright + Node.js, a standalone Python, ripgrep and (Windows)
   MinGit — see [Bundled tools](#bundled-tools-complete-package).
+- **Two Pythons**: the app runs on 3.15 (frozen by PyInstaller from the build venv:
+  `requires-python` in `pyproject.toml`, `.python-version`, `UV_PYTHON` in the release
+  workflow; plugins run in it too); the bundled interpreter for users' projects without a
+  venv (and basedpyright's fallback) is 3.12, independent of it — `PYTHON_REQUEST` in
+  `packaging/bundle_tools.py` is the only place that sets it.
 - **`--self-test`** (`ui/selftest.py`): the installed app checks itself — documentation tab
   (bundled docs + WebView), a Markdown preview, edit + save, the git gutter in a fresh
   repository (with the editor's own git lookup), every bundled tool runs, and basedpyright
@@ -197,8 +205,8 @@ sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.
 
 (GTK/WebKitGTK/GL/image headers for the wxPython source build; `libfuse2` to run AppImages
 — appimagetool and the result.) Plus uv (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
-uv brings its own Python 3.12. appimagetool and the AppImage type2 runtime are downloaded
-on the first run into `~/.cache/untitled3000-build/tools` — pinned releases
+uv brings its own Python 3.15 (`.python-version`). appimagetool and the AppImage type2
+runtime are downloaded on the first run into `~/.cache/untitled3000-build/tools` — pinned releases
 (`APPIMAGETOOL_VERSION`, `RUNTIME_VERSION` at the top of the appimagetool step), each
 checked against its SHA-256 (a cached copy too) and the runtime passed with
 `--runtime-file`, so appimagetool never fetches a moving "continuous" build. To update:
@@ -370,11 +378,13 @@ machines).
   Option. `super` (Windows / Meta key) is only reported on Linux.
 - Tests on Linux (WSL; the GUI tests need WSLg), in two runs:
   `export UV_PROJECT_ENVIRONMENT=~/.cache/untitled3000-build/venv`, then
-  `uv run pytest -q tests/core tests/services tests/test_*.py` and `uv run pytest -q tests/ui`.
+  `uv run pytest -q` (the logic tests) and `uv run pytest -q -m gui`.
   (One run of everything twice ended silently with exit code 1 at ~94 %, inside
   `test_lsp_ui.py`, after ~200 GUI windows; never in the split runs or in isolation —
   most likely WSLg running out of something. GUI windows also take the keyboard focus
-  while the tests run.) Windows-only
+  while the tests run: quiet windows are the default on Windows only, see
+  [testing](testing.md#running-the-tests).) The Linux CI job splits its run the same way, and runs
+the GUI tests one process per file (a native crash stays in its file). Windows-only
   tests (drive letters, UNC / WSL paths, winget) and the three preview tests that read page
   state through `RunScript` results (blocked by the CSP in WebKitGTK) are skipped there.
 
@@ -447,9 +457,9 @@ Details: `permissions: contents: read` for everything, `contents: write` only fo
 `release` job (`GITHUB_TOKEN`, no other secrets). Every action is pinned to a commit SHA
 with its version in a comment — update them deliberately (`gh api
 repos/<owner>/<action>/git/ref/tags/<tag>`; an annotated tag needs one more step to its
-commit). uv's version is pinned in the workflow (`UV_VERSION`), the Python is 3.12
-(`UV_PYTHON`). The builds run in parallel and independently (one failing OS does not
-cancel the others); job timeouts 60 min (Linux 150: a cold uv cache compiles wxPython);
+commit). uv's version is pinned in the workflow (`UV_VERSION`), the editor's Python is 3.15
+(`UV_PYTHON`, the same as `.python-version`). The builds run in parallel and independently
+(one failing OS does not cancel the others); job timeouts 60 min (Linux 150: a cold uv cache compiles wxPython);
 the packages are kept as workflow artifacts for 5 days. The uv caches are keyed on
 `uv.lock` and the runner OS; only this workflow writes them (no pull-request workflows).
 

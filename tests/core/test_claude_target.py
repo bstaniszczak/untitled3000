@@ -377,6 +377,7 @@ def test_lock_dir_posix(tmp_path: Path) -> None:
     assert lock_file_path(t, 7, home=tmp_path) == tmp_path / ".claude" / "ide" / "7.lock"
 
 
+@windows_only  # a WSL distribution's lock folder is a Windows UNC path
 def test_lock_dir_wsl_is_inside_the_distro() -> None:
     t = wsl_target()
     assert str(lock_file_path(t, 41234, linux_home="/home/marcin")) == (

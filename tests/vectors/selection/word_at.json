@@ -1,0 +1,112 @@
+{
+  "description": "The word touching a caret (inside it or right after it) as [start, end), or null. Offsets are UTF-8 byte offsets into text (the editor's native unit), hence the _utf8 field names. Word characters: ASCII letters, digits, _ and every non-ASCII byte.",
+  "cases": [
+    {
+      "id": "inside",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "pos_utf8": 1
+      },
+      "expected": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "at_start",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "pos_utf8": 0
+      },
+      "expected": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "right_after",
+      "description": "A caret right after a word touches it",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "pos_utf8": 3
+      },
+      "expected": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "underscore_is_word",
+      "input": {
+        "text": "foo foobar Foo foo\nfoo_x foo\n",
+        "pos_utf8": 20
+      },
+      "expected": [
+        19,
+        24
+      ]
+    },
+    {
+      "id": "between_spaces",
+      "input": {
+        "text": "a  b",
+        "pos_utf8": 2
+      },
+      "expected": null
+    },
+    {
+      "id": "polish_word",
+      "description": "Multi-byte letters belong to the word",
+      "input": {
+        "text": "żółw x",
+        "pos_utf8": 2
+      },
+      "expected": [
+        0,
+        7
+      ]
+    },
+    {
+      "id": "end_of_text",
+      "input": {
+        "text": "abc",
+        "pos_utf8": 3
+      },
+      "expected": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "past_end_clamped",
+      "input": {
+        "text": "abc",
+        "pos_utf8": 99
+      },
+      "expected": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "punctuation",
+      "description": "Caret after a, before the dot",
+      "input": {
+        "text": "a.b",
+        "pos_utf8": 1
+      },
+      "expected": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "empty_text",
+      "input": {
+        "text": "",
+        "pos_utf8": 0
+      },
+      "expected": null
+    }
+  ]
+}

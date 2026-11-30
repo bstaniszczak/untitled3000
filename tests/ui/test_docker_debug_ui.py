@@ -31,6 +31,7 @@ from typing import Any
 
 import pytest
 
+from tests.fake_docker import read_lines
 from tests.ui.conftest import pump, wait_project
 from untitled3000.core.docker_debug import NOT_MOUNTED
 from untitled3000.core.launch import LaunchConfig
@@ -102,10 +103,8 @@ def _write_state(state: Path, responses: dict[str, Any], tmp_path: Path) -> None
 
 
 def _calls(tmp_path: Path) -> list[list[str]]:
-    path = tmp_path / "calls.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line)["args"] for line in path.read_text(encoding="utf-8").splitlines()]
+    # complete lines only: a fake docker may be writing one right now
+    return [json.loads(line)["args"] for line in read_lines(tmp_path / "calls.jsonl")]
 
 
 def _fake_attach(tmp_path: Path, name: str = "Docker: web", **docker: Any) -> LaunchConfig:
@@ -386,7 +385,7 @@ def _wsl_distro() -> str | None:
             timeout=30,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     return distro if out.returncode == 0 and out.stdout.strip() else None
 

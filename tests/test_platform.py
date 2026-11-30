@@ -55,3 +55,28 @@ def test_winfolder_com_ids_parse() -> None:
     assert g.Data1 == 0xDC1C5A9C
     with pytest.raises(winfolder.FolderPickerError):
         winfolder._guid("not a guid")  # pyright: ignore[reportPrivateUsage]
+
+
+# -- hide_from_taskbar (the GUI tests' quiet windows) -------------------------------------------
+def test_hide_from_taskbar_is_false_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(platform, "IS_WINDOWS", False)
+    assert platform.hide_from_taskbar(1234) is False
+    assert platform.hide_from_taskbar(0) is False
+
+
+@pytest.mark.skipif(not platform.IS_WINDOWS, reason="Win32 window owners")
+def test_hide_from_taskbar_owns_the_window_and_drops_app_window() -> None:
+    # never-shown ctypes windows: nothing appears on the screen
+    from untitled3000.platform import winquiet
+
+    hwnd = winquiet.hidden_window(winquiet.WS_EX_APPWINDOW)
+    try:
+        assert winquiet.owner_of(hwnd) == 0
+        assert platform.hide_from_taskbar(hwnd)
+        owner = winquiet.hidden_owner()
+        assert owner and winquiet.owner_of(hwnd) == owner
+        assert not winquiet.ex_style(hwnd) & winquiet.WS_EX_APPWINDOW
+        assert winquiet.hidden_owner() == owner  # one owner per process
+    finally:
+        winquiet.destroy(hwnd)
+    assert not platform.hide_from_taskbar(hwnd)  # gone

@@ -100,7 +100,7 @@ async def running_distros(exe: str, *, timeout: float = 5.0) -> set[str] | None:
     """Casefolded names of the running distributions (``None`` when ``wsl.exe`` failed)."""
     try:
         out = await process.run([exe, "-l", "--running", "-q"], timeout=timeout)
-    except (OSError, TimeoutError):
+    except OSError, TimeoutError:
         return None
     if out.returncode != 0:
         return set()  # "There are no running distributions." (exit 1)

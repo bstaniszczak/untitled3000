@@ -1,0 +1,167 @@
+{
+  "description": "Keys reported to listeners when a layer is replaced: the leaf paths whose value differs (objects are expanded, an empty object is a leaf), general and per-syntax together, sorted. Settings are a tree of namespaces addressed by dotted keys; in a file a top-level dotted key (\"editor.font_size\": 11) is merged into the tree, dotted keys inside objects stay as they are, and a \"syntax\" object holds per-syntax trees.",
+  "cases": [
+    {
+      "id": "one_leaf",
+      "input": {
+        "before": {
+          "editor": {
+            "font_size": 11,
+            "tab_size": 4
+          }
+        },
+        "after": {
+          "editor": {
+            "font_size": 12,
+            "tab_size": 4
+          }
+        }
+      },
+      "expected": [
+        "editor.font_size"
+      ]
+    },
+    {
+      "id": "added_and_removed",
+      "input": {
+        "before": {
+          "a": 1,
+          "b": 2
+        },
+        "after": {
+          "a": 1,
+          "c": 3
+        }
+      },
+      "expected": [
+        "b",
+        "c"
+      ]
+    },
+    {
+      "id": "no_change",
+      "input": {
+        "before": {
+          "a": 1,
+          "syntax": {
+            "python": {
+              "c": 1
+            }
+          }
+        },
+        "after": {
+          "a": 1,
+          "syntax": {
+            "python": {
+              "c": 1
+            }
+          }
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "syntax_keys",
+      "description": "A per-syntax key is reported by its plain path",
+      "input": {
+        "before": {
+          "a": 1
+        },
+        "after": {
+          "a": 1,
+          "syntax": {
+            "python": {
+              "c": 1
+            }
+          }
+        }
+      },
+      "expected": [
+        "c"
+      ]
+    },
+    {
+      "id": "from_empty",
+      "input": {
+        "before": null,
+        "after": {
+          "a": 1,
+          "b": {
+            "c": 2
+          }
+        }
+      },
+      "expected": [
+        "a",
+        "b.c"
+      ]
+    },
+    {
+      "id": "value_to_object",
+      "input": {
+        "before": {
+          "a": 1
+        },
+        "after": {
+          "a": {
+            "b": 1
+          }
+        }
+      },
+      "expected": [
+        "a",
+        "a.b"
+      ]
+    },
+    {
+      "id": "empty_object_is_a_leaf",
+      "input": {
+        "before": {
+          "a": {}
+        },
+        "after": {
+          "a": {
+            "b": 1
+          }
+        }
+      },
+      "expected": [
+        "a",
+        "a.b"
+      ]
+    },
+    {
+      "id": "list_value",
+      "input": {
+        "before": {
+          "r": [
+            80
+          ]
+        },
+        "after": {
+          "r": [
+            80,
+            100
+          ]
+        }
+      },
+      "expected": [
+        "r"
+      ]
+    },
+    {
+      "id": "dotted_equals_nested",
+      "input": {
+        "before": {
+          "editor": {
+            "x": 1
+          }
+        },
+        "after": {
+          "editor.x": 1
+        }
+      },
+      "expected": []
+    }
+  ]
+}

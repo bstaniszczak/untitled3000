@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import wx
 
 from untitled3000.core.buffer import Buffer
+from untitled3000.core.keymap import key_label
 from untitled3000.core.settings import Settings
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
@@ -161,10 +162,13 @@ class MarkdownBar(wx.Panel):
         super().__init__(page)
         self.page = page
         self.tabs = _Tabs(self, page.show_markdown)
-        self.tabs.SetToolTip("Edit the source / show the rendered Markdown (Ctrl+K, Ctrl+V)")
+        self.tabs.SetToolTip(
+            f"Edit the source / show the rendered Markdown ({key_label('ctrl+k', 'ctrl+v')})"
+        )
         self.layout_btn = wx.Button(self, label="Side by side", style=wx.BU_EXACTFIT)
         self.layout_btn.SetToolTip(
-            "Editor and preview side by side ⇄ Edit / Preview tabs (Ctrl+K, Ctrl+Shift+V)"
+            "Editor and preview side by side ⇄ Edit / Preview tabs "
+            f"({key_label('ctrl+k', 'ctrl+shift+v')})"
         )
         self.layout_btn.Bind(wx.EVT_BUTTON, lambda e: page.toggle_markdown_layout())
         s = wx.BoxSizer(wx.HORIZONTAL)

@@ -1,0 +1,172 @@
+{
+  "description": "Half-open span [start, end) of positions, ordered by line then column: does it contain pos (inclusive_end: the end itself counts) or the whole span? Positions are (0-based line, UTF-8 byte column) — col_utf8 — and offsets are UTF-8 byte offsets into the whole text (offset_utf8); \\n, \\r\\n and \\r break lines, a trailing break starts a last, empty line.",
+  "cases": [
+    {
+      "id": "inside",
+      "input": {
+        "start": {
+          "line": 1,
+          "col_utf8": 2
+        },
+        "end": {
+          "line": 3,
+          "col_utf8": 0
+        },
+        "pos": {
+          "line": 2,
+          "col_utf8": 99
+        },
+        "inclusive_end": false
+      },
+      "expected": true
+    },
+    {
+      "id": "at_start",
+      "input": {
+        "start": {
+          "line": 1,
+          "col_utf8": 2
+        },
+        "end": {
+          "line": 3,
+          "col_utf8": 0
+        },
+        "pos": {
+          "line": 1,
+          "col_utf8": 2
+        },
+        "inclusive_end": false
+      },
+      "expected": true
+    },
+    {
+      "id": "before_start",
+      "input": {
+        "start": {
+          "line": 1,
+          "col_utf8": 2
+        },
+        "end": {
+          "line": 3,
+          "col_utf8": 0
+        },
+        "pos": {
+          "line": 1,
+          "col_utf8": 1
+        },
+        "inclusive_end": true
+      },
+      "expected": false
+    },
+    {
+      "id": "at_end_inclusive",
+      "input": {
+        "start": {
+          "line": 1,
+          "col_utf8": 2
+        },
+        "end": {
+          "line": 3,
+          "col_utf8": 0
+        },
+        "pos": {
+          "line": 3,
+          "col_utf8": 0
+        },
+        "inclusive_end": true
+      },
+      "expected": true
+    },
+    {
+      "id": "at_end_exclusive",
+      "input": {
+        "start": {
+          "line": 1,
+          "col_utf8": 2
+        },
+        "end": {
+          "line": 3,
+          "col_utf8": 0
+        },
+        "pos": {
+          "line": 3,
+          "col_utf8": 0
+        },
+        "inclusive_end": false
+      },
+      "expected": false
+    },
+    {
+      "id": "contains_span",
+      "input": {
+        "start": {
+          "line": 1,
+          "col_utf8": 2
+        },
+        "end": {
+          "line": 3,
+          "col_utf8": 0
+        },
+        "span": {
+          "start": {
+            "line": 1,
+            "col_utf8": 2
+          },
+          "end": {
+            "line": 2,
+            "col_utf8": 9
+          }
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "contains_itself",
+      "input": {
+        "start": {
+          "line": 1,
+          "col_utf8": 2
+        },
+        "end": {
+          "line": 3,
+          "col_utf8": 0
+        },
+        "span": {
+          "start": {
+            "line": 1,
+            "col_utf8": 2
+          },
+          "end": {
+            "line": 3,
+            "col_utf8": 0
+          }
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "span_sticks_out",
+      "input": {
+        "start": {
+          "line": 1,
+          "col_utf8": 2
+        },
+        "end": {
+          "line": 3,
+          "col_utf8": 0
+        },
+        "span": {
+          "start": {
+            "line": 1,
+            "col_utf8": 1
+          },
+          "end": {
+            "line": 2,
+            "col_utf8": 0
+          }
+        }
+      },
+      "expected": false
+    }
+  ]
+}

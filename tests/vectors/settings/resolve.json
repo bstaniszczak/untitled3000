@@ -1,0 +1,591 @@
+{
+  "description": "Layered lookup. Layers: default and user (settings files), user_syntax (<config>/syntax/<name>.jsonc, merged over the user file's syntax.<name>), project (a project.json: its settings and syntax objects), plugins (setting defaults contributed by plugins). get(key, syntax) takes the first layer that has the key, highest priority first: project[syntax], project, user[syntax], default[syntax], user, plugins, default — so a syntax-specific default beats a general user value; without a syntax only project, user, plugins, default. A value found is used whole (an object is not merged with lower layers); null is a value. Queries: {key, syntax} → {has, value} (value null when missing) or {effective: true, syntax} → the deep-merged tree as seen through the chain. Settings are a tree of namespaces addressed by dotted keys; in a file a top-level dotted key (\"editor.font_size\": 11) is merged into the tree, dotted keys inside objects stay as they are, and a \"syntax\" object holds per-syntax trees.",
+  "cases": [
+    {
+      "id": "resolution_order",
+      "description": "A syntax-specific default beats a general user value",
+      "input": {
+        "default": {
+          "k": "default",
+          "syntax": {
+            "python": {
+              "k": "default-py"
+            }
+          }
+        },
+        "user": {
+          "k": "user"
+        },
+        "queries": [
+          {
+            "key": "k"
+          },
+          {
+            "key": "k",
+            "syntax": "python"
+          },
+          {
+            "key": "k",
+            "syntax": "markdown"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": "user"
+        },
+        {
+          "has": true,
+          "value": "default-py"
+        },
+        {
+          "has": true,
+          "value": "user"
+        }
+      ]
+    },
+    {
+      "id": "user_syntax_beats_default_syntax",
+      "input": {
+        "default": {
+          "k": "default",
+          "syntax": {
+            "python": {
+              "k": "default-py"
+            }
+          }
+        },
+        "user": {
+          "k": "user",
+          "syntax": {
+            "python": {
+              "k": "user-py"
+            }
+          }
+        },
+        "queries": [
+          {
+            "key": "k",
+            "syntax": "python"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": "user-py"
+        }
+      ]
+    },
+    {
+      "id": "project_beats_everything_general",
+      "input": {
+        "default": {
+          "k": "default",
+          "syntax": {
+            "python": {
+              "k": "default-py"
+            }
+          }
+        },
+        "user": {
+          "k": "user",
+          "syntax": {
+            "python": {
+              "k": "user-py"
+            }
+          }
+        },
+        "project": {
+          "settings": {
+            "k": "project"
+          }
+        },
+        "queries": [
+          {
+            "key": "k",
+            "syntax": "python"
+          },
+          {
+            "key": "k",
+            "syntax": "markdown"
+          },
+          {
+            "key": "k"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": "project"
+        },
+        {
+          "has": true,
+          "value": "project"
+        },
+        {
+          "has": true,
+          "value": "project"
+        }
+      ]
+    },
+    {
+      "id": "project_syntax_wins",
+      "input": {
+        "user": {
+          "syntax": {
+            "python": {
+              "k": "user-py"
+            }
+          }
+        },
+        "project": {
+          "settings": {
+            "k": "project"
+          },
+          "syntax": {
+            "python": {
+              "k": "project-py"
+            }
+          }
+        },
+        "queries": [
+          {
+            "key": "k",
+            "syntax": "python"
+          },
+          {
+            "key": "k"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": "project-py"
+        },
+        {
+          "has": true,
+          "value": "project"
+        }
+      ]
+    },
+    {
+      "id": "plugins_between_default_and_user",
+      "input": {
+        "default": {
+          "a": "default",
+          "b": "default"
+        },
+        "plugins": {
+          "a": "plugin",
+          "b": "plugin",
+          "demo": {
+            "colour": "red"
+          }
+        },
+        "user": {
+          "b": "user"
+        },
+        "queries": [
+          {
+            "key": "a"
+          },
+          {
+            "key": "b"
+          },
+          {
+            "key": "demo.colour"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": "plugin"
+        },
+        {
+          "has": true,
+          "value": "user"
+        },
+        {
+          "has": true,
+          "value": "red"
+        }
+      ]
+    },
+    {
+      "id": "plugins_below_default_syntax",
+      "input": {
+        "default": {
+          "syntax": {
+            "python": {
+              "a": "default-py"
+            }
+          }
+        },
+        "plugins": {
+          "a": "plugin"
+        },
+        "queries": [
+          {
+            "key": "a",
+            "syntax": "python"
+          },
+          {
+            "key": "a"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": "default-py"
+        },
+        {
+          "has": true,
+          "value": "plugin"
+        }
+      ]
+    },
+    {
+      "id": "dotted_and_nested_mix",
+      "input": {
+        "default": {
+          "editor": {
+            "font_size": 11,
+            "tab_size": 4
+          },
+          "files.atomic_save": true
+        },
+        "user": {
+          "editor.font_size": 13,
+          "editor": {
+            "rulers": [
+              80
+            ]
+          }
+        },
+        "queries": [
+          {
+            "key": "editor.font_size"
+          },
+          {
+            "key": "editor.tab_size"
+          },
+          {
+            "key": "editor.rulers"
+          },
+          {
+            "key": "files.atomic_save"
+          },
+          {
+            "effective": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": 13
+        },
+        {
+          "has": true,
+          "value": 4
+        },
+        {
+          "has": true,
+          "value": [
+            80
+          ]
+        },
+        {
+          "has": true,
+          "value": true
+        },
+        {
+          "editor": {
+            "font_size": 13,
+            "tab_size": 4,
+            "rulers": [
+              80
+            ]
+          },
+          "files": {
+            "atomic_save": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "object_value_replaced_whole",
+      "description": "get returns the highest layer's object as is; the effective tree merges objects",
+      "input": {
+        "default": {
+          "files": {
+            "associations": {
+              "*.py": "python",
+              "*.x": "plain"
+            }
+          }
+        },
+        "user": {
+          "files.associations": {
+            "*.mpy.txt": "python"
+          }
+        },
+        "queries": [
+          {
+            "key": "files.associations"
+          },
+          {
+            "key": "files"
+          },
+          {
+            "effective": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": {
+            "*.mpy.txt": "python"
+          }
+        },
+        {
+          "has": true,
+          "value": {
+            "associations": {
+              "*.mpy.txt": "python"
+            }
+          }
+        },
+        {
+          "files": {
+            "associations": {
+              "*.py": "python",
+              "*.x": "plain",
+              "*.mpy.txt": "python"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax_sections_nested",
+      "input": {
+        "default": {
+          "editor": {
+            "tab_size": 4
+          },
+          "syntax": {
+            "json": {
+              "editor": {
+                "tab_size": 2
+              }
+            }
+          }
+        },
+        "user": {
+          "syntax": {
+            "json": {
+              "editor.tab_size": 3
+            }
+          }
+        },
+        "queries": [
+          {
+            "key": "editor.tab_size",
+            "syntax": "json"
+          },
+          {
+            "key": "editor.tab_size",
+            "syntax": "python"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": 3
+        },
+        {
+          "has": true,
+          "value": 4
+        }
+      ]
+    },
+    {
+      "id": "user_syntax_file_over_user_section",
+      "input": {
+        "user": {
+          "syntax": {
+            "python": {
+              "a": "section",
+              "b": "section"
+            }
+          }
+        },
+        "user_syntax": {
+          "python": {
+            "b": "file",
+            "editor.tab_size": 8
+          }
+        },
+        "queries": [
+          {
+            "key": "a",
+            "syntax": "python"
+          },
+          {
+            "key": "b",
+            "syntax": "python"
+          },
+          {
+            "key": "editor.tab_size",
+            "syntax": "python"
+          },
+          {
+            "key": "b"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": "section"
+        },
+        {
+          "has": true,
+          "value": "file"
+        },
+        {
+          "has": true,
+          "value": 8
+        },
+        {
+          "has": false,
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "missing_and_null",
+      "description": "An explicit null is a value; a key below a non-object is missing",
+      "input": {
+        "user": {
+          "x": null
+        },
+        "queries": [
+          {
+            "key": "missing"
+          },
+          {
+            "key": "x"
+          },
+          {
+            "key": "x.y"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": false,
+          "value": null
+        },
+        {
+          "has": true,
+          "value": null
+        },
+        {
+          "has": false,
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "prefix_of_a_key",
+      "input": {
+        "default": {
+          "editor": {
+            "font_size": 11
+          }
+        },
+        "queries": [
+          {
+            "key": "editor"
+          },
+          {
+            "key": "editor.font"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "has": true,
+          "value": {
+            "font_size": 11
+          }
+        },
+        {
+          "has": false,
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "effective_with_syntax",
+      "input": {
+        "default": {
+          "editor": {
+            "tab_size": 4,
+            "wrap": false
+          },
+          "syntax": {
+            "markdown": {
+              "editor.wrap": true
+            }
+          }
+        },
+        "user": {
+          "editor": {
+            "tab_size": 2
+          }
+        },
+        "project": {
+          "settings": {
+            "editor.font_size": 12
+          }
+        },
+        "queries": [
+          {
+            "effective": true,
+            "syntax": "markdown"
+          },
+          {
+            "effective": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "editor": {
+            "tab_size": 2,
+            "wrap": true,
+            "font_size": 12
+          }
+        },
+        {
+          "editor": {
+            "tab_size": 2,
+            "wrap": false,
+            "font_size": 12
+          }
+        }
+      ]
+    }
+  ]
+}

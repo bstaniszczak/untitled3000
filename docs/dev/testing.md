@@ -3,17 +3,100 @@
 | Kind | Where | Notes |
 |---|---|---|
 | Unit (no wx) | `tests/core/` | pure logic; fast; write tricky logic test-first |
-| Test vectors | `tests/vectors/<area>/<name>.json` | language-neutral cases for pure logic: plain JSON any implementation or tool can run (the Python suite runs them through `test_vectors.py`); schema and loader: [`tests/vectors/README.md`](../../tests/vectors/README.md) — new / changed pure-logic behaviour gets vectors in the same commit |
+| Test vectors | `tests/vectors/<area>/<name>.json` | language-neutral JSON test cases for pure logic (fuzzy, jsonc, keymap, when, selection, semver, ignore, positions, textpos, plugin manifests, find, settings, diff rows): plain data any tool or language can run (the Python suite runs them through `test_vectors.py`); schema, units and loader: [`tests/vectors/README.md`](../../tests/vectors/README.md) — new / changed pure-logic behaviour gets vectors in the same commit |
 | Architecture guard | `tests/test_no_wx.py` | imports every `core`/`services` module with wx blocked |
+| API purity guard | `tests/test_api_purity.py` | the plugin API stays dependency-free and self-contained: `api/**` and `core/disposable.py` (plus the package `__init__`s on the way) import only the standard library and each other — every import read with `ast`, nested and relative ones included |
 | GUI smoke | `tests/ui/test_smoke.py` | real `MainFrame` via the `u3k` fixture (isolated `U3K_HOME`) |
 | Docs guard | `tests/ui/test_docs.py` | commands/settings/context keys documented; generated docs current |
 | Manual e2e | `tests/manual/*.py` | real OS input (needs a focused window); run by hand |
 | Doc screenshots | `tools/gen_screenshots.py` | regenerates `docs/user/images/`; run by hand ([screenshots](screenshots.md)) |
 | Benchmarks | `bench/*.py` | print measured values vs budgets; exit code 2 when over budget |
 
+## Running the tests
+
+| Command | Runs |
+|---|---|
+| `uv run pytest` | the logic tests only (`addopts = "-m 'not gui'"` in `pyproject.toml`): no window opens |
+| `uv run pytest -m gui` | only the GUI tests, on purpose — with quiet windows (below) |
+| `uv run pytest -m "gui or not gui"` | everything, as CI does (`-m ""` works too, but PowerShell 5.1 drops an empty argument) |
+
+A `-m` on the command line replaces the default one, so a single GUI test needs it too:
+`uv run pytest -m gui tests/ui/test_smoke.py::test_menu_items_register_no_accelerators`.
+
+**The `gui` marker** is set at collection (`tests/conftest.py`) on every test that uses the
+`wx_app` or `u3k` fixture, directly or through another fixture (`item.fixturenames` is the
+whole closure). A test that opens wx windows some other way would need `@pytest.mark.gui`
+by hand (none does today). Pure tests under `tests/ui/` — models, fakes, wx constants —
+stay logic tests. Collecting (`--collect-only`) imports wx but never creates a `wx.App`.
+
+**Quiet windows** (`U3K_TEST_QUIET_WINDOWS`: `1` is the default on Windows, `0` elsewhere):
+the windows the fixtures open (`u3k`, `new_window`, `show()` in `tests/ui/conftest.py`) are
+
+- moved below every display, at the primary display's left edge (the size stays; the DPI
+  stays the primary display's);
+- kept off the taskbar and out of Alt+Tab: Windows `platform.hide_from_taskbar` (a hidden
+  owner window, the trick wx uses for `FRAME_NO_TASKBAR`, which wx applies only at
+  creation); elsewhere wx's `FRAME_NO_TASKBAR` style;
+- shown with `ShowWithoutActivating()`, so they don't take the focus from what you work in.
+
+Child windows follow their main frame (the quick panel and floating panes are owned by it
+and placed relative to it); the dialogs the code under test asks are answered by the
+`answers` fakes and never shown. What can still appear: the two small frames of
+`tests/ui/test_capture.py` (Windows; they keep their position, the popup menu test compares
+screen coordinates) and the native popup menu that test opens; a completion popup is
+clamped to a display horizontally but stays below it. `U3K_TEST_QUIET_WINDOWS=0` shows
+everything as the editor would (to watch a test). Off Windows, quiet windows are opt-in: on
+a bare X server (Xvfb) an off-screen window gets no Expose events and never paints.
+
+A test that really needs window activation (the OS focus, not just `SetFocus` inside the
+window) is marked `gui_focus` — its windows are shown normally and may take the focus —
+with a comment saying why. None is marked so far: `SetFocus` / `FindFocus` are expected to
+work inside the test process without the window taking the desktop's focus, and the Windows
+CI job runs every GUI test with quiet windows to show it.
+
+**`needs_webview`**: the test needs a web view runtime (WebView2 / WebKitGTK / WKWebView);
+it is skipped without one, and is an error instead when `U3K_TEST_REQUIRE_WEBVIEW=1` (CI).
+
+## CI
+
+`.github/workflows/tests.yml`, on GitHub's standard runners (free for the public repository):
+
+| job | runner | when | runs |
+|---|---|---|---|
+| Lint | `windows-latest` | push of a branch, pull request | `ruff check .`, `ruff format --check .`, `basedpyright` |
+| Windows | `windows-latest` | push of a branch, pull request | `pytest -m "gui or not gui"` (quiet windows), WebView2 and ripgrep ensured |
+| Linux | `ubuntu-22.04` | push of a branch, pull request | `pytest -m "not gui"`, then `-m gui` **one process per test file** (`.github/scripts/gui-tests-per-file.sh`), each under `dbus-run-session -- xvfb-run -a` |
+| macOS | `macos-latest` | push of a tag `v*`, or *Run workflow* with "macOS" ticked | `pytest -m "not gui"`, then `-m gui` one process per test file (the same script) |
+
+All jobs can also be started by hand (*Actions → Tests → Run workflow*). A native crash
+(SIGSEGV) kills the whole pytest process and the report of every test after it, so on
+Linux each GUI test file runs in its own process; the job's summary names the files that
+failed with their exit code (139 = SIGSEGV). WebKitGTK sometimes crashes (SIGSEGV in JavaScriptCore) when a
+window with a web view (terminal, preview, tutorial) is destroyed at the end of a test —
+seen on `main` too, about one run in two of `test_terminal.py` under WSLg; a file that
+crashes runs once more, with a warning in the job's summary, and fails the job only if
+it crashes again. On the runner `test_terminal.py` and `test_tutorial.py` crashed every
+time, so they carry the marker `webkit_teardown_crash` and the Linux job skips them
+(`U3K_TEST_SKIP_WEBKIT_TEARDOWN_CRASH=1`, the reason in the `-ra` summary); they still run
+on Windows and in a local Linux run. **Open bug**: the crash may hit Linux users closing a
+window with a terminal or preview, so the marker goes once it is fixed. The Windows runner starts at 1024x768; the job sets
+1920x1080 (Windows clamps a window to the display, and the status bar tests need a frame
+wider than 1024 px). Linux builds
+wxPython from its sdist (no Linux wheels on PyPI) as the release builds do; the built wheel
+is kept in the Actions cache under a key of the wxPython version (from `uv.lock`), the
+Python version and the uv version, so only a change of one of them builds it again (tens of
+minutes on the runner's 4 cores). The cache is saved right after `uv sync`, before the
+tests, so a red test run keeps it. macOS runs only on release tags because its runners are
+slower and limited to five at a time; it does not hold the release back (`release.yml`
+builds the tag independently), so check its result next to the release run. Every test job
+sets `U3K_HOME` to a temp folder (the fixtures do anyway), `-o faulthandler_timeout=600`
+(tracebacks of a hanging test) and `-ra` (every skip with its reason in the log). A new
+run on the same branch cancels the older one. Pull requests from first-time contributors
+run only after a maintainer approves the workflow run in the Actions tab.
+
 ## GUI test tips
 
-- `u3k` fixture = a shown `MainFrame` with built-in commands; `pump(lambda: cond)` runs the
+- `u3k` fixture = a shown (quiet) `MainFrame` with built-in commands; `pump(lambda: cond)` runs the
   event loop until `cond()` (background results arrive via the dispatcher).
 - Keyboard focus is unreliable in tests (the window may not be in the foreground) —
   monkeypatch `frame.context_keys` to force `editor_focus` (see `_editor_focused`), or call

@@ -1,0 +1,255 @@
+{
+  "description": "One settings file object → its general tree and per-syntax trees, or {error}: not_an_object, bad_syntax_section. null is an empty layer. Settings are a tree of namespaces addressed by dotted keys; in a file a top-level dotted key (\"editor.font_size\": 11) is merged into the tree, dotted keys inside objects stay as they are, and a \"syntax\" object holds per-syntax trees.",
+  "cases": [
+    {
+      "id": "nested",
+      "input": {
+        "object": {
+          "editor": {
+            "font_size": 11,
+            "tab_size": 4
+          }
+        }
+      },
+      "expected": {
+        "general": {
+          "editor": {
+            "font_size": 11,
+            "tab_size": 4
+          }
+        },
+        "syntax": {}
+      }
+    },
+    {
+      "id": "dotted_top_level",
+      "input": {
+        "object": {
+          "editor.font_size": 13,
+          "files.atomic_save": true
+        }
+      },
+      "expected": {
+        "general": {
+          "editor": {
+            "font_size": 13
+          },
+          "files": {
+            "atomic_save": true
+          }
+        },
+        "syntax": {}
+      }
+    },
+    {
+      "id": "dotted_and_nested_merge",
+      "input": {
+        "object": {
+          "editor.font_size": 13,
+          "editor": {
+            "rulers": [
+              80
+            ]
+          }
+        }
+      },
+      "expected": {
+        "general": {
+          "editor": {
+            "font_size": 13,
+            "rulers": [
+              80
+            ]
+          }
+        },
+        "syntax": {}
+      }
+    },
+    {
+      "id": "nested_then_dotted",
+      "input": {
+        "object": {
+          "editor": {
+            "rulers": [
+              80
+            ]
+          },
+          "editor.font_size": 13
+        }
+      },
+      "expected": {
+        "general": {
+          "editor": {
+            "rulers": [
+              80
+            ],
+            "font_size": 13
+          }
+        },
+        "syntax": {}
+      }
+    },
+    {
+      "id": "inner_dots_kept",
+      "input": {
+        "object": {
+          "files": {
+            "associations": {
+              "*.py": "python",
+              "*.mpy.txt": "python"
+            }
+          }
+        }
+      },
+      "expected": {
+        "general": {
+          "files": {
+            "associations": {
+              "*.py": "python",
+              "*.mpy.txt": "python"
+            }
+          }
+        },
+        "syntax": {}
+      }
+    },
+    {
+      "id": "dotted_key_object_value",
+      "input": {
+        "object": {
+          "files.associations": {
+            "*.x": "plain"
+          }
+        }
+      },
+      "expected": {
+        "general": {
+          "files": {
+            "associations": {
+              "*.x": "plain"
+            }
+          }
+        },
+        "syntax": {}
+      }
+    },
+    {
+      "id": "dotted_replaces_scalar",
+      "description": "A scalar in the way is replaced by a namespace",
+      "input": {
+        "object": {
+          "a": 1,
+          "a.b": 2
+        }
+      },
+      "expected": {
+        "general": {
+          "a": {
+            "b": 2
+          }
+        },
+        "syntax": {}
+      }
+    },
+    {
+      "id": "syntax_sections",
+      "input": {
+        "object": {
+          "editor": {
+            "tab_size": 4
+          },
+          "syntax": {
+            "json": {
+              "editor.tab_size": 2
+            },
+            "python": {}
+          }
+        }
+      },
+      "expected": {
+        "general": {
+          "editor": {
+            "tab_size": 4
+          }
+        },
+        "syntax": {
+          "json": {
+            "editor": {
+              "tab_size": 2
+            }
+          },
+          "python": {}
+        }
+      }
+    },
+    {
+      "id": "null_is_empty",
+      "input": {
+        "object": null
+      },
+      "expected": {
+        "general": {},
+        "syntax": {}
+      }
+    },
+    {
+      "id": "empty",
+      "input": {
+        "object": {}
+      },
+      "expected": {
+        "general": {},
+        "syntax": {}
+      }
+    },
+    {
+      "id": "null_value_kept",
+      "input": {
+        "object": {
+          "x": null
+        }
+      },
+      "expected": {
+        "general": {
+          "x": null
+        },
+        "syntax": {}
+      }
+    },
+    {
+      "id": "error_not_an_object",
+      "input": {
+        "object": [
+          1
+        ]
+      },
+      "expected": {
+        "error": "not_an_object"
+      }
+    },
+    {
+      "id": "error_syntax_not_an_object",
+      "input": {
+        "object": {
+          "syntax": []
+        }
+      },
+      "expected": {
+        "error": "bad_syntax_section"
+      }
+    },
+    {
+      "id": "error_syntax_entry_not_an_object",
+      "input": {
+        "object": {
+          "syntax": {
+            "python": 4
+          }
+        }
+      },
+      "expected": {
+        "error": "bad_syntax_section"
+      }
+    }
+  ]
+}

@@ -62,6 +62,18 @@ _NAMED.update({getattr(wx, f"WXK_F{i}"): f"f{i}" for i in range(1, 25)})
 _NAMED.update({getattr(wx, f"WXK_NUMPAD{i}"): str(i) for i in range(10)})
 
 
+def _super_down(evt: wx.KeyboardState) -> bool:
+    """The ``super`` modifier: the Windows / Meta key on Linux, the physical Control key on
+    macOS. wx on macOS reports Command as ``ControlDown()`` and Control only as
+    ``RawControlDown()`` — ``MetaDown()`` stays False there (wxPython 4.3), so Control+R
+    used to arrive as a plain ``r``."""
+    if wx.Platform == "__WXMSW__":
+        return False
+    if wx.Platform == "__WXMAC__":
+        return evt.RawControlDown() or evt.MetaDown()
+    return evt.MetaDown()
+
+
 def key_from_event(evt: wx.KeyEvent) -> str | None:
     """Normalised key string, or None for modifier-only presses and AltGr characters."""
     code = evt.GetKeyCode()
@@ -90,6 +102,6 @@ def key_from_event(evt: wx.KeyEvent) -> str | None:
         mods.append("alt")
     if shift:
         mods.append("shift")
-    if evt.MetaDown() and wx.Platform != "__WXMSW__":
+    if _super_down(evt):
         mods.append("super")
     return "+".join([*mods, main])

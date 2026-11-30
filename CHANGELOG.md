@@ -14,6 +14,55 @@ minor versions may still change settings, commands and the plugin API.
   field ("Waiting for second key", errors, plugin notices) had no room. The fixed fields now
   give way until the message field has 280 px.
 
+## [0.2.3] - 2026-11-30
+
+### Added
+- **A legend of the code review marks** in the user guide
+  ([Code review → Legend](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/code-review.md#legend-marks-and-statuses)):
+  what ● (the current branch's pull / merge request, always first), ◆ and bold rows
+  (waiting for your review), 💬, the thread marks ● ○ ✓ ↳, the *Loading…* / *Updating…* /
+  *Could not load …* + Retry lines, the status bar's `N to review` and the ✗ and
+  `time · duration · result` of *Git: Show Git Commands* mean.
+
+### Changed
+- **The editor (and plugins) now run on Python 3.15** (was 3.12). Plugins may use the
+  Python 3.15 language and standard library; note that Python 3.15 runs in UTF-8 mode, so
+  in a plugin `open()` without `encoding=` now reads and writes UTF-8 on Windows too (it
+  was the ANSI code page). Running from source needs Python 3.15 (uv
+  downloads it: `.python-version`). The Python bundled for running and debugging your
+  projects without a virtual environment stays 3.12.
+
+### Fixed
+- **Linux: closing a window while a code review request was running** could crash the
+  editor when the answer arrived (it wrote to the status bar being destroyed).
+- **Restoring a session with several tab groups** keeps the group that was active: a tab
+  of another group that finished loading later could take the focus (and the active
+  group) when the window was not in the foreground.
+- **Replace with a regular expression** uses the match as the search found it: with
+  lookarounds the wrong group could be inserted (`(?:(?<=x)(a)|(a))` → `\2` instead of `\1`),
+  named groups came out empty and `\n` / `\t` stayed literal.
+- **macOS: the physical Control key works in key bindings** as `super` (`super+r` is ⌃R).
+  wxPython 4.3 reports it only as a raw Control key, so it was dropped and Control+R ran
+  whatever plain `r` is bound to.
+- **macOS: a proper app icon**: the Dock and Finder showed the bare artwork shrunk inside the
+  system's grey placeholder plate (macOS 26+ does that to icons that aren't a rounded square).
+  The macOS icon now has its own plate on Apple's icon grid with the artwork large on it.
+- **Shortcut hints follow the platform and your key map**: the "No folder open" hint, the
+  Switch Project message and the tooltips of the find panel, the Markdown tab bar, the
+  documentation viewer, the commit message and review comment boxes showed Windows labels
+  (`Ctrl+K, Ctrl+O`) on macOS too; they now read `⌘K ⌘O` there, and the folder hint shows
+  your own binding when you rebind Open Folder / Switch Project.
+
+### Development
+- Language-neutral JSON test cases for the pure logic of fuzzy matching, JSONC, keymaps,
+  `when` clauses, multi-cursor selection, versions, ignore rules, positions, plugin
+  manifests, find / replace and settings (`tests/vectors/`), and a guard that keeps the
+  plugin API dependency-free.
+- The whole test suite runs on GitHub Actions (`tests`: Windows with the GUI tests, Linux
+  under Xvfb, macOS on release tags or by hand); locally `uv run pytest` runs the logic
+  tests only and `uv run pytest -m gui` the GUI tests with quiet windows (off-screen, no
+  taskbar button, no focus taken) — see [Testing](https://github.com/mstaniszczak/untitled3000/blob/main/docs/dev/testing.md).
+
 ## [0.2.2] - 2026-11-29
 
 ### Fixed

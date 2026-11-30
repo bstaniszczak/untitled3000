@@ -10,9 +10,8 @@ import pytest
 import wx
 
 from tests.ui.conftest import pump
-from untitled3000.ui.preview import webview_available
 
-pytestmark = pytest.mark.skipif(not webview_available(), reason="no WebView2 runtime")
+pytestmark = pytest.mark.needs_webview
 
 
 def _js(preview, script: str, timeout: float = 5.0) -> str:

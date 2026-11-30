@@ -11,6 +11,8 @@ import pytest
 from tests.ui.conftest import pump
 from untitled3000.core.paths import normalize_path
 
+pytestmark = pytest.mark.webkit_teardown_crash  # the tutorial opens in a web view
+
 
 def docs_page(frame: Any) -> Any:
     from untitled3000.ui.docs_viewer import DocsPage

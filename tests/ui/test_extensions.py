@@ -34,6 +34,11 @@ def frame(u3k: Any, with_dummy: None) -> Any:
     frame = new_window(u3k.app)
     frame.SetSize((2400, 900))  # room for every status field (clicks hit real rects)
     frame.SendSizeEvent()
+    # Windows clamps a window to the display: on a small one the fields are squeezed and
+    # their rects overlap, so the clicks below would hit the wrong field
+    need = sum(w for w in frame._status_widths if w > 0) + 400
+    width = frame.GetSize().width
+    assert width >= need, f"the window got {width} px (display too small?), needs {need} px"
     pump(lambda: frame.status.GetFieldRect(frame.ext.status.index("dummy")).width > 50)
     return frame
 

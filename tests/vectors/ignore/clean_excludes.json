@@ -1,0 +1,44 @@
+{
+  "description": "Project exclude entries normalised: trimmed, \\ → /, empty / comment (#) / negated (!) entries and duplicates dropped, order kept.",
+  "cases": [
+    {
+      "id": "mixed",
+      "input": {
+        "patterns": [
+          " a ",
+          "",
+          "# c",
+          "!neg",
+          "b\\c",
+          "a"
+        ]
+      },
+      "expected": [
+        "a",
+        "b/c"
+      ]
+    },
+    {
+      "id": "empty",
+      "input": {
+        "patterns": []
+      },
+      "expected": []
+    },
+    {
+      "id": "globs_kept",
+      "input": {
+        "patterns": [
+          "*.min.js",
+          "build/",
+          "/out"
+        ]
+      },
+      "expected": [
+        "*.min.js",
+        "build/",
+        "/out"
+      ]
+    }
+  ]
+}

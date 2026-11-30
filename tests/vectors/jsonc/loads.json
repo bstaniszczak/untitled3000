@@ -1,0 +1,308 @@
+{
+  "description": "Tolerant JSON: // and /* */ comments and trailing commas are allowed, a leading BOM is skipped, empty or comment-only text is null. Result: {value} or {error, line, column} with 1-based line and column (code points) in the original text; error is unterminated_block_comment or syntax.",
+  "cases": [
+    {
+      "id": "plain",
+      "input": {
+        "text": "{\"a\": [1, 2.5, \"x\", true, false, null]}"
+      },
+      "expected": {
+        "value": {
+          "a": [
+            1,
+            2.5,
+            "x",
+            true,
+            false,
+            null
+          ]
+        }
+      }
+    },
+    {
+      "id": "comments_and_trailing_commas",
+      "input": {
+        "text": "\n// line comment\n{\n  \"a\": 1, // trailing comment\n  /* block\n     comment */\n  \"b\": [1, 2, 3,],\n  \"c\": {\"x\": \"// not a comment\", \"y\": \"/* nor this */\",},\n}\n"
+      },
+      "expected": {
+        "value": {
+          "a": 1,
+          "b": [
+            1,
+            2,
+            3
+          ],
+          "c": {
+            "x": "// not a comment",
+            "y": "/* nor this */"
+          }
+        }
+      }
+    },
+    {
+      "id": "escaped_quotes",
+      "input": {
+        "text": "{\"a\": \"he said \\\"hi\\\" // x\", }"
+      },
+      "expected": {
+        "value": {
+          "a": "he said \"hi\" // x"
+        }
+      }
+    },
+    {
+      "id": "escaped_backslash_before_quote",
+      "description": "A string ending in an escaped backslash ends at the next quote",
+      "input": {
+        "text": "{\"a\": \"dir\\\\\", \"b\": 1,}"
+      },
+      "expected": {
+        "value": {
+          "a": "dir\\",
+          "b": 1
+        }
+      }
+    },
+    {
+      "id": "trailing_comma_before_comment",
+      "input": {
+        "text": "[1, 2, // c\n]"
+      },
+      "expected": {
+        "value": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "trailing_comma_before_block_comment",
+      "input": {
+        "text": "[1, 2, /* c */ ]"
+      },
+      "expected": {
+        "value": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "comma_inside_string",
+      "input": {
+        "text": "{\"a\": \",}\"}"
+      },
+      "expected": {
+        "value": {
+          "a": ",}"
+        }
+      }
+    },
+    {
+      "id": "nested_trailing_commas",
+      "input": {
+        "text": "{\"a\": {\"b\": [[1,],],},}"
+      },
+      "expected": {
+        "value": {
+          "a": {
+            "b": [
+              [
+                1
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "comment_markers_in_strings",
+      "input": {
+        "text": "[\"http://x\", \"/*\", \"*/\"]"
+      },
+      "expected": {
+        "value": [
+          "http://x",
+          "/*",
+          "*/"
+        ]
+      }
+    },
+    {
+      "id": "empty",
+      "input": {
+        "text": ""
+      },
+      "expected": {
+        "value": null
+      }
+    },
+    {
+      "id": "whitespace_only",
+      "input": {
+        "text": " \n\t\n"
+      },
+      "expected": {
+        "value": null
+      }
+    },
+    {
+      "id": "comment_only",
+      "input": {
+        "text": "// nothing\n"
+      },
+      "expected": {
+        "value": null
+      }
+    },
+    {
+      "id": "block_comment_only",
+      "input": {
+        "text": "/* nothing */"
+      },
+      "expected": {
+        "value": null
+      }
+    },
+    {
+      "id": "bom",
+      "input": {
+        "text": "\ufeff{\"a\": 1}"
+      },
+      "expected": {
+        "value": {
+          "a": 1
+        }
+      }
+    },
+    {
+      "id": "crlf",
+      "input": {
+        "text": "{\r\n  // c\r\n  \"a\": 1,\r\n}\r\n"
+      },
+      "expected": {
+        "value": {
+          "a": 1
+        }
+      }
+    },
+    {
+      "id": "unicode_text",
+      "input": {
+        "text": "{\"żółw\": \"😀\"}"
+      },
+      "expected": {
+        "value": {
+          "żółw": "😀"
+        }
+      }
+    },
+    {
+      "id": "top_level_scalar",
+      "input": {
+        "text": "42 // answer"
+      },
+      "expected": {
+        "value": 42
+      }
+    },
+    {
+      "id": "error_after_comment_keeps_position",
+      "description": "Missing comma: reported where the next key starts",
+      "input": {
+        "text": "{\n  // comment\n  \"a\": 1\n  \"b\": 2\n}"
+      },
+      "expected": {
+        "error": "syntax",
+        "line": 4,
+        "column": 3
+      }
+    },
+    {
+      "id": "error_unterminated_block_comment",
+      "input": {
+        "text": "{\n \"a\": 1 /* oops\n}"
+      },
+      "expected": {
+        "error": "unterminated_block_comment",
+        "line": 2,
+        "column": 9
+      }
+    },
+    {
+      "id": "error_unterminated_string",
+      "input": {
+        "text": "{\"a\": \"x"
+      },
+      "expected": {
+        "error": "syntax",
+        "line": 1,
+        "column": 7
+      }
+    },
+    {
+      "id": "error_missing_value",
+      "input": {
+        "text": "{\"a\": }"
+      },
+      "expected": {
+        "error": "syntax",
+        "line": 1,
+        "column": 7
+      }
+    },
+    {
+      "id": "error_column_after_multibyte",
+      "description": "Columns count code points",
+      "input": {
+        "text": "[\"żółw\" 1]"
+      },
+      "expected": {
+        "error": "syntax",
+        "line": 1,
+        "column": 9
+      }
+    },
+    {
+      "id": "error_single_quotes",
+      "input": {
+        "text": "{'a': 1}"
+      },
+      "expected": {
+        "error": "syntax",
+        "line": 1,
+        "column": 2
+      }
+    },
+    {
+      "id": "error_extra_data",
+      "input": {
+        "text": "{} {}"
+      },
+      "expected": {
+        "error": "syntax",
+        "line": 1,
+        "column": 4
+      }
+    },
+    {
+      "id": "lone_comma_in_array",
+      "description": "Lenient: a lone comma is blanked as a trailing comma, so [,] reads as []",
+      "input": {
+        "text": "[,]"
+      },
+      "expected": {
+        "value": []
+      }
+    },
+    {
+      "id": "lone_comma_in_object",
+      "input": {
+        "text": "{,}"
+      },
+      "expected": {
+        "value": {}
+      }
+    }
+  ]
+}

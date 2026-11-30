@@ -2,9 +2,14 @@
 
 A plugin is a folder with a `plugin.json` manifest and Python code that imports only the
 standard library and **`untitled3000.api`**. It runs inside the editor's process with the
-editor's rights (no sandbox). Users install it from a git repository
-([Plugins](../user/plugins.md)); the editor's own built-in plugins
-(`src/untitled3000/plugins/`) are written the same way — `line_tools` is a complete example.
+editor's rights (no sandbox), on the editor's own **Python 3.15** — the same interpreter in
+the installed editor and when running from source; a user's project Python does not matter.
+Users install it from a git repository ([Plugins](../user/plugins.md)); the editor's own
+built-in plugins (`src/untitled3000/plugins/`) are written the same way — `line_tools` is a
+complete example.
+
+Python 3.15 runs in UTF-8 mode: `open()` / `Path.read_text()` without `encoding=` use UTF-8
+on every OS (pass `encoding=` anyway; `locale.getencoding()` still names the ANSI code page).
 
 Design: [ARCHITECTURE.md §10](../../ARCHITECTURE.md). Code: `src/untitled3000/api/`
 (the contract), `ui/plugins/host.py` (loading, activation, isolation),
@@ -185,9 +190,10 @@ payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
 
 ## Imports (v1)
 
-Only the standard library and `untitled3000.api`. Your folder is imported as the package
-`u3k_plugins.<name>` (built-ins: `untitled3000.plugins.<name>`) and is **not** on
-`sys.path`: import your own modules relatively (`from . import helpers`). Importing other
+Only the standard library (of Python 3.15: `sys.stdlib_module_names` is the allow-list) and
+`untitled3000.api`. Your folder is imported as the package `u3k_plugins.<name>` (built-ins:
+`untitled3000.plugins.<name>`) and is **not** on `sys.path`: import your own modules
+relatively (`from . import helpers`). Importing other
 `untitled3000` modules or `wx` works today but is not a stable contract — the host logs a
 warning for user plugins, and a lint test (`tests/core/test_plugin_lint.py`, AST scan)
 fails for built-ins. Third-party packages from PyPI are not supported yet.

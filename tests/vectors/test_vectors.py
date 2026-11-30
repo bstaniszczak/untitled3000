@@ -7,7 +7,8 @@ with ``expected``. The files are plain JSON, so any other tool can run them too.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,22 @@ ROOT = Path(__file__).parent
 type Adapter = Callable[[dict[str, Any]], Any]
 
 
-# ------------------------------------------------------------------------------ adapters
+def _code(msg: str, table: Mapping[str, str]) -> str:
+    """The stable error code for an exception message: the first fragment it contains."""
+    for fragment, code in table.items():
+        if fragment in msg:
+            return code
+    raise AssertionError(f"no error code for message {msg!r}")
+
+
+def _write_tree(root: Path, files: Mapping[str, str]) -> None:
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode("utf-8"))
+
+
+# ------------------------------------------------------------------------------ patch_lines
 
 
 def _patch_line(pl: Any) -> dict[str, Any] | None:
@@ -68,10 +84,635 @@ def patch_lines_find(inp: dict[str, Any]) -> Any:
     return {"row": pl.row if pl is not None else None}
 
 
+# ------------------------------------------------------------------------------ fuzzy
+
+
+def fuzzy_match(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.fuzzy import fuzzy_match as match
+
+    m = match(inp["query"], inp["candidate"], path=inp.get("path", False))
+    return None if m is None else {"positions": list(m.positions)}
+
+
+def fuzzy_rank(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.fuzzy import fuzzy_filter
+
+    out = fuzzy_filter(
+        inp["query"], inp["candidates"], path=inp.get("path", False), limit=inp.get("limit")
+    )
+    return [{"text": t, "positions": list(m.positions)} for t, m in out]
+
+
+# ------------------------------------------------------------------------------ jsonc
+
+
+def jsonc_loads(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import jsonc
+
+    try:
+        return {"value": jsonc.loads(inp["text"])}
+    except jsonc.JsoncError as e:
+        code = _code(
+            e.msg, {"unterminated block comment": "unterminated_block_comment", "": "syntax"}
+        )
+        return {"error": code, "line": e.line, "column": e.col}
+
+
+def jsonc_strip(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import jsonc
+
+    return jsonc.strip_jsonc(inp["text"])
+
+
+# ------------------------------------------------------------------------------ keymap
+
+_KEY_ERRORS = {
+    "empty key": "empty_key",
+    "bad key": "bad_key",
+    "unknown modifier": "unknown_modifier",
+}
+_BINDING_ERRORS = {
+    "keymap must be a list": "not_a_list",
+    "entry must be an object": "entry_not_an_object",
+    "'keys' must be": "bad_keys",
+    "'command' must be": "bad_command",
+    "'args' must be": "bad_args",
+    "'when' must be": "bad_when",
+    **_KEY_ERRORS,
+    "": "bad_when",  # a when clause that does not parse (the parser's own message)
+}
+
+
+def keymap_normalize(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.keymap import KeymapError, normalize_key
+
+    try:
+        return {"key": normalize_key(inp["key"])}
+    except KeymapError as e:
+        return {"error": _code(str(e), _KEY_ERRORS)}
+
+
+def keymap_format(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.keymap import format_keys
+
+    return format_keys(inp["keys"], mac=inp["mac"])
+
+
+def _binding(b: Any) -> dict[str, Any]:
+    return {"keys": list(b.keys), "command": b.command, "args": dict(b.args), "when": b.when}
+
+
+def keymap_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.keymap import KeymapError, parse_bindings
+
+    try:
+        return [_binding(b) for b in parse_bindings(inp["bindings"], source="keymap")]
+    except KeymapError as e:
+        return {"error": _code(str(e), _BINDING_ERRORS)}
+
+
+def _keymap(layers: Mapping[str, Any]) -> Any:
+    from untitled3000.core.keymap import Keymap, parse_bindings
+
+    k = Keymap()
+    for name, items in layers.items():
+        k.set_layer(name, parse_bindings(items, source=name))
+    return k
+
+
+def keymap_resolve(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.keymap import KeyResolver
+
+    r = KeyResolver(_keymap(inp["layers"]))
+    out: list[dict[str, Any]] = []
+    for step in inp["steps"]:
+        res = r.feed(step["key"], step.get("context", {}))
+        b = res.binding
+        out.append(
+            {
+                "kind": res.kind,
+                "command": b.command if b else None,
+                "args": dict(b.args) if b else None,
+                "layer": b.source if b else None,
+                "sequence": list(res.sequence),
+            }
+        )
+    return out
+
+
+def keymap_keys_for(inp: dict[str, Any]) -> Any:
+    keys = _keymap(inp["layers"]).keys_for(inp["command"], inp.get("args"))
+    return None if keys is None else list(keys)
+
+
+# ------------------------------------------------------------------------------ when
+
+
+def when_evaluate(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.when import WhenError, evaluate
+
+    try:
+        return evaluate(inp["when"], inp.get("context", {}))
+    except WhenError:
+        return {"error": "syntax"}
+
+
+# ------------------------------------------------------------------------------ selection
+
+
+def _sels(state: Any) -> dict[str, Any]:
+    return {
+        "sels_utf8": [list(s) for s in state.sels],
+        "main": state.main,
+        "whole_word": state.whole_word,
+    }
+
+
+def selection_word_at(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.selection import word_at
+
+    w = word_at(inp["text"].encode("utf-8"), inp["pos_utf8"])
+    return None if w is None else list(w)
+
+
+def selection_find_all(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.selection import find_all
+
+    found = find_all(
+        inp["text"].encode("utf-8"), inp["needle"].encode("utf-8"), whole_word=inp["whole_word"]
+    )
+    return [list(r) for r in found]
+
+
+def selection_steps(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import selection as s
+
+    text = inp["text"].encode("utf-8")
+    state = s.SelectionState(
+        [(a, c) for a, c in inp["sels_utf8"]], inp.get("main", 0), inp.get("whole_word", False)
+    )
+    ops: dict[str, Callable[[Any], Any]] = {
+        "add_next": lambda st: s.add_next(text, st),
+        "skip_next": lambda st: s.skip_next(text, st),
+        "undo_step": s.undo_step,
+        "find_all_under": lambda st: s.find_all_under(text, st),
+        "add_caret_down": lambda st: s.add_caret_line(text, st, down=True),
+        "add_caret_up": lambda st: s.add_caret_line(text, st, down=False),
+    }
+    out: list[dict[str, Any]] = []
+    for op in inp["steps"]:
+        state = ops[op](state)
+        out.append(_sels(state))
+    return out
+
+
+def selection_from_changes(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.selection import selections_from_changes
+
+    changes = [(c["kind"], c["pos_utf8"], c["length_utf8"]) for c in inp["changes"]]
+    return [list(r) for r in selections_from_changes(changes)]
+
+
+# ------------------------------------------------------------------------------ semver
+
+
+def semver_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import semver
+
+    try:
+        v = semver.parse(inp["text"])
+    except semver.SemverError as e:
+        return {"error": _code(str(e), {"leading zero": "leading_zero", "": "invalid"})}
+    return {
+        "major": v.major,
+        "minor": v.minor,
+        "patch": v.patch,
+        "pre": list(v.pre),
+        "build": list(v.build),
+        "is_prerelease": v.is_prerelease,
+        "is_development": v.is_development,
+        "text": str(v),
+    }
+
+
+def semver_compare(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import semver
+
+    a, b = semver.parse(inp["a"]), semver.parse(inp["b"])
+    return -1 if a < b else 1 if a > b else 0
+
+
+def semver_sort(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import semver
+
+    return sorted(inp["versions"], key=semver.parse)
+
+
+def semver_newest(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import semver
+
+    return semver.newest(inp["tags"], include_prerelease=inp.get("include_prerelease", False))
+
+
+def semver_is_newer(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import semver
+
+    return semver.is_newer(inp["candidate"], inp["current"])
+
+
+# ------------------------------------------------------------------------------ ignore
+
+
+def ignore_rules(inp: dict[str, Any]) -> Any:
+    """``files`` are written under a fresh directory that also gets an empty ``.git`` folder
+    (the enclosing work tree: parent ignore files and ``.git/info/exclude`` apply up to it);
+    ``root`` is the project root inside it (``""``: that directory itself)."""
+    from untitled3000.core.ignore import IgnoreRules
+
+    with tempfile.TemporaryDirectory() as tmp:
+        top = Path(tmp)
+        (top / ".git").mkdir()
+        _write_tree(top, inp.get("files", {}))
+        root = top / inp["root"] if inp.get("root") else top
+        root.mkdir(parents=True, exist_ok=True)
+        rules = IgnoreRules.for_root(
+            root, inp.get("excludes", []), use_ignore_files=inp.get("use_ignore_files", True)
+        )
+        return [rules.is_ignored(q["path"], q["is_dir"]) for q in inp["queries"]]
+
+
+def ignore_clean_excludes(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.ignore import clean_excludes
+
+    return list(clean_excludes(inp["patterns"]))
+
+
+def ignore_rg_globs(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.ignore import IgnoreRules
+
+    with tempfile.TemporaryDirectory() as tmp:
+        return IgnoreRules.for_root(tmp, inp["excludes"], use_ignore_files=False).rg_globs()
+
+
+def ignore_tree_visibility(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.ignore import tree_ignored_mode, tree_visibility
+
+    return {
+        "mode": tree_ignored_mode(inp["mode"]),
+        "visibility": tree_visibility(
+            inp["mode"], always_hidden=inp["always_hidden"], ignored=inp["ignored"]
+        ),
+    }
+
+
+# ------------------------------------------------------------------------------ positions
+
+
+def positions_length(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import positions
+
+    return positions.length(inp["text"], inp["encoding"])
+
+
+def positions_convert(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import positions
+
+    return positions.convert(inp["text"], inp["column"], inp["from"], inp["to"])
+
+
+def positions_advance(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import positions
+
+    line, col = positions.advance(inp["line"], inp["column"], inp["text"], inp["encoding"])
+    return {"line": line, "column": col}
+
+
+def positions_lines(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import positions
+
+    if inp["op"] == "strip_eol":
+        return positions.strip_eol(inp["text"])
+    if inp["op"] == "split_lines_keepends":
+        return positions.split_lines_keepends(inp["text"])
+    return positions.split_lines(inp["text"])
+
+
+# ------------------------------------------------------------------------------ textpos
+
+
+def _pos(p: Any) -> dict[str, int]:
+    return {"line": p.line, "col_utf8": p.col}
+
+
+def _to_pos(d: Mapping[str, int]) -> Any:
+    from untitled3000.core.textpos import Pos
+
+    return Pos(d["line"], d["col_utf8"])
+
+
+def textpos_line_index(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import LineIndex
+
+    li = LineIndex(inp["text"])
+    return {
+        "line_count": li.line_count,
+        "lines": [
+            {"start_utf8": li.line_start(i), "end_utf8": li.line_end(i), "text": li.line_text(i)}
+            for i in range(li.line_count)
+        ],
+    }
+
+
+def textpos_offset(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import LineIndex, to_offset
+
+    li, pos = LineIndex(inp["text"]), _to_pos(inp["pos"])
+    return li.offset(pos) if inp["snap"] else to_offset(li, pos)
+
+
+def textpos_position(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import LineIndex
+
+    return _pos(LineIndex(inp["text"]).position(inp["offset_utf8"]))
+
+
+def textpos_advance(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import advance
+
+    return _pos(advance(_to_pos(inp["pos"]), inp["text"]))
+
+
+def textpos_lsp(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import pos_from_lsp, span_from_lsp
+
+    if "range" in inp:
+        s = span_from_lsp(inp["range"])
+        return {"start": _pos(s.start), "end": _pos(s.end), "empty": s.empty}
+    return _pos(pos_from_lsp(inp["position"]))
+
+
+def textpos_span(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.textpos import Span
+
+    span = Span(_to_pos(inp["start"]), _to_pos(inp["end"]))
+    if "span" in inp:
+        return span.contains_span(Span(_to_pos(inp["span"]["start"]), _to_pos(inp["span"]["end"])))
+    return span.contains(_to_pos(inp["pos"]), inclusive_end=inp["inclusive_end"])
+
+
+# ------------------------------------------------------------------------------ plugin_manifest
+
+
+def plugin_manifest_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import ManifestError, parse_manifest
+
+    try:
+        m = parse_manifest(inp["manifest"])
+    except ManifestError as e:
+        return {"problems": e.problems}
+    return {
+        "name": m.name,
+        "version": m.version,
+        "entry_module": m.entry_module,
+        "entry_function": m.entry_function,
+        "title": m.title,
+        "description": m.description,
+        "author": m.author,
+        "min_editor_version": m.min_editor_version,
+        "activation": [str(e) for e in m.activation],
+        "commands": [
+            {
+                "id": c.id,
+                "title": c.title,
+                "description": c.description,
+                "kind": c.kind,
+                "when": c.when,
+            }
+            for c in m.commands
+        ],
+        "keymap": [
+            {"keys": list(k.keys), "command": k.command, "args": dict(k.args), "when": k.when}
+            for k in m.keymap
+        ],
+        "setting_defaults": m.setting_defaults(),
+        "menu": [
+            {"menu": e.menu, "command": e.command, "args": dict(e.args), "caption": e.caption}
+            for e in m.menu
+        ],
+        "warnings": list(m.warnings),
+    }
+
+
+def plugin_manifest_activation(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import parse_activation, parse_manifest
+
+    if "event" in inp:
+        try:
+            e = parse_activation(inp["event"])
+        except ValueError:
+            return {"error": "unknown_activation_event"}
+        return {"kind": e.kind, "arg": e.arg}
+    m = parse_manifest(inp["manifest"])
+    if inp["kind"] == "on_startup" and "arg" not in inp:
+        return m.activates_on_startup()
+    return m.activates_on(inp["kind"], inp.get("arg", ""))
+
+
+def plugin_manifest_compatible(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import check_compatible, parse_manifest
+
+    m = parse_manifest(
+        {
+            "name": "p",
+            "version": "1.0.0",
+            "entry": "m:f",
+            "min_editor_version": inp["min_editor_version"],
+        }
+    )
+    return check_compatible(m, inp["editor_version"])
+
+
+def plugin_manifest_menu(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import MenuContribution, merge_menu, order_menus
+
+    if "contributions" not in inp:
+        return order_menus(inp["spec"])
+    contribs = [
+        MenuContribution(c["menu"], c["command"], c.get("args", {}), c.get("caption"))
+        for c in inp["contributions"]
+    ]
+    return merge_menu(inp["spec"], contribs)
+
+
+# ------------------------------------------------------------------------------ find
+
+_FIND_ERRORS = {
+    "empty pattern": "empty_pattern",
+    "invalid regular expression": "invalid_regex",
+    "bad replacement": "bad_replacement",
+}
+
+
+def _query(q: Mapping[str, Any]) -> Any:
+    from untitled3000.core.find import FindQuery
+
+    return FindQuery(
+        q["pattern"],
+        regex=q.get("regex", False),
+        case_sensitive=q.get("case_sensitive", False),
+        whole_word=q.get("whole_word", False),
+    )
+
+
+def find_find_all(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.find import FindError, find_all
+
+    try:
+        ms = find_all(
+            inp["text"],
+            _query(inp["query"]),
+            start=inp.get("start_utf8", 0),
+            end=inp.get("end_utf8"),
+        )
+    except FindError as e:
+        return {"error": _code(str(e), _FIND_ERRORS)}
+    return [
+        {"start_utf8": m.start, "end_utf8": m.end, "text": m.text, "groups": list(m.groups)}
+        for m in ms
+    ]
+
+
+def find_next_match(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.find import Match, next_match
+
+    ms = [Match(s, e) for s, e in inp["matches_utf8"]]
+    m = next_match(ms, inp["pos_utf8"], forward=inp["forward"], wrap=inp["wrap"])
+    return None if m is None else ms.index(m)
+
+
+def find_replace(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.find import FindError, replace_all
+
+    try:
+        pairs = replace_all(
+            inp["text"],
+            _query(inp["query"]),
+            inp["template"],
+            start=inp.get("start_utf8", 0),
+            end=inp.get("end_utf8"),
+        )
+    except FindError as e:
+        return {"error": _code(str(e), _FIND_ERRORS)}
+    return [{"start_utf8": m.start, "end_utf8": m.end, "replacement": r} for m, r in pairs]
+
+
+# ------------------------------------------------------------------------------ settings
+
+
+def settings_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import jsonc
+    from untitled3000.core.settings import parse_settings_object
+
+    try:
+        d = parse_settings_object(inp["object"])
+    except jsonc.JsoncError as e:
+        code = _code(
+            e.msg, {"must contain an object": "not_an_object", '"syntax"': "bad_syntax_section"}
+        )
+        return {"error": code}
+    return {"general": d.general, "syntax": d.syntax}
+
+
+def settings_resolve(inp: dict[str, Any]) -> Any:
+    """The layers as files (``default``, ``user``, ``user_syntax/<name>``, ``project``) read
+    by the real loader; ``plugins`` is set directly, as the plugin host does."""
+    from untitled3000.core.settings import Settings, SettingsLoader, parse_settings_object
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        files = {"default.jsonc": inp.get("default"), "user.jsonc": inp.get("user")}
+        files |= {f"syntax/{k}.jsonc": v for k, v in inp.get("user_syntax", {}).items()}
+        files["project.json"] = inp.get("project")
+        _write_tree(d, {k: json.dumps(v) for k, v in files.items() if v is not None})
+        (d / "syntax").mkdir(exist_ok=True)
+        s = Settings()
+        loader = SettingsLoader(
+            s,
+            default_file=d / "default.jsonc",
+            user_file=d / "user.jsonc",
+            user_syntax_dir=d / "syntax",
+            project_file=d / "project.json" if "project" in inp else None,
+        )
+        loader.load_all()
+        assert not loader.errors, loader.errors
+        if "plugins" in inp:
+            s.set_layer("plugins", parse_settings_object(inp["plugins"]))
+        out: list[Any] = []
+        for q in inp["queries"]:
+            syntax = q.get("syntax")
+            if q.get("effective"):
+                out.append(s.effective(syntax=syntax))
+            else:
+                has = s.has(q["key"], syntax=syntax)
+                out.append({"has": has, "value": s.get(q["key"], syntax=syntax)})
+        return out
+
+
+def settings_changed(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.settings import Settings, parse_settings_object
+
+    s = Settings()
+    s.set_layer("user", parse_settings_object(inp["before"]))
+    return sorted(s.set_layer("user", parse_settings_object(inp["after"])))
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
     "patch_lines/find": patch_lines_find,
+    "fuzzy/match": fuzzy_match,
+    "fuzzy/rank": fuzzy_rank,
+    "jsonc/loads": jsonc_loads,
+    "jsonc/strip": jsonc_strip,
+    "keymap/normalize": keymap_normalize,
+    "keymap/format": keymap_format,
+    "keymap/parse": keymap_parse,
+    "keymap/resolve": keymap_resolve,
+    "keymap/keys_for": keymap_keys_for,
+    "when/evaluate": when_evaluate,
+    "selection/word_at": selection_word_at,
+    "selection/find_all": selection_find_all,
+    "selection/steps": selection_steps,
+    "selection/from_changes": selection_from_changes,
+    "semver/parse": semver_parse,
+    "semver/compare": semver_compare,
+    "semver/sort": semver_sort,
+    "semver/newest": semver_newest,
+    "semver/is_newer": semver_is_newer,
+    "ignore/rules": ignore_rules,
+    "ignore/clean_excludes": ignore_clean_excludes,
+    "ignore/rg_globs": ignore_rg_globs,
+    "ignore/tree_visibility": ignore_tree_visibility,
+    "positions/length": positions_length,
+    "positions/convert": positions_convert,
+    "positions/advance": positions_advance,
+    "positions/lines": positions_lines,
+    "textpos/line_index": textpos_line_index,
+    "textpos/offset": textpos_offset,
+    "textpos/position": textpos_position,
+    "textpos/advance": textpos_advance,
+    "textpos/lsp": textpos_lsp,
+    "textpos/span": textpos_span,
+    "plugin_manifest/parse": plugin_manifest_parse,
+    "plugin_manifest/activation": plugin_manifest_activation,
+    "plugin_manifest/compatible": plugin_manifest_compatible,
+    "plugin_manifest/menu": plugin_manifest_menu,
+    "find/find_all": find_find_all,
+    "find/next_match": find_next_match,
+    "find/replace": find_replace,
+    "settings/parse": settings_parse,
+    "settings/resolve": settings_resolve,
+    "settings/changed": settings_changed,
 }
 
 
@@ -119,3 +760,10 @@ def test_vector_files_are_well_formed() -> None:
             assert {"id", "input", "expected"} <= c.keys(), f"{path}: {c.get('id')}"
             assert set(c) <= {"id", "description", "input", "expected"}, f"{path}: {c['id']}"
         assert _adapter(path.parent.name, path.stem) is not None, path
+
+
+def test_every_adapter_has_a_file() -> None:
+    """No adapter without vectors (a renamed or deleted file would leave one behind)."""
+    names = {f"{p.parent.name}/{p.stem}" for p in ROOT.glob("*/*.json")}
+    areas = {n.partition("/")[0] for n in names}
+    assert not [a for a in ADAPTERS if a not in names and a not in areas]

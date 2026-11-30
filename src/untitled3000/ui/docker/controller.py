@@ -268,7 +268,7 @@ class DockerController:
     def max_lines(self) -> int:
         try:
             return max(100, int(self.setting("max_lines", 10000)))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return 10000
 
     # == states ============================================================================

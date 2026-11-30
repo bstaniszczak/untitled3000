@@ -315,6 +315,7 @@ def test_same_port_on_restart_when_free(env: Any, tmp_path: Path) -> None:
     disp.run(fresh.stop).result(5)
 
 
+@pytest.mark.skipif(not IS_WINDOWS, reason="WSL: \\\\wsl.localhost paths exist on Windows only")
 def test_wsl_endpoint_maps_paths_and_writes_linux_folders(env: Any, tmp_path: Path) -> None:
     rt, disp, host = env
     root = "\\\\wsl.localhost\\FakeDistro\\home\\me\\proj"

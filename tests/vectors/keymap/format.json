@@ -1,0 +1,197 @@
+{
+  "description": "Key labels for menus and the palette: a sequence joined by ', ' (Ctrl+K, Ctrl+D); with mac true Apple's style: symbols in the order ⌃ ⌥ ⇧ ⌘ (our ctrl is ⌘, super is ⌃), no separators, chords joined by a space.",
+  "cases": [
+    {
+      "id": "chord",
+      "input": {
+        "keys": [
+          "ctrl+k",
+          "ctrl+d"
+        ],
+        "mac": false
+      },
+      "expected": "Ctrl+K, Ctrl+D"
+    },
+    {
+      "id": "page_up",
+      "input": {
+        "keys": [
+          "ctrl+shift+pageup"
+        ],
+        "mac": false
+      },
+      "expected": "Ctrl+Shift+PageUp"
+    },
+    {
+      "id": "function_key",
+      "input": {
+        "keys": [
+          "alt+f3"
+        ],
+        "mac": false
+      },
+      "expected": "Alt+F3"
+    },
+    {
+      "id": "plus_key",
+      "input": {
+        "keys": [
+          "ctrl++"
+        ],
+        "mac": false
+      },
+      "expected": "Ctrl++"
+    },
+    {
+      "id": "named_key",
+      "input": {
+        "keys": [
+          "shift+escape"
+        ],
+        "mac": false
+      },
+      "expected": "Shift+Escape"
+    },
+    {
+      "id": "super",
+      "input": {
+        "keys": [
+          "super+e"
+        ],
+        "mac": false
+      },
+      "expected": "Super+E"
+    },
+    {
+      "id": "mac_ctrl_shift",
+      "input": {
+        "keys": [
+          "ctrl+shift+p"
+        ],
+        "mac": true
+      },
+      "expected": "⇧⌘P"
+    },
+    {
+      "id": "mac_chord",
+      "input": {
+        "keys": [
+          "ctrl+k",
+          "ctrl+o"
+        ],
+        "mac": true
+      },
+      "expected": "⌘K ⌘O"
+    },
+    {
+      "id": "mac_apple_order",
+      "input": {
+        "keys": [
+          "ctrl+alt+shift+super+x"
+        ],
+        "mac": true
+      },
+      "expected": "⌃⌥⇧⌘X"
+    },
+    {
+      "id": "mac_function_key",
+      "input": {
+        "keys": [
+          "alt+f3"
+        ],
+        "mac": true
+      },
+      "expected": "⌥F3"
+    },
+    {
+      "id": "mac_enter",
+      "input": {
+        "keys": [
+          "ctrl+enter"
+        ],
+        "mac": true
+      },
+      "expected": "⌘↩"
+    },
+    {
+      "id": "mac_tab",
+      "input": {
+        "keys": [
+          "shift+tab"
+        ],
+        "mac": true
+      },
+      "expected": "⇧⇥"
+    },
+    {
+      "id": "mac_escape",
+      "input": {
+        "keys": [
+          "escape"
+        ],
+        "mac": true
+      },
+      "expected": "⎋"
+    },
+    {
+      "id": "mac_page_up",
+      "input": {
+        "keys": [
+          "ctrl+pageup"
+        ],
+        "mac": true
+      },
+      "expected": "⌘⇞"
+    },
+    {
+      "id": "mac_plus",
+      "input": {
+        "keys": [
+          "ctrl++"
+        ],
+        "mac": true
+      },
+      "expected": "⌘+"
+    },
+    {
+      "id": "mac_slash",
+      "input": {
+        "keys": [
+          "ctrl+/"
+        ],
+        "mac": true
+      },
+      "expected": "⌘/"
+    },
+    {
+      "id": "mac_plain_function_key",
+      "input": {
+        "keys": [
+          "f5"
+        ],
+        "mac": true
+      },
+      "expected": "F5"
+    },
+    {
+      "id": "mac_space",
+      "input": {
+        "keys": [
+          "ctrl+space"
+        ],
+        "mac": true
+      },
+      "expected": "⌘Space"
+    },
+    {
+      "id": "mac_modifier_alone",
+      "input": {
+        "keys": [
+          "shift"
+        ],
+        "mac": true
+      },
+      "expected": "⇧"
+    }
+  ]
+}

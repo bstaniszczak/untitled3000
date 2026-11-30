@@ -527,7 +527,7 @@ class PluginManager:
     async def local_commit(self, name: str) -> str | None:
         try:
             out = await self.runner.run(["rev-parse", "HEAD"], cwd=self.plugins_dir / name)
-        except (GitError, OSError):
+        except GitError, OSError:
             return None
         return out.text.strip() or None
 

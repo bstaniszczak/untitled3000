@@ -1,0 +1,185 @@
+{
+  "description": "Files tree: the files.tree_ignored mode for a setting value (dim, hide or show; anything else → dim) and how an entry is shown: null (not at all), dim or normal. always_hidden entries (built-in names, hidden files) are never shown.",
+  "cases": [
+    {
+      "id": "dim_ignored",
+      "input": {
+        "mode": "dim",
+        "always_hidden": false,
+        "ignored": true
+      },
+      "expected": {
+        "mode": "dim",
+        "visibility": "dim"
+      }
+    },
+    {
+      "id": "dim_plain",
+      "input": {
+        "mode": "dim",
+        "always_hidden": false,
+        "ignored": false
+      },
+      "expected": {
+        "mode": "dim",
+        "visibility": "normal"
+      }
+    },
+    {
+      "id": "hide_ignored",
+      "input": {
+        "mode": "hide",
+        "always_hidden": false,
+        "ignored": true
+      },
+      "expected": {
+        "mode": "hide",
+        "visibility": null
+      }
+    },
+    {
+      "id": "hide_plain",
+      "input": {
+        "mode": "hide",
+        "always_hidden": false,
+        "ignored": false
+      },
+      "expected": {
+        "mode": "hide",
+        "visibility": "normal"
+      }
+    },
+    {
+      "id": "show_ignored",
+      "input": {
+        "mode": "show",
+        "always_hidden": false,
+        "ignored": true
+      },
+      "expected": {
+        "mode": "show",
+        "visibility": "normal"
+      }
+    },
+    {
+      "id": "show_plain",
+      "input": {
+        "mode": "show",
+        "always_hidden": false,
+        "ignored": false
+      },
+      "expected": {
+        "mode": "show",
+        "visibility": "normal"
+      }
+    },
+    {
+      "id": "unknown_mode_is_dim",
+      "input": {
+        "mode": "bogus",
+        "always_hidden": false,
+        "ignored": true
+      },
+      "expected": {
+        "mode": "dim",
+        "visibility": "dim"
+      }
+    },
+    {
+      "id": "mode_trimmed_lower_case",
+      "input": {
+        "mode": " Show ",
+        "always_hidden": false,
+        "ignored": true
+      },
+      "expected": {
+        "mode": "show",
+        "visibility": "normal"
+      }
+    },
+    {
+      "id": "empty_mode",
+      "input": {
+        "mode": "",
+        "always_hidden": false,
+        "ignored": true
+      },
+      "expected": {
+        "mode": "dim",
+        "visibility": "dim"
+      }
+    },
+    {
+      "id": "null_mode",
+      "input": {
+        "mode": null,
+        "always_hidden": false,
+        "ignored": true
+      },
+      "expected": {
+        "mode": "dim",
+        "visibility": "dim"
+      }
+    },
+    {
+      "id": "number_mode",
+      "input": {
+        "mode": 1,
+        "always_hidden": false,
+        "ignored": true
+      },
+      "expected": {
+        "mode": "dim",
+        "visibility": "dim"
+      }
+    },
+    {
+      "id": "bool_mode",
+      "input": {
+        "mode": true,
+        "always_hidden": false,
+        "ignored": true
+      },
+      "expected": {
+        "mode": "dim",
+        "visibility": "dim"
+      }
+    },
+    {
+      "id": "always_hidden_dim",
+      "input": {
+        "mode": "dim",
+        "always_hidden": true,
+        "ignored": false
+      },
+      "expected": {
+        "mode": "dim",
+        "visibility": null
+      }
+    },
+    {
+      "id": "always_hidden_hide",
+      "input": {
+        "mode": "hide",
+        "always_hidden": true,
+        "ignored": false
+      },
+      "expected": {
+        "mode": "hide",
+        "visibility": null
+      }
+    },
+    {
+      "id": "always_hidden_show",
+      "input": {
+        "mode": "show",
+        "always_hidden": true,
+        "ignored": false
+      },
+      "expected": {
+        "mode": "show",
+        "visibility": null
+      }
+    }
+  ]
+}

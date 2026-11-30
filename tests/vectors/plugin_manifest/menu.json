@@ -1,0 +1,400 @@
+{
+  "description": "Menu specs. spec + contributions → the merged spec: entries go (after one separator per menu) to the top-level menu with that caption (& and case ignored) or to a new menu before Preferences and Help. spec alone → order_menus: Preferences and Help moved to the end, everything else in its order.",
+  "cases": [
+    {
+      "id": "into_existing_menu",
+      "input": {
+        "spec": [
+          {
+            "caption": "&File",
+            "children": [
+              {
+                "command": "file.save"
+              }
+            ]
+          },
+          {
+            "caption": "&Edit",
+            "children": [
+              {
+                "command": "edit.undo"
+              }
+            ]
+          },
+          {
+            "caption": "&Preferences",
+            "children": []
+          },
+          {
+            "caption": "&Help",
+            "children": [
+              {
+                "command": "help.about"
+              }
+            ]
+          }
+        ],
+        "contributions": [
+          {
+            "menu": "Edit",
+            "command": "demo.a"
+          },
+          {
+            "menu": "edit",
+            "command": "demo.b",
+            "args": {
+              "x": 1
+            },
+            "caption": "B"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "caption": "&File",
+          "children": [
+            {
+              "command": "file.save"
+            }
+          ]
+        },
+        {
+          "caption": "&Edit",
+          "children": [
+            {
+              "command": "edit.undo"
+            },
+            "-",
+            {
+              "command": "demo.a"
+            },
+            {
+              "command": "demo.b",
+              "args": {
+                "x": 1
+              },
+              "caption": "B"
+            }
+          ]
+        },
+        {
+          "caption": "&Preferences",
+          "children": []
+        },
+        {
+          "caption": "&Help",
+          "children": [
+            {
+              "command": "help.about"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "new_menu_before_tail",
+      "description": "A new menu gets no separator",
+      "input": {
+        "spec": [
+          {
+            "caption": "&File",
+            "children": [
+              {
+                "command": "file.save"
+              }
+            ]
+          },
+          {
+            "caption": "&Edit",
+            "children": [
+              {
+                "command": "edit.undo"
+              }
+            ]
+          },
+          {
+            "caption": "&Preferences",
+            "children": []
+          },
+          {
+            "caption": "&Help",
+            "children": [
+              {
+                "command": "help.about"
+              }
+            ]
+          }
+        ],
+        "contributions": [
+          {
+            "menu": "Demo",
+            "command": "demo.a"
+          },
+          {
+            "menu": "Demo",
+            "command": "demo.b"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "caption": "&File",
+          "children": [
+            {
+              "command": "file.save"
+            }
+          ]
+        },
+        {
+          "caption": "&Edit",
+          "children": [
+            {
+              "command": "edit.undo"
+            }
+          ]
+        },
+        {
+          "caption": "Demo",
+          "children": [
+            {
+              "command": "demo.a"
+            },
+            {
+              "command": "demo.b"
+            }
+          ]
+        },
+        {
+          "caption": "&Preferences",
+          "children": []
+        },
+        {
+          "caption": "&Help",
+          "children": [
+            {
+              "command": "help.about"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "new_menu_without_tail",
+      "input": {
+        "spec": [
+          {
+            "caption": "&File",
+            "children": []
+          }
+        ],
+        "contributions": [
+          {
+            "menu": "Tools",
+            "command": "demo.a"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "caption": "&File",
+          "children": []
+        },
+        {
+          "caption": "Tools",
+          "children": [
+            {
+              "command": "demo.a"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "no_contributions",
+      "input": {
+        "spec": [
+          {
+            "caption": "&File",
+            "children": [
+              {
+                "command": "file.save"
+              }
+            ]
+          },
+          {
+            "caption": "&Edit",
+            "children": [
+              {
+                "command": "edit.undo"
+              }
+            ]
+          },
+          {
+            "caption": "&Preferences",
+            "children": []
+          },
+          {
+            "caption": "&Help",
+            "children": [
+              {
+                "command": "help.about"
+              }
+            ]
+          }
+        ],
+        "contributions": []
+      },
+      "expected": [
+        {
+          "caption": "&File",
+          "children": [
+            {
+              "command": "file.save"
+            }
+          ]
+        },
+        {
+          "caption": "&Edit",
+          "children": [
+            {
+              "command": "edit.undo"
+            }
+          ]
+        },
+        {
+          "caption": "&Preferences",
+          "children": []
+        },
+        {
+          "caption": "&Help",
+          "children": [
+            {
+              "command": "help.about"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "order_tail_last",
+      "input": {
+        "spec": [
+          {
+            "caption": "&Help"
+          },
+          {
+            "caption": "&File"
+          },
+          {
+            "caption": "preferences"
+          },
+          {
+            "caption": "&View"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "caption": "&File"
+        },
+        {
+          "caption": "&View"
+        },
+        {
+          "caption": "preferences"
+        },
+        {
+          "caption": "&Help"
+        }
+      ]
+    },
+    {
+      "id": "order_already_sorted",
+      "input": {
+        "spec": [
+          {
+            "caption": "&File",
+            "children": [
+              {
+                "command": "file.save"
+              }
+            ]
+          },
+          {
+            "caption": "&Edit",
+            "children": [
+              {
+                "command": "edit.undo"
+              }
+            ]
+          },
+          {
+            "caption": "&Preferences",
+            "children": []
+          },
+          {
+            "caption": "&Help",
+            "children": [
+              {
+                "command": "help.about"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "caption": "&File",
+          "children": [
+            {
+              "command": "file.save"
+            }
+          ]
+        },
+        {
+          "caption": "&Edit",
+          "children": [
+            {
+              "command": "edit.undo"
+            }
+          ]
+        },
+        {
+          "caption": "&Preferences",
+          "children": []
+        },
+        {
+          "caption": "&Help",
+          "children": [
+            {
+              "command": "help.about"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "order_ignores_non_objects",
+      "input": {
+        "spec": [
+          "-",
+          {
+            "caption": "Help"
+          },
+          {
+            "caption": "Edit"
+          }
+        ]
+      },
+      "expected": [
+        "-",
+        {
+          "caption": "Edit"
+        },
+        {
+          "caption": "Help"
+        }
+      ]
+    }
+  ]
+}

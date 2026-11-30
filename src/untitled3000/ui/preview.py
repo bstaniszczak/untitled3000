@@ -194,7 +194,7 @@ class MarkdownPreview(wx.Panel):
     def _on_message(self, evt: Any) -> None:
         try:
             msg = json.loads(evt.GetString())
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return
         kind = msg.get("type")
         if kind == "ready":

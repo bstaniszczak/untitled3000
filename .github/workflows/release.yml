@@ -6,8 +6,9 @@
 # * workflow_dispatch (dry run): the same builds and self-tests, the packages as workflow
 #   artifacts (kept for a few days) - never publishes anything.
 #
-# Release builds only: no per-push CI, the tests run locally (docs/dev/packaging.md,
-# "Releases"). Every action is pinned to a commit SHA (the comment names its release).
+# Release builds only (docs/dev/packaging.md, "Releases"); the test suite is the Tests
+# workflow (tests.yml), which also runs on the tag (macOS). Every action is pinned to a
+# commit SHA (the comment names its release).
 name: Release
 
 on:
@@ -30,7 +31,7 @@ concurrency:
 
 env:
   UV_VERSION: "0.13.10"
-  UV_PYTHON: "3.12"
+  UV_PYTHON: "3.15"  # the editor's own Python (= .python-version)
 
 defaults:
   run:

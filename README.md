@@ -9,7 +9,7 @@
 *Lightweight by design. Powerful by accident.*
 
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Python](https://img.shields.io/badge/Python-3.12-blue)
+![Python](https://img.shields.io/badge/Python-3.15-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 ![Electron](https://img.shields.io/badge/Electron-absolutely%20not-orange)
 ![Status](https://img.shields.io/badge/status-ambitiously%20unfinished-yellow)
@@ -310,7 +310,7 @@ For additional information, updates and removal instructions, see [Installing an
 
 For those who prefer to inspect the machinery before starting the engine.
 
-You'll need [uv](https://docs.astral.sh/uv/), which can also obtain Python 3.12 for you.
+You'll need [uv](https://docs.astral.sh/uv/), which can also obtain Python 3.15 for you.
 
 ```bash
 git clone https://github.com/mstaniszczak/untitled3000.git
@@ -329,7 +329,8 @@ uv run untitled3000 path/to/folder-or-file
 Run the tests:
 
 ```bash
-uv run pytest
+uv run pytest           # the logic tests (no windows)
+uv run pytest -m gui    # the GUI tests (they open windows)
 ```
 
 Because optimism is not a testing strategy.

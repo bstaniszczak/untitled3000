@@ -144,7 +144,7 @@ def _deprecated(d: Mapping[str, Any]) -> bool:
 def _kind(d: Mapping[str, Any]) -> int:
     try:
         return int(d.get("kind", SymbolKind.VARIABLE))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return SymbolKind.VARIABLE
 
 
@@ -497,7 +497,7 @@ def python_outline(text: str) -> list[Symbol]:
     """Outline of Python source (``ast``; regex scan when the source does not parse)."""
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):  # ValueError: source contains null bytes
+    except SyntaxError, ValueError:  # ValueError: source contains null bytes
         nodes = _regex_outline(text)
     else:
         nodes = _Outline(text).body(tree.body, "module")

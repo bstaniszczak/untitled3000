@@ -1,0 +1,89 @@
+{
+  "description": "The position right after text inserted at pos. Positions are (0-based line, UTF-8 byte column) — col_utf8 — and offsets are UTF-8 byte offsets into the whole text (offset_utf8); \\n, \\r\\n and \\r break lines, a trailing break starts a last, empty line.",
+  "cases": [
+    {
+      "id": "two_bytes",
+      "input": {
+        "pos": {
+          "line": 2,
+          "col_utf8": 3
+        },
+        "text": "ł"
+      },
+      "expected": {
+        "line": 2,
+        "col_utf8": 5
+      }
+    },
+    {
+      "id": "crlf_then_multibyte",
+      "input": {
+        "pos": {
+          "line": 2,
+          "col_utf8": 3
+        },
+        "text": "a\r\nbę"
+      },
+      "expected": {
+        "line": 3,
+        "col_utf8": 3
+      }
+    },
+    {
+      "id": "lf",
+      "input": {
+        "pos": {
+          "line": 0,
+          "col_utf8": 0
+        },
+        "text": "\n"
+      },
+      "expected": {
+        "line": 1,
+        "col_utf8": 0
+      }
+    },
+    {
+      "id": "cr",
+      "input": {
+        "pos": {
+          "line": 0,
+          "col_utf8": 0
+        },
+        "text": "a\rb"
+      },
+      "expected": {
+        "line": 1,
+        "col_utf8": 1
+      }
+    },
+    {
+      "id": "empty",
+      "input": {
+        "pos": {
+          "line": 4,
+          "col_utf8": 7
+        },
+        "text": ""
+      },
+      "expected": {
+        "line": 4,
+        "col_utf8": 7
+      }
+    },
+    {
+      "id": "emoji",
+      "input": {
+        "pos": {
+          "line": 0,
+          "col_utf8": 1
+        },
+        "text": "😀"
+      },
+      "expected": {
+        "line": 0,
+        "col_utf8": 5
+      }
+    }
+  ]
+}

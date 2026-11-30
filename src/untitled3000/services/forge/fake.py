@@ -753,7 +753,7 @@ class _Lock:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 os.close(fd)
                 return
-            except (FileExistsError, PermissionError):
+            except FileExistsError, PermissionError:
                 # Windows: PermissionError while the last holder's unlink is still pending
                 time.sleep(0.005)
         raise TimeoutError("fake cli lock")
@@ -916,7 +916,7 @@ def _next_response(state: dict[str, Any], state_path: Path, idx: int) -> dict[st
         counters_path = state_path.with_suffix(".counters.json")
         try:
             counters = json.loads(counters_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             counters = {}
         key = f"{route['key']}#{json.dumps(route.get('vars'), sort_keys=True)}"
         key += f"#{json.dumps(route.get('body'), sort_keys=True)}#{len(state['routes']) - idx}"
@@ -936,7 +936,7 @@ def main(argv: list[str]) -> int:
     try:
         if not sys.stdin.isatty():
             stdin_text = sys.stdin.buffer.read().decode("utf-8")
-    except (OSError, ValueError):
+    except OSError, ValueError:
         stdin_text = ""
     record: dict[str, Any] = {
         "argv": args,

@@ -126,7 +126,7 @@ class ConsolePane(wx.Panel):
     def max_lines(self) -> int:
         try:
             return int(self.bridge.setting("console_max_lines", 10000))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return 10000
 
     def output(self, category: str, text: str) -> None:

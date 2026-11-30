@@ -132,6 +132,29 @@ def format_keys(keys: Iterable[str], *, mac: bool | None = None) -> str:
     return (" " if mac else ", ").join(format_key(k, mac=mac) for k in keys)
 
 
+def key_label(*keys: str, mac: bool | None = None) -> str:
+    """A shortcut written in the keymap format, labelled for this platform — for hints and
+    tooltips that name a key: ``key_label("alt+r")`` → ``Alt+R``, on macOS ``⌥R``; several
+    keys are a chord (``key_label("ctrl+k", "ctrl+o")`` → ``Ctrl+K, Ctrl+O`` / ``⌘K ⌘O``)."""
+    return format_keys([normalize_key(k) for k in keys], mac=mac)
+
+
+def shortcut(
+    keymap: Keymap | None,
+    command: str,
+    args: Mapping[str, Any] | None = None,
+    *,
+    fallback: Iterable[str] = (),
+    mac: bool | None = None,
+) -> str:
+    """The label of the key bound to ``command`` (the user's key map included), else of
+    ``fallback`` (keymap-format keys), else ``""``."""
+    keys = keymap.keys_for(command, args) if keymap is not None else None
+    if not keys:
+        keys = tuple(normalize_key(k) for k in fallback)
+    return format_keys(keys, mac=mac) if keys else ""
+
+
 @dataclass(frozen=True)
 class Binding:
     keys: tuple[str, ...]

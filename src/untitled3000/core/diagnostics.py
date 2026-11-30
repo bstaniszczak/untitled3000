@@ -96,7 +96,7 @@ class Diagnostic:
 def _severity(v: Any) -> Severity:
     try:
         return Severity(int(v))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return Severity.ERROR
 
 
@@ -176,7 +176,7 @@ def _display_path(uri: str) -> str:
     if is_file_uri(uri):
         try:
             return uri_to_path(uri)
-        except (ValueError, UnicodeDecodeError):
+        except ValueError, UnicodeDecodeError:
             return uri
     return uri
 

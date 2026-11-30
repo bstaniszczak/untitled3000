@@ -97,7 +97,7 @@ def uri_key(uri: str, *, windows: bool = IS_WINDOWS) -> str:
         return uri
     try:
         p = uri_to_path(uri, windows=windows)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         return uri
     if windows:
         p = os.path.normpath(p) if IS_WINDOWS else p

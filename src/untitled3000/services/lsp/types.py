@@ -469,7 +469,7 @@ class WorkspaceSymbolParams(TypedDict):
 class SignatureHelpParams(TypedDict):
     textDocument: TextDocumentIdentifier
     position: Position
-    context: NotRequired["SignatureHelpContext"]
+    context: NotRequired[SignatureHelpContext]
 
 
 class CancelParams(TypedDict):
@@ -594,7 +594,7 @@ class DocumentSymbol(TypedDict):
     deprecated: NotRequired[bool]
     range: Range
     selectionRange: Range
-    children: NotRequired[list["DocumentSymbol"]]
+    children: NotRequired[list[DocumentSymbol]]
 
 
 class SymbolInformation(TypedDict):

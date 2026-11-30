@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -19,12 +20,16 @@ DATA = package_data_dir()
 
 
 # -- locating and indexing ---------------------------------------------------------------------
-def test_candidate_folders_per_platform(tmp_path: Path) -> None:
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows folders (built with the native Path)")
+def test_candidate_folders_on_windows(tmp_path: Path) -> None:
     env = {"APPDATA": "C:\\Users\\me\\AppData\\Roaming", "ProgramFiles": "C:\\Program Files"}
     win = resources.candidate_data_dirs(env, "win32", tmp_path)
     assert win[0] == Path("C:\\Users\\me\\AppData\\Roaming\\Sublime Text")
     assert win[1].name == "Sublime Text 3"
     assert resources.candidate_app_dirs(env, "win32")[0] == Path("C:\\Program Files\\Sublime Text")
+
+
+def test_candidate_folders_per_platform(tmp_path: Path) -> None:
     linux = resources.candidate_data_dirs({}, "linux", tmp_path)
     assert linux[0] == tmp_path / ".config" / "sublime-text"
     xdg = resources.candidate_data_dirs({"XDG_CONFIG_HOME": str(tmp_path / "x")}, "linux", tmp_path)
@@ -258,9 +263,11 @@ def test_keymap_plan(env: dict[str, Any]) -> None:
 
 
 def test_keymap_plan_for_another_platform_and_missing_files(env: dict[str, Any]) -> None:
-    plan = build(env, parts=["keymap"], platform="Linux")
+    # the fake install has Windows' keymap and this platform's: ask for a third one
+    other = next(p for p in ("Linux", "OSX") if p != resources.platform_name())
+    plan = build(env, parts=["keymap"], platform=other)
     assert plan.is_empty
-    assert any("Default (Linux).sublime-keymap" in n for n in plan.notes)
+    assert any(f"Default ({other}).sublime-keymap" in n for n in plan.notes)
 
 
 def test_color_scheme_plan_activates_the_theme(env: dict[str, Any]) -> None:

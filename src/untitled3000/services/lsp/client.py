@@ -300,7 +300,7 @@ class LanguageClient:
                     line = raw.decode("utf-8", "replace")
                     self._stderr.append(line)
                     log.debug("%s stderr: %s", self.name, line)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             pass
 
     def _dispatch(self, ev: jsonrpc.Event) -> None:

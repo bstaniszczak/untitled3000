@@ -9,6 +9,7 @@ import wx
 import wx.stc as stc
 
 from untitled3000.core.find import FindError, FindQuery, Match, find_all, next_match, replace_all
+from untitled3000.core.keymap import key_label
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
 
@@ -54,21 +55,23 @@ class FindPanel(wx.Panel):
             b.Bind(wx.EVT_TOGGLEBUTTON, lambda e: self.refresh())
             return b
 
-        self.regex = toggle(".*", "Regular expression (Alt+R)")
-        self.case = toggle("Aa", "Case sensitive (Alt+C)")
-        self.word = toggle("“w”", "Whole word (Alt+W)")
-        self.in_sel = toggle("[ ]", "In selection (Alt+S)")
+        self.regex = toggle(".*", f"Regular expression ({key_label('alt+r')})")
+        self.case = toggle("Aa", f"Case sensitive ({key_label('alt+c')})")
+        self.word = toggle("“w”", f"Whole word ({key_label('alt+w')})")
+        self.in_sel = toggle("[ ]", f"In selection ({key_label('alt+s')})")
         self.find_text = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
         self.find_text.SetHint("Find")
         self.replace_text = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
         self.replace_text.SetHint("Replace")
         self.info = wx.StaticText(self, label="", size=(110, -1), style=wx.ST_NO_AUTORESIZE)
         btn_prev = wx.Button(self, label="Prev", style=wx.BU_EXACTFIT)
-        btn_prev.SetToolTip("Previous match (Shift+Enter, Shift+F3)")
+        btn_prev.SetToolTip(
+            f"Previous match ({key_label('shift+enter')} / {key_label('shift+f3')})"
+        )
         btn_next = wx.Button(self, label="Find", style=wx.BU_EXACTFIT)
-        btn_next.SetToolTip("Next match (Enter, F3)")
+        btn_next.SetToolTip(f"Next match ({key_label('enter')} / {key_label('f3')})")
         btn_all = wx.Button(self, label="Find All", style=wx.BU_EXACTFIT)
-        btn_all.SetToolTip("Select every match as multiple selections (Alt+Enter)")
+        btn_all.SetToolTip(f"Select every match as multiple selections ({key_label('alt+enter')})")
         self.btn_replace = wx.Button(self, label="Replace", style=wx.BU_EXACTFIT)
         self.btn_replace_all = wx.Button(self, label="Replace All", style=wx.BU_EXACTFIT)
         btn_close = wx.Button(self, label="✕", size=(28, -1), style=wx.BU_EXACTFIT)

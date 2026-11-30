@@ -110,7 +110,7 @@ def run_script(native: object, script: str) -> bool:
     """Run ``script`` in the web view ``native``; False → use ``WebView.RunScriptAsync``."""
     try:
         handle = int(native)  # pyright: ignore[reportArgumentType]  (sip.voidptr)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     if not handle:
         return False
@@ -120,6 +120,6 @@ def run_script(native: object, script: str) -> bool:
             return _run_gtk(handle, data)
         if sys.platform == "darwin":
             return _run_mac(handle, data)
-    except (OSError, AttributeError, ctypes.ArgumentError):
+    except OSError, AttributeError, ctypes.ArgumentError:
         log.debug("direct script call failed; falling back to wx", exc_info=True)
     return False

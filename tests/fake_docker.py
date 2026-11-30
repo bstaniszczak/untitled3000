@@ -39,13 +39,45 @@ def _key(args: list[str]) -> str:
     return " ".join(["compose", *rest])
 
 
+_LOCK_AT = 1 << 30  # far past any call log
+
+
+def append_line(path: str, line: str) -> None:
+    """Append one line, safe against the other fake processes writing at the same time.
+
+    Windows appends by seeking to the end and then writing, so two processes could write at
+    the same offset and leave a torn line; there a byte far past the data is locked around
+    the write (Windows allows locks beyond the end of a file), so readers are never blocked."""
+    data = (line + "\n").encode("utf-8")
+    with open(path, "ab") as f:
+        if sys.platform != "win32":
+            f.write(data)  # O_APPEND: one small write is atomic
+            return
+        import msvcrt
+
+        f.seek(_LOCK_AT)
+        msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)  # retries for ~10 s
+        try:
+            f.write(data)  # "ab": always at the end, wherever the position is
+            f.flush()
+        finally:
+            f.seek(_LOCK_AT)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def read_lines(path: Path) -> list[str]:
+    """The complete lines (a line still being written has no newline yet)."""
+    if not path.exists():
+        return []
+    return path.read_text(encoding="utf-8").split("\n")[:-1]
+
+
 def main(argv: list[str]) -> int:
     state = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
     args = argv[1:]
     calls = state.get("calls")
     if calls:
-        with open(calls, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"args": args}) + "\n")
+        append_line(calls, json.dumps({"args": args}))
     resp = state.get("responses", {}).get(_key(args))
     if resp is None:
         sys.stderr.write(f"unknown command: docker {' '.join(args)}\n")

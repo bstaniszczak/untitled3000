@@ -279,7 +279,8 @@ def test_pane_stage_unstage_discard_files(u3k, repo: Path, monkeypatch) -> None:
     pane.select([pane.file_item("changes", "a.txt"), pane.file_item("untracked", "u.txt")])
     pane.act("discard")
     assert "DELETE" in answers[-1] and "u.txt" in answers[-1]
-    assert pump(lambda: (repo / "a.txt").read_text() == TEXT and not (repo / "u.txt").exists())
+    # git rewrites the file (delete + rename): it can be missing / locked for a moment
+    assert pump(lambda: _read(repo / "a.txt") == TEXT and not (repo / "u.txt").exists())
     assert pump(lambda: not pane.files("changes") and not pane.files("untracked"))
 
 
