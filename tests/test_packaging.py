@@ -141,6 +141,15 @@ def test_installer_identity_is_fixed() -> None:
     assert f'#define AppMutexName "{platform.APP_MUTEX}"' in text
 
 
+def test_installer_does_not_pass_redirection_guard_to_the_editor() -> None:
+    """Inno Setup 6.7+ enables RedirectionGuard in Setup by default and, without elevation,
+    every program Setup starts inherits it — the editor from "Launch Untitled 3000" could
+    then not follow the user's junctions (a project .venv's uv launcher → uv's Python link:
+    "uv trampoline failed to spawn Python child process"). It must stay off."""
+    setup = _iss_sections()["setup"]
+    assert "RedirectionGuard=no" in setup
+
+
 def test_development_version_spellings() -> None:
     v = _versions().parse("0.2.0.dev0")  # PEP 440, the version between releases
     assert v.fields() == {

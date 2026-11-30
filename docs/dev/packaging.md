@@ -170,6 +170,15 @@ scopes would be two installations), Start-menu entry, optional desktop icon, opt
 an editor runs (`platform.announce_running()` holds the mutex); `[Code]` compares the
 installed `DisplayVersion` (semver, pre-releases before releases) and refuses downgrades.
 `tests/test_packaging.py` checks that the script deletes nothing outside `{app}`.
+`RedirectionGuard=no`: Inno Setup 6.7+ turns Windows' RedirectionGuard on for Setup by
+default, and a Setup that did not elevate (ours never does) passes it on to every program it
+starts — the editor from *Launch Untitled 3000* included. No process can turn it off again,
+and everything the editor starts inherits it, so no junction made by the user can be
+followed: a project `.venv`'s basedpyright died at once (uv's launcher → the venv's
+`python.exe` → `…\uv\python\cpython-3.x-…`, a junction: *"uv trampoline failed to spawn
+Python child process / entity not found (os error 2)"*), and so would terminals, tasks or
+the debugger on such paths. The editor logs a warning when it starts with the guard
+(`platform.redirection_guard()`).
 
 **Smoke test** `smoke_windows.ps1 -Setup <vN> [-UpgradeSetup <vN+1>]` (refuses to run when the
 editor is already installed for the user): silent per-user install into a temp folder →

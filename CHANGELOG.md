@@ -8,6 +8,17 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Fixed
+- **Windows: a project's own `.venv` language server works again in an editor started by
+  the installer.** Started from the setup's last page (*Launch Untitled 3000*), the editor
+  inherited Windows' RedirectionGuard from the setup (Inno Setup 6.7+ turns it on), so
+  nothing it started could follow a junction the user made — basedpyright from a uv-made
+  `.venv` died at once (*"uv trampoline failed to spawn Python child process … entity not
+  found (os error 2)"*: uv's Pythons are reached through such a junction), with no Problems
+  and no Outline. The setup no longer turns RedirectionGuard on; an editor that still starts
+  with it (from another program that has it) says so in its log. Editors started from the
+  Start menu were not affected — restart a running one from there.
+
 ### Added
 - **Plugins can format a file as it is saved** (save participants): before a file is
   written, the save participants of the installed plugins for that kind of file (e.g. isort,
