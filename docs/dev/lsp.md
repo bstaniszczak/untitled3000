@@ -15,7 +15,7 @@ Everything lives in `src/untitled3000/services/lsp/` and is wx-free.
 | `uris.py` | `file:` URI ↔ path, `uri_key` (one key for every spelling) | — |
 | `documents.py` | `DocumentMirror`: text copy fed with Scintilla edits; `Change.range(encoding)` | positions |
 | `convert.py` | position (and URI) conversion of every shape we use, normalisation of results | types, positions |
-| `globs.py` | LSP glob patterns (watched files) | — |
+| `globs.py` | LSP glob patterns (watched files), case-insensitive on Windows | `core/globs.py` (the pattern syntax) |
 | `servers.py` | `ServerSpec`, command resolution, `specs_from_settings`, `workspace/configuration` lookup, clangd options / `effective_command`, `wire_language_id` | `core/toolchain.py`, `core/cpp.py` |
 | `client.py` | `LanguageClient`: one server process (spawn, initialize, read loop, stderr drain, built-in server requests, shutdown) | jsonrpc, capabilities |
 | `events.py` | event dataclasses for the UI sink | types |

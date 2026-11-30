@@ -963,6 +963,73 @@ def view_scroll_clamp_line(inp: dict[str, Any]) -> Any:
     return clamp_line(inp["line"], inp["count"])
 
 
+# ------------------------------------------------------------------------------ providers
+
+
+def providers_selector(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.providers import make_selector, selector_matches
+
+    try:
+        sel = make_selector(inp["syntaxes"], inp["globs"])
+    except TypeError:
+        return {"error": "type"}
+    except ValueError:
+        return {"error": "value"}
+    return selector_matches(
+        sel,
+        syntax=inp["syntax"],
+        path=inp["path"],
+        root=inp["root"],
+        case_sensitive=inp["case_sensitive"],
+    )
+
+
+def providers_hover(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.providers import HoverPart, merge_hovers
+
+    parts = [HoverPart(p["plugin"], p["text"], p["label"], p["seq"]) for p in inp["parts"]]
+    return merge_hovers(inp["lsp"], parts)
+
+
+def providers_targets(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.providers import Target, merge_targets
+
+    def target(d: Mapping[str, Any]) -> Target:
+        return Target(d["path"], d["line"], d["column"], d["title"], d["plugin"], d["seq"])
+
+    merged = merge_targets(
+        [target(t) for t in inp["lsp"]],
+        [target(t) for t in inp["plugins"]],
+        case_sensitive=inp["case_sensitive"],
+    )
+    return [
+        {
+            "path": t.path,
+            "line": t.line,
+            "column": t.column,
+            "title": t.title,
+            "plugin": t.plugin,
+            "seq": t.seq,
+        }
+        for t in merged
+    ]
+
+
+def providers_stale(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.providers import Stamp, is_stale
+
+    return is_stale(Stamp(**inp["start"]), Stamp(**inp["now"]))
+
+
+def providers_timeout(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.providers import check_timeout
+
+    try:
+        return check_timeout(inp["value"])
+    except ValueError:
+        return {"error": "value"}
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -1039,6 +1106,11 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_context/keys": plugin_context_keys,
     "view_scroll/first_row": view_scroll_first_row,
     "view_scroll/clamp_line": view_scroll_clamp_line,
+    "providers/selector": providers_selector,
+    "providers/hover": providers_hover,
+    "providers/targets": providers_targets,
+    "providers/stale": providers_stale,
+    "providers/timeout": providers_timeout,
 }
 
 

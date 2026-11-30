@@ -47,6 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
 
 __all__ = [
@@ -57,12 +58,16 @@ __all__ = [
     "CommandKind",
     "Commands",
     "ContextValue",
+    "DefinitionProvider",
     "Disposable",
     "Environment",
     "Event",
     "EventName",
     "Events",
     "HighlightStyle",
+    "Hover",
+    "HoverProvider",
+    "Location",
     "Logger",
     "PluginContext",
     "QuickItem",
@@ -766,6 +771,62 @@ class PluginContext(abc.ABC):
         * The handlers of all plugins run in registration order; the first that returns
           ``True`` wins. It runs on the GUI thread for each character: return at once (no
           I/O, no waiting). An exception goes to the Plugins log and the text is inserted.
+        """
+
+    # -- API 1.2: providers
+    @abc.abstractmethod
+    def hover_provider(
+        self,
+        fn: HoverProvider,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        timeout: float = 1.0,
+    ) -> Disposable:
+        """Contribute **hover** text: ``fn(view, pos)`` returns a :class:`Hover` (Markdown)
+        or None for the character offset ``pos`` — where the mouse rests, or the caret for
+        *LSP: Show Hover Info*. Shown with the language server's hover (the server's first,
+        then the plugins' by plugin name, each under a header when there are several), also
+        in files without a language server. Added to the plugin's subscriptions; added in
+        API 1.2.0.
+
+        * ``syntaxes`` (syntax ids, ``["python", "html"]``) and ``globs`` (``["*.html"]``,
+          ``["templates/**/*.html"]``: a glob with ``/`` is relative to the project root;
+          ``**/`` matches anywhere) choose the files; None = no restriction, both = both
+          must hold. The mouse is watched only in tabs some provider applies to.
+        * It is called on the GUI thread: return at once. For slow work (a request, a
+          query) return an **awaitable** — a coroutine runs on the editor's asyncio loop,
+          not the GUI thread, so it must not call this API: read what you need from
+          ``view`` first, then return the coroutine. A synchronous call over 50 ms is
+          noted in the Plugins log.
+        * ``timeout`` (seconds): a provider that takes longer is cancelled and skipped, as
+          is one that raises or returns something else than a :class:`Hover` or None —
+          noted in the Plugins log, never shown as an error. An answer that arrives after
+          the mouse or the caret moved, or the text changed, is dropped.
+        * A bad ``syntaxes`` / ``globs`` / ``timeout`` raises ``TypeError`` /
+          ``ValueError``.
+        """
+
+    @abc.abstractmethod
+    def definition_provider(
+        self,
+        fn: DefinitionProvider,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        timeout: float = 2.0,
+    ) -> Disposable:
+        """Contribute **go-to-definition** targets: ``fn(view, pos)`` returns a list of
+        :class:`Location` (or None / ``[]``: nothing here) for the character offset ``pos``
+        at the caret. *LSP: Go to Definition* (F12, the editor's context menu) merges them
+        with the language server's — also in files without one: the server's first, then
+        the plugins' by plugin name; the same file and line once. One target is opened at
+        once, several are listed (with their titles), none says so. Added to the plugin's
+        subscriptions; added in API 1.2.0.
+
+        ``syntaxes``, ``globs``, ``timeout``, awaitables, errors and stale answers: as for
+        :meth:`hover_provider` (an answer is dropped when the caret moved, the tab changed
+        or the text was edited meanwhile).
         """
 
 

@@ -277,10 +277,10 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `lsp.format_document` | LSP: Format Document | `Alt+Shift+F` |  | text | Format the whole file with the language server's formatter (e.g. ruff for Python). |
 | `lsp.format_selection` | LSP: Format Selection |  |  | text | Format only the selected lines (the whole file without a selection). |
 | `lsp.goto_declaration` | LSP: Go to Declaration |  |  | text | Jump to the declaration of the symbol at the caret (where the server distinguishes it from the definition). |
-| `lsp.goto_definition` | LSP: Go to Definition | `F12` |  | text | Jump to where the symbol at the caret is defined (several places → a list with preview). |
+| `lsp.goto_definition` | LSP: Go to Definition | `F12` |  | text | Jump to where the symbol at the caret is defined (several places → a list with preview). Plugins' definition providers add their targets — also in files without a language server. |
 | `lsp.goto_implementation` | LSP: Go to Implementation | `Ctrl+F12` |  | text | Jump to the implementations of the symbol at the caret (e.g. of an abstract method). |
 | `lsp.goto_type_definition` | LSP: Go to Type Definition |  |  | text | Jump to the definition of the type of the symbol at the caret. |
-| `lsp.hover` | LSP: Show Hover Info | `Ctrl+K, Ctrl+I` |  | text | Show the type / documentation of the symbol at the caret and any problem there (the same appears when the mouse rests over code; `lsp.hover_delay_ms`). |
+| `lsp.hover` | LSP: Show Hover Info | `Ctrl+K, Ctrl+I` |  | text | Show the type / documentation of the symbol at the caret and any problem there (the same appears when the mouse rests over code; `lsp.hover_delay_ms`). Plugins' hover providers add their text — also in files without a language server. |
 | `lsp.next_problem` | LSP: Next Problem | `F8` |  | window | Move to the next error / warning in this file, then in the next file with problems. |
 | `lsp.prev_problem` | LSP: Previous Problem | `Shift+F8` |  | window | Move to the previous error / warning (wraps to the previous file with problems). |
 | `lsp.rename` | LSP: Rename Symbol… | `F2` |  | text | Rename the symbol at the caret everywhere it is used: open tabs change as one undo step each, other files are edited on disk. |

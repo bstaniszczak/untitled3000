@@ -133,7 +133,11 @@ participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environm
 menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-110)),
 `on_text_input(handler, *, when=None) -> Disposable` (1.1.0, [typed text](#typed-text-the-key-map-cannot-express-api-110)),
 `environment -> Environment` (1.1.0,
-[Python packages](#python-packages-requires-env)).
+[Python packages](#python-packages-requires-env)),
+`hover_provider(fn, *, syntaxes=None, globs=None, timeout=1.0)` /
+`definition_provider(fn, *, syntaxes=None, globs=None, timeout=2.0) -> Disposable` (1.2.0,
+[hover and definition providers](#hover-and-definition-providers-api-120); values
+`Hover(markdown, region=None)`, `Location(path, line, column=0, title=None)`).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -448,6 +452,84 @@ def half_page_down(view: api.View, cursor_line: int, count: int = 1) -> int:
     first, last = view.visible_lines()
     return min(max(target, first), last)           # the line to put the cursor on
 ```
+
+### Hover and definition providers (API 1.2.0)
+
+Two functions put your knowledge next to the language servers': what shows in the **hover
+tip** (the mouse resting over text, or *LSP: Show Hover Info*, Ctrl+K Ctrl+I) and where
+**Go to Definition** (F12, the editor's context menu) goes. Both work in files without a
+language server too.
+
+```python
+import re
+from untitled3000 import api
+
+ISSUE = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
+
+
+def activate(ctx: api.PluginContext) -> None:
+    def hover(view: api.View, pos: int) -> api.Hover | None:
+        line = view.line_region(view.line_of(pos))           # GUI thread: read what you need
+        text = view.substr(line)
+        for m in ISSUE.finditer(text):
+            if line.begin + m.start() <= pos <= line.begin + m.end():
+                key = m.group()
+                region = api.Region(line.begin + m.start(), line.begin + m.end())
+
+                async def fetch() -> api.Hover:                 # the editor's asyncio loop
+                    issue = await jira_issue(key)                 # no API calls in here
+                    return api.Hover(f"**{key}** {issue.title}\n\n_{issue.status}_", region)
+
+                return fetch()
+        return None
+
+    ctx.hover_provider(hover, globs=["*.py", "*.md"], timeout=2.0)
+
+    def definition(view: api.View, pos: int) -> list[api.Location]:
+        name = route_name_at(view, pos)                           # e.g. reverse('user-list')
+        view_fn = ROUTES.get(name) if name else None
+        if view_fn is None:
+            return []
+        return [api.Location(view_fn.path, view_fn.line, title=f"{name} → {view_fn.qualname}")]
+
+    ctx.definition_provider(definition, syntaxes=["python", "html"])
+```
+
+- **`fn(view, pos)`** — `pos` is the character offset hovered (or at the caret). A hover
+  provider returns `api.Hover(markdown, region=None)` or None; a definition provider a
+  list of `api.Location(path, line, column=0, title=None)` (0-based line, column in
+  characters) or None / `[]`. Either may return an **awaitable** instead.
+- **Which files** — `syntaxes` (syntax ids) and `globs`: a glob without `/` matches the
+  file name (`"*.html"`, `"urls.py"`), one with `/` the path relative to the project root
+  (`"templates/**/*.html"`); `"**/templates/*.html"` matches anywhere. None = no
+  restriction, both = both must hold; an untitled tab matches no glob. Case is ignored on
+  Windows.
+- **Threads and time** — `fn` runs on the GUI thread: return at once (a call over 50 ms is
+  noted in the Plugins log). **Prefer async** for anything slow — a request, a query, a
+  file scan: read what you need from `view` first, then return a coroutine; it runs on the
+  editor's asyncio loop, where you must not call the API. All providers that apply are
+  asked side by side, with the language server, and nothing waits on the GUI thread.
+- **Timeouts and errors** — after `timeout` seconds (default 1 s for hovers, 2 s for
+  definitions) a coroutine is cancelled and the provider skipped; so is one that raises or
+  returns something else. Skips go to the **Plugins log** only (*Plugins: Show Log*),
+  never to the status bar: a hover is not worth an error message.
+- **Stale answers** — an answer is dropped when the mouse moved on, the caret moved, the
+  text changed or another tab became active before it arrived.
+- **How hovers merge** — the language server's text first, then each plugin's in
+  plugin-name order; when there are several sources each gets a `── title ──` header (the
+  manifest's title). Problems at that spot come before all of them. Markdown is shown as
+  plain text exactly like a language server's (code blocks kept; emphasis, links and HTML
+  entities reduced to text) — nothing is ever rendered as HTML, so text from issue
+  trackers or databases is safe to pass on. `region` (character offsets) places the tip
+  at its start when no language server answered.
+- **How definitions merge** — the union of the language server's targets and the
+  plugins' (server first, then plugin-name order), each file + line once (a plugin's
+  title is kept for a target the server found too). One target opens at once, several are
+  listed with your titles (and the place as a hint, previewed as you move), none says
+  *No definition found*.
+- **Mouse watching costs nothing** in tabs no hover provider applies to: the editor
+  decides per tab when you register or dispose of a provider and when a tab's file or
+  syntax changes.
 
 ### From editor internals to API 1.1 (the Vim plugin's shim)
 

@@ -1,0 +1,337 @@
+{
+  "description": "selector_matches(make_selector(syntaxes, globs), syntax, path, root, case_sensitive): does a hover / definition provider apply to a file? syntaxes / globs null = no restriction, both given = both must hold. A glob without '/' matches the file name; one with '/' the path relative to root or the whole path ('/'-separated; '\\\\' accepted). path null = an untitled tab (no glob matches). Invalid selectors give {\"error\": \"type\"} (a bare string, a non-string item) or {\"error\": \"value\"} (an empty list or an empty string).",
+  "cases": [
+    {
+      "id": "all_files",
+      "input": {
+        "syntaxes": null,
+        "globs": null,
+        "syntax": "plain",
+        "path": null,
+        "root": null,
+        "case_sensitive": true
+      },
+      "expected": true
+    },
+    {
+      "id": "syntax_hit",
+      "input": {
+        "syntaxes": [
+          "python",
+          "html"
+        ],
+        "globs": null,
+        "syntax": "html",
+        "path": "/p/a.html",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": true
+    },
+    {
+      "id": "syntax_miss",
+      "input": {
+        "syntaxes": [
+          "python"
+        ],
+        "globs": null,
+        "syntax": "html",
+        "path": "/p/a.html",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": false
+    },
+    {
+      "id": "name_glob",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "urls.py"
+        ],
+        "syntax": "python",
+        "path": "/p/app/urls.py",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": true
+    },
+    {
+      "id": "name_glob_miss",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "urls.py"
+        ],
+        "syntax": "python",
+        "path": "/p/app/views.py",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": false
+    },
+    {
+      "id": "extension_glob",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "*.html"
+        ],
+        "syntax": "html",
+        "path": "/p/t/a.html",
+        "root": null,
+        "case_sensitive": true
+      },
+      "expected": true
+    },
+    {
+      "id": "untitled_no_glob",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "*.py"
+        ],
+        "syntax": "python",
+        "path": null,
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": false
+    },
+    {
+      "id": "relative_glob",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "templates/**/*.html"
+        ],
+        "syntax": "html",
+        "path": "/p/templates/app/list.html",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": true
+    },
+    {
+      "id": "relative_glob_direct",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "templates/**/*.html"
+        ],
+        "syntax": "html",
+        "path": "/p/templates/list.html",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": true,
+      "description": "** matches no segment too"
+    },
+    {
+      "id": "relative_glob_elsewhere",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "templates/*.html"
+        ],
+        "syntax": "html",
+        "path": "/p/app/templates/a.html",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": false
+    },
+    {
+      "id": "anywhere_glob",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "**/templates/*.html"
+        ],
+        "syntax": "html",
+        "path": "/p/app/templates/a.html",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": true
+    },
+    {
+      "id": "anywhere_glob_no_root",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "**/templates/*.html"
+        ],
+        "syntax": "html",
+        "path": "/srv/x/templates/a.html",
+        "root": null,
+        "case_sensitive": true
+      },
+      "expected": true
+    },
+    {
+      "id": "outside_root",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "templates/*.html"
+        ],
+        "syntax": "html",
+        "path": "/other/templates/a.html",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": false
+    },
+    {
+      "id": "windows_path",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "src/**/*.py"
+        ],
+        "syntax": "python",
+        "path": "C:\\work\\p\\src\\pkg\\m.py",
+        "root": "C:\\work\\p",
+        "case_sensitive": true
+      },
+      "expected": true
+    },
+    {
+      "id": "case_insensitive",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "*.HTML",
+          "Templates/*.html"
+        ],
+        "syntax": "html",
+        "path": "C:/P/templates/A.html",
+        "root": "c:/p",
+        "case_sensitive": false
+      },
+      "expected": true
+    },
+    {
+      "id": "case_sensitive_miss",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "*.HTML"
+        ],
+        "syntax": "html",
+        "path": "/p/a.html",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": false
+    },
+    {
+      "id": "both_must_hold",
+      "input": {
+        "syntaxes": [
+          "python"
+        ],
+        "globs": [
+          "*.html"
+        ],
+        "syntax": "python",
+        "path": "/p/a.py",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": false
+    },
+    {
+      "id": "both_hold",
+      "input": {
+        "syntaxes": [
+          "python"
+        ],
+        "globs": [
+          "*.py"
+        ],
+        "syntax": "python",
+        "path": "/p/a.py",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": true
+    },
+    {
+      "id": "alternatives",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          "*.{py,pyi}"
+        ],
+        "syntax": "python",
+        "path": "/p/a.pyi",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": true
+    },
+    {
+      "id": "bad_string",
+      "input": {
+        "syntaxes": "python",
+        "globs": null,
+        "syntax": "python",
+        "path": "/p/a.py",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "bad_item",
+      "input": {
+        "syntaxes": [
+          "python",
+          3
+        ],
+        "globs": null,
+        "syntax": "python",
+        "path": "/p/a.py",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "empty_list",
+      "input": {
+        "syntaxes": null,
+        "globs": [],
+        "syntax": "python",
+        "path": "/p/a.py",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "empty_string",
+      "input": {
+        "syntaxes": null,
+        "globs": [
+          ""
+        ],
+        "syntax": "python",
+        "path": "/p/a.py",
+        "root": "/p",
+        "case_sensitive": true
+      },
+      "expected": {
+        "error": "value"
+      }
+    }
+  ]
+}

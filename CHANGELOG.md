@@ -8,6 +8,37 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Plugins add to hover and Go to Definition**: a plugin's text shows in the hover tip
+  after the language server's (each source under a `── name ──` header when there are
+  several), its targets join the server's in *Go to Definition* (the same file + line once;
+  several → the list with the plugin's titles). Both also work in files without a language
+  server — the mouse, *LSP: Show Hover Info*, F12 and *Go to Definition* in the editor's
+  context menu. A plugin that fails or is too slow is skipped quietly (*Plugins: Show
+  Log*); answers that arrive after the caret or the mouse moved, or the text changed, are
+  dropped. Tabs no plugin provider applies to cost nothing
+  ([Code intelligence](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/language-servers.md)).
+- **Plugin API 1.2.0** — hover and definition providers:
+  - `PluginContext.hover_provider(fn: HoverProvider, *, syntaxes: Sequence[str] | None =
+    None, globs: Sequence[str] | None = None, timeout: float = 1.0) -> Disposable` and
+    `PluginContext.definition_provider(fn: DefinitionProvider, *, syntaxes=None,
+    globs=None, timeout: float = 2.0) -> Disposable` (added to `ctx.subscriptions`).
+    `fn(view: View, pos: int)` (character offset) is called on the GUI thread and returns
+    the answer or an awaitable of it (run on the editor's asyncio loop, cancelled after
+    `timeout` seconds). `syntaxes`: syntax ids; `globs`: a glob without `/` matches the file
+    name, one with `/` the project-relative path (`**/` anywhere); None = no restriction,
+    both = both must hold. Invalid arguments raise `TypeError` / `ValueError`.
+  - `Hover(markdown: str, region: Region | None = None)` and `Location(path: Path, line:
+    int, column: int = 0, title: str | None = None)` (0-based line, character column) —
+    frozen dataclasses (module `untitled3000.api.providers`, re-exported); the types
+    `HoverProvider` (`-> Hover | None`) and `DefinitionProvider` (`-> Sequence[Location] |
+    None`).
+
+### Changed
+- *Go to Definition* / *Declaration* / *Type Definition* / *Implementation* drop a
+  language server's answer that arrives after the caret moved, the text changed or
+  another tab became active (before, the editor jumped anyway).
+
 ## [0.3.0] - 2026-11-30
 
 ### Added
