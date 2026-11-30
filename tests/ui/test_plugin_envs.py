@@ -7,7 +7,6 @@ it touches a project's environment."""
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -20,6 +19,7 @@ from tests.ui.conftest import pump
 from untitled3000.core.paths import cache_dir
 from untitled3000.core.plugin_store import InstalledPlugin
 from untitled3000.services.plugin_env import PluginEnvs
+from untitled3000.services.plugin_manager import force_rmtree
 from untitled3000.ui import dialogs
 
 FAKE_UV = Path(__file__).resolve().parents[1] / "fake_uv.py"
@@ -218,8 +218,9 @@ def test_restore_installs_listed_plugins_missing_on_disk(
     assert settle(host)
     host.manager.pin(NAME, True)
     # a new machine: plugins.json came along, the plugin folder and the cache did not
-    shutil.rmtree(u3k.app.paths.plugins_dir / NAME)
-    shutil.rmtree(cache_dir() / "plugin-envs" / NAME)
+    # force_rmtree: git's object files are read-only on Windows
+    force_rmtree(u3k.app.paths.plugins_dir / NAME)
+    force_rmtree(cache_dir() / "plugin-envs" / NAME)
     nowhere = (tmp_path / "nowhere").as_uri()
     host.store.put(InstalledPlugin("gone", nowhere, "v1.0.0", "tag", source="git"))
     host.store.save()
