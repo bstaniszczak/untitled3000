@@ -31,7 +31,7 @@ COMMANDS = commands
 
 def install(frame: MainFrame) -> None:
     from untitled3000.ui.bridge.actions.actions import ClaudeActions
-    from untitled3000.ui.bridge.presence import SERVICE, ClaudePresence
+    from untitled3000.ui.bridge.presence import SERVICE, ClaudePresence, claude_shown
 
     ext = frame.ext
     presence = ClaudePresence(frame)
@@ -69,6 +69,32 @@ def install(frame: MainFrame) -> None:
             update()
 
     presence.on_change(refresh_fields)
+    # the menu bar's *Claude* menu goes with the rest of the integration (claude.enabled);
+    # rebuilt only when the visibility flips (a check answered, the setting, a Claude Code
+    # terminal connecting or ending)
+    ext.hide_menu_when("Claude", lambda: not claude_shown(frame))
+    menu_shown = [claude_shown(frame)]
+    menu_subs: list[Any] = []
+
+    def sync_menu() -> None:
+        now = claude_shown(frame)
+        if now != menu_shown[0]:
+            menu_shown[0] = now
+            ext.refresh_menus()
+
+    menu_subs.append(presence.on_change(sync_menu))
+
+    def hook_menu() -> None:
+        if ext.has("claude_targets"):
+            menu_subs.append(ext.get("claude_targets").on_change(lambda old, new: sync_menu()))
+
+    def unhook_menu() -> None:
+        for sub in menu_subs:
+            sub.dispose()
+        menu_subs.clear()
+
+    ext.on_close(unhook_menu)
     ext.on_close(actions.close)
     ext.on_close(presence.close)
     frame.app.dispatcher.post(actions.hook)  # after the terminal / bridge subsystems
+    frame.app.dispatcher.post(hook_menu)

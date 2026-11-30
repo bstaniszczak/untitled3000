@@ -199,6 +199,8 @@ class MainFrame(wx.Frame):
         from untitled3000.ui.git.bridge import GitBridge
 
         self.git = GitBridge(self, self.git_pane)  # gutter, blame, file tree status, pane
+        # before the subsystems: they may ask for it while installing (no project yet)
+        self.project_root: Path | None = None
         from untitled3000.ui.subsystems import install_all
 
         install_all(self)  # MicroPython, … (ui/subsystems.py)
@@ -245,7 +247,6 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_ACTIVATE, self._on_activate)
         self.SetDropTarget(_FileDrop(self))
 
-        self.project_root: Path | None = None
         from untitled3000.ui.workspace import WorkspaceManager
 
         self.workspace = WorkspaceManager(self, app.sessions)
@@ -385,6 +386,8 @@ class MainFrame(wx.Frame):
         self._menu_ids.clear()
         with wx.LogNull():  # shortcut text is deliberately unparseable (no accelerators)
             for top in spec:
+                if self.ext.menu_hidden(str(top.get("caption", ""))):
+                    continue  # e.g. Claude while claude.enabled hides the integration
                 menu = wx.Menu()
                 for item in top.get("children", []):
                     if item == "-":
