@@ -245,7 +245,12 @@ hand-back; None in dialogs).
   `concurrent.futures.Future` (`await dialog` wraps it for asyncio; `then(fn)` calls back on
   the GUI thread). `u3k.close(result)`, Escape (page or dialog), the close button and the
   plugin stopping finish it (the last three with None); the dialog is destroyed after the
-  message handler unwinds.
+  message handler unwinds. macOS: the disabler also begins a modal session on the event
+  loop that is active when it is made and ends it there; `modal_disabler` gives it the
+  app's main loop (none outside `MainLoop`, i.e. in tests: no session). A dialog opened
+  during a short-lived nested loop (a synchronous script call while a web view is built, a
+  native modal dialog) and closed after it would otherwise end a session on a loop that is
+  gone — a crash.
 
 ## Testing
 
