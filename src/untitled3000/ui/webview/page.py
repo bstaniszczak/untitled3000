@@ -120,7 +120,8 @@ class WebPage(wx.Panel):
 
     def _load(self) -> None:
         self.ready = False
-        self._queue.clear()
+        if self.loads:  # a reload drops what waited for the old page; the first load keeps
+            self._queue.clear()  # what was posted before the web view existed
         self.loads += 1
         self.web.LoadURL(self.site.url(self.entry))
 

@@ -94,9 +94,7 @@ def test_pane_messages_both_ways_and_state(u3k: Any, webdemo: Any) -> None:
     page = _page(frame)
     shared.run_script(page.web, 'u3k.post({kind: "ping", text: "hi"});')
     assert pump(lambda: {"kind": "ping", "text": "hi"} in webdemo.SEEN, timeout=10)
-    shared.run_script(
-        page.web, 'u3k.onMessage((m) => u3k.post({kind: "got", m: m})); u3k.setState({a: 1});'
-    )
+    shared.run_script(page.web, "u3k.setState({a: 1});")
     assert pump(lambda: {"kind": "got", "m": {"kind": "early"}} in webdemo.SEEN, timeout=10)
     assert pump(lambda: {"kind": "got", "m": {"kind": "echo", "text": "hi"}} in webdemo.SEEN)
     assert pump(lambda: pane.state == {"a": 1}, timeout=10)

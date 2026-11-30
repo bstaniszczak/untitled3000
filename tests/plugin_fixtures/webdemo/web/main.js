@@ -4,8 +4,11 @@ import { add, item } from "./lib/util.js";
 const status = document.getElementById("status");
 const log = document.getElementById("log");
 
+// the page's own handler is the first one, so messages posted before the page loaded
+// reach it; it reports each back for the tests
 u3k.onMessage((msg) => {
   log.appendChild(item(JSON.stringify(msg)));
+  u3k.post({ kind: "got", m: msg });
 });
 
 async function selfTest() {
