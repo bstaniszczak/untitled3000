@@ -1,7 +1,8 @@
 """The plugins' part of every editor window (Plugin API 1.1.0): context keys set with
 ``ctx.set_context``, status bar fields made with ``ctx.status_field`` and the typed-text
 hooks of ``ctx.on_text_input``; since 1.2.0 the web panes of ``ctx.web_pane``
-(:attr:`PluginUI.web`, ``ui/plugins/web.py``) and their saved states.
+(:attr:`PluginUI.web`, ``ui/plugins/web.py``) and their saved states, and the editors'
+``text_changed`` / ``caret_moved`` events (:attr:`PluginUI.view_events`).
 
 One :class:`PluginUI` per :class:`~.host.PluginHost` (``host.ui``). Each window gets it
 through the subsystem ``ui/plugins/subsystem.py`` (``install(frame)``, also for windows
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
+    from untitled3000.ui.plugins.view_events import ViewEvents
     from untitled3000.ui.plugins.web import WebPanes
 
 
@@ -65,6 +67,9 @@ class PluginUI:
         # ("<plugin>.<pane id>" -> JSON value) are saved with every window's session
         self._web: WebPanes | None = None
         self.web_states: dict[str, Any] = {}
+        # text_changed / caret_moved (API 1.2.0, ui/plugins/view_events.py): made with the
+        # first listener; until then no editor is hooked
+        self._view_events: ViewEvents | None = None
 
     # -- windows ---------------------------------------------------------------------------
     def install(self, frame: MainFrame) -> None:
@@ -96,6 +101,38 @@ class PluginUI:
         for key, value in raw.items():
             if isinstance(key, str) and key not in live:
                 self.web_states[key] = value
+
+    # -- editor events ---------------------------------------------------------------------
+    @property
+    def view_events(self) -> ViewEvents:
+        if self._view_events is None:
+            from untitled3000.ui.plugins.view_events import ViewEvents
+
+            self._view_events = ViewEvents(
+                dispatcher=self.host.app.dispatcher,
+                emit=self.host.emit_view_event,
+                views=self._all_views,
+                delay=self._text_changed_delay,
+            )
+        return self._view_events
+
+    def view_added(self, ed: EditorView) -> None:
+        """A new editor in some window (``MainFrame._add_view``): hooked when a plugin
+        listens to ``text_changed`` / ``caret_moved``; nothing otherwise."""
+        if self._view_events is not None:
+            self._view_events.view_added(ed)
+
+    def _all_views(self) -> list[EditorView]:
+        out: list[EditorView] = []
+        for frame in list(self.host.app.windows):
+            if frame:
+                out.extend(frame.all_views())
+        return out
+
+    def _text_changed_delay(self) -> float:
+        ms = self.host.app.settings.get("plugins.text_changed_delay_ms", 300)
+        ok = isinstance(ms, int | float) and not isinstance(ms, bool) and ms >= 0
+        return float(ms) / 1000 if ok else 0.3
 
     # -- context keys ----------------------------------------------------------------------
     def context_keys(self, frame: MainFrame, focus: wx.Window | None) -> dict[str, Any]:

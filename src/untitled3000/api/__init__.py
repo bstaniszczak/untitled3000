@@ -123,7 +123,13 @@ VERSION = "1.2.0"
 
 type CommandKind = Literal["application", "window", "text"]
 type EventName = Literal[
-    "file_opened", "file_saved", "file_closed", "view_activated", "settings_changed"
+    "file_opened",
+    "file_saved",
+    "file_closed",
+    "view_activated",
+    "settings_changed",
+    "text_changed",
+    "caret_moved",
 ]
 type HighlightStyle = Literal["box", "underline", "squiggle", "fill", "text"]
 type SaveReason = Literal["manual", "auto", "close"]
@@ -138,6 +144,9 @@ EVENTS: tuple[str, ...] = (
     "file_closed",  # a tab was closed: event.path (event.view is None)
     "view_activated",  # another tab became the active one: event.view (None: no tab left)
     "settings_changed",  # settings changed: event.keys (dotted keys)
+    # -- API 1.2: editor events (the editors are watched only while some plugin listens)
+    "text_changed",  # a tab's text changed — once per pause in typing: event.view, event.path
+    "caret_moved",  # a tab's caret / selection moved (throttled): event.view, event.pos
 )
 
 
@@ -184,6 +193,7 @@ class Event:
     view: View | None = None
     path: Path | None = None
     keys: frozenset[str] = field(default_factory=frozenset)
+    pos: int | None = None  # caret_moved: the main caret's character offset (API 1.2.0)
 
 
 @dataclass(frozen=True, slots=True)

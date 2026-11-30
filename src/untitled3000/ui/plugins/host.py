@@ -601,11 +601,19 @@ class PluginHost:
     ) -> Disposable:
         entry = (rt, handler)
         self._handlers.setdefault(name, []).append(entry)
+        # text_changed / caret_moved: the editors are hooked only while someone listens
+        listening = (
+            self.ui.view_events.listen(name)  # type: ignore[arg-type]
+            if name in ("text_changed", "caret_moved")
+            else None
+        )
 
         def remove() -> None:
             lst = self._handlers.get(name, [])
             if entry in lst:
                 lst.remove(entry)
+            if listening is not None:
+                listening.dispose()
 
         return Disposable(remove)
 
@@ -615,6 +623,7 @@ class PluginHost:
         ed: EditorView | None = None,
         path: Path | None = None,
         keys: frozenset[str] = frozenset(),
+        pos: int | None = None,
     ) -> None:
         handlers = list(self._handlers.get(name, []))
         if not handlers:
@@ -623,7 +632,19 @@ class PluginHost:
 
         for rt, handler in handlers:
             view = rt.view(ed) if ed is not None and ed else None
-            rt.guard(f"{name} handler", handler, Event(name, view, path, keys))
+            rt.guard(f"{name} handler", handler, Event(name, view, path, keys, pos))
+
+    def emit_view_event(self, name: str, ed: EditorView) -> None:
+        """``text_changed`` / ``caret_moved`` of ``ed`` (from ``ui/plugins/view_events.py``,
+        debounced / throttled there); ``caret_moved`` carries the caret's character offset."""
+        if not ed:
+            return
+        pos = None
+        if name == "caret_moved":
+            from untitled3000.ui.plugins.wx_api import to_char
+
+            pos = to_char(ed, ed.GetCurrentPos())
+        self._emit(name, ed, ed.buffer.path, pos=pos)
 
     def find_view(self, buffer_id: int | None) -> EditorView | None:
         if buffer_id is None:
