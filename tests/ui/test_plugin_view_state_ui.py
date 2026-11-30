@@ -14,6 +14,7 @@ import pytest
 from tests.ui.conftest import pump, wait_tabs
 from untitled3000.core.paths import normalize_path
 from untitled3000.ui.lazy_tabs import TabPlaceholder
+from untitled3000.ui.plugins.host import PluginRecord
 from untitled3000.ui.plugins.wx_api import PluginRuntime, WxView, WxWindow
 from untitled3000.ui.workspace import capture
 
@@ -25,11 +26,24 @@ def _runtime(frame: Any, name: str = "sql_client") -> PluginRuntime:
     return PluginRuntime(frame.app.plugins, record)  # type: ignore[arg-type]
 
 
+def _running_plugin(frame: Any, path: Path, name: str = "sql_client") -> PluginRuntime:
+    """A runtime of plugin ``name`` as in the running editor: the host started (it hears
+    the editor's events, e.g. ``BufferOpened`` → ``file_opened``) and the plugin installed
+    and active (a restored session keeps only installed plugins' state)."""
+    host = frame.app.plugins
+    host.start(defer=False)
+    rec = PluginRecord(name, path, builtin=False, state="active")
+    rt = PluginRuntime(host, rec)
+    rec.runtime = rt
+    host.records[name] = rec
+    return rt
+
+
 def test_state_survives_a_session_save_and_restore(u3k: Any, tmp_path: Path) -> None:
     frame = u3k  # the no-project window: its session is the scratch one
     f = normalize_path(tmp_path / "q.sql")
     f.write_bytes(b"select 1;\n")
-    rt = _runtime(frame)
+    rt = _running_plugin(frame, tmp_path)
     w = WxWindow(frame, rt)
     console = w.new_file(state={"connection": "dev"}, title="SQL console")
     assert console.get_state() == {"connection": "dev"}
