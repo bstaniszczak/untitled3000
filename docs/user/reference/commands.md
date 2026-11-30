@@ -410,6 +410,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
+| `view.focus_group` | *(hidden from palette)* |  | `direction`: str = `'next'` | window | Focus another tab group: ``direction`` is ``left``, ``right``, ``top`` or ``bottom`` (the neighbouring group), ``next`` or ``previous`` (in display order, wrapping) or ``last`` (the group active before). Bind it with ``args``, e.g. ``{"direction": "left"}``. |
 | `view.focus_outline` | View: Focus Outline Filter |  |  | window | Show the Outline pane and put the cursor in its filter box. |
 | `view.font_bigger` | View: Increase Font Size | `Ctrl+=`<br>`Ctrl++` |  | window | Increase the font size in all tabs (this session only). |
 | `view.font_reset` | View: Reset Font Size | `Ctrl+0` |  | window | Reset the font size changed with Ctrl+= / Ctrl+-. |

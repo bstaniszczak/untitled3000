@@ -875,6 +875,32 @@ class EditorTabs(wx.Panel):
             return True
         return self.split_page(page, side)
 
+    def focus_group(self, direction: str) -> bool:
+        """Make another group active and focus its shown tab: ``left`` / ``right`` / ``top`` /
+        ``bottom`` (the neighbouring group), ``next`` / ``previous`` (display order,
+        wrapping), ``last`` (the group active before the current one). False: there is no
+        such group (one group, the edge of the editor area, an empty group)."""
+        ids = tab_layout.leaves(self._root)
+        if len(ids) < 2 or self._active not in ids:
+            return False
+        i = ids.index(self._active)
+        target: int | None
+        if direction in ("left", "right", "top", "bottom"):
+            target = tab_layout.neighbour(self._root, self._active, direction)
+        elif direction == "next":
+            target = ids[(i + 1) % len(ids)]
+        elif direction == "previous":
+            target = ids[i - 1]
+        elif direction == "last":
+            target = self._mru[-2] if len(self._mru) > 1 else None
+        else:
+            raise ValueError(f"unknown direction {direction!r}")
+        page = self._groups[target].selected if target in self._groups else None
+        if page is None:
+            return False
+        self.select_page(page, focus=True)
+        return True
+
     # -- session ------------------------------------------------------------------------------
     def layout_snapshot(self, keep: list[int]) -> tuple[Any, tab_layout.Orientation, list[float]]:
         """The layout of the groups ``keep`` (group ids, in the order they are saved): the

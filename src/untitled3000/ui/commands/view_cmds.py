@@ -13,6 +13,9 @@ def _tabs(ctx: CommandContext) -> int:
     return ctx.window.notebook.GetPageCount()
 
 
+FOCUS_DIRECTIONS = ("left", "right", "top", "bottom", "next", "previous", "last")
+
+
 def _focus_active(ctx: CommandContext) -> None:
     view = ctx.window.active_view()  # None: documentation tab, restored tab still loading
     if view is not None:
@@ -270,6 +273,21 @@ def split_right(ctx: CommandContext) -> None:
 def split_down(ctx: CommandContext) -> None:
     """Move the active tab to the group below it — a new group when there is none."""
     _split(ctx, "bottom")
+
+
+@commands.command("view.focus_group", is_enabled=lambda c: c.window.notebook.group_count() > 1)
+def focus_group(ctx: CommandContext, direction: str = "next") -> None:
+    """Focus another tab group: ``direction`` is ``left``, ``right``, ``top`` or
+    ``bottom`` (the neighbouring group), ``next`` or ``previous`` (in display order,
+    wrapping) or ``last`` (the group active before). Bind it with ``args``, e.g.
+    ``{"direction": "left"}``."""
+    if direction not in FOCUS_DIRECTIONS:
+        ctx.window.set_status_message(
+            f"view.focus_group: direction must be one of {', '.join(FOCUS_DIRECTIONS)}"
+        )
+        return
+    if not ctx.window.notebook.focus_group(direction):
+        ctx.window.set_status_message(f"No tab group {direction} of this one")
 
 
 @commands.command("view.unsplit_all", title="View: Single Group")
