@@ -31,11 +31,10 @@ import urllib.parse
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any, Literal
+from typing import Any
 
 from untitled3000.core import semver
-
-type RefKind = Literal["tag", "branch", ""]
+from untitled3000.core.plugin_store import RefKind
 
 #: ``plugins.check_interval_hours``: default and minimum (hours)
 DEFAULT_CHECK_INTERVAL_HOURS = 12.0
