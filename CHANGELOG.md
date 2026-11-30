@@ -24,8 +24,16 @@ minor versions may still change settings, commands and the plugin API.
   the first entry of *Manage Installed Plugins* when updates are known).
 - *Plugins: Manage Installed Plugins* shows each plugin's source as
   `repository › folder @ tag`.
+- **Periodic plugin update checks**: besides the check after the start, again every
+  `plugins.check_interval_hours` (new setting, default 12, at least 1) while the editor
+  stays open, in the background. **The update notice is clickable** and opens the list of
+  updates `old → new` (*Plugins: Show Plugin Updates*) with a link to each plugin's
+  CHANGELOG on GitHub / GitLab, *Update all*, and per plugin update / open CHANGELOG / choose
+  version. A background check announces the same update only once.
 
 ### Changed
+- Clicking the plugin update notice (and *Plugins: Update Plugins…* without a plugin) opens
+  the list of updates instead of updating at once.
 - **`plugins.json`** (contract, additive): an installed plugin's record may have `subdir`
   (its folder in a monorepo), `tag_prefix` (its tags are `<tag_prefix><version>`), `commit`
   (the installed commit) and `pinned`; they are written only when set, so today's records

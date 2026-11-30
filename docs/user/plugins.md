@@ -7,12 +7,14 @@ plugin is just a repository with version tags. Writing one:
 [plugin author guide](../dev/plugins.md).
 
 All plugin commands are in the palette (**Ctrl+Shift+P**, type `Plugins`) and in
-**Preferences** (Manage Installed Plugins, Install from URL…, Check for Updates, Show Log).
+**Preferences** (Manage Installed Plugins, Install from URL…, Check for Updates, Update All
+Plugins, Show Log).
 
 > **Trust.** A plugin is someone else's code running inside the editor with *your* rights:
 > it can read and change files, start programs and use the network. Install only plugins
 > you trust. The editor helps you stay in control: nothing is installed or updated without
-> you asking, every install is pinned to a version tag, and the source URL and version are
+> you asking, every install stays on a version tag until you
+> update it, and the source URL and version are
 > shown in **Plugins: Manage Installed Plugins**.
 
 ## Our plugins
@@ -110,18 +112,29 @@ branch), *pinned*, a known update and the state (*running*, *not loaded yet*, *d
 
 ## Updates
 
-About 20 s after the start (`plugins.check_updates`, `plugins.check_updates_delay_s`) the
-editor asks the repositories of your plugins for newer version tags in the background —
-nothing is downloaded and no plugin is changed. If there are any you see **one** message in
-the status bar: *"2 plugins have updates — click here or run Plugins: Update Plugins"*.
-Click it (or run **Plugins: Update Plugins…** and pick *Update all* or one plugin) to update:
-the new tag is cloned and checked first; only then it replaces the old version and the
-plugin is restarted. A broken update never replaces a working plugin.
+About 20 s after the start (`plugins.check_updates`, `plugins.check_updates_delay_s`) and
+then every **12 hours while the editor stays open** (`plugins.check_interval_hours`, at
+least 1) the editor asks the repositories of your plugins for newer version tags in the
+background — nothing is downloaded and no plugin is changed. For a plugin of a monorepo
+only its own tags count (`vim/v0.2.0` is an update of `vim`, never of `black_format`). If
+there are any you see **one** message in the status bar: *"2 plugins have updates — click
+here to see what changed and update"* (a later check repeats it only when it finds
+something new). Click it (or run **Plugins: Show Plugin Updates**) for the list:
 
-- **Plugins: Check for Updates** checks right away.
-- A plugin pinned to a pre-release tag (`v2.0.0-rc.1`) is offered newer pre-releases too;
-  others only releases.
+- **Update all (N)** — install every update in the list;
+- one row per plugin, `old → new` (e.g. `v0.1.0 → v0.2.0`), with a link to the new
+  version's `CHANGELOG.md` (GitHub / GitLab repositories). Pick a plugin to **update** it,
+  **open its CHANGELOG** in the browser or **choose another version**.
+
+An update clones the new tag and checks it first; only then it replaces the old version and
+the plugin is restarted. A broken update never replaces a working plugin.
+
+- **Plugins: Check for Updates** checks right away; **Plugins: Update All Plugins** checks
+  (when needed) and installs every update.
+- A plugin installed at a pre-release tag (`v2.0.0-rc.1`) is offered newer pre-releases
+  too; others only releases.
 - A plugin installed from a branch is offered an update when the branch has new commits.
+- **Pinned** plugins are never checked or updated automatically.
 - Updates are never installed without you — unless you turn on `plugins.auto_update`; then
   the status bar still says what was updated.
 
@@ -137,8 +150,9 @@ if it keeps getting in the way.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `plugins.check_updates` | `true` | background update check after the start |
+| `plugins.check_updates` | `true` | background update checks (after the start, then periodically) |
 | `plugins.check_updates_delay_s` | `20` | how long after the start |
+| `plugins.check_interval_hours` | `12` | then again every this many hours while the editor runs (at least 1) |
 | `plugins.auto_update` | `false` | install found updates right away |
 
 A plugin's own settings live under its name, e.g. `"line_tools": {"case_sensitive": false}`

@@ -213,16 +213,14 @@ def test_update_notice_and_update(host: Any, u3k: Any, repo: PluginRepo) -> None
     mgr.check_updates()
     assert pump(lambda: not mgr.busy, timeout=30)
     assert list(mgr.updates) == ["sample_tools"] and mgr.updates["sample_tools"].latest == "v1.2.0"
-    # one notice, clicking it runs plugins.update (nothing was installed yet)
+    # one notice, clicking it opens the list of updates (nothing was installed yet)
     assert status(u3k).startswith("1 plugin has an update")
     assert host.store.get("sample_tools").ref == "v1.0.0"
     ran: list[str] = []
     u3k.app.registry.on_executed(lambda cid, args, ctx: ran.append(cid))
-    rect = u3k.status.GetFieldRect(0)
-    evt = wx.MouseEvent(wx.wxEVT_LEFT_UP)
-    evt.SetPosition(rect.GetTopLeft() + wx.Point(5, 5))
-    u3k._on_status_click(evt)
-    assert pump(lambda: "plugins.update" in ran), (status(u3k), u3k._status_action)
+    click_status(u3k)
+    assert pump(lambda: "plugins.show_updates" in ran), (status(u3k), u3k._status_action)
+    pick(u3k, "Update all (1)")
     assert pump(lambda: not mgr.busy and host.store.get("sample_tools").ref == "v1.2.0", timeout=30)
     assert host.records["sample_tools"].state == "active"  # was running: started again
     view.SetText("")
@@ -311,6 +309,86 @@ def test_update_all_checks_first(host: Any, u3k: Any, repo: PluginRepo) -> None:
     assert mgr.updates == {}
     assert u3k.run_command("plugins.update_all")
     assert pump(lambda: not mgr.busy and host.store.get("sample_tools").ref == "v1.0.1", 30)
+
+
+def click_status(u3k: Any) -> None:
+    rect = u3k.status.GetFieldRect(0)
+    evt = wx.MouseEvent(wx.wxEVT_LEFT_UP)
+    evt.SetPosition(rect.GetTopLeft() + wx.Point(5, 5))
+    u3k._on_status_click(evt)
+
+
+def test_periodic_check_and_the_update_list(host: Any, u3k: Any, repo: PluginRepo) -> None:
+    install(host, repo.url)
+    repo.publish("1.1.0")
+    mgr = host.manager
+    assert mgr.last_check is None
+    assert mgr.tick(now=1000.0)  # never checked: due
+    assert pump(lambda: not mgr.busy, timeout=30)
+    assert mgr.updates["sample_tools"].latest == "v1.1.0"
+    assert status(u3k).startswith("1 plugin has an update")
+    last = mgr.last_check
+    assert last is not None
+    assert not mgr.tick(now=last + 60)  # not due yet (12 hours by default)
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({"plugins": {"check_interval_hours": 2}})
+    )
+    assert not mgr.tick(now=last + 2 * 3600 - 1)
+    u3k.set_status_message("something else")
+    assert mgr.tick(now=last + 2 * 3600)
+    assert pump(lambda: not mgr.busy, timeout=30)
+    assert status(u3k) == "something else"  # the same update is not announced twice
+    u3k.app.settings.set_layer("user", parse_settings_object({"plugins": {"check_updates": False}}))
+    assert not mgr.tick(now=last + 100 * 3600)  # switched off
+    mgr.notify_updates()
+
+    # the notice opens the list: Update all, then old → new per plugin
+    ran: list[str] = []
+    u3k.app.registry.on_executed(lambda cid, args, ctx: ran.append(cid))
+    click_status(u3k)
+    assert pump(lambda: "plugins.show_updates" in ran), (status(u3k), u3k._status_action)
+    items = panel_items(u3k)
+    assert [it.text for it in items] == ["Update all (1)", "Sample Tools"]
+    assert items[1].hint == "v1.0.0 → v1.1.0" and items[1].detail == "no CHANGELOG link"
+    pick(u3k, "Sample Tools")
+    assert [it.text for it in panel_items(u3k)] == ["Update to v1.1.0", "Choose Version…"]
+    pick(u3k, "Update to v1.1.0")
+    assert pump(lambda: not mgr.busy and host.store.get("sample_tools").ref == "v1.1.0", 30)
+    assert mgr.updates == {}
+
+
+def test_update_list_links_the_changelog(
+    host: Any, u3k: Any, repo: PluginRepo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.services.plugin_manager import UpdateInfo
+    from untitled3000.ui.commands import plugin_cmds
+
+    install(host, repo.url)
+    opened: list[str] = []
+    monkeypatch.setattr(plugin_cmds, "open_link", opened.append)
+    url = "https://github.com/me/plugins/blob/sample_tools/v1.1.0/sample_tools/CHANGELOG.md"
+    mgr = host.manager
+    mgr.updates = {
+        "sample_tools": UpdateInfo(
+            "sample_tools",
+            "sample_tools/v1.0.0",
+            "sample_tools/v1.1.0",
+            "tag",
+            tag_prefix="sample_tools/",
+            changelog=url,
+        )
+    }
+    assert u3k.run_command("plugins.show_updates")
+    items = panel_items(u3k)
+    assert items[1].hint == "v1.0.0 → v1.1.0" and items[1].detail == f"CHANGELOG: {url}"
+    pick(u3k, "Sample Tools")
+    assert [it.text for it in panel_items(u3k)] == [
+        "Update to v1.1.0",
+        "Open CHANGELOG",
+        "Choose Version…",
+    ]
+    pick(u3k, "Open CHANGELOG")
+    assert opened == [url]
 
 
 def test_auto_update_setting(host: Any, u3k: Any, repo: PluginRepo) -> None:

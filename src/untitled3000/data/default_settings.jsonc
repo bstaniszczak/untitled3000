@@ -392,8 +392,9 @@
 
   "plugins": {
     // --- plugin manager --- (plugins installed from git repositories, pinned to a version tag; see docs/user/plugins.md)
-    "check_updates": true, // after startup, ask the installed plugins' repositories for newer version tags in the background (git ls-remote; nothing is downloaded); updates are offered, never installed silently
-    "check_updates_delay_s": 20, // seconds after startup before that background check runs
+    "check_updates": true, // after startup and then every plugins.check_interval_hours while the editor runs, ask the installed plugins' repositories for newer version tags in the background (git ls-remote; nothing is downloaded; pinned plugins are skipped); updates are offered with one clickable status bar notice, never installed silently
+    "check_updates_delay_s": 20, // seconds after startup before the first background check runs
+    "check_interval_hours": 12, // how often the background check runs again while the editor stays open, in hours (the minimum is 1)
     "auto_update": false, // install the updates the check finds right away (the status bar still says what was updated); false = only offer them ("Plugins: Update Plugins")
   },
 

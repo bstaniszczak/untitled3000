@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from untitled3000.core.commands import CommandContext, CommandSet
 
 if TYPE_CHECKING:
+    from untitled3000.services.plugin_manager import UpdateInfo
     from untitled3000.ui.plugins.host import PluginHost, PluginRecord
 
 commands = CommandSet(owner="builtin")
@@ -323,11 +324,9 @@ def uninstall(ctx: CommandContext, name: str | None = None) -> None:
 def update(ctx: CommandContext, name: str | None = None) -> None:
     """Update a plugin to its newest version tag (or its branch's newest commit); updating
     a pinned plugin unpins it. `name` `"*"` = every update the last check found. Without a
-    name: pick from those updates ("Update all" first), or check now when none is known."""
-    from untitled3000.ui.palette import QuickItem
-
-    host = _host(ctx)
-    mgr = host.manager
+    name: the list of updates (*Plugins: Show Plugin Updates*), or check now when none is
+    known."""
+    mgr = _host(ctx).manager
     if name == "*":
         if mgr.updates:
             mgr.update(sorted(mgr.updates))
@@ -338,13 +337,88 @@ def update(ctx: CommandContext, name: str | None = None) -> None:
         if _named(ctx, name) is not None:
             mgr.update([name])
         return
+    show_updates(ctx)
+
+
+def open_link(url: str) -> None:
+    """Open a web page in the browser (module-level so tests can replace it)."""
+    import wx
+
+    wx.LaunchDefaultBrowser(url)
+
+
+def _update_text(u: UpdateInfo) -> str:
+    if u.kind == "branch":
+        return f"{u.current} → {u.latest} (branch)"
+    return f"{_ref_text(u.current, u.tag_prefix)} → {_ref_text(u.latest, u.tag_prefix)}"
+
+
+@commands.command("plugins.show_updates", title="Plugins: Show Plugin Updates")
+def show_updates(ctx: CommandContext) -> None:
+    """The list of plugin updates found by the last check, `old → new` with each plugin's
+    CHANGELOG (GitHub / GitLab repositories): *Update all* first; choosing a plugin offers
+    update, open CHANGELOG and choose version. Checks now when no update is known. The
+    update notice in the status bar opens this list."""
+    from untitled3000.ui.palette import QuickItem
+
+    host = _host(ctx)
+    mgr = host.manager
+    frame = ctx.window
     if not mgr.updates:
-        mgr.check_updates()
+
+        def after() -> None:
+            if mgr.updates and frame:
+                show_updates(ctx)
+
+        mgr.check_updates(then=after)
         return
     ups = sorted(mgr.updates.values(), key=lambda u: u.name)
-    items = [QuickItem(f"Update all ({len(ups)})", "", [u.name for u in ups])]
-    items += [QuickItem(u.name, f"{u.current} → {u.latest}", [u.name]) for u in ups]
-    ctx.window.quick_panel().show(items, lambda it: mgr.update(it.payload), placeholder="Update…")
+    items = [
+        QuickItem(
+            f"Update all ({len(ups)})",
+            "",
+            lambda: mgr.update([u.name for u in ups]),
+            detail="install every update below (each is checked before it replaces the old)",
+        )
+    ]
+    for u in ups:
+        rec = host.records.get(u.name)
+        title = rec.title if rec is not None else u.name
+        items.append(
+            QuickItem(
+                title,
+                _update_text(u),
+                lambda u=u, title=title: _update_actions(ctx, u, title),
+                detail=f"CHANGELOG: {u.changelog}" if u.changelog else "no CHANGELOG link",
+            )
+        )
+    frame.quick_panel().show(
+        items, lambda it: it.payload(), placeholder="Plugin updates (old → new)…"
+    )
+
+
+def _update_actions(ctx: CommandContext, u: UpdateInfo, title: str) -> None:
+    from untitled3000.ui.palette import QuickItem
+
+    frame = ctx.window
+    mgr = _host(ctx).manager
+    target = _ref_text(u.latest, u.tag_prefix) if u.kind == "tag" else "the branch's tip"
+    acts: list[QuickItem] = [
+        QuickItem(f"Update to {target}", _update_text(u), lambda: mgr.update([u.name]))
+    ]
+    if u.changelog:
+        changelog = u.changelog
+        acts.append(
+            QuickItem("Open CHANGELOG", "in the browser", lambda: open_link(changelog), changelog)
+        )
+    acts.append(
+        QuickItem(
+            "Choose Version…",
+            "another version, or pin it",
+            lambda: frame.run_command("plugins.choose_version", {"name": u.name}),
+        )
+    )
+    frame.quick_panel().show(acts, lambda it: it.payload(), placeholder=f"{title}: …")
 
 
 @commands.command("plugins.update_all", title="Plugins: Update All Plugins")

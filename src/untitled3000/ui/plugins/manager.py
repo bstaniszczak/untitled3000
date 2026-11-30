@@ -2,24 +2,34 @@
 runtime and applies the results on the GUI thread (record in ``plugins.json``, load /
 unload through the :class:`~.host.PluginHost`, status bar, Plugins log).
 
-Updates are **never silent**: the background check ends in one status-bar notice
-"N plugins have updates — click to update" (``plugins.update``); only the setting
-``plugins.auto_update`` makes it install them right away, and the status bar still says so.
+Updates are **never silent**: a background check (after the start, then every
+``plugins.check_interval_hours`` while the editor runs) ends in one status-bar notice
+"N plugins have updates — click …"; the click opens the list of updates ``old → new`` with
+each plugin's CHANGELOG (``plugins.show_updates``). Only the setting ``plugins.auto_update``
+makes it install them right away, and the status bar still says so. Pinned plugins are
+never checked.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.async_bridge import run_async
-from untitled3000.core.plugin_source import is_newer_tag, short_tag
+from untitled3000.core.plugin_source import (
+    DEFAULT_CHECK_INTERVAL_HOURS,
+    check_due,
+    is_newer_tag,
+    short_tag,
+)
 from untitled3000.core.plugin_store import InstalledPlugin, RefKind
 from untitled3000.services.plugin_manager import InstallResult, PluginManager, UpdateInfo
 
 if TYPE_CHECKING:
+    from untitled3000.core.async_bridge import Cancellable
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
@@ -29,6 +39,8 @@ log = logging.getLogger(__name__)
 
 MANAGER = "plugin-manager"  # "plugin" name of the manager's own Plugins log entries
 LOG_TITLE = "Plugins Log"
+TICK_S = 600.0  # the periodic update check looks this often whether a check is due
+NOTICE_TIMEOUT_S = 300.0  # the clickable update notice stays this long (or until replaced)
 
 
 class PluginManagerUI:
@@ -38,6 +50,9 @@ class PluginManagerUI:
         self.updates: dict[str, UpdateInfo] = {}
         self.busy: set[str] = set()  # plugin names (or URLs) with an operation running
         self._service: PluginManager | None = None
+        self.last_check: float | None = None  # time.time() of the last update check
+        self._notified: set[tuple[str, str]] = set()  # (name, latest) announced already
+        self._ticker: Cancellable | None = None
 
     @property
     def service(self) -> PluginManager:
@@ -252,6 +267,7 @@ class PluginManagerUI:
             return
         if not quiet:
             self._status("Checking plugins for updates…", timeout=0)
+        self.last_check = time.time()
 
         def done(result: tuple[list[UpdateInfo], list[tuple[str, str]]]) -> None:
             updates, errors = result
@@ -266,7 +282,7 @@ class PluginManagerUI:
                 self.update([u.name for u in updates], then=then)
                 return
             if updates:
-                self.notify_updates()
+                self.notify_updates(force=not quiet)
             elif not quiet:
                 failed = f" ({len(errors)} could not be checked)" if errors else ""
                 self._status(f"All plugins are up to date{failed}")
@@ -275,19 +291,58 @@ class PluginManagerUI:
 
         self._run("<check>", self.service.check_all(entries), done, "Plugin update check")
 
-    def notify_updates(self) -> None:
-        """The one notice: "N plugins have updates", clicking it runs ``plugins.update``."""
+    def notify_updates(self, *, force: bool = True) -> None:
+        """The one notice "N plugins have updates — click to see them"; clicking it opens
+        the list of updates (``plugins.show_updates``). Without ``force`` (background
+        checks) only when the check found something not announced before."""
         n = len(self.updates)
         if not n:
+            return
+        found = {(u.name, u.latest) for u in self.updates.values()}
+        if not force and found <= self._notified:
             return
         frame = self._frame()
         if frame is None:
             return
+        self._notified |= found
         what = "1 plugin has an update" if n == 1 else f"{n} plugins have updates"
         frame.set_status_action(
-            f"{what} — click here or run Plugins: Update Plugins",
-            lambda: frame.run_command("plugins.update", {"name": "*"}, "menu"),
+            f"{what} — click here to see what changed and update",
+            lambda: frame.run_command("plugins.show_updates", None, "menu"),
+            timeout=NOTICE_TIMEOUT_S,
         )
+
+    # -- periodic check ----------------------------------------------------------------------
+    def start_periodic(self) -> None:
+        """Check for updates every ``plugins.check_interval_hours`` while the editor runs
+        (a timer looks every :data:`TICK_S` seconds whether a check is due; the check itself
+        runs on the async runtime)."""
+        self.stop_periodic()
+        self._ticker = self.app.dispatcher.call_later(TICK_S, self._on_tick)
+
+    def stop_periodic(self) -> None:
+        if self._ticker is not None:
+            self._ticker.cancel()
+            self._ticker = None
+
+    def _on_tick(self) -> None:
+        self.tick()
+
+    def tick(self, now: float | None = None) -> bool:
+        """One look of the periodic check (and the next one scheduled); True when a check
+        was started."""
+        if self._ticker is not None:
+            self._ticker = self.app.dispatcher.call_later(TICK_S, self._on_tick)
+        settings = self.app.settings
+        if not bool(settings.get("plugins.check_updates", True)) or "<check>" in self.busy:
+            return False
+        if not any(p.repo_url and not p.pinned for p in self.host.store.user_plugins()):
+            return False
+        interval = settings.get("plugins.check_interval_hours", DEFAULT_CHECK_INTERVAL_HOURS)
+        if not check_due(self.last_check, time.time() if now is None else now, interval):
+            return False
+        self.check_updates(quiet=True)
+        return True
 
     # -- uninstall ---------------------------------------------------------------------------
     def uninstall(self, name: str, *, then: Callable[[], None] | None = None) -> bool:
