@@ -53,7 +53,10 @@ class Recorder:
 def read_log(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    # complete lines only: the fake server may be writing one right now (a long message is
+    # flushed in parts)
+    lines = path.read_text(encoding="utf-8").split("\n")[:-1]
+    return [json.loads(line) for line in lines if line]
 
 
 def wait_until(pred: Callable[[], bool], timeout: float = 10.0) -> None:
