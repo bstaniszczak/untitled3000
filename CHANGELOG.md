@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
 ### Added
 - **Plugins add to hover and Go to Definition**: a plugin's text shows in the hover tip
   after the language server's (each source under a `── name ──` header when there are
