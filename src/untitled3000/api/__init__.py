@@ -447,6 +447,27 @@ class View(abc.ABC):
     def clear_decorations(self, key: str | None = None) -> None:
         """Remove your highlights, line marks and annotations of ``key`` (None: all)."""
 
+    # -- API 1.2: view state
+    @abc.abstractmethod
+    def get_state(self) -> dict[str, Any]:
+        """**Your plugin's state of this tab** (``{}`` when you set none): a copy — change
+        it and pass it to :meth:`set_state`. Each plugin sees only its own. Added in API
+        1.2.0."""
+
+    @abc.abstractmethod
+    def set_state(self, state: dict[str, Any]) -> None:
+        """Keep ``state`` (a JSON object: a dict with string keys of JSON values) with this
+        tab — e.g. the connection of a SQL console. The session saves it with the tab, so it
+        comes back after a restart (untitled tabs too: an empty untitled tab you keep state
+        for is restored as well). ``{}`` removes it. Added in API 1.2.0.
+
+        * Not JSON data raises ``TypeError``, larger than :data:`MAX_STATE_BYTES` (512 KB) as
+          JSON ``ValueError``. A copy is stored: change your dict later and set it again.
+        * It stays while the tab is open (moving it to another group or saving it under a
+          name keeps it) and when your plugin is disabled; it is removed when your plugin is
+          uninstalled. Read it when your plugin starts or a tab opens (``file_opened``,
+          ``view_activated``) — a restored tab has it before those events."""
+
 
 class Window(abc.ABC):
     """An editor window."""
@@ -478,9 +499,18 @@ class Window(abc.ABC):
 
     @abc.abstractmethod
     def new_file(
-        self, text: str = "", *, title: str | None = None, syntax: str | None = None
+        self,
+        text: str = "",
+        *,
+        title: str | None = None,
+        syntax: str | None = None,
+        state: dict[str, Any] | None = None,
     ) -> View:
-        """A new untitled tab with ``text`` (not marked as modified)."""
+        """A new untitled tab with ``text`` (not marked as modified), its tab ``title``
+        (default ``untitled-<n>``) and ``syntax`` id (default plain text). ``state``: your
+        plugin's state of the tab (:meth:`View.set_state`), set before anyone hears of the
+        tab — checked first, so a bad one raises without opening a tab (``state`` added in
+        API 1.2.0)."""
 
     @abc.abstractmethod
     def status_message(self, text: str, timeout: float = 4.0) -> None:

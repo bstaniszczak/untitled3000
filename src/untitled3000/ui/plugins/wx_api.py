@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from untitled3000 import api
+from untitled3000.core import view_state
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.commands import CommandContext as CoreContext
 from untitled3000.core.disposable import Disposable
@@ -259,6 +260,16 @@ class WxView(api.View):
     def clear_decorations(self, key: str | None = None) -> None:
         self._rt.clear_view(self.editor, key)
 
+    # -- API 1.2: view state
+    def get_state(self) -> dict[str, Any]:
+        return view_state.get_state(self.editor.buffer.plugin_state, self._rt.name)
+
+    def set_state(self, state: dict[str, Any]) -> None:
+        buffer = self.editor.buffer
+        states = view_state.set_state(buffer.plugin_state, self._rt.name, state)  # checks it
+        if not self._rt.stopped:
+            buffer.plugin_state = states
+
 
 # -- window ----------------------------------------------------------------------------------
 class WxWindow(api.Window):
@@ -309,10 +320,16 @@ class WxWindow(api.Window):
         self.frame.open_file(Path(path), then=arrived)
 
     def new_file(
-        self, text: str = "", *, title: str | None = None, syntax: str | None = None
+        self,
+        text: str = "",
+        *,
+        title: str | None = None,
+        syntax: str | None = None,
+        state: dict[str, Any] | None = None,
     ) -> api.View:
         frame = self.frame
-        ed = frame.new_file()
+        states = view_state.set_state({}, self._rt.name, state) if state is not None else {}
+        ed = frame.new_file(plugin_state=states)
         if text:
             ed.SetText(text)
             ed.EmptyUndoBuffer()

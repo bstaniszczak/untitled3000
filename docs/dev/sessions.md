@@ -33,7 +33,8 @@ the window in pieces (measured on a big project). So `restore()`:
 1. adds one **`TabPlaceholder`** per saved tab in a single `Freeze()/Thaw()` batch with
    `frame._bulk` set (no page-changed handling per tab) — a plain `wx.Panel` holding the
    `ViewState` (path, carets, scroll, folds), the tab title and tooltip; **no stat, no read**
-   (duplicates by `path_key`, empty untitled tabs are skipped);
+   (duplicates by `path_key`, empty untitled tabs are skipped unless a plugin keeps state
+   for them);
 2. selects the saved active tab and calls `lazy.after_restore()`: the active placeholder is
    **materialised** (file read in the executor via `frame.read_file_async`, which also does
    the `is_dir` check off the GUI thread), then hot-exit placeholders are realised one per
@@ -73,6 +74,35 @@ Tests: `tests/ui/test_lazy_tabs.py` (incl. a guard that `workspace.load` + `rest
 **Tab groups** (a split editor area) are saved too: one `GroupState` per group, the active
 group, `layout` (root orientation + ratios) and the whole split tree in
 `misc["tab_layout"]` — see [editor-tabs](editor-tabs.md#session).
+
+## Plugins' state per tab
+
+Plugins keep a JSON object per tab with `View.set_state` (Plugin API 1.2.0, e.g. the
+connection of a SQL console). It lives on the tab's `Buffer.plugin_state` (plugin name →
+object; `core/view_state.py`: JSON objects only, at most 512 KB per plugin and tab, `{}`
+removes the entry) and is saved per tab as **`"plugin_state"`** in `session.json`:
+
+```json
+{"path": null, "untitled_id": "3", "display_name": "SQL console", "dirty": false,
+ "buffer_id": "b12", "plugin_state": {"sql_client": {"connection": "dev"}}}
+```
+
+* The field is written only when some plugin keeps something, so sessions without plugin
+  state are byte-for-byte what they were (format version 1; older editors ignore it).
+  Reading is tolerant: entries whose key is not a plugin name or whose value is not a valid
+  state are dropped.
+* **Untitled tabs:** an *empty* untitled tab is normally not saved; with plugin state it is,
+  as a hot-exit buffer with an empty text and `"dirty": false` — restored as a clean tab
+  (`add_restored_view` sets the save point; its placeholder is not `dirty`, so nothing asks
+  before closing it). A non-empty untitled tab is saved as before.
+* **Restore:** a hot-exit tab gets the state with its pre-made `Buffer`
+  (`restored_buffer`), a lazily restored file tab in `LazyTabs._swap` — before
+  `BufferOpened`, so a plugin's `file_opened` handler finds it. A placeholder that is never
+  shown writes its state back unchanged.
+* **Uninstall:** `PluginHost.forget_view_state` removes the plugin's entry from every open
+  tab (built, placeholder, parked project); sessions on disk lose it when restored
+  (`restore()` keeps only plugins the host knows: `PluginHost.knows_plugin`). Disabling a
+  plugin keeps its state.
 
 ## Undo journal
 

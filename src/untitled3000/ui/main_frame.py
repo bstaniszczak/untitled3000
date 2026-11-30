@@ -524,13 +524,15 @@ class MainFrame(wx.Frame):
 
         editor_menu.show(self, view, point)
 
-    def new_file(self) -> EditorView:
+    def new_file(self, *, plugin_state: dict[str, dict[str, Any]] | None = None) -> EditorView:
+        """A new untitled tab; ``plugin_state``: plugins' state of it (``View.set_state``),
+        there before ``BufferOpened``."""
         s = self.app.settings
         fmt = TextFormat(
             encoding=str(s.get("files.default_encoding", "utf-8")),
             eol=str(s.get("files.default_eol", "\n")),
         )
-        view = self._add_view(Buffer(fmt=fmt))
+        view = self._add_view(Buffer(fmt=fmt, plugin_state=dict(plugin_state or {})))
         self.debug.attach(view)
         self.app.bus.emit(BufferOpened(view.buffer.id, None))
         view.SetFocus()
@@ -953,6 +955,8 @@ class MainFrame(wx.Frame):
         )
         if not view.restore_text(text, history) and history is not None:
             log.warning("undo history of %s could not be restored", view.buffer.display_name)
+        if not text and not state.dirty:  # an empty untitled tab kept for a plugin's state
+            view.SetSavePoint()
         apply_view_state(view, state)
         self.lsp.attach(view)
         self.git.attach(view)

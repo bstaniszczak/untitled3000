@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     from untitled3000.services.secrets import SecretService
     from untitled3000.ui.app import Application
     from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.backends import PluginBackendsUI
     from untitled3000.ui.plugins.envs import PluginEnvsUI
     from untitled3000.ui.plugins.manager import PluginManagerUI
@@ -1001,4 +1002,26 @@ class PluginHost:
             self._rebuild_layers()
         self.store.remove(name)
         self.store.save()
+        self.forget_view_state(name)
         self.log.write(name, "info", "uninstalled")
+
+    # == per-tab state (View.set_state, API 1.2.0) ===============================================
+    def knows_plugin(self, name: str) -> bool:
+        """Whether a tab keeps ``name``'s state when a session is restored: an installed
+        plugin, enabled or not (anything while the plugins are not discovered yet)."""
+        return not self.started or name in self.records
+
+    def forget_view_state(self, name: str) -> None:
+        """An uninstalled plugin's state goes from every open tab (built or not, parked
+        projects too); sessions on disk lose it when they are restored."""
+        for frame in list(getattr(self.app, "windows", ())):
+            if frame:
+                self._forget_in(frame, name)
+
+    def _forget_in(self, frame: MainFrame, name: str) -> None:
+        for ed in frame.all_views():
+            ed.buffer.plugin_state.pop(name, None)
+        for ph in frame.lazy.all_placeholders():
+            ph.state.plugin_state.pop(name, None)
+            if ph.buffer is not None:
+                ph.buffer.plugin_state.pop(name, None)
