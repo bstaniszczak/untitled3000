@@ -8,7 +8,8 @@ WKWebView on macOS.
 
 ```
 ui/webview/__init__.py   backend, availability, missing-runtime text, WebView2 data folder,
-                         the script message handler (lifetime fix), run_script (no eval)
+                         the script message handler (lifetime fix), retiring a web view
+                         (macOS), run_script (no eval)
 ui/webview/keys.py       editor shortcuts pressed in a page (keyboard hand-back)
 ui/webview/assets.py     AssetSite / make_handler: a plugin's web/ folder over a URL scheme
 ui/webview/page.py       WebPage: one plugin page + the u3k.js bridge (panes, dialogs, tabs)
@@ -30,6 +31,15 @@ platform/webview.py      native calls: scripts without eval(), WebKitGTK scheme 
   `LoadURL` (else the page's first message is lost) and removed again while the view still
   exists when `owner` is destroyed: WebKit's handler keeps a raw pointer to the view, a late
   message crashed macOS.
+- `retire_web_view(web)` — macOS: called from the owner's `EVT_WINDOW_DESTROY` (by
+  `WebPage`). WKWebView outlives wx's window — the page keeps running — and a request to
+  a custom scheme (a plugin page's `u3k://` assets, even the first one of a `LoadURL` just
+  before the destroy) reaches wx's `WebViewCustomProtocol` through a raw pointer to the
+  `wxWebViewHandler`, which wx deleted with the window: a crash on a later event pump
+  (keeping the Python handler alive does not help — `RegisterHandler` hands it to C++).
+  So the web view moves to a hidden parking frame, loads `about:blank` and is destroyed
+  200 ms after that load (5 s at most); the parking frame goes when it is empty. Other
+  platforms: False, the view goes with its window.
 - `run_script(web, script)` — fire and forget. Never the synchronous `RunScript` (it waits
   forever inside a web view message handler or a nested event loop). Linux / macOS: the
   script goes straight to the engine (`platform/webview.py`), because wx wraps scripts in

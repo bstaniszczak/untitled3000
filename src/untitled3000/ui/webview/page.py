@@ -106,6 +106,7 @@ class WebPage(wx.Panel):
         if hasattr(web, "EnableBrowserAcceleratorKeys"):
             web.EnableBrowserAcceleratorKeys(False)  # F5 / Ctrl+F / Ctrl+P belong to us
         shared.add_script_handler(self, web, self._on_message)
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
         web.Bind(html2.EVT_WEBVIEW_NAVIGATING, self._on_navigating)
         web.Bind(html2.EVT_WEBVIEW_NEWWINDOW, self._on_new_window)
         if self.key_frame is not None:
@@ -117,6 +118,12 @@ class WebPage(wx.Panel):
         self.Layout()
         self._load()
         return True
+
+    def _on_destroy(self, evt: wx.WindowDestroyEvent) -> None:
+        evt.Skip()
+        if evt.GetEventObject() is self and self.web:
+            # macOS: the engine may still ask the scheme handler wx deletes with the view
+            shared.retire_web_view(self.web)
 
     def _load(self) -> None:
         self.ready = False

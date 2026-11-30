@@ -9,6 +9,8 @@ plugins' pages (:mod:`.page`: panes, dialogs, later editor tabs) all host a
   WKWebView on macOS; what to show when the runtime is missing;
 * :func:`use_data_folder` — WebView2's profile in our data folder;
 * :func:`add_script_handler` — the ``wx`` script message handler and its lifetime fix;
+* :func:`retire_web_view` — macOS: a web view with a custom scheme handler outlives its
+  window until its page is gone (see there);
 * :func:`run_script` — fire-and-forget JavaScript without wx's ``eval()`` wrapper on Linux /
   macOS (``platform/webview.py``), so pages keep a CSP without ``'unsafe-eval'``;
 * :mod:`.keys` — editor shortcuts pressed inside a page (keyboard hand-back);
@@ -25,6 +27,11 @@ from pathlib import Path
 from typing import Any
 
 import wx
+
+PARK_GRACE_MS = 200  # a retired web view lives this long after ``about:blank`` has loaded
+PARK_LIMIT_MS = 5000  # … and at most this long when that load never reports back
+_parking: wx.Frame | None = None  # hidden owner of the retired web views (macOS)
+_parked: list[Any] = []
 
 
 def webview_backend() -> Any:
@@ -83,6 +90,62 @@ def add_script_handler(owner: wx.Window, web: Any, handler: Any) -> None:
             pass
 
     owner.Bind(wx.EVT_WINDOW_DESTROY, release)
+
+
+def retire_web_view(web: Any) -> bool:
+    """macOS: take ``web`` — whose window is being destroyed — out of it and destroy it only
+    once its page is gone. False elsewhere (nothing to do: destroy it with its window).
+
+    WKWebView outlives wx's window: the page keeps running, and a request to a custom scheme
+    (a plugin page's ``u3k://`` assets, also one queued by a ``LoadURL`` just before the
+    destroy) reaches wx's ``WebViewCustomProtocol`` through a raw pointer to the
+    ``wxWebViewHandler`` — which wx deleted with the window: a crash on a later event pump.
+    So the web view moves to a hidden parking frame, loads ``about:blank`` (the plugin's
+    document and its requests end) and is destroyed :data:`PARK_GRACE_MS` after that load;
+    the parking frame goes when it is empty, so it never keeps the app from exiting for
+    long. Call it from the owner's ``EVT_WINDOW_DESTROY`` (children are still alive)."""
+    global _parking
+    if wx.Platform != "__WXMAC__":
+        return False
+    import wx.html2 as html2
+
+    try:
+        if not _parking:
+            _parking = wx.Frame(None, title="", style=0)
+        for kind in (
+            html2.EVT_WEBVIEW_NAVIGATING,
+            html2.EVT_WEBVIEW_NEWWINDOW,
+            html2.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED,
+            html2.EVT_WEBVIEW_LOADED,
+        ):
+            web.Unbind(kind)  # the page's handlers belong to the window being destroyed
+        web.Reparent(_parking)
+    except RuntimeError:  # the C++ view is already gone
+        return False
+    _parked.append(web)
+    finished = False
+
+    def finish() -> None:
+        nonlocal finished
+        if finished:
+            return
+        finished = True
+        _parked.remove(web)
+        if web:
+            web.Destroy()
+        if not _parked and _parking:
+            _parking.Destroy()
+
+    def loaded(evt: Any) -> None:
+        evt.Skip()
+        if str(evt.GetURL()).startswith("about:blank"):
+            wx.CallLater(PARK_GRACE_MS, finish)
+
+    web.Bind(html2.EVT_WEBVIEW_LOADED, loaded)
+    web.Stop()
+    web.LoadURL("about:blank")
+    wx.CallLater(PARK_LIMIT_MS, finish)
+    return True
 
 
 def run_script(web: Any, script: str) -> None:
