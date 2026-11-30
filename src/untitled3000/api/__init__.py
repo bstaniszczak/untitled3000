@@ -37,8 +37,11 @@ groups across events (:meth:`View.begin_undo_group`), a hook for typed text
 backends (:meth:`PluginContext.backend`, :class:`Backend`), web views of a plugin's own
 HTML / JS (:meth:`PluginContext.web_pane`, :meth:`Window.web_dialog`, :class:`WebSurface`,
 :class:`WebDialog`), secrets in the OS credential store (:attr:`PluginContext.secrets`,
-:class:`Secrets`) and hover / definition providers (:meth:`PluginContext.hover_provider`,
-:meth:`PluginContext.definition_provider`, :class:`Hover`, :class:`Location`). A plugin
+:class:`Secrets`), hover / definition providers (:meth:`PluginContext.hover_provider`,
+:meth:`PluginContext.definition_provider`, :class:`Hover`, :class:`Location`), a plugin's
+state per tab (:meth:`View.get_state`, :meth:`View.set_state`, ``new_file(state=...)``),
+the events ``text_changed`` / ``caret_moved`` (:attr:`Event.pos`) and tab groups
+(:meth:`Window.groups`, :meth:`Window.focus_group`, :class:`TabGroup`). A plugin
 that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
 :data:`VERSION`) before using them.
 """

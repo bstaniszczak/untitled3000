@@ -196,6 +196,17 @@ hand-back; None in dialogs).
     its own).
   - `plugins.toggle_pane` without `pane` lists the panes; with the key of a pane whose
     plugin is not running it starts the plugin first.
+  - **Declared panes** (`contributes.panes`, `PaneContribution` in
+    `core/plugin_manifest.py`): while the plugin contributes, `PluginHost.menu_contributions`
+    adds their *View* entries and `WebPanes.titles` lists them, so both work before the
+    plugin runs. Activation ends with `WebPanes.create_declared` (the declared panes the
+    plugin did not make in `activate`); `ctx.web_pane` of a declared id returns the existing
+    pane or makes it with the manifest's values as defaults. Such a `PaneSurface` adds no
+    View entry of its own (`menu=False`). After a layout is loaded (the window's
+    `WorkspaceHook.shown`, not for a warm workspace) `PluginHost.restore_declared_panes`
+    starts an inactive plugin whose declared pane the layout shows
+    (`PaneManager.absent_shown` → `core/pane_layout.part_shown`: the part's `state=` without
+    wxAUI's hidden bit), 0.3 s later.
 - **Dialogs** (`Window.web_dialog`): a `wx.Dialog` with a `WebPage`, shown with `Show()`
   while a `wx.WindowDisabler` disables the other windows — modal for the user, but no
   nested event loop: the plugin's call returns at once. The result is a
