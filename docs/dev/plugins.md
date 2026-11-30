@@ -165,6 +165,8 @@ loaded), `new_file(text="", *, title=None, syntax=None) -> View`,
 the differing parts replaced — carets, selections, folds and scroll stay);
 `set_caret(style=None, *, overtype=None)` (1.1.0: `"line"` / `"block"` caret, overtype on /
 off for this view; restored when your plugin stops);
+`begin_undo_group() -> Disposable` (1.1.0: one undo step across events until you dispose of
+the handle — [below](#undo-groups-across-events-api-110));
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
 `clear_decorations(key=None)`.
@@ -355,6 +357,26 @@ mode.set("NORMAL", window=c.window)           # one window
   Plugins log like any other callback.
 - A window opened later starts with the text last set. The field is removed when the plugin
   stops (or with `dispose()`). For a short message use `window.status_message` instead.
+
+### Undo groups across events (API 1.1.0)
+
+`with view.edit(): …` groups the edits of one function. A modal editor needs more: in Vim
+everything typed between `i` and `Esc` — many key presses, each its own event — is undone
+at once. `view.begin_undo_group()` opens a group that stays open until you dispose of the
+returned handle:
+
+```python
+self.insert_group = view.begin_undo_group()   # entering insert mode
+...                                           # the user types; commands run
+self.insert_group.dispose()                   # Esc: everything above is one undo step
+```
+
+- Every change of that view while the group is open — the user's typing, your edits,
+  commands — becomes **one undo step**. Groups nest (`edit()`, `kind="text"` commands
+  inside are fine); a handle ends exactly its own group, a second `dispose()` does nothing.
+- Groups still open when your plugin stops are ended by the editor; a closed tab needs
+  nothing. Close the group as soon as the session ends (another tab activated, the plugin
+  switched off): an Undo while it is open takes back everything since it began.
 
 ## Imports (v1)
 

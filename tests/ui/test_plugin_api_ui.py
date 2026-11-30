@@ -1,6 +1,6 @@
 """Plugin API 1.1.0 additions in the real editor, through a plugin's runtime (the built-in
 ``line_tools`` plugin's ``ctx``): context keys (``ctx.set_context``), status bar fields
-(``ctx.status_field``), the caret (``View.set_caret``).
+(``ctx.status_field``), the caret (``View.set_caret``), undo groups (``View.begin_undo_group``).
 
 The fixture plugin using all of them through its manifest (key bindings gated by its own
 context keys): ``test_plugin_modal.py``."""
@@ -172,3 +172,47 @@ def test_set_caret_block_and_overtype_restored_when_the_plugin_stops(
     host.deactivate("line_tools")
     assert a.GetCaretStyle() & 0xF == stc.STC_CARETSTYLE_LINE and not a.GetOvertype()
     assert b.GetCaretStyle() & 0xF == stc.STC_CARETSTYLE_LINE and not b.GetOvertype()
+
+
+# -- undo groups -------------------------------------------------------------------------------
+def test_undo_group_spans_events_and_nests(rt: Any, u3k: Any) -> None:
+    ed = u3k.new_file()
+    ed.SetText("x")
+    ed.EmptyUndoBuffer()
+    view = rt.view(ed)
+    group = view.begin_undo_group()
+    view.insert(1, "a")  # separate edits, as if typed key by key
+    ed.InsertText(ed.GetLength(), "b")
+    with view.edit():  # nested
+        view.insert(0, "<")
+        view.insert(view.length(), ">")
+    assert pump(lambda: False, timeout=0.05) is False  # events in between change nothing
+    ed.InsertText(ed.GetLength(), "c")
+    group.dispose()
+    group.dispose()  # once only
+    ed.InsertText(ed.GetLength(), "!")  # after the group: a step of its own
+    assert ed.GetText() == "<xab>c!"
+    ed.Undo()
+    assert ed.GetText() == "<xab>c"
+    ed.Undo()  # the whole group at once
+    assert ed.GetText() == "x" and not ed.CanUndo()
+
+
+def test_undo_group_left_open_ends_when_the_plugin_stops(host: Any, rt: Any, u3k: Any) -> None:
+    ed = u3k.new_file()
+    ed.SetText("x")
+    ed.EmptyUndoBuffer()
+    rt.view(ed).begin_undo_group()
+    ed.InsertText(1, "p")
+    ed.InsertText(0, "q")  # not next to "p": Scintilla would not merge them on its own
+    host.deactivate("line_tools")
+    ed.InsertText(3, "r")  # the group is closed: this is a new step
+    ed.Undo()
+    assert ed.GetText() == "qxp"
+    ed.Undo()
+    assert ed.GetText() == "x" and not ed.CanUndo()
+    assert rt.view(ed).begin_undo_group().disposed  # a stopped plugin: a no-op handle
+    ed.InsertText(0, "s")
+    ed.InsertText(2, "t")
+    ed.Undo()
+    assert ed.GetText() == "sx"  # no group was begun

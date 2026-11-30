@@ -159,6 +159,13 @@ class WxView(api.View):
             raise TypeError(f"set_text needs a str, not {type(text).__name__}")
         return self.editor.replace_all_text(text, minimal=minimal)
 
+    def begin_undo_group(self) -> Disposable:
+        ed = self.editor
+        if self._rt.stopped:
+            return Disposable()
+        ed.BeginUndoAction()
+        return self._rt.open_undo_group(ed)
+
     def set_caret(
         self, style: api.CaretStyle | None = None, *, overtype: bool | None = None
     ) -> None:
@@ -518,6 +525,7 @@ class PluginRuntime(api.PluginContext):
         self._indicators: dict[str, int] = {}  # key -> indicator number (from decor's pool)
         self._decorated: list[EditorView] = []
         self._carets: list[tuple[EditorView, int, bool]] = []  # (view, style, overtype) before
+        self._undo_groups: list[Disposable] = []  # View.begin_undo_group handles still open
 
     # -- PluginContext ---------------------------------------------------------------------
     @property
@@ -682,6 +690,20 @@ class PluginRuntime(api.PluginContext):
         if not any(v is ed for v in self._decorated):
             self._decorated.append(ed)
 
+    def open_undo_group(self, ed: EditorView) -> Disposable:
+        """The handle of an undo group just begun on ``ed`` (ended once: by the plugin or
+        when it stops)."""
+
+        def end() -> None:
+            if handle in self._undo_groups:
+                self._undo_groups.remove(handle)
+            if ed:
+                ed.EndUndoAction()
+
+        handle = Disposable(end)
+        self._undo_groups.append(handle)
+        return handle
+
     def remember_caret(self, ed: EditorView) -> None:
         """Keep ``ed``'s caret style and overtype before this plugin's first change."""
         if not any(v is ed for v, _s, _o in self._carets):
@@ -712,13 +734,20 @@ class PluginRuntime(api.PluginContext):
         decor.clear_annotations(ed, self.name, key)
 
     def dispose(self) -> list[BaseException]:
-        """Stop: cancel tasks, undo subscriptions, remove decorations, restore carets."""
+        """Stop: cancel tasks, undo subscriptions, end open undo groups, remove decorations,
+        restore carets."""
         self.stopped = True
         for t in list(self._tasks):
             t.cancel()
         self._tasks.clear()
         errors = self.subscriptions.dispose_all()
         self.host.ui.plugin_stopped(self.name)
+        for group in reversed(list(self._undo_groups)):  # left open by the plugin
+            try:
+                group.dispose()
+            except Exception as e:
+                errors.append(e)
+        self._undo_groups.clear()
         for ed in self._decorated:
             if ed:
                 try:

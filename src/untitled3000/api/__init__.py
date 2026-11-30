@@ -28,9 +28,9 @@ on the GUI thread.
 **Versions**: 1.1.0 added save participants (:meth:`PluginContext.on_will_save`,
 :class:`WillSave`), :meth:`View.set_text`, context keys of your own
 (:meth:`PluginContext.set_context`), status bar fields
-(:meth:`PluginContext.status_field`) and the caret style (:meth:`View.set_caret`). A
-plugin that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
-:data:`VERSION`) before using them.
+(:meth:`PluginContext.status_field`), the caret style (:meth:`View.set_caret`) and undo
+groups across events (:meth:`View.begin_undo_group`). A plugin that also supports older
+editors checks ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
 """
 
 from __future__ import annotations
@@ -279,6 +279,19 @@ class View(abc.ABC):
         endings are taken as given. Returns False when the text already was ``text``.
 
         Added in API 1.1.0."""
+
+    @abc.abstractmethod
+    def begin_undo_group(self) -> Disposable:
+        """Start an **undo group** that stays open across commands and events until you
+        dispose of the returned handle: every change of this view meanwhile — the user's
+        typing included — becomes **one undo step** (a modal editor's insert session).
+        Added in API 1.1.0.
+
+        Groups nest (``edit()`` and ``kind="text"`` commands inside one are fine); the
+        handle's ``dispose()`` ends exactly its own group and does nothing a second time.
+        Groups still open when your plugin stops are ended then (a closed tab needs
+        nothing). Within one function prefer ``with view.edit(): …``. Keep a group open
+        only while you must: an Undo meanwhile takes back everything since it began."""
 
     @abc.abstractmethod
     def set_caret(self, style: CaretStyle | None = None, *, overtype: bool | None = None) -> None:

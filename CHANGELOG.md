@@ -66,9 +66,14 @@ minor versions may still change settings, commands and the plugin API.
     `None` leaves that part unchanged; a bad style is a `ValueError`, a non-bool overtype a
     `TypeError`. Per view; the editor restores each view's style and overtype when the
     plugin stops.
+  - `View.begin_undo_group() -> Disposable` — an undo group that stays open across
+    events until the handle is disposed: every change of the view meanwhile (typing
+    included) is one undo step. Groups nest; `dispose()` ends exactly its own group, once;
+    groups still open are ended when the plugin stops (a stopped plugin gets a no-op
+    handle).
   `PluginContext` and `View` gained abstract methods: a test double that subclasses them
   must implement `on_will_save` / `set_text` / `set_context` / `status_field` /
-  `set_caret`. Plugins supporting older editors check
+  `set_caret` / `begin_undo_group`. Plugins supporting older editors check
   `hasattr(ctx, "on_will_save")`.
 - Settings `plugins.save_participant_timeout_ms` (5000), `plugins.save_budget_ms` (10000),
   `plugins.save_close_budget_ms` (5000), `plugins.save_order` (`[]`).
