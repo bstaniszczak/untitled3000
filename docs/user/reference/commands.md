@@ -293,8 +293,8 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
-| `markdown.toggle_preview` | Markdown: Toggle Preview | `Ctrl+K, Ctrl+V` |  | text | Markdown tab: switch between Edit and Preview (the tabs at the bottom); side by side → back to the editor alone. The preview is GitHub-style, highlights code, draws Mermaid diagrams and never touches the network. |
-| `markdown.toggle_side_by_side` | Markdown: Toggle Side-by-Side Preview | `Ctrl+K, Ctrl+Shift+V` |  | text | Markdown tab: editor and preview side by side (scrolling together) ⇄ Edit / Preview tabs at the bottom. New tabs start with `markdown.preview.layout`. |
+| `markdown.toggle_preview` | *(hidden from palette)* |  |  | text | Alias of `view.toggle_preview` (kept for key maps and menus). |
+| `markdown.toggle_side_by_side` | *(hidden from palette)* |  |  | text | Alias of `view.toggle_preview_layout` (kept for key maps and menus). |
 
 ## `micropython.*`
 
@@ -413,6 +413,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
+| `view.choose_preview` | View: Choose Preview… |  | `provider`: str | None = `None` | text | Pick which preview this tab shows when several apply to it (e.g. the Markdown preview and a plugin's), and show it. `provider`: `markdown` or `<plugin>.<provider id>`; without it, a list. |
 | `view.focus_outline` | View: Focus Outline Filter |  |  | window | Show the Outline pane and put the cursor in its filter box. |
 | `view.font_bigger` | View: Increase Font Size | `Ctrl+=`<br>`Ctrl++` |  | window | Increase the font size in all tabs (this session only). |
 | `view.font_reset` | View: Reset Font Size | `Ctrl+0` |  | window | Reset the font size changed with Ctrl+= / Ctrl+-. |
@@ -440,6 +441,9 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `view.toggle_line_numbers` | View: Toggle Line Numbers |  |  | text | Show/hide line numbers in this tab. |
 | `view.toggle_minimap` | View: Toggle Minimap Pane |  |  | window | Show/hide the Minimap pane (follows the active tab; dockable/floating). |
 | `view.toggle_outline` | View: Toggle Outline Pane | `Ctrl+K, Ctrl+T` |  | window | Show/hide the Outline pane: symbols of the active tab (classes, functions, …) from the language server, or Python's own parser without one. Click / Enter goes to a symbol; the box at the top filters. Dockable/floating like every pane. |
+| `view.toggle_preview` | View: Toggle Preview | `Ctrl+K, Ctrl+V` |  | text | Show / hide the preview of this tab — the Markdown preview, or a plugin's (a preview provider). Edit / Preview tabs at the bottom: switch between them; side by side → back to the editor alone; a preview shown all the time (a plugin's choice): collapse / expand it. The Markdown preview is GitHub-style, highlights code, draws Mermaid diagrams and never touches the network. |
+| `view.toggle_preview_layout` | View: Toggle Side-by-Side Preview | `Ctrl+K, Ctrl+Shift+V` |  | text | Editor and preview together — side by side, or the preview below the editor (the provider decides) — ⇄ Edit / Preview tabs at the bottom. Markdown tabs start with `markdown.preview.layout`; each tab remembers its choice (also in the session). |
+| `view.toggle_preview_panel` | View: Toggle Preview Panel | `Ctrl+K, Ctrl+Alt+V` |  | text | Collapse / expand the preview panel of a preview shown next to the editor all the time (a plugin's choice); in other tabs the same as *Toggle Preview*. |
 | `view.toggle_problems` | View: Toggle Problems Pane | `Ctrl+K, Ctrl+E` |  | window | Show/hide the Problems pane: errors and warnings from the language servers for the whole project. Enter / double-click opens a problem; the buttons filter by severity. |
 | `view.toggle_sidebar` | View: Toggle Files Pane | `Ctrl+K, Ctrl+B` |  | window | Show/hide the Files pane (file tree). Drag its title to dock it elsewhere or float it. |
 | `view.toggle_whitespace` | View: Toggle Whitespace |  |  | text | Show/hide whitespace characters in this tab. |

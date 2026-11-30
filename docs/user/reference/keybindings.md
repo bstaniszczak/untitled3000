@@ -96,8 +96,9 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `Ctrl+Shift+R` | Goto: Anything… (`goto.anything`) | `{'initial': '#'}` |  |
 | `Ctrl+K, Ctrl+T` | View: Toggle Outline Pane (`view.toggle_outline`) |  |  |
 | `Ctrl+K, Ctrl+E` | View: Toggle Problems Pane (`view.toggle_problems`) |  |  |
-| `Ctrl+K, Ctrl+V` | Markdown: Toggle Preview (`markdown.toggle_preview`) |  |  |
-| `Ctrl+K, Ctrl+Shift+V` | Markdown: Toggle Side-by-Side Preview (`markdown.toggle_side_by_side`) |  |  |
+| `Ctrl+K, Ctrl+V` | View: Toggle Preview (`view.toggle_preview`) |  |  |
+| `Ctrl+K, Ctrl+Shift+V` | View: Toggle Side-by-Side Preview (`view.toggle_preview_layout`) |  |  |
+| `Ctrl+K, Ctrl+Alt+V` | View: Toggle Preview Panel (`view.toggle_preview_panel`) |  |  |
 | `Alt+Left` | Help: Documentation Back (`docs.back`) |  | `docs_active` |
 | `Alt+Right` | Help: Documentation Forward (`docs.forward`) |  | `docs_active` |
 | `Ctrl+Space` | LSP: Show Completions (`lsp.complete`) |  | `editor_focus` |
