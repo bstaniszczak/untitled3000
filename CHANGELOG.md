@@ -8,6 +8,12 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Fixed
+- **Status messages are visible in a 1280 px window**: with every status bar field shown
+  (MicroPython, the review counter …) the fixed fields took the whole width and the message
+  field ("Waiting for second key", errors, plugin notices) had no room. The fixed fields now
+  give way until the message field has 280 px.
+
 ## [0.2.3] - 2026-11-30
 
 ### Added

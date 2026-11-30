@@ -32,6 +32,7 @@ from untitled3000.core.paths import display_name, normalize_path
 from untitled3000.core.plugin_manifest import order_menus
 from untitled3000.core.reload import LineMap, ReloadAction, decide
 from untitled3000.core.session import ViewState
+from untitled3000.core.status_layout import fit_bar
 from untitled3000.core.syntax import detect_syntax
 from untitled3000.core.textfile import (
     BinaryFileError,
@@ -219,6 +220,8 @@ class MainFrame(wx.Frame):
         self._git_text = ""  # SB_GIT = branch (+ the branch's pull / merge request)
         self._review_text = ""
         self._status_widths: list[int] = []
+        self._status_fitted: list[int] = []  # what SetStatusWidths got
+        self._status_refit_pending = False
         self.status = self.CreateStatusBar(self.ext.status.count())
         self.ext.status.attach(
             self.status,
@@ -226,6 +229,7 @@ class MainFrame(wx.Frame):
             run_command=lambda cid: self.run_command(cid, None, "menu"),
         )
         self.status.Bind(wx.EVT_LEFT_UP, self._on_status_click)
+        self.status.Bind(wx.EVT_SIZE, self._on_status_size)
 
         self.build_menu()
         self.apply_chrome_theme()
@@ -1006,9 +1010,36 @@ class MainFrame(wx.Frame):
             need = self.status.GetTextExtent(text)[0] + 24
             widths[SB_GIT] = max(STATUS_FIELDS[SB_GIT], min(need, 520))
         widths += self.ext.status.widths()  # the subsystems' fields
-        if widths != self._status_widths:
-            self._status_widths = widths
-            self.status.SetStatusWidths(widths)
+        self._status_widths = widths  # as asked for; the bar may get them narrower
+        self._fit_status_widths()
+
+    def _fit_status_widths(self, *, follow_up: bool = True) -> None:
+        """Give the requested widths to the bar so that the message field (status messages,
+        errors, the chord prompt) keeps room in a narrow window; the bar's own spacing
+        (field gaps, borders, size grip) is measured from the message field's drawn width
+        (core/status_layout). Where the native bar lays the fields out only after it has
+        processed the change, one more fit runs once events have been handled."""
+        bar = self.status
+        before = self._status_fitted
+        self._status_fitted = fit_bar(
+            self._status_widths,
+            bar.GetClientSize().width,
+            lambda: bar.GetFieldRect(0).width,
+            bar.SetStatusWidths,
+            self._status_fitted,
+        )
+        if follow_up and self._status_fitted != before and not self._status_refit_pending:
+            self._status_refit_pending = True
+            wx.CallAfter(self._refit_status_widths)
+
+    def _refit_status_widths(self) -> None:
+        self._status_refit_pending = False
+        if self:  # the window may be gone
+            self._fit_status_widths(follow_up=False)  # one follow-up, never a chain
+
+    def _on_status_size(self, evt: wx.SizeEvent) -> None:
+        evt.Skip()
+        self._fit_status_widths()  # the requested widths are cached: only re-fit
 
     def _attach_lsp_later(self, view: EditorView) -> None:
         from untitled3000.core import startup_trace as trace
