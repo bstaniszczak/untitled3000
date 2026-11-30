@@ -91,13 +91,14 @@ def test_get_set_delete(s: Setup) -> None:
     async def flow() -> list[Any]:
         out: list[Any] = [await sec.get("token")]
         await sec.set("token", SECRET)
-        out.append(await sec.get("Token"))
+        out.append(await sec.get("token"))
+        out.append(await sec.get("Token"))  # case-sensitive
         out.append(await s.secrets("vim").get("token"))  # another plugin sees nothing
         out.append(await sec.delete("token"))
         out.append(await sec.get("token"))
         return out
 
-    assert run(flow()) == [None, SECRET, None, True, None]
+    assert run(flow()) == [None, SECRET, None, None, True, None]
 
 
 def test_the_store_is_never_called_on_the_loop_thread(s: Setup) -> None:

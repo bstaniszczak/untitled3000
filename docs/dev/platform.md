@@ -50,11 +50,26 @@ reach a log, an exception message or a chained traceback: the stores raise
 | | Windows | macOS | Linux |
 |---|---|---|---|
 | Item | generic credential, `CRED_TYPE_GENERIC` (1), `CRED_PERSIST_LOCAL_MACHINE` (2) | `kSecClassGenericPassword` in the default (login) keychain | item in the default collection (alias `default`) |
-| Name | target `untitled3000/plugin/<p>/<k>`, user name `plugin/<p>/<k>` | `kSecAttrService` `untitled3000`, `kSecAttrAccount` `plugin/<p>/<k>` | schema `org.untitled3000.Secret` (flags `SECRET_SCHEMA_NONE`), string attributes `plugin`, `key` |
+| Name | target `untitled3000/plugin/<p>/<win k>`, user name `plugin/<p>/<win k>` | `kSecAttrService` `untitled3000`, `kSecAttrAccount` `plugin/<p>/<k>` | schema `org.untitled3000.Secret` (flags `SECRET_SCHEMA_NONE`), string attributes `plugin`, `key` |
 | Label | `Comment` | `kSecAttrLabel` | the item's label |
 | Value | `CredentialBlob`, UTF-8, ≤ 2560 bytes (`CRED_MAX_CREDENTIAL_BLOB_SIZE`) | `kSecValueData` (`CFData`), UTF-8 | C string, UTF-8 |
 | Not found | `ERROR_NOT_FOUND` (1168) | `errSecItemNotFound` (-25300) | lookup returns NULL without a `GError` |
 | Unavailable when | the logon session cannot persist credentials (`CredGetSessionTypes`) | Security.framework cannot be loaded | no `libsecret-1.so.0`, or no Secret Service on the session bus (the probe's lookup fails) |
+
+**Keys are case-sensitive** on every OS (`Token` and `token` are two secrets), but
+Credential Manager compares target names case-insensitively. So on Windows the key is
+encoded (`core/secrets_naming.windows_key`): every ASCII upper-case letter becomes `^` +
+the lower-case letter — `Prod` → `^prod`, `ABC` → `^a^b^c`, `Db1:X` → `^db1:^x`. `^` is not
+an allowed key character, so the encoding is unambiguous and reversible
+(`from_windows_key`), names stay readable in Credential Manager, and two keys that differ
+only in case never compare equal. macOS and Linux use the key as given:
+
+- SecItem matching is case-sensitive by default — `SecItem.h` (Security framework, e.g.
+  `keychain/headers/SecItem.h` in apple-oss-distributions/Security): "kSecMatchCaseInsensitive
+  … If this value is kCFBooleanFalse, or is not provided, then case-sensitive string
+  matching is performed." We never pass it.
+- The Secret Service spec, *Lookup Attributes*: "During a lookup, attribute names and
+  values are matched via case-sensitive string equality."
 
 Layouts the code relies on (64-bit): `CREDENTIALW` is 80 bytes (`CredentialBlobSize` at 32,
 `CredentialBlob` at 40, `UserName` at 72); `SecretSchema` is 592 bytes (`name`, `flags`,

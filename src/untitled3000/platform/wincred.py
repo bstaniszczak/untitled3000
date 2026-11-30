@@ -2,14 +2,16 @@
 
 One *generic* credential per key (``CRED_TYPE_GENERIC``, ``CRED_PERSIST_LOCAL_MACHINE``:
 kept across logons on this computer, not roamed): target name
-``untitled3000/plugin/<plugin>/<key>``, user name ``plugin/<plugin>/<key>``, the value as
+``untitled3000/plugin/<plugin>/<win key>``, user name ``plugin/<plugin>/<win key>``, the value as
 UTF-8 bytes in ``CredentialBlob`` (at most ``CRED_MAX_CREDENTIAL_BLOB_SIZE`` = 2560 bytes —
 the same limit ``core/secrets_naming.py`` applies everywhere). They show up in *Control
 Panel → Credential Manager → Windows Credentials → Generic Credentials*.
 
 Memory: ``CredReadW`` allocates the credential, ``CredFree`` releases it (always, in a
 ``finally``); the blob we pass to ``CredWriteW`` is our own buffer, zeroed after the call.
-Target names compare case-insensitively (hence lower-case keys). Import only on Windows.
+Target names compare case-insensitively, while keys are case-sensitive: the names carry
+the key encoded by ``core/secrets_naming.windows_key`` (``Prod`` → ``^prod``). Import only
+on Windows.
 """
 
 from __future__ import annotations
@@ -132,7 +134,7 @@ class CredentialManager:
         cred.CredentialBlobSize = len(blob)
         cred.CredentialBlob = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
         cred.Persist = CRED_PERSIST_LOCAL_MACHINE
-        cred.UserName = name.account
+        cred.UserName = name.windows_user
         try:
             ok = lib.CredWriteW(ctypes.byref(cred), 0)
             err = ctypes.get_last_error()

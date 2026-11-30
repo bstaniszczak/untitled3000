@@ -21,15 +21,16 @@ minor versions may still change settings, commands and the plugin API.
   ([Passwords and tokens](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#passwords-and-tokens-plugin-secrets)).
 - **Plugin API 1.2.0** (additive):
   - `PluginContext.secrets -> Secrets` — the plugin's secrets in the OS credential store;
-    keys namespaced per plugin (Windows target `untitled3000/plugin/<plugin>/<key>`, macOS
-    service `untitled3000` + account `plugin/<plugin>/<key>`, libsecret schema
+    keys namespaced per plugin (Windows target `untitled3000/plugin/<plugin>/<key>` with
+    upper-case letters encoded as `^` + lower case, e.g. `^prod` for `Prod`; macOS service
+    `untitled3000` + account `plugin/<plugin>/<key>`; libsecret schema
     `org.untitled3000.Secret` with attributes `plugin`, `key`).
   - `Secrets` (abstract): `async get(key: str) -> str | None`, `async set(key: str, value:
     str) -> None`, `async delete(key: str) -> bool`, `async prompt(key: str, title: str, *,
     message: str = "", remember: bool = True) -> str | None` (password dialog; None =
     cancelled), `available: bool` (False: values kept in memory for the session). Keys:
     1–128 ASCII letters, digits, `_ . - @ :` (starting with a letter or digit),
-    case-insensitive; values: `str` ≤ 2560 bytes UTF-8, no NUL — otherwise `ValueError`.
+    case-sensitive (exactly as given, on every OS); values: `str` ≤ 2560 bytes UTF-8, no NUL — otherwise `ValueError`.
     The store calls run in a worker thread, never on the GUI thread.
   - `SecretsError(RuntimeError)` — the store refused or failed; never contains a value.
 
