@@ -800,6 +800,46 @@ def save_participants_save_order(inp: dict[str, Any]) -> Any:
     return list(parse_save_order(inp["value"]))
 
 
+# ------------------------------------------------------------------------------ claude_presence
+
+
+def claude_presence_visible(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.claude_presence import is_visible
+
+    return is_visible(inp["enabled"], inp["found"], inp["running"])
+
+
+def claude_presence_parse_enabled(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.claude_presence import parse_enabled
+
+    return parse_enabled(inp["value"])
+
+
+def claude_presence_site(inp: dict[str, Any]) -> Any:
+    from pathlib import Path
+
+    from untitled3000.core.claude_presence import claude_site
+    from untitled3000.core.terminal_profiles import parse_profiles
+
+    profiles, _errors = parse_profiles(inp["profiles"])
+    site = claude_site(
+        profiles,
+        project_root=Path("/home/me/proj"),
+        project=inp["project"],
+        user_profile=inp["user_profile"],
+        env=inp["env"],
+        home=Path("/home/me"),
+        platform=inp["platform"],
+        is_windows=False,
+    )
+    return {
+        "kind": site.kind,
+        "programs": list(site.programs),
+        "distro": site.distro,
+        "profile_id": site.profile_id,
+    }
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -861,6 +901,9 @@ ADAPTERS: dict[str, Adapter] = {
     "save_participants/timeout": save_participants_timeout,
     "save_participants/limits": save_participants_limits,
     "save_participants/save_order": save_participants_save_order,
+    "claude_presence/visible": claude_presence_visible,
+    "claude_presence/parse_enabled": claude_presence_parse_enabled,
+    "claude_presence/site": claude_presence_site,
 }
 
 

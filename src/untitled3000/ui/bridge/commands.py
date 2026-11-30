@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from untitled3000.core.commands import CommandContext, CommandSet
+from untitled3000.ui.bridge.presence import claude_shown
 
 commands = CommandSet(owner="builtin")
 
@@ -15,11 +16,15 @@ def _svc(ctx: CommandContext) -> Any:  # ui.bridge.service.ClaudeBridgeService
     return ctx.window.ext.get("claude_bridge")
 
 
+def _shown(ctx: CommandContext) -> bool:
+    return claude_shown(ctx.window)
+
+
 def _on_diff(ctx: CommandContext) -> bool:
-    return _svc(ctx).active_diff() is not None
+    return claude_shown(ctx.window) and _svc(ctx).active_diff() is not None
 
 
-@commands.command("claude.show_status", title="Claude: Show Bridge Status")
+@commands.command("claude.show_status", title="Claude: Show Bridge Status", is_enabled=_shown)
 def show_status(ctx: CommandContext) -> None:
     """Show the Claude Code bridge of each project in this window: where it listens (address
     and port per environment — Windows, WSL distribution, Linux / macOS), its lock file, and
@@ -27,7 +32,7 @@ def show_status(ctx: CommandContext) -> None:
     _svc(ctx).show_status()
 
 
-@commands.command("claude.restart_bridge", title="Claude: Restart Bridge")
+@commands.command("claude.restart_bridge", title="Claude: Restart Bridge", is_enabled=_shown)
 def restart_bridge(ctx: CommandContext) -> None:
     """Restart the current project's Claude Code bridge: drop its connections and listen
     again on the same port with the same token (rewriting the lock file), so the running
@@ -54,7 +59,7 @@ def reject_diff(ctx: CommandContext) -> None:
     _svc(ctx).reject_active_diff()
 
 
-@commands.command("claude.close_all_diffs", title="Claude: Close All Diff Tabs")
+@commands.command("claude.close_all_diffs", title="Claude: Close All Diff Tabs", is_enabled=_shown)
 def close_all_diffs(ctx: CommandContext) -> None:
     """Close every Claude Code diff tab of this window; changes still waiting for a decision
     are rejected."""

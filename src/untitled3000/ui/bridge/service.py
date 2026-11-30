@@ -513,6 +513,10 @@ class ClaudeBridgeService:
 
     # -- commands -----------------------------------------------------------------------
     def status_text(self) -> str:
+        from untitled3000.ui.bridge.presence import claude_shown
+
+        if not claude_shown(self.frame):
+            return ""
         bridge = self.current_bridge()
         root = self.frame.project_root
         if bridge is None:
@@ -553,6 +557,10 @@ class ClaudeBridgeService:
         if self._status_field is None or not self.frame or self._closed:
             return
         self.frame.ext.status.set(STATUS_FIELD, self.status_text())
+
+    def update_status(self) -> None:
+        """Refresh the status field (the window's Claude integration was shown / hidden)."""
+        self._update_status()
 
     def workspace_shown(self) -> None:
         self._last_seen = None

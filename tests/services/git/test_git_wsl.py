@@ -74,7 +74,7 @@ def test_probe_is_cached() -> None:
     calls: list[str] = []
 
     class Counting(WslPrograms):
-        async def _probe(self, distro, program, env):  # type: ignore[override]
+        async def _probe(self, distro, program, env, *, login=False):  # type: ignore[override]
             calls.append(distro)
             return ProbeResult(distro, program, True, "git version 2")
 

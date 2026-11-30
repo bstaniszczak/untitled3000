@@ -124,7 +124,9 @@ folder — with your own login (Pro / Max subscription or API key, set up in Cla
 itself); the editor never stores tokens and never calls the API itself. `claude` has to be
 installed (see Claude Code's documentation); the command is the `claude` profile's
 `command` (change it there if yours lives elsewhere, or add arguments such as
-`"args": ["--continue"]`).
+`"args": ["--continue"]`). When it is not installed, the Claude Code profile and *Terminal:
+New Claude Code* are not offered (setting `claude.enabled`; see
+[Without Claude Code installed](claude-code.md#without-claude-code-installed)).
 
 Each Claude Code terminal is known to the editor's Claude Code integration (the IDE bridge,
 the [Claude actions](claude-actions.md)): a prompt sent from the editor is pasted into the

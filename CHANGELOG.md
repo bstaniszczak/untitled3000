@@ -66,6 +66,20 @@ minor versions may still change settings, commands and the plugin API.
   updates `old → new` (*Plugins: Show Plugin Updates*) with a link to each plugin's
   CHANGELOG on GitHub / GitLab, *Update all*, and per plugin update / open CHANGELOG / choose
   version. A background check announces the same update only once.
+- **The Claude integration hides itself without Claude Code**: new setting
+  **`claude.enabled`** — `"auto"` (default), `true`, `false`. With `"auto"` the editor looks
+  in the background (never delaying startup) for the command of the project's Claude Code
+  terminal profile where *Terminal: New Claude Code* would start it — on `PATH`, or inside
+  the project's WSL distribution through your login shell (only once such a project is
+  opened; Claude Code itself is never run) — and when it is missing hides the editor's
+  *Claude* submenu, the `Claude: …` commands in the palette, the Claude Code profile in
+  the terminal's profile lists and *Terminal: New Claude Code*, and the Claude status bar
+  fields. `true` always shows them (npx, wrappers, unusual paths), `false` never does; a
+  running Claude Code terminal always shows them. New command **Claude: Check
+  Installation** (`claude.check_installation`, also in the *Claude* menu) checks again and
+  says where Claude Code was found or how to install it; the editor also re-checks after a
+  project switch and when the profile settings change. New context key `claude_enabled`
+  ([Without Claude Code installed](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/claude-code.md#without-claude-code-installed)).
 
 ### Changed
 - Clicking the plugin update notice (and *Plugins: Update Plugins…* without a plugin) opens
