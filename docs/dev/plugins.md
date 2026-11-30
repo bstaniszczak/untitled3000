@@ -644,7 +644,9 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   and put the keyboard into the page), `visible`. Messages from a page are limited to 4 MB
   (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged.
 - **The page** (`window.u3k`): `post(msg)`, `onMessage(fn)` (returns an unsubscribe
-  function; messages wait for the first handler), `state`, `setState(obj)`, `data`,
+  function; messages wait for the first handler, which gets them at once, inside the
+  `onMessage` call — register it after the document is parsed: a module script, `defer`,
+  or `DOMContentLoaded`), `state`, `setState(obj)`, `data`,
   `close(result)`, `isDialog`, `theme` (`{name, dark, vars}`) and `onTheme(fn)`. Style with
   the CSS variables the editor sets on `<html>` and keeps in step with its theme:
   `--u3k-bg`, `--u3k-fg`, `--u3k-muted`, `--u3k-border`, `--u3k-accent`,

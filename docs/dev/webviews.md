@@ -131,6 +131,15 @@ Injected first, so `window.u3k` exists for classic scripts and ES modules alike:
 Editor → page (`run_script`, queued until `ready`): `u3k._receive(msg)`, `u3k._theme(theme)`,
 `u3k._capture(on)`.
 
+**Timing in the page.** The bridge sends `ready` as soon as it has run — first thing in
+`<head>`, before the page's own scripts and before `<body>` is parsed — and the editor then
+delivers what it queued. Messages that arrive before the first `u3k.onMessage` handler wait
+in the page, and **handlers may run immediately on registration with queued messages**:
+the first `u3k.onMessage(fn)` calls `fn` for each of them inside the call. A classic
+`<script>` in `<head>` that registers its handler at once therefore sees them before the
+elements of `<body>` exist — register in `DOMContentLoaded` (or use `type="module"` /
+`defer`, which run after parsing), or look elements up inside the handler and guard them.
+
 Page → editor: `window.wx.postMessage(JSON.stringify({u3k: 1, type, …}))`, validated by
 `core.webview.parse_page_message` (size, envelope, type, fields; refused ones are logged):
 `ready` · `message {data}` · `state {data}` · `close {data}` · `key {key}` ·
