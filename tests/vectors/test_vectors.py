@@ -682,6 +682,68 @@ def status_layout_measure_overhead(inp: dict[str, Any]) -> Any:
     return measure_overhead(inp["available"], inp["widths"], inp["message_width"])
 
 
+# ------------------------------------------------------------------------------ minimal_edit
+
+
+def minimal_edit_edits(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.minimal_edit import apply_edits, minimal_edits, to_utf8
+
+    old, new = inp["old"], inp["new"]
+    edits = minimal_edits(old, new)
+    assert apply_edits(old, edits) == new
+    return [
+        {"start": e.start, "end": e.end, "text": e.text, "start_utf8": sb, "end_utf8": eb}
+        for e, (sb, eb, _) in zip(edits, to_utf8(old, edits), strict=True)
+    ]
+
+
+def minimal_edit_line_endings(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.minimal_edit import match_line_endings
+
+    return match_line_endings(inp["original"], inp["new"])
+
+
+# ------------------------------------------------------------------------------ save_participants
+
+
+def save_participants_order(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.save_participants import ParticipantSpec, run_order
+
+    specs = [
+        ParticipantSpec(
+            p["plugin"],
+            p["order"],
+            tuple(p["languages"]) if p["languages"] is not None else None,
+            p["seq"],
+        )
+        for p in inp["participants"]
+    ]
+    return [s.seq for s in run_order(specs, lambda s: s, inp["syntax"], inp["save_order"])]
+
+
+def save_participants_timeout(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.save_participants import participant_timeout
+
+    return participant_timeout(inp["own_s"], inp["default_s"], inp["budget_s"], inp["elapsed_s"])
+
+
+def save_participants_limits(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.save_participants import save_limits
+
+    lim = save_limits(inp["timeout_ms"], inp["budget_ms"], inp["close_budget_ms"])
+    return {
+        "timeout_s": lim.timeout_s,
+        "budget_s": lim.budget_s,
+        "close_budget_s": lim.close_budget_s,
+    }
+
+
+def save_participants_save_order(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.save_participants import parse_save_order
+
+    return list(parse_save_order(inp["value"]))
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -731,6 +793,12 @@ ADAPTERS: dict[str, Adapter] = {
     "settings/changed": settings_changed,
     "status_layout/fit_widths": status_layout_fit_widths,
     "status_layout/measure_overhead": status_layout_measure_overhead,
+    "minimal_edit/edits": minimal_edit_edits,
+    "minimal_edit/line_endings": minimal_edit_line_endings,
+    "save_participants/order": save_participants_order,
+    "save_participants/timeout": save_participants_timeout,
+    "save_participants/limits": save_participants_limits,
+    "save_participants/save_order": save_participants_save_order,
 }
 
 

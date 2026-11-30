@@ -77,3 +77,5 @@ behaviour as plain data.
 | `find` | `find_all`, `next_match`, `replace` | `core/find.py`: regex / case / whole word, replacement groups |
 | `settings` | `parse`, `resolve`, `changed` | `core/settings.py`: layers default / plugins / user / project, per syntax |
 | `status_layout` | `fit_widths`, `measure_overhead` | `core/status_layout.py`: status bar widths that keep room for the message field (px) |
+| `minimal_edit` | `edits`, `line_endings` | `core/minimal_edit.py`: the smallest edits from one text to another (code points + UTF-8), a tool's line endings |
+| `save_participants` | `order`, `timeout`, `limits`, `save_order` | `core/save_participants.py`: which save participants run, in which order, with how much time |
