@@ -454,6 +454,36 @@ def test_project_settings_and_excludes(u3k, tmp_path: Path) -> None:
     assert view.GetTabWidth() == 3
 
 
+def test_project_associations_add_to_the_users(u3k, tmp_path: Path) -> None:
+    """Marcin's 0.2.4 check M.1: the user's and the project's files.associations both apply,
+    also when project.json is written and saved in the editor after the project is open."""
+    app = u3k.app
+    app.paths.user_settings.write_text(
+        '{"files": {"associations": {"*.u3ka": "python"}}}', encoding="utf-8"
+    )
+    app.load_settings()
+    root = tmp_path / "assoc"
+    root.mkdir()
+    u3k.open_folder(root)
+    wait_project(u3k)
+    u3k.run_command("project.open_settings")
+    conf = root / ".untitled" / "project.json"
+    assert pump(lambda: u3k.find_view(conf) is not None, timeout=10)
+    view = u3k.find_view(conf)
+    view.SetText('{\n  "settings": {"files": {"associations": {"*.u3kb": "json"}}},\n}\n')
+    assert u3k.save_view(view)
+    assert pump(
+        lambda: app.settings.get("files.associations") == {"*.u3ka": "python", "*.u3kb": "json"},
+        timeout=10,
+    ), app.settings.get("files.associations")
+    (root / "test.u3ka").write_text("x = 1\n", encoding="utf-8")
+    (root / "test.u3kb").write_text("{}\n", encoding="utf-8")
+    a = _open(u3k, root / "test.u3ka")
+    b = _open(u3k, root / "test.u3kb")
+    assert a.buffer.syntax == "python"
+    assert b.buffer.syntax == "json"
+
+
 def test_external_change_reloads_clean_buffer_keeping_caret(u3k, tmp_path: Path) -> None:
     p = tmp_path / "w.py"
     p.write_bytes(b"a = 1\nb = 2\nc = 3\n")
