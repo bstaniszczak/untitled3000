@@ -209,7 +209,9 @@ project_root)` (1.1.0), the types `SaveReason` (`"manual"` / `"auto"` / `"close"
   (`Plugins: Show Log`) and shown once in the status bar. If `activate` raises, the plugin
   is marked *failed* until it is reloaded.
 - **Disposal**: everything registered through `ctx` (commands, handlers, `on_dispose`
-  callbacks, tasks, decorations) is undone on disable / reload / uninstall / exit. Module
+  callbacks, tasks, decorations; 1.1.0: context keys, status fields, text input hooks) is
+  undone on disable / reload / uninstall / exit — carets you changed are restored, undo
+  groups you left open are ended. Module
   globals survive only until then — the modules are removed from `sys.modules`.
 
 ### Save participants (API 1.1.0)
@@ -413,6 +415,25 @@ ctx.on_text_input(typed, when="vim.on")
   Plugins log and the character is inserted.
 - If you can name the key, prefer a key binding (it shows in menus and the key reference).
 
+### From editor internals to API 1.1 (the Vim plugin's shim)
+
+Before 1.1 the [Vim plugin](https://github.com/mstaniszczak/untitled3000-plugins/tree/main/vim)
+reached into the editor (`WxWindow.frame`, `WxView.editor`) through `vim/host/shim.py`. Each
+of those uses has an API now (editor 0.3.0, `"min_editor_version": "0.3.0"`):
+
+| Shim (editor internals) | What it was for | API 1.1.0 |
+|---|---|---|
+| `add_context_keys(window, provider)`, `buffer_id_of(focus)`, the `active_mode` fallback | `vim.on`, `vim.mac`, `vim.ctrl.<letter>`, `vim.mode` of the focused buffer for the bindings' `when` | `ctx.set_context("vim.on", enabled)`, `ctx.set_context("vim.mac", MAC)`, `ctx.set_context(f"vim.ctrl.{c}", on)` when the settings are read; `ctx.set_context("vim.mode", mode, view=view)` on every mode change (also for a new engine). The editor picks the focused tab — or the active one while the focus is elsewhere — so no provider and no fallback. Nothing to remove on stop. |
+| `add_status_slot(window, "vim", 170)`, `StatusSlot.set` / `dispose` | the mode (`-- INSERT --`, recording …) | `mode = ctx.status_field("mode", width=170, order=5)`, `mode.set(text)`; every window, removed on stop |
+| `add_status_slot(window, "vim_cmd", 420, order=6, collapse=True)` | the `:` command line / search being typed | `ctx.status_field("cmdline", width=420, order=6, collapse_when_empty=True)` |
+| `set_caret_style(view, block)` | block caret outside insert mode | `view.set_caret("block" if block else "line")`; restored on stop (the explicit reset in `stop()` can go) |
+| `set_overtype(view, on)` | `R` (replace mode) | `view.set_caret(overtype=on)` |
+| `begin_undo_group(view)` / `end_undo_group(view)` + the `insert_group` set | an insert session = one undo step | `groups[view.id] = view.begin_undo_group()` on entering insert mode, `groups.pop(view.id).dispose()` on leaving it; groups still open are ended when the plugin stops |
+| `install_key_guards(…)`: the **macOS Control** part (`RawControlDown` → `MetaDown`) | Control+R arrived as a plain `r` | **nothing**: since editor 0.2.3 the physical Control key is `super` on macOS (`ui/keys.py`), so the `super+…` bindings match by themselves |
+| `install_key_guards(…)`: the **EVT_CHAR** part (`blocks_typing`, `on_text`) | Option / AltGr letters and dead keys typed in normal mode were inserted; the command line, a search and `f` / `t` / `r` need them | one `ctx.on_text_input(handler, when="vim.on")` for all views: `handler(inp)` feeds `inp.text` to the engine of `inp.view.id` and returns `True` when the engine took it, else `True` outside insert mode (swallowed) and `False` in insert mode |
+| `visible_lines(view)`, `scroll(view, kind, n, line)` | `zt` / `zz` / `zb`, Ctrl-E / Y / D / U / F / B | not in API 1.1 — still editor internals |
+| `diagnostics(…)`, `watch_raw_keys(…)`, `GUARD_LOG` | *Vim: Diagnose*, `debug_keys` | not in the API (diagnostics of editor internals); keep them optional or report the plugin's own state |
+
 ## Imports (v1)
 
 Only the standard library (of Python 3.15: `sys.stdlib_module_names` is the allow-list) and
@@ -517,6 +538,18 @@ untitled3000-plugins/
   `_run_participants_blocking`: a `wx.WindowDisabler` + busy cursor, polling
   `SaveRun.check_timeout()` and `WxDispatcher.run_pending()` and yielding for paint, at
   most `plugins.save_close_budget_ms` for all files of one close (`_close_deadline`).
+- API 1.1.0 window parts: `PluginHost.ui` (`ui/plugins/plugin_ui.py`), installed in every
+  window by the subsystem `ui/plugins/subsystem.py` (also windows opened later). Context
+  keys: the pure `core/plugin_context.ContextStore` (global + per buffer id, namespace and
+  value checks; vectors `tests/vectors/plugin_context/`), returned by a context provider for
+  the focused editor or else the active tab; `BufferClosed` drops a view's keys, the runtime's
+  `dispose` a plugin's. Status fields: `wx_api._StatusField` = one `extensions.StatusField`
+  `plugin:<plugin>.<name>` per window. Typed text: `EditorView._on_char` (EVT_CHAR, bound
+  before Scintilla's own handler) → `on_text_input` (set in `MainFrame._add_view`) →
+  `PluginUI.text_input` → the hooks in order, each behind its compiled `when`. Caret and undo
+  groups: `WxView.set_caret` / `begin_undo_group`; the runtime remembers each view's caret
+  style + overtype before its first change and the open group handles, and restores / ends
+  them in `dispose` (after the subscriptions).
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.

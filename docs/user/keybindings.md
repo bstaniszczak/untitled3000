@@ -63,6 +63,8 @@ A small expression language over **context keys** (full list in the
 - comparisons with `==` / `!=` against `'strings'`, numbers, `true` / `false`:
   `syntax == 'python'`; as in JSON, `true` and `false` are not numbers (`flag == 1` is false
   when `flag` is `true`), and a missing key is equal to none of them
+- keys of installed plugins, always named after the plugin (`vim.mode == 'normal'`): your
+  own bindings can use them too — each plugin's README lists its keys
 
 If a key has several bindings, the **last matching one wins**: the user keymap comes after
 the defaults, and later entries in a file come after earlier ones. A binding whose `when`
