@@ -132,6 +132,9 @@ class PluginHost:
         self._will_save_seq = itertools.count()
         self.started = False
         self._manager: PluginManagerUI | None = None
+        from untitled3000.ui.plugins.plugin_ui import PluginUI
+
+        self.ui = PluginUI(self)  # context keys etc. in every window (API 1.1.0)
 
     @property
     def manager(self) -> PluginManagerUI:
@@ -565,6 +568,7 @@ class PluginHost:
         self._emit("file_saved", self.find_view(ev.buffer_id), Path(ev.path))
 
     def _on_closed(self, ev: BufferClosed) -> None:
+        self.ui.view_closed(ev.buffer_id)
         self._emit("file_closed", None, Path(ev.path) if ev.path else None)
 
     def _on_activated(self, ev: ActiveViewChanged) -> None:

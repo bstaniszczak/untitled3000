@@ -26,8 +26,9 @@ handlers run). Do slow work with :meth:`PluginContext.run_async`; its callbacks 
 on the GUI thread.
 
 **Versions**: 1.1.0 added save participants (:meth:`PluginContext.on_will_save`,
-:class:`WillSave`) and :meth:`View.set_text`. A plugin that also supports older editors
-checks ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
+:class:`WillSave`), :meth:`View.set_text` and context keys of your own
+(:meth:`PluginContext.set_context`). A plugin that also supports older editors checks
+``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ __all__ = [
     "CommandContext",
     "CommandKind",
     "Commands",
+    "ContextValue",
     "Disposable",
     "Event",
     "EventName",
@@ -76,6 +78,8 @@ type EventName = Literal[
 ]
 type HighlightStyle = Literal["box", "underline", "squiggle", "fill", "text"]
 type SaveReason = Literal["manual", "auto", "close"]
+type ContextValue = bool | int | float | str
+"""A context key's value (:meth:`PluginContext.set_context`) — what ``when`` compares."""
 
 EVENTS: tuple[str, ...] = (
     "file_opened",  # a file (or a new untitled tab) was opened: event.view, event.path
@@ -547,6 +551,28 @@ class PluginContext(abc.ABC):
           current text is saved as it is). Otherwise the final text is applied as a
           minimal edit in one undo step (see :meth:`View.set_text`), with the file's line
           endings when it uses one kind, and then written.
+        """
+
+    @abc.abstractmethod
+    def set_context(
+        self, key: str, value: ContextValue | None, *, view: View | None = None
+    ) -> None:
+        """Set a **context key** for ``when`` clauses — of your manifest's key bindings,
+        menu entries and commands (``"when": "editor_focus && vim.mode != 'insert'"``).
+        Added in API 1.1.0.
+
+        * ``key`` is in your plugin's namespace: ``<plugin name>.<name>`` (``vim.mode``,
+          ``vim.ctrl.r`` — letters, digits, ``_`` and dots). ``value`` is a bool, a number
+          or a string; ``None`` removes the key. Anything else raises ``ValueError``.
+        * Without ``view`` the key is **global** (every window). With ``view`` the value
+          belongs to that tab: it applies while the tab is the focused editor — or the
+          active tab of its window while the focus is elsewhere (a panel, the palette) —
+          and overrides a global value of the same key. It is forgotten when the tab
+          closes.
+        * The editor reads the stored values on every key press; no plugin code runs then,
+          so set a key when your state changes (a mode switch), not lazily.
+        * Your keys are removed when the plugin stops. A missing key is ``None`` in
+          ``when`` (falsy: ``!vim.on`` is true).
         """
 
 

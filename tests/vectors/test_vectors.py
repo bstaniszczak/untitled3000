@@ -6,6 +6,7 @@ with ``expected``. The files are plain JSON, so any other tool can run them too.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import tempfile
 from collections.abc import Callable, Mapping
@@ -800,6 +801,31 @@ def save_participants_save_order(inp: dict[str, Any]) -> Any:
     return list(parse_save_order(inp["value"]))
 
 
+# ------------------------------------------------------------------------------ plugin_context
+
+
+def plugin_context_check(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_context import check_key, check_value
+
+    code = check_key(inp["plugin"], inp["key"]) or check_value(inp["value"])
+    return None if code is None else {"error": code}
+
+
+def plugin_context_keys(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_context import ContextKeyError, ContextStore
+
+    store = ContextStore()
+    for op in inp["ops"]:
+        if "drop_plugin" in op:
+            store.drop_plugin(op["drop_plugin"])
+        elif "drop_view" in op:
+            store.drop_view(op["drop_view"])
+        else:
+            with contextlib.suppress(ContextKeyError):
+                store.set(op["plugin"], op["key"], op["value"], op["view"])
+    return store.keys(inp["view"])
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -861,6 +887,8 @@ ADAPTERS: dict[str, Adapter] = {
     "save_participants/timeout": save_participants_timeout,
     "save_participants/limits": save_participants_limits,
     "save_participants/save_order": save_participants_save_order,
+    "plugin_context/check": plugin_context_check,
+    "plugin_context/keys": plugin_context_keys,
 }
 
 

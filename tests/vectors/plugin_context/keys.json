@@ -1,0 +1,299 @@
+{
+  "description": "keys(ops, view): the context keys when clauses see after the plugins' set_context calls in ops (in order) with `view` (a buffer id, or null: no view) focused. An op is {plugin, key, value, view} (view null = global; value null = remove; an op check rejects changes nothing), {drop_plugin} (the plugin stopped: all its keys go) or {drop_view} (the tab closed). The global keys are overlaid by the focused view's. expected = the resulting object.",
+  "cases": [
+    {
+      "id": "global",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.on",
+            "value": true,
+            "view": null
+          }
+        ],
+        "view": null
+      },
+      "expected": {
+        "vim.on": true
+      }
+    },
+    {
+      "id": "per_view",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "insert",
+            "view": 1
+          },
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "normal",
+            "view": 2
+          }
+        ],
+        "view": 2
+      },
+      "expected": {
+        "vim.mode": "normal"
+      }
+    },
+    {
+      "id": "view_without_values",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "insert",
+            "view": 1
+          }
+        ],
+        "view": 3
+      },
+      "expected": {}
+    },
+    {
+      "id": "no_view",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "insert",
+            "view": 1
+          }
+        ],
+        "view": null
+      },
+      "expected": {}
+    },
+    {
+      "id": "view_overrides_global",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "normal",
+            "view": null
+          },
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "insert",
+            "view": 7
+          }
+        ],
+        "view": 7
+      },
+      "expected": {
+        "vim.mode": "insert"
+      }
+    },
+    {
+      "id": "global_falls_through",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "normal",
+            "view": null
+          },
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "insert",
+            "view": 7
+          }
+        ],
+        "view": 8
+      },
+      "expected": {
+        "vim.mode": "normal"
+      }
+    },
+    {
+      "id": "remove",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.on",
+            "value": true,
+            "view": null
+          },
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "insert",
+            "view": 1
+          },
+          {
+            "plugin": "vim",
+            "key": "vim.on",
+            "value": null,
+            "view": null
+          },
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": null,
+            "view": 1
+          }
+        ],
+        "view": 1
+      },
+      "expected": {}
+    },
+    {
+      "id": "overwrite",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "insert",
+            "view": 1
+          },
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "visual",
+            "view": 1
+          }
+        ],
+        "view": 1
+      },
+      "expected": {
+        "vim.mode": "visual"
+      }
+    },
+    {
+      "id": "drop_plugin",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.on",
+            "value": true,
+            "view": null
+          },
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "insert",
+            "view": 1
+          },
+          {
+            "plugin": "emacs",
+            "key": "emacs.on",
+            "value": true,
+            "view": null
+          },
+          {
+            "plugin": "emacs",
+            "key": "emacs.mark",
+            "value": 3,
+            "view": 1
+          },
+          {
+            "drop_plugin": "vim"
+          }
+        ],
+        "view": 1
+      },
+      "expected": {
+        "emacs.on": true,
+        "emacs.mark": 3
+      }
+    },
+    {
+      "id": "drop_plugin_by_namespace_not_prefix",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.on",
+            "value": true,
+            "view": null
+          },
+          {
+            "plugin": "vimx",
+            "key": "vimx.on",
+            "value": true,
+            "view": null
+          },
+          {
+            "drop_plugin": "vim"
+          }
+        ],
+        "view": null
+      },
+      "expected": {
+        "vimx.on": true
+      }
+    },
+    {
+      "id": "drop_view",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.on",
+            "value": true,
+            "view": null
+          },
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "insert",
+            "view": 1
+          },
+          {
+            "drop_view": 1
+          }
+        ],
+        "view": 1
+      },
+      "expected": {
+        "vim.on": true
+      }
+    },
+    {
+      "id": "rejected_op_changes_nothing",
+      "input": {
+        "ops": [
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": "normal",
+            "view": null
+          },
+          {
+            "plugin": "vim",
+            "key": "emacs.mode",
+            "value": "x",
+            "view": null
+          },
+          {
+            "plugin": "vim",
+            "key": "vim.mode",
+            "value": [
+              "x"
+            ],
+            "view": null
+          }
+        ],
+        "view": null
+      },
+      "expected": {
+        "vim.mode": "normal"
+      }
+    }
+  ]
+}

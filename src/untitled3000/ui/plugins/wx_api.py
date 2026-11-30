@@ -489,6 +489,15 @@ class PluginRuntime(api.PluginContext):
         )
         return self.subscriptions.add(d)
 
+    def set_context(
+        self, key: str, value: api.ContextValue | None, *, view: api.View | None = None
+    ) -> None:
+        if self.stopped:
+            return
+        if view is not None and not isinstance(view, WxView):
+            raise TypeError("view must be an api.View of this editor")
+        self.host.ui.context.set(self.name, key, value, view.id if view is not None else None)
+
     # -- editor side -------------------------------------------------------------------------
     def guard(self, what: str, fn: Callable[..., Any], *args: Any) -> Any:
         """Call plugin code; an exception goes to the Plugins log (returns None then)."""
@@ -543,6 +552,7 @@ class PluginRuntime(api.PluginContext):
             t.cancel()
         self._tasks.clear()
         errors = self.subscriptions.dispose_all()
+        self.host.ui.plugin_stopped(self.name)
         for ed in self._decorated:
             if ed:
                 try:

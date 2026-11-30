@@ -1,0 +1,22 @@
+"""Subsystem: the plugins' part of each window (``ui/plugins/plugin_ui.py``) — context keys
+plugins set with ``ctx.set_context`` (Plugin API 1.1.0).
+
+Plugin-defined keys are not listed in :data:`CONTEXT_KEYS`: they exist only while a plugin
+sets them, always in its own namespace ``<plugin name>.*``; the generated key reference
+explains them in one row (``ui/context_keys.py``).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from untitled3000.ui.main_frame import MainFrame
+
+CONTEXT_KEYS: dict[str, str] = {}
+
+
+def install(frame: MainFrame) -> None:
+    host = getattr(frame.app, "plugins", None)
+    if host is not None:
+        host.ui.install(frame)

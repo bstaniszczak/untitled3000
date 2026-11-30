@@ -125,7 +125,8 @@ on older editors checks `hasattr(ctx, "on_will_save")` first (or sets
 `command(id, *, title, kind, when, description)` (decorator),
 `run_async(work, *, on_done, on_error) -> Task`, `on_dispose(fn)`,
 `on_will_save(participant, *, order=100, languages=None, timeout=None) -> Disposable`
-(1.1.0, [below](#save-participants-api-110)).
+(1.1.0, [below](#save-participants-api-110)),
+`set_context(key, value, *, view=None)` (1.1.0, [context keys](#context-keys-of-your-own-api-110)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -294,6 +295,35 @@ For a manual command (*Format File*), apply your result with
 def format_file(c: api.CommandContext) -> None:
     c.view.set_text(my_format(c.view.text()))
 ```
+
+### Context keys of your own (API 1.1.0)
+
+`ctx.set_context(key, value, *, view=None)` sets a **context key** that the `when` clauses
+of your manifest's key bindings, menu entries and commands can test — a modal plugin binds
+plain letters only outside its insert mode:
+
+```jsonc
+"keymap": [
+  {"keys": ["j"], "command": "vim.feed", "args": {"key": "j"},
+   "when": "editor_focus && vim.on && vim.mode != 'insert'"}
+]
+```
+
+```python
+ctx.set_context("vim.on", True)                     # global: every window
+ctx.set_context("vim.mode", "normal", view=view)    # this tab only
+```
+
+- The key is in **your namespace**: `<plugin name>.<name>` (letters, digits, `_`, dots:
+  `vim.ctrl.r`). The value is a bool, a number or a string; `None` removes the key. A key
+  outside your namespace or another value raises `ValueError`.
+- **Per view**: with `view=`, the value applies while that tab is the focused editor (or the
+  active tab of its window while the focus is in a panel or the palette) and overrides a
+  global value of the same key; it is forgotten when the tab closes.
+- The editor reads the stored values on every key press — **no plugin code runs then**, so
+  set the key when your state changes. A missing key is `None` (falsy) in `when`.
+- Your keys vanish when the plugin stops. Document them in your README; the editor's key
+  reference lists plugin keys only as `<plugin>.*`.
 
 ## Imports (v1)
 

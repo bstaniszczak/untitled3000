@@ -40,8 +40,17 @@ minor versions may still change settings, commands and the plugin API.
     one undo step; `minimal` replaces only the differing parts (a line diff trimmed to the
     changed characters), keeping carets, selections, folds and scroll; False when the text
     was already `text`.
+  - `PluginContext.set_context(key: str, value: ContextValue | None, *, view: View | None
+    = None) -> None` — a context key for the `when` clauses of the plugin's key bindings,
+    menu entries and commands. `key` must be `<plugin name>.<name>` (letters, digits, `_`,
+    dots), `value` a bool, number or string (`ContextValue`), `None` removes it; otherwise
+    `ValueError` (`TypeError` for a `view` that is not an `api.View`). Without `view` the
+    key is global; with `view` it applies while that tab is the focused editor (or its
+    window's active tab while the focus is elsewhere), overrides a global value and is
+    forgotten when the tab closes. Removed when the plugin stops. The key reference lists
+    plugin keys as `<plugin>.*`.
   `PluginContext` and `View` gained abstract methods: a test double that subclasses them
-  must implement `on_will_save` / `set_text`. Plugins supporting older editors check
+  must implement `on_will_save` / `set_text` / `set_context`. Plugins supporting older editors check
   `hasattr(ctx, "on_will_save")`.
 - Settings `plugins.save_participant_timeout_ms` (5000), `plugins.save_budget_ms` (10000),
   `plugins.save_close_budget_ms` (5000), `plugins.save_order` (`[]`).
