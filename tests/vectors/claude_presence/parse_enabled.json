@@ -1,0 +1,55 @@
+{
+  "description": "parse_enabled(value): the setting claude.enabled as read: true / false stay, everything else (\"auto\", a wrong value, null) is \"auto\"",
+  "cases": [
+    {
+      "id": "auto",
+      "input": {
+        "value": "auto"
+      },
+      "expected": "auto"
+    },
+    {
+      "id": "true",
+      "input": {
+        "value": true
+      },
+      "expected": true
+    },
+    {
+      "id": "false",
+      "input": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "id": "null",
+      "input": {
+        "value": null
+      },
+      "expected": "auto"
+    },
+    {
+      "id": "string_true",
+      "description": "a string is not a boolean (the settings check reports it)",
+      "input": {
+        "value": "true"
+      },
+      "expected": "auto"
+    },
+    {
+      "id": "number",
+      "input": {
+        "value": 0
+      },
+      "expected": "auto"
+    },
+    {
+      "id": "unknown_word",
+      "input": {
+        "value": "yes"
+      },
+      "expected": "auto"
+    }
+  ]
+}
