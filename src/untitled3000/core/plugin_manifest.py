@@ -45,8 +45,10 @@ _TOP_KEYS = {
     "contributes",
     "requires",
     "env",
+    "web",
     "$schema",
 }
+_WEB_KEYS = {"wasm"}
 _CONTRIB_KEYS = {"commands", "keymap", "settings", "menu"}
 
 type CommandKind = Literal["application", "window", "text"]
@@ -118,6 +120,7 @@ class Manifest:
     menu: tuple[MenuContribution, ...] = ()
     requires: tuple[str, ...] = ()  # PEP 508 requirements (core/plugin_env.py)
     env: EnvKind = "plugin"  # where they come from: a private venv, or the project's
+    web_wasm: bool = False  # "web": {"wasm": true} — its pages may compile WebAssembly
     warnings: tuple[str, ...] = ()
 
     @property
@@ -229,6 +232,7 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
     if env not in ENV_KINDS:
         problems.append(f'"env": {_q(env)} must be "plugin" or "project"')
         env = "plugin"
+    web_wasm = _web(obj.get("web", {}), problems, warnings)
 
     if problems:
         raise ManifestError(source, problems)
@@ -249,8 +253,25 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
         menu=tuple(menu),
         requires=tuple(requires),
         env=env,
+        web_wasm=web_wasm,
         warnings=tuple(warnings),
     )
+
+
+def _web(raw: Any, problems: list[str], warnings: list[str]) -> bool:
+    """``web``: options of the plugin's web pages (API 1.2.0); ``wasm`` (default false) adds
+    ``'wasm-unsafe-eval'`` to their CSP — compiling WebAssembly, never JavaScript ``eval``."""
+    if not isinstance(raw, dict):
+        problems.append(f'"web" must be an object, not {_q(raw)}')
+        return False
+    for k in raw:
+        if k not in _WEB_KEYS:
+            warnings.append(f"unknown key {_q('web.' + str(k))} ignored")
+    wasm = raw.get("wasm", False)
+    if not isinstance(wasm, bool):
+        problems.append(f'"web.wasm" must be true or false, not {_q(wasm)}')
+        return False
+    return wasm
 
 
 def _requires(raw: Any, problems: list[str]) -> list[str]:

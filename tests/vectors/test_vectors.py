@@ -543,6 +543,16 @@ def plugin_manifest_environment(inp: dict[str, Any]) -> Any:
     return {"requires": list(m.requires), "env": m.env}
 
 
+def plugin_manifest_web(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import ManifestError, parse_manifest
+
+    try:
+        m = parse_manifest({"name": "p", "version": "1.0.0", "entry": "m:f", **inp["manifest"]})
+    except ManifestError as e:
+        return {"problems": e.problems}
+    return {"wasm": m.web_wasm, "warnings": list(m.warnings)}
+
+
 def plugin_manifest_menu(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_manifest import MenuContribution, merge_menu, order_menus
 
@@ -1030,6 +1040,58 @@ def providers_timeout(inp: dict[str, Any]) -> Any:
         return {"error": "value"}
 
 
+# ------------------------------------------------------------------------------ webview
+
+
+def webview_page_message(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.webview import WebMessageError, parse_page_message
+
+    kw = {"max_bytes": inp["max_bytes"]} if "max_bytes" in inp else {}
+    try:
+        m = parse_page_message(inp["text"], **kw)
+    except WebMessageError as e:
+        return {"error": e.code}
+    return {"type": m.type, "data": m.data, "key": m.key}
+
+
+def webview_encode_json(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.webview import encode_json
+
+    try:
+        return encode_json(inp["value"], max_bytes=inp["max_bytes"])
+    except TypeError:
+        return {"error": "not_json"}
+    except ValueError:
+        return {"error": "too_large"}
+
+
+def _webview_call(name: str) -> Adapter:
+    def adapter(inp: dict[str, Any]) -> Any:
+        from untitled3000.core import webview
+
+        return getattr(webview, name)(**inp)
+
+    return adapter
+
+
+def webview_editor_keys(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.webview import editor_keys
+
+    return editor_keys(inp["bound"], always=inp["always"])
+
+
+def pane_layout_parts(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.pane_layout import pane_parts
+
+    return pane_parts(inp["text"])
+
+
+def pane_layout_with_parts(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.pane_layout import with_parts
+
+    return with_parts(inp["text"], inp["parts"])
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -1072,6 +1134,7 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_manifest/compatible": plugin_manifest_compatible,
     "plugin_manifest/menu": plugin_manifest_menu,
     "plugin_manifest/environment": plugin_manifest_environment,
+    "plugin_manifest/web": plugin_manifest_web,
     "plugin_env/requirement": plugin_env_requirement,
     "plugin_env/key": plugin_env_key,
     "plugin_env/plan": plugin_env_plan,
@@ -1111,6 +1174,21 @@ ADAPTERS: dict[str, Adapter] = {
     "providers/targets": providers_targets,
     "providers/stale": providers_stale,
     "providers/timeout": providers_timeout,
+    "webview/asset_path": _webview_call("asset_path"),
+    "webview/entry_path": _webview_call("entry_path"),
+    "webview/uri_path": _webview_call("uri_path"),
+    "webview/mime_type": _webview_call("mime_type"),
+    "webview/host_label": _webview_call("host_label"),
+    "webview/page_url": _webview_call("page_url"),
+    "webview/csp": _webview_call("build_csp"),
+    "webview/inject_head": _webview_call("inject_head"),
+    "webview/theme_vars": _webview_call("theme_vars"),
+    "webview/page_owns_key": _webview_call("page_owns_key"),
+    "webview/page_message": webview_page_message,
+    "webview/encode_json": webview_encode_json,
+    "webview/editor_keys": webview_editor_keys,
+    "pane_layout/parts": pane_layout_parts,
+    "pane_layout/with_parts": pane_layout_with_parts,
 }
 
 

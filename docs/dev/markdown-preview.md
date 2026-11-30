@@ -120,10 +120,10 @@ would otherwise navigate away); the page itself never navigates.
 
 ### Host → page (`RunScript`, build calls with `script_call`)
 
-Always through `MarkdownPreview.run_script` (fire and forget): on Windows that is wx's
-`RunScriptAsync`; on Linux / macOS the script goes straight to WebKitGTK / WKWebView
-(`platform/webview.py`), because wx wraps scripts in `eval()` and the page's CSP forbids
-`eval` there. Results of scripts are therefore not available on Linux / macOS — the page
+Always through `MarkdownPreview.run_script` (fire and forget; it calls the shared
+`ui.webview.run_script`): on Windows that is wx's `RunScriptAsync`; on Linux / macOS the
+script goes straight to WebKitGTK / WKWebView (`platform/webview.py`), because wx wraps
+scripts in `eval()` and the page's CSP forbids `eval` there. Results of scripts are therefore not available on Linux / macOS — the page
 reports back with messages (`ready`, `rendered`, …) instead.
 
 **`U3K.setTheme(vars)`** — `vars` is a flat object: keys starting with `--` are set as CSS
@@ -227,6 +227,12 @@ page through `RunScript` takes ~100 ms.
 ## UI side (`ui/preview.py`, `ui/editor/page.py`)
 
 Design: the preview belongs to the Markdown tab, not to a side pane.
+
+What every web surface needs — the backend choice, `webview_available()` /
+`missing_webview_text()`, the WebView2 data folder, `add_script_handler` (with the lifetime
+fix) and `run_script` — lives in `ui/webview/` ([web views](webviews.md)), shared with the
+terminal and plugin pages; `ui/preview.py` re-exports those names. The preview keeps its own
+`file:` shell (plugin pages are served differently: a URL scheme per plugin, ES modules).
 
 - `EditorPage` keeps the editor in a `wx.SplitterWindow` (`view.page` points back to the
   page — the view's parent is the splitter). Markdown tabs get a `MarkdownBar`:

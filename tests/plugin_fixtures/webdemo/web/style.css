@@ -1,0 +1,15 @@
+html, body {
+  background: var(--u3k-bg);
+  color: var(--u3k-fg);
+  font-family: var(--u3k-font);
+  font-size: var(--u3k-font-size);
+}
+input {
+  background: var(--u3k-input-bg);
+  color: var(--u3k-input-fg);
+  border: 1px solid var(--u3k-border);
+}
+#log {
+  font-family: var(--u3k-mono);
+  color: var(--u3k-muted);
+}

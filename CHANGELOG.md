@@ -33,11 +33,44 @@ minor versions may still change settings, commands and the plugin API.
     frozen dataclasses (module `untitled3000.api.providers`, re-exported); the types
     `HoverProvider` (`-> Hover | None`) and `DefinitionProvider` (`-> Sequence[Location] |
     None`).
+- **Plugin panes and dialogs**: plugins can show their own HTML / JS UI in a dockable pane
+  (dock it, float it, stack it like *Files*; the layout keeps its place, also while the
+  plugin is off; shown / hidden from the **View** menu or **Plugins: Toggle Pane…**) or in
+  a modal dialog (Escape cancels). The pages follow the colour theme, keep the editor's
+  shortcuts working and have no network access
+  ([Plugin panes and dialogs](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#plugin-panes-and-dialogs)).
+- Command `plugins.toggle_pane` (args: `pane` = `"<plugin>.<pane id>"`; without it a list
+  of the plugin panes) and setting `plugins.web_dev_tools` (default `false`: developer tools
+  for plugin pages).
+- **Plugin API 1.2.0 — web views** (additive; new module `api/web.py`, re-exported):
+  - `PluginContext.web_pane(pane_id: str, *, title: str, entry: str = "web/index.html",
+    placement: PanePlacement = "right") -> WebSurface` — a dockable pane in every window
+    with a page from the plugin's `web/` folder and a *View* menu entry; the page loads on
+    the first show; added to `ctx.subscriptions`.
+  - `Window.web_dialog(entry: str, *, title: str, size: tuple[int, int] = (640, 480),
+    data: Any = None) -> WebDialog` — a modal dialog that returns at once; the result
+    (`u3k.close(result)` in the page; `None` for Escape / close / plugin stop) by
+    `await dialog` or `dialog.then(fn)`; `done`, `result()`, `close(result=None)`,
+    `future()`.
+  - `WebSurface` — `id`, `post(message)`, `on_message(handler) -> Disposable`, `state`,
+    `set_state(state)`, `reload()`, `focus()`, `visible`; `PanePlacement =
+    Literal["right", "left", "bottom"]`; `MAX_MESSAGE_BYTES` (4 MB), `MAX_STATE_BYTES`
+    (512 KB).
+  - The page side `window.u3k`: `post`, `onMessage`, `state`, `setState`, `data`, `close`,
+    `theme`, `onTheme`, CSS variables `--u3k-bg`, `--u3k-fg`, `--u3k-accent`,
+    `--u3k-font`, `--u3k-mono` …; ES modules and `fetch` of the plugin's own files work; a
+    strict CSP blocks the network and `eval`.
+  - Manifest: `"web": {"wasm": true}` lets a plugin's pages compile WebAssembly
+    (`'wasm-unsafe-eval'`).
 
 ### Changed
 - *Go to Definition* / *Declaration* / *Type Definition* / *Implementation* drop a
   language server's answer that arrives after the caret moved, the text changed or
   another tab became active (before, the editor jumped anyway).
+- A pane's place in the layout is kept while the pane is absent (a plugin pane while its
+  plugin is off), instead of falling back to its default placement.
+- Developers: the web view helpers shared by the Markdown preview, the terminal and plugin
+  pages moved from `ui/preview.py` to `ui/webview/` (`ui/preview.py` re-exports them).
 
 ## [0.3.0] - 2026-11-30
 

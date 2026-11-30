@@ -1,0 +1,194 @@
+{
+  "description": "parse_page_message(text, max_bytes): the envelope of a message from a page — {\"u3k\": 1, \"type\": ..., \"data\": ...}; result {type, data, key} or {\"error\": code} (too_large: UTF-8 length above max_bytes, default 4 MiB; not_json; not_an_object; bad_envelope; unknown_type; bad_field). A state larger than 512 KiB is too_large.",
+  "cases": [
+    {
+      "id": "ready",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"ready\",\"data\":5}"
+      },
+      "expected": {
+        "type": "ready",
+        "data": null,
+        "key": ""
+      }
+    },
+    {
+      "id": "message",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"message\",\"data\":{\"run\":\"select 1\"}}"
+      },
+      "expected": {
+        "type": "message",
+        "data": {
+          "run": "select 1"
+        },
+        "key": ""
+      }
+    },
+    {
+      "id": "message_no_data",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"message\"}"
+      },
+      "expected": {
+        "type": "message",
+        "data": null,
+        "key": ""
+      }
+    },
+    {
+      "id": "state",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"state\",\"data\":[1,2]}"
+      },
+      "expected": {
+        "type": "state",
+        "data": [
+          1,
+          2
+        ],
+        "key": ""
+      }
+    },
+    {
+      "id": "close_null",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"close\",\"data\":null}"
+      },
+      "expected": {
+        "type": "close",
+        "data": null,
+        "key": ""
+      }
+    },
+    {
+      "id": "key",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"key\",\"key\":\"ctrl+shift+p\"}"
+      },
+      "expected": {
+        "type": "key",
+        "data": null,
+        "key": "ctrl+shift+p"
+      }
+    },
+    {
+      "id": "key_missing",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"key\"}"
+      },
+      "expected": {
+        "error": "bad_field"
+      }
+    },
+    {
+      "id": "focus",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"focus\",\"data\":true}"
+      },
+      "expected": {
+        "type": "focus",
+        "data": true,
+        "key": ""
+      }
+    },
+    {
+      "id": "focus_not_bool",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"focus\",\"data\":1}"
+      },
+      "expected": {
+        "error": "bad_field"
+      }
+    },
+    {
+      "id": "error",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"error\",\"data\":{\"message\":\"x\"}}"
+      },
+      "expected": {
+        "type": "error",
+        "data": {
+          "message": "x"
+        },
+        "key": ""
+      }
+    },
+    {
+      "id": "unknown_type",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"navigate\"}"
+      },
+      "expected": {
+        "error": "unknown_type"
+      }
+    },
+    {
+      "id": "no_envelope",
+      "input": {
+        "text": "{\"type\":\"message\"}"
+      },
+      "expected": {
+        "error": "bad_envelope"
+      }
+    },
+    {
+      "id": "envelope_true",
+      "input": {
+        "text": "{\"u3k\":true,\"type\":\"message\"}"
+      },
+      "expected": {
+        "error": "bad_envelope"
+      }
+    },
+    {
+      "id": "type_not_string",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":3}"
+      },
+      "expected": {
+        "error": "bad_envelope"
+      }
+    },
+    {
+      "id": "array",
+      "input": {
+        "text": "[1]"
+      },
+      "expected": {
+        "error": "not_an_object"
+      }
+    },
+    {
+      "id": "not_json",
+      "input": {
+        "text": "{nope"
+      },
+      "expected": {
+        "error": "not_json"
+      }
+    },
+    {
+      "id": "too_large",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"message\",\"data\":\"żółw\"}",
+        "max_bytes": 40
+      },
+      "expected": {
+        "error": "too_large"
+      }
+    },
+    {
+      "id": "fits",
+      "input": {
+        "text": "{\"u3k\":1,\"type\":\"message\",\"data\":\"żółw\"}",
+        "max_bytes": 46
+      },
+      "expected": {
+        "type": "message",
+        "data": "żółw",
+        "key": ""
+      }
+    }
+  ]
+}

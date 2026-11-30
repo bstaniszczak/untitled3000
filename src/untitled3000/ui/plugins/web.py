@@ -1,0 +1,506 @@
+"""Plugin web surfaces (Plugin API 1.2.0): ``ctx.web_pane`` and ``Window.web_dialog``.
+
+* :class:`PaneSurface` — one per ``(plugin, pane id)``; in every window an AUI pane named
+  ``plugin.<plugin>.<id>`` whose window is a :class:`~untitled3000.ui.webview.page.WebPage`
+  (its web view is created the first time the pane is shown), plus a *View* menu entry
+  (``plugins.toggle_pane`` with ``{"pane": "<plugin>.<id>"}``). The layout keeps the pane's
+  place while the plugin is not running (``ui/panes.py``). Its state is one value per pane,
+  saved with the window's session (``misc.web_panes``, ``PluginUI.web_states``).
+* :class:`DialogSurface` — a ``wx.Dialog`` with a ``WebPage``, shown without a nested event
+  loop: the other windows are disabled (``wx.WindowDisabler``) while it is open, the result
+  is a ``concurrent.futures.Future`` (await it, or ``then``).
+
+Registered in :class:`~untitled3000.ui.plugins.plugin_ui.PluginUI` (``host.ui.web``), so
+windows opened later get the panes too; everything goes when the plugin stops.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import itertools
+import logging
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import wx
+
+from untitled3000 import api
+from untitled3000.core import webview as rules
+from untitled3000.core.disposable import Disposable
+
+if TYPE_CHECKING:
+    from untitled3000.ui.main_frame import MainFrame
+    from untitled3000.ui.plugins.host import PluginHost
+    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.webview.page import WebPage
+
+log = logging.getLogger(__name__)
+
+PANE_SIZES = {"right": (360, 500), "left": (300, 500), "bottom": (600, 240)}
+_dialog_ids = itertools.count(1)
+
+
+def pane_name(key: str) -> str:
+    """The AUI pane name of a plugin pane ``<plugin>.<id>``."""
+    return f"plugin.{key}"
+
+
+def theme_payload(app: Any) -> dict[str, Any]:
+    """``u3k.theme`` for the current editor theme and fonts."""
+    theme = app.theme
+    gui = wx.SystemSettings.GetFont(wx.SYS_DEFAULT_GUI_FONT)
+    get = app.settings.get
+    mono_size = get("editor.font_size", 10)
+    return rules.theme_vars(
+        dark=theme.dark,
+        ui=theme.ui,
+        font_family=gui.GetFaceName() or None,
+        font_size=gui.GetFractionalPointSize() or None,
+        mono_family=str(get("editor.font_face", "") or "") or None,
+        mono_size=float(mono_size) if isinstance(mono_size, (int, float)) else None,
+        name=theme.name,
+    )
+
+
+def check_entry(plugin_root: Path, entry: object) -> str:
+    """The page's path inside ``web/`` (``ValueError`` when ``entry`` is not a page there)."""
+    if not isinstance(entry, str):
+        raise TypeError(f"entry must be a str, not {type(entry).__name__}")
+    rel = rules.entry_path(entry)
+    if rel is None:
+        raise ValueError(f"entry {entry!r} must be a file inside the plugin's web/ folder")
+    if not (plugin_root / rules.WEB_FOLDER / rel).is_file():
+        raise ValueError(f"entry {entry!r} does not exist in the plugin folder")
+    return rel
+
+
+class _Base:
+    """What panes and dialogs share: message handlers, errors to the Plugins log, the
+    once-only "no web view" note."""
+
+    def __init__(self, rt: PluginRuntime, key: str) -> None:
+        self.rt = rt
+        self.key = key
+        self._handlers: list[Callable[[Any], None]] = []
+        self._noted = False
+        self.disposed = False
+
+    def _note_no_engine(self) -> None:
+        if not self._noted:
+            self._noted = True
+            self.rt.host.log.write(
+                self.rt.name, "warning", f"{self.key}: no web view engine — messages dropped"
+            )
+
+    def _add_handler(self, handler: Callable[[Any], None]) -> Disposable:
+        if not callable(handler):
+            raise TypeError("a message handler must be a function")
+
+        def remove() -> None:
+            if handler in self._handlers:
+                self._handlers.remove(handler)
+
+        self._handlers.append(handler)
+        return self.rt.subscriptions.add(Disposable(remove))
+
+    def _page_event(self, msg: rules.PageMessage) -> None:
+        if self.disposed or self.rt.stopped:
+            return
+        if msg.type == "message":
+            for handler in list(self._handlers):
+                self.rt.guard(f"{self.key} message handler", handler, msg.data)
+        elif msg.type == "error":
+            data = msg.data if isinstance(msg.data, dict) else {}
+            where = f" ({data.get('source')}:{data.get('line')})" if data.get("source") else ""
+            self.rt.host.log.write(
+                self.rt.name, "warning", f"{self.key} page: {data.get('message', '')}{where}"
+            )
+
+
+# == panes ===================================================================================
+class PaneSurface(_Base, api.WebSurface):
+    def __init__(
+        self,
+        rt: PluginRuntime,
+        pane_id: str,
+        *,
+        title: str,
+        entry: str,
+        placement: str,
+        states: dict[str, Any],
+    ) -> None:
+        super().__init__(rt, f"{rt.name}.{pane_id}")
+        self.title = title
+        self.entry = entry
+        self.placement = placement
+        self.name = pane_name(self.key)
+        self.states = states
+        self.wasm = bool(rt.record.manifest and rt.record.manifest.web_wasm)
+        self._pages: list[tuple[MainFrame, WebPage, Disposable]] = []
+
+    # -- windows ---------------------------------------------------------------------------
+    def attach(self, frame: MainFrame) -> None:
+        """Add the pane (and its View menu entry) to ``frame``."""
+        from untitled3000.core.plugin_manifest import MenuContribution
+        from untitled3000.ui.panes import PaneSpec
+        from untitled3000.ui.webview.page import WebPage
+
+        if self.disposed or any(f is frame for f, _p, _d in self._pages):
+            return
+        rt = self.rt
+        page = WebPage(
+            frame,
+            root=rt.path / rules.WEB_FOLDER,
+            entry=self.entry,
+            label=rules.host_label(rt.name),
+            boot=self._boot,
+            on_event=self._page_event,
+            wasm=self.wasm,
+            what=f"This pane ({self.title})",
+            dev_tools=bool(rt.host.app.settings.get("plugins.web_dev_tools", False)),
+            key_frame=lambda: frame if frame else None,
+        )
+        page.Hide()
+        dock = self.placement if self.placement in PANE_SIZES else "right"
+        spec = PaneSpec(self.name, self.title, dock, PANE_SIZES[dock], visible=False)  # type: ignore[arg-type]
+
+        def shown() -> None:
+            if page and not page.built:
+                page.ensure_built()
+
+        frame.ext.add_pane(spec, page, on_shown=shown)
+        menu = frame.ext.add_menu(
+            [MenuContribution("View", "plugins.toggle_pane", {"pane": self.key}, self.title)]
+        )
+        theme = frame.ext.on_theme(lambda _t: self._push_theme(page))
+
+        def undo() -> None:
+            menu.dispose()
+            theme.dispose()
+
+        group = Disposable(undo)
+        self._pages.append((frame, page, group))
+        if frame.panes.is_shown(self.name):  # the saved layout shows it: load it now
+            rt.host.app.dispatcher.post(shown)
+
+    def _live(self) -> list[tuple[MainFrame, WebPage, Disposable]]:
+        self._pages = [(f, p, d) for f, p, d in self._pages if f and p]
+        return self._pages
+
+    def page_in(self, frame: MainFrame) -> WebPage | None:
+        return next((p for f, p, _d in self._live() if f is frame), None)
+
+    def _boot(self) -> dict[str, Any]:
+        return {
+            "data": None,
+            "state": self.states.get(self.key),
+            "theme": theme_payload(self.rt.host.app),
+            "dialog": False,
+        }
+
+    def _push_theme(self, page: WebPage) -> None:
+        if page and page.built:
+            page.apply_theme(
+                rules.encode_json(theme_payload(self.rt.host.app), max_bytes=rules.MAX_POST_BYTES)
+            )
+
+    def _page_event(self, msg: rules.PageMessage) -> None:
+        if msg.type == "state" and not self.disposed:
+            self.states[self.key] = msg.data
+            return
+        super()._page_event(msg)
+
+    # -- WebSurface --------------------------------------------------------------------------
+    @property
+    def id(self) -> str:
+        return self.key
+
+    def post(self, message: Any) -> None:
+        text = rules.encode_json(message, max_bytes=rules.MAX_POST_BYTES)
+        if self.disposed:
+            return
+        for _f, page, _d in self._live():
+            if not page.send(text):
+                self._note_no_engine()
+
+    def on_message(self, handler: Callable[[Any], None]) -> Disposable:
+        return self._add_handler(handler)
+
+    @property
+    def state(self) -> Any:
+        return self.states.get(self.key)
+
+    def set_state(self, state: Any) -> None:
+        rules.encode_json(state, max_bytes=rules.MAX_STATE_BYTES, what="state")
+        self.states[self.key] = state
+
+    def reload(self) -> None:
+        for _f, page, _d in self._live():
+            page.reload()
+
+    def focus(self) -> None:
+        frame = self.rt.host.app.active_window()
+        if frame is None or self.disposed:
+            return
+        self.show(frame, True)
+        page = self.page_in(frame)
+        if page is not None and page.ensure_built():
+            page.focus_page()
+
+    @property
+    def visible(self) -> bool:
+        return any(f.panes.is_shown(self.name) for f, _p, _d in self._live())
+
+    # -- the editor's side --------------------------------------------------------------------
+    def show(self, frame: MainFrame, on: bool) -> None:
+        frame.panes.show(self.name, on)
+        frame.after_layout_change()
+
+    def toggle(self, frame: MainFrame) -> None:
+        self.show(frame, not frame.panes.is_shown(self.name))
+        if frame.panes.is_shown(self.name):
+            page = self.page_in(frame)
+            if page is not None:
+                page.ensure_built()
+
+    def dispose(self) -> None:
+        if self.disposed:
+            return
+        self.disposed = True
+        self._handlers.clear()
+        pages, self._pages = self._pages, []
+        for frame, _page, group in pages:
+            if frame:
+                group.dispose()
+                frame.ext.remove_pane(self.name)
+
+
+# == dialogs =================================================================================
+class DialogSurface(_Base, api.WebDialog):
+    def __init__(
+        self,
+        rt: PluginRuntime,
+        frame: MainFrame,
+        *,
+        entry: str,
+        title: str,
+        size: tuple[int, int],
+        data: Any,
+    ) -> None:
+        super().__init__(rt, f"{rt.name}.dialog.{next(_dialog_ids)}")
+        self._future: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        self._data = data
+        self._callbacks: list[Callable[[Any], None]] = []
+        self._dialog: wx.Dialog | None = None
+        self._page: WebPage | None = None
+        self._disabler: Any = None
+        self._open(frame, entry, title, size)
+        self._sub = rt.subscriptions.add(Disposable(lambda: self.close(None)))
+
+    def _open(self, frame: MainFrame, entry: str, title: str, size: tuple[int, int]) -> None:
+        from untitled3000.ui.webview.page import WebPage
+
+        rt = self.rt
+        dlg = wx.Dialog(frame, title=title, style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        page = WebPage(
+            dlg,
+            root=rt.path / rules.WEB_FOLDER,
+            entry=entry,
+            label=rules.host_label(rt.name),
+            boot=self._boot,
+            on_event=self._page_event,
+            wasm=bool(rt.record.manifest and rt.record.manifest.web_wasm),
+            what="This dialog",
+            dev_tools=bool(rt.host.app.settings.get("plugins.web_dev_tools", False)),
+            key_frame=None,  # modal: the editor's shortcuts do not apply
+        )
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(page, 1, wx.EXPAND)
+        dlg.SetSizer(sizer)
+        dlg.SetClientSize(dlg.FromDIP(wx.Size(*size)))
+        dlg.CentreOnParent()
+        dlg.SetBackgroundColour(wx.Colour(rt.host.app.theme.color("background", "#1e1f22")))
+        dlg.Bind(wx.EVT_CLOSE, lambda _e: self.close(None))
+        dlg.Bind(wx.EVT_CHAR_HOOK, self._on_key)
+        self._dialog = dlg
+        self._page = page
+        self._disabler = wx.WindowDisabler(dlg)  # modal without a nested event loop
+        dlg.Show()
+        page.ensure_built()
+        page.focus_page()
+
+    def _on_key(self, evt: wx.KeyEvent) -> None:
+        if evt.GetKeyCode() == wx.WXK_ESCAPE:
+            self.close(None)
+        else:
+            evt.Skip()
+
+    def _boot(self) -> dict[str, Any]:
+        return {
+            "data": self._data,
+            "state": None,
+            "theme": theme_payload(self.rt.host.app),
+            "dialog": True,
+        }
+
+    def _page_event(self, msg: rules.PageMessage) -> None:
+        if msg.type == "close":
+            self.close(msg.data)
+            return
+        super()._page_event(msg)
+
+    # -- WebSurface --------------------------------------------------------------------------
+    @property
+    def id(self) -> str:
+        return self.key
+
+    def post(self, message: Any) -> None:
+        text = rules.encode_json(message, max_bytes=rules.MAX_POST_BYTES)
+        page = self._page
+        if self.done or page is None or not page:
+            return
+        if not page.send(text):
+            self._note_no_engine()
+
+    def on_message(self, handler: Callable[[Any], None]) -> Disposable:
+        return self._add_handler(handler)
+
+    @property
+    def state(self) -> Any:
+        return None
+
+    def set_state(self, state: Any) -> None:
+        rules.encode_json(state, max_bytes=rules.MAX_STATE_BYTES, what="state")
+
+    def reload(self) -> None:
+        if self._page and not self.done:
+            self._page.reload()
+
+    def focus(self) -> None:
+        if self._dialog and self._page and not self.done:
+            self._dialog.Raise()
+            self._page.focus_page()
+
+    @property
+    def visible(self) -> bool:
+        return not self.done
+
+    # -- WebDialog ---------------------------------------------------------------------------
+    @property
+    def done(self) -> bool:
+        return self._future.done()
+
+    def result(self) -> Any:
+        if not self.done:
+            raise RuntimeError("the dialog is still open")
+        return self._future.result()
+
+    def then(self, fn: Callable[[Any], None]) -> None:
+        if not callable(fn):
+            raise TypeError("then needs a function")
+        if self.done:
+            self.rt.host.app.dispatcher.post(lambda: self._call(fn))
+        else:
+            self._callbacks.append(fn)
+
+    def future(self) -> concurrent.futures.Future[Any]:
+        return self._future
+
+    def close(self, result: Any = None) -> None:
+        if self.done:
+            return
+        self._future.set_result(result)
+        self.disposed = True
+        self._handlers.clear()
+        self._disabler = None  # the other windows take input again
+        dlg, self._dialog = self._dialog, None
+        self._page = None
+        app = self.rt.host.app
+        if dlg:
+            dlg.Hide()
+
+            # not inside the page's own message handler: destroy after it unwinds
+            def destroy() -> None:
+                if dlg:
+                    dlg.Destroy()
+
+            app.dispatcher.post(destroy)
+        callbacks, self._callbacks = self._callbacks, []
+        for fn in callbacks:
+            app.dispatcher.post(lambda fn=fn: self._call(fn))
+
+    def _call(self, fn: Callable[[Any], None]) -> None:
+        self.rt.guard(f"{self.key} result callback", fn, self._future.result())
+
+    def dispose(self) -> None:
+        self.close(None)
+
+
+# == the plugins' part of each window =========================================================
+class WebPanes:
+    """Every plugin pane (``host.ui.web``): attaches them to new windows, toggles them by
+    key, keeps the states."""
+
+    def __init__(self, host: PluginHost, states: dict[str, Any]) -> None:
+        self.host = host
+        self.panes: dict[str, PaneSurface] = {}
+        self.states = states  # PluginUI.web_states: saved with the sessions
+
+    def install(self, frame: MainFrame) -> None:
+        for pane in list(self.panes.values()):
+            pane.attach(frame)
+
+    def create(
+        self,
+        rt: PluginRuntime,
+        pane_id: str,
+        *,
+        title: str,
+        entry: str,
+        placement: str,
+    ) -> PaneSurface:
+        if rt.stopped:
+            raise RuntimeError("the plugin has stopped")
+        if not rules.valid_pane_id(pane_id):
+            raise ValueError(f"pane id {pane_id!r}: use lower case letters, digits and _")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("a web pane needs a title")
+        if placement not in PANE_SIZES:
+            raise ValueError(f'placement must be "right", "left" or "bottom", not {placement!r}')
+        rel = check_entry(rt.path, entry)
+        key = f"{rt.name}.{pane_id}"
+        if key in self.panes:
+            raise ValueError(f"web pane {pane_id!r} exists already")
+        pane = PaneSurface(
+            rt, pane_id, title=title.strip(), entry=rel, placement=placement, states=self.states
+        )
+        self.panes[key] = pane
+
+        def remove() -> None:
+            pane.dispose()
+            if self.panes.get(key) is pane:
+                del self.panes[key]
+
+        rt.subscriptions.add(Disposable(remove))
+        for frame in self.host.app.windows:
+            if frame:
+                pane.attach(frame)
+        return pane
+
+    def toggle(self, frame: MainFrame, key: str) -> bool:
+        """Show / hide pane ``<plugin>.<id>`` in ``frame``, starting its plugin when it is
+        not running; False when there is no such pane."""
+        pane = self.panes.get(key)
+        if pane is None:
+            plugin = key.partition(".")[0]
+            if plugin and self.host.activate(plugin, f"on_pane:{key}"):
+                pane = self.panes.get(key)
+        if pane is None:
+            return False
+        pane.toggle(frame)
+        return True
+
+    def titles(self) -> list[tuple[str, str]]:
+        """``(key, title)`` of every pane, for the palette's list."""
+        return sorted((k, p.title) for k, p in self.panes.items())

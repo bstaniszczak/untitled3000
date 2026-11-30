@@ -1,0 +1,216 @@
+# Web views
+
+The editor shows HTML in three places: the Markdown preview ([markdown-preview](markdown-preview.md)),
+the terminal ([terminal](terminal.md)) and **plugin pages** — a plugin's own HTML / JS UI in a
+dockable pane or a modal dialog (Plugin API 1.2.0, [plugins → Web views](plugins.md#web-views-api-120)).
+All of them host a `wx.html2.WebView`: WebView2 (Edge) on Windows, WebKitGTK on Linux,
+WKWebView on macOS.
+
+```
+ui/webview/__init__.py   backend, availability, missing-runtime text, WebView2 data folder,
+                         the script message handler (lifetime fix), run_script (no eval)
+ui/webview/keys.py       editor shortcuts pressed in a page (keyboard hand-back)
+ui/webview/assets.py     AssetSite / make_handler: a plugin's web/ folder over a URL scheme
+ui/webview/page.py       WebPage: one plugin page + the u3k.js bridge (panes, dialogs, tabs)
+ui/plugins/web.py        PaneSurface, DialogSurface, WebPanes: the plugin API on top
+core/webview.py          the pure rules: paths, MIME, origins, CSP, envelope, theme, keys
+data/webview/u3k.js      the page side of the bridge (window.u3k)
+platform/webview.py      native calls: scripts without eval(), WebKitGTK scheme security
+```
+
+## Shared helpers (`ui/webview/`)
+
+- `webview_backend()` — `WebViewBackendEdge` on Windows (wx's default there is the old IE
+  engine), the platform default elsewhere. `webview_available()` — False when wx's web view
+  library cannot load (Linux without WebKitGTK) or the backend is missing (Windows without
+  the WebView2 runtime); then a surface shows `missing_webview_text("This pane")` instead.
+- `use_data_folder(path)` — WebView2's profile in `<data>/webview2`
+  (`WEBVIEW2_USER_DATA_FOLDER`, read when the first web view of the process starts).
+- `add_script_handler(owner, web, handler)` — `AddScriptMessageHandler("wx")` **before**
+  `LoadURL` (else the page's first message is lost) and removed again while the view still
+  exists when `owner` is destroyed: WebKit's handler keeps a raw pointer to the view, a late
+  message crashed macOS.
+- `run_script(web, script)` — fire and forget. Never the synchronous `RunScript` (it waits
+  forever inside a web view message handler or a nested event loop). Linux / macOS: the
+  script goes straight to the engine (`platform/webview.py`), because wx wraps scripts in
+  `eval()` and pages without `'unsafe-eval'` in their CSP refuse that.
+
+The Markdown preview and the terminal keep their own pages (`file:` URLs, one shell loaded
+once) and use only these helpers; `ui/preview.py` re-exports the old names.
+
+## Plugin pages: serving the files (`assets.py`)
+
+**Decision** (spike `spikes/s09_web_assets.py`, measured on Windows; Linux / macOS:
+`tests/ui/test_webview_assets.py` on CI): a `wx.html2.WebViewHandler` for a custom URL
+scheme, created with the web view in two steps (`WebView.New(backend)`,
+`RegisterHandler`, `Create(parent)` — WKWebView needs the handler before the view exists).
+
+| Engine | Page URL / origin | The handler receives |
+|---|---|---|
+| WebView2 | `https://<plugin>.u3k/<path>` — wx maps a handler to a virtual https host (`SetVirtualHost`) | `u3k:<path>` |
+| WKWebView | `u3k://<plugin>/<path>` (`WKURLSchemeHandler`) | the URL |
+| WebKitGTK | `u3k<n>://<plugin>/<path>` — **one scheme per web view** | the URL |
+
+- Why not `file:`: WebView2 refuses ES modules (and `fetch`) from `file://` pages.
+- Why not WebView2's `SetVirtualHostNameToFolderMapping`: not exposed by wxPython (it would
+  take COM calls through `GetNativeBackend()` with hand-written vtable offsets), Windows only,
+  and it serves a whole folder without our checks or HTML injection; WebKit has no
+  equivalent but a scheme handler anyway.
+- Why not a loopback HTTP server: an open port, a token, a thread — and every local
+  process could probe it. The handler needs none of that.
+- WebKitGTK: wx registers the scheme on the **shared** `WebKitWebContext` with the
+  registering view as the callback's data (`webview_webkit2.cpp`), so a second view with
+  the same scheme would answer through the newest — or an already destroyed — view.
+  Hence a fresh `u3k<n>` per view. wx also does not register the scheme as secure /
+  CORS-enabled; `platform.webview.register_secure_scheme` does (`webkit_security_manager_*`)
+  so modules, `fetch` and workers behave as on the other engines.
+- Each plugin gets its own host (`core.webview.host_label`: `sql_client` → `sql-client`),
+  so its pages cannot read another plugin's files, `localStorage` or IndexedDB.
+
+`AssetSite.respond(uri)` → `(bytes, content type)` or None (the engine answers with an
+error; WebView2 shows status 500):
+
+1. `core.webview.uri_path` + `asset_path`: query / fragment dropped, percent-decoded, and
+   refused when it is not a plain relative path — `..`, `.`, empty segments, backslashes,
+   `:`, drive letters, control characters, invalid UTF-8 (the engines normalise `../x`
+   themselves; encoded tricks such as `%2e%2e` or `..%5C` are caught here).
+2. `__u3k/u3k.js` → the bridge: `window.__u3kBoot = {…};` + `data/webview/u3k.js`. Anything
+   else under `__u3k/` is refused (a plugin's own `web/__u3k/` folder is never served).
+3. The file inside the root (the plugin's `web/` folder), checked again after `resolve()` —
+   a symlink out of the folder is refused.
+4. Content type by suffix (`core.webview.MIME_TYPES`): JavaScript (`.js`, `.mjs`) as
+   `text/javascript` (module scripts need a JavaScript type), `application/wasm`, fonts,
+   images, `model/gltf-binary` … unknown: `application/octet-stream`.
+5. HTML: `inject_head` puts `<meta http-equiv="Content-Security-Policy">` and
+   `<script src="/__u3k/u3k.js">` first into `<head>` (else after `<html>` / the doctype),
+   before any of the page's scripts.
+
+The handler runs on the GUI thread (all three engines call it there) and reads files
+synchronously — fine for a plugin's own files; a several-MB wasm module costs a few
+milliseconds once per page load.
+
+Measured (Windows 11, WebView2, wxPython 4.3.2): first page ~700 ms including the WebView2
+start (≈ 0.4 s of it is the engine), a second page ~45 ms. ES module import, `fetch` of
+JSON and wasm, `WebAssembly.instantiate` only with `'wasm-unsafe-eval'`, `fetch("https://…")`
+blocked by `connect-src`, `../secret.txt` / `%2e%2e/secret.txt` refused.
+
+### Content Security Policy
+
+`core.webview.build_csp(origin, wasm=…)`, with `own = 'self' <origin>` (spelled out: custom
+schemes):
+
+```
+default-src own; script-src own ['wasm-unsafe-eval']; style-src own 'unsafe-inline';
+img-src own data: blob:; font-src own data:; media-src own data: blob:; connect-src own;
+worker-src own blob:; object-src 'none'; frame-src 'none'; base-uri own; form-action 'none'
+```
+
+- No network: `connect-src` is the plugin's own origin; no `https:` source anywhere.
+- No `eval`, no inline scripts (`<script>` without `src`, `onclick=` attributes): put code
+  in files. Inline styles are allowed (UI libraries set `style=`).
+- WebAssembly: only when the manifest says `"web": {"wasm": true}` — adds
+  `'wasm-unsafe-eval'` (compiling wasm), never `'unsafe-eval'`.
+- A page may add its own stricter `<meta>` CSP; both apply. It cannot loosen ours.
+
+## The bridge (`data/webview/u3k.js`)
+
+Injected first, so `window.u3k` exists for classic scripts and ES modules alike:
+
+| Page | |
+|---|---|
+| `u3k.post(msg)` | → the plugin's `on_message` handlers (JSON value; ≤ 4 MB as JSON) |
+| `u3k.onMessage(fn)` → unsubscribe | `surface.post(msg)` arrives as `fn(msg)`; messages that arrive before the first handler wait for it |
+| `u3k.state`, `u3k.setState(obj)` | the saved state (panes: kept in the session; ≤ 512 KB) |
+| `u3k.data` | dialogs: the `data` of `web_dialog`; else `null` |
+| `u3k.close(result)` | dialogs: end with `result` (once; Escape → `close(null)`) |
+| `u3k.theme`, `u3k.onTheme(fn)` | `{name, dark, vars}`; the variables are set on `<html>` with `data-theme="dark|light"` and `color-scheme` |
+| `u3k.isDialog` | |
+
+Editor → page (`run_script`, queued until `ready`): `u3k._receive(msg)`, `u3k._theme(theme)`,
+`u3k._capture(on)`.
+
+Page → editor: `window.wx.postMessage(JSON.stringify({u3k: 1, type, …}))`, validated by
+`core.webview.parse_page_message` (size, envelope, type, fields; refused ones are logged):
+`ready` · `message {data}` · `state {data}` · `close {data}` · `key {key}` ·
+`focus {data: bool}` · `error {data: {message, source, line}}` (uncaught errors, unhandled
+rejections and CSP violations — at most 20 per page load, written to the Plugins log).
+
+### Theme variables
+
+`core.webview.theme_vars` — always the full set, from the editor theme's `ui` colours or the
+dark / light defaults: `--u3k-bg`, `--u3k-fg`, `--u3k-muted`, `--u3k-border`,
+`--u3k-accent`, `--u3k-selection`, `--u3k-hover`, `--u3k-panel-bg`, `--u3k-panel-fg`,
+`--u3k-input-bg`, `--u3k-input-fg`, `--u3k-error`, `--u3k-warning`, `--u3k-info`,
+`--u3k-success`, and the fonts `--u3k-font` / `--u3k-font-size` (the system UI font) and
+`--u3k-mono` / `--u3k-mono-size` (`editor.font_face` / `editor.font_size`). Pushed again on
+every theme change.
+
+### Keys (`keys.py`)
+
+A focused page keeps typing, Tab, Enter, Escape, arrows / Home / End / Page Up / Down /
+Backspace / Delete with any modifier, and Ctrl+A / C / V / X / Z / Y
+(`core.webview.page_owns_key`). Every other key the editor binds — Ctrl+Shift+P, the first
+key of a chord (Ctrl+K), Ctrl+W, Ctrl+Tab, Ctrl+Page Up / Down, F-keys, Alt+digits — is the
+editor's:
+
+- **Windows**: WebView2 runs in its own process; the window's key hook never sees the page's
+  keys. The bridge gets `editorKeys` (`core.webview.editor_keys` over the key map's first
+  keys) and posts `key` messages; `keys.page_key` feeds them to the window's resolver. After
+  a chord's first key the page is told to *capture* (forward everything) until the chord is
+  complete. A page keeps a key for itself with `event.preventDefault()` in its own
+  `keydown` handler (the bridge listens in the bubble phase on `window`).
+- **Linux / macOS**: `MainFrame._on_char_hook` sees the keys first and asks the web view's
+  `owns_key` (= `page_owns_key`).
+- Dialogs are modal: no hand-back; Escape closes them.
+
+## `WebPage` (`page.py`)
+
+One web view with one plugin page; reusable wherever a page goes (a pane, a dialog, an
+editor tab). The owner passes `root` (the plugin's `web/`), `entry`, `label`, `boot()` (the
+bridge's start data), `on_event(PageMessage)` and `key_frame()` (the window for the key
+hand-back; None in dialogs).
+
+- `ensure_built()` creates the web view (first show only) — never at startup. Without an
+  engine it shows the missing-runtime text and returns False; `send` then returns False
+  (the owner logs "messages dropped" once).
+- `send(json_text)` / `apply_theme(json_text)` queue until the page's `ready` (the newest
+  1000); `reload()` loads the page again (boot data read anew) and drops the queue.
+- Navigation stays on the plugin's origin; `http(s)` / `mailto` links open in the system
+  browser, anything else is refused. New windows likewise. Browser accelerator keys (F5,
+  Ctrl+F, Ctrl+P) are off; the context menu and developer tools only with
+  `plugins.web_dev_tools`.
+
+## Plugin surfaces (`ui/plugins/web.py`)
+
+- **Panes** (`ctx.web_pane`): one `PaneSurface` per `<plugin>.<id>`; in every window an AUI
+  pane `plugin.<plugin>.<id>` whose window is a `WebPage`, a *View* menu entry
+  (`plugins.toggle_pane` with `{"pane": key}`) and a theme hook. The web view is created when
+  the pane is first shown (also right after the plugin starts when the saved layout shows
+  it). `post` goes to every window's page, `on_message` hears all of them.
+  - **Layout**: a plugin's pane exists only while the plugin runs. `PaneManager` keeps the
+    perspective part of an absent pane (from a loaded layout, or when it is removed) and
+    writes it back into every saved layout, so its dock / row / size / floating position
+    survive restarts and disabling (`core/pane_layout.py`).
+  - **State**: one value per pane in `PluginUI.web_states`, saved in every window's session
+    as `misc.web_panes` and read back when a session is restored (a pane that exists keeps
+    its own).
+  - `plugins.toggle_pane` without `pane` lists the panes; with the key of a pane whose
+    plugin is not running it starts the plugin first.
+- **Dialogs** (`Window.web_dialog`): a `wx.Dialog` with a `WebPage`, shown with `Show()`
+  while a `wx.WindowDisabler` disables the other windows — modal for the user, but no
+  nested event loop: the plugin's call returns at once. The result is a
+  `concurrent.futures.Future` (`await dialog` wraps it for asyncio; `then(fn)` calls back on
+  the GUI thread). `u3k.close(result)`, Escape (page or dialog), the close button and the
+  plugin stopping finish it (the last three with None); the dialog is destroyed after the
+  message handler unwinds.
+
+## Testing
+
+- Pure rules: `tests/core/test_webview.py`, `tests/core/test_pane_layout.py`, vectors
+  `tests/vectors/webview/*`, `tests/vectors/pane_layout/*`, `plugin_manifest/web`.
+- The bridge under node with a fake DOM: `tests/core/test_u3k_js.py` (skipped without node).
+- What a page serves, without a web view: `tests/ui/test_webview_site.py`; the plugin
+  bookkeeping over a fake host: `tests/ui/test_plugin_web_model.py`.
+- Real web views (GUI, CI on Windows / Linux / macOS): `tests/ui/test_webview_assets.py`
+  (modules, fetch, wasm, CSP, two views at once), `tests/ui/test_plugin_web.py` (the fixture
+  plugin `tests/plugin_fixtures/webdemo`: pane, dialog, state, layout, keys).

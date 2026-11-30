@@ -1,0 +1,54 @@
+{
+  "description": "uri_path(uri): the path part of a URI a scheme handler receives (WebView2: 'scheme:path'; WebKit: 'scheme://host/path'), still percent-encoded.",
+  "cases": [
+    {
+      "id": "edge",
+      "input": {
+        "uri": "u3k:lib/a.js"
+      },
+      "expected": "lib/a.js"
+    },
+    {
+      "id": "edge_root",
+      "input": {
+        "uri": "u3k:index.html?x=1"
+      },
+      "expected": "index.html?x=1"
+    },
+    {
+      "id": "webkit",
+      "input": {
+        "uri": "u3k://sql-client/lib/a.js"
+      },
+      "expected": "lib/a.js"
+    },
+    {
+      "id": "webkit_numbered_scheme",
+      "input": {
+        "uri": "u3k7://demo/index.html"
+      },
+      "expected": "index.html"
+    },
+    {
+      "id": "https",
+      "input": {
+        "uri": "https://demo.u3k/a%20b.json"
+      },
+      "expected": "a%20b.json"
+    },
+    {
+      "id": "host_only",
+      "input": {
+        "uri": "u3k://demo"
+      },
+      "expected": ""
+    },
+    {
+      "id": "no_scheme",
+      "input": {
+        "uri": "plain/path"
+      },
+      "expected": "plain/path"
+    }
+  ]
+}

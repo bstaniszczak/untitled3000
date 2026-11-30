@@ -1,0 +1,145 @@
+{
+  "description": "asset_path(url_path): the relative POSIX path of a file inside the served folder for a URL path (percent-decoded, query and fragment dropped, leading slashes dropped), or null when it would leave the folder or is not a plain path.",
+  "cases": [
+    {
+      "id": "plain",
+      "input": {
+        "url_path": "index.html"
+      },
+      "expected": "index.html"
+    },
+    {
+      "id": "leading_slash",
+      "input": {
+        "url_path": "/lib/util.js"
+      },
+      "expected": "lib/util.js"
+    },
+    {
+      "id": "query_fragment",
+      "input": {
+        "url_path": "/a.js?v=2#x"
+      },
+      "expected": "a.js"
+    },
+    {
+      "id": "encoded_space",
+      "input": {
+        "url_path": "/my%20file.json"
+      },
+      "expected": "my file.json"
+    },
+    {
+      "id": "unicode",
+      "input": {
+        "url_path": "/z%C3%B3%C5%82w.png"
+      },
+      "expected": "zółw.png"
+    },
+    {
+      "id": "dotdot",
+      "input": {
+        "url_path": "../secret.txt"
+      },
+      "expected": null
+    },
+    {
+      "id": "dotdot_inside",
+      "input": {
+        "url_path": "lib/../x.js"
+      },
+      "expected": null
+    },
+    {
+      "id": "encoded_dotdot",
+      "input": {
+        "url_path": "%2e%2e/secret.txt"
+      },
+      "expected": null
+    },
+    {
+      "id": "encoded_slash_dotdot",
+      "input": {
+        "url_path": "lib%2F..%2F..%2Fsecret"
+      },
+      "expected": null
+    },
+    {
+      "id": "dot",
+      "input": {
+        "url_path": "./a.js"
+      },
+      "expected": null
+    },
+    {
+      "id": "backslash",
+      "input": {
+        "url_path": "lib\\a.js"
+      },
+      "expected": null
+    },
+    {
+      "id": "encoded_backslash",
+      "input": {
+        "url_path": "..%5Csecret"
+      },
+      "expected": null
+    },
+    {
+      "id": "drive",
+      "input": {
+        "url_path": "C:/Windows/win.ini"
+      },
+      "expected": null
+    },
+    {
+      "id": "colon",
+      "input": {
+        "url_path": "a:b"
+      },
+      "expected": null
+    },
+    {
+      "id": "double_slash",
+      "input": {
+        "url_path": "lib//a.js"
+      },
+      "expected": null
+    },
+    {
+      "id": "nul",
+      "input": {
+        "url_path": "a%00.js"
+      },
+      "expected": null
+    },
+    {
+      "id": "bad_utf8",
+      "input": {
+        "url_path": "a%FF.js"
+      },
+      "expected": null
+    },
+    {
+      "id": "empty",
+      "input": {
+        "url_path": ""
+      },
+      "expected": null
+    },
+    {
+      "id": "only_slash",
+      "input": {
+        "url_path": "/"
+      },
+      "expected": null
+    },
+    {
+      "id": "trailing_slash",
+      "input": {
+        "url_path": "lib/"
+      },
+      "expected": null
+    }
+  ]
+}

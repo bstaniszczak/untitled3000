@@ -227,6 +227,26 @@ With **hot exit** (the default) closing the window saves no files — your unsav
 kept in the session — so nothing is formatted then. A file type no participant asks for
 is saved exactly as before, without any delay.
 
+## Plugin panes and dialogs
+
+Plugins written for editor 0.4.0 or newer can bring their own UI — a results table, a
+form, a viewer — as a **pane** or a **dialog**:
+
+- A plugin pane is a pane like *Files* or *Problems*: drag it to another side, float it,
+  stack it with others; the window remembers where it is (per project too), also while the
+  plugin is disabled. Show or hide it from the **View** menu (its title) or with
+  **Plugins: Toggle Pane…** (a list of every plugin pane); the plugin may also give it a
+  key binding. Its content loads the first time you show it.
+- A plugin dialog is modal: the editor takes no input until you close it — **Escape** or
+  the close button cancels it.
+- Their pages follow your colour theme and fonts, and the editor's shortcuts
+  (**Ctrl+Shift+P**, **Ctrl+K** chords, **Ctrl+W**, **Ctrl+Tab** …) still work while a
+  pane has the keyboard; typing, copy and paste stay in the pane.
+- The pages run inside the editor with **no network access**: they only show files of the
+  plugin itself and what the plugin sends them.
+- They need the web view engine the Markdown preview uses (on Windows the Edge WebView2
+  runtime, on Linux WebKitGTK); without it the pane says what is missing.
+
 ## When a plugin misbehaves
 
 Errors in a plugin never break the editor: the failing command / plugin is stopped, the
@@ -249,6 +269,7 @@ if it keeps getting in the way.
 | `plugins.save_budget_ms` | `10000` | all save participants of one save together |
 | `plugins.save_close_budget_ms` | `5000` | the same when the save must finish first (closing, before a rename / debug session) |
 | `plugins.save_order` | `[]` | plugin names whose save participants run first, in this order, e.g. `["isort_format", "black_format"]` |
+| `plugins.web_dev_tools` | `false` | for plugin authors: *Inspect* (developer tools) in the right-click menu of plugin panes and dialogs |
 
 A plugin's own settings live under its name, e.g. `"line_tools": {"case_sensitive": false}`
 in your user settings; the defaults are listed in the

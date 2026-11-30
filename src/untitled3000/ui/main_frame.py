@@ -184,9 +184,9 @@ class MainFrame(wx.Frame):
             PaneSpec("review", "Code Review", "right", (400, 600), visible=False, layer=1),
             self.review_pane,
         )
-        from untitled3000.ui.preview import use_data_folder
+        from untitled3000.ui.webview import use_data_folder
 
-        use_data_folder(app.paths.data_dir / "webview2")  # Markdown preview profile
+        use_data_folder(app.paths.data_dir / "webview2")  # every web view's profile
         from untitled3000.ui.lsp.bridge import LspBridge
 
         # Goto Anything "#": (query, refresh) -> rows; set by the LSP features

@@ -1,0 +1,43 @@
+{
+  "description": "encode_json(value, max_bytes): compact JSON (no ASCII escaping) of a value sent to a page; {\"error\": \"too_large\"} above max_bytes (UTF-8). (Non-JSON values such as NaN are not_json; they cannot be written in a vector.)",
+  "cases": [
+    {
+      "id": "object",
+      "input": {
+        "value": {
+          "rows": [
+            [
+              1,
+              "a"
+            ],
+            [
+              2,
+              null
+            ]
+          ],
+          "ok": true
+        },
+        "max_bytes": 1000
+      },
+      "expected": "{\"rows\":[[1,\"a\"],[2,null]],\"ok\":true}"
+    },
+    {
+      "id": "unicode",
+      "input": {
+        "value": "zażółć",
+        "max_bytes": 1000
+      },
+      "expected": "\"zażółć\""
+    },
+    {
+      "id": "too_large",
+      "input": {
+        "value": "zażółć",
+        "max_bytes": 10
+      },
+      "expected": {
+        "error": "too_large"
+      }
+    }
+  ]
+}
