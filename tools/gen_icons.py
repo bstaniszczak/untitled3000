@@ -14,7 +14,7 @@ Outputs (committed; re-run only when the design changes):
 macOS gets its own composition (:func:`mac_master`): since Big Sur app icons are a rounded
 square ("squircle") plate on Apple's icon grid, and macOS 26+ puts any other shape — like the
 bare transparent artwork — into a small grey plate of its own. The artwork sits large on a
-light plate (824 px of the 1024 px canvas, the grid's margin left transparent for the
+purple plate (824 px of the 1024 px canvas, the grid's margin left transparent for the
 system's shadow); Windows and Linux keep the bare artwork.
 
 The design: the artwork in ``packaging/icons/untitled3000-source.png`` (a retro CRT terminal
@@ -53,8 +53,10 @@ ICNS_TYPES = (
 MAC_PLATE = 824  # px, centred: a 100 px transparent margin for the system's shadow
 MAC_SUPERELLIPSE = 5.0  # exponent of the plate's continuous-corner outline
 MAC_ART = 0.80  # the artwork's longer side, relative to the plate
-MAC_PLATE_TOP = (250, 246, 255)  # a light lavender gradient: the artwork's dark outline reads
-MAC_PLATE_BOTTOM = (222, 206, 247)
+# a deep purple gradient: the plate stands out in the Dock, and both the light purple monitor
+# body and the artwork's dark outline read on it
+MAC_PLATE_TOP = (140, 80, 225)
+MAC_PLATE_BOTTOM = (98, 44, 178)
 
 
 def load_master(size: int = MASTER) -> wx.Image:

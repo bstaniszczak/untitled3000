@@ -68,6 +68,9 @@ minor versions may still change settings, commands and the plugin API.
   version. A background check announces the same update only once.
 
 ### Changed
+- **macOS: a purple app icon plate**: the light lavender plate of the Dock and Finder icon
+  nearly vanished on a light Dock and looked washed out. The plate is now a deep purple that
+  matches the artwork, dark enough for the light purple monitor to stand out on it.
 - Clicking the plugin update notice (and *Plugins: Update Plugins…* without a plugin) opens
   the list of updates instead of updating at once.
 - **`plugins.json`** (contract, additive): an installed plugin's record may have `subdir`
