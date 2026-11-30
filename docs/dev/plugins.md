@@ -109,9 +109,12 @@ A command listed in the manifest must be **implemented** at activation (with
 `when` win. A command registered at activation but *not* in the manifest becomes a normal
 command of yours (visible only after activation).
 
-## The API (`untitled3000.api`, `VERSION = "1.0.0"`)
+## The API (`untitled3000.api`, `VERSION = "1.1.0"`)
 
-The module docstrings are the reference; the overview:
+The module docstrings are the reference; the overview. **1.1.0** (editor 0.3.0) added
+`View.set_text`; a plugin that also runs on older editors checks `api.VERSION` first (or
+sets `"min_editor_version": "0.3.0"`). What changed in which version: the
+[changelog](../../CHANGELOG.md) (*Plugin API* entries).
 
 **`PluginContext`** (`ctx`) — `name`, `version`, `path` (your folder), `subscriptions`,
 `commands`, `events`, `settings`, `log`, `window` (active window or None),
@@ -148,7 +151,10 @@ loaded), `new_file(text="", *, title=None, syntax=None) -> View`,
 **`View`** — `id`, `path`, `syntax`, `is_dirty`, `is_alive`; `text()`,
 `substr(region)`, `length()`, `line_count()`, `line_of(pos)`, `line_region(line)`;
 `selections() -> [Region]` (main first), `set_selections(regions, main=0)`;
-`insert(pos, text)`, `replace(region, text)`, `edit()` (context manager: one undo step);
+`insert(pos, text)`, `replace(region, text)`, `edit()` (context manager: one undo step),
+`set_text(text, *, minimal=True) -> bool` (1.1.0: the whole text in one undo step, only
+the differing parts replaced — carets, selections, folds and scroll stay; for a
+formatter's output);
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
 `clear_decorations(key=None)`.

@@ -24,6 +24,9 @@ disabled, reloaded or uninstalled — ``ctx.subscriptions`` holds it.
 **Threads**: every method here must be called on the GUI thread (where commands and event
 handlers run). Do slow work with :meth:`PluginContext.run_async`; its callbacks come back
 on the GUI thread.
+
+**Versions**: 1.1.0 added :meth:`View.set_text`. A plugin that also supports older editors
+checks :data:`VERSION` (or ``hasattr``) before using it.
 """
 
 from __future__ import annotations
@@ -60,7 +63,7 @@ __all__ = [
     "command",
 ]
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 """API version (semver): a new major number = a breaking change for plugins."""
 
 type CommandKind = Literal["application", "window", "text"]
@@ -223,6 +226,18 @@ class View(abc.ABC):
     @abc.abstractmethod
     def edit(self) -> AbstractContextManager[None]:
         """``with view.edit(): …`` — the changes inside are one undo step."""
+
+    @abc.abstractmethod
+    def set_text(self, text: str, *, minimal: bool = True) -> bool:
+        """Make the whole text ``text`` in **one undo step** (e.g. a formatter's output).
+
+        ``minimal`` (default): only the parts that differ are replaced — the texts are
+        compared by lines, each changed block trimmed to the characters that differ — so
+        carets, selections, folds and the scroll position outside them stay where they
+        were. ``minimal=False`` replaces the whole text (carets move to its start). Line
+        endings are taken as given. Returns False when the text already was ``text``.
+
+        Added in API 1.1.0."""
 
     # decorations: keyed by your own names; a plugin's decorations vanish when it is disabled
     @abc.abstractmethod

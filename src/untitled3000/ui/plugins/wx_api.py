@@ -151,6 +151,11 @@ class WxView(api.View):
     def edit(self) -> AbstractContextManager[None]:
         return self.editor.undo_group()
 
+    def set_text(self, text: str, *, minimal: bool = True) -> bool:
+        if not isinstance(text, str):
+            raise TypeError(f"set_text needs a str, not {type(text).__name__}")
+        return self.editor.replace_all_text(text, minimal=minimal)
+
     # -- decorations ---------------------------------------------------------------------
     def highlight(
         self,

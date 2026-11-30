@@ -8,6 +8,16 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Plugin API 1.1.0** (`api.VERSION` `"1.0.0"` → `"1.1.0"`, additive; plugins for 1.0 run
+  unchanged). New:
+  - `View.set_text(text: str, *, minimal: bool = True) -> bool` — replace the whole text in
+    one undo step; `minimal` replaces only the differing parts (a line diff trimmed to the
+    changed characters), keeping carets, selections, folds and scroll; False when the text
+    was already `text`.
+  `View` gained an abstract method: a test double that subclasses it must implement
+  `set_text`.
+
 ## [0.2.4] - 2026-11-30
 
 ### Fixed
