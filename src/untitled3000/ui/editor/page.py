@@ -293,6 +293,10 @@ class EditorPage(wx.Panel):
             self._outer.Add(self.md_bar, 0, wx.EXPAND)
             self.md_bar.update(self._layout(), self.md_shown)
             self.Layout()
+            if self._layout() == "split" and not self.splitter.IsSplit():
+                # markdown.preview.layout "side_by_side": open the tab split, not just with
+                # the bar in its split state (the preview stayed missing)
+                self.show_markdown(self.md_shown)
         return self.md_bar
 
     def current_layout(self) -> Layout:

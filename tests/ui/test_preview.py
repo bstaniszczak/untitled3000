@@ -87,6 +87,25 @@ def _open(frame, path: Path):
     return frame.find_view(path.resolve())
 
 
+def test_side_by_side_setting_opens_markdown_split(u3k, tmp_path: Path) -> None:
+    """markdown.preview.layout "side_by_side": a Markdown file opens with its preview next to
+    the editor (the bar alone went to its split state, the preview was missing)."""
+    app = u3k.app
+    app.paths.user_settings.write_text(
+        '{"markdown": {"preview": {"layout": "side_by_side"}}}', encoding="utf-8"
+    )
+    app.load_settings()
+    p = tmp_path / "sbs.md"
+    p.write_text("# Side by side\n\nText.\n", encoding="utf-8")
+    view = _open(u3k, p)
+    page = view.page
+    assert pump(lambda: page.md_bar is not None and page.splitter.IsSplit(), timeout=10.0)
+    preview = page.preview
+    assert preview is not None and preview.IsShown() and view.IsShown()
+    assert page.current_layout() == "split"
+    assert pump(lambda: preview.ready, timeout=15.0)
+
+
 def test_markdown_tab_switches_edit_preview_and_side_by_side(u3k, tmp_path: Path) -> None:
     p = tmp_path / "doc.md"
     body = "".join(f"Paragraph {i} zażółć.\n\n" for i in range(200))

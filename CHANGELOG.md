@@ -75,6 +75,10 @@ minor versions may still change settings, commands and the plugin API.
   (the installed commit) and `pinned`; they are written only when set, so today's records
   stay as they are. **Install spec**: the new forms above; today's forms are unchanged.
 
+### Fixed
+- **`"markdown.preview.layout": "side_by_side"`** opens a Markdown file with its preview next
+  to the editor; it showed only the editor, with the bar already in its side-by-side state.
+
 ## [0.2.4] - 2026-11-30
 
 ### Fixed
