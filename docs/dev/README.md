@@ -62,7 +62,8 @@ src/untitled3000/
                      (drive types, AltGr, job objects, pick_folder → winfolder: IFileOpenDialog
                      via hand-written COM vtable calls; posixfs: network file systems on
                      Linux / macOS; the installer's mutex; child environment of frozen
-                     builds; windark: live dark / light switch of the native controls)
+                     builds; windark: live dark / light switch of the native controls;
+                     secrets: the OS credential stores — [platform modules](platform.md))
   ui/                thin wx layer: app (Application, WxDispatcher), main_frame, panes
                      (AuiManager panes + per-project perspective), workspace (sessions, hot
                      exit, warm workspaces), editor/ (view, page, styling, lexers), minimap

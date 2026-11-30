@@ -87,3 +87,4 @@ behaviour as plain data.
 | `pane_layout` | `parts`, `with_parts` | `core/pane_layout.py`: single panes of an AUI perspective string (kept while a plugin's pane is absent) |
 | `jsonrpc` | `frames`, `session` | `core/jsonrpc.py`: `Content-Length` framing, request ids and correlation, `$/cancelRequest`, error objects, malformed messages (language servers, plugin backends) |
 | `plugin_backend` | `after_crash`, `argv`, `check`, `project_python`, `transport`, `copy` | `core/plugin_backend.py`: plugin backends — restart policy, the runner's command line, `ctx.backend(...)` against `plugin.json`, the project's interpreter and where it runs (local, WSL, Docker), the copies of the runner in a distribution / container |
+| `secrets` | `naming`, `value`, `index` | `core/secrets_naming.py`: plugin secrets — a key's names in Windows Credential Manager / the macOS Keychain / libsecret, allowed keys and values, the index of saved key names |

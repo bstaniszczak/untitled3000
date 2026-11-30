@@ -59,6 +59,9 @@ from untitled3000.api.backend import (
 from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
 
+# -- API 1.2: secrets
+from .secrets import Secrets, SecretsError
+
 # -- API 1.2: web
 from .web import MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PanePlacement, WebDialog, WebSurface
 
@@ -95,6 +98,8 @@ __all__ = [
     "SaveParticipant",
     "SaveReason",
     "ScrollAt",
+    "Secrets",
+    "SecretsError",
     "Settings",
     "StatusField",
     "Subscriptions",
@@ -935,6 +940,15 @@ class PluginContext(abc.ABC):
           handle; asking with other arguments raises ``ValueError``. Nothing starts until
           the first request.
         """
+
+    # -- API 1.2: secrets
+    @property
+    @abc.abstractmethod
+    def secrets(self) -> Secrets:
+        """The plugin's **secrets** in the OS credential store (Windows Credential Manager,
+        the macOS Keychain, the Linux Secret Service): ``await ctx.secrets.get(key)``,
+        ``set``, ``delete``, ``prompt`` (a password dialog). Only your own keys; values never
+        appear in logs. See :class:`Secrets`; added in API 1.2.0."""
 
 
 # -- module-level command decorator ---------------------------------------------------------

@@ -141,7 +141,8 @@ menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-11
 [hover and definition providers](#hover-and-definition-providers-api-120); values
 `Hover(markdown, region=None)`, `Location(path, line, column=0, title=None)`),
 `web_pane(pane_id, *, title, entry="web/index.html", placement="right") -> WebSurface`
-(1.2.0, [web views](#web-views-api-120)).
+(1.2.0, [web views](#web-views-api-120)),
+`secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -636,6 +637,72 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
 - Everything goes when your plugin stops: panes are removed (their place is kept), open
   dialogs close with `None`.
 
+### Secrets (API 1.2.0)
+
+`ctx.secrets` keeps passwords and tokens (a database password, a Jira API token) in the
+**OS credential store** — never put them in settings, files of the project or logs:
+
+| OS | Store | Where the user sees it |
+|---|---|---|
+| Windows | Credential Manager (generic credential `untitled3000/plugin/<plugin>/<key>`) | *Control Panel → Credential Manager → Windows Credentials* |
+| macOS | Keychain (generic password, service `untitled3000`, account `plugin/<plugin>/<key>`) | *Keychain Access* |
+| Linux | Secret Service via libsecret (schema `org.untitled3000.Secret`, attributes `plugin`, `key`) | *Passwords and Keys* (Seahorse), KWallet |
+
+| Member | |
+|---|---|
+| `await secrets.get(key) -> str \| None` | the value (None: none saved) |
+| `await secrets.set(key, value)` | save / replace it |
+| `await secrets.delete(key) -> bool` | forget it (False: there was none) |
+| `await secrets.prompt(key, title, *, message="", remember=True) -> str \| None` | ask the user in a password dialog; None = cancelled |
+| `secrets.available -> bool` | False: no store — values live in memory for the session |
+
+```python
+async def connect(c: api.CommandContext) -> None:
+    password = await ctx.secrets.get("db.prod") or await ctx.secrets.prompt(
+        "db.prod", "Password for prod", message="postgres://app@db1:5432/app"
+    )
+    if password is None:
+        return                       # the user cancelled
+    try:
+        ...                          # connect
+    except AuthenticationError:
+        await ctx.secrets.delete("db.prod")   # a wrong one: ask again next time
+
+@ctx.command("sql.connect", title="SQL: Connect")
+def connect_cmd(c: api.CommandContext) -> None:
+    ctx.run_async(connect(c))
+```
+
+- **Coroutines**: every method calls the store in a worker thread (macOS and Linux may show
+  their unlock prompt meanwhile) — await them from a coroutine (`ctx.run_async(coro)`, a
+  save participant's awaitable, your backend code), never block the GUI thread on them.
+- **Your keys only**: the editor prefixes them with your plugin's name; another plugin
+  cannot read them. Keys are 1 to 128 characters — ASCII letters, digits and `_ . - @ :`,
+  starting with a letter or digit — and **case-insensitive** (`"Token"` = `"token"`: Windows
+  compares credential names that way, so every OS does). A value is a `str` of at most
+  **2560 bytes** in UTF-8 (Windows' limit, applied everywhere) without NUL. Anything else
+  raises `ValueError` at once.
+- **`prompt`** always asks (call `get` first to use a saved value). The dialog says which
+  plugin asks; *Remember in the system keychain* starts as `remember`. Ticked: the value is
+  saved like `set`. Unticked: it is kept in memory until the editor quits (`get` returns
+  it) and a value saved earlier is deleted. A plugin that stops while the dialog is open
+  gets None.
+- **No store** (Linux without a keyring daemon — headless, WSLg, a bare window manager):
+  values are kept in memory for the session, `available` is False, the user is warned once
+  (status bar + Plugins log) and the dialog's check box is disabled. `available` is exact
+  once the editor has checked the store (it starts when you first touch `ctx.secrets`;
+  every method awaits the check).
+- **Errors**: the store refusing (the user did not unlock the keychain, no permission)
+  raises `api.SecretsError`; its message never contains the value. A value that could not
+  be saved is still kept for the session.
+- **Never log a secret** yourself: the editor keeps them out of its logs, the Plugins log,
+  exceptions and `repr`, but `ctx.log.info(f"token {token}")` would write it.
+- **Uninstalling** does not delete secrets silently: the editor keeps the *names* (never
+  values) of saved keys in `plugin-secrets.json` in its data folder and, after an
+  uninstall, asks *Also remove the plugin's saved secrets?*; *Plugins: Forget Saved
+  Secrets…* deletes them any time. Reinstalling a plugin finds the ones kept.
+- A plugin that also supports older editors checks `hasattr(ctx, "secrets")`.
+
 ### From editor internals to API 1.1 (the Vim plugin's shim)
 
 Before 1.1 the [Vim plugin](https://github.com/mstaniszczak/untitled3000-plugins/tree/main/vim)
@@ -894,6 +961,17 @@ untitled3000-plugins/
   rows (`GetFirstVisibleLine`, `LinesOnScreen`, `DocLineFromVisible`, `VisibleFromDocLine`,
   `WrapCount`, `SetFirstVisibleLine`); the arithmetic (`zt` / `zz` / `zb` rows, clamping)
   is the pure `core/view_scroll.py` (vectors `tests/vectors/view_scroll/`).
+- Secrets (API 1.2.0): `PluginRuntime.secrets` → `ui/plugins/secrets.PluginSecrets` (the
+  `api.Secrets`; validation first, then the blocking `services/secrets.SecretService` in
+  the loop's executor; `prompt` posts `dialogs.ask_secret` to the GUI thread through the
+  dispatcher and gets the answer back with `call_soon_threadsafe`). `PluginHost.secrets`
+  (one per editor) holds the OS store (`platform/secrets.native_store()`: `wincred.py`,
+  `mackeychain.py`, `libsecret.py` — [platform modules](platform.md)), the session memory,
+  one lock for every store call, the once-per-session warning and the index
+  `<data>/plugin-secrets.json` (names only). Naming, key / value rules and the index
+  operations are the pure `core/secrets_naming.py` (vectors `tests/vectors/secrets/`).
+  `plugins.forget_secrets` and the question after `plugins.uninstall` use
+  `secrets.forget` / `offer_forget_after_uninstall`.
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.
