@@ -114,6 +114,9 @@ class EditorView(stc.StyledTextCtrl):
         self.on_context_menu: Callable[[EditorView, wx.Point | None], None] | None = None
         self.on_text_changed: TextChangeListener | None = None  # LSP document sync
         self.on_char_typed: Callable[[EditorView, int], None] | None = None  # LSP triggers
+        # a character about to be typed (EVT_CHAR, no key binding took the key): True = the
+        # plugins consumed it, nothing is inserted (Plugin API on_text_input)
+        self.on_text_input: Callable[[EditorView, str], bool] | None = None
         self.lsp_doc: Any = None  # ui.lsp.bridge.ViewDoc while a language server has it open
         self.extra_marks = False  # an extra store's diagnostics painted (settings problems)
         self.git_doc: Any = None  # ui.git.bridge.GitDoc while the file is in a git repository
@@ -168,6 +171,7 @@ class EditorView(stc.StyledTextCtrl):
         self.Bind(stc.EVT_STC_SAVEPOINTREACHED, self._on_savepoint)
         self.Bind(stc.EVT_STC_UPDATEUI, self._on_update_ui)
         self.Bind(stc.EVT_STC_CHARADDED, self._on_char_added)
+        self.Bind(wx.EVT_CHAR, self._on_char)
         self.Bind(stc.EVT_STC_MARGINCLICK, self._on_margin_click)
         self.Bind(stc.EVT_STC_ZOOM, lambda e: self._update_number_margin())
         self.Bind(wx.EVT_SET_FOCUS, self._on_set_focus)
@@ -580,6 +584,16 @@ class EditorView(stc.StyledTextCtrl):
             self.BraceBadLight(brace)
         else:
             self.BraceHighlight(brace, other)
+
+    def _on_char(self, evt: wx.KeyEvent) -> None:
+        """Typed text before Scintilla inserts it (our handler runs before its own): only
+        printable characters are offered to :attr:`on_text_input`."""
+        hook = self.on_text_input
+        if hook is not None:
+            code = evt.GetUnicodeKey()
+            if code >= 32 and code != 127 and hook(self, chr(code)):
+                return  # consumed: no text inserted
+        evt.Skip()
 
     def _on_char_added(self, evt: stc.StyledTextEvent) -> None:
         evt.Skip()

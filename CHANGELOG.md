@@ -44,9 +44,62 @@ minor versions may still change settings, commands and the plugin API.
     dataclass `Environment(kind: Literal["none", "plugin", "project"] = "none", ready: bool
     = True, python: Path | None = None, bin_dir: Path | None = None, site_packages: Path |
     None = None)` — the plugin's Python environment (below), read when needed.
+  - `PluginContext.set_context(key: str, value: ContextValue | None, *, view: View | None
+    = None) -> None` — a context key for the `when` clauses of the plugin's key bindings,
+    menu entries and commands. `key` must be `<plugin name>.<name>` (letters, digits, `_`,
+    dots), `value` a bool, number or string (`ContextValue`), `None` removes it; otherwise
+    `ValueError` (`TypeError` for a `view` that is not an `api.View`). Without `view` the
+    key is global; with `view` it applies while that tab is the focused editor (or its
+    window's active tab while the focus is elsewhere), overrides a global value and is
+    forgotten when the tab closes. Removed when the plugin stops. The key reference lists
+    plugin keys as `<plugin>.*`.
+  - `PluginContext.status_field(name: str, *, width: int = 150, order: int = 100,
+    collapse_when_empty: bool = False, on_click: Callable[[], None] | None = None, menu:
+    Callable[[], Sequence[tuple[str, str]]] | None = None) -> StatusField` — a status bar
+    field of the plugin's own in every window (also windows opened later), added to
+    `ctx.subscriptions`. `name`: letters, digits, `_`, unique per plugin (`ValueError`);
+    `width` fixed pixels; `collapse_when_empty`: no room while empty; `order` among the
+    contributed fields (the editor's: 10 MicroPython, 20 debug, 40 Claude Code, 50 review
+    requests); a click on a non-empty field calls `on_click()` or pops up `menu()` =
+    `[(label, command id)]` (not both: `ValueError`; after the plugin stopped:
+    `RuntimeError`). New abstract class `StatusField`:
+    `name`, `text`, `set(text: str, *, window: Window | None = None)` (every window, or
+    one; `TypeError` for a non-str), `dispose()` (idempotent).
+  - `View.set_caret(style: CaretStyle | None = None, *, overtype: bool | None = None) ->
+    None` — this view's caret: `CaretStyle = Literal["line", "block"]` (a block over the
+    next character), `overtype` = typing overwrites (also toggled by the Insert key);
+    `None` leaves that part unchanged; a bad style is a `ValueError`, a non-bool overtype a
+    `TypeError`. Per view; the editor restores each view's style and overtype when the
+    plugin stops.
+  - `View.begin_undo_group() -> Disposable` — an undo group that stays open across
+    events until the handle is disposed: every change of the view meanwhile (typing
+    included) is one undo step. Groups nest; `dispose()` ends exactly its own group, once;
+    groups still open are ended when the plugin stops (a stopped plugin gets a no-op
+    handle).
+  - `PluginContext.on_text_input(handler: TextInputHandler, *, when: str | None = None) ->
+    Disposable` — `handler(TextInput(view, text))` gets each character typed into the
+    focused editor that no key binding took (AltGr / Option letters, dead-key
+    compositions, any layout's letters; not Enter / Tab / Backspace / Escape / Ctrl or
+    Command combinations, paste or IME), just before it is inserted; returning `True`
+    consumes it. `when`: called only while that clause holds (a bad clause: `ValueError`;
+    after the plugin stopped: `RuntimeError`).
+    Handlers run in registration order, the first `True` wins; an exception is logged and
+    the text inserted. New frozen dataclass `TextInput(view: View, text: str)`,
+    `TextInputHandler = Callable[[TextInput], bool | None]`.
+  - Scrolling by lines (none of them moves the caret; `TypeError` for a non-int line /
+    count): `View.visible_lines() -> tuple[int, int]` (first and last document line on
+    screen, folds and wrapping respected); `View.scroll_to_line(line: int, *, at: ScrollAt
+    = "top") -> None` (`ScrollAt = Literal["top", "center", "bottom"]`: the line at the top,
+    its first row half a page down, or its last row on the last row; `line` clamped; a bad
+    `at` is a `ValueError`); `View.scroll_lines(n: int) -> None` (by `n` display rows,
+    negative = up); `View.page_lines() -> int` (display rows on screen, ≥ 1);
+    `View.shift_line(line: int, n: int) -> int` (the document line `n` display rows below /
+    above `line`'s first row, folded lines skipped, clamped).
   `PluginContext` and `View` gained abstract members: a test double that subclasses them
-  must implement `on_will_save` / `set_text` / `environment`. Plugins supporting older
-  editors check `hasattr(ctx, "on_will_save")`.
+  must implement `on_will_save` / `set_text` / `environment` / `set_context` /
+  `status_field` / `set_caret` / `begin_undo_group` / `on_text_input` / `visible_lines` /
+  `scroll_to_line` / `scroll_lines` / `page_lines` / `shift_line`. Plugins supporting
+  older editors check `hasattr(ctx, "on_will_save")`.
 - Settings `plugins.save_participant_timeout_ms` (5000), `plugins.save_budget_ms` (10000),
   `plugins.save_close_budget_ms` (5000), `plugins.save_order` (`[]`).
 - **Plugins that need Python packages**: installing such a plugin also creates its own

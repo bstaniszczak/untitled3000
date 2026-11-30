@@ -26,7 +26,13 @@ handlers run). Do slow work with :meth:`PluginContext.run_async`; its callbacks 
 on the GUI thread.
 
 **Versions**: 1.1.0 added save participants (:meth:`PluginContext.on_will_save`,
-:class:`WillSave`), :meth:`View.set_text` and the plugin's Python environment
+:class:`WillSave`), :meth:`View.set_text`, context keys of your own
+(:meth:`PluginContext.set_context`), status bar fields
+(:meth:`PluginContext.status_field`), the caret style (:meth:`View.set_caret`), undo
+groups across events (:meth:`View.begin_undo_group`), a hook for typed text
+(:meth:`PluginContext.on_text_input`), scrolling by lines (:meth:`View.visible_lines`,
+:meth:`View.scroll_to_line`, :meth:`View.scroll_lines`, :meth:`View.page_lines`,
+:meth:`View.shift_line`) and the plugin's Python environment
 (:attr:`PluginContext.environment`, :class:`Environment`). A plugin that also supports
 older editors checks ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using
 them.
@@ -46,9 +52,11 @@ from untitled3000.core.disposable import Disposable
 __all__ = [
     "EVENTS",
     "VERSION",
+    "CaretStyle",
     "CommandContext",
     "CommandKind",
     "Commands",
+    "ContextValue",
     "Disposable",
     "Environment",
     "Event",
@@ -61,9 +69,13 @@ __all__ = [
     "Region",
     "SaveParticipant",
     "SaveReason",
+    "ScrollAt",
     "Settings",
+    "StatusField",
     "Subscriptions",
     "Task",
+    "TextInput",
+    "TextInputHandler",
     "View",
     "WillSave",
     "Window",
@@ -79,6 +91,10 @@ type EventName = Literal[
 ]
 type HighlightStyle = Literal["box", "underline", "squiggle", "fill", "text"]
 type SaveReason = Literal["manual", "auto", "close"]
+type CaretStyle = Literal["line", "block"]
+type ScrollAt = Literal["top", "center", "bottom"]
+type ContextValue = bool | int | float | str
+"""A context key's value (:meth:`PluginContext.set_context`) — what ``when`` compares."""
 
 EVENTS: tuple[str, ...] = (
     "file_opened",  # a file (or a new untitled tab) was opened: event.view, event.path
@@ -176,6 +192,20 @@ class Environment:
     bin_dir: Path | None = None
     site_packages: Path | None = None
 
+
+@dataclass(frozen=True, slots=True)
+class TextInput:
+    """A character typed into the focused editor that no key binding took, just before
+    the editor inserts it (see :meth:`PluginContext.on_text_input`). ``text`` is one
+    character (``"ą"``, ``"å"``, ``"x"``). Added in API 1.1.0."""
+
+    view: View
+    text: str
+
+
+type TextInputHandler = Callable[[TextInput], bool | None]
+"""``handler(input) -> True`` (consumed: nothing is inserted) or anything else (the editor
+inserts the text). See :meth:`PluginContext.on_text_input`."""
 
 type SaveParticipant = Callable[[WillSave], Awaitable[str | None] | str | None]
 """``participant(save) -> new text | None``, or an awaitable of it (see
@@ -294,6 +324,65 @@ class View(abc.ABC):
         endings are taken as given. Returns False when the text already was ``text``.
 
         Added in API 1.1.0."""
+
+    @abc.abstractmethod
+    def begin_undo_group(self) -> Disposable:
+        """Start an **undo group** that stays open across commands and events until you
+        dispose of the returned handle: every change of this view meanwhile — the user's
+        typing included — becomes **one undo step** (a modal editor's insert session).
+        Added in API 1.1.0.
+
+        Groups nest (``edit()`` and ``kind="text"`` commands inside one are fine); the
+        handle's ``dispose()`` ends exactly its own group and does nothing a second time.
+        Groups still open when your plugin stops are ended then (a closed tab needs
+        nothing). Within one function prefer ``with view.edit(): …``. Keep a group open
+        only while you must: an Undo meanwhile takes back everything since it began."""
+
+    @abc.abstractmethod
+    def set_caret(self, style: CaretStyle | None = None, *, overtype: bool | None = None) -> None:
+        """The caret of this view: ``style`` ``"line"`` (the editor's normal caret) or
+        ``"block"`` (a box over the character after the caret, e.g. a modal editor's normal
+        mode); ``overtype=True``: typing overwrites the character after the caret (Vim's
+        replace mode; the Insert key toggles it too). ``None`` leaves that part as it is.
+
+        Per view: set it for each view you handle (new tabs start with the line caret).
+        What you change is **restored** when your plugin stops. A bad ``style`` raises
+        ``ValueError``, a non-bool ``overtype`` ``TypeError``. Added in API 1.1.0."""
+
+    # scrolling (API 1.1.0): "lines" are document lines; a wrapped line takes several
+    # display rows on screen, the lines of a closed fold none
+    @abc.abstractmethod
+    def visible_lines(self) -> tuple[int, int]:
+        """The first and last **document** line on screen (0-based; a line counts when one
+        of its display rows is fully shown). Folds and wrapping are respected: lines inside
+        a closed fold are skipped, a wrapped line may be cut at the top. Added in API
+        1.1.0."""
+
+    @abc.abstractmethod
+    def scroll_to_line(self, line: int, *, at: ScrollAt = "top") -> None:
+        """Scroll so that document ``line`` shows at the ``"top"`` of the view, in the
+        ``"center"`` (its first display row half a page from the top) or at the
+        ``"bottom"`` (its last display row on the last row) — Vim's ``zt`` / ``zz`` / ``zb``.
+        The caret does not move; ``line`` is clamped to the text. Near the start of the text
+        the view stops at the first line. A bad ``at`` raises ``ValueError``. Added in API
+        1.1.0."""
+
+    @abc.abstractmethod
+    def scroll_lines(self, n: int) -> None:
+        """Scroll by ``n`` **display rows** (negative: up) — Vim's Ctrl-E / Ctrl-Y; the caret
+        does not move (keep it on screen with :meth:`visible_lines`). Added in API 1.1.0."""
+
+    @abc.abstractmethod
+    def page_lines(self) -> int:
+        """How many display rows the view shows at once (at least 1) — the size of a page
+        for Ctrl-F / Ctrl-B (a page) and Ctrl-D / Ctrl-U (half a page). Added in API 1.1.0."""
+
+    @abc.abstractmethod
+    def shift_line(self, line: int, n: int) -> int:
+        """The document line ``n`` display rows below (negative: above) the first display
+        row of ``line``: wrapped rows count, lines inside closed folds are skipped; clamped
+        to the text. Where Ctrl-D moves the caret after ``scroll_lines(n)``. Added in API
+        1.1.0."""
 
     # decorations: keyed by your own names; a plugin's decorations vanish when it is disabled
     @abc.abstractmethod
@@ -431,6 +520,31 @@ class Task(abc.ABC):
     @property
     @abc.abstractmethod
     def done(self) -> bool: ...
+
+
+class StatusField(abc.ABC):
+    """A status bar field of your own (:meth:`PluginContext.status_field`), shown in every
+    editor window. Added in API 1.1.0."""
+
+    @property
+    @abc.abstractmethod
+    def name(self) -> str:
+        """The name it was created with."""
+
+    @property
+    @abc.abstractmethod
+    def text(self) -> str:
+        """The text last set (in any window)."""
+
+    @abc.abstractmethod
+    def set(self, text: str, *, window: Window | None = None) -> None:
+        """Show ``text`` ("" = empty) in every window, or only in ``window``. A window
+        opened later starts with the text last set."""
+
+    @abc.abstractmethod
+    def dispose(self) -> None:
+        """Remove the field from every window (it is removed anyway when the plugin
+        stops); calling it again does nothing."""
 
 
 class Subscriptions:
@@ -582,6 +696,76 @@ class PluginContext(abc.ABC):
           current text is saved as it is). Otherwise the final text is applied as a
           minimal edit in one undo step (see :meth:`View.set_text`), with the file's line
           endings when it uses one kind, and then written.
+        """
+
+    @abc.abstractmethod
+    def set_context(
+        self, key: str, value: ContextValue | None, *, view: View | None = None
+    ) -> None:
+        """Set a **context key** for ``when`` clauses — of your manifest's key bindings,
+        menu entries and commands (``"when": "editor_focus && vim.mode != 'insert'"``).
+        Added in API 1.1.0.
+
+        * ``key`` is in your plugin's namespace: ``<plugin name>.<name>`` (``vim.mode``,
+          ``vim.ctrl.r`` — letters, digits, ``_`` and dots). ``value`` is a bool, a number
+          or a string; ``None`` removes the key. Anything else raises ``ValueError``.
+        * Without ``view`` the key is **global** (every window). With ``view`` the value
+          belongs to that tab: it applies while the tab is the focused editor — or the
+          active tab of its window while the focus is elsewhere (a panel, the palette) —
+          and overrides a global value of the same key. It is forgotten when the tab
+          closes.
+        * The editor reads the stored values on every key press; no plugin code runs then,
+          so set a key when your state changes (a mode switch), not lazily.
+        * Your keys are removed when the plugin stops. A missing key is ``None`` in
+          ``when`` (falsy: ``!vim.on`` is true).
+        """
+
+    @abc.abstractmethod
+    def status_field(
+        self,
+        name: str,
+        *,
+        width: int = 150,
+        order: int = 100,
+        collapse_when_empty: bool = False,
+        on_click: Callable[[], None] | None = None,
+        menu: Callable[[], Sequence[tuple[str, str]]] | None = None,
+    ) -> StatusField:
+        """A **status bar field** of your own in every editor window (windows opened later
+        get it too); added to the plugin's subscriptions. Added in API 1.1.0.
+
+        * ``name``: letters, digits and ``_``, unique among your fields (``ValueError``
+          otherwise).
+        * ``width`` in pixels, fixed: the text stays visible however narrow the window
+          (the editor's message field gives way). ``collapse_when_empty``: the field takes
+          no room while its text is empty (e.g. a command line shown only while typing).
+        * ``order``: the position among the fields after the editor's own (message … git),
+          lower = further left; the editor's: MicroPython board 10, debug session 20,
+          Claude Code 40, review requests 50. Ties: creation order.
+        * A click on the field while it shows text calls ``on_click()`` or, with ``menu``,
+          pops up ``menu()`` = ``[(label, command id), …]`` (the command runs in that
+          window).
+        * ``field.set(text)`` changes the text, ``field.dispose()`` removes the field.
+        """
+
+    @abc.abstractmethod
+    def on_text_input(self, handler: TextInputHandler, *, when: str | None = None) -> Disposable:
+        """See **typed text the key map cannot express**: ``handler(input: TextInput)`` is
+        called with each character typed into the focused editor that no key binding took,
+        just before the editor inserts it; returning ``True`` consumes it (nothing is
+        inserted). Added to the plugin's subscriptions; added in API 1.1.0.
+
+        * For characters, not shortcuts: letters typed with AltGr (Windows / Linux) or
+          Option (macOS) such as ``ą`` / ``å``, dead-key compositions (``é``), letters of
+          any keyboard layout. Keys with a binding never get here (bind the keys you know
+          in the manifest), nor do Enter, Tab, Backspace, Escape, Ctrl / Command
+          combinations, pasted text or input-method (IME) composition.
+        * ``when``: a ``when`` clause (``"vim.mode != 'insert'"``) — the handler is called
+          only while it holds, so the editor does not run your code for every character
+          typed in other modes. A bad clause raises ``ValueError``.
+        * The handlers of all plugins run in registration order; the first that returns
+          ``True`` wins. It runs on the GUI thread for each character: return at once (no
+          I/O, no waiting). An exception goes to the Plugins log and the text is inserted.
         """
 
 

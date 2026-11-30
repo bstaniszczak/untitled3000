@@ -1,7 +1,8 @@
 """Context keys available in ``when`` clauses (keymap entries and commands).
 
 :data:`CONTEXT_KEYS` documents the window's own keys; a subsystem documents the keys it
-provides in its module's ``CONTEXT_KEYS`` (``ui/subsystems.py``). :func:`all_context_keys`
+provides in its module's ``CONTEXT_KEYS`` (``ui/subsystems.py``); plugins set keys of their
+own namespace (:data:`PLUGIN_CONTEXT_KEYS`). :func:`all_context_keys`
 is the documentation source (tools/gen_docs.py) and a test checks that
 ``MainFrame.context_keys()`` provides exactly these keys.
 """
@@ -26,6 +27,13 @@ CONTEXT_KEYS: dict[str, str] = {
     "debug_active": "true while a debug session is starting or running (paused or not)",
     "debug_stopped": "true while the debugged program is paused (breakpoint, step, pause)",
     "debug_running": "true while the debugged program runs (not paused)",
+}
+
+#: Keys plugins define (Plugin API 1.1.0, ``ctx.set_context``): not provided by the window
+#: itself, so not in :func:`all_context_keys`; the generated reference lists them as one row.
+PLUGIN_CONTEXT_KEYS: dict[str, str] = {
+    "<plugin>.*": "plugin-defined: keys a plugin sets for its own `when` clauses, always in its "
+    "namespace `<plugin name>.` (e.g. `vim.mode`) — see the plugin's documentation",
 }
 
 

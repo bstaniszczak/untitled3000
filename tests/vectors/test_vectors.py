@@ -6,6 +6,7 @@ with ``expected``. The files are plain JSON, so any other tool can run them too.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import tempfile
 from collections.abc import Callable, Mapping
@@ -919,6 +920,49 @@ def claude_presence_site(inp: dict[str, Any]) -> Any:
     }
 
 
+# ------------------------------------------------------------------------------ plugin_context
+
+
+def plugin_context_check(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_context import check_key, check_value
+
+    code = check_key(inp["plugin"], inp["key"]) or check_value(inp["value"])
+    return None if code is None else {"error": code}
+
+
+def plugin_context_keys(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_context import ContextKeyError, ContextStore
+
+    store = ContextStore()
+    for op in inp["ops"]:
+        if "drop_plugin" in op:
+            store.drop_plugin(op["drop_plugin"])
+        elif "drop_view" in op:
+            store.drop_view(op["drop_view"])
+        else:
+            with contextlib.suppress(ContextKeyError):
+                store.set(op["plugin"], op["key"], op["value"], op["view"])
+    return store.keys(inp["view"])
+
+
+# ------------------------------------------------------------------------------ view_scroll
+
+
+def view_scroll_first_row(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_scroll import first_row_for
+
+    try:
+        return first_row_for(inp["row"], inp["rows"], inp["page"], inp["at"])
+    except ValueError:
+        return {"error": "bad_at"}
+
+
+def view_scroll_clamp_line(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_scroll import clamp_line
+
+    return clamp_line(inp["line"], inp["count"])
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -991,6 +1035,10 @@ ADAPTERS: dict[str, Adapter] = {
     "claude_presence/visible": claude_presence_visible,
     "claude_presence/parse_enabled": claude_presence_parse_enabled,
     "claude_presence/site": claude_presence_site,
+    "plugin_context/check": plugin_context_check,
+    "plugin_context/keys": plugin_context_keys,
+    "view_scroll/first_row": view_scroll_first_row,
+    "view_scroll/clamp_line": view_scroll_clamp_line,
 }
 
 

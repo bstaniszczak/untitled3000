@@ -127,7 +127,12 @@ participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environm
 `command(id, *, title, kind, when, description)` (decorator),
 `run_async(work, *, on_done, on_error) -> Task`, `on_dispose(fn)`,
 `on_will_save(participant, *, order=100, languages=None, timeout=None) -> Disposable`
-(1.1.0, [below](#save-participants-api-110)), `environment -> Environment` (1.1.0,
+(1.1.0, [below](#save-participants-api-110)),
+`set_context(key, value, *, view=None)` (1.1.0, [context keys](#context-keys-of-your-own-api-110)),
+`status_field(name, *, width=150, order=100, collapse_when_empty=False, on_click=None,
+menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-110)),
+`on_text_input(handler, *, when=None) -> Disposable` (1.1.0, [typed text](#typed-text-the-key-map-cannot-express-api-110)),
+`environment -> Environment` (1.1.0,
 [Python packages](#python-packages-requires-env)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
@@ -163,6 +168,13 @@ loaded), `new_file(text="", *, title=None, syntax=None) -> View`,
 `insert(pos, text)`, `replace(region, text)`, `edit()` (context manager: one undo step),
 `set_text(text, *, minimal=True) -> bool` (1.1.0: the whole text in one undo step, only
 the differing parts replaced — carets, selections, folds and scroll stay);
+`set_caret(style=None, *, overtype=None)` (1.1.0: `"line"` / `"block"` caret, overtype on /
+off for this view; restored when your plugin stops);
+`begin_undo_group() -> Disposable` (1.1.0: one undo step across events until you dispose of
+the handle — [below](#undo-groups-across-events-api-110));
+scrolling (1.1.0, [below](#scrolling-by-lines-api-110)): `visible_lines() -> (first, last)`,
+`scroll_to_line(line, *, at="top"|"center"|"bottom")`, `scroll_lines(n)`, `page_lines()`,
+`shift_line(line, n) -> line`;
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
 `clear_decorations(key=None)`.
@@ -171,7 +183,10 @@ color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
 (`debug/info/warning/error/exception`), `WillSave(view, path, text, syntax, reason,
 project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages)`
-(1.1.0), the types `SaveReason` (`"manual"` / `"auto"` / `"close"`) and `SaveParticipant`.
+(1.1.0), the types `SaveReason` (`"manual"` / `"auto"` / `"close"`) and
+`SaveParticipant`; 1.1.0 also: `StatusField`, `TextInput(view, text)`, `TextInputHandler`,
+`ContextValue` (bool / number / string), `CaretStyle` (`"line"` / `"block"`), `ScrollAt`
+(`"top"` / `"center"` / `"bottom"`).
 
 ### Rules worth knowing
 
@@ -203,7 +218,9 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
   (`Plugins: Show Log`) and shown once in the status bar. If `activate` raises, the plugin
   is marked *failed* until it is reloaded.
 - **Disposal**: everything registered through `ctx` (commands, handlers, `on_dispose`
-  callbacks, tasks, decorations) is undone on disable / reload / uninstall / exit. Module
+  callbacks, tasks, decorations; 1.1.0: context keys, status fields, text input hooks) is
+  undone on disable / reload / uninstall / exit — carets you changed are restored, undo
+  groups you left open are ended. Module
   globals survive only until then — the modules are removed from `sys.modules`.
 
 ### Save participants (API 1.1.0)
@@ -297,6 +314,162 @@ For a manual command (*Format File*), apply your result with
 def format_file(c: api.CommandContext) -> None:
     c.view.set_text(my_format(c.view.text()))
 ```
+
+### Context keys of your own (API 1.1.0)
+
+`ctx.set_context(key, value, *, view=None)` sets a **context key** that the `when` clauses
+of your manifest's key bindings, menu entries and commands can test — a modal plugin binds
+plain letters only outside its insert mode:
+
+```jsonc
+"keymap": [
+  {"keys": ["j"], "command": "vim.feed", "args": {"key": "j"},
+   "when": "editor_focus && vim.on && vim.mode != 'insert'"}
+]
+```
+
+```python
+ctx.set_context("vim.on", True)                     # global: every window
+ctx.set_context("vim.mode", "normal", view=view)    # this tab only
+```
+
+- The key is in **your namespace**: `<plugin name>.<name>` (letters, digits, `_`, dots:
+  `vim.ctrl.r`). The value is a bool, a number or a string; `None` removes the key. A key
+  outside your namespace or another value raises `ValueError`.
+- **Per view**: with `view=`, the value applies while that tab is the focused editor (or the
+  active tab of its window while the focus is in a panel or the palette) and overrides a
+  global value of the same key; it is forgotten when the tab closes.
+- The editor reads the stored values on every key press — **no plugin code runs then**, so
+  set the key when your state changes. A missing key is `None` (falsy) in `when`.
+- Your keys vanish when the plugin stops. Document them in your README; the editor's key
+  reference lists plugin keys only as `<plugin>.*`.
+
+### Status bar fields (API 1.1.0)
+
+`ctx.status_field(name, *, width=150, order=100, collapse_when_empty=False, on_click=None,
+menu=None)` adds a field of your own to the status bar of every editor window (windows
+opened later get it too) and returns an `api.StatusField`: `set(text, *, window=None)`,
+`text`, `name`, `dispose()`.
+
+```python
+mode = ctx.status_field("mode", width=170, order=5)
+cmdline = ctx.status_field("cmdline", width=420, order=6, collapse_when_empty=True)
+mode.set("-- INSERT --")                      # every window
+mode.set("NORMAL", window=c.window)           # one window
+```
+
+- `name`: letters, digits and `_`, unique among your fields (`ValueError` otherwise).
+- `width` in pixels is **fixed**: the text stays readable however narrow the window is (the
+  editor's message field gives way). With `collapse_when_empty` the field takes no room
+  while its text is empty.
+- `order` places it among the fields after the editor's own (message … git); lower is
+  further left. The editor uses MicroPython board 10, debug session 20, Claude Code 40,
+  review requests 50; ties keep creation order.
+- A click on the field (while it shows text) calls `on_click()` or, with `menu`, pops up
+  `menu()` = `[(label, command id), …]` — give one of them. Errors in them go to the
+  Plugins log like any other callback.
+- A window opened later starts with the text last set. The field is removed when the plugin
+  stops (or with `dispose()`). For a short message use `window.status_message` instead.
+
+### Undo groups across events (API 1.1.0)
+
+`with view.edit(): …` groups the edits of one function. A modal editor needs more: in Vim
+everything typed between `i` and `Esc` — many key presses, each its own event — is undone
+at once. `view.begin_undo_group()` opens a group that stays open until you dispose of the
+returned handle:
+
+```python
+self.insert_group = view.begin_undo_group()   # entering insert mode
+...                                           # the user types; commands run
+self.insert_group.dispose()                   # Esc: everything above is one undo step
+```
+
+- Every change of that view while the group is open — the user's typing, your edits,
+  commands — becomes **one undo step**. Groups nest (`edit()`, `kind="text"` commands
+  inside are fine); a handle ends exactly its own group, a second `dispose()` does nothing.
+- Groups still open when your plugin stops are ended by the editor; a closed tab needs
+  nothing. Close the group as soon as the session ends (another tab activated, the plugin
+  switched off): an Undo while it is open takes back everything since it began.
+
+### Typed text the key map cannot express (API 1.1.0)
+
+Key bindings see keys (`ctrl+r`, `shift+;`, `j`). Some typed characters have no key a
+binding could name: letters typed with **AltGr** (Windows / Linux) or **Option** (macOS) such
+as `ą` or `å`, **dead-key** compositions (`´` then `e` = `é`), letters of other layouts. A
+modal plugin must still stop them from being inserted in its normal mode — or use them (a
+command line, a search pattern, Vim's `f` / `r` + a character).
+`ctx.on_text_input(handler, *, when=None)` sees them:
+
+```python
+def typed(inp: api.TextInput) -> bool:
+    eng = engines[inp.view.id]
+    if eng.accepts_text():            # a command line, f / t / r waiting for a character
+        eng.feed(inp.text)
+        return True                   # consumed: nothing is inserted
+    return eng.mode != "insert"       # normal mode: swallow it; insert mode: let it in
+
+ctx.on_text_input(typed, when="vim.on")
+```
+
+- The handler gets **one character** (`inp.text`) typed into the **focused editor** that no
+  key binding took, just before the editor inserts it; `True` consumes it, anything else
+  lets the editor insert it.
+- Not offered: keys with a binding, Enter, Tab, Backspace, Escape, Ctrl / Command
+  combinations (bind those in the manifest), pasted text, input-method (IME) composition.
+- `when` (a `when` clause over the window's context keys, yours included) keeps the editor
+  from calling you for every character in modes you do not care about; a bad clause raises
+  `ValueError`.
+- It runs on the GUI thread for every character: decide at once, never wait. Handlers of all
+  plugins run in registration order and the first `True` wins; an exception goes to the
+  Plugins log and the character is inserted.
+- If you can name the key, prefer a key binding (it shows in menus and the key reference).
+
+### Scrolling by lines (API 1.1.0)
+
+Lines in the API are **document lines**. On screen a wrapped line takes several **display
+rows** and the lines of a closed fold take none, so scrolling speaks rows where it has to:
+
+| Method | |
+|---|---|
+| `view.visible_lines() -> (first, last)` | the first and last document line on screen |
+| `view.scroll_to_line(line, *, at="top")` | `line` at the top / in the `"center"` / at the `"bottom"` (its last row on the last row) — Vim's `zt` / `zz` / `zb` |
+| `view.scroll_lines(n)` | scroll by `n` display rows, negative = up — Ctrl-E / Ctrl-Y |
+| `view.page_lines() -> int` | display rows the view shows at once (≥ 1) |
+| `view.shift_line(line, n) -> int` | the document line `n` display rows below (above) `line`'s first row, folds skipped, clamped |
+
+None of them moves the caret. Ctrl-D (half a page down, the cursor moving as far as the
+text) needs the last two — the page size and the row arithmetic across folds and wraps:
+
+```python
+def half_page_down(view: api.View, cursor_line: int, count: int = 1) -> int:
+    delta = count * max(view.page_lines() // 2, 1)
+    target = view.shift_line(cursor_line, delta)   # independent of the scroll position
+    view.scroll_lines(delta)
+    first, last = view.visible_lines()
+    return min(max(target, first), last)           # the line to put the cursor on
+```
+
+### From editor internals to API 1.1 (the Vim plugin's shim)
+
+Before 1.1 the [Vim plugin](https://github.com/mstaniszczak/untitled3000-plugins/tree/main/vim)
+reached into the editor (`WxWindow.frame`, `WxView.editor`) through `vim/host/shim.py`. Each
+of those uses has an API now (editor 0.3.0, `"min_editor_version": "0.3.0"`):
+
+| Shim (editor internals) | What it was for | API 1.1.0 |
+|---|---|---|
+| `add_context_keys(window, provider)`, `buffer_id_of(focus)`, the `active_mode` fallback | `vim.on`, `vim.mac`, `vim.ctrl.<letter>`, `vim.mode` of the focused buffer for the bindings' `when` | `ctx.set_context("vim.on", enabled)`, `ctx.set_context("vim.mac", MAC)`, `ctx.set_context(f"vim.ctrl.{c}", on)` when the settings are read; `ctx.set_context("vim.mode", mode, view=view)` on every mode change (also for a new engine). The editor picks the focused tab — or the active one while the focus is elsewhere — so no provider and no fallback. Nothing to remove on stop. |
+| `add_status_slot(window, "vim", 170)`, `StatusSlot.set` / `dispose` | the mode (`-- INSERT --`, recording …) | `mode = ctx.status_field("mode", width=170, order=5)`, `mode.set(text)`; every window, removed on stop |
+| `add_status_slot(window, "vim_cmd", 420, order=6, collapse=True)` | the `:` command line / search being typed | `ctx.status_field("cmdline", width=420, order=6, collapse_when_empty=True)` |
+| `set_caret_style(view, block)` | block caret outside insert mode | `view.set_caret("block" if block else "line")`; restored on stop (the explicit reset in `stop()` can go) |
+| `set_overtype(view, on)` | `R` (replace mode) | `view.set_caret(overtype=on)` |
+| `begin_undo_group(view)` / `end_undo_group(view)` + the `insert_group` set | an insert session = one undo step | `groups[view.id] = view.begin_undo_group()` on entering insert mode, `groups.pop(view.id).dispose()` on leaving it; groups still open are ended when the plugin stops |
+| `install_key_guards(…)`: the **macOS Control** part (`RawControlDown` → `MetaDown`) | Control+R arrived as a plain `r` | **nothing**: since editor 0.2.3 the physical Control key is `super` on macOS (`ui/keys.py`), so the `super+…` bindings match by themselves |
+| `install_key_guards(…)`: the **EVT_CHAR** part (`blocks_typing`, `on_text`) | Option / AltGr letters and dead keys typed in normal mode were inserted; the command line, a search and `f` / `t` / `r` need them | one `ctx.on_text_input(handler, when="vim.on")` for all views: `handler(inp)` feeds `inp.text` to the engine of `inp.view.id` and returns `True` when the engine took it, else `True` outside insert mode (swallowed) and `False` in insert mode |
+| `visible_lines(view)` | the lines on screen (keeping the cursor there) | `view.visible_lines()` |
+| `scroll(view, "top" / "center" / "bottom", n, line)` | `zt` / `zz` / `zb` | `view.scroll_to_line(line, at="top" / "center" / "bottom")`; the cursor stays on `line`. (`zb` puts a wrapped line's *last* row at the bottom; the shim put its first row there.) |
+| `scroll(view, "lines", n, line)` | Ctrl-E / Ctrl-Y | `view.scroll_lines(n)` (negative: up), then keep the cursor on screen: `first, last = view.visible_lines()`, `min(max(line, first), last)` |
+| `scroll(view, "half" / "page", n, line)` | Ctrl-D / U (half a page), Ctrl-F / B (a page minus 2) | `page = view.page_lines()`, `delta = n * max(page // 2, 1)` (or `max(page - 2, 1)`), `target = view.shift_line(line, delta)`, `view.scroll_lines(delta)`, then clamp `target` to `view.visible_lines()` — see [scrolling](#scrolling-by-lines-api-110) |
+| `diagnostics(…)`, `watch_raw_keys(…)`, `GUARD_LOG` | *Vim: Diagnose*, `debug_keys` | not in the API (diagnostics of editor internals); keep them optional or report the plugin's own state |
 
 ## Imports (v1)
 
@@ -496,6 +669,22 @@ untitled3000-plugins/
   `plugins.json` lists but the disk lacks. `PluginRuntime.add_site_packages` appends a
   ready private environment's site-packages (`site.addsitedir`) before the import; `dispose`
   removes those `sys.path` entries.
+- API 1.1.0 window parts: `PluginHost.ui` (`ui/plugins/plugin_ui.py`), installed in every
+  window by the subsystem `ui/plugins/subsystem.py` (also windows opened later). Context
+  keys: the pure `core/plugin_context.ContextStore` (global + per buffer id, namespace and
+  value checks; vectors `tests/vectors/plugin_context/`), returned by a context provider for
+  the focused editor or else the active tab; `BufferClosed` drops a view's keys, the runtime's
+  `dispose` a plugin's. Status fields: `wx_api._StatusField` = one `extensions.StatusField`
+  `plugin:<plugin>.<name>` per window. Typed text: `EditorView._on_char` (EVT_CHAR, bound
+  before Scintilla's own handler) → `on_text_input` (set in `MainFrame._add_view`) →
+  `PluginUI.text_input` → the hooks in order, each behind its compiled `when`. Caret and undo
+  groups: `WxView.set_caret` / `begin_undo_group`; the runtime remembers each view's caret
+  style + overtype before its first change and the open group handles, and restores / ends
+  them in `dispose` (after the subscriptions). Scrolling: `WxView.visible_lines` /
+  `scroll_to_line` / `scroll_lines` / `page_lines` / `shift_line` over Scintilla's display
+  rows (`GetFirstVisibleLine`, `LinesOnScreen`, `DocLineFromVisible`, `VisibleFromDocLine`,
+  `WrapCount`, `SetFirstVisibleLine`); the arithmetic (`zt` / `zz` / `zb` rows, clamping)
+  is the pure `core/view_scroll.py` (vectors `tests/vectors/view_scroll/`).
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.

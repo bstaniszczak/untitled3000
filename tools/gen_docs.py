@@ -165,10 +165,10 @@ def keybindings_md() -> str:
         when = f"`{b.when}`" if b.when else ""
         keys = _code(format_keys(b.keys, mac=False))  # the same text on every platform
         lines.append(f"| {keys} | {_md(title)} (`{b.command}`) | {args} | {_md(when)} |\n")
-    from untitled3000.ui.context_keys import all_context_keys
+    from untitled3000.ui.context_keys import PLUGIN_CONTEXT_KEYS, all_context_keys
 
     lines.append("\n## Context keys for `when` clauses\n\n| Key | Meaning |\n|---|---|\n")
-    for key, desc in all_context_keys().items():
+    for key, desc in {**all_context_keys(), **PLUGIN_CONTEXT_KEYS}.items():
         lines.append(f"| `{key}` | {_md(desc)} |\n")
     return "".join(lines)
 
