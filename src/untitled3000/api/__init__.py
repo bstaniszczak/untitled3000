@@ -63,6 +63,9 @@ from untitled3000.api.backend import (
 from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
 
+# -- API 1.2: groups
+from .groups import GroupDirection, TabGroup
+
 # -- API 1.2: secrets
 from .secrets import Secrets, SecretsError
 
@@ -90,6 +93,7 @@ __all__ = [
     "Event",
     "EventName",
     "Events",
+    "GroupDirection",
     "HighlightStyle",
     "Hover",
     "HoverProvider",
@@ -107,6 +111,7 @@ __all__ = [
     "Settings",
     "StatusField",
     "Subscriptions",
+    "TabGroup",
     "Task",
     "TextInput",
     "TextInputHandler",
@@ -565,6 +570,32 @@ class Window(abc.ABC):
           input, but nothing waits: the call returns at once, the GUI keeps running.
         * The dialog is a :class:`WebSurface` too: ``post`` / ``on_message`` talk to the
           page while it is open (e.g. "test connection")."""
+
+    # -- API 1.2: groups
+    @abc.abstractmethod
+    def groups(self) -> list[TabGroup]:
+        """The window's **tab groups** in display order (left to right, top to bottom) — one
+        when the editor area is not split. See :class:`TabGroup`. Added in API 1.2.0."""
+
+    @abc.abstractmethod
+    def active_group(self) -> int:
+        """The index of the active group (the one whose tab is the active view). Added in
+        API 1.2.0."""
+
+    @abc.abstractmethod
+    def focus_group(self, target: int | GroupDirection) -> bool:
+        """Make a group the active one and put the keyboard focus into the tab it shows — a
+        modal editor's ``Ctrl-W`` moves. False when there is no such group (nothing
+        changes). Added in API 1.2.0.
+
+        * ``target``: a group's index (:attr:`TabGroup.index`), or a direction from the
+          active group: ``"left"`` / ``"right"`` / ``"up"`` / ``"down"`` — the nearest group
+          on that side by the groups' positions on screen (when several are equally near,
+          the one level with the caret; no wrap-around) —, ``"next"`` (display order,
+          wrapping around: ``Ctrl-W w``) or ``"previous"`` (the group that was active
+          before: ``Ctrl-W p``).
+        * A bad direction raises ``ValueError``, a target of another type ``TypeError``.
+        * The active group itself: True (the focus goes into its tab)."""
 
 
 class Commands(abc.ABC):

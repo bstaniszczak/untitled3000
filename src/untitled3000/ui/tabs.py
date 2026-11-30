@@ -588,6 +588,7 @@ class EditorTabs(wx.Panel):
         self._pos: dict[int, int] = {}  # id(page) → index (with _flat)
         self._current: wx.Window | None = None
         self._sashes: list[Sash] = []
+        self._rects: dict[int, tab_layout.Rect] = {}  # gid -> its rectangle (last layout)
         self._sash_drag: tuple[Sash, wx.Point] | None = None
         self._hint: _DropHint | None = None
         self.drop: DropTarget | None = None  # while a tab is dragged
@@ -788,6 +789,15 @@ class EditorTabs(wx.Panel):
 
     def bar(self, gid: int) -> TabBar:
         return self._groups[gid].bar
+
+    def group_rect(self, gid: int) -> tab_layout.Rect:
+        """Group ``gid``'s rectangle (its tab bar and page) in this panel's client
+        coordinates, as last laid out (``(0, 0, 0, 0)`` before the first layout)."""
+        return self._rects.get(gid, (0, 0, 0, 0))
+
+    def recent_groups(self) -> list[int]:
+        """Group ids in the order they were active, the active one last."""
+        return [gid for gid in self._mru if gid in self._groups]
 
     def bar_of(self, page: wx.Window) -> TabBar | None:
         found = self._find(page)
@@ -1083,6 +1093,7 @@ class EditorTabs(wx.Panel):
     def _relayout(self) -> None:
         w, h = self.GetClientSize()
         rects, self._sashes = tab_layout.compute(self._root, (0, 0, w, h), self.FromDIP(SASH))
+        self._rects = rects
         bh = self.bar_height()
         for gid, (x, y, gw, gh) in rects.items():
             g = self._groups[gid]

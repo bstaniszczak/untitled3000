@@ -394,6 +394,63 @@ class WxWindow(api.Window):
         encode_json(data, max_bytes=MAX_POST_BYTES, what="dialog data")
         return DialogSurface(rt, self.frame, entry=rel, title=title, size=(w, h), data=data)
 
+    # -- API 1.2: groups
+    def groups(self) -> list[api.TabGroup]:
+        from untitled3000.ui.editor.page import EditorPage
+
+        nb = self.frame.notebook
+        out: list[api.TabGroup] = []
+        for i, (gid, pages) in enumerate(zip(nb.group_ids(), nb.groups(), strict=True)):
+            views: list[api.View] = [
+                WxView(p.view, self._rt) for p in pages if isinstance(p, EditorPage)
+            ]
+            shown = nb.group_selection(gid)
+            active = WxView(shown.view, self._rt) if isinstance(shown, EditorPage) else None
+            out.append(api.TabGroup(i, views, active, nb.group_rect(gid)))
+        return out
+
+    def active_group(self) -> int:
+        nb = self.frame.notebook
+        gids = nb.group_ids()
+        active = nb.active_group()
+        return gids.index(active) if active in gids else 0
+
+    def focus_group(self, target: int | api.GroupDirection) -> bool:
+        from untitled3000.core.group_nav import DIRECTIONS, pick_group
+
+        nb = self.frame.notebook
+        gids = nb.group_ids()
+        if isinstance(target, bool) or not isinstance(target, int | str):
+            raise TypeError(f"target must be a group index or a direction, not {target!r}")
+        if isinstance(target, int):
+            index: int | None = target if 0 <= target < len(gids) else None
+        elif target not in DIRECTIONS:
+            raise ValueError(f"unknown direction {target!r} (one of {', '.join(DIRECTIONS)})")
+        else:
+            index = pick_group(
+                [nb.group_rect(g) for g in gids],
+                self.active_group(),
+                target,
+                ref=self._caret_point(),
+                recent=[gids.index(g) for g in nb.recent_groups() if g in gids],
+            )
+        page = nb.group_selection(gids[index]) if index is not None else None
+        if page is None:
+            return False
+        nb.select_page(page, focus=True)
+        return True
+
+    def _caret_point(self) -> tuple[int, int] | None:
+        """The active editor's caret in the editor area's client coordinates."""
+        frame = self.frame
+        ed = frame.active_view()
+        if ed is None:
+            return None
+        pt = frame.notebook.ScreenToClient(
+            ed.ClientToScreen(ed.PointFromPosition(ed.GetCurrentPos()))
+        )
+        return (pt.x, pt.y)
+
 
 # -- the rest of the context -----------------------------------------------------------------
 class _Commands(api.Commands):
