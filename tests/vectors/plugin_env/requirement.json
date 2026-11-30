@@ -1,0 +1,184 @@
+{
+  "description": "One entry of plugin.json \"requires\" (a PEP 508 subset): name, extras, version specifiers (spaces removed; in parentheses too) or \"@ <url>\", an environment marker after \";\". key = the name normalised (PEP 503: runs of - _ . become -, lower case); module = key with - as _ (the usual import name, a guess). Not a requirement → null (options such as -e / --index-url, empty text, several lines, bad operators).",
+  "cases": [
+    {
+      "id": "name_only",
+      "input": {
+        "text": "sqlparse"
+      },
+      "expected": {
+        "name": "sqlparse",
+        "key": "sqlparse",
+        "extras": [],
+        "specifier": "",
+        "url": "",
+        "marker": "",
+        "module": "sqlparse"
+      }
+    },
+    {
+      "id": "specifiers",
+      "input": {
+        "text": "requests >= 2.31 , < 3"
+      },
+      "expected": {
+        "name": "requests",
+        "key": "requests",
+        "extras": [],
+        "specifier": ">=2.31,<3",
+        "url": "",
+        "marker": "",
+        "module": "requests"
+      }
+    },
+    {
+      "id": "parenthesised",
+      "input": {
+        "text": "name (>=1.0)"
+      },
+      "expected": {
+        "name": "name",
+        "key": "name",
+        "extras": [],
+        "specifier": ">=1.0",
+        "url": "",
+        "marker": "",
+        "module": "name"
+      }
+    },
+    {
+      "id": "extras",
+      "input": {
+        "text": "psycopg[binary, pool]~=3.2"
+      },
+      "expected": {
+        "name": "psycopg",
+        "key": "psycopg",
+        "extras": [
+          "binary",
+          "pool"
+        ],
+        "specifier": "~=3.2",
+        "url": "",
+        "marker": "",
+        "module": "psycopg"
+      }
+    },
+    {
+      "id": "normalised_key",
+      "input": {
+        "text": "Foo.Bar__Baz==1.0.*"
+      },
+      "expected": {
+        "name": "Foo.Bar__Baz",
+        "key": "foo-bar-baz",
+        "extras": [],
+        "specifier": "==1.0.*",
+        "url": "",
+        "marker": "",
+        "module": "foo_bar_baz"
+      }
+    },
+    {
+      "id": "marker",
+      "input": {
+        "text": "pywin32>=306; sys_platform == \"win32\""
+      },
+      "expected": {
+        "name": "pywin32",
+        "key": "pywin32",
+        "extras": [],
+        "specifier": ">=306",
+        "url": "",
+        "marker": "sys_platform == \"win32\"",
+        "module": "pywin32"
+      }
+    },
+    {
+      "id": "url",
+      "input": {
+        "text": "tool @ https://example.com/tool-1.0.tar.gz ; python_version >= \"3.12\""
+      },
+      "expected": {
+        "name": "tool",
+        "key": "tool",
+        "extras": [],
+        "specifier": "",
+        "url": "https://example.com/tool-1.0.tar.gz",
+        "marker": "python_version >= \"3.12\"",
+        "module": "tool"
+      }
+    },
+    {
+      "id": "arbitrary_equality",
+      "input": {
+        "text": "pkg===1.0+local"
+      },
+      "expected": {
+        "name": "pkg",
+        "key": "pkg",
+        "extras": [],
+        "specifier": "===1.0+local",
+        "url": "",
+        "marker": "",
+        "module": "pkg"
+      }
+    },
+    {
+      "id": "empty",
+      "input": {
+        "text": "  "
+      },
+      "expected": null
+    },
+    {
+      "id": "option",
+      "input": {
+        "text": "--extra-index-url https://x"
+      },
+      "expected": null
+    },
+    {
+      "id": "editable",
+      "input": {
+        "text": "-e ."
+      },
+      "expected": null
+    },
+    {
+      "id": "two_lines",
+      "input": {
+        "text": "a\nb"
+      },
+      "expected": null
+    },
+    {
+      "id": "bad_operator",
+      "input": {
+        "text": "requests >>2"
+      },
+      "expected": null
+    },
+    {
+      "id": "unclosed_extras",
+      "input": {
+        "text": "black[d"
+      },
+      "expected": null
+    },
+    {
+      "id": "trailing_dash_name",
+      "input": {
+        "text": "bad-"
+      },
+      "expected": null
+    },
+    {
+      "id": "empty_marker",
+      "input": {
+        "text": "pkg;"
+      },
+      "expected": null
+    }
+  ]
+}

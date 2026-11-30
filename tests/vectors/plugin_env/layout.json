@@ -1,0 +1,8 @@
+{
+  "description": "Paths inside a virtual environment, relative to its folder and \"/\"-separated: the interpreter, the folder of its scripts (where tools such as black land) and its site-packages, for Windows or macOS / Linux and the Python major.minor it was made with.",
+  "cases": [
+    {"id": "windows", "input": {"windows": true, "python": "3.15"}, "expected": {"python": "Scripts/python.exe", "bin_dir": "Scripts", "site_packages": "Lib/site-packages"}},
+    {"id": "posix", "input": {"windows": false, "python": "3.15"}, "expected": {"python": "bin/python", "bin_dir": "bin", "site_packages": "lib/python3.15/site-packages"}},
+    {"id": "posix_other_version", "input": {"windows": false, "python": "3.16"}, "expected": {"python": "bin/python", "bin_dir": "bin", "site_packages": "lib/python3.16/site-packages"}}
+  ]
+}

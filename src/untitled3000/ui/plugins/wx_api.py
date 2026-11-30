@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import inspect
+import site
 import sys
 from collections.abc import Callable, Coroutine, Iterable, Sequence
 from contextlib import AbstractContextManager
@@ -28,6 +29,7 @@ from untitled3000.core.disposable import Disposable
 from untitled3000.ui.plugins import decor
 
 if TYPE_CHECKING:
+    from untitled3000.services.plugin_env import EnvInfo
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost, PluginRecord
@@ -395,6 +397,7 @@ class PluginRuntime(api.PluginContext):
         self._tasks: set[_Task] = set()
         self._indicators: dict[str, int] = {}  # key -> indicator number (from decor's pool)
         self._decorated: list[EditorView] = []
+        self._site_paths: list[str] = []  # sys.path entries of its environment
 
     # -- PluginContext ---------------------------------------------------------------------
     @property
@@ -429,6 +432,12 @@ class PluginRuntime(api.PluginContext):
     def window(self) -> api.Window | None:
         frame = self.host.app.active_window()
         return WxWindow(frame, self) if frame is not None else None
+
+    @property
+    def environment(self) -> api.Environment:
+        frame = self.host.app.active_window()
+        info = self.host.envs.environment(self.record, frame.project_root if frame else None)
+        return api.Environment(info.kind, info.ready, info.python, info.bin_dir, info.site_packages)
 
     def run_async[T](
         self,
@@ -490,6 +499,22 @@ class PluginRuntime(api.PluginContext):
         return self.subscriptions.add(d)
 
     # -- editor side -------------------------------------------------------------------------
+    def add_site_packages(self, info: EnvInfo) -> None:
+        """A ready private environment's site-packages (and its ``.pth`` entries) on
+        ``sys.path`` while the plugin is active — appended: the editor's own packages win."""
+        sp = info.site_packages
+        if info.kind != "plugin" or not info.ready or sp is None or not sp.is_dir():
+            return
+        before = set(sys.path)
+        site.addsitedir(str(sp))
+        self._site_paths = [p for p in sys.path if p not in before]
+
+    def remove_site_packages(self) -> None:
+        for p in self._site_paths:
+            while p in sys.path:
+                sys.path.remove(p)
+        self._site_paths = []
+
     def guard(self, what: str, fn: Callable[..., Any], *args: Any) -> Any:
         """Call plugin code; an exception goes to the Plugins log (returns None then)."""
         if self.stopped:
@@ -553,4 +578,5 @@ class PluginRuntime(api.PluginContext):
         for number in self._indicators.values():
             decor.release(number)
         self._indicators.clear()
+        self.remove_site_packages()
         return errors

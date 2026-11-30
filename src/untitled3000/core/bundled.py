@@ -11,13 +11,16 @@ An installed build (Windows setup / portable zip, AppImage, macOS ``.app``) carr
         basedpyright/langserver.index.js   basedpyright's language server (+ dist/, typeshed)
         python/                            standalone CPython (python.exe | bin/python3)
         rg/rg[.exe]                        ripgrep (Find in Files, project index)
+        uv/uv[.exe]                        uv (plugin environments)
         git/cmd/git.exe                    MinGit (Windows only)
         LICENSES/<tool>/…                  licence texts
 
 Every lookup that can use a bundled program asks in the same order — the user's explicit
 setting, the project (e.g. its ``.venv``), ``PATH``, and only then the bundle — so a project's
-or the user's own tools always win. Running from source there is no bundle
-(:func:`tools_dir` is ``None``) and nothing changes.
+or the user's own tools always win. The one exception is uv for plugin environments
+(``services/plugin_env.find_uv``): the bundled, pinned uv first, then ``plugins.uv_path``,
+then ``PATH`` — the environments are the editor's own, built with a uv it was tested with.
+Running from source there is no bundle (:func:`tools_dir` is ``None``) and nothing changes.
 
 Pure logic (file checks only): no ``wx``, safe on any thread.
 """
@@ -48,6 +51,7 @@ _WINDOWS_LAYOUT: dict[str, tuple[str, ...]] = {
     "basedpyright-langserver": ("node/node.exe", "basedpyright/langserver.index.js"),
     "python": ("python/python.exe",),
     "rg": ("rg/rg.exe",),
+    "uv": ("uv/uv.exe",),
     "git": ("git/cmd/git.exe",),
 }
 _POSIX_LAYOUT: dict[str, tuple[str, ...]] = {
@@ -56,6 +60,7 @@ _POSIX_LAYOUT: dict[str, tuple[str, ...]] = {
     "basedpyright-langserver": ("node/node", "basedpyright/langserver.index.js"),
     "python": ("python/bin/python3",),
     "rg": ("rg/rg",),
+    "uv": ("uv/uv",),
 }
 #: Other names a command may be configured under.
 ALIASES = {"python3": "python", "py": "python"}

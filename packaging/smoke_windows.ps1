@@ -103,7 +103,7 @@ function Test-InstalledApp([string]$Dir, [string]$ExpectVersion) {
     }
     $r[1].Trim().Split("`n") | ForEach-Object { Write-Host "        $_" }
     Check ($r[0] -eq 0 -and $r[1] -match "SELFTEST RESULT ok") "self-test with no tools on PATH"
-    Check ($r[1] -match "SELFTEST bundled ok") "bundled ruff, Node.js, Python, ripgrep, MinGit run"
+    Check ($r[1] -match "SELFTEST bundled ok") "bundled ruff, Node.js, Python, ripgrep, uv, MinGit run"
     Check ($r[1] -match "SELFTEST lsp ok .*basedpyright running \(bundled\).*ruff running \(bundled\)") "bundled basedpyright + ruff: running, diagnostics, hover"
     Check ($r[1] -match "SELFTEST git ok .*\(git: bundled\)") "git gutter with the bundled MinGit"
 }

@@ -50,6 +50,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
+from untitled3000.core.plugin_env import requirement_modules
 from untitled3000.core.plugin_imports import ForbiddenImport, scan_plugin
 from untitled3000.core.plugin_manifest import Manifest, ManifestError, validate_plugin_dir
 from untitled3000.core.plugin_source import (
@@ -239,7 +240,7 @@ def _finish(
         raise PluginInstallError(
             f"the folder {subdir!r} must be named after its plugin {manifest.name!r}"
         )
-    forbidden = scan_plugin(source)
+    forbidden = scan_plugin(source, own=requirement_modules(manifest.requires))
     staging = source
     final = plugins_dir / manifest.name
     if final.exists():

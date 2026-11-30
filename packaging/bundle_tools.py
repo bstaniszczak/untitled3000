@@ -17,13 +17,16 @@ What goes in (the layout is :data:`untitled3000.core.bundled` 's table; versions
   cache, never into the user's uv folders); tkinter / IDLE / turtle / the test suite left
   out, pip kept;
 * **rg** — ripgrep from its GitHub release (pinned version + SHA-256 below);
+* **uv** — uv from its GitHub release (pinned version + SHA-256 below; Linux: the static
+  musl build), for plugin environments;
 * **git** — Windows only: MinGit from the Git for Windows release (pinned + SHA-256), with
   ``SOURCE.txt`` pointing at the exact source (GPL-2.0).
 
 Licence texts go to ``<tools>/LICENSES/<tool>/``. Downloads are cached in ``--cache``
 (default ``build/tools-cache``) and verified. Updating: ruff / basedpyright / Node = bump
 them in ``uv.lock``; ripgrep / MinGit = change the pins below (version + the SHA-256 the
-release publishes); Python = :data:`PYTHON_REQUEST` (uv picks the newest patch release).
+release publishes); uv = :data:`UV_VERSION` + :data:`UV_ASSETS` (the ``<asset>.sha256``
+files of the release); Python = :data:`PYTHON_REQUEST` (uv picks the newest patch release).
 
 Pure standard library + ``untitled3000.core.bundled``; no wx.
 """
@@ -84,6 +87,28 @@ RIPGREP_ASSETS = {
     ("macos", "x86_64"): (
         "x86_64-apple-darwin.tar.gz",
         "aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa",
+    ),
+}
+
+UV_VERSION = "0.13.10"
+#: (os, machine) → (release asset, SHA-256 from the release's <asset>.sha256 file); the
+#: Linux build is the static musl one (no glibc requirement)
+UV_ASSETS = {
+    ("windows", "x86_64"): (
+        "uv-x86_64-pc-windows-msvc.zip",
+        "297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683",
+    ),
+    ("linux", "x86_64"): (
+        "uv-x86_64-unknown-linux-musl.tar.gz",
+        "5597970380083a340b7983af05a84824b4db1c62b7059c796935b7fd6dc95fd2",
+    ),
+    ("macos", "arm64"): (
+        "uv-aarch64-apple-darwin.tar.gz",
+        "e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d",
+    ),
+    ("macos", "x86_64"): (
+        "uv-x86_64-apple-darwin.tar.gz",
+        "153e03197588204c04fc4c81cc4bafbfa4280222a385e4ee36a87aeec0ae63b4",
     ),
 }
 
@@ -383,6 +408,54 @@ def bundle_rg(tools: Path, lic: Path, cache: Path) -> dict[str, Any]:
     return {"version": RIPGREP_VERSION, "license": "MIT OR Unlicense"}
 
 
+def extract_uv(archive: Path, dst: Path) -> None:
+    """Copy the ``uv`` executable out of a uv release archive to ``dst`` (``uvx`` / ``uvw``
+    are not needed: the editor only runs ``uv venv`` / ``uv pip`` / ``uv sync``)."""
+    wanted = f"uv{EXE}"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    found = False
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                if info.filename.rsplit("/", 1)[-1] == wanted and not info.is_dir():
+                    dst.write_bytes(z.read(info))
+                    found = True
+    else:
+        with tarfile.open(archive) as t:
+            for m in t.getmembers():
+                if m.name.rsplit("/", 1)[-1] == wanted and m.isfile():
+                    f = t.extractfile(m)
+                    assert f is not None
+                    dst.write_bytes(f.read())
+                    found = True
+        dst.chmod(0o755)
+    if not found:
+        raise SystemExit(f"bundle: no {wanted} in {archive.name}")
+
+
+def bundle_uv(tools: Path, lic: Path, cache: Path) -> dict[str, Any]:
+    """uv for plugin environments (``services/plugin_env.py``): the release binary, pinned
+    version + SHA-256; its licence texts (MIT and Apache-2.0) from the release tag."""
+    asset = UV_ASSETS.get((OS, MACHINE))
+    if asset is None:
+        raise SystemExit(f"bundle: no uv release pinned for {OS}-{MACHINE}")
+    name, sha = asset
+    archive = _download(
+        f"{GITHUB}/astral-sh/uv/releases/download/{UV_VERSION}/{name}",
+        cache / "downloads" / f"{UV_VERSION}-{name}",
+        sha,
+    )
+    (dst,) = _rel(tools, "uv")
+    extract_uv(archive, dst)
+    for text in ("LICENSE-MIT", "LICENSE-APACHE"):
+        f = _download(
+            f"https://raw.githubusercontent.com/astral-sh/uv/{UV_VERSION}/{text}",
+            cache / "downloads" / f"uv-{UV_VERSION}-{text}",
+        )
+        _copy(f, lic / "uv" / text)
+    return {"version": UV_VERSION, "license": "MIT OR Apache-2.0"}
+
+
 def bundle_git(tools: Path, lic: Path, cache: Path) -> dict[str, Any]:
     archive = _download(
         f"{GITHUB}/git-for-windows/git/releases/download/{MINGIT_TAG}/{MINGIT_ASSET}",
@@ -485,6 +558,7 @@ def check(tools: Path) -> None:
             ],
         ),
         ("rg", [*map(str, _rel(tools, "rg")), "--version"]),
+        ("uv", [*map(str, _rel(tools, "uv")), "--version"]),
     ]
     if "git" in lay:
         checks.append(("git", [*map(str, _rel(tools, "git")), "--version"]))
@@ -510,6 +584,7 @@ def assemble(tools: Path, cache: Path) -> dict[str, Any]:
         ("basedpyright", lambda: bundle_basedpyright(tools, lic), ["basedpyright"]),
         ("python", lambda: bundle_python(tools, lic, cache), ["python"]),
         ("ripgrep", lambda: bundle_rg(tools, lic, cache), ["rg"]),
+        ("uv", lambda: bundle_uv(tools, lic, cache), ["uv"]),
     ]
     if "git" in bundled.layout():
         steps.append(("git", lambda: bundle_git(tools, lic, cache), ["git"]))

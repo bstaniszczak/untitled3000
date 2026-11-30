@@ -19,10 +19,15 @@
 * **Disposal** — disable / reload / uninstall / exit: the module's optional
   ``deactivate()`` runs, then everything in ``ctx.subscriptions`` is disposed, background
   tasks are cancelled, decorations removed and the modules dropped from ``sys.modules``.
+* **Environments** — a plugin with ``requires`` (``env: "plugin"``) whose private Python
+  environment is not ready is *environment missing* (``ui/plugins/envs.py``): contributed
+  but never activated until the environment is created; a ready environment's
+  site-packages is on ``sys.path`` while the plugin is active.
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import importlib.util
 import inspect
@@ -46,6 +51,7 @@ from untitled3000.core.events import (
     SettingsChanged,
 )
 from untitled3000.core.keymap import Binding
+from untitled3000.core.plugin_env import EnvSpec
 from untitled3000.core.plugin_manifest import (
     Manifest,
     ManifestError,
@@ -65,6 +71,7 @@ if TYPE_CHECKING:
     from untitled3000.core.save_participants import SaveLimits
     from untitled3000.ui.app import Application
     from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.plugins.envs import PluginEnvsUI
     from untitled3000.ui.plugins.manager import PluginManagerUI
     from untitled3000.ui.plugins.save_run import SaveRun, Skipped, WillSaveEntry
     from untitled3000.ui.plugins.wx_api import PluginRuntime
@@ -74,7 +81,9 @@ log = logging.getLogger(__name__)
 USER_PACKAGE = "u3k_plugins"
 BUILTIN_PACKAGE = "untitled3000.plugins"
 
-type State = Literal["inactive", "active", "failed", "disabled", "invalid"]
+type State = Literal["inactive", "active", "failed", "disabled", "invalid", "env_missing"]
+#: states whose contributions (commands, keys, menus) are registered
+CONTRIBUTING: tuple[State, ...] = ("inactive", "env_missing")
 
 
 def builtin_plugins_dir() -> Path:
@@ -94,6 +103,7 @@ class PluginRecord:
     impls: dict[str, Callable[..., Any]] = field(default_factory=dict)
     reported: bool = False  # an error was shown in the status bar already
     contributed: bool = False
+    env_spec: EnvSpec | None = None  # what its Python environment is built from
 
     @property
     def title(self) -> str:
@@ -132,6 +142,8 @@ class PluginHost:
         self._will_save_seq = itertools.count()
         self.started = False
         self._manager: PluginManagerUI | None = None
+        self._envs: PluginEnvsUI | None = None
+        self._resume: set[str] = set()  # were running before their environment went missing
 
     @property
     def manager(self) -> PluginManagerUI:
@@ -141,6 +153,15 @@ class PluginHost:
 
             self._manager = PluginManagerUI(self)
         return self._manager
+
+    @property
+    def envs(self) -> PluginEnvsUI:
+        """The plugins' Python environments (created on first use)."""
+        if self._envs is None:
+            from untitled3000.ui.plugins.envs import PluginEnvsUI
+
+            self._envs = PluginEnvsUI(self)
+        return self._envs
 
     # == startup =================================================================================
     def start(self, *, defer: bool = True) -> None:
@@ -152,7 +173,7 @@ class PluginHost:
         self.store.load()
         for rec in self._discover():
             self.records[rec.name] = rec
-            if rec.state == "inactive":
+            if rec.state in CONTRIBUTING:
                 self._contribute(rec)
         self._rebuild_layers()
         bus = self.app.bus
@@ -170,6 +191,11 @@ class PluginHost:
 
     def _after_startup(self) -> None:
         self._activate_startup()
+        for rec in list(self.records.values()):  # e.g. installed while offline: try again
+            if rec.state == "env_missing":
+                self.envs.ensure(rec.name, quiet=True)
+        if bool(self.app.settings.get("plugins.restore_missing", True)):
+            self.manager.restore_missing()  # in plugins.json, but the folder is gone
         self.manager.start_periodic()  # plugins.check_interval_hours while the editor runs
         if bool(self.app.settings.get("plugins.check_updates", True)):
             delay = float(self.app.settings.get("plugins.check_updates_delay_s", 20))
@@ -191,6 +217,8 @@ class PluginHost:
     def shutdown(self) -> None:
         if self._manager is not None:
             self._manager.stop_periodic()
+        if self._envs is not None:
+            self._envs.cancel_all()
         for rec in list(self.records.values()):
             if rec.state == "active":
                 self.deactivate(rec.name)
@@ -224,7 +252,7 @@ class PluginHost:
         return out
 
     def _read_manifest(self, rec: PluginRecord) -> None:
-        rec.state, rec.error, rec.manifest = "inactive", "", None
+        rec.state, rec.error, rec.manifest, rec.env_spec = "inactive", "", None, None
         if not rec.path.is_dir():
             rec.state, rec.error = "invalid", f"folder not found: {rec.path}"
             return
@@ -250,6 +278,11 @@ class PluginHost:
         if problems:
             rec.state, rec.error = "invalid", "; ".join(problems)
             self.log.write(rec.name, "error", rec.error)
+            return
+        rec.env_spec = self.envs.spec(rec)
+        if self.envs.missing(rec):
+            rec.state = "env_missing"
+            rec.error = self.envs.errors.get(rec.name) or "its Python environment is missing"
 
     # == contributions ===========================================================================
     def _contribute(self, rec: PluginRecord) -> None:
@@ -331,6 +364,7 @@ class PluginHost:
         rec.runtime = rt
         rec.state = "active"
         try:
+            rt.add_site_packages(self.envs.environment(rec, None))
             module = self._import(rec)
             entry = getattr(module, rec.manifest.entry_function, None)
             if not callable(entry):
@@ -360,6 +394,9 @@ class PluginHost:
             self.report(rec, "activation failed", e)
             return False
         self.log.write(name, "info", f"activated {rec.version} ({reason})")
+        if rec.env_spec is not None and rec.env_spec.env == "project":
+            frame = self.app.active_window()
+            self.envs.check_project(name, frame.project_root if frame else None)
         return True
 
     def deactivate(self, name: str) -> None:
@@ -388,7 +425,7 @@ class PluginHost:
         if not rec.builtin:
             from untitled3000.core.plugin_imports import scan_plugin  # ast: only when needed
 
-            for f in scan_plugin(rec.path):
+            for f in scan_plugin(rec.path, own=self._env_modules(rec)):
                 self.log.write(
                     rec.name,
                     "warning",
@@ -419,6 +456,17 @@ class PluginHost:
                 sys.modules[rec.package] = pkg
         return importlib.import_module(f"{rec.package}.{rec.manifest.entry_module}")
 
+    def _env_modules(self, rec: PluginRecord) -> set[str]:
+        """Import names the plugin's environment provides (allowed by the import check)."""
+        from untitled3000.core.plugin_env import importable_names, requirement_modules
+
+        names = requirement_modules(rec.manifest.requires) if rec.manifest else set()
+        sp = self.envs.environment(rec, None).site_packages
+        if sp is not None:
+            with contextlib.suppress(OSError):
+                names |= importable_names(p.name for p in sp.iterdir())
+        return names
+
     def _purge_modules(self, rec: PluginRecord) -> None:
         prefix = rec.package
         for mod in [m for m in sys.modules if m == prefix or m.startswith(prefix + ".")]:
@@ -432,6 +480,9 @@ class PluginHost:
     ) -> None:
         rec = self.records.get(name)
         if rec is None:
+            return
+        if rec.state == "env_missing":
+            self.envs.notice_missing(rec)
             return
         if rec.state != "active":
             if rec.state == "failed":
@@ -571,7 +622,22 @@ class PluginHost:
         ed = self.find_view(ev.buffer_id)
         if ed is not None:
             self._activate_syntax(ed.buffer.syntax)
+        self._check_project_envs()
         self._emit("view_activated", ed, ed.buffer.path if ed is not None else None)
+
+    def _check_project_envs(self) -> None:
+        """``env: "project"`` plugins that run: check the active window's project (once per
+        plugin and project)."""
+        if self._envs is None:
+            return
+        frame = self.app.active_window()
+        root = frame.project_root if frame is not None else None
+        if root is None:
+            return
+        for rec in self.records.values():
+            spec = rec.env_spec
+            if rec.state == "active" and spec is not None and spec.env == "project":
+                self._envs.check_project(rec.name, root)
 
     def _on_settings(self, ev: SettingsChanged) -> None:
         self._emit("settings_changed", keys=ev.keys)
@@ -751,7 +817,7 @@ class PluginHost:
     def _load(self, rec: PluginRecord, *, activate: bool = False) -> None:
         rec.reported = False
         self._read_manifest(rec)
-        if rec.state == "inactive":
+        if rec.state in CONTRIBUTING:
             self._contribute(rec)
         self._rebuild_layers()
         if rec.state != "inactive" or rec.manifest is None:
@@ -780,9 +846,27 @@ class PluginHost:
             self.records[entry.name] = rec
         if entry.enabled:
             self._load(rec, activate=was_active)
+            if rec.state == "env_missing" and was_active:
+                self._resume.add(rec.name)
         else:
             rec.state = "disabled"
         return rec
+
+    def env_ready(self, name: str) -> None:
+        """Its environment was created / synced: an *environment missing* plugin is loaded
+        again and started (when it was running before, or on startup / its syntax)."""
+        rec = self.records.get(name)
+        if rec is None or rec.state != "env_missing":
+            return
+        resume = name in self._resume
+        self._resume.discard(name)
+        self._unload(rec)
+        self._load(rec, activate=resume)
+
+    def env_failed(self, name: str, message: str) -> None:
+        rec = self.records.get(name)
+        if rec is not None and rec.state == "env_missing":
+            rec.error = message
 
     def remove_user_plugin(self, name: str) -> None:
         rec = self.records.pop(name, None)

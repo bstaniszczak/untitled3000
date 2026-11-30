@@ -6,10 +6,15 @@ when running from source."""
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
+import re
 import sys
+import tarfile
+import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -276,3 +281,71 @@ def test_bundled_stdlib_folder_is_found_for_any_version(tmp_path: Path, version:
     (lib / "python3.99").mkdir()
     with pytest.raises(SystemExit):
         bt.stdlib_dir(tmp_path)
+
+
+# == uv (plugin environments) ===================================================================
+def _bundle_tools_module() -> object:
+    path = Path(__file__).resolve().parents[1] / "packaging" / "bundle_tools.py"
+    spec = importlib.util.spec_from_file_location("u3k_bundle_tools_uv", path)
+    assert spec is not None and spec.loader is not None
+    bt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bt)
+    return bt
+
+
+def test_uv_is_bundled_on_every_platform_with_a_pinned_checksum() -> None:
+    """uv is part of every build (Windows / Linux / macOS, like ripgrep): a pinned release
+    asset with the SHA-256 the release publishes, in the layout of both OS families."""
+    bt: Any = _bundle_tools_module()
+    assert bundled.layout(windows=True)["uv"] == ("uv/uv.exe",)
+    assert bundled.layout(windows=False)["uv"] == ("uv/uv",)
+    assert set(bt.UV_ASSETS) == set(bt.RIPGREP_ASSETS)  # the platforms the builds target
+    assert re.fullmatch(r"\d+\.\d+\.\d+", bt.UV_VERSION)
+    for (os_name, _machine), (asset, sha) in bt.UV_ASSETS.items():
+        assert re.fullmatch(r"[0-9a-f]{64}", sha), asset
+        assert asset.startswith("uv-") and asset.endswith(
+            ".zip" if os_name == "windows" else ".tar.gz"
+        )
+        if os_name == "linux":
+            assert "musl" in asset  # static: no glibc requirement (the AppImage's check)
+    text = Path(bt.__file__).read_text(encoding="utf-8")
+    assert '("uv", lambda: bundle_uv(tools, lic, cache), ["uv"])' in text
+    assert '("uv", [*map(str, _rel(tools, "uv")), "--version"])' in text
+    assert "LICENSE-MIT" in text and "LICENSE-APACHE" in text
+
+
+def test_uv_is_listed_in_the_third_party_notices() -> None:
+    bt: Any = _bundle_tools_module()
+    notices = (Path(__file__).resolve().parents[1] / "THIRD-PARTY-NOTICES.md").read_text(
+        encoding="utf-8"
+    )
+    row = next(ln for ln in notices.splitlines() if ln.startswith("| uv "))
+    assert f"| {bt.UV_VERSION} |" in row and "MIT" in row and "Apache-2.0" in row
+
+
+@pytest.mark.parametrize("kind", ["zip", "tar"])
+def test_extract_uv_takes_only_the_uv_binary(tmp_path: Path, kind: str) -> None:
+    bt: Any = _bundle_tools_module()
+    exe = f"uv{bt.EXE}"
+    if kind == "zip":
+        archive = tmp_path / "uv-x.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr(exe, b"UV")
+            z.writestr(f"uvx{bt.EXE}", b"UVX")
+    else:
+        archive = tmp_path / "uv-x.tar.gz"
+        with tarfile.open(archive, "w:gz") as t:
+            for name, data in ((f"uv-x/{exe}", b"UV"), (f"uv-x/uvx{bt.EXE}", b"UVX")):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+    dst = tmp_path / "tools" / "uv" / exe
+    bt.extract_uv(archive, dst)
+    assert dst.read_bytes() == b"UV"
+    assert sorted(p.name for p in dst.parent.iterdir()) == [exe]
+    empty = tmp_path / "empty.zip"
+    with zipfile.ZipFile(empty, "w") as z:
+        z.writestr("README.md", b"")
+    if kind == "zip":
+        with pytest.raises(SystemExit):
+            bt.extract_uv(empty, tmp_path / "other" / exe)

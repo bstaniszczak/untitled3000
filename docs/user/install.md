@@ -48,11 +48,13 @@ Every package includes
 | **ruff** + **basedpyright** (with the **Node.js** runtime it runs on) | Python [code intelligence](language-servers.md): diagnostics, completion, hover, go to definition, rename, formatting |
 | **Python 3.12** (standard library and pip; no tkinter / IDLE) | running and [debugging](debugging.md) Python files when the project has no virtual environment and there is no `python` on `PATH`; basedpyright's interpreter in that case |
 | **ripgrep** (`rg`) | fast Find in Files and the project index |
+| **uv** | creating the [environments of plugins](plugins.md#plugins-that-need-python-packages) that need Python packages |
 | **MinGit** (Windows only) | the [git](git.md) features when no git is installed (macOS: the system's git / Xcode Command Line Tools; Linux: the distribution's) |
 
 They are a **fallback**: your own setting (e.g. `git.path`, `search.rg_path`,
 `lsp.servers.<name>.command`, `"python"` in `launch.json`), the project's `.venv` and
-programs on `PATH` always come first. *Help: About Untitled 3000* lists the bundled
+programs on `PATH` always come first (except uv: the editor builds plugin environments with
+its bundled uv first, then `plugins.uv_path`, then `PATH`). *Help: About Untitled 3000* lists the bundled
 versions; the *Language Servers* details tab says `source: bundled with the editor` when a
 bundled server runs. To create a virtual environment with the bundled Python, run it from
 the program folder (`…\_internal\tools\python\python.exe -m venv .venv` on Windows); pip
@@ -68,7 +70,7 @@ Still needed from your system: **git** on macOS and Linux, the **gh** / **glab**
 **Licences**: the bundled programs keep their own licences — ruff (MIT), basedpyright (MIT;
 its typeshed stubs Apache-2.0 / MIT), Node.js (MIT plus the licences of the code it
 includes), Python (PSF License 2.0 plus third-party libraries such as OpenSSL), ripgrep
-(MIT or Unlicense), MinGit (GPL-2.0 and others). The texts are in the program folder under
+(MIT or Unlicense), uv (MIT or Apache-2.0), MinGit (GPL-2.0 and others). The texts are in the program folder under
 `tools/LICENSES/` (Windows / Linux: `_internal/tools/LICENSES`, macOS:
 `Untitled 3000.app/Contents/Resources/tools/LICENSES`). MinGit is distributed unmodified;
 `tools/git/SOURCE.txt` names the exact Git for Windows release whose complete source code is

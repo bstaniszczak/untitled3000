@@ -1,8 +1,10 @@
 """The plugin import rule (v1): only the standard library and ``untitled3000.api``.
 
 Plugins run inside the editor's process; importing editor internals (``untitled3000.ui``,
-``untitled3000.core`` …) or ``wx`` would tie them to code that changes without notice, and
-third-party packages are not installed for plugins yet (ARCHITECTURE §10). The rule is
+``untitled3000.core`` …) or ``wx`` would tie them to code that changes without notice
+(ARCHITECTURE §10). Packages from PyPI come from the plugin's own environment
+(``requires`` in ``plugin.json``): the callers allow their import names through ``own``.
+The rule is
 checked statically (AST, nothing is imported): a lint test fails for built-in plugins, the
 plugin host logs a warning for user plugins.
 
@@ -70,8 +72,9 @@ def scan_source(source: str, file: Path, own: Iterable[str] = ()) -> list[Forbid
     return sorted(out, key=lambda f: (str(f.file), f.line))
 
 
-def scan_plugin(plugin_dir: Path) -> list[ForbiddenImport]:
-    """Forbidden imports in every ``*.py`` file of a plugin folder (blocking file I/O)."""
+def scan_plugin(plugin_dir: Path, own: Iterable[str] = ()) -> list[ForbiddenImport]:
+    """Forbidden imports in every ``*.py`` file of a plugin folder (blocking file I/O);
+    ``own``: more allowed top-level names (the packages of the plugin's environment)."""
     out: list[ForbiddenImport] = []
     for f in sorted(plugin_dir.rglob("*.py")):
         rel = f.relative_to(plugin_dir).parts
@@ -81,5 +84,5 @@ def scan_plugin(plugin_dir: Path) -> list[ForbiddenImport]:
             text = f.read_text(encoding="utf-8")
         except OSError, UnicodeDecodeError:
             continue
-        out.extend(scan_source(text, f))
+        out.extend(scan_source(text, f, own))
     return out

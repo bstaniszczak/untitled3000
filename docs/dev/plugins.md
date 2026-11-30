@@ -84,6 +84,8 @@ manifest still loads in an older editor.
 | `min_editor_version` | no | the oldest editor that can run it (default `0.0.0`); older editors refuse to install / load it |
 | `display_name`, `description`, `author` | no | shown in **Plugins: Manage Installed Plugins** |
 | `activation` | no | extra activation events, see below |
+| `requires` | no | Python packages the plugin needs: PEP 508 requirements (`["requests>=2.31", "psycopg[binary]>=3.2"]`), each package once; no options (`-e`, `--index-url`). See [Python packages](#python-packages-requires-env) |
+| `env` | no | where `requires` come from: `"plugin"` (default) = a private environment the editor creates at install time; `"project"` = the project's own environment |
 | `contributes.commands` | no | `[{id, title, description, kind, when}]` — `kind` = `window` (default) / `text` / `application`; no `title` = hidden from the palette |
 | `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
 | `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`) |
@@ -115,9 +117,9 @@ command of yours (visible only after activation).
 ## The API (`untitled3000.api`, `VERSION = "1.1.0"`)
 
 The module docstrings are the reference; the overview. **1.1.0** (editor 0.3.0) added save
-participants (`ctx.on_will_save`, `WillSave`) and `View.set_text`; a plugin that also runs
-on older editors checks `hasattr(ctx, "on_will_save")` first (or sets
-`"min_editor_version": "0.3.0"`). What changed in which version: the
+participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environment`
+(`Environment`); a plugin that also runs on older editors checks
+`hasattr(ctx, "on_will_save")` first (or sets `"min_editor_version": "0.3.0"`). What changed in which version: the
 [changelog](../../CHANGELOG.md) (*Plugin API* entries).
 
 **`PluginContext`** (`ctx`) — `name`, `version`, `path` (your folder), `subscriptions`,
@@ -125,7 +127,8 @@ on older editors checks `hasattr(ctx, "on_will_save")` first (or sets
 `command(id, *, title, kind, when, description)` (decorator),
 `run_async(work, *, on_done, on_error) -> Task`, `on_dispose(fn)`,
 `on_will_save(participant, *, order=100, languages=None, timeout=None) -> Disposable`
-(1.1.0, [below](#save-participants-api-110)).
+(1.1.0, [below](#save-participants-api-110)), `environment -> Environment` (1.1.0,
+[Python packages](#python-packages-requires-env)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -167,8 +170,8 @@ color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text
 **Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
 (`debug/info/warning/error/exception`), `WillSave(view, path, text, syntax, reason,
-project_root)` (1.1.0), the types `SaveReason` (`"manual"` / `"auto"` / `"close"`) and
-`SaveParticipant`.
+project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages)`
+(1.1.0), the types `SaveReason` (`"manual"` / `"auto"` / `"close"`) and `SaveParticipant`.
 
 ### Rules worth knowing
 
@@ -303,7 +306,87 @@ Only the standard library (of Python 3.15: `sys.stdlib_module_names` is the allo
 relatively (`from . import helpers`). Importing other
 `untitled3000` modules or `wx` works today but is not a stable contract — the host logs a
 warning for user plugins, and a lint test (`tests/core/test_plugin_lint.py`, AST scan)
-fails for built-ins. Third-party packages from PyPI are not supported yet.
+fails for built-ins. Packages from PyPI: declare them in `requires` and use them as
+described below (the import warning also names them: it cannot tell them from editor
+internals).
+
+## Python packages (`requires`, `env`)
+
+A plugin that needs packages from PyPI lists them in `plugin.json`; the editor creates an
+environment for them **when the plugin is installed** (in the background, with progress in
+the status bar; the user can cancel and retry), with **uv** (bundled with the editor) and
+the **editor's own Python version**:
+
+```jsonc
+{
+  "name": "sql_client",
+  "version": "0.1.0",
+  "entry": "main:activate",
+  "min_editor_version": "0.3.0",
+  "requires": ["psycopg[binary]>=3.2", "sqlparse>=0.5"],   // PEP 508, each package once
+  "env": "plugin"                                           // default; or "project"
+}
+```
+
+- **`env: "plugin"`** (default) — a private virtual environment of the plugin in the user
+  cache (`<cache>/plugin-envs/<name>/<key>/`). Until it is ready the plugin is
+  *environment missing*: its commands, keys and menus are registered, but `activate` is
+  **not called** — so your code can rely on its packages being installed. An update
+  rebuilds the environment only when `requires` (or the lock below) changed; uninstall
+  deletes it.
+- **Repeatable versions: `uv.lock`.** Put a `pyproject.toml` (with your dependencies in
+  `[project] dependencies`) and its `uv.lock` (`uv lock`) into the plugin's folder: the
+  editor then runs `uv sync --frozen --no-dev --no-install-project` instead of installing
+  `requires` (keep `requires` as the readable list; the lock wins). Mind `requires-python`:
+  the environment uses the editor's Python (3.15 today).
+- **`env: "project"`** — the packages must come from the **project's** environment (its
+  `.venv`), e.g. a tool that must import the project's own code. The editor checks the
+  project when the plugin starts and when the user switches projects, and **asks** when
+  something is missing (install into the project's environment, or use a private
+  environment of the plugin — remembered per project); it never installs into a project
+  silently. Your plugin is activated either way: check `ctx.environment.ready`.
+
+**Using the environment** — `ctx.environment` (`api.Environment`, read it when you need
+it; it can change, e.g. becoming ready, or another project):
+
+| field | meaning |
+|---|---|
+| `kind` | `"none"` (no `requires`), `"plugin"` (private) or `"project"` |
+| `ready` | complete and usable (`"none"` is always ready) |
+| `python` | the environment's interpreter (`Path`; None while not ready) |
+| `bin_dir` | its scripts folder (`Scripts` on Windows, `bin` elsewhere): the tools the packages install |
+| `site_packages` | its packages (private environments only) |
+
+1. **Recommended: run tools as subprocesses** from the environment — no conflicts with the
+   editor or other plugins, any package works:
+
+   ```python
+   import asyncio, sys
+
+   async def run_sqlfluff(ctx: api.PluginContext, path: str) -> bytes:
+       env = ctx.environment                       # read on the GUI thread
+       if not env.ready or env.python is None:
+           raise RuntimeError("the plugin's environment is not ready")
+       proc = await asyncio.create_subprocess_exec(
+           str(env.python), "-m", "sqlfluff", "lint", path,
+           stdout=asyncio.subprocess.PIPE,
+       )
+       out, _ = await proc.communicate()
+       return out
+   ```
+
+   (`env.bin_dir / ("black.exe" if sys.platform == "win32" else "black")` for a tool's
+   own executable.) Start it with `ctx.run_async(...)` so the GUI never waits.
+2. **Allowed, with care: import in-process.** While your plugin is active, a ready private
+   environment's `site-packages` is **appended** to `sys.path` (with its `.pth` files), so
+   `import sqlparse` works in your modules. But you share the editor's process: the editor's
+   own packages win over yours (same name → the editor's version), packages of *all*
+   plugins share one interpreter (two plugins needing different versions of a package
+   conflict — whichever is imported first stays in `sys.modules`), compiled extensions
+   (`.pyd` / `.so`) stay loaded until the editor exits (and on Windows keep the
+   environment's folder locked until then), and a crash in a C extension takes the editor
+   down. Prefer pure-Python packages for this; anything heavy or compiled belongs in a
+   subprocess. Never do it for `env: "project"` (another interpreter version).
 
 ## Developing and testing a plugin
 
@@ -399,6 +482,20 @@ untitled3000-plugins/
   `_run_participants_blocking`: a `wx.WindowDisabler` + busy cursor, polling
   `SaveRun.check_timeout()` and `WxDispatcher.run_pending()` and yielding for paint, at
   most `plugins.save_close_budget_ms` for all files of one close (`_close_deadline`).
+- Environments (`requires` / `env`): the pure planning is `core/plugin_env.py` (key =
+  hash of mode, requires, lock / pyproject digests and the editor's `major.minor`; plan =
+  create / keep / none + folders to remove; vectors `tests/vectors/plugin_env/`), uv runs in
+  `services/plugin_env.py` (`PluginEnvs.ensure` / `remove` / `installed` /
+  `install_into`; `find_uv`: bundled → `plugins.uv_path` → `PATH`), the GUI side is
+  `ui/plugins/envs.py` (`PluginEnvsUI`: one job per plugin, its asyncio task cancelled
+  through the runtime; progress lines coalesced with `post_latest`; `env: "project"`
+  answers in `<data>/plugin_envs.json`). `PluginHost._read_manifest` marks a plugin whose
+  private environment is not ready `env_missing` (contributed, never activated);
+  `env_ready` loads it again. `PluginManagerUI` calls `envs.ensure` after an install /
+  `_move` and `envs.remove` after an uninstall; `restore_missing` re-installs what
+  `plugins.json` lists but the disk lacks. `PluginRuntime.add_site_packages` appends a
+  ready private environment's site-packages (`site.addsitedir`) before the import; `dispose`
+  removes those `sys.path` entries.
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.

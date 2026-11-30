@@ -26,8 +26,10 @@ handlers run). Do slow work with :meth:`PluginContext.run_async`; its callbacks 
 on the GUI thread.
 
 **Versions**: 1.1.0 added save participants (:meth:`PluginContext.on_will_save`,
-:class:`WillSave`) and :meth:`View.set_text`. A plugin that also supports older editors
-checks ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
+:class:`WillSave`), :meth:`View.set_text` and the plugin's Python environment
+(:attr:`PluginContext.environment`, :class:`Environment`). A plugin that also supports
+older editors checks ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using
+them.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ __all__ = [
     "CommandKind",
     "Commands",
     "Disposable",
+    "Environment",
     "Event",
     "EventName",
     "Events",
@@ -151,6 +154,27 @@ class WillSave:
     syntax: str
     reason: SaveReason
     project_root: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Environment:
+    """The Python environment of a plugin whose ``plugin.json`` lists packages in
+    ``requires`` (see :attr:`PluginContext.environment`). Added in API 1.1.0.
+
+    ``kind``: ``"none"`` (the plugin needs no packages), ``"plugin"`` (its private
+    environment, created by the editor with uv when the plugin was installed) or
+    ``"project"`` (``"env": "project"``: the project's own environment). ``ready``: it
+    exists and has the packages (``"none"`` is always ready). ``python``: its interpreter;
+    ``bin_dir``: its scripts folder (``Scripts`` on Windows, ``bin`` elsewhere) — run the
+    tools a package installs (``black``, ``isort`` …) from there as subprocesses;
+    ``site_packages``: its packages (a private environment only). The paths are None while
+    it is not ready."""
+
+    kind: Literal["none", "plugin", "project"] = "none"
+    ready: bool = True
+    python: Path | None = None
+    bin_dir: Path | None = None
+    site_packages: Path | None = None
 
 
 type SaveParticipant = Callable[[WillSave], Awaitable[str | None] | str | None]
@@ -477,6 +501,17 @@ class PluginContext(abc.ABC):
     @abc.abstractmethod
     def window(self) -> Window | None:
         """The active editor window (None while none is open)."""
+
+    @property
+    @abc.abstractmethod
+    def environment(self) -> Environment:
+        """The plugin's Python environment (``requires`` / ``env`` in ``plugin.json``), as
+        it is now — read it when you need it, it can become ready later (``env:
+        "project"``: the active window's project). Recommended use: run tools as
+        subprocesses from ``environment.bin_dir`` (or ``python -m <tool>``). A ready private
+        environment's ``site_packages`` is also on ``sys.path`` while the plugin is active,
+        so its packages can be imported in-process — with care: they share the editor's
+        process with every other plugin (see the author guide). Added in API 1.1.0."""
 
     @abc.abstractmethod
     def run_async[T](
