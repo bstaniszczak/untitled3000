@@ -8,6 +8,31 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Plugins keep passwords and tokens in the system keychain**: a plugin asks in a small
+  password dialog (naming the plugin) with *Remember in the system keychain*; remembered
+  values go to Windows Credential Manager, the macOS Keychain or the Linux Secret Service
+  (GNOME Keyring, KWallet) — never to settings, project files or logs; otherwise they are
+  forgotten when the editor quits. Without a keychain (Linux without a keyring service,
+  WSL) values stay in memory for the session and the editor says so once. **Plugins:
+  Forget Saved Secrets…** (`plugins.forget_secrets`) deletes a plugin's saved entries, and
+  uninstalling a plugin asks *Also remove the plugin's saved secrets?* The editor keeps
+  only the entries' names in `plugin-secrets.json` in its data folder
+  ([Passwords and tokens](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#passwords-and-tokens-plugin-secrets)).
+- **Plugin API 1.2.0** (additive):
+  - `PluginContext.secrets -> Secrets` — the plugin's secrets in the OS credential store;
+    keys namespaced per plugin (Windows target `untitled3000/plugin/<plugin>/<key>`, macOS
+    service `untitled3000` + account `plugin/<plugin>/<key>`, libsecret schema
+    `org.untitled3000.Secret` with attributes `plugin`, `key`).
+  - `Secrets` (abstract): `async get(key: str) -> str | None`, `async set(key: str, value:
+    str) -> None`, `async delete(key: str) -> bool`, `async prompt(key: str, title: str, *,
+    message: str = "", remember: bool = True) -> str | None` (password dialog; None =
+    cancelled), `available: bool` (False: values kept in memory for the session). Keys:
+    1–128 ASCII letters, digits, `_ . - @ :` (starting with a letter or digit),
+    case-insensitive; values: `str` ≤ 2560 bytes UTF-8, no NUL — otherwise `ValueError`.
+    The store calls run in a worker thread, never on the GUI thread.
+  - `SecretsError(RuntimeError)` — the store refused or failed; never contains a value.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

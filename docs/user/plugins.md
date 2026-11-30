@@ -159,7 +159,9 @@ branch), *pinned*, a known update and the state (*running*, *not loaded yet*, *d
   missing or being created ([Plugins that need Python packages](#plugins-that-need-python-packages)).
 - **Reload** — stop it, re-read it from disk, start it again (after editing a plugin).
 - **Uninstall** — asks first, stops the plugin, moves its folder to the Recycle Bin and
-  removes it from the list (**Plugins: Uninstall Plugin…**).
+  removes it from the list (**Plugins: Uninstall Plugin…**). If the plugin saved
+  passwords or tokens, you are asked whether to remove them too
+  ([Passwords and tokens](#passwords-and-tokens-plugin-secrets)).
 - **Open Folder** — the plugin's folder in Explorer (**Plugins: Open Plugins Folder** opens
   the folder of all installed plugins).
 
@@ -226,6 +228,36 @@ they are done. And **the file is always saved**:
 With **hot exit** (the default) closing the window saves no files — your unsaved text is
 kept in the session — so nothing is formatted then. A file type no participant asks for
 is saved exactly as before, without any delay.
+
+## Passwords and tokens (plugin secrets)
+
+A plugin that needs a password or a token (a database password, a Jira API token) asks for
+it in a small dialog that names the plugin, with a masked field and **Remember in the
+system keychain**:
+
+- **Ticked** (the default): the value is saved in your operating system's credential
+  store — never in settings, project files or logs:
+  - **Windows**: Credential Manager (*Control Panel → Credential Manager → Windows
+    Credentials*, entries named `untitled3000/plugin/<plugin>/<key>`);
+  - **macOS**: the login keychain (*Keychain Access*, service `untitled3000`); macOS may
+    ask you to unlock the keychain or to allow the editor to use an entry (also after an
+    update of the editor);
+  - **Linux**: the Secret Service — GNOME Keyring or KWallet (*Passwords and Keys* /
+    Seahorse, *Untitled 3000 plugin …* entries); your keyring may ask to be unlocked.
+- **Not ticked**: the value is used until you quit the editor and then forgotten (and an
+  older saved one is deleted).
+
+Each plugin sees only its own entries. **No keychain** (Linux without a keyring service —
+a server, WSL, a minimal window manager): values are kept in memory until you quit; the
+status bar and the Plugins log say so once, and the check box is disabled. Installing
+`gnome-keyring` (or running KWallet) and logging in again makes them persistent.
+
+**Forgetting them**: **Plugins: Forget Saved Secrets…** lists the plugins that saved
+something (also uninstalled ones) and, after asking, deletes their entries; uninstalling a
+plugin asks *Also remove the plugin's saved secrets?* (if you answer no, a reinstalled
+plugin finds them again). You can also delete the entries in the tools above. The editor
+remembers only the *names* of saved entries (in `plugin-secrets.json` in its data folder),
+never the values.
 
 ## When a plugin misbehaves
 

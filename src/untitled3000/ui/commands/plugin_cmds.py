@@ -340,7 +340,45 @@ def uninstall(ctx: CommandContext, name: str | None = None) -> None:
         action="Uninstall",
     ):
         return
-    _host(ctx).manager.uninstall(name)
+    from untitled3000.ui.plugins.secrets import offer_forget_after_uninstall
+
+    host = _host(ctx)
+    title = rec.title
+    host.manager.uninstall(name, then=lambda: offer_forget_after_uninstall(host, name, title))
+
+
+@commands.command("plugins.forget_secrets", title="Plugins: Forget Saved Secrets…")
+def forget_secrets(ctx: CommandContext, name: str | None = None) -> None:
+    """Delete the passwords and tokens a plugin saved in the system's credential store
+    (Windows Credential Manager, the macOS Keychain, the Secret Service on Linux) — also
+    of plugins already uninstalled. Without `name`: a list of the plugins with saved
+    secrets. Asks first; the plugin asks for them again when it needs them."""
+    from untitled3000.ui.palette import QuickItem
+    from untitled3000.ui.plugins.secrets import forget, in_background
+
+    host = _host(ctx)
+    frame = ctx.window
+    if name is not None:
+        forget(host, frame, name)
+        return
+
+    def got(saved: dict[str, list[str]]) -> None:
+        if not frame:
+            return
+        if not saved:
+            frame.set_status_message("No plugin has saved secrets")
+            return
+        items = []
+        for plugin, keys in saved.items():
+            rec = host.records.get(plugin)
+            title = rec.title if rec is not None else f"{plugin} (not installed)"
+            count = f"{len(keys)} saved secret" + ("" if len(keys) == 1 else "s")
+            items.append(QuickItem(title, count, plugin))
+        frame.quick_panel().show(
+            items, lambda it: forget(host, frame, it.payload), placeholder="Forget the secrets of…"
+        )
+
+    in_background(ctx.app, host.secrets.saved, on_done=got)
 
 
 @commands.command("plugins.update", title="Plugins: Update Plugins…")
