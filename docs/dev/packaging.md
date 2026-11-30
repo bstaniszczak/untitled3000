@@ -56,7 +56,12 @@ hand. The tests have their own workflow (`.github/workflows/tests.yml`,
   (bundled docs + WebView), a Markdown preview, edit + save, the git gutter in a fresh
   repository (with the editor's own git lookup), every bundled tool runs, and basedpyright
   + ruff on a Python file in a folder without a venv (both `running`, a diagnostic from
-  each, a hover answer; the line says `(bundled)` per server) — prints
+  each, a hover answer; the line says `(bundled)` per server), on Windows that the editor
+  does not run with RedirectionGuard (`redirection_guard`, see the installer below), and a
+  project whose own uv-made `.venv` holds the Python language server (`lsp_venv`,
+  `services/selftest_venv.py`: a tiny offline-built wheel whose console script
+  `basedpyright-langserver` answers `initialize`; on Windows the venv reaches its base Python
+  through a junction like uv's own Pythons; skipped without `uv` on `PATH`) — prints
   `SELFTEST <check> ok|FAIL|skipped` lines and exits 0 / 1. It uses a temporary `U3K_HOME`
   unless one is set. `--bench-startup` prints the start time.
 
@@ -154,8 +159,9 @@ powershell -ExecutionPolicy Bypass -File packaging\smoke_windows.ps1 -Setup dist
 `selftest_windows.ps1` unpacks the portable zip into a temporary folder (no install, no
 registry) and runs its `--self-test` twice like the smoke test below — with the current
 `PATH` and with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
-ruff `(bundled)`, `git: bundled`); it prints the Edge WebView2 runtime version first. The
-release workflow runs it after the build.
+ruff `(bundled)`, `git: bundled`; the first run also `SELFTEST lsp_venv ok`, so `uv` must be
+on `PATH`); it prints the Edge WebView2 runtime version first. The release workflow runs it
+after the build.
 
 `build_windows.ps1`: `uv sync --locked` → PyInstaller → bundled tools into
 `_internal\tools` (+ their check) → `--bench-startup` self-check of the built exe

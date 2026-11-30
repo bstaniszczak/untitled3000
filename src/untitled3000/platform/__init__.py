@@ -222,6 +222,17 @@ def redirection_guard() -> bool:
         return False
 
 
+def make_directory_link(target: str | os.PathLike[str], link: str | os.PathLike[str]) -> None:
+    """``link`` → directory ``target``: a junction on Windows (no privilege needed), a
+    symbolic link elsewhere. Raises ``OSError``."""
+    if IS_WINDOWS:
+        import _winapi
+
+        _winapi.CreateJunction(os.fspath(target), os.fspath(link))  # pyright: ignore[reportAttributeAccessIssue]
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
 # -- quiet test windows (tests/ui/conftest.py) --------------------------------------------------
 def hide_from_taskbar(hwnd: int) -> bool:
     """Keep the not yet shown top-level window ``hwnd`` off the taskbar and Alt+Tab.
