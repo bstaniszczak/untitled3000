@@ -211,8 +211,7 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 (`"right"` / `"left"` / `"bottom"`), `MAX_MESSAGE_BYTES`, `MAX_STATE_BYTES`,
 `PreviewSession`, `PreviewFactory`, `PreviewPlacement` (`"side"` / `"bottom"`),
 `PreviewMode` (`"toggle"` / `"always"`), `TabToolbar`, `ToolbarButton`, `ToolbarChoice`,
-`ToolbarLabel`, `ToolbarToggle`, `ToolbarItem`.
-
+`ToolbarLabel`, `ToolbarToggle`, `ToolbarItem`,
 `TabGroup(index, views, active_view, rect)`, `GroupDirection` (`"left"` / `"right"` /
 `"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`.
 
