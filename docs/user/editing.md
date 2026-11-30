@@ -6,7 +6,8 @@ A right-click in the text (or the menu key, **Shift+F10**) opens the editor's me
 *Undo* / *Redo*, *Cut* / *Copy* / *Paste* / *Select All*, and — only where they apply —
 
 - **code intelligence** while a language server has the file: *Go to Definition*,
-  *Find References*, *Rename Symbol…*, *Code Actions…*;
+  *Find References*, *Rename Symbol…*, *Code Actions…* (without a language server
+  *Go to Definition* alone when a plugin offers definitions for the file);
 - **git** on a changed line (a mark in the change gutter): *Stage Hunk*, *Discard Hunk*;
 - **code review** in a file of the checked-out pull / merge request: *Comment on Line /
   Selection…*, and on a line with a review thread *Reply*, *Resolve*, *Apply Suggestion*

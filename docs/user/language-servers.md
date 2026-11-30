@@ -39,6 +39,16 @@ or into the project's `.venv`), or point `lsp.servers.<name>.command` at it.
 | Symbols | the Outline pane and `@` in Goto Anything use the server; `#` (**Ctrl+Shift+R**) searches symbols in the whole project |
 | Switch header / source | **Alt+O** (C / C++) — `geometry.h` ↔ `geometry.cpp` |
 
+**Plugins add to hover and go to definition** — e.g. the issue title and status of a
+ticket key in a comment, or the view behind a route name. Their text appears in the same
+tip, after the language server's, each source under its own `── name ──` header when
+there are several; their targets join the server's in *Go to Definition* (the same
+place once; several → the list, with the plugin's titles). This works in files without
+a language server as well (F12, Ctrl+K Ctrl+I, the mouse, and *Go to Definition* in the
+editor's context menu). A plugin that fails or is slow is skipped quietly — see
+*Plugins: Show Log*. Answers that arrive after you moved the caret or the mouse, or
+typed, are not shown.
+
 ![A misspelt name underlined in the editor with an error dot in the gutter; the Problems pane below lists the error from ruff and from basedpyright with file and line](images/problems-pane.png)
 
 ### Getting the servers

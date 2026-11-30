@@ -119,6 +119,7 @@ class EditorView(stc.StyledTextCtrl):
         self.on_text_input: Callable[[EditorView, str], bool] | None = None
         self.lsp_doc: Any = None  # ui.lsp.bridge.ViewDoc while a language server has it open
         self.extra_marks = False  # an extra store's diagnostics painted (settings problems)
+        self.hover_bound = False  # mouse dwell → hover (a language server or plugin providers)
         self.git_doc: Any = None  # ui.git.bridge.GitDoc while the file is in a git repository
         self.debug_doc: Any = None  # ui.debug.bridge._ViewHook (breakpoint margin, edits)
         self.page: Any = None  # the EditorPage holding this view (its parent may be a splitter)

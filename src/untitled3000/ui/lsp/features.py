@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import logging
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +32,14 @@ from untitled3000.core.completion import (
 )
 from untitled3000.core.fuzzy import Match, match_prepared, prepare
 from untitled3000.core.markup import signature_help_text, to_plain_text
+from untitled3000.core.providers import (
+    HoverPart,
+    Stamp,
+    Target,
+    is_stale,
+    merge_hovers,
+    merge_targets,
+)
 from untitled3000.core.symbols import from_workspace_symbols
 from untitled3000.core.text_edits import (
     TextEdit,
@@ -51,6 +60,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.lsp.bridge import LspBridge, ViewDoc
     from untitled3000.ui.lsp.hub import ProjectLsp
     from untitled3000.ui.main_frame import MainFrame
+    from untitled3000.ui.plugins.providers import ProviderRun
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +140,8 @@ class LspFeatures:
         self._hover_view: EditorView | None = None
         self._hover_text = ""
         self._dwell = 0  # bumped on every dwell start/end: a late hover answer must not stick
+        self._hover_run: ProviderRun | None = None  # the plugins' hover providers asked now
+        self._goto_run: ProviderRun | None = None  # … their definition providers
         self._ws_query: str | None = None
         self._ws_rows: list[tuple[QuickItem, Match | None]] = []
         self._ws_timer: Cancellable | None = None
@@ -189,6 +201,24 @@ class LspFeatures:
 
     def view_attached(self, view: EditorView) -> None:
         view.on_char_typed = self._char_typed
+        self.bind_hover(view)
+
+    def view_detached(self, view: EditorView) -> None:
+        if not view:
+            return
+        view.on_char_typed = None
+        self.unbind_hover(view)
+        if self._hover_view is view:
+            self.hide_hover()
+        if self._comp is not None and self._comp.view is view:
+            self.dismiss()
+
+    def bind_hover(self, view: EditorView) -> None:
+        """Mouse dwell → :meth:`hover` (a language server's tab, or one a plugin's hover
+        provider applies to); idempotent."""
+        if view.hover_bound:
+            return
+        view.hover_bound = True
         view.SetMouseDwellTime(
             int(self.frame.app.settings.get("lsp.hover_delay_ms", 500) or 0) or stc.STC_TIME_FOREVER
         )
@@ -197,10 +227,10 @@ class LspFeatures:
         view.Bind(wx.EVT_KILL_FOCUS, self._on_kill_focus)
         view.Bind(wx.EVT_LEAVE_WINDOW, self._on_leave)
 
-    def view_detached(self, view: EditorView) -> None:
-        if not view:
+    def unbind_hover(self, view: EditorView) -> None:
+        if not view or not view.hover_bound:
             return
-        view.on_char_typed = None
+        view.hover_bound = False
         view.SetMouseDwellTime(stc.STC_TIME_FOREVER)
         view.Unbind(stc.EVT_STC_DWELLSTART, handler=self._on_dwell_start)
         view.Unbind(stc.EVT_STC_DWELLEND, handler=self._on_dwell_end)
@@ -208,8 +238,6 @@ class LspFeatures:
         view.Unbind(wx.EVT_LEAVE_WINDOW, handler=self._on_leave)
         if self._hover_view is view:
             self.hide_hover()
-        if self._comp is not None and self._comp.view is view:
-            self.dismiss()
 
     def dismiss(self) -> None:
         """Close the completion popup and the signature tip."""
@@ -222,6 +250,7 @@ class LspFeatures:
 
     def hide_hover(self) -> None:
         self._dwell += 1
+        self._cancel_hover_run()
         view = self._hover_view
         self._hover_view = None
         if view and (self._sig is None or self._sig[0] is not view):
@@ -540,41 +569,146 @@ class LspFeatures:
     def _on_dwell_end(self, evt: stc.StyledTextEvent) -> None:
         evt.Skip()
         self._dwell += 1  # the mouse moved: answers still on their way must not show
+        self._cancel_hover_run()
         view: Any = evt.GetEventObject()
         if self._hover_view is view and self._sig is None:
             self._hover_view = None
             tips.hide(view)
 
+    def _stamp(self, view: EditorView, mouse: bool) -> Stamp:
+        """What an answer must still match: the tab, its text and the caret (a command) or
+        the mouse (hovering)."""
+        anchor = self._dwell if mouse else view.GetCurrentPos()
+        return Stamp(view.buffer.id, view.change_counter, anchor)
+
+    def _settled(
+        self,
+        fut: concurrent.futures.Future[Any],
+        cb: Callable[[Any, BaseException | None], None],
+    ) -> None:
+        """``cb(result, exception)`` on the GUI thread once ``fut`` is done (not when it
+        was cancelled)."""
+
+        def done(f: concurrent.futures.Future[Any]) -> None:
+            if f.cancelled():
+                return
+            exc = f.exception()
+            result = f.result() if exc is None else None
+
+            def run() -> None:
+                if not self.frame:
+                    return
+                try:
+                    cb(result, exc)
+                except Exception:
+                    log.exception("handling a language server answer failed")
+
+            self.frame.app.dispatcher.post(run)
+
+        fut.add_done_callback(done)
+
+    def _plugin_run(
+        self,
+        entries: list[Any],
+        view: EditorView,
+        offset: int,
+        on_done: Callable[[list[Any]], None],
+    ) -> ProviderRun:
+        """Ask the plugins' providers ``entries`` about byte ``offset`` (not started)."""
+        from untitled3000.ui.plugins.wx_api import to_char
+
+        return self.frame.app.plugins.provider_run(entries, view, to_char(view, offset), on_done)
+
+    def _cancel_hover_run(self) -> None:
+        run, self._hover_run = self._hover_run, None
+        if run is not None:
+            run.cancel()
+
     def hover(self, view: EditorView, offset: int | None = None, *, mouse: bool = False) -> None:
+        """The hover tip at ``offset`` (default: the caret): problems there, the language
+        server's hover and the plugins' hover providers (API 1.2.0), merged."""
         doc = self._doc(view)
         offset = view.GetCurrentPos() if offset is None else offset
         pos = view.pos_of(offset)
         diag_lines = [_diagnostic_line(d) for d in self.bridge.diagnostics_at(view, pos)]
-        if doc is None:
+        entries = self.bridge.plugin_providers("hover", view)
+        if doc is None and not entries:
             if diag_lines:
                 self._show_hover(view, offset, "\n".join(diag_lines))
             elif not mouse:
                 self.frame.set_status_message("No language server for this tab")
             return
-        if not mouse:
+        if doc is not None and not mouse:
             self._note_starting(doc)
-        fut = doc.manager.hover(doc.uri, _pos(pos))
-        counter = view.change_counter
-        dwell = self._dwell
+        self._cancel_hover_run()
+        stamp = self._stamp(view, mouse)
+        waiting = {"lsp": doc is not None, "plugins": bool(entries)}
+        got: dict[str, Any] = {"lsp": None, "exc": None, "answers": []}
 
-        def arrived(result: Any) -> None:
-            if not view or view.change_counter != counter:
+        def finish() -> None:
+            if any(waiting.values()) or not view or is_stale(stamp, self._stamp(view, mouse)):
                 return
-            if mouse and (dwell != self._dwell or self.frame.active_view() is not view):
-                return  # the mouse moved on / another tab: don't leave a stray tip behind
-            text = to_plain_text(result, max_width=100, max_lines=25) if result else ""
-            parts = [p for p in ("\n".join(diag_lines), text) if p]
-            if parts:
-                self._show_hover(view, offset, "\n\n".join(parts))
+            if mouse and self.frame.active_view() is not view:
+                return  # another tab: don't leave a stray tip behind
+            result, exc = got["lsp"], got["exc"]
+            lsp_text = to_plain_text(result, max_width=100, max_lines=25) if result else ""
+            parts, anchor = self._hover_parts(view, got["answers"], offset)
+            text = merge_hovers(lsp_text, parts)
+            body = [p for p in ("\n".join(diag_lines), text) if p]
+            if exc is not None and (body or mouse):
+                log.info("hover: %s", exc)
+            if body:
+                at = anchor if anchor is not None and not lsp_text else offset
+                self._show_hover(view, at, "\n\n".join(body))
             elif not mouse:
-                self.frame.set_status_message("No information at the caret")
+                if exc is not None:
+                    self._report("Hover", exc)
+                else:
+                    self.frame.set_status_message("No information at the caret")
 
-        self._when_done(fut, arrived, "Hover", quiet=mouse)
+        if doc is not None:
+
+            def lsp_done(result: Any, exc: BaseException | None) -> None:
+                waiting["lsp"] = False
+                got["lsp"], got["exc"] = result, exc
+                finish()
+
+            self._settled(doc.manager.hover(doc.uri, _pos(pos)), lsp_done)
+        if entries:
+
+            def plugins_done(answers: list[Any]) -> None:
+                if self._hover_run is run:
+                    self._hover_run = None
+                waiting["plugins"] = False
+                got["answers"] = answers
+                finish()
+
+            run = self._plugin_run(entries, view, offset, plugins_done)
+            self._hover_run = run
+            run.start()
+
+    def _hover_parts(
+        self, view: EditorView, answers: Sequence[Any], offset: int
+    ) -> tuple[list[HoverPart], int | None]:
+        """The plugins' hovers as plain text, and where the tip goes: the start of the
+        first ``region`` around the hovered position (byte offset; None: none given)."""
+        if not answers:
+            return [], None
+        from untitled3000.ui.plugins.wx_api import to_byte, to_char
+
+        here = to_char(view, offset)
+        parts: list[HoverPart] = []
+        anchor: int | None = None
+        for a in answers:
+            hover = a.value
+            text = to_plain_text(
+                {"kind": "markdown", "value": hover.markdown}, max_width=100, max_lines=25
+            )
+            parts.append(HoverPart(a.entry.plugin, text, a.entry.label, a.entry.seq))
+            r = hover.region
+            if anchor is None and r is not None and text.strip() and r.begin <= here <= r.end:
+                anchor = to_byte(view, r.begin)
+        return parts, anchor
 
     def _show_hover(self, view: EditorView, offset: int, text: str) -> None:
         if self.completion_visible() or (self._sig is not None and self._sig[0] is view):
@@ -591,18 +725,78 @@ class LspFeatures:
 
     # -- navigation -------------------------------------------------------------------------
     def goto(self, view: EditorView, kind: str = "definition") -> None:
+        """Jump to the ``kind`` (definition, declaration …) of the symbol at the caret; for
+        definitions the plugins' providers (API 1.2.0) are asked too and their targets
+        merged with the language server's. Answers are dropped once the caret moved, the
+        text changed or another tab became active."""
         doc = self._doc(view)
-        if doc is None:
+        entries = self.bridge.plugin_providers("definition", view) if kind == "definition" else []
+        if doc is None and not entries:
             self.frame.set_status_message("No language server for this tab")
             return
-        self._note_starting(doc)
-        pos = view.pos_of(view.GetCurrentPos())
-        request = getattr(doc.manager, kind)
+        if doc is not None:
+            self._note_starting(doc)
+        offset = view.GetCurrentPos()
         label = kind.replace("_", " ")
-        fut = request(doc.uri, _pos(pos))
-        self._when_done(
-            fut, lambda locs: self._show_locations(locs, f"No {label} found", label), label.title()
-        )
+        stamp = self._stamp(view, False)
+        if self._goto_run is not None:
+            self._goto_run.cancel()
+            self._goto_run = None
+        waiting = {"lsp": doc is not None, "plugins": bool(entries)}
+        got: dict[str, Any] = {"lsp": None, "exc": None, "answers": []}
+
+        def finish() -> None:
+            if any(waiting.values()) or not view or is_stale(stamp, self._stamp(view, False)):
+                return
+            if self.frame.active_view() is not view:
+                return
+            exc = got["exc"]
+            plugin_targets = [
+                Target(
+                    str(loc.path),
+                    loc.line,
+                    loc.column,
+                    loc.title,
+                    a.entry.plugin,
+                    a.entry.seq,
+                    ("chars", loc.path, loc.line, loc.column),
+                )
+                for a in got["answers"]
+                for loc in a.value
+            ]
+            targets = merge_targets(
+                self._lsp_targets(got["lsp"] or []),
+                plugin_targets,
+                case_sensitive=os.name != "nt",
+            )
+            if exc is not None and not targets:
+                self._report(label.title(), exc)
+                return
+            if exc is not None:
+                log.info("%s: %s", label, exc)
+            self._show_targets(targets, f"No {label} found", label)
+
+        if doc is not None:
+
+            def lsp_done(result: Any, exc: BaseException | None) -> None:
+                waiting["lsp"] = False
+                got["lsp"], got["exc"] = result, exc
+                finish()
+
+            request = getattr(doc.manager, kind)
+            self._settled(request(doc.uri, _pos(view.pos_of(offset))), lsp_done)
+        if entries:
+
+            def plugins_done(answers: list[Any]) -> None:
+                if self._goto_run is run:
+                    self._goto_run = None
+                waiting["plugins"] = False
+                got["answers"] = answers
+                finish()
+
+            run = self._plugin_run(entries, view, offset, plugins_done)
+            self._goto_run = run
+            run.start()
 
     def references(self, view: EditorView) -> None:
         doc = self._doc(view)
@@ -626,24 +820,52 @@ class LspFeatures:
                 out.append((path, span_from_lsp(loc.get("range"))))
         return out
 
+    def _lsp_targets(self, locations: Sequence[Any]) -> list[Target]:
+        return [
+            Target(
+                str(path),
+                span.start.line,
+                span.start.col,
+                payload=("pos", path, span.start, span.end),
+            )
+            for path, span in self._location_rows(locations)
+        ]
+
     def _show_locations(self, locations: Sequence[Any], empty: str, what: str) -> None:
-        rows = self._location_rows(locations)
-        if not rows:
+        self._show_targets(self._lsp_targets(locations), empty, what)
+
+    def _show_targets(self, targets: Sequence[Target], empty: str, what: str) -> None:
+        """None → ``empty`` in the status bar; one → open it; several → a list with
+        preview (a plugin's ``title`` first, the place as its hint)."""
+        if not targets:
             self.frame.set_status_message(empty)
             return
-        if len(rows) == 1:
-            path, span = rows[0]
-            self.frame.open_at(path, span.start, span.end)
+        if len(targets) == 1:
+            self._jump(targets[0].payload)
             return
-        items = [
-            QuickItem(
-                f"{self._rel(path)}:{span.start.line + 1}",
-                self._line_preview(path, span.start.line),
-                ("pos", path, span.start, span.end),
-            )
-            for path, span in rows
-        ]
+        items: list[QuickItem] = []
+        for t in targets:
+            path = t.payload[1]
+            where = f"{self._rel(path)}:{t.line + 1}"
+            if t.title:
+                items.append(QuickItem(t.title, where, t.payload))
+            else:
+                items.append(QuickItem(where, self._line_preview(path, t.line), t.payload))
         self._pick(items, f"{len(items)} {what}")
+
+    def _jump(self, payload: tuple[Any, ...]) -> None:
+        """Open a target: ``("pos", path, start, end)`` (a language server's, UTF-8 columns)
+        or ``("chars", path, line, column)`` (a plugin's, character column)."""
+        if payload[0] == "pos":
+            _, path, a, b = payload
+            self.frame.open_at(path, a, b)
+            return
+
+        def arrive(v: EditorView) -> None:
+            _select_payload(v, payload)
+            v.SetFocus()
+
+        self.frame.open_file(Path(payload[1]), then=arrive)
 
     def _pick(self, items: list[QuickItem], placeholder: str) -> None:
         frame = self.frame
@@ -651,21 +873,21 @@ class LspFeatures:
         state = (origin, origin.selections(), origin.GetFirstVisibleLine()) if origin else None
 
         def preview(item: QuickItem | None) -> None:
-            if item is None or item.payload is None or item.payload[0] != "pos":
+            if item is None or item.payload is None or item.payload[0] not in ("pos", "chars"):
                 return
-            _, path, a, b = item.payload
-            frame.open_preview(path, then=lambda v: _select(v, a, b))
+            payload = item.payload
+            frame.open_preview(Path(payload[1]), then=lambda v: _select_payload(v, payload))
 
         def chosen(item: QuickItem) -> None:
             if item.payload is None:
                 return
-            _, path, a, b = item.payload
+            payload = item.payload
 
             def arrive(v: EditorView) -> None:
-                _select(v, a, b)
+                _select_payload(v, payload)
                 v.SetFocus()
 
-            frame.commit_preview(path, then=arrive)
+            frame.commit_preview(Path(payload[1]), then=arrive)
 
         def cancelled() -> None:
             frame.close_preview()
@@ -1033,4 +1255,24 @@ def _select(view: EditorView, a: Pos, b: Pos) -> None:
     start, end = view.offset_of(a), view.offset_of(b)
     view.EnsureVisibleEnforcePolicy(view.LineFromPosition(start))
     view.set_selections([(start, end)])
+    view.VerticalCentreCaret()
+
+
+def _char_offset(view: EditorView, line: int, column: int) -> int:
+    """Byte offset of 0-based ``line`` / character ``column`` (clamped to the text and to
+    the line's end)."""
+    line = max(0, min(line, view.GetLineCount() - 1))
+    start, end = view.PositionFromLine(line), view.GetLineEndPosition(line)
+    pos = view.PositionRelative(start, column) if column > 0 else start
+    return end if pos < 0 or pos > end or (pos == 0 and column > 0) else pos
+
+
+def _select_payload(view: EditorView, payload: tuple[Any, ...]) -> None:
+    """Select a location row's target (see ``LspFeatures._jump``)."""
+    if payload[0] == "pos":
+        _select(view, payload[2], payload[3])
+        return
+    pos = _char_offset(view, payload[2], payload[3])
+    view.EnsureVisibleEnforcePolicy(view.LineFromPosition(pos))
+    view.set_selections([(pos, pos)])
     view.VerticalCentreCaret()
