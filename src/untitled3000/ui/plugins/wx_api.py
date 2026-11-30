@@ -22,7 +22,7 @@ import sys
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from untitled3000 import api
 from untitled3000.core.async_bridge import run_async
@@ -753,6 +753,40 @@ class PluginRuntime(api.PluginContext):
         pred = compile_when(when) if when else None  # WhenError is a ValueError
         hook = _TextInputHook(self, handler, pred)
         return self.subscriptions.add(self.host.ui.add_text_hook(hook))
+
+    # -- API 1.2: providers
+    def hover_provider(
+        self,
+        fn: api.HoverProvider,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        timeout: float = 1.0,
+    ) -> Disposable:
+        return self._add_provider("hover", fn, syntaxes, globs, timeout)
+
+    def definition_provider(
+        self,
+        fn: api.DefinitionProvider,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        timeout: float = 2.0,
+    ) -> Disposable:
+        return self._add_provider("definition", fn, syntaxes, globs, timeout)
+
+    def _add_provider(
+        self,
+        kind: Literal["hover", "definition"],
+        fn: Any,
+        syntaxes: Any,
+        globs: Any,
+        timeout: Any,
+    ) -> Disposable:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        d = self.host.add_provider(self, kind, fn, syntaxes=syntaxes, globs=globs, timeout=timeout)
+        return self.subscriptions.add(d)
 
     # -- editor side -------------------------------------------------------------------------
     def add_site_packages(self, info: EnvInfo) -> None:
