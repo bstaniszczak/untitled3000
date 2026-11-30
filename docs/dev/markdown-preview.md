@@ -245,8 +245,13 @@ Design: the preview belongs to the Markdown tab, not to a side pane.
 - WebView2's profile lives in `<data>/webview2` (`WEBVIEW2_USER_DATA_FOLDER`, set before the
   first WebView) instead of `%LOCALAPPDATA%\<exe name>`.
 - Headings feed the Outline pane / Goto `@` (`core/markdown/outline.py`).
-- Tests: `tests/ui/test_preview.py` (real WebView2; skipped without the runtime) evaluate
-  JS with `RunScriptAsync` + `EVT_WEBVIEW_SCRIPT_RESULT`.
+- Tests: `tests/ui/test_preview.py` (a real web view on every platform; skipped without
+  one) read page state through the page's message channel, as the app does: `_js(preview,
+  expr)` runs a script with `MarkdownPreview.run_script` that posts `String(expr)` with
+  `window.wx.postMessage` (type `u3k_test_result`, which the preview ignores) and waits for
+  it as `EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED` — not `RunScriptAsync` +
+  `EVT_WEBVIEW_SCRIPT_RESULT`, whose `eval()` wrapper the page's CSP refuses in WebKitGTK and
+  WKWebView. The CSP stays as it is.
 
 ## Testing
 
