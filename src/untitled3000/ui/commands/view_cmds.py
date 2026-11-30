@@ -338,6 +338,29 @@ def unsplit_all(ctx: CommandContext) -> None:
     _focus_active(ctx)
 
 
+@commands.command("view.focus_group", is_enabled=lambda c: c.window.notebook.group_count() > 1)
+def focus_group(ctx: CommandContext, direction: str = "next", group: int | None = None) -> None:
+    """Focus another tab group: ``direction`` is ``left``, ``right``, ``up`` or ``down`` (the
+    group on that side, by the groups' positions on screen), ``next`` (display order,
+    wrapping around) or ``previous`` (the group active before) — the directions of the
+    plugin API's ``Window.focus_group``; or ``group``: an index in display order (0 = the
+    first). Bind it with ``args``, e.g. ``{"direction": "left"}`` or ``{"group": 0}``."""
+    from untitled3000.core.group_nav import DIRECTIONS
+    from untitled3000.ui.group_focus import focus_group as focus
+
+    w = ctx.window
+    if group is not None:
+        if isinstance(group, bool) or not isinstance(group, int):
+            w.set_status_message("view.focus_group: group must be a number (0 = the first)")
+        elif not focus(w, group):
+            w.set_status_message(f"No tab group {group} (there are {w.notebook.group_count()})")
+        return
+    if direction not in DIRECTIONS:
+        w.set_status_message(f"view.focus_group: direction must be one of {', '.join(DIRECTIONS)}")
+    elif not focus(w, direction):  # type: ignore[arg-type]  # checked above
+        w.set_status_message(f"No tab group {direction} of this one")
+
+
 def _font_delta(ctx: CommandContext, delta: int | None) -> None:
     w = ctx.window
     w.font_delta = 0 if delta is None else getattr(w, "font_delta", 0) + delta

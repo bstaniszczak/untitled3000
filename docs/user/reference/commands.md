@@ -414,6 +414,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
 | `view.choose_preview` | View: Choose Preview… |  | `provider`: str | None = `None` | text | Pick which preview this tab shows when several apply to it (e.g. the Markdown preview and a plugin's), and show it. `provider`: `markdown` or `<plugin>.<provider id>`; without it, a list. |
+| `view.focus_group` | *(hidden from palette)* |  | `direction`: str = `'next'`<br>`group`: int | None = `None` | window | Focus another tab group: ``direction`` is ``left``, ``right``, ``up`` or ``down`` (the group on that side, by the groups' positions on screen), ``next`` (display order, wrapping around) or ``previous`` (the group active before) — the directions of the plugin API's ``Window.focus_group``; or ``group``: an index in display order (0 = the first). Bind it with ``args``, e.g. ``{"direction": "left"}`` or ``{"group": 0}``. |
 | `view.focus_outline` | View: Focus Outline Filter |  |  | window | Show the Outline pane and put the cursor in its filter box. |
 | `view.font_bigger` | View: Increase Font Size | `Ctrl+=`<br>`Ctrl++` |  | window | Increase the font size in all tabs (this session only). |
 | `view.font_reset` | View: Reset Font Size | `Ctrl+0` |  | window | Reset the font size changed with Ctrl+= / Ctrl+-. |

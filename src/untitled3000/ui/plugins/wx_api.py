@@ -416,40 +416,14 @@ class WxWindow(api.Window):
         return gids.index(active) if active in gids else 0
 
     def focus_group(self, target: int | api.GroupDirection) -> bool:
-        from untitled3000.core.group_nav import DIRECTIONS, pick_group
+        from untitled3000.core.group_nav import DIRECTIONS
+        from untitled3000.ui.group_focus import focus_group
 
-        nb = self.frame.notebook
-        gids = nb.group_ids()
         if isinstance(target, bool) or not isinstance(target, int | str):
             raise TypeError(f"target must be a group index or a direction, not {target!r}")
-        if isinstance(target, int):
-            index: int | None = target if 0 <= target < len(gids) else None
-        elif target not in DIRECTIONS:
+        if isinstance(target, str) and target not in DIRECTIONS:
             raise ValueError(f"unknown direction {target!r} (one of {', '.join(DIRECTIONS)})")
-        else:
-            index = pick_group(
-                [nb.group_rect(g) for g in gids],
-                self.active_group(),
-                target,
-                ref=self._caret_point(),
-                recent=[gids.index(g) for g in nb.recent_groups() if g in gids],
-            )
-        page = nb.group_selection(gids[index]) if index is not None else None
-        if page is None:
-            return False
-        nb.select_page(page, focus=True)
-        return True
-
-    def _caret_point(self) -> tuple[int, int] | None:
-        """The active editor's caret in the editor area's client coordinates."""
-        frame = self.frame
-        ed = frame.active_view()
-        if ed is None:
-            return None
-        pt = frame.notebook.ScreenToClient(
-            ed.ClientToScreen(ed.PointFromPosition(ed.GetCurrentPos()))
-        )
-        return (pt.x, pt.y)
+        return focus_group(self.frame, target)
 
 
 # -- the rest of the context -----------------------------------------------------------------
