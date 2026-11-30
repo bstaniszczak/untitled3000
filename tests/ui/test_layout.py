@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import wx
+import wx.aui
 
 from tests.ui.conftest import new_window, pump, wait_project
 
@@ -81,3 +82,31 @@ def test_floating_pane_on_a_missing_monitor_comes_back(u3k) -> None:
     pos = u3k.panes.pane("outline").floating_pos
     area = wx.Display(next(i for i in range(wx.Display.GetCount()) if wx.Display(i).IsPrimary()))
     assert area.GetClientArea().Contains(pos)
+
+
+def test_pane_that_comes_and_goes_keeps_its_place(u3k) -> None:
+    """A plugin's pane (added while the window lives, removed when the plugin stops): the
+    layout keeps its place while it is absent — also through a saved and loaded layout."""
+    from untitled3000.ui.panes import PaneSpec
+
+    def add() -> wx.Panel:
+        panel = wx.Panel(u3k)
+        u3k.ext.add_pane(PaneSpec("plugin.demo.log", "Log", "right", (200, 300)), panel)
+        return panel
+
+    add()
+    info = u3k.panes.pane("plugin.demo.log")
+    info.Bottom().Row(2).Show()
+    u3k.panes.update()
+    u3k.ext.remove_pane("plugin.demo.log")
+    assert not u3k.panes.pane("plugin.demo.log").IsOk()
+    saved = u3k.panes.save()
+    assert "name=plugin.demo.log;" in saved
+    u3k.panes.load(saved)  # e.g. a project switch back and forth
+    assert "name=plugin.demo.log;" in u3k.panes.save()
+    add()
+    back = u3k.panes.pane("plugin.demo.log")
+    assert back.IsOk() and back.IsShown()
+    assert back.dock_direction == wx.aui.AUI_DOCK_BOTTOM and back.dock_row == 2
+    assert back.caption == "Log"
+    assert u3k.panes.save().count("name=plugin.demo.log;") == 1

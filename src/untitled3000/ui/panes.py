@@ -15,6 +15,11 @@ visibility and floating windows' position / size:
 
 ``load`` pulls floating windows that would open off-screen (monitor gone) back onto the
 primary display (``core.screen.fit_on_screen``).
+
+Panes that come and go while the window lives (a plugin's web pane — ``ui/plugins/web.py``)
+keep their place: :meth:`PaneManager.remove` and :meth:`PaneManager.load` remember the
+perspective part of a pane that is not there, :meth:`PaneManager.save` writes it back into
+the layout, :meth:`PaneManager.add` applies it (``core/pane_layout.py``).
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from typing import Literal
 import wx
 import wx.aui as aui
 
+from untitled3000.core.pane_layout import pane_parts, with_parts
 from untitled3000.core.screen import Rect, fit_on_screen
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
@@ -63,10 +69,15 @@ class PaneManager:
         self.mgr.AddPane(center, aui.AuiPaneInfo().Name("editor").CenterPane().PaneBorder(False))
         self._default_perspective: str | None = None  # built-in
         self.global_default: str | None = None  # user's default (no-project window)
+        # pane name -> its part of a perspective, for panes that come and go (a plugin's web
+        # pane) while they are absent: put back into every saved layout, applied on add
+        self._absent: dict[str, str] = {}
         self.update()
 
     def add(self, spec: PaneSpec, window: wx.Window, *, update: bool = True) -> None:
-        """Register a pane; ``update=False`` when adding several (then call :meth:`update`)."""
+        """Register a pane; ``update=False`` when adding several (then call :meth:`update`).
+        A pane removed earlier (:meth:`remove`) or named in a layout loaded while it was
+        absent comes back where it was."""
         info = (
             aui.AuiPaneInfo()
             .Name(spec.name)
@@ -85,10 +96,31 @@ class PaneManager:
         )
         {"left": info.Left, "right": info.Right, "bottom": info.Bottom}[spec.dock]()
         info.Layer(spec.layer).Row(spec.row).Position(spec.position)
+        saved = self._absent.pop(spec.name, None)
+        if saved is not None:
+            try:
+                self.mgr.LoadPaneInfo(saved, info)
+            except Exception:
+                log.exception("could not restore the layout of pane %s", spec.name)
+            info.Name(spec.name).Caption(spec.title)
         self.specs[spec.name] = spec
         self.mgr.AddPane(window, info)
         if update:
             self.update()
+
+    def remove(self, name: str, *, update: bool = True) -> wx.Window | None:
+        """Stop managing pane ``name`` (the caller destroys its window, returned); its place
+        is remembered for a later :meth:`add` and kept in saved layouts meanwhile."""
+        p = self.pane(name)
+        self.specs.pop(name, None)
+        if not p.IsOk():
+            return None
+        window = p.window
+        self._absent[name] = self.mgr.SavePaneInfo(p)
+        self.mgr.DetachPane(window)
+        if update:
+            self.update()
+        return window
 
     def pane(self, name: str) -> aui.AuiPaneInfo:
         return self.mgr.GetPane(name)
@@ -120,14 +152,18 @@ class PaneManager:
         return self.global_default or self._default_perspective
 
     def save(self) -> str:
-        return self.mgr.SavePerspective()
+        """The layout as a perspective string, absent panes' parts included."""
+        return with_parts(self.mgr.SavePerspective(), self._absent)
 
     def load(self, perspective: str | None) -> None:
-        """Apply a saved perspective (missing → the default layout). Unknown panes in it are
-        ignored; panes added after it was saved keep their default placement."""
+        """Apply a saved perspective (missing → the default layout). Panes in it that do not
+        exist (yet) are remembered for :meth:`add`; panes added after it was saved keep their
+        default placement."""
         text = perspective or self.default()
         if not text:
             return
+        # this layout's places for the absent panes (another project's are not carried over)
+        self._absent = {n: p for n, p in pane_parts(text).items() if not self.pane(n).IsOk()}
         try:
             self.mgr.LoadPerspective(text, True)
         except Exception:
