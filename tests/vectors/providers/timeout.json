@@ -1,0 +1,64 @@
+{
+  "description": "check_timeout(value): a provider's timeout in seconds — a positive finite number; anything else (zero, negative, a string, a boolean, null) is {\"error\": \"value\"}.",
+  "cases": [
+    {
+      "id": "float",
+      "input": {
+        "value": 1.5
+      },
+      "expected": 1.5
+    },
+    {
+      "id": "int",
+      "input": {
+        "value": 2
+      },
+      "expected": 2.0
+    },
+    {
+      "id": "zero",
+      "input": {
+        "value": 0
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "negative",
+      "input": {
+        "value": -1
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "string",
+      "input": {
+        "value": "1"
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "bool",
+      "input": {
+        "value": true
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "null",
+      "input": {
+        "value": null
+      },
+      "expected": {
+        "error": "value"
+      }
+    }
+  ]
+}

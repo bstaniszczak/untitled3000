@@ -1,0 +1,333 @@
+{
+  "description": "merge_targets(lsp, plugins, case_sensitive): go-to-definition targets (line 0-based). The language server's first, in its order, then the plugins' by plugin name, then registration seq (each answer's own order kept); the same path + line only once (paths compared after normalising '\\\\' and '.' / '..'; case_sensitive false: ignoring case): the first wins and takes a later duplicate's title when it has none.",
+  "cases": [
+    {
+      "id": "empty",
+      "input": {
+        "lsp": [],
+        "plugins": [],
+        "case_sensitive": true
+      },
+      "expected": []
+    },
+    {
+      "id": "lsp_only",
+      "input": {
+        "lsp": [
+          {
+            "path": "/p/a.py",
+            "line": 3,
+            "column": 4,
+            "title": null,
+            "plugin": "",
+            "seq": 0
+          }
+        ],
+        "plugins": [],
+        "case_sensitive": true
+      },
+      "expected": [
+        {
+          "path": "/p/a.py",
+          "line": 3,
+          "column": 4,
+          "title": null,
+          "plugin": "",
+          "seq": 0
+        }
+      ]
+    },
+    {
+      "id": "union_in_order",
+      "input": {
+        "lsp": [
+          {
+            "path": "/p/a.py",
+            "line": 3,
+            "column": 0,
+            "title": null,
+            "plugin": "",
+            "seq": 0
+          }
+        ],
+        "plugins": [
+          {
+            "path": "/p/v.py",
+            "line": 10,
+            "column": 0,
+            "title": "users",
+            "plugin": "zeta",
+            "seq": 0
+          },
+          {
+            "path": "/p/u.py",
+            "line": 1,
+            "column": 0,
+            "title": null,
+            "plugin": "alpha",
+            "seq": 0
+          }
+        ],
+        "case_sensitive": true
+      },
+      "expected": [
+        {
+          "path": "/p/a.py",
+          "line": 3,
+          "column": 0,
+          "title": null,
+          "plugin": "",
+          "seq": 0
+        },
+        {
+          "path": "/p/u.py",
+          "line": 1,
+          "column": 0,
+          "title": null,
+          "plugin": "alpha",
+          "seq": 0
+        },
+        {
+          "path": "/p/v.py",
+          "line": 10,
+          "column": 0,
+          "title": "users",
+          "plugin": "zeta",
+          "seq": 0
+        }
+      ]
+    },
+    {
+      "id": "dedupe_same_line_takes_title",
+      "input": {
+        "lsp": [
+          {
+            "path": "/p/views.py",
+            "line": 20,
+            "column": 4,
+            "title": null,
+            "plugin": "",
+            "seq": 0
+          }
+        ],
+        "plugins": [
+          {
+            "path": "/p/views.py",
+            "line": 20,
+            "column": 0,
+            "title": "user_list view",
+            "plugin": "django_map",
+            "seq": 0
+          }
+        ],
+        "case_sensitive": true
+      },
+      "expected": [
+        {
+          "path": "/p/views.py",
+          "line": 20,
+          "column": 4,
+          "title": "user_list view",
+          "plugin": "",
+          "seq": 0
+        }
+      ],
+      "description": "the language server's column stays, the plugin's title is added"
+    },
+    {
+      "id": "same_file_other_line_kept",
+      "input": {
+        "lsp": [
+          {
+            "path": "/p/a.py",
+            "line": 1,
+            "column": 0,
+            "title": null,
+            "plugin": "",
+            "seq": 0
+          }
+        ],
+        "plugins": [
+          {
+            "path": "/p/a.py",
+            "line": 2,
+            "column": 0,
+            "title": null,
+            "plugin": "x",
+            "seq": 0
+          }
+        ],
+        "case_sensitive": true
+      },
+      "expected": [
+        {
+          "path": "/p/a.py",
+          "line": 1,
+          "column": 0,
+          "title": null,
+          "plugin": "",
+          "seq": 0
+        },
+        {
+          "path": "/p/a.py",
+          "line": 2,
+          "column": 0,
+          "title": null,
+          "plugin": "x",
+          "seq": 0
+        }
+      ]
+    },
+    {
+      "id": "plugins_dedupe_each_other",
+      "input": {
+        "lsp": [],
+        "plugins": [
+          {
+            "path": "/p/a.py",
+            "line": 5,
+            "column": 0,
+            "title": null,
+            "plugin": "b",
+            "seq": 0
+          },
+          {
+            "path": "/p/a.py",
+            "line": 5,
+            "column": 2,
+            "title": "from a",
+            "plugin": "a",
+            "seq": 0
+          }
+        ],
+        "case_sensitive": true
+      },
+      "expected": [
+        {
+          "path": "/p/a.py",
+          "line": 5,
+          "column": 2,
+          "title": "from a",
+          "plugin": "a",
+          "seq": 0
+        }
+      ]
+    },
+    {
+      "id": "path_spelling",
+      "input": {
+        "lsp": [
+          {
+            "path": "C:\\p\\app\\..\\a.py",
+            "line": 1,
+            "column": 0,
+            "title": null,
+            "plugin": "",
+            "seq": 0
+          }
+        ],
+        "plugins": [
+          {
+            "path": "C:/p/./a.py",
+            "line": 1,
+            "column": 0,
+            "title": "t",
+            "plugin": "x",
+            "seq": 0
+          }
+        ],
+        "case_sensitive": true
+      },
+      "expected": [
+        {
+          "path": "C:\\p\\app\\..\\a.py",
+          "line": 1,
+          "column": 0,
+          "title": "t",
+          "plugin": "",
+          "seq": 0
+        }
+      ]
+    },
+    {
+      "id": "case_insensitive",
+      "input": {
+        "lsp": [
+          {
+            "path": "C:/P/A.py",
+            "line": 1,
+            "column": 0,
+            "title": null,
+            "plugin": "",
+            "seq": 0
+          }
+        ],
+        "plugins": [
+          {
+            "path": "c:/p/a.py",
+            "line": 1,
+            "column": 0,
+            "title": null,
+            "plugin": "x",
+            "seq": 0
+          }
+        ],
+        "case_sensitive": false
+      },
+      "expected": [
+        {
+          "path": "C:/P/A.py",
+          "line": 1,
+          "column": 0,
+          "title": null,
+          "plugin": "",
+          "seq": 0
+        }
+      ]
+    },
+    {
+      "id": "case_sensitive_keeps_both",
+      "input": {
+        "lsp": [
+          {
+            "path": "/p/A.py",
+            "line": 1,
+            "column": 0,
+            "title": null,
+            "plugin": "",
+            "seq": 0
+          }
+        ],
+        "plugins": [
+          {
+            "path": "/p/a.py",
+            "line": 1,
+            "column": 0,
+            "title": null,
+            "plugin": "x",
+            "seq": 0
+          }
+        ],
+        "case_sensitive": true
+      },
+      "expected": [
+        {
+          "path": "/p/A.py",
+          "line": 1,
+          "column": 0,
+          "title": null,
+          "plugin": "",
+          "seq": 0
+        },
+        {
+          "path": "/p/a.py",
+          "line": 1,
+          "column": 0,
+          "title": null,
+          "plugin": "x",
+          "seq": 0
+        }
+      ]
+    }
+  ]
+}

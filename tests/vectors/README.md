@@ -81,4 +81,5 @@ behaviour as plain data.
 | `status_layout` | `fit_widths`, `measure_overhead` | `core/status_layout.py`: status bar widths that keep room for the message field (px) |
 | `minimal_edit` | `edits`, `line_endings` | `core/minimal_edit.py`: the smallest edits from one text to another (code points + UTF-8), a tool's line endings |
 | `save_participants` | `order`, `timeout`, `limits`, `save_order` | `core/save_participants.py`: which save participants run, in which order, with how much time |
+| `providers` | `selector`, `hover`, `targets`, `stale`, `timeout` | `core/providers.py`: plugin hover / definition providers — which files they apply to, merging with the language server's answers, dropping stale answers |
 | `claude_presence` | `visible`, `parse_enabled`, `site` | `core/claude_presence.py`: `claude.enabled`, the installation check and a running Claude Code → is the Claude integration shown; where the check looks |
