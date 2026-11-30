@@ -666,6 +666,22 @@ def settings_changed(inp: dict[str, Any]) -> Any:
     return sorted(s.set_layer("user", parse_settings_object(inp["after"])))
 
 
+# ------------------------------------------------------------------------------ status_layout
+
+
+def status_layout_fit_widths(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.status_layout import fit_widths
+
+    kw = {k: inp[k] for k in ("overhead", "min_message", "floor") if k in inp}
+    return fit_widths(inp["widths"], inp["available"], **kw)
+
+
+def status_layout_measure_overhead(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.status_layout import measure_overhead
+
+    return measure_overhead(inp["available"], inp["widths"], inp["message_width"])
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -713,6 +729,8 @@ ADAPTERS: dict[str, Adapter] = {
     "settings/parse": settings_parse,
     "settings/resolve": settings_resolve,
     "settings/changed": settings_changed,
+    "status_layout/fit_widths": status_layout_fit_widths,
+    "status_layout/measure_overhead": status_layout_measure_overhead,
 }
 
 

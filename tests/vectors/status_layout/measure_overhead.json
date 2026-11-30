@@ -1,0 +1,56 @@
+{
+  "description": "What a laid-out bar spends besides its fields: available minus the fixed widths (> 0) minus the message field's drawn width; never negative.",
+  "cases": [
+    {
+      "id": "gaps_and_grip",
+      "input": {
+        "available": 1000,
+        "widths": [
+          -1,
+          100,
+          200
+        ],
+        "message_width": 650
+      },
+      "expected": 50
+    },
+    {
+      "id": "collapsed_and_variable_ignored",
+      "input": {
+        "available": 1000,
+        "widths": [
+          -1,
+          100,
+          0,
+          200
+        ],
+        "message_width": 600
+      },
+      "expected": 100
+    },
+    {
+      "id": "never_negative",
+      "input": {
+        "available": 1000,
+        "widths": [
+          -1,
+          100,
+          200
+        ],
+        "message_width": 900
+      },
+      "expected": 0
+    },
+    {
+      "id": "no_fixed_fields",
+      "input": {
+        "available": 500,
+        "widths": [
+          -1
+        ],
+        "message_width": 480
+      },
+      "expected": 20
+    }
+  ]
+}

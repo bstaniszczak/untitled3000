@@ -1,0 +1,170 @@
+{
+  "description": "Status bar widths (message field first, -1; fixed px; 0 = collapsed) fitted into available px so the message field keeps min_message (default 280): unchanged when they fit, else the part of each fixed field above floor (default 40) scaled by one factor; too narrow: the floors. overhead: px the bar spends besides the widths (negative = 0).",
+  "cases": [
+    {
+      "id": "fits_unchanged",
+      "input": {
+        "widths": [
+          -1,
+          120,
+          120,
+          100
+        ],
+        "available": 1000
+      },
+      "expected": [
+        -1,
+        120,
+        120,
+        100
+      ]
+    },
+    {
+      "id": "fits_with_overhead_unchanged",
+      "input": {
+        "widths": [
+          -1,
+          120,
+          120,
+          100
+        ],
+        "available": 700,
+        "overhead": 60
+      },
+      "expected": [
+        -1,
+        120,
+        120,
+        100
+      ]
+    },
+    {
+      "id": "squeezed_proportionally_above_the_floor",
+      "input": {
+        "widths": [
+          -1,
+          200,
+          200,
+          100
+        ],
+        "available": 700,
+        "overhead": 50
+      },
+      "expected": [
+        -1,
+        145,
+        145,
+        79
+      ]
+    },
+    {
+      "id": "collapsed_fields_stay_zero",
+      "input": {
+        "widths": [
+          -1,
+          300,
+          0,
+          300,
+          0
+        ],
+        "available": 700
+      },
+      "expected": [
+        -1,
+        210,
+        0,
+        210,
+        0
+      ]
+    },
+    {
+      "id": "too_narrow_gets_the_floors",
+      "input": {
+        "widths": [
+          -1,
+          200,
+          30,
+          200
+        ],
+        "available": 300
+      },
+      "expected": [
+        -1,
+        40,
+        30,
+        40
+      ]
+    },
+    {
+      "id": "custom_min_message_and_floor",
+      "input": {
+        "widths": [
+          -1,
+          400,
+          400
+        ],
+        "available": 800,
+        "min_message": 100,
+        "floor": 10
+      },
+      "expected": [
+        -1,
+        350,
+        350
+      ]
+    },
+    {
+      "id": "negative_overhead_counts_as_zero",
+      "input": {
+        "widths": [
+          -1,
+          300,
+          300
+        ],
+        "available": 800,
+        "overhead": -50
+      },
+      "expected": [
+        -1,
+        260,
+        260
+      ]
+    },
+    {
+      "id": "only_the_message_field",
+      "input": {
+        "widths": [
+          -1
+        ],
+        "available": 100
+      },
+      "expected": [
+        -1
+      ]
+    },
+    {
+      "id": "no_fields",
+      "input": {
+        "widths": [],
+        "available": 500
+      },
+      "expected": []
+    },
+    {
+      "id": "no_width_yet",
+      "input": {
+        "widths": [
+          -1,
+          300,
+          300
+        ],
+        "available": 0
+      },
+      "expected": [
+        -1,
+        300,
+        300
+      ]
+    }
+  ]
+}

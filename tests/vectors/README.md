@@ -76,3 +76,4 @@ behaviour as plain data.
 | `plugin_manifest` | `parse`, `activation`, `compatible`, `menu` | `core/plugin_manifest.py`: validation and its messages |
 | `find` | `find_all`, `next_match`, `replace` | `core/find.py`: regex / case / whole word, replacement groups |
 | `settings` | `parse`, `resolve`, `changed` | `core/settings.py`: layers default / plugins / user / project, per syntax |
+| `status_layout` | `fit_widths`, `measure_overhead` | `core/status_layout.py`: status bar widths that keep room for the message field (px) |
