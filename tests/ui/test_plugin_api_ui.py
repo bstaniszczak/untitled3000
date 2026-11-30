@@ -1,6 +1,6 @@
 """Plugin API 1.1.0 additions in the real editor, through a plugin's runtime (the built-in
 ``line_tools`` plugin's ``ctx``): context keys (``ctx.set_context``), status bar fields
-(``ctx.status_field``).
+(``ctx.status_field``), the caret (``View.set_caret``).
 
 The fixture plugin using all of them through its manifest (key bindings gated by its own
 context keys): ``test_plugin_modal.py``."""
@@ -146,3 +146,29 @@ def test_status_field_in_every_window(host: Any, rt: Any, u3k: Any) -> None:
     field.dispose()
     with pytest.raises(KeyError):
         w2.ext.status.index(key)
+
+
+# -- caret -------------------------------------------------------------------------------------
+def test_set_caret_block_and_overtype_restored_when_the_plugin_stops(
+    host: Any, rt: Any, u3k: Any
+) -> None:
+    import wx.stc as stc
+
+    a, b = u3k.new_file(), u3k.new_file()
+    assert a.GetCaretStyle() & 0xF == stc.STC_CARETSTYLE_LINE and not a.GetOvertype()
+    rt.view(a).set_caret("block")
+    assert a.GetCaretStyle() & 0xF == stc.STC_CARETSTYLE_BLOCK
+    assert b.GetCaretStyle() & 0xF == stc.STC_CARETSTYLE_LINE  # per view
+    rt.view(a).set_caret(overtype=True)  # the style stays
+    assert a.GetOvertype() and a.GetCaretStyle() & 0xF == stc.STC_CARETSTYLE_BLOCK
+    rt.view(b).set_caret("line", overtype=False)
+    rt.view(a).set_caret("line")
+    assert a.GetCaretStyle() & 0xF == stc.STC_CARETSTYLE_LINE
+    rt.view(a).set_caret("block")
+    with pytest.raises(ValueError):
+        rt.view(a).set_caret("underline")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        rt.view(a).set_caret(overtype=1)  # type: ignore[arg-type]
+    host.deactivate("line_tools")
+    assert a.GetCaretStyle() & 0xF == stc.STC_CARETSTYLE_LINE and not a.GetOvertype()
+    assert b.GetCaretStyle() & 0xF == stc.STC_CARETSTYLE_LINE and not b.GetOvertype()

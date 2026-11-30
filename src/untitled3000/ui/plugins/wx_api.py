@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.plugins.host import PluginHost, PluginRecord
 
 DEFAULT_HIGHLIGHT = "#e5c07b"
+CARET_INS_MASK = 0xF  # Scintilla SC_CARETSTYLE_INS_MASK: the caret style of insert mode
 
 
 # -- positions -------------------------------------------------------------------------------
@@ -157,6 +158,26 @@ class WxView(api.View):
         if not isinstance(text, str):
             raise TypeError(f"set_text needs a str, not {type(text).__name__}")
         return self.editor.replace_all_text(text, minimal=minimal)
+
+    def set_caret(
+        self, style: api.CaretStyle | None = None, *, overtype: bool | None = None
+    ) -> None:
+        import wx.stc as stc
+
+        if style not in (None, "line", "block"):
+            raise ValueError(f'caret style must be "line" or "block", not {style!r}')
+        if overtype is not None and not isinstance(overtype, bool):
+            raise TypeError(f"overtype must be a bool, not {type(overtype).__name__}")
+        ed = self.editor
+        if self._rt.stopped:
+            return
+        self._rt.remember_caret(ed)
+        if style is not None:
+            base = stc.STC_CARETSTYLE_BLOCK if style == "block" else stc.STC_CARETSTYLE_LINE
+            # keep the flags above the insert-mode bits (overstrike / block-after styles)
+            ed.SetCaretStyle((ed.GetCaretStyle() & ~CARET_INS_MASK) | base)
+        if overtype is not None:
+            ed.SetOvertype(overtype)
 
     # -- decorations ---------------------------------------------------------------------
     def highlight(
@@ -496,6 +517,7 @@ class PluginRuntime(api.PluginContext):
         self._tasks: set[_Task] = set()
         self._indicators: dict[str, int] = {}  # key -> indicator number (from decor's pool)
         self._decorated: list[EditorView] = []
+        self._carets: list[tuple[EditorView, int, bool]] = []  # (view, style, overtype) before
 
     # -- PluginContext ---------------------------------------------------------------------
     @property
@@ -660,6 +682,11 @@ class PluginRuntime(api.PluginContext):
         if not any(v is ed for v in self._decorated):
             self._decorated.append(ed)
 
+    def remember_caret(self, ed: EditorView) -> None:
+        """Keep ``ed``'s caret style and overtype before this plugin's first change."""
+        if not any(v is ed for v, _s, _o in self._carets):
+            self._carets.append((ed, ed.GetCaretStyle(), bool(ed.GetOvertype())))
+
     def paint_indicator(
         self,
         ed: EditorView,
@@ -685,7 +712,7 @@ class PluginRuntime(api.PluginContext):
         decor.clear_annotations(ed, self.name, key)
 
     def dispose(self) -> list[BaseException]:
-        """Stop: cancel tasks, undo subscriptions, remove decorations."""
+        """Stop: cancel tasks, undo subscriptions, remove decorations, restore carets."""
         self.stopped = True
         for t in list(self._tasks):
             t.cancel()
@@ -699,6 +726,14 @@ class PluginRuntime(api.PluginContext):
                 except Exception as e:  # a half-destroyed widget
                     errors.append(e)
         self._decorated.clear()
+        for ed, style, overtype in reversed(self._carets):
+            if ed:
+                try:
+                    ed.SetCaretStyle(style)
+                    ed.SetOvertype(overtype)
+                except Exception as e:
+                    errors.append(e)
+        self._carets.clear()
         for number in self._indicators.values():
             decor.release(number)
         self._indicators.clear()

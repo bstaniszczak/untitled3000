@@ -163,6 +163,8 @@ loaded), `new_file(text="", *, title=None, syntax=None) -> View`,
 `insert(pos, text)`, `replace(region, text)`, `edit()` (context manager: one undo step),
 `set_text(text, *, minimal=True) -> bool` (1.1.0: the whole text in one undo step, only
 the differing parts replaced — carets, selections, folds and scroll stay);
+`set_caret(style=None, *, overtype=None)` (1.1.0: `"line"` / `"block"` caret, overtype on /
+off for this view; restored when your plugin stops);
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
 `clear_decorations(key=None)`.

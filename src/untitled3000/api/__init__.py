@@ -27,9 +27,10 @@ on the GUI thread.
 
 **Versions**: 1.1.0 added save participants (:meth:`PluginContext.on_will_save`,
 :class:`WillSave`), :meth:`View.set_text`, context keys of your own
-(:meth:`PluginContext.set_context`) and status bar fields
-(:meth:`PluginContext.status_field`). A plugin that also supports older editors checks
-``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
+(:meth:`PluginContext.set_context`), status bar fields
+(:meth:`PluginContext.status_field`) and the caret style (:meth:`View.set_caret`). A
+plugin that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
+:data:`VERSION`) before using them.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from untitled3000.core.disposable import Disposable
 __all__ = [
     "EVENTS",
     "VERSION",
+    "CaretStyle",
     "CommandContext",
     "CommandKind",
     "Commands",
@@ -80,6 +82,7 @@ type EventName = Literal[
 ]
 type HighlightStyle = Literal["box", "underline", "squiggle", "fill", "text"]
 type SaveReason = Literal["manual", "auto", "close"]
+type CaretStyle = Literal["line", "block"]
 type ContextValue = bool | int | float | str
 """A context key's value (:meth:`PluginContext.set_context`) — what ``when`` compares."""
 
@@ -276,6 +279,17 @@ class View(abc.ABC):
         endings are taken as given. Returns False when the text already was ``text``.
 
         Added in API 1.1.0."""
+
+    @abc.abstractmethod
+    def set_caret(self, style: CaretStyle | None = None, *, overtype: bool | None = None) -> None:
+        """The caret of this view: ``style`` ``"line"`` (the editor's normal caret) or
+        ``"block"`` (a box over the character after the caret, e.g. a modal editor's normal
+        mode); ``overtype=True``: typing overwrites the character after the caret (Vim's
+        replace mode; the Insert key toggles it too). ``None`` leaves that part as it is.
+
+        Per view: set it for each view you handle (new tabs start with the line caret).
+        What you change is **restored** when your plugin stops. A bad ``style`` raises
+        ``ValueError``, a non-bool ``overtype`` ``TypeError``. Added in API 1.1.0."""
 
     # decorations: keyed by your own names; a plugin's decorations vanish when it is disabled
     @abc.abstractmethod

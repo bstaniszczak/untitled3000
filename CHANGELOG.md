@@ -60,8 +60,15 @@ minor versions may still change settings, commands and the plugin API.
     `[(label, command id)]` (not both: `ValueError`). New abstract class `StatusField`:
     `name`, `text`, `set(text: str, *, window: Window | None = None)` (every window, or
     one; `TypeError` for a non-str), `dispose()` (idempotent).
+  - `View.set_caret(style: CaretStyle | None = None, *, overtype: bool | None = None) ->
+    None` — this view's caret: `CaretStyle = Literal["line", "block"]` (a block over the
+    next character), `overtype` = typing overwrites (also toggled by the Insert key);
+    `None` leaves that part unchanged; a bad style is a `ValueError`, a non-bool overtype a
+    `TypeError`. Per view; the editor restores each view's style and overtype when the
+    plugin stops.
   `PluginContext` and `View` gained abstract methods: a test double that subclasses them
-  must implement `on_will_save` / `set_text` / `set_context` / `status_field`. Plugins supporting older editors check
+  must implement `on_will_save` / `set_text` / `set_context` / `status_field` /
+  `set_caret`. Plugins supporting older editors check
   `hasattr(ctx, "on_will_save")`.
 - Settings `plugins.save_participant_timeout_ms` (5000), `plugins.save_budget_ms` (10000),
   `plugins.save_close_budget_ms` (5000), `plugins.save_order` (`[]`).
