@@ -95,6 +95,7 @@ def test_project_file_config_keys_are_not_settings(schema: Schema) -> None:
       "name": "demo", "exclude": ["node_modules"], "python": ".venv",
       "micropython": {"port": "COM7"}, "docker": {"service": "web"},
       "terminal": {"default_profile": "wsl"}, "my_plugin_section": {"x": 1},
+      "claude": {"config_dir": "~/.claude-cp"},
       "settings": {"editor": {"tab_size": 2}, "lsp.clangd.query_driver": ["**/gcc"]},
       "syntax": {"python": {"editor": {"rulers": [88]}}},
     }"""
@@ -243,6 +244,26 @@ def test_project_file_findings(schema: Schema) -> None:
     assert problems[3].message == (
         "`syntax.json.editor.tab_sise` is not a setting — did you mean "
         "`syntax.json.editor.tab_size`?"
+    )
+
+
+def test_project_file_claude_takes_only_config_dir(schema: Schema) -> None:
+    text = """{
+      "claude": {"config_dir": "~/.claude-cp", "prompt_presets": []},
+      "files": {"associations": {"*.u3kb": "json"}},
+    }"""
+    problems = check_settings_text(text, schema, kind="project")
+    assert [(p.line, p.code, p.severity == INFO) for p in problems] == [
+        (1, "moved", False),
+        (2, "moved", True),
+    ]
+    assert problems[0].message == (
+        "`claude.prompt_presets` at the top of project.json is not read — only `config_dir` "
+        'is; did you mean `settings.claude.prompt_presets` (inside the "settings" object)?'
+    )
+    assert problems[1].message == (
+        "`files` at the top of project.json is not a setting — did you mean "
+        '`settings.files` (inside the "settings" object)?'
     )
 
 

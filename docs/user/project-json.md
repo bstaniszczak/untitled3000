@@ -49,9 +49,10 @@ and **every key is optional**.
 | `name` | The display name (default: the folder name). | |
 | `exclude` | gitignore-style patterns hidden from the Files pane, the file index and search. `.gitignore` is used anyway. | [Settings](settings.md#per-project-settings) |
 | `python` | The project's interpreter for running and debugging: a venv folder, a path or a command. Default: `.venv` / `venv`, then `python` on `PATH`. | [Debugging](debugging.md#which-python) |
-| `settings` | Any setting, for this project only. It wins over your user settings. | [Settings](settings.md#precedence) |
+| `settings` | Any setting, for this project only. It wins over your user settings. A setting at the top of the file (e.g. `"files"`) is not read; the settings check says so. | [Settings](settings.md#precedence) |
 | `syntax` | Per-syntax settings for this project. | [Settings](settings.md) |
 | `terminal` | `default_profile`: the profile new terminals start with. `claude_profile`: the one Claude Code uses. | [Terminal](terminal.md) |
+| `claude` | Only `config_dir`: Claude Code's configuration folder for this project's Claude Code terminals (another login). The other `claude.*` settings (presets …) go into `"settings"`. | [Claude Code](claude-code.md) |
 | `micropython` | `port`, `baudrate`, `sync_root`, `device_root`, `sync_exclude` … for this project. | [MicroPython](micropython.md#settings) |
 | `docker` | docker compose options, see below. | [Docker](docker.md) |
 

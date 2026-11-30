@@ -631,6 +631,22 @@ class _Checker:
                 self.check_tree(rest, ("settings",), split_top=True)
             elif m.key == "syntax":
                 self.syntax_map(m, ("syntax",))
+            elif m.key == "claude" and m.value.kind == "object":
+                # project config: "claude": {"config_dir": …} (the Claude Code terminals of
+                # this project); the claude.* settings (presets …) go into "settings"
+                for sm in m.value.members:
+                    if sm.key == "config_dir":
+                        continue
+                    s, e = self.key_span(sm)
+                    self.report(
+                        f"`claude.{sm.key}` at the top of project.json is not read — only "
+                        f"`config_dir` is; did you mean `settings.claude.{sm.key}` (inside the "
+                        '"settings" object)?',
+                        ("claude", sm.key),
+                        s,
+                        e,
+                        code="moved",
+                    )
             elif m.key not in PROJECT_KEYS and m.key in (self.schema.root.children or {}):
                 node = self.schema.root.children[m.key] if self.schema.root.children else None
                 if node is not None and node.open:

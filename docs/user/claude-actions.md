@@ -123,7 +123,8 @@ Changed files reload in the editor by themselves when Claude Code edits them.
 
 The presets are the setting `claude.prompt_presets` — a list of `name` (shown in the
 menu) and `template` (the prompt). Put your own list into your user settings
-(**Preferences: Open User Settings**) or a project's `.untitled/project.json`; it
+(**Preferences: Open User Settings**) or into the `"settings"` object of a project's
+`.untitled/project.json` (`"settings": {"claude": {"prompt_presets": [...]}}`); it
 replaces the built-in list as a whole, so copy the ones you want to keep:
 
 ```jsonc

@@ -9,6 +9,10 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Fixed
+- **`"claude": {"config_dir": …}` in `.untitled/project.json`** no longer gets a wrong
+  "did you mean `settings.claude`" from the settings check: `config_dir` is read there. Other
+  `claude` settings at the top of the file (e.g. `prompt_presets`), which are not read there,
+  now get a warning that points to `"settings"`.
 - **Closing a window while a code review operation runs** (creating a pull request, a
   merge …) could crash the editor when the answer arrived (it showed the Code Review pane
   on a window being destroyed).
