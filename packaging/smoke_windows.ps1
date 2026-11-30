@@ -57,6 +57,7 @@ function Get-OurUninstallEntries {
 
 function Invoke-Setup([string]$Exe, [string[]]$Extra) {
     $log = Join-Path $Work ("setup-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".log")
+    $script:LastSetupLog = $log
     $argList = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=`"$log`"") + $Extra
     $p = Start-Process -FilePath $Exe -ArgumentList $argList -PassThru
     if (-not $p.WaitForExit(180000)) {
@@ -91,7 +92,6 @@ function Test-InstalledApp([string]$Dir, [string]$ExpectVersion) {
     $r = Invoke-App $exe @("--self-test")
     $r[1].Trim().Split("`n") | ForEach-Object { Write-Host "        $_" }
     Check ($r[0] -eq 0 -and $r[1] -match "SELFTEST RESULT ok") "self-test (docs viewer, Markdown preview, edit/save, git gutter, language servers)"
-
     # Once more with a PATH that has no developer tools: everything must come from the bundle
     # (core.bundled): ruff + basedpyright, the Python for basedpyright, MinGit for the gutter.
     $savedPath = $env:PATH
@@ -125,8 +125,17 @@ Write-Host "work dir $Work"
 try {
     Write-Host "`n== install $Setup"
     $v1 = Get-SetupVersion $Setup
-    $rc = Invoke-Setup $Setup @("/DIR=`"$Dir`"")
+    # /U3KSELFTEST=1: Setup itself runs the installed app's --self-test (logged), the way its
+    # "Launch Untitled 3000" checkbox starts the editor: what Setup passes on (Windows'
+    # RedirectionGuard, Inno Setup 6.7+) breaks junctions in everything the editor starts.
+    $rc = Invoke-Setup $Setup @("/DIR=`"$Dir`"", "/U3KSELFTEST=1")
     Check ($rc -eq 0) "setup exit code 0 (got $rc)"
+    $setupLog = if (Test-Path $script:LastSetupLog) { Get-Content -Raw $script:LastSetupLog } else { "" }
+    $setupLog.Split("`n") | Where-Object { $_ -match "RedirectionGuard|SELFTEST" } |
+        ForEach-Object { Write-Host "        $($_.TrimEnd())" }
+    Check ($setupLog -notmatch "RedirectionGuard status for current process: Enabled") "Setup does not enable RedirectionGuard (RedirectionGuard=no)"
+    Check ($setupLog -match "SELFTEST redirection_guard ok") "the editor started by Setup runs without RedirectionGuard"
+    Check ($setupLog -match "SELFTEST RESULT ok") "self-test started by Setup"
     Test-InstalledApp $Dir $v1
 
     if ($UpgradeSetup) {

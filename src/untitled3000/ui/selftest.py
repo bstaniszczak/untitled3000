@@ -29,7 +29,8 @@ Checks (each with a timeout; never blocks the GUI thread — polled with timers)
   runs the self-test once more with a PATH without any tools and requires "bundled");
 * **redirection_guard** — Windows: the editor does not run with RedirectionGuard (inherited
   from the process that started it, e.g. an Inno Setup installer; see
-  :func:`untitled3000.platform.redirection_guard`);
+  :func:`untitled3000.platform.redirection_guard`) — ``packaging/smoke_windows.ps1`` also
+  runs the self-test *from the installer* to check that;
 * **lsp_venv** — a project whose own ``.venv`` (made by ``uv``; on Windows its base Python
   reached through a junction, like uv's own Pythons) holds the Python language server
   (:mod:`untitled3000.services.selftest_venv`): uv's launcher ``.exe`` starts and the server

@@ -161,7 +161,7 @@ registry) and runs its `--self-test` twice like the smoke test below — with th
 `PATH` and with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
 ruff `(bundled)`, `git: bundled`; the first run also `SELFTEST lsp_venv ok`, so `uv` must be
 on `PATH`); it prints the Edge WebView2 runtime version first. The release workflow runs it
-after the build.
+after the build, then the installer smoke test below.
 
 `build_windows.ps1`: `uv sync --locked` → PyInstaller → bundled tools into
 `_internal\tools` (+ their check) → `--bench-startup` self-check of the built exe
@@ -184,12 +184,15 @@ followed: a project `.venv`'s basedpyright died at once (uv's launcher → the v
 `python.exe` → `…\uv\python\cpython-3.x-…`, a junction: *"uv trampoline failed to spawn
 Python child process / entity not found (os error 2)"*), and so would terminals, tasks or
 the debugger on such paths. The editor logs a warning when it starts with the guard
-(`platform.redirection_guard()`).
+(`platform.redirection_guard()`); `/U3KSELFTEST=1` (release checks only) makes Setup run the
+installed app's `--self-test` itself, hidden, its output in the `/LOG` file.
 
 **Smoke test** `smoke_windows.ps1 -Setup <vN> [-UpgradeSetup <vN+1>]` (refuses to run when the
-editor is already installed for the user): silent per-user install into a temp folder →
-uninstall entry, Start-menu shortcut, `--bench-startup`, `--self-test`, and `--self-test`
-once more with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
+editor is already installed for the user; the release workflow runs it on a fresh runner):
+silent per-user install into a temp folder with `/U3KSELFTEST=1` → the setup log shows
+Setup did not enable RedirectionGuard and the self-test Setup started passed
+(`SELFTEST redirection_guard ok`, `SELFTEST RESULT ok`) → uninstall entry, Start-menu
+shortcut, `--bench-startup`, `--self-test`, and `--self-test` once more with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
 ruff `(bundled)`, the git gutter with `git: bundled`) → (with
 `-UpgradeSetup`) update without `/DIR` lands in the same folder, stale files gone, one
 entry → the older setup is refused → same-version repair with the *Open with* task → a
