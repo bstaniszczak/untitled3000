@@ -1,0 +1,12 @@
+{
+  "description": "env \"project\": the requirements (as written, stripped, in order) whose package is not installed in the project's environment. installed = distribution names as the environment reports them; names are compared normalised (PEP 503). Only presence counts (not versions); requirements with an environment marker are not checked, invalid ones are skipped.",
+  "cases": [
+    {"id": "all_there", "input": {"requires": ["requests>=2.31", "sqlparse"], "installed": ["requests", "SQLParse", "idna"]}, "expected": []},
+    {"id": "some_missing", "input": {"requires": ["requests>=2.31", "sqlparse", " psycopg[binary]>=3 "], "installed": ["requests"]}, "expected": ["sqlparse", "psycopg[binary]>=3"]},
+    {"id": "spellings", "input": {"requires": ["Foo_Bar", "zope.interface"], "installed": ["foo-bar", "Zope-Interface"]}, "expected": []},
+    {"id": "version_not_checked", "input": {"requires": ["black>=99"], "installed": ["black"]}, "expected": []},
+    {"id": "marker_not_checked", "input": {"requires": ["pywin32; sys_platform == \"win32\"", "keyring"], "installed": []}, "expected": ["keyring"]},
+    {"id": "nothing_installed", "input": {"requires": ["a", "b"], "installed": []}, "expected": ["a", "b"]},
+    {"id": "nothing_required", "input": {"requires": [], "installed": ["a"]}, "expected": []}
+  ]
+}

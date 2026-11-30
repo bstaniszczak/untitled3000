@@ -84,6 +84,8 @@ manifest still loads in an older editor.
 | `min_editor_version` | no | the oldest editor that can run it (default `0.0.0`); older editors refuse to install / load it |
 | `display_name`, `description`, `author` | no | shown in **Plugins: Manage Installed Plugins** |
 | `activation` | no | extra activation events, see below |
+| `requires` | no | Python packages the plugin needs: PEP 508 requirements (`["requests>=2.31", "psycopg[binary]>=3.2"]`), each package once; no options (`-e`, `--index-url`). See [Python packages](#python-packages-requires-env) |
+| `env` | no | where `requires` come from: `"plugin"` (default) = a private environment the editor creates at install time; `"project"` = the project's own environment |
 | `contributes.commands` | no | `[{id, title, description, kind, when}]` — `kind` = `window` (default) / `text` / `application`; no `title` = hidden from the palette |
 | `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
 | `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`) |

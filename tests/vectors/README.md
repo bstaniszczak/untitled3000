@@ -41,8 +41,8 @@ one aspect of it (e.g. `map`, `selection`).
 - Text is UTF-8; line ends inside strings are written as they are (`\n`, `\r\n`);
   invisible characters (BOM, U+2028, NBSP …) are written as `\u` escapes.
 - Error results are stable codes (`{"error": "crosses_hunks"}`), never messages. The one
-  exception is `plugin_manifest/parse`, whose messages are what a plugin author reads, so
-  they are the result.
+  exception is `plugin_manifest/parse` (and `plugin_manifest/environment`), whose messages
+  are what a plugin author reads, so they are the result.
 - `id`s are unique within a file; the pytest id is `<area>/<name>/<id>`.
 - Cases that need files (`ignore/rules`, `settings/resolve`) list them in `input`; the
   adapter writes them to a fresh temporary directory (the file's `description` says how).
@@ -73,7 +73,8 @@ behaviour as plain data.
 | `ignore` | `rules`, `clean_excludes`, `rg_globs`, `tree_visibility` | `core/ignore.py`: gitignore semantics, project excludes |
 | `positions` | `length`, `convert`, `advance`, `lines` | `core/positions.py`: UTF-8 / UTF-16 / code point columns |
 | `textpos` | `line_index`, `offset`, `position`, `advance`, `lsp`, `span` | `core/textpos.py`: (line, UTF-8 column) positions and offsets |
-| `plugin_manifest` | `parse`, `activation`, `compatible`, `menu` | `core/plugin_manifest.py`: validation and its messages |
+| `plugin_manifest` | `parse`, `activation`, `compatible`, `menu`, `environment` | `core/plugin_manifest.py`: validation and its messages (`environment`: `requires`, `env`) |
+| `plugin_env` | `requirement`, `key`, `plan`, `layout`, `missing`, `choice` | `core/plugin_env.py`: plugin environments — requirements, the environment's key, what to create / keep / remove, venv paths, `env: "project"` checks and remembered answers |
 | `plugin_source` | `parse`, `versions`, `is_newer`, `label`, `changelog_url`, `check_due` | `core/plugin_source.py`: install spec, per-plugin version tags (monorepos), source labels and links, periodic update checks |
 | `find` | `find_all`, `next_match`, `replace` | `core/find.py`: regex / case / whole word, replacement groups |
 | `settings` | `parse`, `resolve`, `changed` | `core/settings.py`: layers default / plugins / user / project, per syntax |

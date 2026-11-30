@@ -1,0 +1,52 @@
+{
+  "description": "The folder name of a plugin environment (<cache>/plugin-envs/<plugin>/<key>): the first 16 hex digits of the SHA-256 of the UTF-8 canonical JSON (keys sorted, separators \",\" and \":\", no spaces, non-ASCII kept) of {\"mode\", \"python\", \"requires\", \"lock\", \"pyproject\"}. mode = \"lock\" when both lock_sha (uv.lock) and pyproject_sha (pyproject.toml) are set, else \"requires\" when requires is not empty, else \"\". requires is sorted (each entry stripped) and only counts in requires mode; lock / pyproject only in lock mode (else \"\"). The env kind does not count. python = the editor's major.minor. Result: {mode, key}.",
+  "cases": [
+    {
+      "id": "requires",
+      "description": "canonical text: {\"lock\":\"\",\"mode\":\"requires\",\"pyproject\":\"\",\"python\":\"3.15\",\"requires\":[\"requests>=2.31\",\"sqlparse\"]}",
+      "input": {"requires": ["requests>=2.31", "sqlparse"], "env": "plugin", "lock_sha": "", "pyproject_sha": "", "python": "3.15"},
+      "expected": {"mode": "requires", "key": "0d684dd125ad6ea0"}
+    },
+    {
+      "id": "order_does_not_matter",
+      "input": {"requires": ["sqlparse", "requests>=2.31"], "env": "plugin", "lock_sha": "", "pyproject_sha": "", "python": "3.15"},
+      "expected": {"mode": "requires", "key": "0d684dd125ad6ea0"}
+    },
+    {
+      "id": "env_kind_does_not_matter",
+      "input": {"requires": ["requests>=2.31", "sqlparse"], "env": "project", "lock_sha": "", "pyproject_sha": "", "python": "3.15"},
+      "expected": {"mode": "requires", "key": "0d684dd125ad6ea0"}
+    },
+    {
+      "id": "another_python",
+      "input": {"requires": ["requests>=2.31", "sqlparse"], "env": "plugin", "lock_sha": "", "pyproject_sha": "", "python": "3.16"},
+      "expected": {"mode": "requires", "key": "c83d0d20049940dd"}
+    },
+    {
+      "id": "lock_wins_over_requires",
+      "description": "canonical text: {\"lock\":\"aa…\",\"mode\":\"lock\",\"pyproject\":\"bb…\",\"python\":\"3.15\",\"requires\":[]}",
+      "input": {"requires": ["requests>=2.31"], "env": "plugin", "lock_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "pyproject_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "python": "3.15"},
+      "expected": {"mode": "lock", "key": "40f6556edcc5d037"}
+    },
+    {
+      "id": "lock_without_requires",
+      "input": {"requires": [], "env": "plugin", "lock_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "pyproject_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "python": "3.15"},
+      "expected": {"mode": "lock", "key": "40f6556edcc5d037"}
+    },
+    {
+      "id": "lock_changed",
+      "input": {"requires": [], "env": "plugin", "lock_sha": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "pyproject_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "python": "3.15"},
+      "expected": {"mode": "lock", "key": "b18a4bbcc15467f4"}
+    },
+    {
+      "id": "lock_without_pyproject_is_requires_mode",
+      "input": {"requires": ["sqlparse", "requests>=2.31"], "env": "plugin", "lock_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "pyproject_sha": "", "python": "3.15"},
+      "expected": {"mode": "requires", "key": "0d684dd125ad6ea0"}
+    },
+    {
+      "id": "nothing_needed",
+      "input": {"requires": [], "env": "plugin", "lock_sha": "", "pyproject_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "python": "3.15"},
+      "expected": {"mode": "", "key": null}
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "description": "plugin.json \"requires\" (PEP 508 package requirements, each package once) and \"env\" (\"plugin\" = a private environment, the default; \"project\" = the project's environment). A valid manifest → {requires (stripped, as written), env}; an invalid one → problems: every problem found, in order, with its message (keys and values shown as they are written in JSON). The other manifest keys of each case are always valid: name \"p\", version \"1.0.0\", entry \"m:f\".",
+  "cases": [
+    {"id": "defaults", "input": {"manifest": {}}, "expected": {"requires": [], "env": "plugin"}},
+    {
+      "id": "requires_and_env",
+      "input": {"manifest": {"requires": ["requests>=2.31", " sqlparse ", "psycopg[binary]>=3.2,<4", "keyring; sys_platform != \"emscripten\""], "env": "project"}},
+      "expected": {"requires": ["requests>=2.31", "sqlparse", "psycopg[binary]>=3.2,<4", "keyring; sys_platform != \"emscripten\""], "env": "project"}
+    },
+    {"id": "env_plugin", "input": {"manifest": {"env": "plugin"}}, "expected": {"requires": [], "env": "plugin"}},
+    {
+      "id": "url_requirement",
+      "input": {"manifest": {"requires": ["mytool @ https://example.com/mytool-1.0.tar.gz"]}},
+      "expected": {"requires": ["mytool @ https://example.com/mytool-1.0.tar.gz"], "env": "plugin"}
+    },
+    {"id": "requires_not_a_list", "input": {"manifest": {"requires": "requests"}}, "expected": {"problems": ["\"requires\" must be a list of strings, not \"requests\""]}},
+    {"id": "requires_item_not_a_string", "input": {"manifest": {"requires": ["ok", 3]}}, "expected": {"problems": ["requires[1]: must be a string, not 3"]}},
+    {
+      "id": "bad_requirements",
+      "description": "options, empty text, a bad operator, several lines and an unclosed extras list are refused",
+      "input": {"manifest": {"requires": ["", "--index-url https://evil.example", "-e .", "requests >>2", "two\nlines", "black[d"]}},
+      "expected": {"problems": [
+        "requires[0]: \"\" is not a package requirement (e.g. \"requests>=2.31\")",
+        "requires[1]: \"--index-url https://evil.example\" is not a package requirement (e.g. \"requests>=2.31\")",
+        "requires[2]: \"-e .\" is not a package requirement (e.g. \"requests>=2.31\")",
+        "requires[3]: \"requests >>2\" is not a package requirement (e.g. \"requests>=2.31\")",
+        "requires[4]: \"two\\nlines\" is not a package requirement (e.g. \"requests>=2.31\")",
+        "requires[5]: \"black[d\" is not a package requirement (e.g. \"requests>=2.31\")"
+      ]}
+    },
+    {
+      "id": "listed_twice",
+      "description": "names are compared normalised (PEP 503); the message shows the second spelling",
+      "input": {"manifest": {"requires": ["Foo_Bar>=1", "foo-bar<3"]}},
+      "expected": {"problems": ["requires[1]: package \"foo-bar\" is listed twice"]}
+    },
+    {"id": "bad_env", "input": {"manifest": {"env": "global"}}, "expected": {"problems": ["\"env\": \"global\" must be \"plugin\" or \"project\""]}},
+    {"id": "env_not_a_string", "input": {"manifest": {"env": true}}, "expected": {"problems": ["\"env\": true must be \"plugin\" or \"project\""]}},
+    {
+      "id": "all_problems_at_once",
+      "input": {"manifest": {"requires": ["ok", "-r x.txt"], "env": null}},
+      "expected": {"problems": [
+        "requires[1]: \"-r x.txt\" is not a package requirement (e.g. \"requests>=2.31\")",
+        "\"env\": null must be \"plugin\" or \"project\""
+      ]}
+    }
+  ]
+}

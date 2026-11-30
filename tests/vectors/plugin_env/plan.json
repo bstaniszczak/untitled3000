@@ -1,0 +1,51 @@
+{
+  "description": "What to do with a plugin's environments. Input: the spec (requires, lock_sha, pyproject_sha as in key.json), python (major.minor), existing = the plugin's environment folders (key → ready: its marker holds the key), private = whether it should have a private environment (env \"plugin\", or env \"project\" where the user chose a private one). Result: action \"none\" (nothing wanted: remove every folder), \"keep\" (the ready environment of the current key stays) or \"create\" (build key; a half-built folder of that key is rebuilt); remove = the other folders (sorted), deleted at once for none / keep, after a successful create for create. Keys: see key.json (0d684dd125ad6ea0 = requests>=2.31 + sqlparse on 3.15).",
+  "cases": [
+    {
+      "id": "first_install",
+      "input": {"requires": ["requests>=2.31", "sqlparse"], "lock_sha": "", "pyproject_sha": "", "python": "3.15", "existing": {}, "private": true},
+      "expected": {"action": "create", "key": "0d684dd125ad6ea0", "mode": "requires", "remove": []}
+    },
+    {
+      "id": "unchanged_update_keeps_it",
+      "input": {"requires": ["sqlparse", "requests>=2.31"], "lock_sha": "", "pyproject_sha": "", "python": "3.15", "existing": {"0d684dd125ad6ea0": true}, "private": true},
+      "expected": {"action": "keep", "key": "0d684dd125ad6ea0", "mode": "requires", "remove": []}
+    },
+    {
+      "id": "keep_and_drop_stale",
+      "input": {"requires": ["requests>=2.31", "sqlparse"], "lock_sha": "", "pyproject_sha": "", "python": "3.15", "existing": {"0d684dd125ad6ea0": true, "ffff000011112222": true, "aaaa000011112222": false}, "private": true},
+      "expected": {"action": "keep", "key": "0d684dd125ad6ea0", "mode": "requires", "remove": ["aaaa000011112222", "ffff000011112222"]}
+    },
+    {
+      "id": "requires_changed",
+      "input": {"requires": ["requests>=2.32", "sqlparse"], "lock_sha": "", "pyproject_sha": "", "python": "3.15", "existing": {"0d684dd125ad6ea0": true}, "private": true},
+      "expected": {"action": "create", "key": "ba08976037b7e8d4", "mode": "requires", "remove": ["0d684dd125ad6ea0"]}
+    },
+    {
+      "id": "half_built_is_rebuilt",
+      "input": {"requires": ["requests>=2.31", "sqlparse"], "lock_sha": "", "pyproject_sha": "", "python": "3.15", "existing": {"0d684dd125ad6ea0": false}, "private": true},
+      "expected": {"action": "create", "key": "0d684dd125ad6ea0", "mode": "requires", "remove": []}
+    },
+    {
+      "id": "lock_mode",
+      "input": {"requires": [], "lock_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "pyproject_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "python": "3.15", "existing": {"0d684dd125ad6ea0": true}, "private": true},
+      "expected": {"action": "create", "key": "40f6556edcc5d037", "mode": "lock", "remove": ["0d684dd125ad6ea0"]}
+    },
+    {
+      "id": "requirements_dropped",
+      "input": {"requires": [], "lock_sha": "", "pyproject_sha": "", "python": "3.15", "existing": {"0d684dd125ad6ea0": true}, "private": true},
+      "expected": {"action": "none", "key": "", "mode": "", "remove": ["0d684dd125ad6ea0"]}
+    },
+    {
+      "id": "no_requirements_no_folders",
+      "input": {"requires": [], "lock_sha": "", "pyproject_sha": "", "python": "3.15", "existing": {}, "private": true},
+      "expected": {"action": "none", "key": "", "mode": "", "remove": []}
+    },
+    {
+      "id": "not_private",
+      "description": "env \"project\" without the user's choice of a private environment: nothing private is kept",
+      "input": {"requires": ["requests>=2.31", "sqlparse"], "lock_sha": "", "pyproject_sha": "", "python": "3.15", "existing": {"0d684dd125ad6ea0": true}, "private": false},
+      "expected": {"action": "none", "key": "", "mode": "", "remove": ["0d684dd125ad6ea0"]}
+    }
+  ]
+}
