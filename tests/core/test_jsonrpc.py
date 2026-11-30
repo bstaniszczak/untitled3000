@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from untitled3000.services.lsp import jsonrpc as J
+from untitled3000.core import jsonrpc as J
 
 
 def frame(obj: object) -> bytes:

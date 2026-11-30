@@ -1,0 +1,12 @@
+{
+  "description": "Where a backend with env \"project\" runs: \"local\", \"wsl\" (the project is inside a WSL distribution), \"docker\" (a container of the project's compose setup) or null (no project Python). In order: project.json \"python\" → project.json \"docker\": {\"service\"} → a .venv / venv in the project → a compose file.",
+  "cases": [
+    {"id": "venv_local", "input": {"in_wsl": false, "python_configured": false, "docker_service": "", "has_venv": true, "compose_present": false}, "expected": "local"},
+    {"id": "venv_wsl", "input": {"in_wsl": true, "python_configured": false, "docker_service": "", "has_venv": true, "compose_present": true}, "expected": "wsl"},
+    {"id": "configured_python_wins", "input": {"in_wsl": false, "python_configured": true, "docker_service": "web", "has_venv": false, "compose_present": true}, "expected": "local"},
+    {"id": "configured_python_in_wsl", "input": {"in_wsl": true, "python_configured": true, "docker_service": "", "has_venv": false, "compose_present": false}, "expected": "wsl"},
+    {"id": "docker_service_beats_venv", "input": {"in_wsl": false, "python_configured": false, "docker_service": "web", "has_venv": true, "compose_present": true}, "expected": "docker"},
+    {"id": "compose_without_venv", "input": {"in_wsl": true, "python_configured": false, "docker_service": "", "has_venv": false, "compose_present": true}, "expected": "docker"},
+    {"id": "nothing", "input": {"in_wsl": false, "python_configured": false, "docker_service": "", "has_venv": false, "compose_present": false}, "expected": null}
+  ]
+}

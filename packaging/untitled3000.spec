@@ -36,6 +36,9 @@ APP_NAME = "Untitled 3000"
 datas = [
     (str(SRC / "untitled3000" / "data"), "untitled3000/data"),
     (str(ROOT / "docs"), "docs"),
+    # plugin backends: the runner folder is run as a script by another Python
+    # (services/plugin_backend.runner_dir), so it must exist as plain .py files
+    (str(SRC / "untitled3000" / "api" / "backend_runtime"), "untitled3000/api/backend_runtime"),
 ]
 # Help: What's New reads it next to docs/ (offline): <bundle>/CHANGELOG.md
 if (ROOT / "CHANGELOG.md").is_file():

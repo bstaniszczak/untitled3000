@@ -255,6 +255,17 @@ status bar says so once, and the details (with the Python traceback) are in
 that fails while starting is marked *failed* until you reload or re-enable it. Disable it
 if it keeps getting in the way.
 
+Some plugins run part of their work in a **separate process** (a *backend*: a database
+driver, a CAD kernel, the project's own Python). If it hangs or crashes, the editor keeps
+working: the plugin's request fails or times out and the process is restarted; its output
+is in the Plugins log (`backend <name>: …`). After three crashes within a minute it is left
+stopped and the status bar says so — **Plugins: Restart Plugin Backend…** starts it again
+(it also helps when one seems stuck). A backend of a plugin that uses the project's Python
+needs one: `"python"` in `.untitled/project.json`, a `.venv` / `venv` in the project, or a
+running container of the project's Docker setup (`"docker": {"service": …}` in
+`project.json`, or its compose file) — the editor never installs one. A project inside WSL
+uses the Python of its distribution.
+
 ## Settings
 
 | Setting | Default | Meaning |

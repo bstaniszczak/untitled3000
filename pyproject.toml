@@ -50,6 +50,8 @@ src = ["src", "tests"]
 # tests/fixtures/docker_sample: a sample Django project that runs inside a container;
 # docs/tutorial: the tutorial's Django project (data; it has a ruff warning on purpose)
 extend-exclude = ["spikes", "tests/fixtures/docker_sample", "docs/tutorial"]
+# runs in a foreign Python (a plugin backend's environment, the project's interpreter): 3.10+
+per-file-target-version = { "src/untitled3000/api/backend_runtime/*.py" = "py310", "tests/plugin_fixtures/*/backend/*.py" = "py310" }
 
 [tool.ruff.format]
 # ruff also formats code blocks in Markdown: the docs' examples are hand-aligned on purpose
@@ -63,6 +65,11 @@ pythonVersion = "3.15"
 include = ["src", "tests"]
 exclude = ["tests/fixtures/docker_sample", "docs/tutorial"]  # Django samples (data)
 typeCheckingMode = "standard"
+
+# the plugin backend runner runs in a foreign Python (3.10+): checked against 3.10
+[[tool.basedpyright.executionEnvironments]]
+root = "src/untitled3000/api/backend_runtime"
+pythonVersion = "3.10"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]  # docs/tutorial (the tutorial's Django project) has its own tests

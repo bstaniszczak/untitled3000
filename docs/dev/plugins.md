@@ -87,6 +87,7 @@ manifest still loads in an older editor.
 | `requires` | no | Python packages the plugin needs: PEP 508 requirements (`["requests>=2.31", "psycopg[binary]>=3.2"]`), each package once; no options (`-e`, `--index-url`). See [Python packages](#python-packages-requires-env) |
 | `env` | no | where `requires` come from: `"plugin"` (default) = a private environment the editor creates at install time; `"project"` = the project's own environment |
 | `web` | no | options of your [web views](#web-views-api-120) (API 1.2.0): `{"wasm": true}` lets your pages compile WebAssembly (adds `'wasm-unsafe-eval'` to their CSP; default `false`) |
+| `backends` | no | `{"<name>": {"module": "backend.server", "envs": ["plugin", "project"]}}` — modules that run as [plugin backends](plugin-backends.md) in their own Python process (API 1.2.0); `envs` default `["plugin"]`. Their package is skipped by the import check below |
 | `contributes.commands` | no | `[{id, title, description, kind, when}]` — `kind` = `window` (default) / `text` / `application`; no `title` = hidden from the palette |
 | `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
 | `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`) |
@@ -656,6 +657,27 @@ of those uses has an API now (editor 0.3.0, `"min_editor_version": "0.3.0"`):
 | `scroll(view, "lines", n, line)` | Ctrl-E / Ctrl-Y | `view.scroll_lines(n)` (negative: up), then keep the cursor on screen: `first, last = view.visible_lines()`, `min(max(line, first), last)` |
 | `scroll(view, "half" / "page", n, line)` | Ctrl-D / U (half a page), Ctrl-F / B (a page minus 2) | `page = view.page_lines()`, `delta = n * max(page // 2, 1)` (or `max(page - 2, 1)`), `target = view.shift_line(line, delta)`, `view.scroll_lines(delta)`, then clamp `target` to `view.visible_lines()` — see [scrolling](#scrolling-by-lines-api-110) |
 | `diagnostics(…)`, `watch_raw_keys(…)`, `GUARD_LOG` | *Vim: Diagnose*, `debug_keys` | not in the API (diagnostics of editor internals); keep them optional or report the plugin's own state |
+
+### Backends (API 1.2.0)
+
+`ctx.backend(name="main", *, module=None, env="plugin", args=(), restart=True) ->
+api.Backend` runs a module of your plugin in **its own Python process** — your private
+environment (`env="plugin"`) or the project's interpreter (`env="project"`, also inside WSL
+or the project's Docker container) — and talks to it with JSON-RPC: `await
+backend.request(method, params, timeout=…, on_progress=…)`, `backend.notify(…)`,
+`backend.on_notification(…)`, `cancel_all()`, `await stop()`. Use it for libraries that
+must not run in the editor's process (database drivers, CAD kernels, the project's Django):
+a hang times out, a crash is restarted, the editor keeps working. The module defines
+`setup(server)` and registers handlers with `@server.method("name")`; it runs under the
+editor's stdlib-only runner (Python ≥ 3.10). Declare it in `plugin.json`
+(`"backends": {"main": {"module": "backend.server", "envs": ["plugin"]}}`): its package may
+then import anything without the import warning. The whole story — protocol, lifecycle,
+errors, transports — is in **[Plugin backends](plugin-backends.md)**.
+
+```python
+backend = ctx.backend("main")
+ctx.run_async(backend.request("query", {"sql": sql}, timeout=60), on_done=show_rows)
+```
 
 ## Imports (v1)
 

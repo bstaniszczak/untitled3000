@@ -823,6 +823,22 @@ class PluginRuntime(api.PluginContext):
     ) -> api.WebSurface:
         return self.host.ui.web.create(self, pane_id, title=title, entry=entry, placement=placement)
 
+    # -- API 1.2: backends
+    def backend(
+        self,
+        name: str = "main",
+        *,
+        module: str | None = None,
+        env: api.BackendEnv = "plugin",
+        args: Sequence[str] = (),
+        restart: bool = True,
+    ) -> api.Backend:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        return self.host.backends.backend(
+            self, name, module=module, env=env, args=args, restart=restart
+        )
+
     # -- editor side -------------------------------------------------------------------------
     def add_site_packages(self, info: EnvInfo) -> None:
         """A ready private environment's site-packages (and its ``.pth`` entries) on

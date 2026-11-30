@@ -1,0 +1,551 @@
+{
+  "description": "A JSON-RPC 2.0 endpoint: ids, correlation, cancellation and error objects. Each case is a list of steps run on one fresh endpoint; the result is one output per step. Steps: {\"op\": \"request\", method, params?} → {\"id\": the new id, \"sent\": [messages]}; \"notify\" (method, params?), \"respond\" (id, result), \"error\" (id, code, message, data?), \"cancel\" (id) → {\"sent\": [messages]}; \"receive\" (messages: JSON values, each sent as one frame) → {\"events\": [...], \"sent\": [...]}; \"pending\" → {\"pending\": [[id, method], ...]}. Events: {\"type\": \"request\"|\"notification\", id?, method, params}, {\"type\": \"response\", id, method, result}, {\"type\": \"error\", id, method, code, message, data}, {\"type\": \"protocol_error\", \"error\": code} (unknown_id, not_jsonrpc, invalid_id, error_without_id, empty_batch). Outgoing request ids are 1, 2, 3 …; a message without params has no \"params\" member; the response to a cancelled request is dropped without an event.",
+  "cases": [
+    {
+      "id": "request_and_response",
+      "input": {
+        "steps": [
+          {
+            "op": "request",
+            "method": "echo",
+            "params": {
+              "x": 1
+            }
+          },
+          {
+            "op": "request",
+            "method": "ping"
+          },
+          {
+            "op": "pending"
+          },
+          {
+            "op": "receive",
+            "messages": [
+              {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "result": "pong"
+              }
+            ]
+          },
+          {
+            "op": "receive",
+            "messages": [
+              {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                  "x": 1
+                }
+              }
+            ]
+          },
+          {
+            "op": "pending"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": 1,
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "echo",
+              "params": {
+                "x": 1
+              }
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "method": "ping"
+            }
+          ]
+        },
+        {
+          "pending": [
+            [
+              1,
+              "echo"
+            ],
+            [
+              2,
+              "ping"
+            ]
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "response",
+              "id": 2,
+              "method": "ping",
+              "result": "pong"
+            }
+          ],
+          "sent": []
+        },
+        {
+          "events": [
+            {
+              "type": "response",
+              "id": 1,
+              "method": "echo",
+              "result": {
+                "x": 1
+              }
+            }
+          ],
+          "sent": []
+        },
+        {
+          "pending": []
+        }
+      ]
+    },
+    {
+      "id": "error_response",
+      "input": {
+        "steps": [
+          {
+            "op": "request",
+            "method": "boom"
+          },
+          {
+            "op": "receive",
+            "messages": [
+              {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "error": {
+                  "code": -32000,
+                  "message": "ValueError: bad",
+                  "data": {
+                    "type": "ValueError"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": 1,
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "boom"
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "error",
+              "id": 1,
+              "method": "boom",
+              "code": -32000,
+              "message": "ValueError: bad",
+              "data": {
+                "type": "ValueError"
+              }
+            }
+          ],
+          "sent": []
+        }
+      ]
+    },
+    {
+      "id": "malformed_error_object",
+      "description": "an error object without an integer code becomes an internal error (-32603)",
+      "input": {
+        "steps": [
+          {
+            "op": "request",
+            "method": "a"
+          },
+          {
+            "op": "receive",
+            "messages": [
+              {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "error": {
+                  "code": "x",
+                  "message": "m"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": 1,
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "a"
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "error",
+              "id": 1,
+              "method": "a",
+              "code": -32603,
+              "message": "m",
+              "data": null
+            }
+          ],
+          "sent": []
+        }
+      ]
+    },
+    {
+      "id": "cancel_sends_cancel_request_and_drops_late_response",
+      "input": {
+        "steps": [
+          {
+            "op": "request",
+            "method": "slow",
+            "params": [
+              5
+            ]
+          },
+          {
+            "op": "cancel",
+            "id": 1
+          },
+          {
+            "op": "cancel",
+            "id": 1
+          },
+          {
+            "op": "receive",
+            "messages": [
+              {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "error": {
+                  "code": -32800,
+                  "message": "cancelled"
+                }
+              }
+            ]
+          },
+          {
+            "op": "pending"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": 1,
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "slow",
+              "params": [
+                5
+              ]
+            }
+          ]
+        },
+        {
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "method": "$/cancelRequest",
+              "params": {
+                "id": 1
+              }
+            }
+          ]
+        },
+        {
+          "sent": []
+        },
+        {
+          "events": [],
+          "sent": []
+        },
+        {
+          "pending": []
+        }
+      ]
+    },
+    {
+      "id": "unknown_response_id",
+      "input": {
+        "steps": [
+          {
+            "op": "receive",
+            "messages": [
+              {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "result": 1
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "events": [
+            {
+              "type": "protocol_error",
+              "error": "unknown_id"
+            }
+          ],
+          "sent": []
+        }
+      ]
+    },
+    {
+      "id": "notifications_and_progress",
+      "description": "plugin backends stream progress as $/progress notifications",
+      "input": {
+        "steps": [
+          {
+            "op": "notify",
+            "method": "$/shutdown"
+          },
+          {
+            "op": "notify",
+            "method": "log",
+            "params": {
+              "line": "a"
+            }
+          },
+          {
+            "op": "receive",
+            "messages": [
+              {
+                "jsonrpc": "2.0",
+                "method": "$/progress",
+                "params": {
+                  "id": 3,
+                  "value": {
+                    "rows": 10
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "$/ready"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "method": "$/shutdown"
+            }
+          ]
+        },
+        {
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "method": "log",
+              "params": {
+                "line": "a"
+              }
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "notification",
+              "method": "$/progress",
+              "params": {
+                "id": 3,
+                "value": {
+                  "rows": 10
+                }
+              }
+            },
+            {
+              "type": "notification",
+              "method": "$/ready",
+              "params": null
+            }
+          ],
+          "sent": []
+        }
+      ]
+    },
+    {
+      "id": "peer_requests_and_answers",
+      "input": {
+        "steps": [
+          {
+            "op": "receive",
+            "messages": [
+              {
+                "jsonrpc": "2.0",
+                "id": "s1",
+                "method": "ask",
+                "params": [
+                  1
+                ]
+              }
+            ]
+          },
+          {
+            "op": "respond",
+            "id": "s1",
+            "result": [
+              2
+            ]
+          },
+          {
+            "op": "error",
+            "id": 7,
+            "code": -32601,
+            "message": "method not found: x"
+          },
+          {
+            "op": "error",
+            "id": 8,
+            "code": -32000,
+            "message": "m",
+            "data": {
+              "traceback": "t"
+            }
+          }
+        ]
+      },
+      "expected": [
+        {
+          "events": [
+            {
+              "type": "request",
+              "id": "s1",
+              "method": "ask",
+              "params": [
+                1
+              ]
+            }
+          ],
+          "sent": []
+        },
+        {
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "id": "s1",
+              "result": [
+                2
+              ]
+            }
+          ]
+        },
+        {
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "id": 7,
+              "error": {
+                "code": -32601,
+                "message": "method not found: x"
+              }
+            }
+          ]
+        },
+        {
+          "sent": [
+            {
+              "jsonrpc": "2.0",
+              "id": 8,
+              "error": {
+                "code": -32000,
+                "message": "m",
+                "data": {
+                  "traceback": "t"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "malformed_messages",
+      "input": {
+        "steps": [
+          {
+            "op": "receive",
+            "messages": [
+              [],
+              "hello",
+              {
+                "jsonrpc": "2.0",
+                "id": true,
+                "method": "m"
+              },
+              {
+                "jsonrpc": "2.0",
+                "error": {
+                  "code": 1,
+                  "message": "x"
+                }
+              },
+              {
+                "jsonrpc": "2.0"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "events": [
+            {
+              "type": "protocol_error",
+              "error": "empty_batch"
+            },
+            {
+              "type": "protocol_error",
+              "error": "not_jsonrpc"
+            },
+            {
+              "type": "protocol_error",
+              "error": "invalid_id"
+            },
+            {
+              "type": "protocol_error",
+              "error": "error_without_id"
+            },
+            {
+              "type": "protocol_error",
+              "error": "not_jsonrpc"
+            }
+          ],
+          "sent": []
+        }
+      ]
+    }
+  ]
+}

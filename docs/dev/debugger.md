@@ -12,7 +12,7 @@ below. The UI ("UI side" below) builds on the `DebugManager` API.
 | `core/breakpoints.py` | `Breakpoint` (0-based line, condition, hit condition, log message, enabled + session state), `FunctionBreakpoint`, `BreakpointStatus`, `BreakpointStore` (per project: add / toggle / update / `shift` on edits / `rename_path` / `apply_status` / JSON) |
 | `core/watches.py` | `Watch`, `WatchList` (expressions; results are session state, kept by the UI) |
 | `core/launch.py` | `.untitled/launch.json`: `LaunchConfig`, `parse_launch` / `load_launch_file` (validation with line/col), `default_configs`, `starter_text`, `${…}` `substitute` / `resolve` |
-| `services/dap/protocol.py` | sans-IO DAP endpoint: `seq` / `request_seq` correlation, `DapError` (formatted `body.error`), events, reverse requests. Reuses `FrameParser` / `encode_frame` from `services/lsp/jsonrpc.py` (same `Content-Length` framing) |
+| `services/dap/protocol.py` | sans-IO DAP endpoint: `seq` / `request_seq` correlation, `DapError` (formatted `body.error`), events, reverse requests. Reuses `FrameParser` / `encode_frame` from `core/jsonrpc.py` (same `Content-Length` framing) |
 | `services/dap/types.py` | `TypedDict`s for the DAP subset we use (1-based lines) |
 | `services/dap/models.py` | frozen result dataclasses (`Thread`, `StackFrame`, `StackPage`, `Scope`, `Variable`, `EvaluateResult`, `ExceptionFilter`, `ExceptionInfo`, `Completion`, `Source`) + conversion from DAP (to **0-based** lines/columns) |
 | `services/dap/python.py` | interpreter lookup for the debuggee, `debuggee_env` (swap the editor's venv for the project's) |

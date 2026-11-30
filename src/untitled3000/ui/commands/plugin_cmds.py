@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from untitled3000.core.commands import CommandContext, CommandSet
 
 if TYPE_CHECKING:
+    from untitled3000.services.plugin_backend import PluginBackend
     from untitled3000.services.plugin_manager import UpdateInfo
     from untitled3000.ui.plugins.host import PluginHost, PluginRecord
 
@@ -622,6 +623,43 @@ def reload(ctx: CommandContext, name: str | None = None) -> None:
         ctx.window.set_status_message(f"Reloaded {rec.title}")
     else:
         ctx.window.show_error(f"{rec.title}: {rec.error or rec.state} (Plugins: Show Log)")
+
+
+@commands.command("plugins.restart_backend", title="Plugins: Restart Plugin Backend…")
+def restart_backend(
+    ctx: CommandContext, plugin: str | None = None, name: str | None = None
+) -> None:
+    """Stop a plugin backend — the separate process in which a plugin runs a database driver
+    or another library — and start it again: after it was given up (it crashed three times
+    within a minute) or when it hangs. Lists the backends of the running plugins
+    (`plugin` / `name` pick one directly)."""
+    host = _host(ctx)
+    found = [b for b in host.backends.backends(plugin) if name is None or b.name == name]
+    if not found:
+        ctx.window.set_status_message("No plugin backend is running")
+        return
+
+    def restart(b: PluginBackend) -> None:
+        rec = host.records.get(b.key.plugin)
+        title = rec.title if rec is not None else b.key.plugin
+        ctx.window.set_status_message(f"Restarting the backend {b.name!r} of {title}…")
+        b.restart()
+
+    if len(found) == 1 and (plugin is not None or name is not None):
+        restart(found[0])
+        return
+    from untitled3000.ui.palette import QuickItem
+
+    items = []
+    for b in found:
+        rec = host.records.get(b.key.plugin)
+        title = rec.title if rec is not None else b.key.plugin
+        state = "given up" if b.gave_up else b.state
+        hint = " · ".join(p for p in (state, f"env {b.spec.env}", b.key.root) if p)
+        items.append(QuickItem(f"{title}: {b.name}", hint, b))
+    ctx.window.quick_panel().show(
+        items, lambda it: restart(it.payload), placeholder="Restart plugin backend…"
+    )
 
 
 @commands.command("plugins.show_log", title="Plugins: Show Log")

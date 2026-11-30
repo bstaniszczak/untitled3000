@@ -48,6 +48,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+# -- API 1.2: backends
+from untitled3000.api.backend import (
+    Backend,
+    BackendCrashed,
+    BackendEnv,
+    BackendError,
+    BackendState,
+)
 from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
 
@@ -59,6 +67,11 @@ __all__ = [
     "MAX_MESSAGE_BYTES",
     "MAX_STATE_BYTES",
     "VERSION",
+    "Backend",
+    "BackendCrashed",
+    "BackendEnv",
+    "BackendError",
+    "BackendState",
     "CaretStyle",
     "CommandContext",
     "CommandKind",
@@ -890,6 +903,38 @@ class PluginContext(abc.ABC):
         * The returned :class:`WebSurface` stands for the pane in every window: ``post``
           reaches each window's page, ``on_message`` hears all of them, the state is one
           value (kept in the window's session)."""
+
+    # -- API 1.2: backends
+    @abc.abstractmethod
+    def backend(
+        self,
+        name: str = "main",
+        *,
+        module: str | None = None,
+        env: BackendEnv = "plugin",
+        args: Sequence[str] = (),
+        restart: bool = True,
+    ) -> Backend:
+        """A **plugin backend**: ``module`` of your plugin (``"backend.server"``, relative to
+        the plugin folder; it defines ``setup(server)``) run in its own Python process and
+        spoken to with JSON-RPC (:class:`~untitled3000.api.backend.Backend`). Added to the
+        plugin's subscriptions (stopped when the plugin stops). Added in API 1.2.0; guide:
+        ``docs/dev/plugin-backends.md``.
+
+        * ``env``: ``"plugin"`` — the plugin's private environment (``requires`` in
+          ``plugin.json``; a plugin without packages: the editor's Python); ``"project"``
+          — the active window's project interpreter (``project.json`` ``"python"``, else
+          its ``.venv`` / ``venv``; never installed). A project in WSL or a Docker
+          container runs it there.
+        * ``module`` may be left out when ``plugin.json`` declares the backend
+          (``"backends": {"<name>": {"module": …, "envs": […]}}``); a declared backend
+          must be asked for with its module and one of its ``envs`` (``ValueError``).
+        * ``args``: extra command line arguments (``server.args`` in the backend).
+          ``restart``: restart it after a crash (default).
+        * One backend per (plugin, ``name``, project): asking again returns the same
+          handle; asking with other arguments raises ``ValueError``. Nothing starts until
+          the first request.
+        """
 
 
 # -- module-level command decorator ---------------------------------------------------------

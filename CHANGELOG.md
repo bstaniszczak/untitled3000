@@ -62,6 +62,37 @@ minor versions may still change settings, commands and the plugin API.
     strict CSP blocks the network and `eval`.
   - Manifest: `"web": {"wasm": true}` lets a plugin's pages compile WebAssembly
     (`'wasm-unsafe-eval'`).
+- **Plugin backends**: a plugin can run part of its work — a database driver, a CAD kernel,
+  the project's Django — in a separate Python process. A backend that hangs or crashes
+  never freezes or kills the editor: requests time out, the process is restarted (after
+  three crashes within a minute it is left stopped; the new command **Plugins: Restart
+  Plugin Backend…** starts it again), and its output goes to the Plugins log. A backend
+  runs in the plugin's own environment or in the project's Python (`project.json`
+  `"python"`, else its `.venv` / `venv` — never installed by the editor), also inside the
+  project's WSL distribution or the container of its Docker / compose setup
+  ([Plugin backends](https://github.com/mstaniszczak/untitled3000/blob/main/docs/dev/plugin-backends.md)).
+- **Plugin API 1.2.0** (additive) — plugin backends:
+  - `PluginContext.backend(name: str = "main", *, module: str | None = None, env:
+    BackendEnv = "plugin", args: Sequence[str] = (), restart: bool = True) -> Backend` —
+    one backend per plugin, name and project (added to `ctx.subscriptions`); `module` may
+    be left out when `plugin.json` declares the backend. Bad arguments raise `ValueError` /
+    `TypeError`.
+  - `Backend` (`untitled3000.api.backend`): `async request(method: str, params: Any = None,
+    *, timeout: float | None = None, on_progress: Callable[[Any], None] | None = None) ->
+    Any`, `notify(method, params=None) -> None`, `on_notification(method, fn) ->
+    Disposable`, `on_state(fn) -> Disposable`, `cancel_all() -> None`, `async stop() ->
+    None`, `name`, `state: BackendState` (`Literal["starting", "ready", "crashed",
+    "stopped"]`); `BackendEnv = Literal["plugin", "project"]`.
+  - `BackendError(code: int, message: str, data: Any = None)` and `BackendCrashed`
+    (a `BackendError`); codes `HANDLER_ERROR`, `METHOD_NOT_FOUND`, `REQUEST_CANCELLED`,
+    `BACKEND_CRASHED`, `BACKEND_STOPPED`, `START_FAILED`. A timeout raises `TimeoutError`
+    (the request is cancelled in the backend).
+  - The backend's side: the editor's stdlib-only runner (Python ≥ 3.10) imports the
+    plugin's module and calls `setup(server)`: `@server.method(name)` (sync or async
+    handlers), `server.notify`, `server.progress`, `server.cancelled()`, `server.log`,
+    `server.on_shutdown`, `server.Error`; JSON-RPC 2.0 with LSP framing on stdin / stdout.
+  - `plugin.json`: optional `"backends": {"<name>": {"module": "…", "envs": ["plugin",
+    "project"]}}`; a declared backend's package is not checked by the plugin import rule.
 
 ### Changed
 - *Go to Definition* / *Declaration* / *Type Definition* / *Implementation* drop a

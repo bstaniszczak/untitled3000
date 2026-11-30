@@ -553,6 +553,22 @@ def plugin_manifest_web(inp: dict[str, Any]) -> Any:
     return {"wasm": m.web_wasm, "warnings": list(m.warnings)}
 
 
+def plugin_manifest_backends(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import ManifestError, parse_manifest
+
+    try:
+        m = parse_manifest({"name": "p", "version": "1.0.0", "entry": "m:f", **inp["manifest"]})
+    except ManifestError as e:
+        return {"problems": e.problems}
+    return {
+        "backends": [
+            {"name": b.name, "module": b.module, "envs": list(b.envs), "package": b.package}
+            for b in m.backends
+        ],
+        "warnings": list(m.warnings),
+    }
+
+
 def plugin_manifest_menu(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_manifest import MenuContribution, merge_menu, order_menus
 
@@ -1092,7 +1108,195 @@ def pane_layout_with_parts(inp: dict[str, Any]) -> Any:
     return with_parts(inp["text"], inp["parts"])
 
 
+# ------------------------------------------------------------------------------ jsonrpc
+
+_JSONRPC_ERRORS = {
+    "header block too long": "header_too_long",
+    "Content-Length": "bad_content_length",
+    "invalid JSON": "invalid_json",
+    "empty batch": "empty_batch",
+    "request with invalid id": "invalid_id",
+    "error response without id": "error_without_id",
+    "response for unknown id": "unknown_id",
+    "not a JSON-RPC message": "not_jsonrpc",
+}
+
+
+def jsonrpc_frames(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.jsonrpc import FrameParser, ProtocolError
+
+    parser = FrameParser()
+    out: list[Any] = []
+    for chunk in inp["chunks"]:
+        for body in parser.feed(chunk.encode("utf-8")):
+            if isinstance(body, ProtocolError):
+                out.append({"error": _code(body.message, _JSONRPC_ERRORS)})
+            else:
+                out.append(body)
+    return out
+
+
+def _jsonrpc_event(ev: Any) -> dict[str, Any]:
+    from untitled3000.core import jsonrpc as J
+
+    match ev:
+        case J.Request():
+            return {"type": "request", "id": ev.id, "method": ev.method, "params": ev.params}
+        case J.Notification():
+            return {"type": "notification", "method": ev.method, "params": ev.params}
+        case J.Response():
+            return {"type": "response", "id": ev.id, "method": ev.method, "result": ev.result}
+        case J.ErrorResponse():
+            e = ev.error
+            return {
+                "type": "error",
+                "id": ev.id,
+                "method": ev.method,
+                "code": e.code,
+                "message": e.message,
+                "data": e.data,
+            }
+        case _:
+            return {"type": "protocol_error", "error": _code(ev.message, _JSONRPC_ERRORS)}
+
+
+def jsonrpc_session(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import jsonrpc as J
+
+    conn = J.Connection()
+
+    def sent() -> list[Any]:
+        out = J.FrameParser().feed(conn.data_to_send())
+        assert not any(isinstance(x, J.ProtocolError) for x in out)
+        return out
+
+    results: list[Any] = []
+    for step in inp["steps"]:
+        op = step["op"]
+        if op == "request":
+            rid = conn.send_request(step["method"], step.get("params"))
+            results.append({"id": rid, "sent": sent()})
+        elif op == "notify":
+            conn.send_notification(step["method"], step.get("params"))
+            results.append({"sent": sent()})
+        elif op == "respond":
+            conn.send_response(step["id"], step["result"])
+            results.append({"sent": sent()})
+        elif op == "error":
+            conn.send_error(step["id"], step["code"], step["message"], step.get("data"))
+            results.append({"sent": sent()})
+        elif op == "cancel":
+            conn.cancel(step["id"])
+            results.append({"sent": sent()})
+        elif op == "receive":
+            data = b"".join(J.encode_frame(m) for m in step["messages"])
+            events = [_jsonrpc_event(e) for e in conn.receive(data)]
+            results.append({"events": events, "sent": sent()})
+        elif op == "pending":
+            results.append({"pending": [[k, v] for k, v in conn.pending_requests.items()]})
+        else:
+            raise AssertionError(f"unknown op {op!r}")
+    return results
+
+
+# ------------------------------------------------------------------------------ plugin_backend
+
+
+def plugin_backend_after_crash(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import after_crash
+
+    extra = {k: inp[k] for k in ("max_crashes", "window", "backoff") if k in inp}
+    d = after_crash(inp["crashes"], inp["now"], **extra)
+    return {"crashes": list(d.crashes), "delay": d.delay}
+
+
+def plugin_backend_argv(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import runner_argv
+
+    return runner_argv(
+        inp["python"],
+        inp["runner"],
+        plugin_dir=inp["plugin_dir"],
+        module=inp["module"],
+        name=inp["name"],
+        args=inp.get("args", []),
+    )
+
+
+_BACKEND_ARGS_ERRORS = {
+    "backend name": "bad_name",
+    "env must be": "bad_env",
+    "args must be": "bad_args",
+    "restart must be": "bad_restart",
+    "give module": "module_required",
+    "must be a module name": "bad_module",
+    "declares module": "module_mismatch",
+    "allows env": "env_not_allowed",
+}
+
+
+def plugin_backend_check(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import check_backend
+    from untitled3000.core.plugin_manifest import BackendContribution
+
+    declared = [
+        BackendContribution(d["name"], d["module"], tuple(d["envs"])) for d in inp["declared"]
+    ]
+    try:
+        r = check_backend(
+            inp["name"], inp["module"], inp["env"], inp["args"], inp["restart"], declared
+        )
+    except (ValueError, TypeError) as e:
+        return {"error": _code(str(e), _BACKEND_ARGS_ERRORS)}
+    return {
+        "name": r.name,
+        "module": r.module,
+        "env": r.env,
+        "args": list(r.args),
+        "restart": r.restart,
+    }
+
+
+def plugin_backend_project_python(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import project_python, python_candidates
+
+    c = project_python(
+        inp["root"],
+        inp["configured"],
+        files=set(inp["files"]),
+        dirs=set(inp["dirs"]),
+        windows=inp["windows"],
+    )
+    return {
+        "path": c.path,
+        "command": c.command,
+        "source": c.source,
+        "error": c.error,
+        "candidates": python_candidates(inp["root"], inp["configured"], windows=inp["windows"]),
+    }
+
+
+def plugin_backend_transport(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import backend_transport
+
+    return backend_transport(**inp)
+
+
+def plugin_backend_copy(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import content_hash, copy_target
+
+    return copy_target(inp["plugin"], content_hash((p, d) for p, d in inp["files"]))
+
+
 ADAPTERS: dict[str, Adapter] = {
+    "plugin_backend/transport": plugin_backend_transport,
+    "plugin_backend/copy": plugin_backend_copy,
+    "plugin_backend/after_crash": plugin_backend_after_crash,
+    "plugin_backend/argv": plugin_backend_argv,
+    "plugin_backend/check": plugin_backend_check,
+    "plugin_backend/project_python": plugin_backend_project_python,
+    "jsonrpc/frames": jsonrpc_frames,
+    "jsonrpc/session": jsonrpc_session,
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
     "patch_lines/find": patch_lines_find,
@@ -1135,6 +1339,7 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_manifest/menu": plugin_manifest_menu,
     "plugin_manifest/environment": plugin_manifest_environment,
     "plugin_manifest/web": plugin_manifest_web,
+    "plugin_manifest/backends": plugin_manifest_backends,
     "plugin_env/requirement": plugin_env_requirement,
     "plugin_env/key": plugin_env_key,
     "plugin_env/plan": plugin_env_plan,

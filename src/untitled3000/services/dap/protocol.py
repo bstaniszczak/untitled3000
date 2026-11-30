@@ -1,7 +1,7 @@
 """Sans-IO Debug Adapter Protocol endpoint (the client side).
 
 DAP shares the ``Content-Length`` base framing with LSP (reused from
-:mod:`untitled3000.services.lsp.jsonrpc`: :func:`encode_frame` / :class:`FrameParser`), but
+:mod:`untitled3000.core.jsonrpc`: :func:`encode_frame` / :class:`FrameParser`), but
 its messages are not JSON-RPC::
 
     {"seq": 3, "type": "request",  "command": "next", "arguments": {...}}
@@ -29,8 +29,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, TypeGuard
 
-from untitled3000.services.lsp.jsonrpc import FrameParser, encode_frame
-from untitled3000.services.lsp.jsonrpc import ProtocolError as _JsonRpcProtocolError
+from untitled3000.core.jsonrpc import FrameParser, encode_frame
+from untitled3000.core.jsonrpc import ProtocolError as _JsonRpcProtocolError
 
 type JsonValue = Any
 

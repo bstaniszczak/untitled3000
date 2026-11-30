@@ -1,0 +1,68 @@
+{
+  "description": "plugin.json \"backends\" (API 1.2.0): {\"<name>\": {\"module\": \"backend.server\", \"envs\": [\"plugin\", \"project\"]}} — out-of-process plugin backends. A valid manifest → {backends: [{name, module, envs, package}] in the order written (envs default [\"plugin\"]; package: the module's first part), warnings}; an invalid one → problems: every problem found, in order, with its message. The other manifest keys of each case are always valid: name \"p\", version \"1.0.0\", entry \"m:f\".",
+  "cases": [
+    {"id": "none", "input": {"manifest": {}}, "expected": {"backends": [], "warnings": []}},
+    {
+      "id": "two_backends",
+      "input": {
+        "manifest": {
+          "backends": {
+            "main": {"module": "backend.server"},
+            "django": {"module": "dj_backend", "envs": ["project", "plugin"]}
+          }
+        }
+      },
+      "expected": {
+        "backends": [
+          {"name": "main", "module": "backend.server", "envs": ["plugin"], "package": "backend"},
+          {"name": "django", "module": "dj_backend", "envs": ["project", "plugin"], "package": "dj_backend"}
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "id": "unknown_key_is_a_warning",
+      "input": {"manifest": {"backends": {"main": {"module": "b", "python": "3.12"}}}},
+      "expected": {
+        "backends": [{"name": "main", "module": "b", "envs": ["plugin"], "package": "b"}],
+        "warnings": ["backends[\"main\"]: unknown key \"python\" ignored"]
+      }
+    },
+    {
+      "id": "not_an_object",
+      "input": {"manifest": {"backends": ["main"]}},
+      "expected": {"problems": ["\"backends\" must be an object, not [\"main\"]"]}
+    },
+    {
+      "id": "bad_entries",
+      "input": {
+        "manifest": {
+          "backends": {
+            "Main": {"module": "b"},
+            "a": "b.server",
+            "b": {},
+            "c": {"module": "b-server"},
+            "d": {"module": 3},
+            "e": {"module": "b", "envs": []},
+            "f": {"module": "b", "envs": ["docker"]},
+            "g": {"module": "b", "envs": ["plugin", "plugin"]},
+            "h": {"module": "b", "envs": "plugin"}
+          }
+        }
+      },
+      "expected": {
+        "problems": [
+          "backends[\"Main\"]: the name must be lower case letters, digits and _ (starting with a letter)",
+          "backends[\"a\"]: must be an object with a \"module\"",
+          "backends[\"b\"]: must be an object with a \"module\"",
+          "backends[\"c\"]: \"module\": \"b-server\" must be a module name like \"backend.server\"",
+          "backends[\"d\"]: \"module\": 3 must be a module name like \"backend.server\"",
+          "backends[\"e\"]: \"envs\" must be a non-empty list of \"plugin\" and / or \"project\", not []",
+          "backends[\"f\"]: \"envs\" must be a non-empty list of \"plugin\" and / or \"project\", not [\"docker\"]",
+          "backends[\"g\"]: \"envs\" must be a non-empty list of \"plugin\" and / or \"project\", not [\"plugin\", \"plugin\"]",
+          "backends[\"h\"]: \"envs\" must be a non-empty list of \"plugin\" and / or \"project\", not \"plugin\""
+        ]
+      }
+    }
+  ]
+}

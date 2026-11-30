@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     from untitled3000.core.save_participants import SaveLimits
     from untitled3000.ui.app import Application
     from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.plugins.backends import PluginBackendsUI
     from untitled3000.ui.plugins.envs import PluginEnvsUI
     from untitled3000.ui.plugins.manager import PluginManagerUI
     from untitled3000.ui.plugins.providers import (
@@ -151,6 +152,7 @@ class PluginHost:
         self.started = False
         self._manager: PluginManagerUI | None = None
         self._envs: PluginEnvsUI | None = None
+        self._backends: PluginBackendsUI | None = None
         self._resume: set[str] = set()  # were running before their environment went missing
         self._providers: ProviderRegistry | None = None  # hover / definition (API 1.2.0)
         from untitled3000.ui.plugins.plugin_ui import PluginUI
@@ -174,6 +176,15 @@ class PluginHost:
 
             self._envs = PluginEnvsUI(self)
         return self._envs
+
+    @property
+    def backends(self) -> PluginBackendsUI:
+        """The plugins' backend processes (API 1.2.0; created on first use)."""
+        if self._backends is None:
+            from untitled3000.ui.plugins.backends import PluginBackendsUI
+
+            self._backends = PluginBackendsUI(self)
+        return self._backends
 
     # == startup =================================================================================
     def start(self, *, defer: bool = True) -> None:
@@ -234,6 +245,8 @@ class PluginHost:
         for rec in list(self.records.values()):
             if rec.state == "active":
                 self.deactivate(rec.name)
+        if self._backends is not None:
+            self._backends.shutdown()  # their processes are gone before the loop stops
         for d in self._bus:
             d.dispose()
         self._bus = []
@@ -437,7 +450,8 @@ class PluginHost:
         if not rec.builtin:
             from untitled3000.core.plugin_imports import scan_plugin  # ast: only when needed
 
-            for f in scan_plugin(rec.path, own=self._env_modules(rec)):
+            backends = [b.package for b in rec.manifest.backends]
+            for f in scan_plugin(rec.path, own=self._env_modules(rec), skip=backends):
                 self.log.write(
                     rec.name,
                     "warning",
