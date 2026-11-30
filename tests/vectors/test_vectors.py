@@ -963,6 +963,50 @@ def view_scroll_clamp_line(inp: dict[str, Any]) -> Any:
     return clamp_line(inp["line"], inp["count"])
 
 
+# ------------------------------------------------------------------------------ secrets
+
+
+def secrets_naming(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.secrets_naming import SecretNameError, secret_name
+
+    try:
+        n = secret_name(inp["plugin"], inp["key"])
+    except SecretNameError as e:
+        return {"error": e.code}
+    return {
+        "windows_target": n.target,
+        "windows_user": n.account,
+        "macos_service": n.service,
+        "macos_account": n.account,
+        "linux_schema": "org.untitled3000.Secret",
+        "linux_attributes": n.attributes,
+        "label": n.label,
+    }
+
+
+def secrets_value(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.secrets_naming import check_value
+
+    rep = inp.get("repeat")
+    value = rep["text"] * rep["times"] if rep is not None else inp["value"]
+    code = check_value(value)
+    return None if code is None else {"error": code}
+
+
+def secrets_index(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import secrets_naming as sn
+
+    index = sn.parse_index(inp["file"])
+    for op in inp["ops"]:
+        if "add" in op:
+            index = sn.index_add(index, sn.secret_name(*op["add"]))
+        elif "remove" in op:
+            index = sn.index_remove(index, sn.secret_name(*op["remove"]))
+        else:
+            index = sn.index_drop_plugin(index, op["drop"])
+    return sn.dump_index(index)
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -1039,6 +1083,9 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_context/keys": plugin_context_keys,
     "view_scroll/first_row": view_scroll_first_row,
     "view_scroll/clamp_line": view_scroll_clamp_line,
+    "secrets/naming": secrets_naming,
+    "secrets/value": secrets_value,
+    "secrets/index": secrets_index,
 }
 
 
