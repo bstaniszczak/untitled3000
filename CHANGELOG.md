@@ -17,6 +17,9 @@ minor versions may still change settings, commands and the plugin API.
   languages). A built-in server you don't want: `"enabled": false`. Lists, strings and
   `null` still replace the lower layers' value. Plugins see the same merged values from
   `ctx.settings.get`.
+- **A lone comma in a settings, keymap or project file** (`[,]`, `{,}`, `[1,,]`) is an
+  error at that comma, as the settings check already said; the file used to load as if the
+  comma were not there. A trailing comma after the last element stays fine.
 - **macOS and Linux: closing a window with a terminal, a Markdown preview or the
   documentation** could crash the editor: a message from the page that arrived after its
   web view was destroyed reached freed memory. The page's message handler is now removed
