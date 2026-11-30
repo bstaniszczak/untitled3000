@@ -80,37 +80,65 @@ def _named(ctx: CommandContext, name: str) -> PluginRecord | None:
 # -- the manager ------------------------------------------------------------------------------
 @commands.command("plugins.install_from_url", title="Plugins: Install from URL…")
 def install_from_url(
-    ctx: CommandContext, url: str | None = None, ref: str | None = None, branch: str | None = None
+    ctx: CommandContext,
+    url: str | None = None,
+    ref: str | None = None,
+    branch: str | None = None,
+    path: str | None = None,
+    prefix: str | None = None,
 ) -> None:
     """Install a plugin from a git repository: at its newest version tag (`v1.2.3`) unless
-    you give a tag (`ref`) or a `branch`; type `<url> <tag>` or `<url> branch:<name>` in the
-    prompt. Without git, GitHub / GitLab repositories (and `.zip` URLs) are downloaded as an
-    archive. The plugin is checked before it is enabled; nothing is left behind on failure."""
-    from untitled3000.services.plugin_manager import parse_install_spec
+    you give a tag (`ref`) or a `branch`. A plugin in a folder of a repository of several
+    plugins (a monorepo): `path` = the folder, its version tags are `<folder>/v1.2.3`
+    (another `prefix` if needed). In the prompt type `<url>`, `<url> <tag>`,
+    `<url> branch:<name>`, `<url> path:<folder> [tag:<tag>]` or `<url>#<folder>`. Without
+    git, GitHub / GitLab repositories (and `.zip` URLs) are downloaded as an archive. The
+    plugin is checked before it is enabled; nothing is left behind on failure."""
+    from untitled3000.core.plugin_source import (
+        SpecError,
+        default_prefix,
+        full_tag,
+        normalize_subdir,
+        parse_spec,
+    )
 
-    kind = None
-    if url is None:
+    text = url
+    if text is None:
         from untitled3000.ui import dialogs
 
         def check(text: str) -> str:
-            return "" if text.strip() else "Type the URL of the plugin's git repository"
+            try:
+                parse_spec(text)
+            except SpecError as e:
+                msg = str(e)
+                return msg[:1].upper() + msg[1:]
+            return ""
 
         text = dialogs.ask_name(
             ctx.window,
             "Plugin repository (git URL or local path); optionally a tag after a space, "
-            "or branch:<name>.\nPlugins run with the editor's full rights — install only "
-            "code you trust.",
+            "or branch:<name>.\nA plugin in a folder of a repository of several plugins: "
+            "<url>#<folder> or <url> path:<folder> [tag:<tag>].\nPlugins run with the "
+            "editor's full rights — install only code you trust.",
             "https://github.com/",
             check,
         )
         if text is None:
             return
-        url, ref, kind = parse_install_spec(text)
-    elif branch:
-        ref, kind = branch, "branch"
+    try:
+        spec = parse_spec(text)  # the arguments path / prefix / ref / branch win over it
+        subdir = normalize_subdir(path) if path is not None else spec.subdir
+    except SpecError as e:
+        ctx.window.show_error(f"Install from URL: {e}")
+        return
+    if prefix is None:
+        prefix = spec.tag_prefix if path is None else default_prefix(subdir)
+    to_ref, kind = spec.ref, spec.kind
+    if branch:
+        to_ref, kind = branch, "branch"
     elif ref:
-        kind = "tag"
-    _host(ctx).manager.install(url, ref=ref, kind=kind)
+        to_ref, kind = full_tag(ref, prefix), "tag"
+    _host(ctx).manager.install(spec.url, ref=to_ref, kind=kind, subdir=subdir, tag_prefix=prefix)
 
 
 @commands.command("plugins.list", title="Plugins: Manage Installed Plugins")

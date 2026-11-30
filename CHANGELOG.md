@@ -8,6 +8,21 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Plugins from a repository of several plugins** (a monorepo, like
+  [untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins)):
+  *Plugins: Install from URL…* accepts `<url>#<folder>` and `<url> path:<folder>`
+  (with `tag:` / `branch:` as before; `prefix:` for unusual tag names). Each plugin has its
+  own version tags `<folder>/vX.Y.Z`; the editor fetches only that folder at that tag (a
+  minimal clone per plugin; without git the tag's zip archive) and installs it like any
+  other plugin. Updates and update checks look only at that plugin's tags.
+
+### Changed
+- **`plugins.json`** (contract, additive): an installed plugin's record may have `subdir`
+  (its folder in a monorepo), `tag_prefix` (its tags are `<tag_prefix><version>`), `commit`
+  (the installed commit) and `pinned`; they are written only when set, so today's records
+  stay as they are. **Install spec**: the new forms above; today's forms are unchanged.
+
 ## [0.2.4] - 2026-11-30
 
 ### Fixed

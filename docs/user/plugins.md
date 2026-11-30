@@ -29,10 +29,18 @@ per plugin, each with its own README, changelog and version tags (`<plugin>/vX.Y
 
 `black_format` and `isort_format` run the tool of your project (its version and
 configuration), also inside WSL, and change only the lines that differ, in one undo step.
-`vim` needs editor 0.2.0 or newer. Formatting **on save** and installing
-a plugin straight from that repository with **Plugins: Install from URL…** come with the
-next editor version (the repository's README describes it); until then the repository's
-README explains how to install a plugin by hand.
+`vim` needs editor 0.2.0 or newer. Install one with **Plugins: Install from URL…** and the
+repository's URL followed by `#` and the plugin's folder:
+
+```
+https://github.com/mstaniszczak/untitled3000-plugins#vim
+https://github.com/mstaniszczak/untitled3000-plugins#black_format
+https://github.com/mstaniszczak/untitled3000-plugins#isort_format
+```
+
+That installs the plugin's newest version (its tags are `vim/v0.1.0`, `vim/v0.2.0` …); add
+a tag for a given version: `https://github.com/mstaniszczak/untitled3000-plugins#vim v0.1.0`.
+Formatting **on save** comes with a later version of `black_format` / `isort_format`.
 
 ## Installing
 
@@ -41,8 +49,13 @@ README explains how to install a plugin by hand.
 | You type | Installs |
 |---|---|
 | `https://github.com/someone/plugin` | the newest version tag (`v1.4.0`), pre-releases skipped |
-| `https://github.com/someone/plugin v1.2.0` | exactly that tag |
+| `https://github.com/someone/plugin v1.2.0` | exactly that tag (also `tag:v1.2.0`) |
 | `https://github.com/someone/plugin branch:main` | the branch (it moves — only when you want the latest work) |
+| `https://github.com/someone/plugins#vim` | the plugin in folder `vim` of a repository of several plugins, at its newest tag `vim/vX.Y.Z` |
+| `https://github.com/someone/plugins path:vim` | the same, written out (`path:tools/vim` for a deeper folder; the tags are still `vim/…`) |
+| `https://github.com/someone/plugins#vim tag:v0.1.0` | that plugin at its tag `vim/v0.1.0` (writing `tag:vim/v0.1.0` works too) |
+| `https://github.com/someone/plugins#vim branch:main` | that plugin from a branch |
+| `… prefix:vim-` | the plugin's tags have another prefix (`vim-v1.0.0`); rarely needed |
 | `D:\work\my-plugin` or `file:///D:/work/my-plugin` | a local repository (same rules) |
 | `https://example.com/plugin-1.0.0.zip` | a zip archive (no updates) |
 
@@ -53,12 +66,19 @@ needs, that its code is there) and only then moves it to
 reason in the status bar and nothing is left behind. Without git, GitHub and GitLab
 repositories are downloaded as a zip archive of the tag instead.
 
+**Repositories of several plugins** (a *monorepo*, like ours): each plugin is a folder named
+after the plugin, with its own version tags `<folder>/vX.Y.Z`. The editor fetches only that
+plugin's folder at that plugin's tag (a separate, minimal clone per plugin) and puts its
+contents into `plugins\<name>\` like any other plugin, so plugins of one repository can be
+at different versions and are updated one by one.
+
 A new plugin's commands appear at once; its code runs only when you first use one of them
 (or when a file of the syntax it is for is opened), so plugins don't slow down the start of
 the editor.
 
 The installed list is `%APPDATA%\Untitled3000\plugins.json` (name, source URL, the tag or
-branch it is pinned to, version, enabled).
+branch it is installed from, version, enabled; for a plugin of a monorepo also its folder
+`subdir` and tag prefix `tag_prefix`; the installed `commit`; `pinned` when you pinned it).
 
 ## Managing
 

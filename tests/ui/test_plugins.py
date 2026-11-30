@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import wx
 
-from tests.plugin_helpers import GIT, PluginRepo, isolated_git_env
+from tests.plugin_helpers import GIT, MonoRepo, PluginRepo, isolated_git_env
 from tests.ui.conftest import pump
 from untitled3000.core.settings import parse_settings_object
 from untitled3000.ui.plugins import decor
@@ -180,6 +180,27 @@ def test_install_and_use_a_plugin(host: Any, u3k: Any, repo: PluginRepo, tmp_pat
     # enable again: contributions back, code only on first use
     assert u3k.run_command("plugins.enable", {"name": "sample_tools"})
     assert "sample_tools.insert_greeting" in reg and SAMPLE not in sys.modules
+
+
+def test_install_a_monorepo_plugin(host: Any, u3k: Any, tmp_path: Path) -> None:
+    mono = MonoRepo(tmp_path / "mono")
+    mono.publish("sample_tools", "1.0.0")
+    mono.publish("boom", "1.0.0")
+    assert u3k.run_command("plugins.install_from_url", {"url": f"{mono.url}#sample_tools"})
+    mgr = host.manager
+    assert pump(lambda: not mgr.busy, timeout=30), status(u3k)
+    entry = host.store.get("sample_tools")
+    assert entry is not None and (entry.ref, entry.subdir, entry.tag_prefix) == (
+        "sample_tools/v1.0.0",
+        "sample_tools",
+        "sample_tools/",
+    )
+    assert "boom" not in host.records
+    assert "Installed Sample Tools 1.0.0 (tag v1.0.0)" in status(u3k)
+    assert (host.records["sample_tools"].path / "plugin.json").is_file()
+    view = u3k.new_file()
+    assert u3k.run_command("sample_tools.insert_greeting")
+    assert view.GetText() == "Hello, world!"
 
 
 def test_update_notice_and_update(host: Any, u3k: Any, repo: PluginRepo) -> None:

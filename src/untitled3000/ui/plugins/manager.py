@@ -14,6 +14,7 @@ from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.async_bridge import run_async
+from untitled3000.core.plugin_source import short_tag
 from untitled3000.core.plugin_store import InstalledPlugin, RefKind
 from untitled3000.services.plugin_manager import InstallResult, PluginManager, UpdateInfo
 
@@ -97,15 +98,19 @@ class PluginManagerUI:
         *,
         ref: str | None = None,
         kind: RefKind | None = None,
+        subdir: str = "",
+        tag_prefix: str | None = None,
         then: Callable[[InstallResult], None] | None = None,
     ) -> bool:
-        self._status(f"Installing a plugin from {url}…", timeout=0)
+        where = f"{url}#{subdir}" if subdir else url
+        self._status(f"Installing a plugin from {where}…", timeout=0)
 
         def done(result: InstallResult) -> None:
             rec = self.host.add_user_plugin(result.entry)
             for w in result.warnings:
                 self.host.log.write(result.entry.name, "warning", w)
-            pinned = f"{result.entry.ref_kind} {result.entry.ref}" if result.entry.ref else "zip"
+            e = result.entry
+            pinned = f"{e.ref_kind} {short_tag(e.ref, e.tag_prefix)}" if e.ref else "zip"
             note = " — warnings in Plugins: Show Log" if result.warnings else ""
             if rec.state in ("inactive", "active"):
                 self._status(f"Installed {rec.title} {rec.version} ({pinned}){note}", timeout=8)
@@ -114,7 +119,8 @@ class PluginManagerUI:
             if then is not None:
                 then(result)
 
-        return self._run(url, self.service.install(url, ref=ref, kind=kind), done, "Plugin install")
+        coro = self.service.install(url, ref=ref, kind=kind, subdir=subdir, tag_prefix=tag_prefix)
+        return self._run(where, coro, done, "Plugin install")
 
     # -- update ----------------------------------------------------------------------------
     def update(self, names: list[str], *, then: Callable[[], None] | None = None) -> None:
