@@ -222,7 +222,7 @@ class ReviewPane(wx.Panel):
             p = self.frame.panes.pane("review")
             if p.IsOk():
                 p.Caption(title)
-                self.frame.panes.mgr.Update()
+                self.frame.panes.update()
 
     def state_changed(self) -> None:
         """The window's forge state changed (opened, current branch's PR, threads …)."""

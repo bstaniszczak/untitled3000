@@ -9,6 +9,9 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Fixed
+- **Closing a window while a code review operation runs** (creating a pull request, a
+  merge …) could crash the editor when the answer arrived (it showed the Code Review pane
+  on a window being destroyed).
 - **Settings whose value is an object merge across the layers**, as the documentation of
   the terminal profiles always said: `files.associations` in a project adds to your user
   associations, and `lsp.servers` in your settings changes only the fields you write —

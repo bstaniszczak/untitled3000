@@ -798,7 +798,7 @@ class MainFrame(wx.Frame):
             self.files_pane.set_content(None)
             self.sidebar = None
         self.panes.pane("files").Caption("Files")
-        self.panes.mgr.Update()
+        self.panes.update()
         self.project_root = None
         self.app.settings_loader.set_project_file(None)
         self.app.settings_problems.project_changed()
@@ -1061,6 +1061,8 @@ class MainFrame(wx.Frame):
 
     def after_layout_change(self) -> None:
         """Pane shown/hidden/closed or a perspective loaded: re-sync pane contents."""
+        if self._closing:
+            return  # a late answer after the window began closing: its panes are going
         self._sync_minimap()
         self._sync_outline()
         if self.panes.is_shown("problems"):

@@ -973,7 +973,7 @@ class DebugBridge:
                 p.Show(True)
                 changed = True
         if changed:
-            pm.mgr.Update()
+            pm.update()
             self.frame.after_layout_change()
 
     def _on_pane_close(self, evt: Any) -> None:
@@ -1674,7 +1674,7 @@ class DebugBridge:
                 p.Show(False)
                 changed = True
         if changed:
-            pm.mgr.Update()
+            pm.update()
             self.frame.after_layout_change()
 
     def after_layout_change(self) -> None:

@@ -284,5 +284,5 @@ def toggle_debug_panes(ctx: CommandContext) -> None:
         if p.IsOk():
             p.Show(show)
         w.debug.pane_toggled(n, show)
-    w.panes.mgr.Update()
+    w.panes.update()
     w.after_layout_change()

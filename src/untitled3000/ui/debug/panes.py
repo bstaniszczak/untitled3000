@@ -883,7 +883,7 @@ class DebugPanes:
         )
         for spec, window in specs:
             frame.panes.add(spec, window, update=False)
-        frame.panes.mgr.Update()
+        frame.panes.update()
         self.by_name: dict[str, _Pane | ConsolePane] = {s.name: w for s, w in specs}
 
     def all(self) -> list[Any]:

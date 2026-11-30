@@ -70,7 +70,7 @@ class ProjectOpener:
         frame.app.recent_projects.add(root)
         frame.panes.pane("files").Caption(display_name(root))
         frame.files_pane.set_loading(display_name(root))
-        frame.panes.mgr.Update()
+        frame.panes.update()
         frame.SetTitle(f"{display_name(root)} — Untitled 3000")
         self._generation += 1
         gen = self._generation

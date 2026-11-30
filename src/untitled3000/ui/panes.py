@@ -50,6 +50,7 @@ class PaneSpec:
 
 class PaneManager:
     def __init__(self, frame: wx.Frame, center: wx.Window) -> None:
+        self.closed = False  # uninit() ran: the frame is going
         self.mgr = aui.AuiManager(
             frame,
             aui.AUI_MGR_ALLOW_FLOATING
@@ -62,10 +63,10 @@ class PaneManager:
         self.mgr.AddPane(center, aui.AuiPaneInfo().Name("editor").CenterPane().PaneBorder(False))
         self._default_perspective: str | None = None  # built-in
         self.global_default: str | None = None  # user's default (no-project window)
-        self.mgr.Update()
+        self.update()
 
     def add(self, spec: PaneSpec, window: wx.Window, *, update: bool = True) -> None:
-        """Register a pane; ``update=False`` when adding several (call ``mgr.Update()``)."""
+        """Register a pane; ``update=False`` when adding several (then call :meth:`update`)."""
         info = (
             aui.AuiPaneInfo()
             .Name(spec.name)
@@ -87,7 +88,7 @@ class PaneManager:
         self.specs[spec.name] = spec
         self.mgr.AddPane(window, info)
         if update:
-            self.mgr.Update()
+            self.update()
 
     def pane(self, name: str) -> aui.AuiPaneInfo:
         return self.mgr.GetPane(name)
@@ -100,7 +101,7 @@ class PaneManager:
         p = self.pane(name)
         if p.IsOk() and p.IsShown() != show:
             p.Show(show)
-            self.mgr.Update()
+            self.update()
 
     def toggle(self, name: str) -> None:
         self.show(name, not self.is_shown(name))
@@ -134,7 +135,7 @@ class PaneManager:
         # never lose the editor area
         self.mgr.GetPane("editor").Show()
         self.keep_floating_on_screen(update=False)
-        self.mgr.Update()
+        self.update()
 
     def keep_floating_on_screen(self, *, update: bool = True) -> list[str]:
         """Move floating panes whose title bar is on no connected monitor onto the primary
@@ -166,7 +167,7 @@ class PaneManager:
         if moved:
             log.info("floating panes moved back on screen: %s", ", ".join(moved))
             if update:
-                self.mgr.Update()
+                self.update()
         return moved
 
     # -- theme ------------------------------------------------------------------------------
@@ -191,10 +192,18 @@ class PaneManager:
         art.SetMetric(aui.AUI_DOCKART_SASH_SIZE, 4)
         art.SetMetric(aui.AUI_DOCKART_PANE_BORDER_SIZE, 0)
         art.SetMetric(aui.AUI_DOCKART_GRADIENT_TYPE, aui.AUI_GRADIENT_NONE)
-        self.mgr.Update()
+        self.update()
 
     def uninit(self) -> None:
+        self.closed = True
         self.mgr.UnInit()
+
+    def update(self) -> None:
+        """``mgr.Update()``, but not once the frame is closing: a late answer (a code review
+        operation that finished after the window began closing) showed a pane on an
+        uninitialised manager and crashed (macOS, in wxAuiManager::Update)."""
+        if not self.closed:
+            self.mgr.Update()
 
 
 def _float_size(spec: PaneSpec) -> tuple[int, int]:
