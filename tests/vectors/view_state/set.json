@@ -1,0 +1,108 @@
+{
+  "description": "Replacing one plugin's entry in a tab's plugin_state: {states, plugin, obj} → {states: the new mapping} or {error: not_a_plugin_name | not_an_object}. {} removes the plugin's entry; the other plugins' entries are kept.",
+  "cases": [
+    {
+      "id": "first",
+      "input": {
+        "states": {},
+        "plugin": "sql_client",
+        "obj": {
+          "connection": "dev"
+        }
+      },
+      "expected": {
+        "states": {
+          "sql_client": {
+            "connection": "dev"
+          }
+        }
+      }
+    },
+    {
+      "id": "replace_own",
+      "input": {
+        "states": {
+          "sql_client": {
+            "connection": "dev"
+          },
+          "vim": {
+            "mode": "n"
+          }
+        },
+        "plugin": "sql_client",
+        "obj": {
+          "connection": "prod"
+        }
+      },
+      "expected": {
+        "states": {
+          "sql_client": {
+            "connection": "prod"
+          },
+          "vim": {
+            "mode": "n"
+          }
+        }
+      }
+    },
+    {
+      "id": "empty_removes",
+      "input": {
+        "states": {
+          "sql_client": {
+            "connection": "dev"
+          },
+          "vim": {
+            "mode": "n"
+          }
+        },
+        "plugin": "sql_client",
+        "obj": {}
+      },
+      "expected": {
+        "states": {
+          "vim": {
+            "mode": "n"
+          }
+        }
+      }
+    },
+    {
+      "id": "empty_without_entry",
+      "input": {
+        "states": {},
+        "plugin": "vim",
+        "obj": {}
+      },
+      "expected": {
+        "states": {}
+      }
+    },
+    {
+      "id": "bad_plugin_name",
+      "input": {
+        "states": {},
+        "plugin": "Bad-Name",
+        "obj": {
+          "a": 1
+        }
+      },
+      "expected": {
+        "error": "not_a_plugin_name"
+      }
+    },
+    {
+      "id": "not_an_object",
+      "input": {
+        "states": {},
+        "plugin": "vim",
+        "obj": [
+          1
+        ]
+      },
+      "expected": {
+        "error": "not_an_object"
+      }
+    }
+  ]
+}

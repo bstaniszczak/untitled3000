@@ -1108,6 +1108,40 @@ def pane_layout_with_parts(inp: dict[str, Any]) -> Any:
     return with_parts(inp["text"], inp["parts"])
 
 
+# ------------------------------------------------------------------------------ view_state
+
+_VIEW_STATE_ERRORS = {
+    "must be a dict": "not_an_object",
+    "larger than": "too_large",
+    "not a plugin name": "not_a_plugin_name",
+}
+
+
+def view_state_check(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_state import MAX_STATE_BYTES, check_state
+
+    limit = inp["max_bytes"] if inp["max_bytes"] is not None else MAX_STATE_BYTES
+    try:
+        return {"state": check_state(inp["obj"], max_bytes=limit)}
+    except (TypeError, ValueError) as e:
+        return {"error": _code(str(e), _VIEW_STATE_ERRORS)}
+
+
+def view_state_set(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_state import set_state
+
+    try:
+        return {"states": set_state(inp["states"], inp["plugin"], inp["obj"])}
+    except (TypeError, ValueError) as e:
+        return {"error": _code(str(e), _VIEW_STATE_ERRORS)}
+
+
+def view_state_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_state import parse_states
+
+    return parse_states(inp["raw"])
+
+
 # ------------------------------------------------------------------------------ jsonrpc
 
 _JSONRPC_ERRORS = {
@@ -1438,6 +1472,9 @@ ADAPTERS: dict[str, Adapter] = {
     "webview/editor_keys": webview_editor_keys,
     "pane_layout/parts": pane_layout_parts,
     "pane_layout/with_parts": pane_layout_with_parts,
+    "view_state/check": view_state_check,
+    "view_state/set": view_state_set,
+    "view_state/parse": view_state_parse,
     "secrets/naming": secrets_naming,
     "secrets/value": secrets_value,
     "secrets/index": secrets_index,

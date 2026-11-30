@@ -1,0 +1,88 @@
+{
+  "description": "A tab's \"plugin_state\" read from session.json (tolerant): raw → the states kept. Dropped: a raw value that is not an object, keys that are not plugin names (lower case letters, digits, _; starting with a letter; at most 64), values that are not objects, empty objects.",
+  "cases": [
+    {
+      "id": "missing",
+      "input": {
+        "raw": null
+      },
+      "expected": {}
+    },
+    {
+      "id": "not_an_object",
+      "input": {
+        "raw": [
+          1,
+          2
+        ]
+      },
+      "expected": {}
+    },
+    {
+      "id": "kept",
+      "input": {
+        "raw": {
+          "sql_client": {
+            "connection": "dev"
+          },
+          "vim": {
+            "mode": "n"
+          }
+        }
+      },
+      "expected": {
+        "sql_client": {
+          "connection": "dev"
+        },
+        "vim": {
+          "mode": "n"
+        }
+      }
+    },
+    {
+      "id": "bad_names_dropped",
+      "input": {
+        "raw": {
+          "Sql": {
+            "a": 1
+          },
+          "1x": {
+            "a": 1
+          },
+          "": {
+            "a": 1
+          },
+          "ok": {
+            "a": 1
+          }
+        }
+      },
+      "expected": {
+        "ok": {
+          "a": 1
+        }
+      }
+    },
+    {
+      "id": "bad_values_dropped",
+      "input": {
+        "raw": {
+          "a": [
+            1
+          ],
+          "b": "x",
+          "c": null,
+          "d": {},
+          "e": {
+            "k": 1
+          }
+        }
+      },
+      "expected": {
+        "e": {
+          "k": 1
+        }
+      }
+    }
+  ]
+}
