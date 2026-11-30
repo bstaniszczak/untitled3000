@@ -221,6 +221,7 @@ class MainFrame(wx.Frame):
         self._review_text = ""
         self._status_widths: list[int] = []
         self._status_fitted: list[int] = []  # what SetStatusWidths got
+        self._status_refit_pending = False
         self.status = self.CreateStatusBar(self.ext.status.count())
         self.ext.status.attach(
             self.status,
@@ -1012,18 +1013,29 @@ class MainFrame(wx.Frame):
         self._status_widths = widths  # as asked for; the bar may get them narrower
         self._fit_status_widths()
 
-    def _fit_status_widths(self) -> None:
+    def _fit_status_widths(self, *, follow_up: bool = True) -> None:
         """Give the requested widths to the bar so that the message field (status messages,
         errors, the chord prompt) keeps room in a narrow window; the bar's own spacing
-        (field gaps, size grip) is measured from the laid-out fields (core/status_layout)."""
+        (field gaps, borders, size grip) is measured from the message field's drawn width
+        (core/status_layout). Where the native bar lays the fields out only after it has
+        processed the change, one more fit runs once events have been handled."""
         bar = self.status
+        before = self._status_fitted
         self._status_fitted = fit_bar(
             self._status_widths,
             bar.GetClientSize().width,
-            lambda: [bar.GetFieldRect(i).width for i in range(bar.GetFieldsCount())],
+            lambda: bar.GetFieldRect(0).width,
             bar.SetStatusWidths,
             self._status_fitted,
         )
+        if follow_up and self._status_fitted != before and not self._status_refit_pending:
+            self._status_refit_pending = True
+            wx.CallAfter(self._refit_status_widths)
+
+    def _refit_status_widths(self) -> None:
+        self._status_refit_pending = False
+        if self:  # the window may be gone
+            self._fit_status_widths(follow_up=False)  # one follow-up, never a chain
 
     def _on_status_size(self, evt: wx.SizeEvent) -> None:
         evt.Skip()

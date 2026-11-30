@@ -254,7 +254,9 @@ def test_status_message_field_keeps_room_in_a_narrow_window(frame: Any) -> None:
     frame.SendSizeEvent()
     frame._apply_status_widths()
     bar = frame.status
-    # the drawn width: the bar's own field gaps / size grip are accounted for too
+    # the drawn width: the bar's own field gaps / size grip are accounted for too (after
+    # the follow-up fit, for a native bar that lays the fields out a little later)
+    pump(lambda: bar.GetFieldRect(0).width >= MIN_MESSAGE, timeout=1)
     assert bar.GetFieldRect(0).width >= MIN_MESSAGE, frame._status_fitted
     assert frame._status_widths[0] == -1  # the requested widths are kept as they were
     frame.SetSize((2400, 860))

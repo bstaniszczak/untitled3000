@@ -8,9 +8,11 @@ fields (proportionally, not below ``floor``) until the message field has ``min_m
 pixels; a window too narrow even for that gets the floors.
 
 The native status bar spends space that is not in the widths: a gap / border around every
-field and the size grip (about 150 px with 13 fields on Windows, less on macOS).
-:func:`measure_overhead` reads it from the laid-out bar (the fields' rectangles against its
-client width) and :func:`fit_widths` takes it as ``overhead``.
+field and the size grip (about 270 px with 14 fields on Windows 11, less on macOS), and
+how it is spread differs per platform (on Windows the last field reaches under the grip,
+so the fields' rectangles do not show it). :func:`measure_overhead` reads it from the
+message field alone: what the bar was given minus what the message field is drawn with;
+:func:`fit_widths` takes it as ``overhead``.
 """
 
 from __future__ import annotations
@@ -55,31 +57,32 @@ def fit_widths(
     return out
 
 
-def measure_overhead(client_width: int, rect_widths: Sequence[int]) -> int:
-    """What a laid-out status bar spends besides its fields' widths: ``client_width`` minus
-    the fields' rectangle widths (``GetFieldRect(i).width``; a field squeezed to nothing or
-    collapsed has a negative one, which counts its border too). Never negative. It depends
-    on the number of fields, not on their widths. Exact once the fields fit the bar; while
-    the fixed fields overflow it, it comes out too small by the overflow — fit again with
-    the new measurement (:func:`fit_bar` does)."""
-    return max(0, client_width - sum(rect_widths))
+def measure_overhead(available: int, widths: Sequence[int], message_width: int) -> int:
+    """What a laid-out status bar spends besides its fields' widths: ``available`` minus
+    the fixed ``widths`` it has (``SetStatusWidths``) minus the message field's drawn width
+    (``GetFieldRect(0).width``). Never negative. Exact while the message field has room;
+    while the fixed fields overflow the bar the message field is clipped, so it comes out
+    too small — fit again with a new measurement (:func:`fit_bar` does)."""
+    fixed = sum(w for w in widths[1:] if w > 0)
+    return max(0, available - fixed - message_width)
 
 
 def fit_bar(
     requested: Sequence[int],
     available: int,
-    rects: Callable[[], Sequence[int]],
+    message_width: Callable[[], int],
     apply: Callable[[list[int]], None],
     current: Sequence[int],
 ) -> list[int]:
     """Fit ``requested`` into a bar ``available`` px wide and ``apply`` the result when it
-    differs from ``current`` (what the bar has now). ``rects()`` reads the laid-out fields'
-    rectangle widths for :func:`measure_overhead`; a measurement taken while the fields
-    overflowed is too small, so a changed result is fitted once more with a new
-    measurement (two passes converge; the third is a safety net). Returns what the bar has."""
+    differs from ``current`` (what the bar has now; empty: not set yet). ``message_width()``
+    reads the message field's drawn width for :func:`measure_overhead`. A measurement taken
+    while the fields overflowed is too small, so a changed result is measured and fitted
+    once more (two passes converge; the third is a safety net). Returns what the bar has."""
     have = list(current)
     for _ in range(3):
-        fitted = fit_widths(requested, available, overhead=measure_overhead(available, rects()))
+        overhead = measure_overhead(available, have, message_width()) if have else 0
+        fitted = fit_widths(requested, available, overhead=overhead)
         if fitted == have:
             break
         apply(fitted)

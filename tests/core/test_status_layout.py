@@ -44,27 +44,25 @@ def test_overhead_is_taken_off_the_available_width() -> None:
 
 
 def test_measure_overhead() -> None:
-    # every rectangle is its width minus a 4 px border; a collapsed / squeezed one is -4
-    assert measure_overhead(1000, [600 - 4, 300 - 4, -4]) == 1000 - 600 - 300 + 12
-    assert measure_overhead(100, [200]) == 0  # never negative
+    # given 1000 px, fixed fields of 300 + 200 (a collapsed one is 0), message drawn 340 px
+    assert measure_overhead(1000, [-1, 300, 0, 200], 340) == 160
+    assert measure_overhead(1000, [-1, 300, 800], 0) == 0  # overflowing: never negative
 
 
 class FakeBar:
-    """A native status bar as wx lays it out: a fixed field gets its width, the variable
-    one what is left after the fixed fields and the size grip (never less than 0); each
-    field's rectangle is that minus its border."""
+    """A native status bar as wx lays it out: the fixed fields get their widths, the message
+    field what is left after them, a gap per field and the size grip (never less than 0).
+    Where that overhead goes is the bar's business (on Windows the last field reaches under
+    the grip): only the message field's drawn width shows it."""
 
-    def __init__(self, client: int, border: int, grip: int, widths: list[int]) -> None:
-        self.client, self.border, self.grip = client, border, grip
+    def __init__(self, client: int, gap: int, grip: int, widths: list[int]) -> None:
+        self.client, self.gap, self.grip = client, gap, grip
         self.widths = list(widths)
         self.applied = 0
 
-    def allotted(self) -> list[int]:
-        fixed = [max(w, 0) for w in self.widths[1:]]
-        return [max(0, self.client - self.grip - sum(fixed)), *fixed]
-
-    def rects(self) -> list[int]:
-        return [a - self.border for a in self.allotted()]
+    def message_width(self) -> int:
+        fixed = sum(max(w, 0) for w in self.widths[1:])
+        return max(0, self.client - self.grip - self.gap * len(self.widths) - fixed)
 
     def apply(self, widths: list[int]) -> None:
         self.widths = list(widths)
@@ -72,21 +70,31 @@ class FakeBar:
 
 
 @pytest.mark.parametrize(
-    ("border", "grip"),
-    [(10, 20), (4, 0)],  # Windows 11: ~150 px with 14 fields; macOS: 4 px per field
+    ("gap", "grip"),
+    # Windows 11 (about 160 and 280 px of overhead with 14 fields); macOS: 4 px per field
+    [(10, 20), (18, 24), (4, 0)],
 )
-def test_fit_bar_leaves_the_message_field_its_room(border: int, grip: int) -> None:
-    bar = FakeBar(1270, border, grip, CROWDED)  # starts overflowing: the old behaviour
-    have = fit_bar(CROWDED, bar.client, bar.rects, bar.apply, CROWDED)
+@pytest.mark.parametrize("current", [CROWDED, []])  # overflowing already / not set yet
+def test_fit_bar_leaves_the_message_field_its_room(gap: int, grip: int, current: list[int]) -> None:
+    bar = FakeBar(1270, gap, grip, CROWDED)  # starts overflowing: the old behaviour
+    have = fit_bar(CROWDED, bar.client, bar.message_width, bar.apply, current)
     assert have == bar.widths
-    assert bar.rects()[0] >= MIN_MESSAGE  # the message field's drawn width
-    assert bar.applied <= 2
-    # nothing changes on the next size event
-    assert fit_bar(CROWDED, bar.client, bar.rects, bar.apply, have) == have
-    assert bar.applied <= 2
+    assert bar.message_width() >= MIN_MESSAGE  # the drawn width
+    assert bar.applied <= 3
+    # the next size event changes nothing
+    applied = bar.applied
+    assert fit_bar(CROWDED, bar.client, bar.message_width, bar.apply, have) == have
+    assert bar.applied == applied
+
+
+def test_fit_bar_too_narrow_settles_on_the_floors() -> None:
+    bar = FakeBar(600, 10, 20, CROWDED)
+    have = fit_bar(CROWDED, bar.client, bar.message_width, bar.apply, CROWDED)
+    assert have[1:] == [40, 40, 40, 40, 40, 40, 40, 40, 40, 0, 0, 0, 40]
+    assert fit_bar(CROWDED, bar.client, bar.message_width, bar.apply, have) == have
 
 
 def test_fit_bar_wide_window_keeps_the_widths() -> None:
     bar = FakeBar(2400, 10, 20, CROWDED)
-    assert fit_bar(CROWDED, bar.client, bar.rects, bar.apply, CROWDED) == CROWDED
+    assert fit_bar(CROWDED, bar.client, bar.message_width, bar.apply, CROWDED) == CROWDED
     assert bar.applied == 0
