@@ -1,0 +1,447 @@
+"""Preview providers and tab toolbars (API 1.2.0) without windows: argument checks, the
+registries, when a session hears what, toolbar values, the session field, the commands.
+
+With real windows and web views: ``test_plugin_previews.py`` (GUI, CI)."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from tests.plugin_helpers import FIXTURES
+from untitled3000 import api
+from untitled3000.core.async_bridge import ManualDispatcher
+from untitled3000.core.events import BufferClosed, BufferSaved, EventBus
+from untitled3000.core.session import ViewState
+from untitled3000.ui.editor.preview_registry import (
+    MARKDOWN,
+    PreviewProvider,
+    PreviewRegistry,
+)
+from untitled3000.ui.editor.toolbar_registry import TabToolbars
+from untitled3000.ui.plugins.plugin_ui import PluginUI
+from untitled3000.ui.plugins.previews import SessionDriver
+from untitled3000.ui.plugins.wx_api import PluginRuntime
+
+
+class FakeHost:
+    def __init__(self) -> None:
+        self.dispatcher = ManualDispatcher()
+        self.bus = EventBus(scheduler=self.dispatcher)
+        self.app = SimpleNamespace(
+            windows=[],
+            settings=SimpleNamespace(get=lambda k, d=None: d),
+            dispatcher=self.dispatcher,
+            bus=self.bus,
+        )
+        self.app.previews = PreviewRegistry(self.app)
+        self.app.tab_toolbars = TabToolbars(self.app)
+        self.ui = PluginUI(self)  # type: ignore[arg-type]
+        self.reports: list[tuple[str, BaseException | None]] = []
+
+    def report(self, rec: Any, message: str, exc: BaseException | None = None) -> None:
+        self.reports.append((message, exc))
+
+
+@pytest.fixture
+def plugin(tmp_path: Path) -> Path:
+    dest = tmp_path / "previewdemo"
+    shutil.copytree(FIXTURES / "previewdemo", dest)
+    return dest
+
+
+def runtime(host: FakeHost, path: Path, name: str = "previewdemo") -> PluginRuntime:
+    manifest = SimpleNamespace(version="1.0.0", web_wasm=False)
+    record = SimpleNamespace(name=name, manifest=manifest, path=path)
+    return PluginRuntime(host, record)  # type: ignore[arg-type]
+
+
+def _factory(view: Any, surface: Any) -> None:
+    return None
+
+
+class FakeController:
+    def __init__(self) -> None:
+        self.synced = 0
+        self.gone: list[str] = []
+        self.saves: list[int] = []
+        self.refreshed = 0
+        self.dead = False
+
+    def sync(self) -> None:
+        self.synced += 1
+
+    def provider_gone(self, provider: PreviewProvider) -> None:
+        self.gone.append(provider.key)
+
+    def entry_gone(self, entry: Any) -> None:
+        self.gone.append(entry.key)
+
+    def saved(self, buffer_id: int) -> None:
+        self.saves.append(buffer_id)
+
+    def refresh(self) -> None:
+        self.refreshed += 1
+
+    def alive(self) -> bool:
+        return not self.dead
+
+
+# -- preview providers ---------------------------------------------------------------------------
+def test_preview_provider_checks_its_arguments(plugin: Path) -> None:
+    host = FakeHost()
+    rt = runtime(host, plugin)
+    ok: dict[str, Any] = {"title": "Outline", "factory": _factory}
+    with pytest.raises(ValueError, match="provider id"):
+        rt.preview_provider("Bad-Id", **ok)
+    with pytest.raises(ValueError, match="title"):
+        rt.preview_provider("x", title=" ", factory=_factory)
+    with pytest.raises(TypeError, match="factory"):
+        rt.preview_provider("x", title="X", factory=None)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="web/ folder"):
+        rt.preview_provider("x", entry="main.py", **ok)
+    with pytest.raises(ValueError, match="does not exist"):
+        rt.preview_provider("x", entry="web/missing.html", **ok)
+    with pytest.raises(ValueError, match="placement"):
+        rt.preview_provider("x", placement="left", **ok)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="mode"):
+        rt.preview_provider("x", mode="sometimes", **ok)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="debounce_ms"):
+        rt.preview_provider("x", debounce_ms=0.5, **ok)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="globs"):
+        rt.preview_provider("x", globs="*.demo", **ok)  # type: ignore[arg-type]
+    d = rt.preview_provider("x", globs=["*.demo"], **ok)
+    assert isinstance(d, api.Disposable)
+    with pytest.raises(ValueError, match="exists already"):
+        rt.preview_provider("x", **ok)
+    rt.dispose()
+    with pytest.raises(RuntimeError, match="stopped"):
+        rt.preview_provider("y", **ok)
+
+
+def test_registry_orders_chooses_and_drops_providers(plugin: Path) -> None:
+    host = FakeHost()
+    reg: PreviewRegistry = host.app.previews
+    controller = FakeController()
+    reg.attach(controller)
+    rt_b = runtime(host, plugin, "zeta")
+    rt_a = runtime(host, plugin, "alpha")
+    rt_b.preview_provider("md", title="Zeta", syntaxes=["markdown"], factory=_factory)
+    rt_a.preview_provider("md", title="Alpha", syntaxes=["markdown"], factory=_factory)
+    rt_a.preview_provider("demo", title="Demo", globs=["*.demo"], factory=_factory)
+    assert controller.synced == 3  # every registration reaches the tabs
+    found = reg.matching(syntax="markdown", path=Path("/p/a.md"), root=None)
+    assert [p.key for p in found] == [MARKDOWN, "alpha.md", "zeta.md"]
+    chosen = reg.choose(syntax="markdown", path=None, root=None, remembered=None)
+    assert chosen is not None and chosen.key == MARKDOWN
+    chosen = reg.choose(syntax="markdown", path=None, root=None, remembered="zeta.md")
+    assert chosen is not None and chosen.key == "zeta.md"
+    assert reg.matching(syntax="plain", path=None, root=None) == []  # untitled: no glob
+    demo = reg.matching(syntax="plain", path=Path("/p/x.demo"), root=None)
+    assert [p.key for p in demo] == ["alpha.demo"]
+    assert [p.label for p in found] == ["Preview", "Alpha (alpha)", "Zeta (zeta)"]
+
+    rt_b.dispose()  # the plugin stops: its providers leave every tab
+    assert controller.gone == ["zeta.md"]
+    assert reg.get("zeta.md") is None
+    controller.dead = True
+    rt_a.dispose()
+    assert controller.gone == ["zeta.md"]  # a closed tab hears nothing
+
+
+def test_saves_reach_the_tabs_once_a_plugin_provides(plugin: Path) -> None:
+    host = FakeHost()
+    controller = FakeController()
+    host.app.previews.attach(controller)
+    host.bus.emit(BufferSaved(1, "a"))
+    assert controller.saves == []  # Markdown alone: no subscription
+    rt = runtime(host, plugin)
+    rt.preview_provider("x", title="X", factory=_factory)
+    host.bus.emit(BufferSaved(7, "a"))
+    assert controller.saves == [7]
+
+
+def test_markdown_default_layout_follows_the_setting() -> None:
+    reg = PreviewRegistry()
+    md = reg.get(MARKDOWN)
+    assert md is not None
+    assert md.default_layout(None) == "tabs"
+    for value, layout in (("side_by_side", "split"), ("split", "split"), ("tabs", "tabs")):
+        settings = SimpleNamespace(get=lambda k, d=None, v=value: v)
+        assert md.default_layout(settings) == layout
+    assert md.default_sash() == 0.5
+
+
+# -- when a session hears what ------------------------------------------------------------------
+def _driver(debounce: float = 0.3) -> tuple[SessionDriver, ManualDispatcher, list[str]]:
+    d = ManualDispatcher()
+    calls: list[str] = []
+    return SessionDriver(dispatcher=d, call=calls.append, debounce_s=debounce), d, calls
+
+
+def test_text_changed_is_debounced_while_shown() -> None:
+    drv, d, calls = _driver()
+    drv.text_changed()  # not started (no factory yet): nothing
+    drv.start()
+    drv.show()
+    assert calls == ["shown"]
+    for _ in range(5):
+        drv.text_changed()
+        d.advance(0.1)
+    assert calls == ["shown"]
+    d.advance(0.3)
+    assert calls == ["shown", "text_changed"]
+
+
+def test_edits_while_hidden_arrive_once_when_shown() -> None:
+    drv, d, calls = _driver()
+    drv.start()
+    drv.show()
+    drv.text_changed()
+    drv.hide()  # a pending change: kept for later
+    d.advance(1.0)
+    drv.text_changed()
+    drv.text_changed()
+    assert calls == ["shown", "hidden"]
+    drv.show()
+    assert calls == ["shown", "hidden", "shown", "text_changed"]
+    drv.show()  # already shown: nothing
+    assert calls.count("shown") == 2
+
+
+def test_caret_moved_is_throttled_and_only_while_shown() -> None:
+    drv, d, calls = _driver()
+    drv.start()
+    drv.caret_moved()
+    assert calls == []
+    drv.show()
+    for _ in range(10):
+        drv.caret_moved()
+        d.advance(0.03)
+    d.advance(0.2)
+    assert calls.count("caret_moved") == 3  # 0.3 s at most every 0.1 s
+
+
+def test_dispose_once_and_nothing_after() -> None:
+    drv, d, calls = _driver()
+    drv.start()
+    drv.show()
+    drv.text_changed()
+    drv.saved()
+    drv.dispose()
+    drv.dispose()
+    d.advance(1.0)
+    drv.text_changed()
+    drv.saved()
+    drv.show()
+    assert calls == ["shown", "saved", "dispose"]
+
+
+def test_a_never_started_session_is_not_disposed() -> None:
+    drv, _d, calls = _driver()
+    drv.dispose()
+    assert calls == []
+
+
+# -- tab toolbars --------------------------------------------------------------------------------
+def _items() -> list[Any]:
+    return [
+        api.ToolbarLabel("status", "idle"),
+        api.ToolbarChoice("conn", choices=["a", "b"], on_change=lambda v, x: None),
+        api.ToolbarButton("run", "Run", command="x.run", when="x.ready"),
+        api.ToolbarToggle("flag", "Flag", command="x.flag", checked=lambda v: True),
+    ]
+
+
+def test_tab_toolbar_checks_its_items(plugin: Path) -> None:
+    host = FakeHost()
+    rt = runtime(host, plugin)
+    with pytest.raises(ValueError, match="toolbar id"):
+        rt.tab_toolbar("Bar", items=_items())
+    with pytest.raises(ValueError, match="needs items"):
+        rt.tab_toolbar("bar", items=[])
+    with pytest.raises(TypeError, match="not a toolbar item"):
+        rt.tab_toolbar("bar", items=["Run"])  # type: ignore[list-item]
+    with pytest.raises(ValueError, match="used twice"):
+        rt.tab_toolbar("bar", items=[api.ToolbarLabel("a", "x"), api.ToolbarLabel("a", "y")])
+    with pytest.raises(ValueError, match="item id"):
+        rt.tab_toolbar("bar", items=[api.ToolbarLabel("A b", "x")])
+    with pytest.raises(ValueError):  # a bad `when` clause
+        rt.tab_toolbar("bar", items=[api.ToolbarButton("r", "R", command="x", when="a ==")])
+    with pytest.raises(ValueError, match="does not exist"):
+        rt.tab_toolbar("bar", items=[api.ToolbarButton("r", "R", command="x", icon="no.png")])
+    with pytest.raises(ValueError, match="inside the plugin"):
+        rt.tab_toolbar("bar", items=[api.ToolbarButton("r", "R", command="x", icon="../a.png")])
+    with pytest.raises(ValueError, match=r"\.png or \.svg"):
+        rt.tab_toolbar("bar", items=[api.ToolbarButton("r", "R", command="x", icon="main.py")])
+    with pytest.raises(TypeError, match="choices"):
+        rt.tab_toolbar(
+            "bar", items=[api.ToolbarChoice("c", choices="ab", on_change=lambda v, x: None)]
+        )
+    with pytest.raises(TypeError, match="on_change"):
+        rt.tab_toolbar("bar", items=[api.ToolbarChoice("c", choices=[], on_change=None)])  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="checked"):
+        rt.tab_toolbar(
+            "bar",
+            items=[api.ToolbarToggle("t", "T", command="x", checked=True)],  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="width"):
+        rt.tab_toolbar(
+            "bar",
+            items=[api.ToolbarChoice("c", choices=[], on_change=lambda v, x: None, width=0)],
+        )
+    icon = api.ToolbarButton("r", "R", command="x", icon="web/run.svg")
+    bar = rt.tab_toolbar("bar", globs=["*.demo"], items=[*_items()[:2], icon])
+    assert isinstance(bar, api.TabToolbar) and bar.id == "previewdemo.bar"
+    with pytest.raises(ValueError, match="exists already"):
+        rt.tab_toolbar("bar", items=_items())
+
+
+def _view(rt: PluginRuntime, buffer_id: int) -> Any:
+    from untitled3000.ui.plugins.wx_api import WxView
+
+    ed = SimpleNamespace(buffer=SimpleNamespace(id=buffer_id))
+    return WxView(ed, rt)  # type: ignore[arg-type]
+
+
+class FakePanel:
+    def __init__(self, view: Any) -> None:
+        self.page = SimpleNamespace(view=view)
+        self.refreshed: list[str | None] = []
+
+    def refresh(self) -> None:
+        self.refreshed.append(None)
+
+    def refresh_item(self, item_id: str) -> None:
+        self.refreshed.append(item_id)
+
+
+def test_tab_toolbar_values_per_tab(plugin: Path) -> None:
+    host = FakeHost()
+    rt = runtime(host, plugin)
+    seen: list[tuple[int, str]] = []
+    items = _items()
+    items[1] = api.ToolbarChoice(
+        "conn", choices=lambda v: ["x", f"v{v.id}"], on_change=lambda v, x: seen.append((v.id, x))
+    )
+    bar: Any = rt.tab_toolbar("bar", items=items)
+    v1, v2 = _view(rt, 1), _view(rt, 2)
+    p1, p2 = FakePanel(v1.editor), FakePanel(v2.editor)
+    bar.attach_panel(p1)
+    detach2 = bar.attach_panel(p2)
+    bar.set_value(v1, "status", "running")
+    assert bar.value(v1.editor, "status") == "running"
+    assert bar.value(v2.editor, "status") is None
+    assert p1.refreshed == ["status"] and p2.refreshed == []
+    with pytest.raises(ValueError, match="no item"):
+        bar.set_value(v1, "nope", "x")
+    with pytest.raises(TypeError):
+        bar.set_value(v1, "flag", "yes")
+    with pytest.raises(TypeError):
+        bar.set_value(v1, "status", 3)
+    with pytest.raises(TypeError, match=r"api\.View"):
+        bar.set_value("view", "status", "x")
+    bar.set_value(v2, "flag", False)  # a toggle: until `checked` is read again
+    assert bar.value(v2.editor, "flag") is False
+    bar.update(v2)
+    assert bar.value(v2.editor, "flag") is None
+    assert p2.refreshed == ["flag", None] and p1.refreshed == ["status"]
+    bar.update()
+    assert p1.refreshed == ["status", None] and p2.refreshed == ["flag", None, None]
+
+    choice = bar.items[1]
+    assert bar.choices(choice, v2.editor) == ["x", "v2"]
+    bar.changed(choice, v2.editor, "v2")
+    assert seen == [(2, "v2")] and bar.value(v2.editor, "conn") == "v2"
+    toggle = bar.items[3]
+    assert bar.checked(toggle, v1.editor) is True
+
+    host.bus.emit(BufferClosed(1, None))  # the tab closed: its values go
+    assert bar.value(v1.editor, "status") is None
+    assert bar.value(v2.editor, "conn") == "v2"
+    detach2()
+    bar.update()
+    assert p2.refreshed == ["flag", None, None]  # a panel that went hears nothing
+
+
+def test_tab_toolbar_callbacks_that_fail_are_logged(plugin: Path) -> None:
+    host = FakeHost()
+    rt = runtime(host, plugin)
+
+    def broken(_v: Any, *_a: Any) -> Any:
+        raise ZeroDivisionError
+
+    bar: Any = rt.tab_toolbar(
+        "bar",
+        items=[
+            api.ToolbarChoice("conn", choices=broken, on_change=broken),
+            api.ToolbarToggle("flag", "F", command="x", checked=broken),
+        ],
+    )
+    ed = _view(rt, 1).editor
+    assert bar.choices(bar.items[0], ed) == []
+    assert bar.checked(bar.items[1], ed) is False
+    bar.changed(bar.items[0], ed, "a")
+    assert [m for m, _e in host.reports] == [
+        "previewdemo.bar conn choices failed",
+        "previewdemo.bar flag checked failed",
+        "previewdemo.bar conn on_change failed",
+    ]
+
+
+def test_toolbars_registry_tabs_and_context_changes(plugin: Path) -> None:
+    host = FakeHost()
+    reg: TabToolbars = host.app.tab_toolbars
+    controller = FakeController()
+    reg.attach(controller)
+    reg.context_changed()  # no toolbars: nothing queued
+    host.dispatcher.run_pending()
+    assert controller.refreshed == 0
+    rt = runtime(host, plugin)
+    rt.tab_toolbar("b", globs=["*.sql"], items=_items())
+    rt.tab_toolbar("a", syntaxes=["sql"], items=_items())
+    assert controller.synced == 2
+    found = reg.matching(syntax="sql", path=Path("/p/q.sql"), root=None)
+    assert [e.key for e in found] == ["previewdemo.b", "previewdemo.a"]  # registration order
+    assert reg.matching(syntax="plain", path=Path("/p/q.txt"), root=None) == []
+    rt.set_context("previewdemo.ready", True)
+    rt.set_context("previewdemo.ready", False)
+    host.dispatcher.run_pending()
+    assert controller.refreshed == 1  # coalesced
+    rt.dispose()
+    assert sorted(controller.gone) == ["previewdemo.a", "previewdemo.b"]
+    assert reg.entries == []
+
+
+# -- the session field and the commands ----------------------------------------------------------
+def test_view_state_keeps_the_preview_field() -> None:
+    raw = {"provider": "markdown", "layout": "split", "shown": "edit", "sash": 0.3}
+    state = ViewState(path=Path("/p/a.md"), preview=raw)
+    data = state.to_json()
+    assert data["preview"] == raw
+    back = ViewState.from_json(data)
+    assert back.preview == {**raw, "collapsed": False}
+    assert "preview" not in ViewState(path=Path("/p/a.md")).to_json()
+    bad = ViewState.from_json({**data, "preview": {"layout": "grid"}})
+    assert bad.preview is None
+    assert ViewState.from_json({**data, "preview": "split"}).preview is None
+
+
+def test_generic_commands_and_markdown_aliases_exist() -> None:
+    from untitled3000.ui.commands import view_cmds
+
+    by_id = {c.id: c for c in view_cmds.commands}
+    for cid in (
+        "view.toggle_preview",
+        "view.toggle_preview_layout",
+        "view.toggle_preview_panel",
+        "view.choose_preview",
+    ):
+        assert by_id[cid].title and by_id[cid].description
+    for alias in ("markdown.toggle_preview", "markdown.toggle_side_by_side"):
+        assert by_id[alias].title is None  # hidden from the palette, still bindable
+        assert (by_id[alias].description or "").startswith("Alias of")

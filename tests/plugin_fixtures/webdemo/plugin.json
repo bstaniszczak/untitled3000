@@ -1,0 +1,20 @@
+{
+  // web views (Plugin API 1.2.0): a pane and a dialog, both pages with ES modules, a local
+  // fetch and WebAssembly (tests/ui/test_plugin_web.py, tests/ui/test_plugin_web_model.py)
+  "name": "webdemo",
+  "display_name": "Web Demo",
+  "version": "1.0.0",
+  "description": "Test fixture: a web pane that echoes messages, a dialog that returns a result.",
+  "entry": "main:activate",
+  "min_editor_version": "0.4.0.dev0",
+  "activation": ["on_startup"],
+  "web": {"wasm": true},
+  "contributes": {
+    "commands": [
+      {"id": "webdemo.ask", "title": "Web Demo: Ask", "description": "Open the demo dialog; the answer goes to the status bar."}
+    ],
+    "keymap": [
+      {"keys": ["ctrl+alt+shift+w"], "command": "plugins.toggle_pane", "args": {"pane": "webdemo.demo"}}
+    ]
+  }
+}

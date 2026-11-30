@@ -1,0 +1,54 @@
+{
+  "description": "host_label(plugin): the DNS label of a plugin's pages (lower case letters, digits, '-'; '_' becomes '-'; at most 63 characters; never empty: 'plugin').",
+  "cases": [
+    {
+      "id": "plain",
+      "input": {
+        "plugin": "webdemo"
+      },
+      "expected": "webdemo"
+    },
+    {
+      "id": "underscore",
+      "input": {
+        "plugin": "sql_client"
+      },
+      "expected": "sql-client"
+    },
+    {
+      "id": "upper",
+      "input": {
+        "plugin": "Jira"
+      },
+      "expected": "jira"
+    },
+    {
+      "id": "edges",
+      "input": {
+        "plugin": "_x_"
+      },
+      "expected": "x"
+    },
+    {
+      "id": "empty",
+      "input": {
+        "plugin": ""
+      },
+      "expected": "plugin"
+    },
+    {
+      "id": "symbols",
+      "input": {
+        "plugin": "a.b c"
+      },
+      "expected": "a-b-c"
+    },
+    {
+      "id": "long",
+      "input": {
+        "plugin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ]
+}

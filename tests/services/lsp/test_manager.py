@@ -12,6 +12,7 @@ import pytest
 from lsp_helpers import Recorder, read_log, wait_until
 
 from untitled3000.core.async_bridge import AsyncRuntime
+from untitled3000.core.jsonrpc import ResponseError
 from untitled3000.services.lsp import manager as manager_mod
 from untitled3000.services.lsp import types as T
 from untitled3000.services.lsp.events import (
@@ -24,7 +25,6 @@ from untitled3000.services.lsp.events import (
     ShowMessageEvent,
     ShowMessageRequest,
 )
-from untitled3000.services.lsp.jsonrpc import ResponseError
 from untitled3000.services.lsp.manager import LspManager
 from untitled3000.services.lsp.servers import ServerSpec
 from untitled3000.services.lsp.uris import path_to_uri

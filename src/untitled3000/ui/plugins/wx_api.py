@@ -22,9 +22,10 @@ import sys
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from untitled3000 import api
+from untitled3000.core import view_state
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.commands import CommandContext as CoreContext
 from untitled3000.core.disposable import Disposable
@@ -259,6 +260,16 @@ class WxView(api.View):
     def clear_decorations(self, key: str | None = None) -> None:
         self._rt.clear_view(self.editor, key)
 
+    # -- API 1.2: view state
+    def get_state(self) -> dict[str, Any]:
+        return view_state.get_state(self.editor.buffer.plugin_state, self._rt.name)
+
+    def set_state(self, state: dict[str, Any]) -> None:
+        buffer = self.editor.buffer
+        states = view_state.set_state(buffer.plugin_state, self._rt.name, state)  # checks it
+        if not self._rt.stopped:
+            buffer.plugin_state = states
+
 
 # -- window ----------------------------------------------------------------------------------
 class WxWindow(api.Window):
@@ -309,10 +320,16 @@ class WxWindow(api.Window):
         self.frame.open_file(Path(path), then=arrived)
 
     def new_file(
-        self, text: str = "", *, title: str | None = None, syntax: str | None = None
+        self,
+        text: str = "",
+        *,
+        title: str | None = None,
+        syntax: str | None = None,
+        state: dict[str, Any] | None = None,
     ) -> api.View:
         frame = self.frame
-        ed = frame.new_file()
+        states = view_state.set_state({}, self._rt.name, state) if state is not None else {}
+        ed = frame.new_file(plugin_state=states)
         if text:
             ed.SetText(text)
             ed.EmptyUndoBuffer()
@@ -352,6 +369,87 @@ class WxWindow(api.Window):
                 rt.guard("quick panel callback", on_cancel)
 
         self.frame.quick_panel().show(rows, chosen, placeholder=placeholder, on_cancel=cancelled)
+
+    # -- API 1.2: web
+    def web_dialog(
+        self,
+        entry: str,
+        *,
+        title: str,
+        size: tuple[int, int] = (640, 480),
+        data: Any = None,
+    ) -> api.WebDialog:
+        from untitled3000.core.webview import MAX_POST_BYTES, encode_json
+        from untitled3000.ui.plugins.web import DialogSurface, check_entry
+
+        rt = self._rt
+        if rt.stopped:
+            raise RuntimeError("the plugin has stopped")
+        rel = check_entry(rt.path, entry)
+        if not isinstance(title, str):
+            raise TypeError(f"title must be a str, not {type(title).__name__}")
+        w, h = (_int("size", v) for v in size)
+        if w <= 0 or h <= 0:
+            raise ValueError("size must be positive (width, height)")
+        encode_json(data, max_bytes=MAX_POST_BYTES, what="dialog data")
+        return DialogSurface(rt, self.frame, entry=rel, title=title, size=(w, h), data=data)
+
+    # -- API 1.2: groups
+    def groups(self) -> list[api.TabGroup]:
+        from untitled3000.ui.editor.page import EditorPage
+
+        nb = self.frame.notebook
+        out: list[api.TabGroup] = []
+        for i, (gid, pages) in enumerate(zip(nb.group_ids(), nb.groups(), strict=True)):
+            views: list[api.View] = [
+                WxView(p.view, self._rt) for p in pages if isinstance(p, EditorPage)
+            ]
+            shown = nb.group_selection(gid)
+            active = WxView(shown.view, self._rt) if isinstance(shown, EditorPage) else None
+            out.append(api.TabGroup(i, views, active, nb.group_rect(gid)))
+        return out
+
+    def active_group(self) -> int:
+        nb = self.frame.notebook
+        gids = nb.group_ids()
+        active = nb.active_group()
+        return gids.index(active) if active in gids else 0
+
+    def focus_group(self, target: int | api.GroupDirection) -> bool:
+        from untitled3000.core.group_nav import DIRECTIONS, pick_group
+
+        nb = self.frame.notebook
+        gids = nb.group_ids()
+        if isinstance(target, bool) or not isinstance(target, int | str):
+            raise TypeError(f"target must be a group index or a direction, not {target!r}")
+        if isinstance(target, int):
+            index: int | None = target if 0 <= target < len(gids) else None
+        elif target not in DIRECTIONS:
+            raise ValueError(f"unknown direction {target!r} (one of {', '.join(DIRECTIONS)})")
+        else:
+            index = pick_group(
+                [nb.group_rect(g) for g in gids],
+                self.active_group(),
+                target,
+                ref=self._caret_point(),
+                recent=[gids.index(g) for g in nb.recent_groups() if g in gids],
+            )
+        page = nb.group_selection(gids[index]) if index is not None else None
+        if page is None:
+            return False
+        nb.select_page(page, focus=True)
+        return True
+
+    def _caret_point(self) -> tuple[int, int] | None:
+        """The active editor's caret in the editor area's client coordinates."""
+        frame = self.frame
+        ed = frame.active_view()
+        if ed is None:
+            return None
+        pt = frame.notebook.ScreenToClient(
+            ed.ClientToScreen(ed.PointFromPosition(ed.GetCurrentPos()))
+        )
+        return (pt.x, pt.y)
 
 
 # -- the rest of the context -----------------------------------------------------------------
@@ -590,6 +688,7 @@ class PluginRuntime(api.PluginContext):
         self._site_paths: list[str] = []  # sys.path entries of its environment
         self._carets: list[tuple[EditorView, int, bool]] = []  # (view, style, overtype) before
         self._undo_groups: list[Disposable] = []  # View.begin_undo_group handles still open
+        self._secrets: api.Secrets | None = None  # ctx.secrets (API 1.2)
 
     # -- PluginContext ---------------------------------------------------------------------
     @property
@@ -698,6 +797,9 @@ class PluginRuntime(api.PluginContext):
         if view is not None and not isinstance(view, WxView):
             raise TypeError("view must be an api.View of this editor")
         self.host.ui.context.set(self.name, key, value, view.id if view is not None else None)
+        toolbars = getattr(self.host.app, "tab_toolbars", None)
+        if toolbars is not None:
+            toolbars.context_changed()  # their `when` clauses (API 1.2.0)
 
     def status_field(
         self,
@@ -753,6 +855,125 @@ class PluginRuntime(api.PluginContext):
         pred = compile_when(when) if when else None  # WhenError is a ValueError
         hook = _TextInputHook(self, handler, pred)
         return self.subscriptions.add(self.host.ui.add_text_hook(hook))
+
+    # -- API 1.2: providers
+    def hover_provider(
+        self,
+        fn: api.HoverProvider,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        timeout: float = 1.0,
+    ) -> Disposable:
+        return self._add_provider("hover", fn, syntaxes, globs, timeout)
+
+    def definition_provider(
+        self,
+        fn: api.DefinitionProvider,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        timeout: float = 2.0,
+    ) -> Disposable:
+        return self._add_provider("definition", fn, syntaxes, globs, timeout)
+
+    def _add_provider(
+        self,
+        kind: Literal["hover", "definition"],
+        fn: Any,
+        syntaxes: Any,
+        globs: Any,
+        timeout: Any,
+    ) -> Disposable:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        d = self.host.add_provider(self, kind, fn, syntaxes=syntaxes, globs=globs, timeout=timeout)
+        return self.subscriptions.add(d)
+
+    # -- API 1.2: web
+    def web_pane(
+        self,
+        pane_id: str,
+        *,
+        title: str | None = None,
+        entry: str | None = None,
+        placement: api.PanePlacement | None = None,
+    ) -> api.WebSurface:
+        return self.host.ui.web.create(self, pane_id, title=title, entry=entry, placement=placement)
+
+    # -- API 1.2: previews
+    def preview_provider(
+        self,
+        provider_id: str,
+        *,
+        title: str,
+        entry: str = "web/index.html",
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        placement: api.PreviewPlacement = "side",
+        mode: api.PreviewMode = "toggle",
+        factory: api.PreviewFactory,
+        debounce_ms: int = 300,
+    ) -> Disposable:
+        from untitled3000.ui.plugins.previews import make_provider
+
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        provider = make_provider(
+            self,
+            provider_id,
+            title=title,
+            entry=entry,
+            syntaxes=syntaxes,
+            globs=globs,
+            placement=placement,
+            mode=mode,
+            factory=factory,
+            debounce_ms=debounce_ms,
+        )
+        return self.subscriptions.add(self.host.app.previews.add(provider))
+
+    def tab_toolbar(
+        self,
+        toolbar_id: str,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        items: Sequence[api.ToolbarItem],
+    ) -> api.TabToolbar:
+        from untitled3000.ui.plugins.toolbars import PluginTabToolbar
+
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        bar = PluginTabToolbar(self, toolbar_id, syntaxes=syntaxes, globs=globs, items=items)
+        bar.registration = self.host.app.tab_toolbars.add(bar)
+        self.subscriptions.add(Disposable(bar.dispose))
+        return bar
+
+    # -- API 1.2: backends
+    def backend(
+        self,
+        name: str = "main",
+        *,
+        module: str | None = None,
+        env: api.BackendEnv = "plugin",
+        args: Sequence[str] = (),
+        restart: bool = True,
+    ) -> api.Backend:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        return self.host.backends.backend(
+            self, name, module=module, env=env, args=args, restart=restart
+        )
+
+    # -- API 1.2: secrets
+    @property
+    def secrets(self) -> api.Secrets:
+        if self._secrets is None:
+            from untitled3000.ui.plugins.secrets import for_runtime
+
+            self._secrets = for_runtime(self)  # made on first use
+        return self._secrets
 
     # -- editor side -------------------------------------------------------------------------
     def add_site_packages(self, info: EnvInfo) -> None:

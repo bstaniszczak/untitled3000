@@ -86,8 +86,9 @@ class TabPlaceholder(wx.Panel):
 
     @property
     def dirty(self) -> bool:
-        """Holds unsaved text (a hot-exit buffer) — realise it before closing / saving."""
-        return self.text is not None
+        """Holds unsaved text (a hot-exit buffer) — realise it before closing / saving. An
+        empty untitled tab kept only for its plugin state is not dirty."""
+        return self.text is not None and (self.state.dirty or bool(self.text[0]))
 
     @property
     def title(self) -> str:
@@ -167,7 +168,8 @@ class LazyTabs:
             buffer = restored_buffer(state, text[1])
             # a fresh id: the saved one came from another process and may name a buffer
             # of this process too (session capture writes buffers by id)
-            state = dataclasses.replace(state, buffer_id=f"b{buffer.id}", dirty=True)
+            unsaved = state.dirty or bool(text[0])
+            state = dataclasses.replace(state, buffer_id=f"b{buffer.id}", dirty=unsaved)
         nb = frame.notebook
         ph = TabPlaceholder(nb, state, text=text, history=history, buffer=buffer)
         bg = frame.app.theme.color("background")
@@ -324,6 +326,8 @@ class LazyTabs:
         current = nb.GetSelection() == idx
         shown = ph in nb.visible_pages()
         view = build(idx, current)
+        if ph.state.plugin_state:  # before the tab's BufferOpened: plugins find their state
+            view.buffer.plugin_state = dict(ph.state.plugin_state)
         if shown and not current and view.page is not None:
             nb.select_in_group(view.page)
         self._remove(ph)
@@ -369,7 +373,7 @@ class LazyTabs:
         idx = nb.GetSelection()
         active = nb.GetPage(idx) if idx >= 0 else None
         if isinstance(active, TabPlaceholder):
-            if active.dirty:
+            if active.text is not None:  # built at once from its text
                 self.materialise(active, focus=True)
             else:  # the rest once the active tab is built (or failed: then too)
                 active.settled.append(self._continue_restore)

@@ -65,6 +65,52 @@ def confirm(parent: wx.Window | None, message: str, *, action: str) -> bool:
         dlg.Destroy()
 
 
+def ask_secret(
+    parent: wx.Window | None,
+    title: str,
+    message: str,
+    *,
+    plugin: str,
+    remember: bool,
+    can_remember: bool,
+    note: str,
+) -> tuple[str, bool] | None:
+    """A plugin's password dialog (``ctx.secrets.prompt``): which plugin asks, ``message``,
+    a masked text field and *Remember in the system keychain* (disabled without a store;
+    ``note`` says where values go). ``(value, remember)``, or None = cancelled."""
+    dlg = wx.Dialog(parent, title=title or TITLE, style=wx.DEFAULT_DIALOG_STYLE)
+    try:
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        who = wx.StaticText(dlg, label=f"The plugin {plugin} asks:")
+        who.SetForegroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT))
+        sizer.Add(who, 0, wx.LEFT | wx.RIGHT | wx.TOP, 12)
+        if message:
+            text = wx.StaticText(dlg, label=message)
+            text.Wrap(dlg.FromDIP(420))
+            sizer.Add(text, 0, wx.LEFT | wx.RIGHT | wx.TOP, 12)
+        field = wx.TextCtrl(dlg, style=wx.TE_PASSWORD, size=dlg.FromDIP(wx.Size(380, -1)))
+        sizer.Add(field, 0, wx.EXPAND | wx.ALL, 12)
+        box = wx.CheckBox(dlg, label="Remember in the system keychain")
+        box.SetValue(remember and can_remember)
+        box.Enable(can_remember)
+        sizer.Add(box, 0, wx.LEFT | wx.RIGHT, 12)
+        if note:
+            hint = wx.StaticText(dlg, label=note)
+            hint.SetForegroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT))
+            hint.Wrap(dlg.FromDIP(420))
+            sizer.Add(hint, 0, wx.LEFT | wx.RIGHT | wx.TOP, 12)
+        buttons = dlg.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
+        sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, 12)
+        dlg.SetSizerAndFit(sizer)
+        dlg.CentreOnParent()
+        field.SetFocus()
+        if dlg.ShowModal() != wx.ID_OK:
+            return None
+        return field.GetValue(), bool(box.GetValue()) and can_remember
+    finally:
+        dlg.Destroy()
+
+
 def ask_deleted_dirty(parent: wx.Window | None, names: list[str]) -> DeletedAnswer:
     """Deleted files still open with unsaved edits: Save As… / Close Without Saving / Keep."""
     if len(names) == 1:

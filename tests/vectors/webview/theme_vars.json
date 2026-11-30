@@ -1,0 +1,125 @@
+{
+  "description": "theme_vars(dark, ui, font_family, font_size, mono_family, mono_size, name): u3k.theme — every CSS variable is set: from the theme's ui keys (in order of preference), else the dark or light default; fonts as CSS lists, sizes in points.",
+  "cases": [
+    {
+      "id": "dark_partial",
+      "input": {
+        "dark": true,
+        "ui": {
+          "background": "#1e1f22",
+          "foreground": "#d4d4d4",
+          "palette_match": "#4fa6ff",
+          "chrome_background": "#2b2d30",
+          "diagnostic_error": "#f14c4c"
+        },
+        "font_family": "Segoe UI",
+        "font_size": 9,
+        "mono_family": "Consolas",
+        "mono_size": 10.5,
+        "name": "Untitled Dark"
+      },
+      "expected": {
+        "name": "Untitled Dark",
+        "dark": true,
+        "vars": {
+          "--u3k-bg": "#1e1f22",
+          "--u3k-fg": "#d4d4d4",
+          "--u3k-muted": "#8b8f97",
+          "--u3k-border": "#3c3f45",
+          "--u3k-accent": "#4fa6ff",
+          "--u3k-selection": "#264f78",
+          "--u3k-hover": "#2a2b2e",
+          "--u3k-panel-bg": "#2b2d30",
+          "--u3k-panel-fg": "#d4d4d4",
+          "--u3k-input-bg": "#1e1f22",
+          "--u3k-input-fg": "#d4d4d4",
+          "--u3k-error": "#f14c4c",
+          "--u3k-warning": "#cca700",
+          "--u3k-info": "#3794ff",
+          "--u3k-success": "#2ea043",
+          "--u3k-font": "\"Segoe UI\", system-ui, \"Segoe UI\", -apple-system, \"Noto Sans\", sans-serif",
+          "--u3k-font-size": "9pt",
+          "--u3k-mono": "\"Consolas\", Consolas, \"Cascadia Mono\", \"DejaVu Sans Mono\", monospace",
+          "--u3k-mono-size": "10.5pt"
+        }
+      }
+    },
+    {
+      "id": "light_empty",
+      "input": {
+        "dark": false,
+        "ui": {},
+        "font_family": null,
+        "font_size": null,
+        "mono_family": null,
+        "mono_size": null,
+        "name": ""
+      },
+      "expected": {
+        "name": "",
+        "dark": false,
+        "vars": {
+          "--u3k-bg": "#ffffff",
+          "--u3k-fg": "#1f2328",
+          "--u3k-muted": "#656d76",
+          "--u3k-border": "#d0d7de",
+          "--u3k-accent": "#0969da",
+          "--u3k-selection": "#b6d7ff",
+          "--u3k-hover": "#f3f4f6",
+          "--u3k-panel-bg": "#f6f8fa",
+          "--u3k-panel-fg": "#1f2328",
+          "--u3k-input-bg": "#ffffff",
+          "--u3k-input-fg": "#1f2328",
+          "--u3k-error": "#cf222e",
+          "--u3k-warning": "#9a6700",
+          "--u3k-info": "#0969da",
+          "--u3k-success": "#1a7f37",
+          "--u3k-font": "system-ui, \"Segoe UI\", -apple-system, \"Noto Sans\", sans-serif",
+          "--u3k-font-size": "10pt",
+          "--u3k-mono": "Consolas, \"Cascadia Mono\", \"DejaVu Sans Mono\", monospace",
+          "--u3k-mono-size": "10pt"
+        }
+      }
+    },
+    {
+      "id": "css_list_font",
+      "input": {
+        "dark": true,
+        "ui": {
+          "chrome_background": "",
+          "background": "#000000"
+        },
+        "font_family": "\"Inter\", sans-serif",
+        "font_size": 0,
+        "mono_family": "JetBrains Mono",
+        "mono_size": 12,
+        "name": "x"
+      },
+      "expected": {
+        "name": "x",
+        "dark": true,
+        "vars": {
+          "--u3k-bg": "#000000",
+          "--u3k-fg": "#d4d4d4",
+          "--u3k-muted": "#8b8f97",
+          "--u3k-border": "#3c3f45",
+          "--u3k-accent": "#4fa6ff",
+          "--u3k-selection": "#264f78",
+          "--u3k-hover": "#2a2b2e",
+          "--u3k-panel-bg": "#000000",
+          "--u3k-panel-fg": "#bcbec4",
+          "--u3k-input-bg": "#000000",
+          "--u3k-input-fg": "#d4d4d4",
+          "--u3k-error": "#f14c4c",
+          "--u3k-warning": "#cca700",
+          "--u3k-info": "#3794ff",
+          "--u3k-success": "#2ea043",
+          "--u3k-font": "\"Inter\", sans-serif",
+          "--u3k-font-size": "10pt",
+          "--u3k-mono": "\"JetBrains Mono\", Consolas, \"Cascadia Mono\", \"DejaVu Sans Mono\", monospace",
+          "--u3k-mono-size": "12pt"
+        }
+      }
+    }
+  ]
+}

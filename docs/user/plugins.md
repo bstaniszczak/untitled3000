@@ -159,7 +159,9 @@ branch), *pinned*, a known update and the state (*running*, *not loaded yet*, *d
   missing or being created ([Plugins that need Python packages](#plugins-that-need-python-packages)).
 - **Reload** — stop it, re-read it from disk, start it again (after editing a plugin).
 - **Uninstall** — asks first, stops the plugin, moves its folder to the Recycle Bin and
-  removes it from the list (**Plugins: Uninstall Plugin…**).
+  removes it from the list (**Plugins: Uninstall Plugin…**). If the plugin saved
+  passwords or tokens, you are asked whether to remove them too
+  ([Passwords and tokens](#passwords-and-tokens-plugin-secrets)).
 - **Open Folder** — the plugin's folder in Explorer (**Plugins: Open Plugins Folder** opens
   the folder of all installed plugins).
 
@@ -227,6 +229,62 @@ With **hot exit** (the default) closing the window saves no files — your unsav
 kept in the session — so nothing is formatted then. A file type no participant asks for
 is saved exactly as before, without any delay.
 
+## Plugin panes and dialogs
+
+Plugins written for editor 0.4.0 or newer can bring their own UI — a results table, a
+form, a viewer — as a **pane** or a **dialog**:
+
+- A plugin pane is a pane like *Files* or *Problems*: drag it to another side, float it,
+  stack it with others; the window remembers where it is (per project too), also while the
+  plugin is disabled. Show or hide it from the **View** menu (its title) or with
+  **Plugins: Toggle Pane…** (a list of every plugin pane); the plugin may also give it a
+  key binding. Its content loads the first time you show it. Most plugins list their panes
+  in the **View** menu even before the plugin has started — showing the pane starts it; a
+  pane that was open when you quit comes back after the next start.
+- A plugin dialog is modal: the editor takes no input until you close it — **Escape** or
+  the close button cancels it.
+- Their pages follow your colour theme and fonts, and the editor's shortcuts
+  (**Ctrl+Shift+P**, **Ctrl+K** chords, **Ctrl+W**, **Ctrl+Tab** …) still work while a
+  pane has the keyboard; typing, copy and paste stay in the pane.
+- The pages run inside the editor with **no network access**: they only show files of the
+  plugin itself and what the plugin sends them.
+- They need the web view engine the Markdown preview uses (on Windows the Edge WebView2
+  runtime, on Linux WebKitGTK); without it the pane says what is missing.
+- A plugin can also show a **preview** inside the tabs of its files (next to or below the
+  editor, like the Markdown preview) and a **toolbar** above them — see
+  [Previews of other files](editing.md#previews-of-other-files).
+
+## Passwords and tokens (plugin secrets)
+
+A plugin that needs a password or a token (a database password, a Jira API token) asks for
+it in a small dialog that names the plugin, with a masked field and **Remember in the
+system keychain**:
+
+- **Ticked** (the default): the value is saved in your operating system's credential
+  store — never in settings, project files or logs:
+  - **Windows**: Credential Manager (*Control Panel → Credential Manager → Windows
+    Credentials*, entries named `untitled3000/plugin/<plugin>/<key>`; upper-case letters of
+    the key are shown as `^` + the lower-case letter, e.g. `^prod` for `Prod`);
+  - **macOS**: the login keychain (*Keychain Access*, service `untitled3000`); macOS may
+    ask you to unlock the keychain or to allow the editor to use an entry (also after an
+    update of the editor);
+  - **Linux**: the Secret Service — GNOME Keyring or KWallet (*Passwords and Keys* /
+    Seahorse, *Untitled 3000 plugin …* entries); your keyring may ask to be unlocked.
+- **Not ticked**: the value is used until you quit the editor and then forgotten (and an
+  older saved one is deleted).
+
+Each plugin sees only its own entries. **No keychain** (Linux without a keyring service —
+a server, WSL, a minimal window manager): values are kept in memory until you quit; the
+status bar and the Plugins log say so once, and the check box is disabled. Installing
+`gnome-keyring` (or running KWallet) and logging in again makes them persistent.
+
+**Forgetting them**: **Plugins: Forget Saved Secrets…** lists the plugins that saved
+something (also uninstalled ones) and, after asking, deletes their entries; uninstalling a
+plugin asks *Also remove the plugin's saved secrets?* (if you answer no, a reinstalled
+plugin finds them again). You can also delete the entries in the tools above. The editor
+remembers only the *names* of saved entries (in `plugin-secrets.json` in its data folder),
+never the values.
+
 ## When a plugin misbehaves
 
 Errors in a plugin never break the editor: the failing command / plugin is stopped, the
@@ -234,6 +292,17 @@ status bar says so once, and the details (with the Python traceback) are in
 **Plugins: Show Log** — a tab that keeps showing new entries while it is open. A plugin
 that fails while starting is marked *failed* until you reload or re-enable it. Disable it
 if it keeps getting in the way.
+
+Some plugins run part of their work in a **separate process** (a *backend*: a database
+driver, a CAD kernel, the project's own Python). If it hangs or crashes, the editor keeps
+working: the plugin's request fails or times out and the process is restarted; its output
+is in the Plugins log (`backend <name>: …`). After three crashes within a minute it is left
+stopped and the status bar says so — **Plugins: Restart Plugin Backend…** starts it again
+(it also helps when one seems stuck). A backend of a plugin that uses the project's Python
+needs one: `"python"` in `.untitled/project.json`, a `.venv` / `venv` in the project, or a
+running container of the project's Docker setup (`"docker": {"service": …}` in
+`project.json`, or its compose file) — the editor never installs one. A project inside WSL
+uses the Python of its distribution.
 
 ## Settings
 
@@ -249,6 +318,7 @@ if it keeps getting in the way.
 | `plugins.save_budget_ms` | `10000` | all save participants of one save together |
 | `plugins.save_close_budget_ms` | `5000` | the same when the save must finish first (closing, before a rename / debug session) |
 | `plugins.save_order` | `[]` | plugin names whose save participants run first, in this order, e.g. `["isort_format", "black_format"]` |
+| `plugins.web_dev_tools` | `false` | for plugin authors: *Inspect* (developer tools) in the right-click menu of plugin panes and dialogs |
 
 A plugin's own settings live under its name, e.g. `"line_tools": {"case_sensitive": false}`
 in your user settings; the defaults are listed in the

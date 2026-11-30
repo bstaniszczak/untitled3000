@@ -142,10 +142,17 @@ async def iter_lines(
 async def kill_tree(proc: Process, *, tree: bool = True) -> None:
     """Kill ``proc`` (and, with ``tree``, its descendants) and reap it. Never raises."""
     if proc.returncode is not None:
-        # Exited by itself (e.g. a language server after "exit"): still end what is left of
-        # its tree and release the job handle now — a job object left to the garbage
-        # collector at interpreter exit fails in ProcessJob.__del__.
-        job = _jobs.pop(proc, None) if IS_WINDOWS else None
+        # Exited by itself (e.g. a language server after "exit", a plugin backend after
+        # $/shutdown): still end what is left of its tree — POSIX: its process group, which
+        # outlives the leader while a member lives (and keeps the id from being reused);
+        # Windows: the job, whose handle is released now too (a job object left to the
+        # garbage collector at interpreter exit fails in ProcessJob.__del__).
+        if not IS_WINDOWS:
+            if tree:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)  # pyright: ignore[reportAttributeAccessIssue]
+            return
+        job = _jobs.pop(proc, None)
         if job is not None:
             with contextlib.suppress(OSError):
                 if tree:

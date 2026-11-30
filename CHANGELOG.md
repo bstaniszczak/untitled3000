@@ -8,6 +8,199 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Plugins add to hover and Go to Definition**: a plugin's text shows in the hover tip
+  after the language server's (each source under a `── name ──` header when there are
+  several), its targets join the server's in *Go to Definition* (the same file + line once;
+  several → the list with the plugin's titles). Both also work in files without a language
+  server — the mouse, *LSP: Show Hover Info*, F12 and *Go to Definition* in the editor's
+  context menu. A plugin that fails or is too slow is skipped quietly (*Plugins: Show
+  Log*); answers that arrive after the caret or the mouse moved, or the text changed, are
+  dropped. Tabs no plugin provider applies to cost nothing
+  ([Code intelligence](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/language-servers.md)).
+- **Plugin API 1.2.0** (`api.VERSION` `"1.1.0"` → `"1.2.0"`, additive; plugins for 1.0 / 1.1
+  run unchanged) — hover and definition providers:
+  - `PluginContext.hover_provider(fn: HoverProvider, *, syntaxes: Sequence[str] | None =
+    None, globs: Sequence[str] | None = None, timeout: float = 1.0) -> Disposable` and
+    `PluginContext.definition_provider(fn: DefinitionProvider, *, syntaxes=None,
+    globs=None, timeout: float = 2.0) -> Disposable` (added to `ctx.subscriptions`).
+    `fn(view: View, pos: int)` (character offset) is called on the GUI thread and returns
+    the answer or an awaitable of it (run on the editor's asyncio loop, cancelled after
+    `timeout` seconds). `syntaxes`: syntax ids; `globs`: a glob without `/` matches the file
+    name, one with `/` the project-relative path (`**/` anywhere); None = no restriction,
+    both = both must hold. Invalid arguments raise `TypeError` / `ValueError`.
+  - `Hover(markdown: str, region: Region | None = None)` and `Location(path: Path, line:
+    int, column: int = 0, title: str | None = None)` (0-based line, character column) —
+    frozen dataclasses (module `untitled3000.api.providers`, re-exported); the types
+    `HoverProvider` (`-> Hover | None`) and `DefinitionProvider` (`-> Sequence[Location] |
+    None`).
+- **Plugin panes and dialogs**: plugins can show their own HTML / JS UI in a dockable pane
+  (dock it, float it, stack it like *Files*; the layout keeps its place, also while the
+  plugin is off; shown / hidden from the **View** menu or **Plugins: Toggle Pane…**) or in
+  a modal dialog (Escape cancels). The pages follow the colour theme, keep the editor's
+  shortcuts working and have no network access
+  ([Plugin panes and dialogs](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#plugin-panes-and-dialogs)).
+- Command `plugins.toggle_pane` (args: `pane` = `"<plugin>.<pane id>"`; without it a list
+  of the plugin panes) and setting `plugins.web_dev_tools` (default `false`: developer tools
+  for plugin pages).
+- **Plugin API 1.2.0 — web views** (additive; new module `api/web.py`, re-exported):
+  - `PluginContext.web_pane(pane_id: str, *, title: str | None = None, entry: str | None =
+    None, placement: PanePlacement | None = None) -> WebSurface` — a dockable pane in every
+    window with a page from the plugin's `web/` folder (default `"web/index.html"`, docked
+    `"right"`) and a *View* menu entry; the page loads on the first show; added to
+    `ctx.subscriptions`. `title` is required unless the pane is declared in the manifest.
+  - `Window.web_dialog(entry: str, *, title: str, size: tuple[int, int] = (640, 480),
+    data: Any = None) -> WebDialog` — a modal dialog that returns at once; the result
+    (`u3k.close(result)` in the page; `None` for Escape / close / plugin stop) by
+    `await dialog` or `dialog.then(fn)`; `done`, `result()`, `close(result=None)`,
+    `future()`.
+  - `WebSurface` — `id`, `post(message)`, `on_message(handler) -> Disposable`, `state`,
+    `set_state(state)`, `reload()`, `focus()`, `visible`; `PanePlacement =
+    Literal["right", "left", "bottom"]`; `MAX_MESSAGE_BYTES` (4 MB), `MAX_STATE_BYTES`
+    (512 KB).
+  - The page side `window.u3k`: `post`, `onMessage`, `state`, `setState`, `data`, `close`,
+    `theme`, `onTheme`, CSS variables `--u3k-bg`, `--u3k-fg`, `--u3k-accent`,
+    `--u3k-font`, `--u3k-mono` …; ES modules and `fetch` of the plugin's own files work; a
+    strict CSP blocks the network and `eval`.
+  - Manifest: `"web": {"wasm": true}` lets a plugin's pages compile WebAssembly
+    (`'wasm-unsafe-eval'`).
+  - Manifest: `"contributes": {"panes": [{"id", "title", "entry", "placement"}]}` declares
+    panes up front — their *View* menu entry and `plugins.toggle_pane` work before the
+    plugin runs (showing one starts it); after `activate` the editor makes every declared
+    pane the plugin did not make; `ctx.web_pane(id)` of a declared id returns it (the
+    manifest's values unless given). A saved layout that shows a declared pane starts its
+    plugin after startup.
+- **Plugin backends**: a plugin can run part of its work — a database driver, a CAD kernel,
+  the project's Django — in a separate Python process. A backend that hangs or crashes
+  never freezes or kills the editor: requests time out, the process is restarted (after
+  three crashes within a minute it is left stopped; the new command **Plugins: Restart
+  Plugin Backend…** starts it again), and its output goes to the Plugins log. A backend
+  runs in the plugin's own environment or in the project's Python (`project.json`
+  `"python"`, else its `.venv` / `venv` — never installed by the editor), also inside the
+  project's WSL distribution or the container of its Docker / compose setup
+  ([Plugin backends](https://github.com/mstaniszczak/untitled3000/blob/main/docs/dev/plugin-backends.md)).
+- **Plugin API 1.2.0** (additive) — plugin backends:
+  - `PluginContext.backend(name: str = "main", *, module: str | None = None, env:
+    BackendEnv = "plugin", args: Sequence[str] = (), restart: bool = True) -> Backend` —
+    one backend per plugin, name and project (added to `ctx.subscriptions`); `module` may
+    be left out when `plugin.json` declares the backend. Bad arguments raise `ValueError` /
+    `TypeError`.
+  - `Backend` (`untitled3000.api.backend`): `async request(method: str, params: Any = None,
+    *, timeout: float | None = None, on_progress: Callable[[Any], None] | None = None) ->
+    Any`, `notify(method, params=None) -> None`, `on_notification(method, fn) ->
+    Disposable`, `on_state(fn) -> Disposable`, `cancel_all() -> None`, `async stop() ->
+    None`, `name`, `state: BackendState` (`Literal["starting", "ready", "crashed",
+    "stopped"]`); `BackendEnv = Literal["plugin", "project"]`.
+  - `BackendError(code: int, message: str, data: Any = None)` and `BackendCrashed`
+    (a `BackendError`); codes `HANDLER_ERROR`, `METHOD_NOT_FOUND`, `REQUEST_CANCELLED`,
+    `BACKEND_CRASHED`, `BACKEND_STOPPED`, `START_FAILED`. A timeout raises `TimeoutError`
+    (the request is cancelled in the backend).
+  - The backend's side: the editor's stdlib-only runner (Python ≥ 3.10) imports the
+    plugin's module and calls `setup(server)`: `@server.method(name)` (sync or async
+    handlers), `server.notify`, `server.progress`, `server.cancelled()`, `server.log`,
+    `server.on_shutdown`, `server.Error`; JSON-RPC 2.0 with LSP framing on stdin / stdout.
+  - `plugin.json`: optional `"backends": {"<name>": {"module": "…", "envs": ["plugin",
+    "project"]}}`; a declared backend's package is not checked by the plugin import rule.
+- **Plugins keep passwords and tokens in the system keychain**: a plugin asks in a small
+  password dialog (naming the plugin) with *Remember in the system keychain*; remembered
+  values go to Windows Credential Manager, the macOS Keychain or the Linux Secret Service
+  (GNOME Keyring, KWallet) — never to settings, project files or logs; otherwise they are
+  forgotten when the editor quits. Without a keychain (Linux without a keyring service,
+  WSL) values stay in memory for the session and the editor says so once. **Plugins:
+  Forget Saved Secrets…** (`plugins.forget_secrets`) deletes a plugin's saved entries, and
+  uninstalling a plugin asks *Also remove the plugin's saved secrets?* The editor keeps
+  only the entries' names in `plugin-secrets.json` in its data folder
+  ([Passwords and tokens](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#passwords-and-tokens-plugin-secrets)).
+- **Plugin API 1.2.0** (additive):
+  - `PluginContext.secrets -> Secrets` — the plugin's secrets in the OS credential store;
+    keys namespaced per plugin (Windows target `untitled3000/plugin/<plugin>/<key>` with
+    upper-case letters encoded as `^` + lower case, e.g. `^prod` for `Prod`; macOS service
+    `untitled3000` + account `plugin/<plugin>/<key>`; libsecret schema
+    `org.untitled3000.Secret` with attributes `plugin`, `key`).
+  - `Secrets` (abstract): `async get(key: str) -> str | None`, `async set(key: str, value:
+    str) -> None`, `async delete(key: str) -> bool`, `async prompt(key: str, title: str, *,
+    message: str = "", remember: bool = True) -> str | None` (password dialog; None =
+    cancelled), `available: bool` (False: values kept in memory for the session). Keys:
+    1–128 ASCII letters, digits, `_ . - @ :` (starting with a letter or digit),
+    case-sensitive (exactly as given, on every OS); values: `str` ≤ 2560 bytes UTF-8, no NUL — otherwise `ValueError`.
+    The store calls run in a worker thread, never on the GUI thread.
+  - `SecretsError(RuntimeError)` — the store refused or failed; never contains a value.
+- **Previews from plugins, a tab toolbar**: a plugin can show a preview next to (or below)
+  the editor of its files — like the Markdown preview: Edit / Preview tabs and side by
+  side, or always next to the editor with a *Hide* / *Show* button — and a toolbar of
+  native controls above them (a connection to pick, *Run*, *Cancel*, a read-only switch).
+  Every tab remembers its preview — Edit / Preview / side by side, where the divider is,
+  hidden or shown — also across restarts, for Markdown tabs too
+  ([Previews of other files](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/editing.md#previews-of-other-files)).
+- Commands `view.toggle_preview` (**Ctrl+K, Ctrl+V**), `view.toggle_preview_layout`
+  (**Ctrl+K, Ctrl+Shift+V**), `view.toggle_preview_panel` (**Ctrl+K, Ctrl+Alt+V**: hide /
+  show a preview that is always shown) and `view.choose_preview` (args: `provider` =
+  `"markdown"` or `"<plugin>.<provider id>"`; without it a list of the previews that apply
+  to the tab).
+- **Plugin API 1.2.0 — preview providers and tab toolbars** (additive; new module
+  `api/previews.py`, re-exported):
+  - `PluginContext.preview_provider(provider_id: str, *, title: str, entry: str =
+    "web/index.html", syntaxes: Sequence[str] | None = None, globs: Sequence[str] | None =
+    None, placement: PreviewPlacement = "side", mode: PreviewMode = "toggle", factory:
+    PreviewFactory, debounce_ms: int = 300) -> Disposable` — a page of the plugin's `web/`
+    folder shown with matching tabs; `factory(view: View, surface: WebSurface) ->
+    PreviewSession | None` runs on the tab's first show; added to `ctx.subscriptions`.
+  - `PreviewSession` (all methods optional): `text_changed(view)` (debounced by
+    `debounce_ms`, only while shown), `saved(view)`, `caret_moved(view, pos: int)`
+    (throttled, 100 ms), `shown()`, `hidden()`, `dispose()`; `PreviewPlacement =
+    Literal["side", "bottom"]`, `PreviewMode = Literal["toggle", "always"]`,
+    `PreviewFactory`.
+  - `PluginContext.tab_toolbar(toolbar_id: str, *, syntaxes: Sequence[str] | None = None,
+    globs: Sequence[str] | None = None, items: Sequence[ToolbarItem]) -> TabToolbar` with
+    the frozen dataclasses `ToolbarButton(id, label, *, command, args=None, icon=None,
+    tooltip=None, when=None)`, `ToolbarChoice(id, *, choices: Sequence[str] |
+    Callable[[View], Sequence[str]], on_change: Callable[[View, str], None], tooltip=None,
+    width=None)`, `ToolbarLabel(id, text)`, `ToolbarToggle(id, label, *, command, checked:
+    Callable[[View], bool], args=None, tooltip=None)`; `TabToolbar`: `id`,
+    `update(view=None)`, `set_value(view, item_id, value)`, `dispose()`. Commands run from
+    a toolbar get `CommandContext.source == "toolbar"`.
+- **Plugin API 1.2.0** (additive) — per-tab state, editor events, tab groups:
+  - `View.get_state() -> dict[str, Any]` (a copy; `{}` when none) and
+    `View.set_state(state: dict[str, Any]) -> None` — the calling plugin's JSON object for
+    the tab (each plugin sees only its own; `{}` removes it; not JSON → `TypeError`, over
+    `MAX_STATE_BYTES` (512 KB) → `ValueError`). Kept by the session and hot exit, untitled
+    tabs included (an empty untitled tab with plugin state is restored, clean); kept when
+    the plugin is disabled, removed when it is uninstalled.
+  - `Window.new_file(text: str = "", *, title: str | None = None, syntax: str | None =
+    None, state: dict[str, Any] | None = None) -> View` — `state` is set before
+    `file_opened`.
+  - Events `text_changed` (per tab, once per pause in typing: setting
+    `plugins.text_changed_delay_ms`, default 300) and `caret_moved` (per tab, at most one
+    per 50 ms, the last position always arrives) in `api.EVENTS` / `EventName`;
+    `Event.pos: int | None` — the main caret's character offset for `caret_moved`. The
+    editors are watched only while a plugin listens.
+  - `Window.groups() -> list[TabGroup]`, `Window.active_group() -> int`,
+    `Window.focus_group(target: int | GroupDirection) -> bool`; `TabGroup(index: int,
+    views: list[View], active_view: View | None, rect: tuple[int, int, int, int])` (rect
+    relative to the editor area) and `GroupDirection = Literal["left", "right", "up",
+    "down", "next", "previous"]` (new module `api/groups.py`, re-exported). Directions use
+    the groups' positions on screen (no wrap-around); `next` wraps in display order,
+    `previous` is the group active before.
+- Setting `plugins.text_changed_delay_ms` (default `300`).
+
+### Changed
+- Session format: a tab in `session.json` may carry `"plugin_state": {"<plugin>": {...}}`
+  (written only when a plugin keeps state for it; older sessions read as before).
+- *Go to Definition* / *Declaration* / *Type Definition* / *Implementation* drop a
+  language server's answer that arrives after the caret moved, the text changed or
+  another tab became active (before, the editor jumped anyway).
+- A pane's place in the layout is kept while the pane is absent (a plugin pane while its
+  plugin is off), instead of falling back to its default placement.
+- Developers: the web view helpers shared by the Markdown preview, the terminal and plugin
+  pages moved from `ui/preview.py` to `ui/webview/` (`ui/preview.py` re-exports them).
+- The Markdown preview commands are now the generic preview commands:
+  `markdown.toggle_preview` → `view.toggle_preview`, `markdown.toggle_side_by_side` →
+  `view.toggle_preview_layout` (same keys; the old ids still work as aliases in key maps
+  and menus, but are no longer listed in the command palette). The Markdown preview is the
+  first preview provider, with the same look and behaviour.
+- Session format: a tab may carry `preview: {provider, layout, shown, sash, collapsed,
+  state}` (its preview's layout and the page's state); older sessions load unchanged.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

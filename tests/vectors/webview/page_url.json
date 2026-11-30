@@ -1,0 +1,35 @@
+{
+  "description": "page_url(engine, scheme, label, path): the URL a page is loaded from — edge (WebView2): https://<label>.u3k/<path>; webkit: <scheme>://<label>/<path>.",
+  "cases": [
+    {
+      "id": "edge",
+      "input": {
+        "engine": "edge",
+        "scheme": "u3k",
+        "label": "sql-client",
+        "path": "index.html"
+      },
+      "expected": "https://sql-client.u3k/index.html"
+    },
+    {
+      "id": "webkit",
+      "input": {
+        "engine": "webkit",
+        "scheme": "u3k",
+        "label": "sql-client",
+        "path": "index.html"
+      },
+      "expected": "u3k://sql-client/index.html"
+    },
+    {
+      "id": "webkit_numbered",
+      "input": {
+        "engine": "webkit",
+        "scheme": "u3k3",
+        "label": "demo",
+        "path": "d/x.html"
+      },
+      "expected": "u3k3://demo/d/x.html"
+    }
+  ]
+}

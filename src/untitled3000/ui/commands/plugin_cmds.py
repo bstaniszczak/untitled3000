@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from untitled3000.core.commands import CommandContext, CommandSet
 
 if TYPE_CHECKING:
+    from untitled3000.services.plugin_backend import PluginBackend
     from untitled3000.services.plugin_manager import UpdateInfo
     from untitled3000.ui.plugins.host import PluginHost, PluginRecord
 
@@ -340,7 +341,45 @@ def uninstall(ctx: CommandContext, name: str | None = None) -> None:
         action="Uninstall",
     ):
         return
-    _host(ctx).manager.uninstall(name)
+    from untitled3000.ui.plugins.secrets import offer_forget_after_uninstall
+
+    host = _host(ctx)
+    title = rec.title
+    host.manager.uninstall(name, then=lambda: offer_forget_after_uninstall(host, name, title))
+
+
+@commands.command("plugins.forget_secrets", title="Plugins: Forget Saved Secrets…")
+def forget_secrets(ctx: CommandContext, name: str | None = None) -> None:
+    """Delete the passwords and tokens a plugin saved in the system's credential store
+    (Windows Credential Manager, the macOS Keychain, the Secret Service on Linux) — also
+    of plugins already uninstalled. Without `name`: a list of the plugins with saved
+    secrets. Asks first; the plugin asks for them again when it needs them."""
+    from untitled3000.ui.palette import QuickItem
+    from untitled3000.ui.plugins.secrets import forget, in_background
+
+    host = _host(ctx)
+    frame = ctx.window
+    if name is not None:
+        forget(host, frame, name)
+        return
+
+    def got(saved: dict[str, list[str]]) -> None:
+        if not frame:
+            return
+        if not saved:
+            frame.set_status_message("No plugin has saved secrets")
+            return
+        items = []
+        for plugin, keys in saved.items():
+            rec = host.records.get(plugin)
+            title = rec.title if rec is not None else f"{plugin} (not installed)"
+            count = f"{len(keys)} saved secret" + ("" if len(keys) == 1 else "s")
+            items.append(QuickItem(title, count, plugin))
+        frame.quick_panel().show(
+            items, lambda it: forget(host, frame, it.payload), placeholder="Forget the secrets of…"
+        )
+
+    in_background(ctx.app, host.secrets.saved, on_done=got)
 
 
 @commands.command("plugins.update", title="Plugins: Update Plugins…")
@@ -624,6 +663,43 @@ def reload(ctx: CommandContext, name: str | None = None) -> None:
         ctx.window.show_error(f"{rec.title}: {rec.error or rec.state} (Plugins: Show Log)")
 
 
+@commands.command("plugins.restart_backend", title="Plugins: Restart Plugin Backend…")
+def restart_backend(
+    ctx: CommandContext, plugin: str | None = None, name: str | None = None
+) -> None:
+    """Stop a plugin backend — the separate process in which a plugin runs a database driver
+    or another library — and start it again: after it was given up (it crashed three times
+    within a minute) or when it hangs. Lists the backends of the running plugins
+    (`plugin` / `name` pick one directly)."""
+    host = _host(ctx)
+    found = [b for b in host.backends.backends(plugin) if name is None or b.name == name]
+    if not found:
+        ctx.window.set_status_message("No plugin backend is running")
+        return
+
+    def restart(b: PluginBackend) -> None:
+        rec = host.records.get(b.key.plugin)
+        title = rec.title if rec is not None else b.key.plugin
+        ctx.window.set_status_message(f"Restarting the backend {b.name!r} of {title}…")
+        b.restart()
+
+    if len(found) == 1 and (plugin is not None or name is not None):
+        restart(found[0])
+        return
+    from untitled3000.ui.palette import QuickItem
+
+    items = []
+    for b in found:
+        rec = host.records.get(b.key.plugin)
+        title = rec.title if rec is not None else b.key.plugin
+        state = "given up" if b.gave_up else b.state
+        hint = " · ".join(p for p in (state, f"env {b.spec.env}", b.key.root) if p)
+        items.append(QuickItem(f"{title}: {b.name}", hint, b))
+    ctx.window.quick_panel().show(
+        items, lambda it: restart(it.payload), placeholder="Restart plugin backend…"
+    )
+
+
 @commands.command("plugins.show_log", title="Plugins: Show Log")
 def show_log(ctx: CommandContext) -> None:
     """Open the Plugins log in a tab: what plugins wrote, why one could not load, the
@@ -643,3 +719,26 @@ def open_plugins_folder(ctx: CommandContext, name: str | None = None) -> None:
     folder = ctx.app.paths.plugins_dir
     folder.mkdir(parents=True, exist_ok=True)
     open_folder(folder)
+
+
+# -- plugin web panes (API 1.2.0) -------------------------------------------------------------
+@commands.command("plugins.toggle_pane", title="Plugins: Toggle Pane…")
+def toggle_pane(ctx: CommandContext, pane: str | None = None) -> None:
+    """Show or hide a plugin's web pane — `pane` is `<plugin name>.<pane id>` (the View menu
+    and plugins' key bindings pass it); without it, pick one from the list. A pane of a
+    plugin that is not running yet starts the plugin first."""
+    from untitled3000.ui.palette import QuickItem
+
+    frame = ctx.window
+    web = _host(ctx).ui.web
+    if pane is None:
+        rows = [QuickItem(title, key, key) for key, title in web.titles()]
+        if not rows:
+            frame.set_status_message("No plugin has a pane")
+            return
+        frame.quick_panel().show(
+            rows, lambda row: web.toggle(frame, str(row.payload)), placeholder="Toggle pane…"
+        )
+        return
+    if not web.toggle(frame, pane):
+        frame.show_error(f"No plugin pane {pane!r}")

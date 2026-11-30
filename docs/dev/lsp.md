@@ -9,13 +9,13 @@ Everything lives in `src/untitled3000/services/lsp/` and is wx-free.
 | Module | Role | Knows |
 |---|---|---|
 | `core/positions.py` | UTF-8 byte column ↔ utf-16 / utf-32 / utf-8 units within a line, `advance` over text, CR/LF-aware line splitting | nothing LSP |
-| `jsonrpc.py` | sans-IO JSON-RPC 2.0: `Content-Length` framing, id correlation, server requests, batches, `$/cancelRequest` | plain JSON only (guard test: imports nothing of ours) |
+| `core/jsonrpc.py` | sans-IO JSON-RPC 2.0: `Content-Length` framing, id correlation, server requests, batches, `$/cancelRequest` | plain JSON only (guard test: imports nothing of ours) |
 | `types.py` | `TypedDict`s + constants for the LSP 3.17 subset we use | the spec (checked against lsprotocol, dev-only) |
 | `capabilities.py` | client capabilities we announce, `initialize` params, reading server capabilities (`supports`, sync kind, encoding) | types |
 | `uris.py` | `file:` URI ↔ path, `uri_key` (one key for every spelling) | — |
 | `documents.py` | `DocumentMirror`: text copy fed with Scintilla edits; `Change.range(encoding)` | positions |
 | `convert.py` | position (and URI) conversion of every shape we use, normalisation of results | types, positions |
-| `globs.py` | LSP glob patterns (watched files) | — |
+| `globs.py` | LSP glob patterns (watched files), case-insensitive on Windows | `core/globs.py` (the pattern syntax) |
 | `servers.py` | `ServerSpec`, command resolution, `specs_from_settings`, `workspace/configuration` lookup, clangd options / `effective_command`, `wire_language_id` | `core/toolchain.py`, `core/cpp.py` |
 | `client.py` | `LanguageClient`: one server process (spawn, initialize, read loop, stderr drain, built-in server requests, shutdown) | jsonrpc, capabilities |
 | `events.py` | event dataclasses for the UI sink | types |
@@ -277,7 +277,7 @@ Measured (Windows 11, clangd 21.1.4, the 3-file project of `test_real_clangd.py`
 | Test | What |
 |---|---|
 | `tests/core/test_positions.py` | conversions incl. Polish letters, emoji, clamping |
-| `tests/services/lsp/test_jsonrpc.py` | sans-IO: partial frames, several messages per chunk, batches, bad JSON, unknown ids, errors, cancel, import guard |
+| `tests/core/test_jsonrpc.py` | sans-IO: partial frames, several messages per chunk, batches, bad JSON, unknown ids, errors, cancel, import guard |
 | `tests/services/lsp/test_types_vs_lsprotocol.py` | every TypedDict vs the same-named lsprotocol class; enum constants; payload and client-capability round trips through lsprotocol's converter; no runtime import of lsprotocol |
 | `tests/services/lsp/test_documents.py` | mirror edits, CRLF widening, randomised edits replayed through the LSP ranges in all encodings |
 | `tests/services/lsp/test_units.py` | globs, specs, command resolution, conversion shapes, URIs, default settings |

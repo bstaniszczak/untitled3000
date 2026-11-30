@@ -61,3 +61,15 @@ def test_scan_plugin_skips_caches(tmp_path: Path) -> None:
     found = scan_plugin(tmp_path)
     assert [(f.file.name, f.line, f.module) for f in found] == [("main.py", 1, "wx")]
     assert str(found[0]) == "main.py:1: imports 'wx'"
+
+
+def test_scan_plugin_skips_backend_packages(tmp_path: Path) -> None:
+    """A backend (plugin.json "backends") runs in its own process: it may import anything."""
+    (tmp_path / "main.py").write_text("import json\n", encoding="utf-8")
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / "server.py").write_text("import psycopg\n", encoding="utf-8")
+    (tmp_path / "solo_backend.py").write_text("import django\n", encoding="utf-8")
+    (tmp_path / "helpers.py").write_text("import wx\n", encoding="utf-8")
+    found = scan_plugin(tmp_path, skip=["backend", "solo_backend"])
+    assert [(f.file.name, f.module) for f in found] == [("helpers.py", "wx")]
+    assert len(scan_plugin(tmp_path)) == 3

@@ -77,6 +77,8 @@
 - [Settings, themes and syntaxes](dev/settings-themes.md) — incl. the settings import
   (`core/importers/`) and editing JSONC files in place (`core/jsonc_edit.py`)
 - [Threading and the async bridge](dev/threading.md)
+- [Platform modules](dev/platform.md) — the only OS-specific code (ctypes): Win32 helpers,
+  POSIX file systems and PTYs, the credential stores behind plugin secrets
 - [Testing and benchmarks](dev/testing.md)
 - [Documentation screenshots](dev/screenshots.md) — `tools/gen_screenshots.py`: the sample
   project, regenerating the images, adding a shot
@@ -87,6 +89,8 @@
   discovery, the copy (`docker cp … -`), the cache, overlays, the `docker_sitepackages`
   service
 - [Markdown preview](dev/markdown-preview.md)
+- [Web views](dev/webviews.md) — what the preview, the terminal and plugin pages share;
+  serving a plugin's `web/` folder, the `u3k.js` bridge, CSP, keys, plugin panes and dialogs
 - [Git service and UI](dev/git.md)
 - [Debugger (DAP client and UI)](dev/debugger.md) — incl. C / C++ (lldb-dap, gdb, `build`)
 - [Docker support](dev/docker.md) — debugging in a container: the `"docker"` launch block,
@@ -104,6 +108,8 @@
   (WSL), the diff tabs, testing with the fake client
 - [Writing plugins](dev/plugins.md) — the plugin API (`untitled3000.api`), `plugin.json`,
   activation, testing, publishing; the plugin host and manager
+- [Plugin backends](dev/plugin-backends.md) — a plugin's worker process: `ctx.backend`, the
+  runner and its JSON-RPC protocol, restarts and stopping, WSL / Docker transports
 - [Packaging and installers](dev/packaging.md) — PyInstaller, the Windows installer, the
   Linux AppImage (built in WSL), the macOS .dmg; updates in place, smoke tests, portability;
   releases (changelog, `tools/release_check.py`, tags, GitHub Releases)

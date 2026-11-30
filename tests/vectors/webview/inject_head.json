@@ -1,0 +1,53 @@
+{
+  "description": "inject_head(html, snippet): the snippet becomes the first thing inside <head> (else after <html>, else after a leading doctype, else at the start).",
+  "cases": [
+    {
+      "id": "head",
+      "input": {
+        "html": "<!doctype html><html><head><title>x</title></head></html>",
+        "snippet": "<S>"
+      },
+      "expected": "<!doctype html><html><head><S><title>x</title></head></html>"
+    },
+    {
+      "id": "head_attrs_case",
+      "input": {
+        "html": "<HTML><HEAD lang=\"en\"><script src=a.js></script></HEAD>",
+        "snippet": "<S>"
+      },
+      "expected": "<HTML><HEAD lang=\"en\"><S><script src=a.js></script></HEAD>"
+    },
+    {
+      "id": "no_head",
+      "input": {
+        "html": "<html lang=\"en\"><body>x</body></html>",
+        "snippet": "<S>"
+      },
+      "expected": "<html lang=\"en\"><S><body>x</body></html>"
+    },
+    {
+      "id": "doctype_only",
+      "input": {
+        "html": "<!DOCTYPE html>\n<p>x</p>",
+        "snippet": "<S>"
+      },
+      "expected": "<!DOCTYPE html><S>\n<p>x</p>"
+    },
+    {
+      "id": "fragment",
+      "input": {
+        "html": "<p>x</p>",
+        "snippet": "<S>"
+      },
+      "expected": "<S><p>x</p>"
+    },
+    {
+      "id": "header_element",
+      "input": {
+        "html": "<html><header>h</header><head></head></html>",
+        "snippet": "<S>"
+      },
+      "expected": "<html><header>h</header><head><S></head></html>"
+    }
+  ]
+}

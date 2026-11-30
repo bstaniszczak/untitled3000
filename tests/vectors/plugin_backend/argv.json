@@ -1,0 +1,20 @@
+{
+  "description": "The command line that starts a plugin backend: the interpreter (or a prefix that runs one, e.g. through wsl.exe or docker exec), the runner folder, --plugin-dir, --module, --name and, after --, the extra arguments.",
+  "cases": [
+    {
+      "id": "local",
+      "input": {"python": ["C:\\envs\\p\\Scripts\\python.exe"], "runner": "C:\\u3k\\api\\backend_runtime", "plugin_dir": "C:\\plugins\\sql", "module": "backend.server", "name": "main"},
+      "expected": ["C:\\envs\\p\\Scripts\\python.exe", "C:\\u3k\\api\\backend_runtime", "--plugin-dir", "C:\\plugins\\sql", "--module", "backend.server", "--name", "main"]
+    },
+    {
+      "id": "with_args",
+      "input": {"python": ["/usr/bin/python3"], "runner": "/opt/u3k/backend_runtime", "plugin_dir": "/p", "module": "b", "name": "cad", "args": ["--warm", "--", "x y"]},
+      "expected": ["/usr/bin/python3", "/opt/u3k/backend_runtime", "--plugin-dir", "/p", "--module", "b", "--name", "cad", "--", "--warm", "--", "x y"]
+    },
+    {
+      "id": "prefix",
+      "input": {"python": ["docker", "exec", "-i", "web", "python"], "runner": "/tmp/u3k-plugins/sql/ab12/backend_runtime", "plugin_dir": "/tmp/u3k-plugins/sql/ab12", "module": "backend.server", "name": "main"},
+      "expected": ["docker", "exec", "-i", "web", "python", "/tmp/u3k-plugins/sql/ab12/backend_runtime", "--plugin-dir", "/tmp/u3k-plugins/sql/ab12", "--module", "backend.server", "--name", "main"]
+    }
+  ]
+}

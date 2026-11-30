@@ -1,0 +1,35 @@
+{
+  "description": "The manifest's \"web\" object (API 1.2.0): {\"wasm\": bool} lets the plugin's web pages compile WebAssembly (default false). Each case's manifest is merged into {\"name\": \"p\", \"version\": \"1.0.0\", \"entry\": \"m:f\"}; the result is {wasm, warnings} or {problems}.",
+  "cases": [
+    {
+      "id": "absent",
+      "input": {"manifest": {}},
+      "expected": {"wasm": false, "warnings": []}
+    },
+    {
+      "id": "wasm_on",
+      "input": {"manifest": {"web": {"wasm": true}}},
+      "expected": {"wasm": true, "warnings": []}
+    },
+    {
+      "id": "empty_object",
+      "input": {"manifest": {"web": {}}},
+      "expected": {"wasm": false, "warnings": []}
+    },
+    {
+      "id": "unknown_key",
+      "input": {"manifest": {"web": {"wasm": false, "eval": true}}},
+      "expected": {"wasm": false, "warnings": ["unknown key \"web.eval\" ignored"]}
+    },
+    {
+      "id": "not_bool",
+      "input": {"manifest": {"web": {"wasm": "yes"}}},
+      "expected": {"problems": ["\"web.wasm\" must be true or false, not \"yes\""]}
+    },
+    {
+      "id": "not_object",
+      "input": {"manifest": {"web": true}},
+      "expected": {"problems": ["\"web\" must be an object, not true"]}
+    }
+  ]
+}

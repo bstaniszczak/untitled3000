@@ -1,0 +1,127 @@
+{
+  "description": "The split's sash kept as the editor's share. op ratio: the sash position (pixels from the left / top) and the splitter's size → the share (clamped to 0.05..0.95, 4 places), null when the size is not known (0). op position: the share (null: default) and the size → pixels (rounded half to even), at least minimum from either edge when the splitter is at least 2 × minimum.",
+  "cases": [
+    {
+      "id": "ratio_middle",
+      "input": {
+        "op": "ratio",
+        "position": 300,
+        "total": 600
+      },
+      "expected": 0.5
+    },
+    {
+      "id": "ratio_left",
+      "input": {
+        "op": "ratio",
+        "position": 10,
+        "total": 600
+      },
+      "expected": 0.05
+    },
+    {
+      "id": "ratio_right",
+      "input": {
+        "op": "ratio",
+        "position": 595,
+        "total": 600
+      },
+      "expected": 0.95
+    },
+    {
+      "id": "ratio_unknown_size",
+      "input": {
+        "op": "ratio",
+        "position": 100,
+        "total": 0
+      },
+      "expected": null
+    },
+    {
+      "id": "ratio_third",
+      "input": {
+        "op": "ratio",
+        "position": 200,
+        "total": 600
+      },
+      "expected": 0.3333
+    },
+    {
+      "id": "position_default_half",
+      "input": {
+        "op": "position",
+        "ratio": null,
+        "total": 800,
+        "default": 0.5,
+        "minimum": 0
+      },
+      "expected": 400
+    },
+    {
+      "id": "position_default_bottom",
+      "input": {
+        "op": "position",
+        "ratio": null,
+        "total": 1000,
+        "default": 0.65,
+        "minimum": 0
+      },
+      "expected": 650
+    },
+    {
+      "id": "position_share",
+      "input": {
+        "op": "position",
+        "ratio": 0.25,
+        "total": 800,
+        "default": 0.5,
+        "minimum": 0
+      },
+      "expected": 200
+    },
+    {
+      "id": "position_min_edge",
+      "input": {
+        "op": "position",
+        "ratio": 0.05,
+        "total": 800,
+        "default": 0.5,
+        "minimum": 120
+      },
+      "expected": 120
+    },
+    {
+      "id": "position_max_edge",
+      "input": {
+        "op": "position",
+        "ratio": 0.95,
+        "total": 800,
+        "default": 0.5,
+        "minimum": 120
+      },
+      "expected": 680
+    },
+    {
+      "id": "position_too_small_for_min",
+      "input": {
+        "op": "position",
+        "ratio": 0.05,
+        "total": 200,
+        "default": 0.5,
+        "minimum": 120
+      },
+      "expected": 10
+    },
+    {
+      "id": "position_clamped_share",
+      "input": {
+        "op": "position",
+        "ratio": 2.0,
+        "total": 100,
+        "default": 0.5,
+        "minimum": 0
+      },
+      "expected": 95
+    }
+  ]
+}

@@ -543,6 +543,48 @@ def plugin_manifest_environment(inp: dict[str, Any]) -> Any:
     return {"requires": list(m.requires), "env": m.env}
 
 
+def plugin_manifest_web(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import ManifestError, parse_manifest
+
+    try:
+        m = parse_manifest({"name": "p", "version": "1.0.0", "entry": "m:f", **inp["manifest"]})
+    except ManifestError as e:
+        return {"problems": e.problems}
+    return {"wasm": m.web_wasm, "warnings": list(m.warnings)}
+
+
+def plugin_manifest_backends(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import ManifestError, parse_manifest
+
+    try:
+        m = parse_manifest({"name": "p", "version": "1.0.0", "entry": "m:f", **inp["manifest"]})
+    except ManifestError as e:
+        return {"problems": e.problems}
+    return {
+        "backends": [
+            {"name": b.name, "module": b.module, "envs": list(b.envs), "package": b.package}
+            for b in m.backends
+        ],
+        "warnings": list(m.warnings),
+    }
+
+
+def plugin_manifest_panes(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import ManifestError, parse_manifest
+
+    try:
+        m = parse_manifest({"name": "p", "version": "1.0.0", "entry": "m:f", **inp["manifest"]})
+    except ManifestError as e:
+        return {"problems": e.problems}
+    return {
+        "panes": [
+            {"id": p.id, "title": p.title, "entry": p.entry, "placement": p.placement}
+            for p in m.panes
+        ],
+        "warnings": list(m.warnings),
+    }
+
+
 def plugin_manifest_menu(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_manifest import MenuContribution, merge_menu, order_menus
 
@@ -963,7 +1005,497 @@ def view_scroll_clamp_line(inp: dict[str, Any]) -> Any:
     return clamp_line(inp["line"], inp["count"])
 
 
+# ------------------------------------------------------------------------------ providers
+
+
+def providers_selector(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.providers import make_selector, selector_matches
+
+    try:
+        sel = make_selector(inp["syntaxes"], inp["globs"])
+    except TypeError:
+        return {"error": "type"}
+    except ValueError:
+        return {"error": "value"}
+    return selector_matches(
+        sel,
+        syntax=inp["syntax"],
+        path=inp["path"],
+        root=inp["root"],
+        case_sensitive=inp["case_sensitive"],
+    )
+
+
+def providers_hover(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.providers import HoverPart, merge_hovers
+
+    parts = [HoverPart(p["plugin"], p["text"], p["label"], p["seq"]) for p in inp["parts"]]
+    return merge_hovers(inp["lsp"], parts)
+
+
+def providers_targets(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.providers import Target, merge_targets
+
+    def target(d: Mapping[str, Any]) -> Target:
+        return Target(d["path"], d["line"], d["column"], d["title"], d["plugin"], d["seq"])
+
+    merged = merge_targets(
+        [target(t) for t in inp["lsp"]],
+        [target(t) for t in inp["plugins"]],
+        case_sensitive=inp["case_sensitive"],
+    )
+    return [
+        {
+            "path": t.path,
+            "line": t.line,
+            "column": t.column,
+            "title": t.title,
+            "plugin": t.plugin,
+            "seq": t.seq,
+        }
+        for t in merged
+    ]
+
+
+def providers_stale(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.providers import Stamp, is_stale
+
+    return is_stale(Stamp(**inp["start"]), Stamp(**inp["now"]))
+
+
+def providers_timeout(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.providers import check_timeout
+
+    try:
+        return check_timeout(inp["value"])
+    except ValueError:
+        return {"error": "value"}
+
+
+# ------------------------------------------------------------------------------ previews
+
+
+def _preview_state(d: Mapping[str, Any]) -> Any:
+    from untitled3000.core.previews import PreviewState
+
+    return PreviewState(**d)
+
+
+def _preview_json(s: Any) -> dict[str, Any]:
+    return {
+        "provider": s.provider,
+        "layout": s.layout,
+        "shown": s.shown,
+        "sash": s.sash,
+        "collapsed": s.collapsed,
+        "state": s.state,
+    }
+
+
+def previews_transitions(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import previews
+
+    state = _preview_state(inp["state"])
+    mode, default = inp["mode"], inp["default"]
+    op = inp["op"]
+    if op == "parts":
+        editor, preview = previews.parts(state, mode, default)
+        layout = previews.effective_layout(state, mode, default)
+        return {"editor": editor, "preview": preview, "layout": layout}
+    if op == "show":
+        new = previews.show(state, inp["shown"], layout=inp["layout"], mode=mode)
+    else:
+        new = getattr(previews, op)(state, mode, default)
+    return None if new is None else _preview_json(new)
+
+
+def previews_state(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.previews import parse_state, state_to_json
+
+    if inp["op"] == "parse":
+        state = parse_state(inp["raw"])
+        return None if state is None else _preview_json(state)
+    return state_to_json(_preview_state(inp["state"]))
+
+
+def previews_sash(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.previews import sash_position, sash_ratio
+
+    if inp["op"] == "ratio":
+        return sash_ratio(inp["position"], inp["total"])
+    return sash_position(inp["ratio"], inp["total"], default=inp["default"], minimum=inp["minimum"])
+
+
+def previews_choose(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.previews import Candidate, choose_provider, order_providers
+
+    cands = [Candidate(c["key"], c["plugin"], c["seq"]) for c in inp["candidates"]]
+    return {
+        "chosen": choose_provider(cands, inp["remembered"]),
+        "order": order_providers(cands),
+    }
+
+
+def previews_arguments(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import previews
+
+    check = inp["check"]
+    if check not in ("valid_provider_id", "check_debounce", "check_placement", "check_mode"):
+        raise AssertionError(f"unknown check {check}")
+    try:
+        return getattr(previews, check)(inp["value"])
+    except TypeError:
+        return {"error": "type"}
+    except ValueError:
+        return {"error": "value"}
+
+
+# ------------------------------------------------------------------------------ webview
+
+
+def webview_page_message(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.webview import WebMessageError, parse_page_message
+
+    kw = {"max_bytes": inp["max_bytes"]} if "max_bytes" in inp else {}
+    try:
+        m = parse_page_message(inp["text"], **kw)
+    except WebMessageError as e:
+        return {"error": e.code}
+    return {"type": m.type, "data": m.data, "key": m.key}
+
+
+def webview_encode_json(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.webview import encode_json
+
+    try:
+        return encode_json(inp["value"], max_bytes=inp["max_bytes"])
+    except TypeError:
+        return {"error": "not_json"}
+    except ValueError:
+        return {"error": "too_large"}
+
+
+def _webview_call(name: str) -> Adapter:
+    def adapter(inp: dict[str, Any]) -> Any:
+        from untitled3000.core import webview
+
+        return getattr(webview, name)(**inp)
+
+    return adapter
+
+
+def webview_editor_keys(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.webview import editor_keys
+
+    return editor_keys(inp["bound"], always=inp["always"])
+
+
+def pane_layout_parts(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.pane_layout import pane_parts
+
+    return pane_parts(inp["text"])
+
+
+def pane_layout_with_parts(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.pane_layout import with_parts
+
+    return with_parts(inp["text"], inp["parts"])
+
+
+def pane_layout_shown(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.pane_layout import part_shown
+
+    return part_shown(inp["part"])
+
+
+# ------------------------------------------------------------------------------ view_state
+
+_VIEW_STATE_ERRORS = {
+    "must be a dict": "not_an_object",
+    "larger than": "too_large",
+    "not a plugin name": "not_a_plugin_name",
+}
+
+
+def view_state_check(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_state import MAX_STATE_BYTES, check_state
+
+    limit = inp["max_bytes"] if inp["max_bytes"] is not None else MAX_STATE_BYTES
+    try:
+        return {"state": check_state(inp["obj"], max_bytes=limit)}
+    except (TypeError, ValueError) as e:
+        return {"error": _code(str(e), _VIEW_STATE_ERRORS)}
+
+
+def view_state_set(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_state import set_state
+
+    try:
+        return {"states": set_state(inp["states"], inp["plugin"], inp["obj"])}
+    except (TypeError, ValueError) as e:
+        return {"error": _code(str(e), _VIEW_STATE_ERRORS)}
+
+
+def view_state_parse(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_state import parse_states
+
+    return parse_states(inp["raw"])
+
+
+# ------------------------------------------------------------------------------ group_nav
+
+
+def group_nav_pick(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.group_nav import pick_group
+
+    ref = inp["ref"]
+    try:
+        return pick_group(
+            [tuple(r) for r in inp["rects"]],
+            inp["current"],
+            inp["target"],
+            ref=tuple(ref) if ref is not None else None,
+            recent=inp["recent"],
+        )
+    except ValueError as e:
+        return {
+            "error": _code(str(e), {"unknown direction": "unknown_direction", "": "no_such_group"})
+        }
+
+
+# ------------------------------------------------------------------------------ jsonrpc
+
+_JSONRPC_ERRORS = {
+    "header block too long": "header_too_long",
+    "Content-Length": "bad_content_length",
+    "invalid JSON": "invalid_json",
+    "empty batch": "empty_batch",
+    "request with invalid id": "invalid_id",
+    "error response without id": "error_without_id",
+    "response for unknown id": "unknown_id",
+    "not a JSON-RPC message": "not_jsonrpc",
+}
+
+
+def jsonrpc_frames(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.jsonrpc import FrameParser, ProtocolError
+
+    parser = FrameParser()
+    out: list[Any] = []
+    for chunk in inp["chunks"]:
+        for body in parser.feed(chunk.encode("utf-8")):
+            if isinstance(body, ProtocolError):
+                out.append({"error": _code(body.message, _JSONRPC_ERRORS)})
+            else:
+                out.append(body)
+    return out
+
+
+def _jsonrpc_event(ev: Any) -> dict[str, Any]:
+    from untitled3000.core import jsonrpc as J
+
+    match ev:
+        case J.Request():
+            return {"type": "request", "id": ev.id, "method": ev.method, "params": ev.params}
+        case J.Notification():
+            return {"type": "notification", "method": ev.method, "params": ev.params}
+        case J.Response():
+            return {"type": "response", "id": ev.id, "method": ev.method, "result": ev.result}
+        case J.ErrorResponse():
+            e = ev.error
+            return {
+                "type": "error",
+                "id": ev.id,
+                "method": ev.method,
+                "code": e.code,
+                "message": e.message,
+                "data": e.data,
+            }
+        case _:
+            return {"type": "protocol_error", "error": _code(ev.message, _JSONRPC_ERRORS)}
+
+
+def jsonrpc_session(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import jsonrpc as J
+
+    conn = J.Connection()
+
+    def sent() -> list[Any]:
+        out = J.FrameParser().feed(conn.data_to_send())
+        assert not any(isinstance(x, J.ProtocolError) for x in out)
+        return out
+
+    results: list[Any] = []
+    for step in inp["steps"]:
+        op = step["op"]
+        if op == "request":
+            rid = conn.send_request(step["method"], step.get("params"))
+            results.append({"id": rid, "sent": sent()})
+        elif op == "notify":
+            conn.send_notification(step["method"], step.get("params"))
+            results.append({"sent": sent()})
+        elif op == "respond":
+            conn.send_response(step["id"], step["result"])
+            results.append({"sent": sent()})
+        elif op == "error":
+            conn.send_error(step["id"], step["code"], step["message"], step.get("data"))
+            results.append({"sent": sent()})
+        elif op == "cancel":
+            conn.cancel(step["id"])
+            results.append({"sent": sent()})
+        elif op == "receive":
+            data = b"".join(J.encode_frame(m) for m in step["messages"])
+            events = [_jsonrpc_event(e) for e in conn.receive(data)]
+            results.append({"events": events, "sent": sent()})
+        elif op == "pending":
+            results.append({"pending": [[k, v] for k, v in conn.pending_requests.items()]})
+        else:
+            raise AssertionError(f"unknown op {op!r}")
+    return results
+
+
+# ------------------------------------------------------------------------------ plugin_backend
+
+
+def plugin_backend_after_crash(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import after_crash
+
+    extra = {k: inp[k] for k in ("max_crashes", "window", "backoff") if k in inp}
+    d = after_crash(inp["crashes"], inp["now"], **extra)
+    return {"crashes": list(d.crashes), "delay": d.delay}
+
+
+def plugin_backend_argv(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import runner_argv
+
+    return runner_argv(
+        inp["python"],
+        inp["runner"],
+        plugin_dir=inp["plugin_dir"],
+        module=inp["module"],
+        name=inp["name"],
+        args=inp.get("args", []),
+    )
+
+
+_BACKEND_ARGS_ERRORS = {
+    "backend name": "bad_name",
+    "env must be": "bad_env",
+    "args must be": "bad_args",
+    "restart must be": "bad_restart",
+    "give module": "module_required",
+    "must be a module name": "bad_module",
+    "declares module": "module_mismatch",
+    "allows env": "env_not_allowed",
+}
+
+
+def plugin_backend_check(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import check_backend
+    from untitled3000.core.plugin_manifest import BackendContribution
+
+    declared = [
+        BackendContribution(d["name"], d["module"], tuple(d["envs"])) for d in inp["declared"]
+    ]
+    try:
+        r = check_backend(
+            inp["name"], inp["module"], inp["env"], inp["args"], inp["restart"], declared
+        )
+    except (ValueError, TypeError) as e:
+        return {"error": _code(str(e), _BACKEND_ARGS_ERRORS)}
+    return {
+        "name": r.name,
+        "module": r.module,
+        "env": r.env,
+        "args": list(r.args),
+        "restart": r.restart,
+    }
+
+
+def plugin_backend_project_python(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import project_python, python_candidates
+
+    c = project_python(
+        inp["root"],
+        inp["configured"],
+        files=set(inp["files"]),
+        dirs=set(inp["dirs"]),
+        windows=inp["windows"],
+    )
+    return {
+        "path": c.path,
+        "command": c.command,
+        "source": c.source,
+        "error": c.error,
+        "candidates": python_candidates(inp["root"], inp["configured"], windows=inp["windows"]),
+    }
+
+
+def plugin_backend_transport(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import backend_transport
+
+    return backend_transport(**inp)
+
+
+def plugin_backend_copy(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import content_hash, copy_target
+
+    return copy_target(inp["plugin"], content_hash((p, d) for p, d in inp["files"]))
+
+
+# ------------------------------------------------------------------------------ secrets
+
+
+def secrets_naming(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.secrets_naming import SecretNameError, secret_name
+
+    try:
+        n = secret_name(inp["plugin"], inp["key"])
+    except SecretNameError as e:
+        return {"error": e.code}
+    return {
+        "windows_target": n.target,
+        "windows_user": n.windows_user,
+        "macos_service": n.service,
+        "macos_account": n.account,
+        "linux_schema": "org.untitled3000.Secret",
+        "linux_attributes": n.attributes,
+        "label": n.label,
+    }
+
+
+def secrets_value(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.secrets_naming import check_value
+
+    rep = inp.get("repeat")
+    value = rep["text"] * rep["times"] if rep is not None else inp["value"]
+    code = check_value(value)
+    return None if code is None else {"error": code}
+
+
+def secrets_index(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import secrets_naming as sn
+
+    index = sn.parse_index(inp["file"])
+    for op in inp["ops"]:
+        if "add" in op:
+            index = sn.index_add(index, sn.secret_name(*op["add"]))
+        elif "remove" in op:
+            index = sn.index_remove(index, sn.secret_name(*op["remove"]))
+        else:
+            index = sn.index_drop_plugin(index, op["drop"])
+    return sn.dump_index(index)
+
+
 ADAPTERS: dict[str, Adapter] = {
+    "plugin_backend/transport": plugin_backend_transport,
+    "plugin_backend/copy": plugin_backend_copy,
+    "plugin_backend/after_crash": plugin_backend_after_crash,
+    "plugin_backend/argv": plugin_backend_argv,
+    "plugin_backend/check": plugin_backend_check,
+    "plugin_backend/project_python": plugin_backend_project_python,
+    "jsonrpc/frames": jsonrpc_frames,
+    "jsonrpc/session": jsonrpc_session,
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
     "patch_lines/find": patch_lines_find,
@@ -1005,6 +1537,9 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_manifest/compatible": plugin_manifest_compatible,
     "plugin_manifest/menu": plugin_manifest_menu,
     "plugin_manifest/environment": plugin_manifest_environment,
+    "plugin_manifest/web": plugin_manifest_web,
+    "plugin_manifest/backends": plugin_manifest_backends,
+    "plugin_manifest/panes": plugin_manifest_panes,
     "plugin_env/requirement": plugin_env_requirement,
     "plugin_env/key": plugin_env_key,
     "plugin_env/plan": plugin_env_plan,
@@ -1039,6 +1574,39 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_context/keys": plugin_context_keys,
     "view_scroll/first_row": view_scroll_first_row,
     "view_scroll/clamp_line": view_scroll_clamp_line,
+    "providers/selector": providers_selector,
+    "providers/hover": providers_hover,
+    "providers/targets": providers_targets,
+    "providers/stale": providers_stale,
+    "providers/timeout": providers_timeout,
+    "previews/transitions": previews_transitions,
+    "previews/state": previews_state,
+    "previews/sash": previews_sash,
+    "previews/choose": previews_choose,
+    "previews/arguments": previews_arguments,
+    "webview/asset_path": _webview_call("asset_path"),
+    "webview/entry_path": _webview_call("entry_path"),
+    "webview/uri_path": _webview_call("uri_path"),
+    "webview/mime_type": _webview_call("mime_type"),
+    "webview/host_label": _webview_call("host_label"),
+    "webview/page_url": _webview_call("page_url"),
+    "webview/csp": _webview_call("build_csp"),
+    "webview/inject_head": _webview_call("inject_head"),
+    "webview/theme_vars": _webview_call("theme_vars"),
+    "webview/page_owns_key": _webview_call("page_owns_key"),
+    "webview/page_message": webview_page_message,
+    "webview/encode_json": webview_encode_json,
+    "webview/editor_keys": webview_editor_keys,
+    "pane_layout/parts": pane_layout_parts,
+    "pane_layout/with_parts": pane_layout_with_parts,
+    "pane_layout/shown": pane_layout_shown,
+    "view_state/check": view_state_check,
+    "view_state/set": view_state_set,
+    "view_state/parse": view_state_parse,
+    "group_nav/pick": group_nav_pick,
+    "secrets/naming": secrets_naming,
+    "secrets/value": secrets_value,
+    "secrets/index": secrets_index,
 }
 
 

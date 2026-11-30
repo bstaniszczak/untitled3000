@@ -184,9 +184,9 @@ class MainFrame(wx.Frame):
             PaneSpec("review", "Code Review", "right", (400, 600), visible=False, layer=1),
             self.review_pane,
         )
-        from untitled3000.ui.preview import use_data_folder
+        from untitled3000.ui.webview import use_data_folder
 
-        use_data_folder(app.paths.data_dir / "webview2")  # Markdown preview profile
+        use_data_folder(app.paths.data_dir / "webview2")  # every web view's profile
         from untitled3000.ui.lsp.bridge import LspBridge
 
         # Goto Anything "#": (query, refresh) -> rows; set by the LSP features
@@ -508,6 +508,9 @@ class MainFrame(wx.Frame):
         view.on_files_dropped = lambda names: self.open_files([Path(n) for n in names])
         view.on_context_menu = self._on_editor_menu
         view.on_text_input = lambda v, text: self.app.plugins.ui.text_input(self, v, text)
+        plugins = getattr(self.app, "plugins", None)
+        if plugins is not None:  # text_changed / caret_moved, only while a plugin listens
+            plugins.ui.view_added(view)
         view.UsePopUp(stc.STC_POPUP_NEVER)
         if at is not None:  # in place of a restored tab's placeholder (lazy_tabs.py)
             self.notebook.InsertPage(at, page, buffer.display_name, select=select)
@@ -524,13 +527,15 @@ class MainFrame(wx.Frame):
 
         editor_menu.show(self, view, point)
 
-    def new_file(self) -> EditorView:
+    def new_file(self, *, plugin_state: dict[str, dict[str, Any]] | None = None) -> EditorView:
+        """A new untitled tab; ``plugin_state``: plugins' state of it (``View.set_state``),
+        there before ``BufferOpened``."""
         s = self.app.settings
         fmt = TextFormat(
             encoding=str(s.get("files.default_encoding", "utf-8")),
             eol=str(s.get("files.default_eol", "\n")),
         )
-        view = self._add_view(Buffer(fmt=fmt))
+        view = self._add_view(Buffer(fmt=fmt, plugin_state=dict(plugin_state or {})))
         self.debug.attach(view)
         self.app.bus.emit(BufferOpened(view.buffer.id, None))
         view.SetFocus()
@@ -953,6 +958,8 @@ class MainFrame(wx.Frame):
         )
         if not view.restore_text(text, history) and history is not None:
             log.warning("undo history of %s could not be restored", view.buffer.display_name)
+        if not text and not state.dirty:  # an empty untitled tab kept for a plugin's state
+            view.SetSavePoint()
         apply_view_state(view, state)
         self.lsp.attach(view)
         self.git.attach(view)
@@ -1131,8 +1138,8 @@ class MainFrame(wx.Frame):
 
     def _on_view_scrolled(self, view: EditorView) -> None:
         page = view.page
-        if page is not None and page.preview is not None:
-            page.preview.sync_scroll()
+        if page is not None:
+            page.previews.scrolled()  # e.g. the Markdown preview scrolls along
         if view is self.minimap.editor:
             self.minimap.sync()
 
@@ -1534,10 +1541,10 @@ class MainFrame(wx.Frame):
         if view is self.active_view():
             self._update_status()
             self.outline.on_caret(view)
-            page = view.page
-            if page is not None and page.preview is not None:
-                page.preview.text_changed()
             self.git.caret_moved(view)
+        page = view.page
+        if page is not None:
+            page.previews.update()  # the tab's preview: text / caret changes
         self.lsp.caret_moved(view)
 
     def _on_page_changed(self) -> None:

@@ -33,6 +33,7 @@ import importlib.util
 import inspect
 import itertools
 import logging
+import os
 import sys
 import types
 from collections.abc import Callable
@@ -69,10 +70,20 @@ if TYPE_CHECKING:
     from untitled3000 import api
     from untitled3000.api import SaveReason
     from untitled3000.core.save_participants import SaveLimits
+    from untitled3000.services.secrets import SecretService
     from untitled3000.ui.app import Application
     from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.main_frame import MainFrame
+    from untitled3000.ui.plugins.backends import PluginBackendsUI
     from untitled3000.ui.plugins.envs import PluginEnvsUI
     from untitled3000.ui.plugins.manager import PluginManagerUI
+    from untitled3000.ui.plugins.providers import (
+        Answer,
+        Kind,
+        ProviderEntry,
+        ProviderRegistry,
+        ProviderRun,
+    )
     from untitled3000.ui.plugins.save_run import SaveRun, Skipped, WillSaveEntry
     from untitled3000.ui.plugins.wx_api import PluginRuntime
 
@@ -143,7 +154,10 @@ class PluginHost:
         self.started = False
         self._manager: PluginManagerUI | None = None
         self._envs: PluginEnvsUI | None = None
+        self._backends: PluginBackendsUI | None = None
+        self._secrets: SecretService | None = None
         self._resume: set[str] = set()  # were running before their environment went missing
+        self._providers: ProviderRegistry | None = None  # hover / definition (API 1.2.0)
         from untitled3000.ui.plugins.plugin_ui import PluginUI
 
         self.ui = PluginUI(self)  # context keys etc. in every window (API 1.1.0)
@@ -165,6 +179,25 @@ class PluginHost:
 
             self._envs = PluginEnvsUI(self)
         return self._envs
+
+    @property
+    def backends(self) -> PluginBackendsUI:
+        """The plugins' backend processes (API 1.2.0; created on first use)."""
+        if self._backends is None:
+            from untitled3000.ui.plugins.backends import PluginBackendsUI
+
+            self._backends = PluginBackendsUI(self)
+        return self._backends
+
+    @property
+    def secrets(self) -> SecretService:
+        """The plugins' secrets in the OS credential store (``ctx.secrets``, API 1.2.0;
+        created on first use)."""
+        if self._secrets is None:
+            from untitled3000.ui.plugins.secrets import make_service
+
+            self._secrets = make_service(self)
+        return self._secrets
 
     # == startup =================================================================================
     def start(self, *, defer: bool = True) -> None:
@@ -225,6 +258,8 @@ class PluginHost:
         for rec in list(self.records.values()):
             if rec.state == "active":
                 self.deactivate(rec.name)
+        if self._backends is not None:
+            self._backends.shutdown()  # their processes are gone before the loop stops
         for d in self._bus:
             d.dispose()
         self._bus = []
@@ -340,11 +375,39 @@ class PluginHost:
                 w.rebuild_menus()
 
     def menu_contributions(self) -> list[MenuContribution]:
+        """The manifests' menu entries, plus a *View* entry per declared web pane (API
+        1.2.0: it works before the plugin runs)."""
         out: list[MenuContribution] = []
         for rec in self.records.values():
             if rec.contributed and rec.manifest is not None:
                 out.extend(rec.manifest.menu)
+        for key, title in self.declared_panes():
+            out.append(MenuContribution("View", "plugins.toggle_pane", {"pane": key}, title))
         return out
+
+    def declared_panes(self) -> list[tuple[str, str]]:
+        """``(key, title)`` of the web panes the contributing plugins' manifests declare
+        (``contributes.panes``), key ``<plugin>.<pane id>``."""
+        return [
+            (f"{rec.name}.{p.id}", p.title)
+            for rec in self.records.values()
+            if rec.contributed and rec.manifest is not None
+            for p in rec.manifest.panes
+        ]
+
+    def restore_declared_panes(self, frame: MainFrame) -> None:
+        """``frame``'s layout was just loaded: a plugin whose declared pane it shows starts,
+        so the pane is back where it was (other panes come with their plugins anyway)."""
+        if not frame:
+            return
+        for rec in list(self.records.values()):
+            if rec.state != "inactive" or rec.manifest is None:
+                continue
+            for p in rec.manifest.panes:
+                key = f"{rec.name}.{p.id}"
+                if frame.panes.absent_shown(f"plugin.{key}"):
+                    self.activate(rec.name, f"on_pane:{key}")
+                    break
 
     def extend_menu(self, spec: list[Any]) -> list[Any]:
         """``default_menu.jsonc`` spec plus the plugins' menu entries: appended (after a
@@ -386,6 +449,8 @@ class PluginHost:
                         description=mark.description,
                     )
             entry(rt)
+            if rec.manifest.panes:  # declared panes it did not make itself
+                self.ui.web.create_declared(rt)
         except Exception as e:
             for err in rt.dispose():
                 log.debug("dispose after failed activation: %s", err)
@@ -428,7 +493,8 @@ class PluginHost:
         if not rec.builtin:
             from untitled3000.core.plugin_imports import scan_plugin  # ast: only when needed
 
-            for f in scan_plugin(rec.path, own=self._env_modules(rec)):
+            backends = [b.package for b in rec.manifest.backends]
+            for f in scan_plugin(rec.path, own=self._env_modules(rec), skip=backends):
                 self.log.write(
                     rec.name,
                     "warning",
@@ -565,11 +631,19 @@ class PluginHost:
     ) -> Disposable:
         entry = (rt, handler)
         self._handlers.setdefault(name, []).append(entry)
+        # text_changed / caret_moved: the editors are hooked only while someone listens
+        listening = (
+            self.ui.view_events.listen(name)  # type: ignore[arg-type]
+            if name in ("text_changed", "caret_moved")
+            else None
+        )
 
         def remove() -> None:
             lst = self._handlers.get(name, [])
             if entry in lst:
                 lst.remove(entry)
+            if listening is not None:
+                listening.dispose()
 
         return Disposable(remove)
 
@@ -579,6 +653,7 @@ class PluginHost:
         ed: EditorView | None = None,
         path: Path | None = None,
         keys: frozenset[str] = frozenset(),
+        pos: int | None = None,
     ) -> None:
         handlers = list(self._handlers.get(name, []))
         if not handlers:
@@ -587,7 +662,19 @@ class PluginHost:
 
         for rt, handler in handlers:
             view = rt.view(ed) if ed is not None and ed else None
-            rt.guard(f"{name} handler", handler, Event(name, view, path, keys))
+            rt.guard(f"{name} handler", handler, Event(name, view, path, keys, pos))
+
+    def emit_view_event(self, name: str, ed: EditorView) -> None:
+        """``text_changed`` / ``caret_moved`` of ``ed`` (from ``ui/plugins/view_events.py``,
+        debounced / throttled there); ``caret_moved`` carries the caret's character offset."""
+        if not ed:
+            return
+        pos = None
+        if name == "caret_moved":
+            from untitled3000.ui.plugins.wx_api import to_char
+
+            pos = to_char(ed, ed.GetCurrentPos())
+        self._emit(name, ed, ed.buffer.path, pos=pos)
 
     def find_view(self, buffer_id: int | None) -> EditorView | None:
         if buffer_id is None:
@@ -746,6 +833,93 @@ class PluginHost:
         level = "error" if skipped.exc is not None else "warning"
         self.log.write(entry.plugin, level, f"save participant skipped: {skipped.why}", skipped.exc)
 
+    # == hover / definition providers (API 1.2.0) ================================================
+    @property
+    def providers(self) -> ProviderRegistry:
+        """The registered providers (created on first use: no cost without them)."""
+        if self._providers is None:
+            from untitled3000.ui.plugins.providers import ProviderRegistry
+
+            self._providers = ProviderRegistry(self._providers_changed)
+        return self._providers
+
+    def add_provider(
+        self,
+        rt: PluginRuntime,
+        kind: Kind,
+        fn: Any,
+        *,
+        syntaxes: Any,
+        globs: Any,
+        timeout: Any,
+    ) -> Disposable:
+        """``ctx.hover_provider`` / ``ctx.definition_provider``: validate and register."""
+        label = rt.record.title if getattr(rt, "record", None) is not None else rt.name
+        return self.providers.add(
+            rt, kind, fn, syntaxes=syntaxes, globs=globs, timeout=timeout, label=label
+        )
+
+    def _providers_changed(self, kind: Kind) -> None:
+        """Hover providers came or went: the windows decide again which tabs watch the
+        mouse (coalesced: a plugin usually registers several at once)."""
+        if kind != "hover":
+            return
+
+        def resync() -> None:
+            for frame in list(getattr(self.app, "windows", ())):
+                if frame:
+                    frame.lsp.plugin_hover_changed()
+
+        self.app.dispatcher.post_latest(("plugins", "hover-providers"), resync)
+
+    def provider_entries(
+        self, kind: Kind, ed: EditorView, root: Path | None
+    ) -> list[ProviderEntry]:
+        """The providers of ``kind`` for the tab ``ed`` in a window whose project is
+        ``root`` (``[]`` at once when no plugin registered one)."""
+        if self._providers is None or not self._providers.entries:
+            return []
+        return self._providers.matching(
+            kind,
+            syntax=ed.buffer.syntax,
+            path=ed.buffer.path,
+            root=root,
+            case_sensitive=os.name != "nt",
+        )
+
+    def provider_run(
+        self,
+        entries: list[ProviderEntry],
+        ed: EditorView,
+        pos: int,
+        on_done: Callable[[list[Answer]], None],
+    ) -> ProviderRun:
+        """A run (not started) asking ``entries`` about character offset ``pos`` of ``ed``;
+        skipped and slow providers are noted in the Plugins log (never in the window)."""
+        from untitled3000.ui.plugins.providers import ProviderRun
+
+        return ProviderRun(
+            entries,
+            lambda e: e.fn(e.runtime.view(ed), pos),
+            runtime=self.app.runtime,
+            dispatcher=self.app.dispatcher,
+            on_done=on_done,
+            on_skip=self._provider_skipped,
+            on_slow=self._provider_slow,
+        )
+
+    def _provider_skipped(self, e: ProviderEntry, why: str, exc: BaseException | None) -> None:
+        level = "error" if exc is not None else "warning"
+        self.log.write(e.plugin, level, f"{e.kind} provider skipped: {why}", exc)
+
+    def _provider_slow(self, e: ProviderEntry, ms: float) -> None:
+        self.log.write(
+            e.plugin,
+            "warning",
+            f"{e.kind} provider took {ms:.0f} ms on the GUI thread — return an awaitable "
+            "(a coroutine) for slow work",
+        )
+
     # == errors ==================================================================================
     def report(self, rec: PluginRecord, message: str, exc: BaseException | None = None) -> None:
         """Plugins log (with traceback) + the status bar, the latter once per plugin until
@@ -879,4 +1053,26 @@ class PluginHost:
             self._rebuild_layers()
         self.store.remove(name)
         self.store.save()
+        self.forget_view_state(name)
         self.log.write(name, "info", "uninstalled")
+
+    # == per-tab state (View.set_state, API 1.2.0) ===============================================
+    def knows_plugin(self, name: str) -> bool:
+        """Whether a tab keeps ``name``'s state when a session is restored: an installed
+        plugin, enabled or not (anything while the plugins are not discovered yet)."""
+        return not self.started or name in self.records
+
+    def forget_view_state(self, name: str) -> None:
+        """An uninstalled plugin's state goes from every open tab (built or not, parked
+        projects too); sessions on disk lose it when they are restored."""
+        for frame in list(getattr(self.app, "windows", ())):
+            if frame:
+                self._forget_in(frame, name)
+
+    def _forget_in(self, frame: MainFrame, name: str) -> None:
+        for ed in frame.all_views():
+            ed.buffer.plugin_state.pop(name, None)
+        for ph in frame.lazy.all_placeholders():
+            ph.state.plugin_state.pop(name, None)
+            if ph.buffer is not None:
+                ph.buffer.plugin_state.pop(name, None)
