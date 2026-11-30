@@ -1300,7 +1300,7 @@ def secrets_naming(inp: dict[str, Any]) -> Any:
         return {"error": e.code}
     return {
         "windows_target": n.target,
-        "windows_user": n.account,
+        "windows_user": n.windows_user,
         "macos_service": n.service,
         "macos_account": n.account,
         "linux_schema": "org.untitled3000.Secret",

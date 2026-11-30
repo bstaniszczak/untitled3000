@@ -138,3 +138,20 @@ def test_real_keys_are_separate(store: SecretStore, name: SecretName) -> None:
         assert (store.get(name), store.get(other)) == ("one", "two")
     finally:
         store.delete(other)
+
+
+@real
+def test_real_keys_are_case_sensitive(store: SecretStore, name: SecretName) -> None:
+    """``Key`` and ``key`` are two entries — on Windows too, whose credential names compare
+    case-insensitively (the upper-case letters are encoded: ``^key``)."""
+    upper = secret_name("u3k_selftest", name.key[0].upper() + name.key[1:])
+    assert upper.key != name.key and upper.key.lower() == name.key
+    try:
+        store.set(name, "lower")
+        assert store.get(upper) is None
+        store.set(upper, "upper")
+        assert (store.get(name), store.get(upper)) == ("lower", "upper")
+        assert store.delete(upper) is True
+        assert store.get(name) == "lower"
+    finally:
+        store.delete(upper)

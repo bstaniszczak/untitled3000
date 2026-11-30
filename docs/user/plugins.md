@@ -258,7 +258,8 @@ system keychain**:
 - **Ticked** (the default): the value is saved in your operating system's credential
   store — never in settings, project files or logs:
   - **Windows**: Credential Manager (*Control Panel → Credential Manager → Windows
-    Credentials*, entries named `untitled3000/plugin/<plugin>/<key>`);
+    Credentials*, entries named `untitled3000/plugin/<plugin>/<key>`; upper-case letters of
+    the key are shown as `^` + the lower-case letter, e.g. `^prod` for `Prod`);
   - **macOS**: the login keychain (*Keychain Access*, service `untitled3000`); macOS may
     ask you to unlock the keychain or to allow the editor to use an entry (also after an
     update of the editor);

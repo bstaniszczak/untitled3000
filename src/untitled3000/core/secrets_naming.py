@@ -2,16 +2,22 @@
 of the OS credential stores, what keys and values are allowed, and the index of saved key
 names. Pure logic; the stores themselves live in ``untitled3000/platform/`` (``secrets.py``).
 
-**Names** — every plugin sees only its own keys. A key is normalised to lower case (Windows
-Credential Manager compares target names case-insensitively, so ``Token`` and ``token``
-are one secret on every OS) and stored as:
+**Names** — every plugin sees only its own keys. Keys are **case-sensitive** on every OS
+(``Token`` and ``token`` are two secrets) and stored as:
 
 * Windows (Credential Manager, ``CRED_TYPE_GENERIC``): target name
-  ``untitled3000/plugin/<plugin>/<key>``, user name ``plugin/<plugin>/<key>``;
+  ``untitled3000/plugin/<plugin>/<win key>``, user name ``plugin/<plugin>/<win key>``.
+  Credential Manager compares target names case-insensitively, so the key is encoded
+  (:func:`windows_key`): every upper-case letter becomes ``^`` + the lower-case letter
+  (``Prod`` → ``^prod``, ``ABC`` → ``^a^b^c``). ``^`` is not an allowed key character, so
+  the encoding is unambiguous and reversible (:func:`from_windows_key`), and it keeps the
+  names readable in Credential Manager;
 * macOS (Keychain, generic password): service ``untitled3000``, account
-  ``plugin/<plugin>/<key>``;
+  ``plugin/<plugin>/<key>`` — the key as given (``SecItem*`` matching is case-sensitive
+  unless ``kSecMatchCaseInsensitive`` is set, which we never do);
 * Linux (Secret Service via libsecret): schema ``org.untitled3000.Secret`` with the string
-  attributes ``plugin`` and ``key``.
+  attributes ``plugin`` and ``key`` — the key as given (the Secret Service spec matches
+  attribute values "via case-sensitive string equality").
 
 Every store also gets a human-readable label (:attr:`SecretName.label`).
 
@@ -78,7 +84,7 @@ class SecretName:
     """Where one key of one plugin lives in each store (build it with :func:`secret_name`)."""
 
     plugin: str
-    key: str  # normalised (lower case)
+    key: str  # exactly as the plugin gave it (case-sensitive)
 
     @property
     def service(self) -> str:
@@ -87,13 +93,18 @@ class SecretName:
 
     @property
     def account(self) -> str:
-        """macOS ``kSecAttrAccount``; the Windows credential's user name."""
+        """macOS ``kSecAttrAccount`` (the key as given)."""
         return f"plugin/{self.plugin}/{self.key}"
 
     @property
+    def windows_user(self) -> str:
+        """The Windows credential's user name (the key encoded by :func:`windows_key`)."""
+        return f"plugin/{self.plugin}/{windows_key(self.key)}"
+
+    @property
     def target(self) -> str:
-        """The Windows credential's target name."""
-        return f"{SERVICE}/{self.account}"
+        """The Windows credential's target name (the key encoded by :func:`windows_key`)."""
+        return f"{SERVICE}/{self.windows_user}"
 
     @property
     def attributes(self) -> dict[str, str]:
@@ -124,9 +135,29 @@ def check_key(key: object) -> str | None:
     return None
 
 
-def normalize_key(key: str) -> str:
-    """The key as stored (lower case); call :func:`check_key` first."""
-    return key.lower()
+WINDOWS_ESCAPE = "^"  # not an allowed key character: the encoding is unambiguous
+
+
+def windows_key(key: str) -> str:
+    """``key`` for Windows' case-insensitive credential names: each ASCII upper-case
+    letter becomes ``^`` + its lower-case letter (``Prod`` → ``^prod``)."""
+    return "".join(WINDOWS_ESCAPE + c.lower() if "A" <= c <= "Z" else c for c in key)
+
+
+def from_windows_key(encoded: str) -> str:
+    """The key :func:`windows_key` encoded (``^prod`` → ``Prod``); ValueError for a ``^``
+    not followed by a lower-case ASCII letter."""
+    out: list[str] = []
+    it = iter(encoded)
+    for c in it:
+        if c == WINDOWS_ESCAPE:
+            nxt = next(it, "")
+            if not "a" <= nxt <= "z":
+                raise ValueError(f"not an encoded key: {encoded!r}")
+            out.append(nxt.upper())
+        else:
+            out.append(c)
+    return "".join(out)
 
 
 def secret_name(plugin: object, key: object) -> SecretName:
@@ -135,7 +166,7 @@ def secret_name(plugin: object, key: object) -> SecretName:
     if code is not None:
         raise SecretNameError(code, repr(key) if code == "bad_key" else "")
     assert isinstance(plugin, str) and isinstance(key, str)
-    return SecretName(plugin, normalize_key(key))
+    return SecretName(plugin, key)
 
 
 def check_value(value: object) -> str | None:
@@ -163,8 +194,8 @@ def value_bytes(value: object) -> bytes:
 # -- the index of saved key names -----------------------------------------------------------
 def parse_index(data: object) -> Index:
     """The index from ``plugin-secrets.json``'s parsed content: anything malformed (wrong
-    version, bad plugin names or keys) is left out; keys are normalised, de-duplicated and
-    sorted."""
+    version, bad plugin names or keys) is left out; keys are kept exactly (case-sensitive),
+    de-duplicated and sorted (by code point: upper case first)."""
     if not isinstance(data, Mapping) or data.get("version") != INDEX_VERSION:
         return {}
     plugins = data.get("plugins")
@@ -174,7 +205,7 @@ def parse_index(data: object) -> Index:
     for plugin, keys in plugins.items():
         if check_plugin(plugin) is not None or not isinstance(keys, list):
             continue
-        good = sorted({normalize_key(k) for k in keys if check_key(k) is None})
+        good = sorted({k for k in keys if check_key(k) is None})
         if good:
             out[plugin] = good
     return dict(sorted(out.items()))

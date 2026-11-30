@@ -40,8 +40,8 @@ class Secrets(abc.ABC):
 
     **Keys**: 1 to 128 characters — ASCII letters, digits and ``_ . - @ :``, starting with a
     letter or digit (``"password"``, ``"jira.token"``, ``"db:prod"``). They are
-    **case-insensitive** (``"Token"`` and ``"token"`` are one secret, as Windows compares
-    them). A bad key raises ``ValueError``.
+    **case-sensitive** on every OS (``"Token"`` and ``"token"`` are two secrets). A bad key
+    raises ``ValueError``.
 
     **Values**: a ``str`` of at most 2560 bytes in UTF-8 (the Windows limit, applied on every
     OS) without NUL characters; anything else (a non-``str`` too) raises ``ValueError``.

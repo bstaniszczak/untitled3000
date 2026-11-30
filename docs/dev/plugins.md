@@ -644,7 +644,7 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
 
 | OS | Store | Where the user sees it |
 |---|---|---|
-| Windows | Credential Manager (generic credential `untitled3000/plugin/<plugin>/<key>`) | *Control Panel → Credential Manager → Windows Credentials* |
+| Windows | Credential Manager (generic credential `untitled3000/plugin/<plugin>/<key>`, upper-case letters written `^` + lower case: `Prod` → `^prod`) | *Control Panel → Credential Manager → Windows Credentials* |
 | macOS | Keychain (generic password, service `untitled3000`, account `plugin/<plugin>/<key>`) | *Keychain Access* |
 | Linux | Secret Service via libsecret (schema `org.untitled3000.Secret`, attributes `plugin`, `key`) | *Passwords and Keys* (Seahorse), KWallet |
 
@@ -678,8 +678,9 @@ def connect_cmd(c: api.CommandContext) -> None:
   save participant's awaitable, your backend code), never block the GUI thread on them.
 - **Your keys only**: the editor prefixes them with your plugin's name; another plugin
   cannot read them. Keys are 1 to 128 characters — ASCII letters, digits and `_ . - @ :`,
-  starting with a letter or digit — and **case-insensitive** (`"Token"` = `"token"`: Windows
-  compares credential names that way, so every OS does). A value is a `str` of at most
+  starting with a letter or digit — and **case-sensitive** on every OS (`"Token"` and
+  `"token"` are two secrets; Windows, whose credential names ignore case, gets upper-case
+  letters encoded as `^` + the lower-case letter: `Prod` → `^prod`). A value is a `str` of at most
   **2560 bytes** in UTF-8 (Windows' limit, applied everywhere) without NUL. Anything else
   raises `ValueError` at once.
 - **`prompt`** always asks (call `get` first to use a saved value). The dialog says which

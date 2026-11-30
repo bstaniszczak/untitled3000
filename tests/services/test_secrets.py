@@ -35,15 +35,30 @@ def _index(tmp_path: Path) -> object:
 def test_set_get_delete(tmp_path: Path) -> None:
     svc, store = _service(tmp_path)
     assert svc.get("jira", "token") is None
-    assert svc.set("jira", "Token", SECRET) is True
+    assert svc.set("jira", "token", SECRET) is True
     assert store.items == {("untitled3000", "plugin/jira/token"): SECRET}
-    assert svc.get("jira", "TOKEN") == SECRET  # case-insensitive
+    assert svc.get("jira", "token") == SECRET
+    assert svc.get("jira", "Token") is None  # case-sensitive
     assert svc.get("sql_client", "token") is None  # another plugin's namespace
     assert _index(tmp_path) == {"version": 1, "plugins": {"jira": ["token"]}}
     assert svc.delete("jira", "token") is True
     assert svc.delete("jira", "token") is False
     assert store.items == {}
     assert _index(tmp_path) == {"version": 1, "plugins": {}}
+
+
+def test_keys_are_case_sensitive(tmp_path: Path) -> None:
+    svc, store = _service(tmp_path)
+    svc.set("jira", "Token", "upper")
+    svc.set("jira", "token", "lower")
+    assert (svc.get("jira", "Token"), svc.get("jira", "token")) == ("upper", "lower")
+    assert svc.keys("jira") == ["Token", "token"]
+    assert svc.delete("jira", "Token") is True
+    assert svc.get("jira", "token") == "lower"
+    assert svc.keys("jira") == ["token"]
+    svc.set("jira", "Prod", "x")
+    assert svc.forget_plugin("jira") == (2, [])  # the exact names
+    assert store.items == {}
 
 
 def test_index_holds_names_only(tmp_path: Path) -> None:

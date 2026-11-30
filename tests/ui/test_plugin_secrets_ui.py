@@ -62,7 +62,7 @@ def test_ctx_secrets_round_trip(rt: Any, store: FakeStore) -> None:
 
     async def flow() -> Any:
         await sec.set("token", SECRET)
-        return await sec.get("TOKEN")
+        return await sec.get("token")
 
     assert _await(rt, flow()) == [SECRET]
     assert store.items == {("untitled3000", "plugin/line_tools/token"): SECRET}
