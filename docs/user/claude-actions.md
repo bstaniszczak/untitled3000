@@ -48,6 +48,10 @@ The same actions are in the command palette: **Claude: Ask Claude…**, **Claude
 Prompt Preset…** (pick a preset from a list) and **Claude: Mention Selection in Claude
 Code**.
 
+Without Claude Code installed, the submenu and these commands are hidden (setting
+`claude.enabled`; see
+[Without Claude Code installed](claude-code.md#without-claude-code-installed)).
+
 ## The prompt box
 
 **Ask Claude…** (**Ctrl+Shift+A** in the editor) opens a strip at the bottom of the editor

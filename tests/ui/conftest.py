@@ -129,6 +129,11 @@ def u3k(
     if request.node.get_closest_marker("lsp") is None:
         # GUI tests open .py files: don't start real language servers unless asked to
         monkeypatch.setattr(LspHub, "enabled", lambda self: False)
+    # the Claude Code installation check never looks at the real PATH / WSL: "found"
+    # unless a test says otherwise (the claude_install fixture)
+    from untitled3000.services import claude_install
+
+    monkeypatch.setattr(claude_install, "DETECTOR", FakeClaudeInstall())
     app = Application(default_paths())
     # never the real gh / glab: tests that need a forge install the fakes (use_cli)
     app.forge.gh_argv = app.forge.glab_argv = NO_FORGE_CLI
@@ -141,6 +146,38 @@ def u3k(
             w.Close(force=True)
     pump(lambda: False, timeout=0.05)
     app.shutdown()
+
+
+class FakeClaudeInstall:
+    """``services/claude_install.DETECTOR`` of the GUI tests: answers ``state`` for every
+    site (``found`` at ``path``), records the checked sites and the forgotten ones."""
+
+    def __init__(self, state: str = "found", path: str = "/fake/bin/claude") -> None:
+        self.state = state
+        self.path = path
+        self.sites: list[Any] = []
+        self.forgotten: list[Any] = []
+
+    async def detect(self, site: Any, env: Any) -> Any:
+        from untitled3000.core.claude_presence import Detection
+
+        self.sites.append(site)
+        if self.state == "found":
+            return Detection(site, "found", path=self.path)
+        return Detection(site, self.state, detail="fake: not installed")  # type: ignore[arg-type]
+
+    def forget(self, site: Any) -> None:
+        self.forgotten.append(site)
+
+
+@pytest.fixture
+def claude_install(u3k: Any) -> FakeClaudeInstall:
+    """The fake installation check the window uses (set ``state`` before a check)."""
+    from untitled3000.services import claude_install as module
+
+    fake = module.DETECTOR
+    assert isinstance(fake, FakeClaudeInstall)
+    return fake
 
 
 def new_window(app: Any) -> Any:

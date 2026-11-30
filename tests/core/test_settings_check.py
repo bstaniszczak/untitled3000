@@ -211,6 +211,18 @@ def test_findings(schema: Schema, text: str, want: str) -> None:
     assert messages(text, schema) == [want]
 
 
+def test_claude_enabled_takes_auto_true_or_false(schema: Schema) -> None:
+    for value in ('"auto"', "true", "false"):
+        assert messages(f'{{"claude": {{"enabled": {value}}}}}', schema) == []
+        assert messages(f'{{"claude.enabled": {value}}}', schema) == []
+    assert messages('{"claude": {"enabled": "yes"}}', schema) == [
+        '`claude.enabled` should be "auto", true or false, not "yes"'
+    ]
+    assert messages('{"claude": {"enabled": 1}}', schema) == [
+        '`claude.enabled` should be a string (default: "auto"), not a number'
+    ]
+
+
 def test_null_and_numbers_are_lenient(schema: Schema) -> None:
     assert messages('{"editor": {"font_size": 10.5, "rulers": null}}', schema) == []
 

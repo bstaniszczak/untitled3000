@@ -207,6 +207,18 @@ class TerminalManager:
 
         return available(self.profiles())
 
+    def picker_profiles(self) -> list[Profile]:
+        """The profiles the pickers offer (*New Terminal…*, the pane's + menu): without the
+        Claude Code profiles while the window hides the Claude integration
+        (``ui/bridge/presence.py``)."""
+        from untitled3000.ui.bridge.presence import claude_shown
+
+        profiles = self.available_profiles()
+        if claude_shown(self.frame):
+            return profiles
+        claude = str(self.setting("claude_profile", "claude") or "claude")
+        return [p for p in profiles if p.kind != "claude" and p.id != claude]
+
     def _settings_changed(self, keys: set[str]) -> None:
         if self.closed or self.view is None or self.view.web is None:
             return
@@ -234,6 +246,10 @@ class TerminalManager:
 
     def has_live_process(self, root: Path | None) -> bool:
         return any(t.alive for t in self.of_project(root))
+
+    def claude_running(self, root: Path | None) -> bool:
+        """A Claude Code terminal of this project is starting or running."""
+        return any(t.is_claude and t.alive for t in self.of_project(root))
 
     def running_claude(self) -> list[str]:
         """Close warnings: one line per project where Claude Code runs."""
@@ -1091,7 +1107,7 @@ class TerminalManager:
     def profile_menu(self) -> list[tuple[str, Any]]:
         out: list[tuple[str, Any]] = [
             (f"New {p.label}", lambda pid=p.id: self.new_terminal(pid))
-            for p in self.available_profiles()
+            for p in self.picker_profiles()
         ]
         return out or [("No terminal profiles (setting terminal.profiles)", None)]
 

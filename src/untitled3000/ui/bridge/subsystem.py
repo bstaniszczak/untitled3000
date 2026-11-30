@@ -55,6 +55,7 @@ def install(frame: MainFrame) -> None:
             MenuContribution("Claude", "claude.close_all_diffs", caption="Close All Diff Tabs"),
             MenuContribution("Claude", "claude.show_status", caption="Bridge Status…"),
             MenuContribution("Claude", "claude.restart_bridge", caption="Restart Bridge"),
+            MenuContribution("Claude", "claude.check_installation", caption="Check Installation"),
         ]
     )
     from untitled3000.ui.extensions import WorkspaceHook

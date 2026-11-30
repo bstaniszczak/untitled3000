@@ -62,6 +62,7 @@ from untitled3000.ui.bridge.actions.model import (
     target_label,
 )
 from untitled3000.ui.bridge.actions.prompt_bar import PromptBar
+from untitled3000.ui.bridge.presence import claude_shown
 from untitled3000.ui.editor_menu import Entry
 
 if TYPE_CHECKING:
@@ -514,6 +515,8 @@ class ClaudeActions:
         return n
 
     def status_text(self) -> str:
+        if not claude_shown(self.frame):
+            return ""
         n = len(self.waiting())
         if n:
             what = "1 prompt" if n == 1 else f"{n} prompts"
@@ -560,8 +563,9 @@ class ClaudeActions:
     # -- the editor's right-click menu -----------------------------------------------------
     def menu_group(self, view: EditorView) -> list[Entry | None] | None:
         """The *Claude* submenu: the presets, Ask Claude…, Mention in Claude Code (for a
-        file on disk — Claude Code refers to files by path)."""
-        if view.buffer.path is None:
+        file on disk — Claude Code refers to files by path); none while the window hides the
+        Claude integration (``ui/bridge/presence.py``)."""
+        if view.buffer.path is None or not claude_shown(self.frame):
             return None
         children: list[Entry | None] = [
             Entry("claude.run_preset", args={"name": p.name}, label=p.name)
