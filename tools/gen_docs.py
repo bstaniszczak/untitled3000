@@ -135,7 +135,9 @@ def commands_md() -> str:
         )
         lines.append("|---|---|---|---|---|---|\n")
         for c in cmds:
-            keys = [format_keys(b.keys) for b in keymap.bindings() if b.command == c.id]
+            # Windows / Linux labels on every platform: one generated text everywhere (the
+            # user guide says how they read on macOS)
+            keys = [format_keys(b.keys, mac=False) for b in keymap.bindings() if b.command == c.id]
             keys_s = "<br>".join(_code(k) for k in dict.fromkeys(keys))
             title = c.title or "*(hidden from palette)*"
             lines.append(
@@ -161,7 +163,7 @@ def keybindings_md() -> str:
         title = info.title if info and info.title else b.command
         args = f"`{dict(b.args)}`" if b.args else ""
         when = f"`{b.when}`" if b.when else ""
-        keys = _code(format_keys(b.keys))
+        keys = _code(format_keys(b.keys, mac=False))  # the same text on every platform
         lines.append(f"| {keys} | {_md(title)} (`{b.command}`) | {args} | {_md(when)} |\n")
     from untitled3000.ui.context_keys import all_context_keys
 
