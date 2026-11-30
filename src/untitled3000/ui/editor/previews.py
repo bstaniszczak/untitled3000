@@ -452,9 +452,8 @@ class PagePreview:
         self.bar.update(p, state, layout)
         sp = page.splitter
         view = page.view
-        if preview_on and self.content is None and not page.IsShown():
-            # never build a preview for a background tab (the notebook hides those): on its
-            # first show
+        if preview_on and self.content is None and not self._seen():
+            # never build a preview for a background tab: on its first show
             self._wait_for_show()
             page.Layout()
             return
@@ -512,6 +511,19 @@ class PagePreview:
         total = size.width if sp.GetSplitMode() == wx.SPLIT_VERTICAL else size.height
         if total > 0:
             sp.SetSashPosition(sash_position(share, total, minimum=MIN_PANE))
+
+    def _seen(self) -> bool:
+        """The tab is the selected one of its tab group (what the notebook shows), not just
+        a window that is not hidden. Not whether the frame is on screen yet: a session is
+        restored before the window appears, and its shown tabs get no ``EVT_SHOW`` later."""
+        page = self.page
+        if not page.IsShown():
+            return False
+        notebook: Any = page.GetParent()  # EditorTabs: the selected page of each group
+        if not hasattr(notebook, "visible_pages"):
+            return True
+        pages: list[Any] = notebook.visible_pages()
+        return any(p is page for p in pages)
 
     def _wait_for_show(self) -> None:
         if not self._pending_show:

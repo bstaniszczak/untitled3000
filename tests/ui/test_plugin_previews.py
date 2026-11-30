@@ -224,11 +224,13 @@ def test_always_provider_waits_for_a_background_tab(
     front.write_text("x\n")
     back = tmp_path / "back.demob"
     back.write_text("y\n")
-    _open(u3k, front)
-    u3k.open_file(back, select=False)
+    shown = _open(u3k, front)
+    # focus=False too: focusing the new editor would make the notebook select its tab
+    u3k.open_file(back, focus=False, select=False)
     assert pump(lambda: u3k.find_view(back.resolve()) is not None)
     page = u3k.find_view(back.resolve()).page
     pump(lambda: False, timeout=0.5)
+    assert u3k.active_view() is shown  # still in the background
     assert page.previews.content is None  # never built for a tab nobody sees
     u3k.focus_view(page.view)
     assert pump(lambda: page.splitter.IsSplit(), timeout=10)
