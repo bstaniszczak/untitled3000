@@ -15,7 +15,8 @@ minor versions may still change settings, commands and the plugin API.
   three crashes within a minute it is left stopped; the new command **Plugins: Restart
   Plugin Backend…** starts it again), and its output goes to the Plugins log. A backend
   runs in the plugin's own environment or in the project's Python (`project.json`
-  `"python"`, else its `.venv` / `venv` — never installed by the editor)
+  `"python"`, else its `.venv` / `venv` — never installed by the editor), also inside the
+  project's WSL distribution or the container of its Docker / compose setup
   ([Plugin backends](https://github.com/mstaniszczak/untitled3000/blob/main/docs/dev/plugin-backends.md)).
 - **Plugin API 1.2.0** (additive) — plugin backends:
   - `PluginContext.backend(name: str = "main", *, module: str | None = None, env:

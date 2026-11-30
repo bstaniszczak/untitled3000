@@ -241,8 +241,10 @@ working: the plugin's request fails or times out and the process is restarted; i
 is in the Plugins log (`backend <name>: …`). After three crashes within a minute it is left
 stopped and the status bar says so — **Plugins: Restart Plugin Backend…** starts it again
 (it also helps when one seems stuck). A backend of a plugin that uses the project's Python
-needs one: `"python"` in `.untitled/project.json`, or a `.venv` / `venv` in the project —
-the editor never installs one.
+needs one: `"python"` in `.untitled/project.json`, a `.venv` / `venv` in the project, or a
+running container of the project's Docker setup (`"docker": {"service": …}` in
+`project.json`, or its compose file) — the editor never installs one. A project inside WSL
+uses the Python of its distribution.
 
 ## Settings
 

@@ -188,19 +188,33 @@ The editor answers no requests from the backend (-32601).
 
 ## Transports
 
-`env="plugin"` always runs on this machine. `env="project"` runs where the project lives:
+`env="plugin"` always runs on this machine. `env="project"` runs where the project's Python
+is (`core/plugin_backend.backend_transport`, in this order): `project.json` `"python"` →
+this machine (or the WSL distribution of a WSL project); `project.json` `"docker":
+{"service": …}` → that service's container; a `.venv` / `venv` in the project → this
+machine / the distribution; a compose file → its container (its only service, else set
+`"service"`); otherwise the request fails with *no project Python*.
 
 * **Local** — the project's interpreter (above).
 * **WSL** (a project under `\\wsl$\…` / `\\wsl.localhost\…`) — through `wsl.exe -d <distro>`
   with the project's interpreter inside the distribution (`project.json` `"python"` as a
-  Linux path, else `<root>/.venv/bin/python`, `<root>/venv/bin/python`); the runner and the
-  plugin folder are used through `/mnt/<drive>/…` when Windows' drives are mounted there,
-  else copied into the distribution (`/tmp/u3k-plugins/<plugin>/<hash>/`, again only when
-  their content changed).
-* **Docker** — a project with a Docker / compose configuration (*Docker: …* commands) runs
-  the backend in its container: the runner and the plugin's backend package are copied with
-  `docker cp` to `/tmp/u3k-plugins/<plugin>/<hash>/` (a hash of their content: copied again
-  only when it changes) and started with `docker exec -i <container> python …`.
+  Linux path or a command on the distribution's `PATH`, else `<root>/.venv/bin/python`,
+  `<root>/venv/bin/python`); the runner and the plugin folder are used through
+  `/mnt/<drive>/…` when a probe finds them there, else copied into the distribution through
+  its `\\wsl.localhost` share (`/tmp/u3k-plugins/<plugin>/<hash>/`: the runner and the
+  backend's package, copied again only when their content changed). `wsl.exe` runs it
+  through the editor's WSL wrapper (`core/wsl.wsl_command`): killing `wsl.exe` ends the
+  backend's whole process group inside the distribution.
+* **Docker** — the container of the service must be running (*Docker: Up*). The runner and
+  the plugin's backend package (never the rest of the plugin) are copied with `docker cp -`
+  (a tar stream) to `/tmp/u3k-plugins/<plugin>/<hash>/` — the hash of their content, so a
+  copy is made only when it changed (`.complete` marks a finished copy) — and started with
+  `docker exec -i [-w <the project folder in the container>] <container> python3 …`
+  (`python3`, else `python`, of the image). The project's docker CLI is used: the host's
+  (`docker.docker_path`) or, for a project inside WSL, the distribution's.
+* When `docker exec` / `wsl.exe` is killed, the runner sees its stdin close and ends itself
+  (after its `on_shutdown` callbacks, at most 3 s later) — a process inside a container is
+  not reached by the editor's process tree kill.
 
 ## Code map
 
@@ -211,11 +225,12 @@ The editor answers no requests from the backend (-32601).
 | `core/jsonrpc.py` | framing, ids, cancellation (shared with the language servers) |
 | `core/plugin_backend.py` | restart policy, command line, `ctx.backend` checks, project interpreter (pure, vectors) |
 | `services/plugin_backend.py` | `PluginBackend` (one process), `PluginBackends`, local launches |
+| `services/plugin_backend_transports.py` | `env="project"`: local / WSL / Docker launches, the copies |
 | `ui/plugins/backends.py` | `ctx.backend` for the host: environments, GUI-thread callbacks, the log, "given up" |
 | `ui/commands/plugin_cmds.py` | `plugins.restart_backend` |
 
 Tests: `tests/services/test_plugin_backend.py` (a real backend process of the fixture
 plugin `tests/plugin_fixtures/backend_demo`: echo, errors, timeouts, cancellation,
 progress, the stdout guard, crashes and restarts, tree kill), `tests/ui/
-test_plugin_backend_ui.py` (GUI), vectors `tests/vectors/plugin_backend/`, `jsonrpc/`,
+test_plugin_backend_ui.py` (GUI), `tests/services/test_plugin_backend_transports.py` (local, WSL and Docker launches — the fake docker; a real distribution when one is running, a real engine with `U3K_TEST_DOCKER=1`), vectors `tests/vectors/plugin_backend/`, `jsonrpc/`,
 `plugin_manifest/backends.json`.

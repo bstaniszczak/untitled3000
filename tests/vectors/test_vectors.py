@@ -1147,7 +1147,21 @@ def plugin_backend_project_python(inp: dict[str, Any]) -> Any:
     }
 
 
+def plugin_backend_transport(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import backend_transport
+
+    return backend_transport(**inp)
+
+
+def plugin_backend_copy(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import content_hash, copy_target
+
+    return copy_target(inp["plugin"], content_hash((p, d) for p, d in inp["files"]))
+
+
 ADAPTERS: dict[str, Adapter] = {
+    "plugin_backend/transport": plugin_backend_transport,
+    "plugin_backend/copy": plugin_backend_copy,
     "plugin_backend/after_crash": plugin_backend_after_crash,
     "plugin_backend/argv": plugin_backend_argv,
     "plugin_backend/check": plugin_backend_check,

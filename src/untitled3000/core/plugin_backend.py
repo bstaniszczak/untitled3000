@@ -8,7 +8,8 @@ The process side (``api/backend_runtime``), the protocol and the lifecycle are d
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+import hashlib
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -206,3 +207,50 @@ def project_python(
 
 def _missing() -> PythonChoice:
     return PythonChoice(error="not_found", source="config")
+
+
+# -- transports (env "project": a WSL distribution, a Docker container) -----------------------
+COPY_ROOT = "/tmp/u3k-plugins"  # where the runner + a backend's package are copied
+COMPLETE_MARKER = ".complete"  # written last: a copy without it is incomplete
+
+
+def backend_transport(
+    *,
+    in_wsl: bool,
+    python_configured: bool,
+    docker_service: str,
+    has_venv: bool,
+    compose_present: bool,
+) -> str | None:
+    """Where an ``env: "project"`` backend runs: ``"local"``, ``"wsl"`` (the project is
+    inside a WSL distribution) or ``"docker"`` (in a container of the project's compose
+    setup); None = no project Python. In order: ``project.json`` ``"python"`` (this machine
+    / the distribution) → ``project.json`` ``"docker": {"service": …}`` → a ``.venv`` /
+    ``venv`` in the project → a compose file → none."""
+    here = "wsl" if in_wsl else "local"
+    if python_configured:
+        return here
+    if docker_service:
+        return "docker"
+    if has_venv:
+        return here
+    if compose_present:
+        return "docker"
+    return None
+
+
+def content_hash(files: Iterable[tuple[str, str]]) -> str:
+    """The name of a copy of the runner + a backend package: 16 hex digits of SHA-256 over
+    the sorted ``(relative POSIX path, SHA-256 hex of the content)`` pairs — another content
+    gives another folder, so a copy is made again only when something changed."""
+    h = hashlib.sha256()
+    for path, digest in sorted(files):
+        h.update(f"{path}\0{digest}\n".encode())
+    return h.hexdigest()[:16]
+
+
+def copy_target(plugin: str, digest: str) -> str:
+    """The folder of a copy inside a distribution / container:
+    ``/tmp/u3k-plugins/<plugin>/<hash>`` (``backend_runtime/``, ``plugin/<package>``,
+    :data:`COMPLETE_MARKER`)."""
+    return f"{COPY_ROOT}/{plugin}/{digest}"

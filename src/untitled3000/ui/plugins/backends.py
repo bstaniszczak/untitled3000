@@ -19,16 +19,16 @@ from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.paths import path_key
 from untitled3000.core.plugin_backend import MAX_CRASHES, BackendRequest, check_backend
+from untitled3000.services.docker.cli import docker_command
 from untitled3000.services.plugin_backend import (
     BackendKey,
     Launch,
     PluginBackend,
     PluginBackends,
-    StartError,
     local_launch,
     plugin_interpreter,
-    project_interpreter,
 )
+from untitled3000.services.plugin_backend_transports import project_launch
 
 if TYPE_CHECKING:
     from untitled3000.ui.plugins.host import PluginHost, PluginRecord
@@ -107,6 +107,7 @@ class PluginBackendsUI:
         """``resolve()`` of a backend: what to run, decided when it starts (on the loop)."""
         spec = rec.env_spec
         envs = self.host.envs
+        docker = docker_command(str(self.app.settings.get("docker.docker_path", "") or ""))
 
         async def resolve() -> Launch:
             loop = asyncio.get_running_loop()
@@ -118,10 +119,8 @@ class PluginBackendsUI:
                     kind, ready, python = info.kind, info.ready, info.python
                 exe = await loop.run_in_executor(None, plugin_interpreter, kind, ready, python)
                 return local_launch(exe, rec.path, req, cwd=root or Path.home())
-            if root is None:
-                raise StartError('no project is open (env "project" runs in the project\'s Python)')
-            exe = await loop.run_in_executor(None, _project_python, root)
-            return local_launch(exe, rec.path, req, cwd=root)
+            # this machine, the project's WSL distribution or its Docker container
+            return await project_launch(root, rec.path, rec.name, req, docker=docker)
 
         return resolve
 
@@ -141,14 +140,3 @@ class PluginBackendsUI:
     def shutdown(self) -> None:
         """The editor exits: stop every backend, waiting a little for them."""
         self.service.close_all()
-
-
-def _project_python(root: Path) -> str:
-    """The project's interpreter (blocking: reads ``project.json``)."""
-    from untitled3000.core.project import Project
-
-    try:
-        configured = Project.open(root).config.python
-    except OSError:
-        configured = None
-    return project_interpreter(root, configured)

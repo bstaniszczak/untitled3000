@@ -1,0 +1,9 @@
+{
+  "description": "A copy of the runner + a backend package inside a WSL distribution or a container: its folder /tmp/u3k-plugins/<plugin>/<hash>, hash = the first 16 hex digits of SHA-256 over the lines \"<path>\\u0000<sha256 of the content>\\n\" of the files (relative POSIX paths), sorted by path — the order the files are listed in does not matter, any change of a path or a content gives another folder.",
+  "cases": [
+    {"id": "empty", "input": {"plugin": "sql", "files": []}, "expected": "/tmp/u3k-plugins/sql/e3b0c44298fc1c14"},
+    {"id": "two_files", "input": {"plugin": "sql", "files": [["a.py", "00"], ["b/c.py", "ff"]]}, "expected": "/tmp/u3k-plugins/sql/932e5f833944781e"},
+    {"id": "order_does_not_matter", "input": {"plugin": "sql", "files": [["b/c.py", "ff"], ["a.py", "00"]]}, "expected": "/tmp/u3k-plugins/sql/932e5f833944781e"},
+    {"id": "content_changed", "input": {"plugin": "sql", "files": [["a.py", "01"], ["b/c.py", "ff"]]}, "expected": "/tmp/u3k-plugins/sql/eb039506ff8d2123"}
+  ]
+}
