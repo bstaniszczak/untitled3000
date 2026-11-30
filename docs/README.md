@@ -104,6 +104,8 @@
   (WSL), the diff tabs, testing with the fake client
 - [Writing plugins](dev/plugins.md) — the plugin API (`untitled3000.api`), `plugin.json`,
   activation, testing, publishing; the plugin host and manager
+- [Plugin backends](dev/plugin-backends.md) — a plugin's worker process: `ctx.backend`, the
+  runner and its JSON-RPC protocol, restarts and stopping, WSL / Docker transports
 - [Packaging and installers](dev/packaging.md) — PyInstaller, the Windows installer, the
   Linux AppImage (built in WSL), the macOS .dmg; updates in place, smoke tests, portability;
   releases (changelog, `tools/release_check.py`, tags, GitHub Releases)
