@@ -36,7 +36,7 @@ def pytest_configure(config: pytest.Config) -> None:
 def pytest_runtest_setup(item: pytest.Item) -> None:
     if item.get_closest_marker("needs_webview") is None:
         return
-    from untitled3000.ui.preview import webview_available
+    from untitled3000.ui.webview import webview_available
 
     if not webview_available():
         reason = "no web view runtime (WebView2 / WebKitGTK)"

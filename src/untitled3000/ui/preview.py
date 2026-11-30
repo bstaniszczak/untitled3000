@@ -13,6 +13,8 @@ forbids any network) and is then driven through its JS API (``U3K.setTheme /
 setDocument / scrollToLine``, docs/dev/markdown-preview.md). Rendering
 (``core.markdown.render``) runs in the executor, debounced while typing. The WebView is
 created the first time the preview is shown (≈ 0.4 s), never when a file is opened.
+What every web surface shares (backend, message handler, scripts without ``eval``) is in
+``ui/webview/``.
 """
 
 from __future__ import annotations
@@ -20,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -30,10 +31,28 @@ import wx
 
 from untitled3000.core.async_bridge import Cancellable, run_async
 from untitled3000.core.theme import Theme
+from untitled3000.ui import webview as _webview
+from untitled3000.ui.webview import (  # re-exported: the shared web view helpers lived here
+    add_script_handler,
+    missing_webview_text,
+    use_data_folder,
+    webview_available,
+    webview_backend,
+)
 
 if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
+
+__all__ = [
+    "MarkdownPreview",
+    "add_script_handler",
+    "is_markdown",
+    "missing_webview_text",
+    "use_data_folder",
+    "webview_available",
+    "webview_backend",
+]
 
 log = logging.getLogger(__name__)
 
@@ -43,63 +62,6 @@ MARKDOWN_SYNTAXES = frozenset({"markdown"})
 
 def is_markdown(view: EditorView | None) -> bool:
     return view is not None and view.buffer.syntax in MARKDOWN_SYNTAXES
-
-
-def webview_backend() -> Any:
-    """The WebView engine: WebView2 (Edge) on Windows — wx's default there is the old IE
-    engine — and the platform default elsewhere (WebKitGTK on Linux, WKWebView on macOS)."""
-    import wx.html2 as html2
-
-    if wx.Platform == "__WXMSW__":
-        return html2.WebViewBackendEdge
-    return html2.WebViewBackendDefault
-
-
-def add_script_handler(owner: wx.Window, web: Any, handler: Any) -> None:
-    """Register the ``wx`` script message handler and drop it again when ``owner`` is destroyed.
-
-    wxWebViewWebKit's native handler keeps a raw pointer to the C++ web view; a message from
-    the page that arrives after the view is gone (macOS: during the next event pump) crashes
-    in ``-[WebViewScriptMessageHandler userContentController:didReceiveScriptMessage:]``.
-    Removing the handler while the view is still alive closes that window."""
-    import wx.html2 as html2
-
-    web.AddScriptMessageHandler("wx")  # before LoadURL, or 'ready' is lost
-    web.Bind(html2.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, handler)
-
-    def release(evt: wx.WindowDestroyEvent) -> None:
-        evt.Skip()
-        if evt.GetEventObject() is not owner:
-            return
-        try:
-            web.Unbind(html2.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED)
-            web.RemoveScriptMessageHandler("wx")
-        except RuntimeError:  # the C++ view is already gone
-            pass
-
-    owner.Bind(wx.EVT_WINDOW_DESTROY, release)
-
-
-def webview_available() -> bool:
-    try:  # Linux: wx's webview library fails to load when WebKitGTK is not installed
-        import wx.html2 as html2
-    except ImportError:
-        return False
-    return bool(html2.WebView.IsBackendAvailable(webview_backend()))
-
-
-def missing_webview_text() -> str:
-    if wx.Platform == "__WXMSW__":
-        return "The preview needs the Microsoft Edge WebView2 runtime."
-    if wx.Platform == "__WXGTK__":
-        return "The preview needs WebKitGTK (Ubuntu: the libwebkit2gtk-4.1-0 package)."
-    return "The preview needs a web view, which is not available here."
-
-
-def use_data_folder(folder: Path) -> None:
-    """Keep WebView2's profile (cache, cookies) in our data dir instead of
-    ``%LOCALAPPDATA%\\<exe name>``; read once per process when the first WebView starts."""
-    os.environ["WEBVIEW2_USER_DATA_FOLDER"] = str(folder)
 
 
 class MarkdownPreview(wx.Panel):
@@ -200,14 +162,7 @@ class MarkdownPreview(wx.Panel):
         """Run JavaScript in the page, fire and forget. Linux / macOS: straight into the
         engine — wx's ``RunScriptAsync`` wraps it in ``eval()``, which the page's CSP
         forbids there (``platform.webview``)."""
-        from untitled3000.platform import webview
-
-        if self.web is None:
-            return
-        if wx.Platform == "__WXMSW__" or not webview.run_script(
-            self.web.GetNativeBackend(), script
-        ):
-            self.web.RunScriptAsync(script)
+        _webview.run_script(self.web, script)
 
     def _flush(self) -> None:
         pending, self._pending = self._pending, {}
