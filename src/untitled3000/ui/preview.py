@@ -55,6 +55,31 @@ def webview_backend() -> Any:
     return html2.WebViewBackendDefault
 
 
+def add_script_handler(owner: wx.Window, web: Any, handler: Any) -> None:
+    """Register the ``wx`` script message handler and drop it again when ``owner`` is destroyed.
+
+    wxWebViewWebKit's native handler keeps a raw pointer to the C++ web view; a message from
+    the page that arrives after the view is gone (macOS: during the next event pump) crashes
+    in ``-[WebViewScriptMessageHandler userContentController:didReceiveScriptMessage:]``.
+    Removing the handler while the view is still alive closes that window."""
+    import wx.html2 as html2
+
+    web.AddScriptMessageHandler("wx")  # before LoadURL, or 'ready' is lost
+    web.Bind(html2.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, handler)
+
+    def release(evt: wx.WindowDestroyEvent) -> None:
+        evt.Skip()
+        if evt.GetEventObject() is not owner:
+            return
+        try:
+            web.Unbind(html2.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED)
+            web.RemoveScriptMessageHandler("wx")
+        except RuntimeError:  # the C++ view is already gone
+            pass
+
+    owner.Bind(wx.EVT_WINDOW_DESTROY, release)
+
+
 def webview_available() -> bool:
     try:  # Linux: wx's webview library fails to load when WebKitGTK is not installed
         import wx.html2 as html2
@@ -118,8 +143,7 @@ class MarkdownPreview(wx.Panel):
         web.EnableContextMenu(False)
         dev = bool(self.frame.app.settings.get("markdown.preview.dev_tools", False))
         web.EnableAccessToDevTools(dev)
-        web.AddScriptMessageHandler("wx")  # before LoadURL, or 'ready' is lost
-        web.Bind(html2.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, self._on_message)
+        add_script_handler(self, web, self._on_message)
         web.Bind(html2.EVT_WEBVIEW_NAVIGATING, self._on_navigating)
         web.Bind(html2.EVT_WEBVIEW_NEWWINDOW, lambda e: e.Veto())
         self._sizer.Add(web, 1, wx.EXPAND)

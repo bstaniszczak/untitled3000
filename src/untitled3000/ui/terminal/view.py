@@ -86,7 +86,12 @@ class TerminalView(wx.Panel):
         self.built = True
         import wx.html2 as html2
 
-        from untitled3000.ui.preview import missing_webview_text, webview_available, webview_backend
+        from untitled3000.ui.preview import (
+            add_script_handler,
+            missing_webview_text,
+            webview_available,
+            webview_backend,
+        )
 
         if not webview_available():
             text = missing_webview_text().replace("The preview", "The terminal")
@@ -98,8 +103,7 @@ class TerminalView(wx.Panel):
         web.EnableAccessToDevTools(dev_tools)
         if hasattr(web, "EnableBrowserAcceleratorKeys"):
             web.EnableBrowserAcceleratorKeys(False)  # F5 / Ctrl+F / Ctrl+P belong to us
-        web.AddScriptMessageHandler("wx")  # before LoadURL, or 'ready' is lost
-        web.Bind(html2.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, self._on_message)
+        add_script_handler(self, web, self._on_message)
         web.Bind(html2.EVT_WEBVIEW_NAVIGATING, self._on_navigating)
         web.Bind(html2.EVT_WEBVIEW_NEWWINDOW, lambda e: e.Veto())
         from untitled3000.services.terminal.keys import terminal_owns_key
