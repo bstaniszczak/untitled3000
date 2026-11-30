@@ -77,6 +77,8 @@
 - [Settings, themes and syntaxes](dev/settings-themes.md) — incl. the settings import
   (`core/importers/`) and editing JSONC files in place (`core/jsonc_edit.py`)
 - [Threading and the async bridge](dev/threading.md)
+- [Platform modules](dev/platform.md) — the only OS-specific code (ctypes): Win32 helpers,
+  POSIX file systems and PTYs, the credential stores behind plugin secrets
 - [Testing and benchmarks](dev/testing.md)
 - [Documentation screenshots](dev/screenshots.md) — `tools/gen_screenshots.py`: the sample
   project, regenerating the images, adding a shot
