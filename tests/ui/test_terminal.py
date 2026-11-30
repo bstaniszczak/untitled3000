@@ -412,6 +412,11 @@ def _fake_claude(term: Any, u3k: Any, monkeypatch: Any) -> tuple[Any, Any, Any, 
     term.clock = lambda: now[0]
     t = term.start_claude()
     assert pump(lambda: t.state == "running" and t.process.state == "running", timeout=10)
+    # the tests answer the app's screen requests themselves (page_screen); the real page
+    # would answer too, at a time of its own (slow in WKWebView), and overwrite the staged one
+    view = term.view
+    real_call = view.call
+    monkeypatch.setattr(view, "call", lambda fn, *a: None if fn == "report" else real_call(fn, *a))
     target = u3k.ext.get("claude_targets").get(t.id)
     return fake, t, target, now
 
