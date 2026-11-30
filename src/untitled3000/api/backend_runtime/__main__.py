@@ -67,6 +67,7 @@ EXIT_SETUP_FAILED = 3
 EXIT_BAD_PYTHON = 4
 
 _CHUNK = 1 << 16
+EOF_GRACE_S = 3.0  # stdin closed: on_shutdown gets this long, then the process ends
 
 
 class Error(Exception):
@@ -403,6 +404,11 @@ def _reader(fd: int, loop: asyncio.AbstractEventLoop, server: Server) -> None:
         except OSError:
             chunk = b""
         if not chunk:
+            # the editor is gone (or killed its docker exec / wsl.exe): end, even when a
+            # handler blocks the loop
+            watchdog = threading.Timer(EOF_GRACE_S, _exit, (0,))
+            watchdog.daemon = True
+            watchdog.start()
             loop.call_soon_threadsafe(server._eof)
             return
         for msg in frames.feed(chunk):
