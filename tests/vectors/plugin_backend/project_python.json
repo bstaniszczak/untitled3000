@@ -1,0 +1,50 @@
+{
+  "description": "The project's interpreter for a backend with env \"project\": project.json \"python\" (configured: an interpreter or venv folder path, absolute or relative to the root; a bare name of a folder in the root; a command name looked up on PATH; or {\"interpreter\": …}), else <root>/.venv, else <root>/venv — never anything else. files / dirs: what exists; windows: Windows paths (Scripts\\python.exe) or POSIX ones (bin/python). Result: {path} or {command} with source (\"config\" / \"venv\"), or {error}: not_found (the configured one does not exist), no_project_python. candidates: the paths whose existence is looked at, in order.",
+  "cases": [
+    {
+      "id": "dot_venv",
+      "input": {"root": "/p", "configured": null, "files": ["/p/.venv/bin/python", "/p/venv/bin/python"], "dirs": [], "windows": false},
+      "expected": {"path": "/p/.venv/bin/python", "command": null, "source": "venv", "error": null, "candidates": ["/p/.venv/bin/python", "/p/venv/bin/python"]}
+    },
+    {
+      "id": "venv",
+      "input": {"root": "C:\\p", "configured": "", "files": ["C:\\p\\venv\\Scripts\\python.exe"], "dirs": [], "windows": true},
+      "expected": {"path": "C:\\p\\venv\\Scripts\\python.exe", "command": null, "source": "venv", "error": null, "candidates": ["C:\\p\\.venv\\Scripts\\python.exe", "C:\\p\\venv\\Scripts\\python.exe"]}
+    },
+    {
+      "id": "nothing",
+      "input": {"root": "/p", "configured": null, "files": [], "dirs": [], "windows": false},
+      "expected": {"path": null, "command": null, "source": "", "error": "no_project_python", "candidates": ["/p/.venv/bin/python", "/p/venv/bin/python"]}
+    },
+    {
+      "id": "configured_interpreter_file",
+      "input": {"root": "/p", "configured": "/opt/py/bin/python3.12", "files": ["/opt/py/bin/python3.12", "/p/.venv/bin/python"], "dirs": [], "windows": false},
+      "expected": {"path": "/opt/py/bin/python3.12", "command": null, "source": "config", "error": null, "candidates": ["/opt/py/bin/python3.12", "/opt/py/bin/python3.12/bin/python", "/p/.venv/bin/python", "/p/venv/bin/python"]}
+    },
+    {
+      "id": "configured_relative_venv_folder",
+      "input": {"root": "C:\\p", "configured": {"interpreter": "envs\\dev"}, "files": ["C:\\p\\envs\\dev\\Scripts\\python.exe"], "dirs": ["C:\\p\\envs\\dev"], "windows": true},
+      "expected": {"path": "C:\\p\\envs\\dev\\Scripts\\python.exe", "command": null, "source": "config", "error": null, "candidates": ["C:\\p\\envs\\dev", "C:\\p\\envs\\dev\\Scripts\\python.exe", "C:\\p\\.venv\\Scripts\\python.exe", "C:\\p\\venv\\Scripts\\python.exe"]}
+    },
+    {
+      "id": "configured_bare_folder_name",
+      "input": {"root": "/p", "configured": ".env312", "files": ["/p/.env312/bin/python"], "dirs": ["/p/.env312"], "windows": false},
+      "expected": {"path": "/p/.env312/bin/python", "command": null, "source": "config", "error": null, "candidates": ["/p/.env312", "/p/.env312/bin/python", "/p/.venv/bin/python", "/p/venv/bin/python"]}
+    },
+    {
+      "id": "configured_command",
+      "input": {"root": "/p", "configured": "python3.12", "files": ["/p/.venv/bin/python"], "dirs": [], "windows": false},
+      "expected": {"path": null, "command": "python3.12", "source": "config", "error": null, "candidates": ["/p/python3.12", "/p/python3.12/bin/python", "/p/.venv/bin/python", "/p/venv/bin/python"]}
+    },
+    {
+      "id": "configured_missing_does_not_fall_back",
+      "input": {"root": "/p", "configured": "./envs/gone", "files": ["/p/.venv/bin/python"], "dirs": [], "windows": false},
+      "expected": {"path": null, "command": null, "source": "config", "error": "not_found", "candidates": ["/p/envs/gone", "/p/envs/gone/bin/python", "/p/.venv/bin/python", "/p/venv/bin/python"]}
+    },
+    {
+      "id": "configured_venv_without_python",
+      "input": {"root": "/p", "configured": "/opt/venv", "files": [], "dirs": ["/opt/venv"], "windows": false},
+      "expected": {"path": null, "command": null, "source": "config", "error": "not_found", "candidates": ["/opt/venv", "/opt/venv/bin/python", "/p/.venv/bin/python", "/p/venv/bin/python"]}
+    }
+  ]
+}

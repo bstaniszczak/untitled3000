@@ -1070,7 +1070,88 @@ def jsonrpc_session(inp: dict[str, Any]) -> Any:
     return results
 
 
+# ------------------------------------------------------------------------------ plugin_backend
+
+
+def plugin_backend_after_crash(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import after_crash
+
+    extra = {k: inp[k] for k in ("max_crashes", "window", "backoff") if k in inp}
+    d = after_crash(inp["crashes"], inp["now"], **extra)
+    return {"crashes": list(d.crashes), "delay": d.delay}
+
+
+def plugin_backend_argv(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import runner_argv
+
+    return runner_argv(
+        inp["python"],
+        inp["runner"],
+        plugin_dir=inp["plugin_dir"],
+        module=inp["module"],
+        name=inp["name"],
+        args=inp.get("args", []),
+    )
+
+
+_BACKEND_ARGS_ERRORS = {
+    "backend name": "bad_name",
+    "env must be": "bad_env",
+    "args must be": "bad_args",
+    "restart must be": "bad_restart",
+    "give module": "module_required",
+    "must be a module name": "bad_module",
+    "declares module": "module_mismatch",
+    "allows env": "env_not_allowed",
+}
+
+
+def plugin_backend_check(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import check_backend
+    from untitled3000.core.plugin_manifest import BackendContribution
+
+    declared = [
+        BackendContribution(d["name"], d["module"], tuple(d["envs"])) for d in inp["declared"]
+    ]
+    try:
+        r = check_backend(
+            inp["name"], inp["module"], inp["env"], inp["args"], inp["restart"], declared
+        )
+    except (ValueError, TypeError) as e:
+        return {"error": _code(str(e), _BACKEND_ARGS_ERRORS)}
+    return {
+        "name": r.name,
+        "module": r.module,
+        "env": r.env,
+        "args": list(r.args),
+        "restart": r.restart,
+    }
+
+
+def plugin_backend_project_python(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import project_python, python_candidates
+
+    c = project_python(
+        inp["root"],
+        inp["configured"],
+        files=set(inp["files"]),
+        dirs=set(inp["dirs"]),
+        windows=inp["windows"],
+    )
+    return {
+        "path": c.path,
+        "command": c.command,
+        "source": c.source,
+        "error": c.error,
+        "candidates": python_candidates(inp["root"], inp["configured"], windows=inp["windows"]),
+    }
+
+
 ADAPTERS: dict[str, Adapter] = {
+    "plugin_backend/after_crash": plugin_backend_after_crash,
+    "plugin_backend/argv": plugin_backend_argv,
+    "plugin_backend/check": plugin_backend_check,
+    "plugin_backend/project_python": plugin_backend_project_python,
     "jsonrpc/frames": jsonrpc_frames,
     "jsonrpc/session": jsonrpc_session,
     "patch_lines/map": patch_lines_map,
