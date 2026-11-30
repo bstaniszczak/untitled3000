@@ -33,10 +33,14 @@ groups across events (:meth:`View.begin_undo_group`), a hook for typed text
 (:meth:`PluginContext.on_text_input`), scrolling by lines (:meth:`View.visible_lines`,
 :meth:`View.scroll_to_line`, :meth:`View.scroll_lines`, :meth:`View.page_lines`,
 :meth:`View.shift_line`) and the plugin's Python environment
-(:attr:`PluginContext.environment`, :class:`Environment`). 1.2.0 added web views of a
-plugin's own HTML / JS (:meth:`PluginContext.web_pane`, :meth:`Window.web_dialog`,
-:class:`WebSurface`, :class:`WebDialog`). A plugin that also supports older editors
-checks ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
+(:attr:`PluginContext.environment`, :class:`Environment`). 1.2.0 added out-of-process
+backends (:meth:`PluginContext.backend`, :class:`Backend`), web views of a plugin's own
+HTML / JS (:meth:`PluginContext.web_pane`, :meth:`Window.web_dialog`, :class:`WebSurface`,
+:class:`WebDialog`), secrets in the OS credential store (:attr:`PluginContext.secrets`,
+:class:`Secrets`) and hover / definition providers (:meth:`PluginContext.hover_provider`,
+:meth:`PluginContext.definition_provider`, :class:`Hover`, :class:`Location`). A plugin
+that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
+:data:`VERSION`) before using them.
 """
 
 from __future__ import annotations
@@ -114,7 +118,7 @@ __all__ = [
     "command",
 ]
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 """API version (semver): a new major number = a breaking change for plugins."""
 
 type CommandKind = Literal["application", "window", "text"]

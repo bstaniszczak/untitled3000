@@ -18,7 +18,8 @@ minor versions may still change settings, commands and the plugin API.
   Log*); answers that arrive after the caret or the mouse moved, or the text changed, are
   dropped. Tabs no plugin provider applies to cost nothing
   ([Code intelligence](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/language-servers.md)).
-- **Plugin API 1.2.0** — hover and definition providers:
+- **Plugin API 1.2.0** (`api.VERSION` `"1.1.0"` → `"1.2.0"`, additive; plugins for 1.0 / 1.1
+  run unchanged) — hover and definition providers:
   - `PluginContext.hover_provider(fn: HoverProvider, *, syntaxes: Sequence[str] | None =
     None, globs: Sequence[str] | None = None, timeout: float = 1.0) -> Disposable` and
     `PluginContext.definition_provider(fn: DefinitionProvider, *, syntaxes=None,
