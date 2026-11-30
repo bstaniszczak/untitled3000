@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from untitled3000.core import jsonc, semver
+from untitled3000.core import webview as web_rules
 from untitled3000.core import when as when_mod
 from untitled3000.core.keymap import KeymapError, normalize_key
 from untitled3000.core.plugin_env import ENV_KINDS, EnvKind, parse_requirement
@@ -52,7 +53,9 @@ _TOP_KEYS = {
     "$schema",
 }
 _WEB_KEYS = {"wasm"}
-_CONTRIB_KEYS = {"commands", "keymap", "settings", "menu"}
+_CONTRIB_KEYS = {"commands", "keymap", "settings", "menu", "panes"}
+_PANE_KEYS = {"id", "title", "entry", "placement"}
+PANE_PLACEMENTS = ("right", "left", "bottom")
 
 type CommandKind = Literal["application", "window", "text"]
 type ActivationKind = Literal["on_startup", "on_command", "on_syntax"]
@@ -98,6 +101,17 @@ class MenuContribution:
 
 
 @dataclass(frozen=True, slots=True)
+class PaneContribution:
+    """A web pane declared in ``contributes.panes`` (API 1.2.0): its *View* menu entry and
+    ``plugins.toggle_pane`` work before the plugin runs; showing it starts the plugin."""
+
+    id: str  # the pane id; its key is "<plugin name>.<id>"
+    title: str
+    entry: str = "web/index.html"  # relative to the plugin folder, inside web/
+    placement: Literal["right", "left", "bottom"] = "right"
+
+
+@dataclass(frozen=True, slots=True)
 class BackendContribution:
     """A plugin backend declared in ``plugin.json`` ``backends`` (API 1.2.0): a module of
     the plugin run in its own Python process (``docs/dev/plugin-backends.md``)."""
@@ -138,6 +152,7 @@ class Manifest:
     keymap: tuple[KeyContribution, ...] = ()
     settings: tuple[SettingContribution, ...] = ()
     menu: tuple[MenuContribution, ...] = ()
+    panes: tuple[PaneContribution, ...] = ()  # declared web panes (API 1.2.0)
     requires: tuple[str, ...] = ()  # PEP 508 requirements (core/plugin_env.py)
     env: EnvKind = "plugin"  # where they come from: a private venv, or the project's
     web_wasm: bool = False  # "web": {"wasm": true} — its pages may compile WebAssembly
@@ -151,6 +166,10 @@ class Manifest:
     @property
     def entry(self) -> str:
         return f"{self.entry_module}:{self.entry_function}"
+
+    def pane(self, pane_id: str) -> PaneContribution | None:
+        """The pane declared as ``pane_id`` in ``contributes.panes`` (None: not declared)."""
+        return next((p for p in self.panes if p.id == pane_id), None)
 
     def backend(self, name: str) -> BackendContribution | None:
         """The backend declared as ``name`` in ``backends`` (None: not declared)."""
@@ -252,6 +271,7 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
     keymap = _keymap(contrib.get("keymap", []), problems)
     settings = _settings(contrib.get("settings", {}), problems)
     menu = _menu(contrib.get("menu", []), problems)
+    panes = _panes(contrib.get("panes", []), problems, warnings)
     requires = _requires(obj.get("requires", []), problems)
     env = obj.get("env", "plugin")
     if env not in ENV_KINDS:
@@ -277,6 +297,7 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
         keymap=tuple(keymap),
         settings=tuple(settings),
         menu=tuple(menu),
+        panes=tuple(panes),
         requires=tuple(requires),
         env=env,
         web_wasm=web_wasm,
@@ -299,6 +320,58 @@ def _web(raw: Any, problems: list[str], warnings: list[str]) -> bool:
         problems.append(f'"web.wasm" must be true or false, not {_q(wasm)}')
         return False
     return wasm
+
+
+def _panes(raw: Any, problems: list[str], warnings: list[str]) -> list[PaneContribution]:
+    """``contributes.panes``: ``[{"id": "results", "title": "Results", "entry":
+    "web/results.html", "placement": "bottom"}]`` — web panes known before the plugin runs."""
+    if not isinstance(raw, list):
+        problems.append(f'"contributes.panes" must be a list, not {_q(raw)}')
+        return []
+    out: list[PaneContribution] = []
+    seen: set[str] = set()
+    for i, p in enumerate(raw):
+        where = f"panes[{i}]: "
+        if not isinstance(p, dict):
+            problems.append(f"{where}must be an object")
+            continue
+        for k in p:
+            if k not in _PANE_KEYS:
+                warnings.append(f"{where}unknown key {_q(k)} ignored")
+        ok = True
+        pane_id = p.get("id")
+        if not isinstance(pane_id, str) or not web_rules.valid_pane_id(pane_id):
+            problems.append(
+                f'{where}"id": {_q(pane_id)} must be lower case letters, digits and _ '
+                "(starting with a letter)"
+            )
+            ok = False
+        elif pane_id in seen:
+            problems.append(f"{where}duplicate pane id {_q(pane_id)}")
+            ok = False
+        else:
+            seen.add(pane_id)
+        title = p.get("title")
+        if not isinstance(title, str) or not title.strip():
+            problems.append(f'{where}"title" must be a non-empty string, not {_q(title)}')
+            ok = False
+        entry = p.get("entry", "web/index.html")
+        if not isinstance(entry, str) or web_rules.entry_path(entry) is None:
+            problems.append(
+                f'{where}"entry": {_q(entry)} must be a file in the folder web/ of the plugin '
+                '(e.g. "web/index.html")'
+            )
+            ok = False
+        placement = p.get("placement", "right")
+        if placement not in PANE_PLACEMENTS:
+            problems.append(
+                f'{where}"placement": {_q(placement)} must be "right", "left" or "bottom"'
+            )
+            ok = False
+        if ok:
+            assert isinstance(pane_id, str) and isinstance(title, str)
+            out.append(PaneContribution(pane_id, title.strip(), entry, placement))
+    return out
 
 
 def _requires(raw: Any, problems: list[str]) -> list[str]:

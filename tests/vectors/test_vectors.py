@@ -569,6 +569,22 @@ def plugin_manifest_backends(inp: dict[str, Any]) -> Any:
     }
 
 
+def plugin_manifest_panes(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import ManifestError, parse_manifest
+
+    try:
+        m = parse_manifest({"name": "p", "version": "1.0.0", "entry": "m:f", **inp["manifest"]})
+    except ManifestError as e:
+        return {"problems": e.problems}
+    return {
+        "panes": [
+            {"id": p.id, "title": p.title, "entry": p.entry, "placement": p.placement}
+            for p in m.panes
+        ],
+        "warnings": list(m.warnings),
+    }
+
+
 def plugin_manifest_menu(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_manifest import MenuContribution, merge_menu, order_menus
 
@@ -1108,6 +1124,12 @@ def pane_layout_with_parts(inp: dict[str, Any]) -> Any:
     return with_parts(inp["text"], inp["parts"])
 
 
+def pane_layout_shown(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.pane_layout import part_shown
+
+    return part_shown(inp["part"])
+
+
 # ------------------------------------------------------------------------------ view_state
 
 _VIEW_STATE_ERRORS = {
@@ -1439,6 +1461,7 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_manifest/environment": plugin_manifest_environment,
     "plugin_manifest/web": plugin_manifest_web,
     "plugin_manifest/backends": plugin_manifest_backends,
+    "plugin_manifest/panes": plugin_manifest_panes,
     "plugin_env/requirement": plugin_env_requirement,
     "plugin_env/key": plugin_env_key,
     "plugin_env/plan": plugin_env_plan,
@@ -1493,6 +1516,7 @@ ADAPTERS: dict[str, Adapter] = {
     "webview/editor_keys": webview_editor_keys,
     "pane_layout/parts": pane_layout_parts,
     "pane_layout/with_parts": pane_layout_with_parts,
+    "pane_layout/shown": pane_layout_shown,
     "view_state/check": view_state_check,
     "view_state/set": view_state_set,
     "view_state/parse": view_state_parse,

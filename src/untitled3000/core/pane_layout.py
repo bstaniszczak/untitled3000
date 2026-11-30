@@ -14,9 +14,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+HIDDEN = 1 << 1  # wxAuiPaneInfo's optionHidden bit of a part's ``state=``
 
-def split_parts(text: str) -> list[str]:
-    """``text`` split at every ``|`` that is not escaped (escapes stay as they are)."""
+
+def split_parts(text: str, sep: str = "|") -> list[str]:
+    """``text`` split at every ``sep`` that is not escaped (escapes stay as they are)."""
     parts: list[str] = []
     cur: list[str] = []
     escaped = False
@@ -27,7 +29,7 @@ def split_parts(text: str) -> list[str]:
         elif ch == "\\":
             cur.append(ch)
             escaped = True
-        elif ch == "|":
+        elif ch == sep:
             parts.append("".join(cur))
             cur = []
         else:
@@ -53,6 +55,20 @@ def part_name(part: str) -> str | None:
         else:
             out.append(ch)
     return "".join(out)
+
+
+def part_shown(part: str) -> bool | None:
+    """Whether a pane part shows its pane: its ``state=`` bit field without the hidden flag
+    (None: no readable ``state``). How a pane absent while a layout was loaded (a plugin's
+    pane before the plugin runs) is known to be shown in it."""
+    for field in split_parts(part, ";"):
+        key, eq, value = field.partition("=")
+        if eq and key == "state":
+            try:
+                return not int(value) & HIDDEN
+            except ValueError:
+                return None
+    return None
 
 
 def pane_parts(text: str) -> dict[str, str]:
