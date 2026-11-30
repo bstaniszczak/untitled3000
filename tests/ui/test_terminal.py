@@ -636,6 +636,9 @@ def test_focusing_a_claude_terminal_makes_it_active(term: Any, u3k: Any, monkeyp
     b = term.start_claude()
     assert pump(lambda: a.state == "running" and b.state == "running", timeout=10)
     reg = u3k.ext.get("claude_targets")
+    # start from b chosen: the real page may already have reported a focus while pumping
+    # (WebView2 on Windows), and focusing an already active terminal changes nothing
+    reg.set_active(b.id)
     seen: list[Any] = []
     reg.on_active_change(seen.append)
     root = reg.get(a.id).project_root
