@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-11-30
+
 ### Added
 - **A legend of the code review marks** in the user guide
   ([Code review → Legend](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/code-review.md#legend-marks-and-statuses)):
@@ -50,6 +52,10 @@ minor versions may still change settings, commands and the plugin API.
   `when` clauses, multi-cursor selection, versions, ignore rules, positions, plugin
   manifests, find / replace and settings (`tests/vectors/`), and a guard that keeps the
   plugin API dependency-free.
+- The whole test suite runs on GitHub Actions (`tests`: Windows with the GUI tests, Linux
+  under Xvfb, macOS on release tags or by hand); locally `uv run pytest` runs the logic
+  tests only and `uv run pytest -m gui` the GUI tests with quiet windows (off-screen, no
+  taskbar button, no focus taken) — see [Testing](https://github.com/mstaniszczak/untitled3000/blob/main/docs/dev/testing.md).
 
 ## [0.2.2] - 2026-11-29
 
