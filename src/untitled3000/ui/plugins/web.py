@@ -12,6 +12,12 @@
 
 Registered in :class:`~untitled3000.ui.plugins.plugin_ui.PluginUI` (``host.ui.web``), so
 windows opened later get the panes too; everything goes when the plugin stops.
+
+**Declared panes** (``contributes.panes`` in ``plugin.json``): the host lists them in the View
+menu (``PluginHost.menu_contributions``) and the palette (:meth:`WebPanes.titles`) while the
+plugin is not running; toggling one starts the plugin (:meth:`WebPanes.toggle`), which makes
+it (``ctx.web_pane`` with the declared id) or gets it made right after ``activate``
+(:meth:`WebPanes.create_declared`). Such a pane adds no View menu entry of its own.
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ from untitled3000.core import webview as rules
 from untitled3000.core.disposable import Disposable
 
 if TYPE_CHECKING:
+    from untitled3000.core.plugin_manifest import PaneContribution
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
     from untitled3000.ui.plugins.wx_api import PluginRuntime
@@ -61,6 +68,12 @@ def theme_payload(app: Any) -> dict[str, Any]:
         mono_size=float(mono_size) if isinstance(mono_size, (int, float)) else None,
         name=theme.name,
     )
+
+
+def declared_pane(manifest: Any, pane_id: str) -> PaneContribution | None:
+    """The manifest's declaration of pane ``pane_id`` (None: not declared)."""
+    find: Any = getattr(manifest, "pane", None)  # a test may give a plain namespace
+    return find(pane_id) if find is not None else None
 
 
 def check_entry(plugin_root: Path, entry: object) -> str:
@@ -129,11 +142,13 @@ class PaneSurface(_Base, api.WebSurface):
         entry: str,
         placement: str,
         states: dict[str, Any],
+        menu: bool = True,
     ) -> None:
         super().__init__(rt, f"{rt.name}.{pane_id}")
         self.title = title
         self.entry = entry
         self.placement = placement
+        self.menu = menu  # False: declared in the manifest, the host has its menu entry
         self.name = pane_name(self.key)
         self.states = states
         self.wasm = bool(rt.record.manifest and rt.record.manifest.web_wasm)
@@ -170,13 +185,18 @@ class PaneSurface(_Base, api.WebSurface):
                 page.ensure_built()
 
         frame.ext.add_pane(spec, page, on_shown=shown)
-        menu = frame.ext.add_menu(
-            [MenuContribution("View", "plugins.toggle_pane", {"pane": self.key}, self.title)]
+        menu = (
+            frame.ext.add_menu(
+                [MenuContribution("View", "plugins.toggle_pane", {"pane": self.key}, self.title)]
+            )
+            if self.menu
+            else None
         )
         theme = frame.ext.on_theme(lambda _t: self._push_theme(page))
 
         def undo() -> None:
-            menu.dispose()
+            if menu is not None:
+                menu.dispose()
             theme.dispose()
 
         group = Disposable(undo)
@@ -456,24 +476,40 @@ class WebPanes:
         rt: PluginRuntime,
         pane_id: str,
         *,
-        title: str,
-        entry: str,
-        placement: str,
+        title: str | None = None,
+        entry: str | None = None,
+        placement: str | None = None,
     ) -> PaneSurface:
         if rt.stopped:
             raise RuntimeError("the plugin has stopped")
         if not rules.valid_pane_id(pane_id):
             raise ValueError(f"pane id {pane_id!r}: use lower case letters, digits and _")
+        key = f"{rt.name}.{pane_id}"
+        declared = declared_pane(rt.record.manifest, pane_id)
+        if declared is not None:
+            existing = self.panes.get(key)
+            if existing is not None and existing.rt is rt:
+                return existing  # ctx.web_pane of a declared id: that pane
+            title = declared.title if title is None else title
+            entry = declared.entry if entry is None else entry
+            placement = declared.placement if placement is None else placement
+        entry = "web/index.html" if entry is None else entry
+        placement = "right" if placement is None else placement
         if not isinstance(title, str) or not title.strip():
             raise ValueError("a web pane needs a title")
         if placement not in PANE_SIZES:
             raise ValueError(f'placement must be "right", "left" or "bottom", not {placement!r}')
         rel = check_entry(rt.path, entry)
-        key = f"{rt.name}.{pane_id}"
         if key in self.panes:
             raise ValueError(f"web pane {pane_id!r} exists already")
         pane = PaneSurface(
-            rt, pane_id, title=title.strip(), entry=rel, placement=placement, states=self.states
+            rt,
+            pane_id,
+            title=title.strip(),
+            entry=rel,
+            placement=placement,
+            states=self.states,
+            menu=declared is None,
         )
         self.panes[key] = pane
 
@@ -487,6 +523,18 @@ class WebPanes:
             if frame:
                 pane.attach(frame)
         return pane
+
+    def create_declared(self, rt: PluginRuntime) -> None:
+        """Right after ``activate``: the manifest's panes the plugin did not make itself
+        (a page that is missing is reported in the Plugins log, the others still come)."""
+        manifest = rt.record.manifest
+        for p in getattr(manifest, "panes", ()):
+            if rt.stopped or f"{rt.name}.{p.id}" in self.panes:
+                continue
+            try:
+                self.create(rt, p.id)
+            except (TypeError, ValueError) as e:
+                self.host.log.write(rt.name, "error", f"declared pane {p.id!r}: {e}")
 
     def toggle(self, frame: MainFrame, key: str) -> bool:
         """Show / hide pane ``<plugin>.<id>`` in ``frame``, starting its plugin when it is
@@ -502,5 +550,9 @@ class WebPanes:
         return True
 
     def titles(self) -> list[tuple[str, str]]:
-        """``(key, title)`` of every pane, for the palette's list."""
-        return sorted((k, p.title) for k, p in self.panes.items())
+        """``(key, title)`` of every pane — also the declared panes of plugins that are not
+        running — for the palette's list."""
+        out = {k: p.title for k, p in self.panes.items()}
+        for key, title in self.host.declared_panes():
+            out.setdefault(key, title)
+        return sorted(out.items())

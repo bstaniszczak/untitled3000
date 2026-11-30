@@ -92,6 +92,7 @@ manifest still loads in an older editor.
 | `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
 | `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`) |
 | `contributes.menu` | no | `[{menu, command, args, caption}]` — appended (after a separator) to the top-level menu with that caption (`"Edit"`, `"View"` …); an unknown caption makes a new menu before Preferences and Help (they always close the menu bar) |
+| `contributes.panes` | no | `[{id, title, entry, placement}]` — [web panes](#web-views-api-120) known before your code runs (API 1.2.0): a *View* menu entry each, `plugins.toggle_pane` starts your plugin; `entry` default `"web/index.html"`, `placement` `"right"` (default) / `"left"` / `"bottom"` |
 
 Contributions are registered **from the manifest, without importing your code**: the
 palette, menus and key bindings work before the plugin ever runs.
@@ -140,7 +141,7 @@ menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-11
 `definition_provider(fn, *, syntaxes=None, globs=None, timeout=2.0) -> Disposable` (1.2.0,
 [hover and definition providers](#hover-and-definition-providers-api-120); values
 `Hover(markdown, region=None)`, `Location(path, line, column=0, title=None)`),
-`web_pane(pane_id, *, title, entry="web/index.html", placement="right") -> WebSurface`
+`web_pane(pane_id, *, title=None, entry=None, placement=None) -> WebSurface`
 (1.2.0, [web views](#web-views-api-120)),
 `preview_provider(provider_id, *, title, entry="web/index.html", syntaxes=None, globs=None,
 placement="side", mode="toggle", factory, debounce_ms=300) -> Disposable` and
@@ -165,17 +166,21 @@ unknown args are reported as a configuration error.
 | `file_closed` | `path` |
 | `view_activated` | `view` (None: no tab left), `path` |
 | `settings_changed` | `keys` (dotted keys, e.g. `{"hello.greeting"}`) |
+| `text_changed` (1.2.0) | `view`, `path` — once per pause in typing ([editor events](#editor-events-api-120)) |
+| `caret_moved` (1.2.0) | `view`, `path`, `pos` (the main caret's character offset; throttled) |
 
 **`Settings`** — `get(key, default=None, *, syntax=None)` (any setting, as the user sees
 it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest).
 
 **`Window`** — `project_root`, `active_view()`, `views()`,
 `open_file(path, *, line=None, column=0, then=None)` (asynchronous: `then(view)` once it is
-loaded), `new_file(text="", *, title=None, syntax=None) -> View`,
+loaded), `new_file(text="", *, title=None, syntax=None, state=None) -> View` (`state`:
+1.2.0, [per-tab state](#per-tab-state-api-120)),
 `status_message(text, timeout=4.0)`, `show_error(text)`,
 `quick_panel(items: [QuickItem], on_select, *, placeholder="", on_cancel=None)`,
 `web_dialog(entry, *, title, size=(640, 480), data=None) -> WebDialog` (1.2.0,
-[web views](#web-views-api-120)).
+[web views](#web-views-api-120)), `groups() -> [TabGroup]`, `active_group() -> int`,
+`focus_group(target) -> bool` (1.2.0, [tab groups](#tab-groups-api-120)).
 
 **`View`** — `id`, `path`, `syntax`, `is_dirty`, `is_alive`; `text()`,
 `substr(region)`, `length()`, `line_count()`, `line_of(pos)`, `line_region(line)`;
@@ -192,7 +197,8 @@ scrolling (1.1.0, [below](#scrolling-by-lines-api-110)): `visible_lines() -> (fi
 `shift_line(line, n) -> line`;
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
-`clear_decorations(key=None)`.
+`clear_decorations(key=None)`; `get_state() -> dict`, `set_state(state)` (1.2.0,
+[per-tab state](#per-tab-state-api-120)).
 
 **Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
@@ -206,6 +212,9 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `PreviewSession`, `PreviewFactory`, `PreviewPlacement` (`"side"` / `"bottom"`),
 `PreviewMode` (`"toggle"` / `"always"`), `TabToolbar`, `ToolbarButton`, `ToolbarChoice`,
 `ToolbarLabel`, `ToolbarToggle`, `ToolbarItem`.
+
+`TabGroup(index, views, active_view, rect)`, `GroupDirection` (`"left"` / `"right"` /
+`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`.
 
 ### Rules worth knowing
 
@@ -597,15 +606,32 @@ u3k.setState({ sql: editor.value });     // comes back as u3k.state after a rest
 form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
 ```
 
-- **`ctx.web_pane(pane_id, *, title, entry="web/index.html", placement="right")`** →
-  `WebSurface`. `pane_id`: `[a-z][a-z0-9_]*`, unique among your panes; `placement`:
-  `"right"`, `"left"` or `"bottom"` — where it docks the first time (hidden at first).
+- **`ctx.web_pane(pane_id, *, title=None, entry=None, placement=None)`** →
+  `WebSurface`. `pane_id`: `[a-z][a-z0-9_]*`, unique among your panes; `title` is required
+  unless the pane is declared (below); `entry` default `"web/index.html"`; `placement`:
+  `"right"` (default), `"left"` or `"bottom"` — where it docks the first time (hidden at
+  first).
   Every window gets the pane (dock, float, stack it like the editor's panes; the layout
   keeps its place, also while your plugin is off) and a **View** menu entry. The command
   **`plugins.toggle_pane`** with `{"pane": "<your name>.<pane_id>"}` shows / hides it —
   bind it in your manifest's `keymap`; it starts your plugin first if it is not running.
   The page loads when the pane is first shown (a web view costs ~0.4 s once), never at
   startup otherwise.
+- **Declared panes** (`contributes.panes` in `plugin.json`): a pane made only in
+  `activate` has no *View* entry until your plugin runs. Declare it and its entry (and the
+  row in *Plugins: Toggle Pane…*) is there from the start; showing it starts your plugin.
+  Right after `activate` the editor makes every declared pane you did not make yourself, so
+  `ctx.web_pane("results")` (no other arguments) just returns it — the manifest's title /
+  entry / placement unless you pass others when you make it first. A window whose saved
+  layout shows a declared pane starts your plugin shortly after startup, so the pane comes
+  back where it was.
+
+  ```jsonc
+  "contributes": {
+    "panes": [{"id": "results", "title": "SQL Results", "entry": "web/results.html",
+               "placement": "bottom"}]
+  }
+  ```
 - **`window.web_dialog(entry, *, title, size=(640, 480), data=None)`** → `WebDialog`,
   returned at once: the dialog is modal for the user (the editor's windows take no input)
   but nothing waits. The page reads `u3k.data` and ends with `u3k.close(result)`; Escape,
@@ -756,6 +782,73 @@ def activate(ctx: api.PluginContext) -> None:
   toolbar action and when you call `ctx.set_context`). `dispose()` removes the bar.
 - Themed with the editor's chrome colours; Tab moves through the controls, Escape returns
   to the editor. Built one moment after the tab (never slowing down opening a file).
+
+### Per-tab state (API 1.2.0)
+
+Remember something **per tab** — the connection a SQL console runs against, a Vim mark —
+across restarts: `view.set_state({...})` stores a JSON object with the tab, the session
+saves it (hot exit included, **untitled tabs too**: an empty untitled tab you keep state for
+comes back as well, clean), `view.get_state()` returns a copy (`{}` when none).
+
+```python
+@ctx.command("sql_client.new_console", title="SQL: New Console")
+def new_console(c: api.CommandContext) -> None:
+    c.window.new_file(title="SQL console", syntax="sql", state={"connection": "dev"})
+
+def run_query(c: api.CommandContext) -> None:
+    conn = c.view.get_state().get("connection")      # what this tab runs against
+```
+
+- **Your own namespace**: each plugin sees and changes only its own object of a tab.
+  `set_state({})` removes it. A JSON object (dict with string keys, JSON values; no NaN),
+  at most 512 KB as JSON (`api.MAX_STATE_BYTES`) — else `TypeError` / `ValueError`. A copy
+  is stored: change your dict and set it again.
+- `window.new_file(..., state={...})` sets it **before** anyone hears of the tab
+  (`file_opened`); a tab restored from the session has it before its `file_opened` too.
+- It stays with the tab (moved to another group, *Save As*), survives disabling your plugin
+  and is removed when your plugin is **uninstalled**.
+- Session format: `"plugin_state": {"<plugin>": {...}}` per tab ([sessions](sessions.md#plugins-state-per-tab)).
+
+### Editor events (API 1.2.0)
+
+`ctx.events.on("text_changed", fn)` and `ctx.events.on("caret_moved", fn)` follow typing
+in every tab of every window:
+
+- **`text_changed`** — a tab's text changed: `event.view`, `event.path`. **Debounced** per
+  tab: one event when typing pauses for `plugins.text_changed_delay_ms` (default 300 ms),
+  not one per key. Re-lint, re-parse or refresh a preview here.
+- **`caret_moved`** — a tab's caret or selection moved: `event.view`, `event.path`,
+  `event.pos` (the main caret's character offset). **Throttled** per tab: at most one per
+  50 ms; the last position of a burst always arrives. An update that moved nothing is not
+  reported.
+- **No cost while nobody listens**: the editor watches its editors for these only from the
+  first `on(...)` to the last subscription disposed. Handlers run after the edit / move
+  (never inside it) on the GUI thread — keep them quick, do slow work with `run_async`.
+
+### Tab groups (API 1.2.0)
+
+The editor area can be split into **tab groups** side by side / stacked (*View: Split
+Right / Down*, dragging a tab to an edge). For a modal editor's `Ctrl-W` moves:
+
+```python
+w = c.window
+w.focus_group("left")          # Ctrl-W h   (also "right", "up", "down")
+w.focus_group("next")          # Ctrl-W w   (display order, wraps around)
+w.focus_group("previous")      # Ctrl-W p   (the group active before)
+w.focus_group(0)               # by index
+for g in w.groups():           # [TabGroup(index, views, active_view, rect)]
+    print(g.index, g.rect, g.active_view)
+```
+
+- `window.groups()` — display order (left to right, top to bottom); `views`: the group's
+  editor tabs in tab order; `active_view`: the tab it shows (None: another kind of tab);
+  `rect`: `(x, y, width, height)` relative to the editor area — compare them to see which
+  group is where. `window.active_group()` — the active one's index.
+- `window.focus_group(target) -> bool`: activates the group and puts the keyboard focus into
+  its shown tab; False when there is no such group (nothing changes). Directions use the
+  groups' real positions: the nearest group on that side; when several are equally near
+  (the other side is split into rows), the one level with the caret; no wrap-around. A bad
+  direction raises `ValueError`.
 
 ### Secrets (API 1.2.0)
 

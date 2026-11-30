@@ -508,6 +508,9 @@ class MainFrame(wx.Frame):
         view.on_files_dropped = lambda names: self.open_files([Path(n) for n in names])
         view.on_context_menu = self._on_editor_menu
         view.on_text_input = lambda v, text: self.app.plugins.ui.text_input(self, v, text)
+        plugins = getattr(self.app, "plugins", None)
+        if plugins is not None:  # text_changed / caret_moved, only while a plugin listens
+            plugins.ui.view_added(view)
         view.UsePopUp(stc.STC_POPUP_NEVER)
         if at is not None:  # in place of a restored tab's placeholder (lazy_tabs.py)
             self.notebook.InsertPage(at, page, buffer.display_name, select=select)
@@ -524,13 +527,15 @@ class MainFrame(wx.Frame):
 
         editor_menu.show(self, view, point)
 
-    def new_file(self) -> EditorView:
+    def new_file(self, *, plugin_state: dict[str, dict[str, Any]] | None = None) -> EditorView:
+        """A new untitled tab; ``plugin_state``: plugins' state of it (``View.set_state``),
+        there before ``BufferOpened``."""
         s = self.app.settings
         fmt = TextFormat(
             encoding=str(s.get("files.default_encoding", "utf-8")),
             eol=str(s.get("files.default_eol", "\n")),
         )
-        view = self._add_view(Buffer(fmt=fmt))
+        view = self._add_view(Buffer(fmt=fmt, plugin_state=dict(plugin_state or {})))
         self.debug.attach(view)
         self.app.bus.emit(BufferOpened(view.buffer.id, None))
         view.SetFocus()
@@ -953,6 +958,8 @@ class MainFrame(wx.Frame):
         )
         if not view.restore_text(text, history) and history is not None:
             log.warning("undo history of %s could not be restored", view.buffer.display_name)
+        if not text and not state.dirty:  # an empty untitled tab kept for a plugin's state
+            view.SetSavePoint()
         apply_view_state(view, state)
         self.lsp.attach(view)
         self.git.attach(view)

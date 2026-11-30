@@ -31,7 +31,7 @@ from typing import Literal
 import wx
 import wx.aui as aui
 
-from untitled3000.core.pane_layout import pane_parts, with_parts
+from untitled3000.core.pane_layout import pane_parts, part_shown, with_parts
 from untitled3000.core.screen import Rect, fit_on_screen
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
@@ -124,6 +124,12 @@ class PaneManager:
 
     def pane(self, name: str) -> aui.AuiPaneInfo:
         return self.mgr.GetPane(name)
+
+    def absent_shown(self, name: str) -> bool:
+        """Pane ``name`` is not there (yet), but the loaded layout shows it (a plugin's
+        declared pane before the plugin runs)."""
+        part = self._absent.get(name)
+        return part is not None and bool(part_shown(part))
 
     def is_shown(self, name: str) -> bool:
         p = self.pane(name)

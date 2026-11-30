@@ -44,10 +44,11 @@ minor versions may still change settings, commands and the plugin API.
   of the plugin panes) and setting `plugins.web_dev_tools` (default `false`: developer tools
   for plugin pages).
 - **Plugin API 1.2.0 — web views** (additive; new module `api/web.py`, re-exported):
-  - `PluginContext.web_pane(pane_id: str, *, title: str, entry: str = "web/index.html",
-    placement: PanePlacement = "right") -> WebSurface` — a dockable pane in every window
-    with a page from the plugin's `web/` folder and a *View* menu entry; the page loads on
-    the first show; added to `ctx.subscriptions`.
+  - `PluginContext.web_pane(pane_id: str, *, title: str | None = None, entry: str | None =
+    None, placement: PanePlacement | None = None) -> WebSurface` — a dockable pane in every
+    window with a page from the plugin's `web/` folder (default `"web/index.html"`, docked
+    `"right"`) and a *View* menu entry; the page loads on the first show; added to
+    `ctx.subscriptions`. `title` is required unless the pane is declared in the manifest.
   - `Window.web_dialog(entry: str, *, title: str, size: tuple[int, int] = (640, 480),
     data: Any = None) -> WebDialog` — a modal dialog that returns at once; the result
     (`u3k.close(result)` in the page; `None` for Escape / close / plugin stop) by
@@ -63,6 +64,12 @@ minor versions may still change settings, commands and the plugin API.
     strict CSP blocks the network and `eval`.
   - Manifest: `"web": {"wasm": true}` lets a plugin's pages compile WebAssembly
     (`'wasm-unsafe-eval'`).
+  - Manifest: `"contributes": {"panes": [{"id", "title", "entry", "placement"}]}` declares
+    panes up front — their *View* menu entry and `plugins.toggle_pane` work before the
+    plugin runs (showing one starts it); after `activate` the editor makes every declared
+    pane the plugin did not make; `ctx.web_pane(id)` of a declared id returns it (the
+    manifest's values unless given). A saved layout that shows a declared pane starts its
+    plugin after startup.
 - **Plugin backends**: a plugin can run part of its work — a database driver, a CAD kernel,
   the project's Django — in a separate Python process. A backend that hangs or crashes
   never freezes or kills the editor: requests time out, the process is restarted (after
@@ -152,8 +159,33 @@ minor versions may still change settings, commands and the plugin API.
     Callable[[View], bool], args=None, tooltip=None)`; `TabToolbar`: `id`,
     `update(view=None)`, `set_value(view, item_id, value)`, `dispose()`. Commands run from
     a toolbar get `CommandContext.source == "toolbar"`.
+- **Plugin API 1.2.0** (additive) — per-tab state, editor events, tab groups:
+  - `View.get_state() -> dict[str, Any]` (a copy; `{}` when none) and
+    `View.set_state(state: dict[str, Any]) -> None` — the calling plugin's JSON object for
+    the tab (each plugin sees only its own; `{}` removes it; not JSON → `TypeError`, over
+    `MAX_STATE_BYTES` (512 KB) → `ValueError`). Kept by the session and hot exit, untitled
+    tabs included (an empty untitled tab with plugin state is restored, clean); kept when
+    the plugin is disabled, removed when it is uninstalled.
+  - `Window.new_file(text: str = "", *, title: str | None = None, syntax: str | None =
+    None, state: dict[str, Any] | None = None) -> View` — `state` is set before
+    `file_opened`.
+  - Events `text_changed` (per tab, once per pause in typing: setting
+    `plugins.text_changed_delay_ms`, default 300) and `caret_moved` (per tab, at most one
+    per 50 ms, the last position always arrives) in `api.EVENTS` / `EventName`;
+    `Event.pos: int | None` — the main caret's character offset for `caret_moved`. The
+    editors are watched only while a plugin listens.
+  - `Window.groups() -> list[TabGroup]`, `Window.active_group() -> int`,
+    `Window.focus_group(target: int | GroupDirection) -> bool`; `TabGroup(index: int,
+    views: list[View], active_view: View | None, rect: tuple[int, int, int, int])` (rect
+    relative to the editor area) and `GroupDirection = Literal["left", "right", "up",
+    "down", "next", "previous"]` (new module `api/groups.py`, re-exported). Directions use
+    the groups' positions on screen (no wrap-around); `next` wraps in display order,
+    `previous` is the group active before.
+- Setting `plugins.text_changed_delay_ms` (default `300`).
 
 ### Changed
+- Session format: a tab in `session.json` may carry `"plugin_state": {"<plugin>": {...}}`
+  (written only when a plugin keeps state for it; older sessions read as before).
 - *Go to Definition* / *Declaration* / *Type Definition* / *Implementation* drop a
   language server's answer that arrives after the caret moved, the text changed or
   another tab became active (before, the editor jumped anyway).

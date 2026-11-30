@@ -37,8 +37,11 @@ groups across events (:meth:`View.begin_undo_group`), a hook for typed text
 backends (:meth:`PluginContext.backend`, :class:`Backend`), web views of a plugin's own
 HTML / JS (:meth:`PluginContext.web_pane`, :meth:`Window.web_dialog`, :class:`WebSurface`,
 :class:`WebDialog`), secrets in the OS credential store (:attr:`PluginContext.secrets`,
-:class:`Secrets`) and hover / definition providers (:meth:`PluginContext.hover_provider`,
-:meth:`PluginContext.definition_provider`, :class:`Hover`, :class:`Location`). A plugin
+:class:`Secrets`), hover / definition providers (:meth:`PluginContext.hover_provider`,
+:meth:`PluginContext.definition_provider`, :class:`Hover`, :class:`Location`), a plugin's
+state per tab (:meth:`View.get_state`, :meth:`View.set_state`, ``new_file(state=...)``),
+the events ``text_changed`` / ``caret_moved`` (:attr:`Event.pos`) and tab groups
+(:meth:`Window.groups`, :meth:`Window.focus_group`, :class:`TabGroup`). A plugin
 that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
 :data:`VERSION`) before using them.
 """
@@ -62,6 +65,9 @@ from untitled3000.api.backend import (
 )
 from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
+
+# -- API 1.2: groups
+from .groups import GroupDirection, TabGroup
 
 # -- API 1.2: previews
 from .previews import (
@@ -104,6 +110,7 @@ __all__ = [
     "Event",
     "EventName",
     "Events",
+    "GroupDirection",
     "HighlightStyle",
     "Hover",
     "HoverProvider",
@@ -125,6 +132,7 @@ __all__ = [
     "Settings",
     "StatusField",
     "Subscriptions",
+    "TabGroup",
     "TabToolbar",
     "Task",
     "TextInput",
@@ -147,7 +155,13 @@ VERSION = "1.2.0"
 
 type CommandKind = Literal["application", "window", "text"]
 type EventName = Literal[
-    "file_opened", "file_saved", "file_closed", "view_activated", "settings_changed"
+    "file_opened",
+    "file_saved",
+    "file_closed",
+    "view_activated",
+    "settings_changed",
+    "text_changed",
+    "caret_moved",
 ]
 type HighlightStyle = Literal["box", "underline", "squiggle", "fill", "text"]
 type SaveReason = Literal["manual", "auto", "close"]
@@ -162,6 +176,9 @@ EVENTS: tuple[str, ...] = (
     "file_closed",  # a tab was closed: event.path (event.view is None)
     "view_activated",  # another tab became the active one: event.view (None: no tab left)
     "settings_changed",  # settings changed: event.keys (dotted keys)
+    # -- API 1.2: editor events (the editors are watched only while some plugin listens)
+    "text_changed",  # a tab's text changed — once per pause in typing: event.view, event.path
+    "caret_moved",  # a tab's caret / selection moved (throttled): event.view, event.pos
 )
 
 
@@ -208,6 +225,7 @@ class Event:
     view: View | None = None
     path: Path | None = None
     keys: frozenset[str] = field(default_factory=frozenset)
+    pos: int | None = None  # caret_moved: the main caret's character offset (API 1.2.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,6 +489,27 @@ class View(abc.ABC):
     def clear_decorations(self, key: str | None = None) -> None:
         """Remove your highlights, line marks and annotations of ``key`` (None: all)."""
 
+    # -- API 1.2: view state
+    @abc.abstractmethod
+    def get_state(self) -> dict[str, Any]:
+        """**Your plugin's state of this tab** (``{}`` when you set none): a copy — change
+        it and pass it to :meth:`set_state`. Each plugin sees only its own. Added in API
+        1.2.0."""
+
+    @abc.abstractmethod
+    def set_state(self, state: dict[str, Any]) -> None:
+        """Keep ``state`` (a JSON object: a dict with string keys of JSON values) with this
+        tab — e.g. the connection of a SQL console. The session saves it with the tab, so it
+        comes back after a restart (untitled tabs too: an empty untitled tab you keep state
+        for is restored as well). ``{}`` removes it. Added in API 1.2.0.
+
+        * Not JSON data raises ``TypeError``, larger than :data:`MAX_STATE_BYTES` (512 KB) as
+          JSON ``ValueError``. A copy is stored: change your dict later and set it again.
+        * It stays while the tab is open (moving it to another group or saving it under a
+          name keeps it) and when your plugin is disabled; it is removed when your plugin is
+          uninstalled. Read it when your plugin starts or a tab opens (``file_opened``,
+          ``view_activated``) — a restored tab has it before those events."""
+
 
 class Window(abc.ABC):
     """An editor window."""
@@ -502,9 +541,18 @@ class Window(abc.ABC):
 
     @abc.abstractmethod
     def new_file(
-        self, text: str = "", *, title: str | None = None, syntax: str | None = None
+        self,
+        text: str = "",
+        *,
+        title: str | None = None,
+        syntax: str | None = None,
+        state: dict[str, Any] | None = None,
     ) -> View:
-        """A new untitled tab with ``text`` (not marked as modified)."""
+        """A new untitled tab with ``text`` (not marked as modified), its tab ``title``
+        (default ``untitled-<n>``) and ``syntax`` id (default plain text). ``state``: your
+        plugin's state of the tab (:meth:`View.set_state`), set before anyone hears of the
+        tab — checked first, so a bad one raises without opening a tab (``state`` added in
+        API 1.2.0)."""
 
     @abc.abstractmethod
     def status_message(self, text: str, timeout: float = 4.0) -> None:
@@ -549,6 +597,32 @@ class Window(abc.ABC):
           input, but nothing waits: the call returns at once, the GUI keeps running.
         * The dialog is a :class:`WebSurface` too: ``post`` / ``on_message`` talk to the
           page while it is open (e.g. "test connection")."""
+
+    # -- API 1.2: groups
+    @abc.abstractmethod
+    def groups(self) -> list[TabGroup]:
+        """The window's **tab groups** in display order (left to right, top to bottom) — one
+        when the editor area is not split. See :class:`TabGroup`. Added in API 1.2.0."""
+
+    @abc.abstractmethod
+    def active_group(self) -> int:
+        """The index of the active group (the one whose tab is the active view). Added in
+        API 1.2.0."""
+
+    @abc.abstractmethod
+    def focus_group(self, target: int | GroupDirection) -> bool:
+        """Make a group the active one and put the keyboard focus into the tab it shows — a
+        modal editor's ``Ctrl-W`` moves. False when there is no such group (nothing
+        changes). Added in API 1.2.0.
+
+        * ``target``: a group's index (:attr:`TabGroup.index`), or a direction from the
+          active group: ``"left"`` / ``"right"`` / ``"up"`` / ``"down"`` — the nearest group
+          on that side by the groups' positions on screen (when several are equally near,
+          the one level with the caret; no wrap-around) —, ``"next"`` (display order,
+          wrapping around: ``Ctrl-W w``) or ``"previous"`` (the group that was active
+          before: ``Ctrl-W p``).
+        * A bad direction raises ``ValueError``, a target of another type ``TypeError``.
+        * The active group itself: True (the focus goes into its tab)."""
 
 
 class Commands(abc.ABC):
@@ -914,9 +988,9 @@ class PluginContext(abc.ABC):
         self,
         pane_id: str,
         *,
-        title: str,
-        entry: str = "web/index.html",
-        placement: PanePlacement = "right",
+        title: str | None = None,
+        entry: str | None = None,
+        placement: PanePlacement | None = None,
     ) -> WebSurface:
         """A **dockable pane** with a page of your plugin, like the editor's own panes: it
         can be docked left / right / bottom, floated, stacked as a tab; the window's
@@ -925,14 +999,21 @@ class PluginContext(abc.ABC):
 
         * ``pane_id``: lower case letters, digits and ``_`` (``"results"``), unique among
           your panes (``ValueError`` otherwise). Its key is ``<plugin name>.<pane_id>``.
-        * ``entry``: the page, relative to your plugin folder, inside ``web/``.
-          ``placement``: where it docks the first time (``"right"``, ``"left"``,
-          ``"bottom"``); hidden at first.
+        * ``title``: required unless the pane is declared (below). ``entry``: the page,
+          relative to your plugin folder, inside ``web/`` (default ``"web/index.html"``).
+          ``placement``: where it docks the first time (``"right"`` — the default —,
+          ``"left"``, ``"bottom"``); hidden at first.
         * Every window gets the pane and a *View* menu entry; the command
           ``plugins.toggle_pane`` with ``{"pane": "<plugin name>.<pane_id>"}`` shows / hides
           it (bind it in your manifest's ``keymap``; it also starts your plugin when it is
           not running yet). The page loads the first time the pane is shown — never at
           startup otherwise.
+        * **Declared panes** (``contributes.panes`` in ``plugin.json``): their *View* menu
+          entry and ``plugins.toggle_pane`` work before your plugin runs — showing the pane
+          starts it, and right after your ``activate`` the editor makes each declared pane
+          you did not make there. For a declared id this returns that pane, made with the
+          manifest's ``title`` / ``entry`` / ``placement`` unless you pass them (once it
+          exists, the arguments are ignored).
         * The returned :class:`WebSurface` stands for the pane in every window: ``post``
           reaches each window's page, ``on_message`` hears all of them, the state is one
           value (kept in the window's session)."""

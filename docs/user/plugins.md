@@ -238,7 +238,9 @@ form, a viewer — as a **pane** or a **dialog**:
   stack it with others; the window remembers where it is (per project too), also while the
   plugin is disabled. Show or hide it from the **View** menu (its title) or with
   **Plugins: Toggle Pane…** (a list of every plugin pane); the plugin may also give it a
-  key binding. Its content loads the first time you show it.
+  key binding. Its content loads the first time you show it. Most plugins list their panes
+  in the **View** menu even before the plugin has started — showing the pane starts it; a
+  pane that was open when you quit comes back after the next start.
 - A plugin dialog is modal: the editor takes no input until you close it — **Escape** or
   the close button cancels it.
 - Their pages follow your colour theme and fonts, and the editor's shortcuts

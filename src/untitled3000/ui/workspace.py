@@ -37,6 +37,7 @@ from untitled3000.core.session import (
 )
 from untitled3000.core.textfile import TextFormat
 from untitled3000.core.undo_journal import JournalSnapshot
+from untitled3000.core.view_state import keep_plugins
 
 if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
@@ -64,7 +65,9 @@ def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | N
         if view.GetLineCount() < 200_000
         else []
     )
-    keep_text = view.dirty or (b.is_untitled and view.GetLength() > 0)
+    unsaved = view.dirty or (b.is_untitled and view.GetLength() > 0)
+    # an empty untitled tab is kept too while a plugin keeps state for it (a SQL console)
+    keep_text = unsaved or (b.is_untitled and bool(b.plugin_state))
     page = getattr(view, "page", None)
     state = ViewState(
         path=b.path,
@@ -77,11 +80,12 @@ def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | N
         selections=view.selections(),
         first_visible_line=view.DocLineFromVisible(view.GetFirstVisibleLine()),
         folded_lines=folded,
-        dirty=keep_text,
+        dirty=unsaved,
         buffer_id=_buffer_id(view) if keep_text else None,
         disk_mtime_ns=b.disk_mtime_ns,
         disk_size=b.disk_size,
         preview=page.previews.session_state() if page is not None else None,
+        plugin_state=dict(b.plugin_state),
     )
     return state, ((view.GetText(), b.fmt) if keep_text else None)
 
@@ -204,9 +208,12 @@ def restore(
             gids = nb.prepare_groups(
                 len(groups), session.misc.get("tab_layout"), layout.orientation, layout.ratios
             )
+            known = plugins.knows_plugin if plugins is not None else None
             for gi, group in enumerate(groups):
                 wanted = group.tabs[min(group.active, len(group.tabs) - 1)] if group.tabs else None
                 for state in group.tabs:
+                    if state.plugin_state and known is not None:  # not of uninstalled plugins
+                        state.plugin_state = keep_plugins(state.plugin_state, known)
                     text = buffers.get(state.buffer_id or "")
                     if text is None and state.path is None:
                         continue  # an empty untitled tab
@@ -422,4 +429,5 @@ def restored_buffer(state: ViewState, fmt: TextFormat) -> Buffer:
     # an untitled tab with its own title (a diff tab: "a.py (diff)") keeps it
     if buffer.path is None and state.display_name and state.display_name != buffer.display_name:
         buffer.title = state.display_name
+    buffer.plugin_state = dict(state.plugin_state)
     return buffer

@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     from untitled3000.services.secrets import SecretService
     from untitled3000.ui.app import Application
     from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.backends import PluginBackendsUI
     from untitled3000.ui.plugins.envs import PluginEnvsUI
     from untitled3000.ui.plugins.manager import PluginManagerUI
@@ -374,11 +375,39 @@ class PluginHost:
                 w.rebuild_menus()
 
     def menu_contributions(self) -> list[MenuContribution]:
+        """The manifests' menu entries, plus a *View* entry per declared web pane (API
+        1.2.0: it works before the plugin runs)."""
         out: list[MenuContribution] = []
         for rec in self.records.values():
             if rec.contributed and rec.manifest is not None:
                 out.extend(rec.manifest.menu)
+        for key, title in self.declared_panes():
+            out.append(MenuContribution("View", "plugins.toggle_pane", {"pane": key}, title))
         return out
+
+    def declared_panes(self) -> list[tuple[str, str]]:
+        """``(key, title)`` of the web panes the contributing plugins' manifests declare
+        (``contributes.panes``), key ``<plugin>.<pane id>``."""
+        return [
+            (f"{rec.name}.{p.id}", p.title)
+            for rec in self.records.values()
+            if rec.contributed and rec.manifest is not None
+            for p in rec.manifest.panes
+        ]
+
+    def restore_declared_panes(self, frame: MainFrame) -> None:
+        """``frame``'s layout was just loaded: a plugin whose declared pane it shows starts,
+        so the pane is back where it was (other panes come with their plugins anyway)."""
+        if not frame:
+            return
+        for rec in list(self.records.values()):
+            if rec.state != "inactive" or rec.manifest is None:
+                continue
+            for p in rec.manifest.panes:
+                key = f"{rec.name}.{p.id}"
+                if frame.panes.absent_shown(f"plugin.{key}"):
+                    self.activate(rec.name, f"on_pane:{key}")
+                    break
 
     def extend_menu(self, spec: list[Any]) -> list[Any]:
         """``default_menu.jsonc`` spec plus the plugins' menu entries: appended (after a
@@ -420,6 +449,8 @@ class PluginHost:
                         description=mark.description,
                     )
             entry(rt)
+            if rec.manifest.panes:  # declared panes it did not make itself
+                self.ui.web.create_declared(rt)
         except Exception as e:
             for err in rt.dispose():
                 log.debug("dispose after failed activation: %s", err)
@@ -600,11 +631,19 @@ class PluginHost:
     ) -> Disposable:
         entry = (rt, handler)
         self._handlers.setdefault(name, []).append(entry)
+        # text_changed / caret_moved: the editors are hooked only while someone listens
+        listening = (
+            self.ui.view_events.listen(name)  # type: ignore[arg-type]
+            if name in ("text_changed", "caret_moved")
+            else None
+        )
 
         def remove() -> None:
             lst = self._handlers.get(name, [])
             if entry in lst:
                 lst.remove(entry)
+            if listening is not None:
+                listening.dispose()
 
         return Disposable(remove)
 
@@ -614,6 +653,7 @@ class PluginHost:
         ed: EditorView | None = None,
         path: Path | None = None,
         keys: frozenset[str] = frozenset(),
+        pos: int | None = None,
     ) -> None:
         handlers = list(self._handlers.get(name, []))
         if not handlers:
@@ -622,7 +662,19 @@ class PluginHost:
 
         for rt, handler in handlers:
             view = rt.view(ed) if ed is not None and ed else None
-            rt.guard(f"{name} handler", handler, Event(name, view, path, keys))
+            rt.guard(f"{name} handler", handler, Event(name, view, path, keys, pos))
+
+    def emit_view_event(self, name: str, ed: EditorView) -> None:
+        """``text_changed`` / ``caret_moved`` of ``ed`` (from ``ui/plugins/view_events.py``,
+        debounced / throttled there); ``caret_moved`` carries the caret's character offset."""
+        if not ed:
+            return
+        pos = None
+        if name == "caret_moved":
+            from untitled3000.ui.plugins.wx_api import to_char
+
+            pos = to_char(ed, ed.GetCurrentPos())
+        self._emit(name, ed, ed.buffer.path, pos=pos)
 
     def find_view(self, buffer_id: int | None) -> EditorView | None:
         if buffer_id is None:
@@ -1001,4 +1053,26 @@ class PluginHost:
             self._rebuild_layers()
         self.store.remove(name)
         self.store.save()
+        self.forget_view_state(name)
         self.log.write(name, "info", "uninstalled")
+
+    # == per-tab state (View.set_state, API 1.2.0) ===============================================
+    def knows_plugin(self, name: str) -> bool:
+        """Whether a tab keeps ``name``'s state when a session is restored: an installed
+        plugin, enabled or not (anything while the plugins are not discovered yet)."""
+        return not self.started or name in self.records
+
+    def forget_view_state(self, name: str) -> None:
+        """An uninstalled plugin's state goes from every open tab (built or not, parked
+        projects too); sessions on disk lose it when they are restored."""
+        for frame in list(getattr(self.app, "windows", ())):
+            if frame:
+                self._forget_in(frame, name)
+
+    def _forget_in(self, frame: MainFrame, name: str) -> None:
+        for ed in frame.all_views():
+            ed.buffer.plugin_state.pop(name, None)
+        for ph in frame.lazy.all_placeholders():
+            ph.state.plugin_state.pop(name, None)
+            if ph.buffer is not None:
+                ph.buffer.plugin_state.pop(name, None)

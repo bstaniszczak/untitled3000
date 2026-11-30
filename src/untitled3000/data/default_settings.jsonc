@@ -408,6 +408,8 @@
     "save_order": [], // plugin names whose save participants run first, in this order (e.g. ["isort_format", "black_format"]); the others follow in the order the plugins ask for
     // --- web views --- (plugins' own HTML pages in panes and dialogs; see docs/dev/plugins.md)
     "web_dev_tools": false, // for plugin authors: plugin pages get the web view's right-click menu with "Inspect" (developer tools: console, network, elements); applies to pages created after the change
+    // --- editor events --- (plugins that follow typing; see docs/dev/plugins.md)
+    "text_changed_delay_ms": 300, // plugins hear "text_changed" this many milliseconds after the last edit of a tab (one event per pause in typing, not one per key); only while some plugin listens
   },
 
   "updates": {

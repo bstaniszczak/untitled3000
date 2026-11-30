@@ -41,7 +41,7 @@ one aspect of it (e.g. `map`, `selection`).
 - Text is UTF-8; line ends inside strings are written as they are (`\n`, `\r\n`);
   invisible characters (BOM, U+2028, NBSP …) are written as `\u` escapes.
 - Error results are stable codes (`{"error": "crosses_hunks"}`), never messages. The one
-  exception is `plugin_manifest/parse` (and `plugin_manifest/environment`, `plugin_manifest/web`), whose messages
+  exception is `plugin_manifest/parse` (and `plugin_manifest/environment`, `plugin_manifest/web`, `plugin_manifest/panes`), whose messages
   are what a plugin author reads, so they are the result.
 - `id`s are unique within a file; the pytest id is `<area>/<name>/<id>`.
 - Cases that need files (`ignore/rules`, `settings/resolve`) list them in `input`; the
@@ -73,7 +73,7 @@ behaviour as plain data.
 | `ignore` | `rules`, `clean_excludes`, `rg_globs`, `tree_visibility` | `core/ignore.py`: gitignore semantics, project excludes |
 | `positions` | `length`, `convert`, `advance`, `lines` | `core/positions.py`: UTF-8 / UTF-16 / code point columns |
 | `textpos` | `line_index`, `offset`, `position`, `advance`, `lsp`, `span` | `core/textpos.py`: (line, UTF-8 column) positions and offsets |
-| `plugin_manifest` | `parse`, `activation`, `compatible`, `menu`, `environment`, `web` | `core/plugin_manifest.py`: validation and its messages (`environment`: `requires`, `env`; `web`: `web.wasm`) |
+| `plugin_manifest` | `parse`, `activation`, `compatible`, `menu`, `environment`, `web`, `backends`, `panes` | `core/plugin_manifest.py`: validation and its messages (`environment`: `requires`, `env`; `web`: `web.wasm`; `backends`: plugin backends; `panes`: `contributes.panes`) |
 | `plugin_env` | `requirement`, `key`, `plan`, `layout`, `missing`, `choice`, `modules` | `core/plugin_env.py`: plugin environments — requirements, the environment's key, what to create / keep / remove, venv paths, `env: "project"` checks and remembered answers |
 | `plugin_source` | `parse`, `versions`, `is_newer`, `label`, `changelog_url`, `check_due` | `core/plugin_source.py`: install spec, per-plugin version tags (monorepos), source labels and links, periodic update checks |
 | `find` | `find_all`, `next_match`, `replace` | `core/find.py`: regex / case / whole word, replacement groups |
@@ -85,7 +85,9 @@ behaviour as plain data.
 | `previews` | `transitions`, `state`, `sash`, `choose`, `arguments` | `core/previews.py`: preview providers — the Edit / Preview / split / collapsed states and the generic commands, the session field of a tab, the sash as a share, which provider a tab shows, `ctx.preview_provider` argument checks |
 | `claude_presence` | `visible`, `parse_enabled`, `site` | `core/claude_presence.py`: `claude.enabled`, the installation check and a running Claude Code → is the Claude integration shown; where the check looks |
 | `webview` | `asset_path`, `entry_path`, `uri_path`, `mime_type`, `host_label`, `page_url`, `csp`, `inject_head`, `page_message`, `encode_json`, `theme_vars`, `page_owns_key`, `editor_keys` | `core/webview.py`: plugin web pages — what a URL may serve, content types, origins, the CSP, the page ↔ editor message envelope, theme variables, keys handed back to the editor |
-| `pane_layout` | `parts`, `with_parts` | `core/pane_layout.py`: single panes of an AUI perspective string (kept while a plugin's pane is absent) |
+| `pane_layout` | `parts`, `with_parts`, `shown` | `core/pane_layout.py`: single panes of an AUI perspective string (kept while a plugin's pane is absent; whether a part shows its pane) |
 | `jsonrpc` | `frames`, `session` | `core/jsonrpc.py`: `Content-Length` framing, request ids and correlation, `$/cancelRequest`, error objects, malformed messages (language servers, plugin backends) |
 | `plugin_backend` | `after_crash`, `argv`, `check`, `project_python`, `transport`, `copy` | `core/plugin_backend.py`: plugin backends — restart policy, the runner's command line, `ctx.backend(...)` against `plugin.json`, the project's interpreter and where it runs (local, WSL, Docker), the copies of the runner in a distribution / container |
 | `secrets` | `naming`, `value`, `index` | `core/secrets_naming.py`: plugin secrets — a key's names in Windows Credential Manager / the macOS Keychain / libsecret, allowed keys and values, the index of saved key names |
+| `view_state` | `check`, `set`, `parse` | `core/view_state.py`: a plugin's state per tab (`View.set_state`) — what may be stored, its size, one entry per plugin, reading it back from a session |
+| `group_nav` | `pick` | `core/group_nav.py`: which tab group a direction (left / right / up / down / next / previous) names, from the groups' rectangles |
