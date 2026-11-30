@@ -1131,8 +1131,8 @@ class MainFrame(wx.Frame):
 
     def _on_view_scrolled(self, view: EditorView) -> None:
         page = view.page
-        if page is not None and page.preview is not None:
-            page.preview.sync_scroll()
+        if page is not None:
+            page.previews.scrolled()  # e.g. the Markdown preview scrolls along
         if view is self.minimap.editor:
             self.minimap.sync()
 
@@ -1534,10 +1534,10 @@ class MainFrame(wx.Frame):
         if view is self.active_view():
             self._update_status()
             self.outline.on_caret(view)
-            page = view.page
-            if page is not None and page.preview is not None:
-                page.preview.text_changed()
             self.git.caret_moved(view)
+        page = view.page
+        if page is not None:
+            page.previews.update()  # the tab's preview: text / caret changes
         self.lsp.caret_moved(view)
 
     def _on_page_changed(self) -> None:
