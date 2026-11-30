@@ -151,3 +151,19 @@ def test_development_version_spellings() -> None:
         "mac_build": "0.2.0",
     }
     assert _versions().parse("0.2.0.dev0").quad < _versions().parse("0.2.0").quad
+
+
+def test_every_source_folder_is_a_regular_package() -> None:
+    """A folder of modules without ``__init__.py`` is a namespace package, which PyInstaller's
+    ``collect_submodules`` skips: a module only imported by name at run time (a subsystem)
+    was missing from the built app."""
+    src = Path(__file__).resolve().parents[1] / "src" / "untitled3000"
+    missing = [
+        str(d.relative_to(src))
+        for d in [src, *src.rglob("*")]
+        if d.is_dir()
+        and d.name != "__pycache__"
+        and any(d.glob("*.py"))
+        and not (d / "__init__.py").exists()
+    ]
+    assert missing == []
