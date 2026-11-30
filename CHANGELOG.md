@@ -71,9 +71,18 @@ minor versions may still change settings, commands and the plugin API.
     included) is one undo step. Groups nest; `dispose()` ends exactly its own group, once;
     groups still open are ended when the plugin stops (a stopped plugin gets a no-op
     handle).
+  - `PluginContext.on_text_input(handler: TextInputHandler, *, when: str | None = None) ->
+    Disposable` — `handler(TextInput(view, text))` gets each character typed into the
+    focused editor that no key binding took (AltGr / Option letters, dead-key
+    compositions, any layout's letters; not Enter / Tab / Backspace / Escape / Ctrl or
+    Command combinations, paste or IME), just before it is inserted; returning `True`
+    consumes it. `when`: called only while that clause holds (a bad clause: `ValueError`).
+    Handlers run in registration order, the first `True` wins; an exception is logged and
+    the text inserted. New frozen dataclass `TextInput(view: View, text: str)`,
+    `TextInputHandler = Callable[[TextInput], bool | None]`.
   `PluginContext` and `View` gained abstract methods: a test double that subclasses them
   must implement `on_will_save` / `set_text` / `set_context` / `status_field` /
-  `set_caret` / `begin_undo_group`. Plugins supporting older editors check
+  `set_caret` / `begin_undo_group` / `on_text_input`. Plugins supporting older editors check
   `hasattr(ctx, "on_will_save")`.
 - Settings `plugins.save_participant_timeout_ms` (5000), `plugins.save_budget_ms` (10000),
   `plugins.save_close_budget_ms` (5000), `plugins.save_order` (`[]`).

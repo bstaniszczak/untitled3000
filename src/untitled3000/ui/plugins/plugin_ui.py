@@ -1,9 +1,10 @@
 """The plugins' part of every editor window (Plugin API 1.1.0): context keys set with
-``ctx.set_context`` and status bar fields made with ``ctx.status_field``.
+``ctx.set_context``, status bar fields made with ``ctx.status_field`` and the typed-text
+hooks of ``ctx.on_text_input``.
 
 One :class:`PluginUI` per :class:`~.host.PluginHost` (``host.ui``). Each window gets it
 through the subsystem ``ui/plugins/subsystem.py`` (``install(frame)``, also for windows
-opened later); ``main_frame.py`` knows nothing about plugins here.
+opened later); ``main_frame.py`` only passes typed text on (``MainFrame._add_view``).
 
 * **Context keys** — :class:`~untitled3000.core.plugin_context.ContextStore` (pure): global
   keys plus keys per view; a window's context provider returns them for the focused
@@ -11,6 +12,10 @@ opened later); ``main_frame.py`` knows nothing about plugins here.
 * **Status fields** — the plugins' fields (``wx_api._StatusField``, one
   ``ui/extensions.StatusField`` per window); :meth:`install` adds the existing ones to a
   new window.
+* **Typed text** — ``EditorView._on_char`` (EVT_CHAR: a character no key binding took,
+  before Scintilla inserts it) → the frame → :meth:`text_input`: the hooks in
+  registration order, each behind its ``when`` clause; the first that returns True
+  consumes the character.
 
 This module stays light (the host imports it at startup): the API and its implementation
 are imported only once a plugin runs.
@@ -18,13 +23,16 @@ are imported only once a plugin runs.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Protocol
 
 import wx
 
+from untitled3000.core.disposable import Disposable
 from untitled3000.core.plugin_context import ContextStore
 
 if TYPE_CHECKING:
+    from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
 
@@ -37,11 +45,20 @@ class WindowField(Protocol):
     def attach(self, frame: MainFrame) -> None: ...
 
 
+class TextHook(Protocol):
+    """A plugin's text input hook as kept here (``wx_api._TextInputHook``)."""
+
+    when: Callable[[Mapping[str, Any]], bool] | None
+
+    def __call__(self, ed: EditorView, text: str) -> bool: ...
+
+
 class PluginUI:
     def __init__(self, host: PluginHost) -> None:
         self.host = host
         self.context = ContextStore()
         self.fields: dict[str, WindowField] = {}  # "plugin:<plugin>.<name>" -> field
+        self.text_hooks: list[TextHook] = []
 
     # -- windows ---------------------------------------------------------------------------
     def install(self, frame: MainFrame) -> None:
@@ -71,6 +88,33 @@ class PluginUI:
     def remove_field(self, field: WindowField) -> None:
         if self.fields.get(field.key) is field:
             del self.fields[field.key]
+
+    # -- typed text ------------------------------------------------------------------------
+    def add_text_hook(self, hook: TextHook) -> Disposable:
+        self.text_hooks.append(hook)
+
+        def remove() -> None:
+            if hook in self.text_hooks:
+                self.text_hooks.remove(hook)
+
+        return Disposable(remove)
+
+    def text_input(self, frame: MainFrame, ed: EditorView, text: str) -> bool:
+        """A character typed into ``ed`` (no key binding took it): True when a plugin
+        consumed it. Cheap without hooks; the window's context keys are read only for a
+        hook with a ``when`` clause."""
+        if not self.text_hooks:
+            return False
+        keys: dict[str, Any] | None = None
+        for hook in list(self.text_hooks):
+            if hook.when is not None:
+                if keys is None:
+                    keys = frame.context_keys()
+                if not hook.when(keys):
+                    continue
+            if hook(ed, text):
+                return True
+        return False
 
     # -- lifecycle -------------------------------------------------------------------------
     def view_closed(self, buffer_id: int) -> None:

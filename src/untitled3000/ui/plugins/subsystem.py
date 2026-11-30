@@ -1,5 +1,6 @@
 """Subsystem: the plugins' part of each window (``ui/plugins/plugin_ui.py``) — context keys
-plugins set with ``ctx.set_context`` and their status bar fields (Plugin API 1.1.0).
+plugins set with ``ctx.set_context`` and their status bar fields (Plugin API 1.1.0). The
+typed-text hooks (``ctx.on_text_input``) are wired per editor in ``MainFrame._add_view``.
 
 Plugin-defined keys are not listed in :data:`CONTEXT_KEYS`: they exist only while a plugin
 sets them, always in its own namespace ``<plugin name>.*``; the generated key reference

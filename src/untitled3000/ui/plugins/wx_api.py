@@ -18,7 +18,7 @@ import contextlib
 import inspect
 import re
 import sys
-from collections.abc import Callable, Coroutine, Iterable, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -509,6 +509,29 @@ class _StatusField(api.StatusField):
                 d.dispose()
 
 
+class _TextInputHook:
+    """One ``ctx.on_text_input`` registration (kept in ``PluginUI.text_hooks``)."""
+
+    __slots__ = ("fn", "rt", "when")
+
+    def __init__(
+        self,
+        rt: PluginRuntime,
+        fn: api.TextInputHandler,
+        when: Callable[[Mapping[str, Any]], bool] | None,
+    ) -> None:
+        self.rt = rt
+        self.fn = fn
+        self.when = when
+
+    def __call__(self, ed: EditorView, text: str) -> bool:
+        """True: the plugin consumed ``text``."""
+        if self.rt.stopped:
+            return False
+        result = self.rt.guard("text input handler", self.fn, api.TextInput(self.rt.view(ed), text))
+        return result is True
+
+
 class PluginRuntime(api.PluginContext):
     """The :class:`api.PluginContext` of one activation of a plugin."""
 
@@ -666,6 +689,19 @@ class PluginRuntime(api.PluginContext):
                 field.attach(frame)
         self.subscriptions.add(field.dispose)
         return field
+
+    def on_text_input(
+        self, handler: api.TextInputHandler, *, when: str | None = None
+    ) -> Disposable:
+        from untitled3000.core.when import compile_when
+
+        if not callable(handler):
+            raise TypeError("a text input handler must be a function")
+        if when is not None and not isinstance(when, str):
+            raise TypeError(f"when must be a str, not {type(when).__name__}")
+        pred = compile_when(when) if when else None  # WhenError is a ValueError
+        hook = _TextInputHook(self, handler, pred)
+        return self.subscriptions.add(self.host.ui.add_text_hook(hook))
 
     # -- editor side -------------------------------------------------------------------------
     def guard(self, what: str, fn: Callable[..., Any], *args: Any) -> Any:

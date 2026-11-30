@@ -128,7 +128,8 @@ on older editors checks `hasattr(ctx, "on_will_save")` first (or sets
 (1.1.0, [below](#save-participants-api-110)),
 `set_context(key, value, *, view=None)` (1.1.0, [context keys](#context-keys-of-your-own-api-110)),
 `status_field(name, *, width=150, order=100, collapse_when_empty=False, on_click=None,
-menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-110)).
+menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-110)),
+`on_text_input(handler, *, when=None) -> Disposable` (1.1.0, [typed text](#typed-text-the-key-map-cannot-express-api-110)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -175,7 +176,8 @@ color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
 (`debug/info/warning/error/exception`), `WillSave(view, path, text, syntax, reason,
 project_root)` (1.1.0), the types `SaveReason` (`"manual"` / `"auto"` / `"close"`) and
-`SaveParticipant`.
+`SaveParticipant`; 1.1.0 also: `StatusField`, `TextInput(view, text)`, `TextInputHandler`,
+`ContextValue` (bool / number / string), `CaretStyle` (`"line"` / `"block"`).
 
 ### Rules worth knowing
 
@@ -377,6 +379,39 @@ self.insert_group.dispose()                   # Esc: everything above is one und
 - Groups still open when your plugin stops are ended by the editor; a closed tab needs
   nothing. Close the group as soon as the session ends (another tab activated, the plugin
   switched off): an Undo while it is open takes back everything since it began.
+
+### Typed text the key map cannot express (API 1.1.0)
+
+Key bindings see keys (`ctrl+r`, `shift+;`, `j`). Some typed characters have no key a
+binding could name: letters typed with **AltGr** (Windows / Linux) or **Option** (macOS) such
+as `ą` or `å`, **dead-key** compositions (`´` then `e` = `é`), letters of other layouts. A
+modal plugin must still stop them from being inserted in its normal mode — or use them (a
+command line, a search pattern, Vim's `f` / `r` + a character).
+`ctx.on_text_input(handler, *, when=None)` sees them:
+
+```python
+def typed(inp: api.TextInput) -> bool:
+    eng = engines[inp.view.id]
+    if eng.accepts_text():            # a command line, f / t / r waiting for a character
+        eng.feed(inp.text)
+        return True                   # consumed: nothing is inserted
+    return eng.mode != "insert"       # normal mode: swallow it; insert mode: let it in
+
+ctx.on_text_input(typed, when="vim.on")
+```
+
+- The handler gets **one character** (`inp.text`) typed into the **focused editor** that no
+  key binding took, just before the editor inserts it; `True` consumes it, anything else
+  lets the editor insert it.
+- Not offered: keys with a binding, Enter, Tab, Backspace, Escape, Ctrl / Command
+  combinations (bind those in the manifest), pasted text, input-method (IME) composition.
+- `when` (a `when` clause over the window's context keys, yours included) keeps the editor
+  from calling you for every character in modes you do not care about; a bad clause raises
+  `ValueError`.
+- It runs on the GUI thread for every character: decide at once, never wait. Handlers of all
+  plugins run in registration order and the first `True` wins; an exception goes to the
+  Plugins log and the character is inserted.
+- If you can name the key, prefer a key binding (it shows in menus and the key reference).
 
 ## Imports (v1)
 

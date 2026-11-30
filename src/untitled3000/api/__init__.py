@@ -28,9 +28,10 @@ on the GUI thread.
 **Versions**: 1.1.0 added save participants (:meth:`PluginContext.on_will_save`,
 :class:`WillSave`), :meth:`View.set_text`, context keys of your own
 (:meth:`PluginContext.set_context`), status bar fields
-(:meth:`PluginContext.status_field`), the caret style (:meth:`View.set_caret`) and undo
-groups across events (:meth:`View.begin_undo_group`). A plugin that also supports older
-editors checks ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
+(:meth:`PluginContext.status_field`), the caret style (:meth:`View.set_caret`), undo
+groups across events (:meth:`View.begin_undo_group`) and a hook for typed text
+(:meth:`PluginContext.on_text_input`). A plugin that also supports older editors checks
+``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
 """
 
 from __future__ import annotations
@@ -67,6 +68,8 @@ __all__ = [
     "StatusField",
     "Subscriptions",
     "Task",
+    "TextInput",
+    "TextInputHandler",
     "View",
     "WillSave",
     "Window",
@@ -161,6 +164,20 @@ class WillSave:
     reason: SaveReason
     project_root: Path | None = None
 
+
+@dataclass(frozen=True, slots=True)
+class TextInput:
+    """A character typed into the focused editor that no key binding took, just before
+    the editor inserts it (see :meth:`PluginContext.on_text_input`). ``text`` is one
+    character (``"ą"``, ``"å"``, ``"x"``). Added in API 1.1.0."""
+
+    view: View
+    text: str
+
+
+type TextInputHandler = Callable[[TextInput], bool | None]
+"""``handler(input) -> True`` (consumed: nothing is inserted) or anything else (the editor
+inserts the text). See :meth:`PluginContext.on_text_input`."""
 
 type SaveParticipant = Callable[[WillSave], Awaitable[str | None] | str | None]
 """``participant(save) -> new text | None``, or an awaitable of it (see
@@ -655,6 +672,26 @@ class PluginContext(abc.ABC):
           pops up ``menu()`` = ``[(label, command id), …]`` (the command runs in that
           window).
         * ``field.set(text)`` changes the text, ``field.dispose()`` removes the field.
+        """
+
+    @abc.abstractmethod
+    def on_text_input(self, handler: TextInputHandler, *, when: str | None = None) -> Disposable:
+        """See **typed text the key map cannot express**: ``handler(input: TextInput)`` is
+        called with each character typed into the focused editor that no key binding took,
+        just before the editor inserts it; returning ``True`` consumes it (nothing is
+        inserted). Added to the plugin's subscriptions; added in API 1.1.0.
+
+        * For characters, not shortcuts: letters typed with AltGr (Windows / Linux) or
+          Option (macOS) such as ``ą`` / ``å``, dead-key compositions (``é``), letters of
+          any keyboard layout. Keys with a binding never get here (bind the keys you know
+          in the manifest), nor do Enter, Tab, Backspace, Escape, Ctrl / Command
+          combinations, pasted text or input-method (IME) composition.
+        * ``when``: a ``when`` clause (``"vim.mode != 'insert'"``) — the handler is called
+          only while it holds, so the editor does not run your code for every character
+          typed in other modes. A bad clause raises ``ValueError``.
+        * The handlers of all plugins run in registration order; the first that returns
+          ``True`` wins. It runs on the GUI thread for each character: return at once (no
+          I/O, no waiting). An exception goes to the Plugins log and the text is inserted.
         """
 
 

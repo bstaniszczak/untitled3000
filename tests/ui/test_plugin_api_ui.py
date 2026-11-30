@@ -1,6 +1,7 @@
 """Plugin API 1.1.0 additions in the real editor, through a plugin's runtime (the built-in
 ``line_tools`` plugin's ``ctx``): context keys (``ctx.set_context``), status bar fields
-(``ctx.status_field``), the caret (``View.set_caret``), undo groups (``View.begin_undo_group``).
+(``ctx.status_field``), the caret (``View.set_caret``), undo groups (``View.begin_undo_group``),
+the typed-text hook (``ctx.on_text_input``).
 
 The fixture plugin using all of them through its manifest (key bindings gated by its own
 context keys): ``test_plugin_modal.py``."""
@@ -216,3 +217,69 @@ def test_undo_group_left_open_ends_when_the_plugin_stops(host: Any, rt: Any, u3k
     ed.InsertText(2, "t")
     ed.Undo()
     assert ed.GetText() == "sx"  # no group was begun
+
+
+# -- typed text ----------------------------------------------------------------------------------
+def type_char(ed: Any, ch: str) -> None:
+    """What the platform sends for a typed character no key binding took (EVT_CHAR)."""
+    import wx
+
+    evt = wx.KeyEvent(wx.wxEVT_CHAR)
+    evt.SetUnicodeKey(ord(ch))
+    evt.SetKeyCode(ord(ch) if ord(ch) < 128 else wx.WXK_NONE)
+    evt.SetEventObject(ed)
+    ed.ProcessWindowEvent(evt)
+
+
+def test_text_input_hook_sees_and_consumes_typed_characters(host: Any, rt: Any, u3k: Any) -> None:
+    ed = u3k.new_file()
+    view = rt.view(ed)
+    seen: list[tuple[int, str]] = []
+
+    def handler(inp: Any) -> bool:
+        seen.append((inp.view.id, inp.text))
+        return inp.text == "ą"  # e.g. a Vim command line takes AltGr / Option letters
+
+    rt.set_context("line_tools.mode", "normal", view=view)
+    rt.on_text_input(handler, when="line_tools.mode == 'normal'")
+    type_char(ed, "ą")
+    assert seen == [(view.id, "ą")] and ed.GetText() == ""  # consumed: nothing inserted
+    type_char(ed, "x")
+    assert seen[-1] == (view.id, "x") and ed.GetText() == "x"  # not consumed: inserted
+    rt.set_context("line_tools.mode", "insert", view=view)  # the when clause is false now
+    type_char(ed, "ą")
+    assert len(seen) == 2 and ed.GetText() == "xą"
+    with pytest.raises(ValueError):
+        rt.on_text_input(handler, when="line_tools.mode ==")
+    with pytest.raises(TypeError):
+        rt.on_text_input("not a function")  # type: ignore[arg-type]
+    host.deactivate("line_tools")
+    assert not host.ui.text_hooks
+    type_char(ed, "ą")
+    assert ed.GetText() == "xąą"
+
+
+def test_text_input_hooks_run_in_order_and_errors_insert_the_text(
+    host: Any, rt: Any, u3k: Any
+) -> None:
+    ed = u3k.new_file()
+    calls: list[str] = []
+
+    def boom(inp: Any) -> bool:
+        calls.append("boom")
+        raise RuntimeError("broken handler")
+
+    def takes(inp: Any) -> bool:
+        calls.append("takes")
+        return True
+
+    first = rt.on_text_input(boom)
+    rt.on_text_input(takes)
+    type_char(ed, "a")
+    assert calls == ["boom", "takes"] and ed.GetText() == ""
+    assert any("text input handler failed" in e.message for e in host.log.entries)
+    first.dispose()
+    type_char(ed, "\t")  # control characters are not offered
+    assert calls == ["boom", "takes"]
+    type_char(ed, "b")
+    assert calls == ["boom", "takes", "takes"]
