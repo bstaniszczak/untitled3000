@@ -56,6 +56,57 @@ def test_body_on_stdin_with_json_header_and_hostname(gh_fake: FakeForgeCli) -> N
     assert call["argv"][-2:] == ["--input", "-"]
 
 
+_APPEND_MANY = """
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("fake", sys.argv[1])
+fake = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fake)
+state, ident = {"calls": sys.argv[3]}, sys.argv[4]
+size, start = int(sys.argv[5]), float(sys.argv[6])
+while time.time() < start:
+    pass
+for i in range(40):
+    rec = {"key": "POST x", "body": {"who": ident, "i": i, "pad": "x" * size}}
+    fake._append_record(state, fake.Path(sys.argv[2]), rec)
+"""
+
+
+def test_concurrent_records_are_never_lost_or_garbled(gh_fake: FakeForgeCli) -> None:
+    """The editor runs many fake processes at once (a reload: list, details, threads …),
+    and they all append to one calls file. Unlocked appends are not atomic on Windows: one
+    record overwrites another (a test then waits for a call that was made) or garbles it."""
+    import subprocess
+    import sys
+
+    from untitled3000.services.forge import fake
+
+    sizes = [20, 30_000, 300, 9_000]
+    start = time.time() + 1.0  # all writers start together
+    procs = [
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                _APPEND_MANY,
+                fake.FAKE_SCRIPT,
+                str(gh_fake.state_path),
+                str(gh_fake.calls_path),
+                str(k),
+                str(n),
+                str(start),
+            ]
+        )
+        for k, n in enumerate(sizes)
+    ]
+    for p in procs:
+        assert p.wait(60) == 0
+    calls = gh_fake.calls("POST x")
+    got = sorted((int(c["body"]["who"]), c["body"]["i"]) for c in calls)
+    assert got == [(k, i) for k in range(len(sizes)) for i in range(40)]
+    assert all(len(c["body"]["pad"]) == sizes[int(c["body"]["who"])] for c in calls)
+
+
 def test_paginate_merges_pages(gh_fake: FakeForgeCli) -> None:
     gh_fake.rest("GET", "repos/a/b/pulls/1/files*", None, pages=[[{"n": 1}, {"n": 2}], [{"n": 3}]])
     cli = ForgeCli("gh", argv=gh_fake.argv)
