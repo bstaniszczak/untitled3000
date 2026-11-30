@@ -222,14 +222,28 @@ def test_undo_group_left_open_ends_when_the_plugin_stops(host: Any, rt: Any, u3k
 
 # -- typed text ----------------------------------------------------------------------------------
 def type_char(ed: Any, ch: str) -> None:
-    """What the platform sends for a typed character no key binding took (EVT_CHAR)."""
+    """What the platform sends for a typed character no key binding took (EVT_CHAR).
+
+    An ASCII character goes through the editor's whole EVT_CHAR chain: our handler, then
+    wxSTC's ``OnChar``, which inserts it from the key code. A non-ASCII one cannot: wxSTC
+    inserts it from ``GetUnicodeChar()``, and on Windows a synthetic event has no way to
+    set that (``SetUnicodeKey`` sets only ``GetUnicodeKey()``; ``GetUnicodeChar()`` stays
+    0, so wxSTC would insert a NUL). A real WM_CHAR fills both. So for non-ASCII text our
+    handler runs on its own and, when it lets the character through (``Skip``), the text
+    is inserted at the caret as wxSTC does for typing."""
     import wx
 
     evt = wx.KeyEvent(wx.wxEVT_CHAR)
     evt.SetUnicodeKey(ord(ch))
-    evt.SetKeyCode(ord(ch) if ord(ch) < 128 else wx.WXK_NONE)
     evt.SetEventObject(ed)
-    ed.ProcessWindowEvent(evt)
+    if ord(ch) < 128:
+        evt.SetKeyCode(ord(ch))
+        ed.ProcessWindowEvent(evt)
+        return
+    evt.SetKeyCode(wx.WXK_NONE)
+    ed._on_char(evt)
+    if evt.GetSkipped():
+        ed.AddText(ch)
 
 
 def test_text_input_hook_sees_and_consumes_typed_characters(host: Any, rt: Any, u3k: Any) -> None:
