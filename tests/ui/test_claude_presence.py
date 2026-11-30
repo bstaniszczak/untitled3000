@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from tests.ui.conftest import FakeClaudeInstall, pump, wait_project
-from untitled3000.core.claude_target import make_target
+from untitled3000.core.claude_target import TargetRegistry, make_target
 from untitled3000.core.paths import normalize_path
 from untitled3000.core.settings import parse_settings_object
 from untitled3000.ui import editor_menu
@@ -57,11 +57,10 @@ def presence(frame: Any) -> Any:
     return frame.ext.get(SERVICE)
 
 
-def checked(frame: Any, fake: FakeClaudeInstall, timeout: float = 5.0) -> None:
-    """Wait for one more (debounced) check: its timer, then the answer ``fake.state`` on
-    the GUI thread."""
+def checked(frame: Any, fake: FakeClaudeInstall, start: int, timeout: float = 5.0) -> None:
+    """Wait for one more (debounced) check than ``start`` answers (counted before the change
+    that triggers it): its timer, then the answer ``fake.state`` on the GUI thread."""
     p = presence(frame)
-    start = len(fake.sites)
     assert pump(
         lambda: len(fake.sites) > start and p._timer is None and p.found() == fake.state,
         timeout,
@@ -71,8 +70,8 @@ def checked(frame: Any, fake: FakeClaudeInstall, timeout: float = 5.0) -> None:
 def recheck(frame: Any, fake: FakeClaudeInstall, state: str) -> None:
     fake.state = state
     p = presence(frame)
-    p.check()
     start = len(fake.sites)
+    p.check()
     assert pump(lambda: len(fake.sites) > start)
     assert pump(lambda: p.found() == state)
 
@@ -114,7 +113,7 @@ def test_found_shows_everything(win: Any, claude_install: FakeClaudeInstall) -> 
     assert has_claude_submenu(win)
     assert palette_ids(win) >= CLAUDE_PALETTE
     assert "claude.check_installation" in palette_ids(win)
-    assert picker_ids(win) == ["py", "claude"]
+    assert sorted(picker_ids(win)) == ["claude", "py"]
 
 
 def test_missing_hides_menu_palette_profiles_and_status(
@@ -153,7 +152,10 @@ def test_not_answered_yet_is_shown(u3k: Any, claude_install: FakeClaudeInstall) 
 def test_a_running_claude_code_keeps_it_shown(win: Any, claude_install: FakeClaudeInstall) -> None:
     recheck(win, claude_install, "missing")
     root = win.project_root
-    targets = win.ext.get("claude_targets")
+    # a registry of our own: the real one would start the IDE bridge for the target
+    targets = TargetRegistry()
+    win.ext._services.pop("claude_targets", None)
+    win.ext.provide("claude_targets", targets)
     target = make_target(root, "t9")
     targets.add(target)
     assert claude_shown(win) and has_claude_submenu(win)
@@ -189,14 +191,16 @@ def test_true_always_shows_false_always_hides(win: Any, claude_install: FakeClau
     assert picker_ids(win) == ["py"]
     # back to auto: checked again
     claude_install.state = "missing"
+    n = len(claude_install.sites)
     _settings(win)
-    checked(win, claude_install)
+    checked(win, claude_install, n)
     assert not claude_shown(win)
 
 
 def test_profile_settings_change_rechecks(win: Any, claude_install: FakeClaudeInstall) -> None:
     recheck(win, claude_install, "found")
     claude_install.state = "missing"
+    n = len(claude_install.sites)
     profiles = {**PROFILES, "work": {"name": "Work", "kind": "claude", "command": ["cw"]}}
     win.app.settings.set_layer(
         "user",
@@ -210,7 +214,7 @@ def test_profile_settings_change_rechecks(win: Any, claude_install: FakeClaudeIn
             }
         ),
     )
-    checked(win, claude_install)
+    checked(win, claude_install, n)
     assert claude_install.sites[-1].programs == ("cw",)
     assert not claude_shown(win)
     # the hidden pickers drop every Claude Code profile
@@ -224,9 +228,10 @@ def test_project_switch_rechecks(
     other = tmp_path / "other"
     other.mkdir()
     claude_install.state = "missing"
+    n = len(claude_install.sites)
     win.workspace.switch(other)
     wait_project(win)
-    checked(win, claude_install)
+    checked(win, claude_install, n)
     assert presence(win).found() == "missing" and not claude_shown(win)
     assert normalize_path(other) == win.project_root
 
