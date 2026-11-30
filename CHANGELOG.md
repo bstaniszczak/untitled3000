@@ -8,13 +8,6 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
-### Added
-- **`view.focus_group`**: focus another tab group from the keyboard or a plugin. Its
-  `direction` argument is `left`, `right`, `top` or `bottom` (the neighbouring group),
-  `next` or `previous` (display order, wrapping) or `last` (the group active before). No
-  default key; bind it with `args`, e.g. `{"direction": "left"}`. Plugins run it with
-  `ctx.commands.execute("view.focus_group", {"direction": "left"})`.
-
 ## [0.3.0] - 2026-11-30
 
 ### Added

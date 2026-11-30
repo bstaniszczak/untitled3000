@@ -143,9 +143,7 @@ loads anything from the internet (remote images show as a link).
   another group's tab bar (move it there), or **Alt+Shift+2** (move the tab to the group on
   the right — a new one if there is none), **Alt+Shift+8** (the group below),
   **Alt+Shift+1** (back to one group). Drag the gap between groups to resize them; the
-  groups are saved with the session. To move between groups from the keyboard, bind
-  `view.focus_group` with `{"direction": "left"}` (or `right`, `top`, `bottom`, `next`,
-  `previous`, `last`) in your key bindings. See [Tabs](getting-started.md#tabs).
+  groups are saved with the session. See [Tabs](getting-started.md#tabs).
 - **Large files** (above `files.large_file_threshold_mb`, default 5 MB) open in a lighter
   mode: no minimap, no word wrap, syntax colouring only around what you see; the status bar
   shows *(large file)*.

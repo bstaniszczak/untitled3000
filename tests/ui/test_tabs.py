@@ -279,34 +279,6 @@ def test_split_commands_move_to_the_neighbouring_group(u3k) -> None:
     assert u3k.active_view() is b
 
 
-def test_focus_group_moves_between_groups(u3k) -> None:
-    a, b, c = _untitled(u3k, 3)
-    nb = u3k.notebook
-    assert not nb.focus_group("next")  # one group
-    assert u3k.run_command("view.split_right")  # [a, b] | [c]
-    u3k.focus_view(b)
-    assert u3k.run_command("view.split_right")  # [a] | [c, b]
-    assert u3k.run_command("view.split_down")  # [a] | [c] over [b]
-    assert nb.groups() == [[a.page], [c.page], [b.page]]
-    assert u3k.active_view() is b
-    assert u3k.run_command("view.focus_group", {"direction": "top"})
-    assert u3k.active_view() is c
-    assert u3k.run_command("view.focus_group", {"direction": "left"})
-    assert u3k.active_view() is a
-    assert not nb.focus_group("left")  # the edge of the editor area
-    assert u3k.run_command("view.focus_group", {"direction": "right"})
-    assert u3k.active_view() is c
-    assert u3k.run_command("view.focus_group", {"direction": "last"})
-    assert u3k.active_view() is a
-    assert u3k.run_command("view.focus_group", {"direction": "previous"})  # wraps
-    assert u3k.active_view() is b
-    assert u3k.run_command("view.focus_group")  # next, wraps
-    assert u3k.active_view() is a
-    assert nb.is_active_group(nb.group_of(a.page))
-    with pytest.raises(ValueError):
-        nb.focus_group("up")
-
-
 def test_focus_in_another_group_makes_its_tab_current(u3k) -> None:
     a, _b, c = _untitled(u3k, 3)
     nb = u3k.notebook
