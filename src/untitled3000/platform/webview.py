@@ -1,4 +1,6 @@
-"""Run JavaScript in a web view without wx's ``eval()`` wrapper (Linux, macOS).
+"""Native web view calls wx does not offer: running JavaScript without wx's ``eval()``
+wrapper (Linux, macOS) and, on Linux, marking a plugin page scheme as secure
+(:func:`register_secure_scheme`).
 
 ``wx.html2.WebView.RunScript[Async]`` wraps the script in ``eval("…")`` to capture its
 result. Our preview page forbids ``eval`` (CSP ``script-src 'self'``, no ``'unsafe-eval'`` —
@@ -103,6 +105,61 @@ def _run_mac(native: int, script: bytes) -> bool:
     if not text:
         return False
     evaluate(native, objc.sel_registerName(b"evaluateJavaScript:completionHandler:"), text, None)
+    return True
+
+
+@cache
+def _gtk_security() -> tuple[Any, Any, Any, Any] | None:
+    for name in WEBKITGTK_LIBS:
+        try:
+            lib = ctypes.CDLL(name)
+        except OSError:
+            continue
+        try:
+            context = lib.webkit_web_view_get_context
+            manager = lib.webkit_web_context_get_security_manager
+            secure = lib.webkit_security_manager_register_uri_scheme_as_secure
+            cors = lib.webkit_security_manager_register_uri_scheme_as_cors_enabled
+        except AttributeError:
+            return None
+        context.argtypes = [ctypes.c_void_p]
+        context.restype = ctypes.c_void_p
+        manager.argtypes = [ctypes.c_void_p]
+        manager.restype = ctypes.c_void_p
+        for fn in (secure, cors):
+            fn.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+            fn.restype = None
+        return context, manager, secure, cors
+    return None
+
+
+def register_secure_scheme(native: object, scheme: str) -> bool:
+    """Linux: tell WebKitGTK that ``scheme`` (a plugin page scheme served by our
+    ``wx.html2.WebViewHandler``) is secure and CORS-enabled, like ``https`` — so module
+    scripts, ``fetch`` and workers of a page from it behave as on WebView2 / WKWebView. wx
+    registers the scheme handler but not these properties. Call it before the page loads;
+    False elsewhere or when WebKitGTK lacks the functions."""
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        handle = int(native)  # pyright: ignore[reportArgumentType]  (sip.voidptr)
+    except TypeError, ValueError:
+        return False
+    funcs = _gtk_security()
+    if not handle or funcs is None:
+        return False
+    context, manager, secure, cors = funcs
+    try:
+        ctx = context(handle)
+        sm = manager(ctx) if ctx else None
+        if not sm:
+            return False
+        name = scheme.encode("ascii")
+        secure(sm, name)
+        cors(sm, name)
+    except OSError, ctypes.ArgumentError:
+        log.debug("could not register %s as a secure scheme", scheme, exc_info=True)
+        return False
     return True
 
 
