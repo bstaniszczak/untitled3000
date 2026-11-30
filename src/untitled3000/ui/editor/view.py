@@ -590,8 +590,11 @@ class EditorView(stc.StyledTextCtrl):
         printable characters are offered to :attr:`on_text_input`."""
         hook = self.on_text_input
         if hook is not None:
-            code = evt.GetUnicodeKey()
-            if code >= 32 and code != 127 and hook(self, chr(code)):
+            # the whole code point (wxSTC inserts this one); GetUnicodeKey() is a UTF-16 unit
+            # on Windows (an emoji's would be cut). 0 only for a synthetic event (tests).
+            code = evt.GetUnicodeChar().GetValue() or evt.GetUnicodeKey()
+            printable = code >= 32 and code != 127 and not 0xD800 <= code <= 0xDFFF
+            if printable and hook(self, chr(code)):
                 return  # consumed: no text inserted
         evt.Skip()
 
