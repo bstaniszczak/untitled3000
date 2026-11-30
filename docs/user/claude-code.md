@@ -88,8 +88,8 @@ The setting `claude.enabled` decides:
 | `true` | always — e.g. `claude` runs through `npx`, a wrapper script or a path the check does not see |
 | `false` | never |
 
-A Claude Code terminal that is running in the project always shows the integration,
-whatever the setting says.
+With `"auto"`, a Claude Code terminal that is running in the project shows the integration
+whatever the check says; `false` hides it even then.
 
 With `"auto"` the editor looks for the command of the project's Claude Code profile
 (`terminal.claude_profile`, its `command`; normally `claude`) **in the background** — it

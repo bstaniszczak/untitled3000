@@ -48,10 +48,11 @@ def _site(root: Path | None, **kw: object) -> Site:
     return claude_site(profiles, **args)  # type: ignore[arg-type]
 
 
-def test_running_always_shows_whatever_the_setting() -> None:
-    for enabled in ("auto", True, False):
-        for found in FOUND_STATES:
-            assert is_visible(enabled, found, running=True)  # type: ignore[arg-type]
+def test_running_shows_it_unless_false() -> None:
+    for found in FOUND_STATES:
+        assert is_visible("auto", found, running=True)  # type: ignore[arg-type]
+        assert is_visible(True, found, running=True)  # type: ignore[arg-type]
+        assert not is_visible(False, found, running=True)  # type: ignore[arg-type]
 
 
 def test_only_a_missing_claude_hides_auto() -> None:

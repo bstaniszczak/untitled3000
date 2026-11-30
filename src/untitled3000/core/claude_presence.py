@@ -10,8 +10,8 @@ The setting ``claude.enabled`` decides (:func:`parse_enabled`):
 * ``true`` — always shown (``npx``, a wrapper script, an unusual path);
 * ``false`` — always hidden.
 
-A Claude Code terminal that is running in the project always shows the integration
-(:func:`is_visible`), whatever the setting and the check say.
+A Claude Code terminal that is running in the project shows the integration whatever the
+check says (:func:`is_visible`) — but ``false`` is never overruled: it hides it even then.
 
 "Shown" covers the editor's *Claude* submenu, the ``claude.*`` commands in the palette, the
 Claude Code terminal profile in the profile pickers (*Terminal: New Claude Code*) and the
@@ -52,10 +52,10 @@ def parse_enabled(value: Any) -> Enabled:
 
 def is_visible(enabled: Enabled, found: Found, running: bool) -> bool:
     """Whether the Claude integration is shown (module docstring)."""
+    if isinstance(enabled, bool):
+        return enabled  # an explicit true / false is never overruled
     if running:
         return True
-    if isinstance(enabled, bool):
-        return enabled
     return found != "missing"
 
 

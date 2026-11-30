@@ -32,7 +32,7 @@
     },
     {
       "id": "auto_missing_running",
-      "description": "a running Claude Code terminal always shows the integration",
+      "description": "auto: a running Claude Code terminal shows the integration even when the check missed it",
       "input": {
         "enabled": "auto",
         "found": "missing",
@@ -131,7 +131,7 @@
         "found": "found",
         "running": true
       },
-      "expected": true
+      "expected": false
     },
     {
       "id": "false_missing_idle",
@@ -144,13 +144,13 @@
     },
     {
       "id": "false_missing_running",
-      "description": "a running Claude Code terminal always shows the integration",
+      "description": "false is never overruled, not even by a running Claude Code terminal",
       "input": {
         "enabled": false,
         "found": "missing",
         "running": true
       },
-      "expected": true
+      "expected": false
     },
     {
       "id": "false_unknown_idle",
@@ -168,7 +168,7 @@
         "found": "unknown",
         "running": true
       },
-      "expected": true
+      "expected": false
     }
   ]
 }
