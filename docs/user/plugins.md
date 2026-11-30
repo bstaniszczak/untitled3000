@@ -94,6 +94,42 @@ plugin is restarted. A broken update never replaces a working plugin.
 - Updates are never installed without you — unless you turn on `plugins.auto_update`; then
   the status bar still says what was updated.
 
+## Formatting on save (save participants)
+
+A plugin can ask to change a file **just before it is saved** — a formatter such as
+`black_format`, or a sorter such as `isort_format` (plugins written for editor 0.3.0 or
+newer). When you save (**Ctrl+S**, *Save All*, *Save As*, or *Save* in the question when
+closing), the editor:
+
+1. runs the plugins' save participants for that kind of file **one after another**, each
+   working on the previous one's result — in the order the plugins ask for (isort before
+   black), or the order you set in `plugins.save_order`;
+2. applies the result **in one undo step**, changing only the lines that differ — your
+   carets, selections, folds and scroll position stay; **Ctrl+Z** once undoes the
+   formatting (the file on disk keeps it until you save again);
+3. writes the file.
+
+The editor never waits on them while you work: the status bar says *Saving a.py…* until
+they are done. And **the file is always saved**:
+
+- a participant that fails (e.g. the file has a syntax error) or takes longer than
+  `plugins.save_participant_timeout_ms` (default 5 s, a plugin may set its own) is
+  **skipped**: the file is saved without its changes and the status bar says
+  *⚠ Saved a.py — black_format skipped: …*; the details are in **Plugins: Show Log**;
+- all participants of one save together get at most `plugins.save_budget_ms` (10 s);
+  those that don't get their turn in time are skipped;
+- if you **type while they run**, their result is dropped and the file is saved exactly as
+  it is in the editor (nothing you typed is lost; save again to format);
+- a save that must finish before the editor goes on — **closing** a tab or the window
+  with *Save*, *Save before* renaming a file or starting a debug session — waits at most
+  `plugins.save_close_budget_ms` (5 s) for all files together; the window keeps painting
+  but takes no input meanwhile, and on a timeout the file is saved without the slow
+  participant's changes and the window closes anyway.
+
+With **hot exit** (the default) closing the window saves no files — your unsaved text is
+kept in the session — so nothing is formatted then. A file type no participant asks for
+is saved exactly as before, without any delay.
+
 ## When a plugin misbehaves
 
 Errors in a plugin never break the editor: the failing command / plugin is stopped, the
@@ -109,6 +145,10 @@ if it keeps getting in the way.
 | `plugins.check_updates` | `true` | background update check after the start |
 | `plugins.check_updates_delay_s` | `20` | how long after the start |
 | `plugins.auto_update` | `false` | install found updates right away |
+| `plugins.save_participant_timeout_ms` | `5000` | how long one save participant may take (unless the plugin sets its own timeout) |
+| `plugins.save_budget_ms` | `10000` | all save participants of one save together |
+| `plugins.save_close_budget_ms` | `5000` | the same when the save must finish first (closing, before a rename / debug session) |
+| `plugins.save_order` | `[]` | plugin names whose save participants run first, in this order, e.g. `["isort_format", "black_format"]` |
 
 A plugin's own settings live under its name, e.g. `"line_tools": {"case_sensitive": false}`
 in your user settings; the defaults are listed in the

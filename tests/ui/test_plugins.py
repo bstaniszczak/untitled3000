@@ -92,6 +92,34 @@ def test_builtin_line_tools_is_lazy_and_sorts(host: Any, u3k: Any) -> None:
     assert view.GetText() == "c\nb\na\ny\nz"
 
 
+def test_view_set_text_is_minimal_and_one_undo_step(host: Any, u3k: Any) -> None:
+    """API 1.1.0 ``View.set_text``: only the differing parts change; carets and selections
+    elsewhere stay; one undo step; ``minimal=False`` replaces everything."""
+    assert host.activate("line_tools")
+    rt = host.records["line_tools"].runtime
+    ed = u3k.new_file()
+    old = "import os\nimport abc\nx=1\nvalue = 2\n"
+    ed.SetText(old)
+    ed.EmptyUndoBuffer()
+    line3 = ed.PositionFromLine(3)
+    ed.set_selections([(line3 + 6, line3 + 6), (line3, line3 + 5)], 0)
+    view = rt.view(ed)
+    new = "import abc\nimport os\nx = 1\nvalue = 2\n"
+    assert view.set_text(new) is True
+    assert ed.GetText() == new
+    assert [ed.GetTextRange(a, c) for a, c in ed.selections()] == ["", "value"]
+    assert ed.GetCurrentPos() == ed.PositionFromLine(3) + 6
+    assert view.set_text(new) is False  # no change, nothing added to undo
+    ed.Undo()
+    assert ed.GetText() == old and not ed.CanUndo()
+    assert view.set_text("zażółć\n", minimal=False)
+    assert ed.GetText() == "zażółć\n"
+    ed.Undo()
+    assert ed.GetText() == old
+    with pytest.raises(TypeError):
+        view.set_text(b"bytes")
+
+
 def test_disable_and_enable_builtin(host: Any, u3k: Any) -> None:
     reg = u3k.app.registry
     assert u3k.run_command("plugins.disable", {"name": "line_tools"})
