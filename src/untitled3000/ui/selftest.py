@@ -9,7 +9,7 @@ exits with 0 (all passed) or 1::
     SELFTEST preview ok — Markdown preview rendered, 30 characters
     SELFTEST edit_save ok — edited and saved
     SELFTEST git ok — gutter shows the modified line (git: …)
-    SELFTEST bundled ok — ruff 0.17.6, v24.19.0, python 3.12.14, ripgrep 16.0.0, git …
+    SELFTEST bundled ok — ruff 0.17.6, v24.19.0, python 3.12.14, ripgrep 16.0.0, uv 0.13.10, git …
     SELFTEST lsp ok — basedpyright running (bundled), ruff running (bundled); …
     SELFTEST RESULT ok
 
@@ -241,6 +241,7 @@ class SelfTest:
                 "import sys, ssl, sqlite3, venv, pip; print('python', sys.version.split()[0])",
             ],
             "rg": ["--version"],
+            "uv": ["--version"],
             "git": ["--version"],
         }
         no_console: Any = popen_kwargs()

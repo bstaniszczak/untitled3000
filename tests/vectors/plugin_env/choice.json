@@ -1,0 +1,11 @@
+{
+  "description": "env \"project\": the answer remembered for a plugin in a project — record = {\"choice\": \"project\" (install into the project's environment) | \"plugin\" (use a private environment), \"requires\": the requirements it was given for}. It applies (the choice) only for the same requirements (order and surrounding spaces ignored); otherwise null: ask again. A malformed record is null.",
+  "cases": [
+    {"id": "project", "input": {"record": {"choice": "project", "requires": ["a>=1", "b"]}, "requires": ["b", " a>=1"]}, "expected": "project"},
+    {"id": "plugin", "input": {"record": {"choice": "plugin", "requires": ["a"]}, "requires": ["a"]}, "expected": "plugin"},
+    {"id": "requirements_changed", "input": {"record": {"choice": "project", "requires": ["a"]}, "requires": ["a", "c"]}, "expected": null},
+    {"id": "no_record", "input": {"record": null, "requires": ["a"]}, "expected": null},
+    {"id": "unknown_choice", "input": {"record": {"choice": "later", "requires": ["a"]}, "requires": ["a"]}, "expected": null},
+    {"id": "requires_missing", "input": {"record": {"choice": "plugin"}, "requires": ["a"]}, "expected": null}
+  ]
+}

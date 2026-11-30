@@ -8,6 +8,12 @@ Updates are **never silent**: a background check (after the start, then every
 each plugin's CHANGELOG (``plugins.show_updates``). Only the setting ``plugins.auto_update``
 makes it install them right away, and the status bar still says so. Pinned plugins are
 never checked.
+
+After an install or an update the plugin's Python environment is created / synced
+(``ui/plugins/envs.py``); an uninstall removes it. **Restore**: after startup the plugins
+``plugins.json`` lists but whose folder is missing (a new machine, a copied configuration)
+are installed again at their recorded version, with their environments, in the background,
+ending in one summary notice.
 """
 
 from __future__ import annotations
@@ -130,8 +136,15 @@ class PluginManagerUI:
             note = " — warnings in Plugins: Show Log" if result.warnings else ""
             if rec.state in ("inactive", "active"):
                 self._status(f"Installed {rec.title} {rec.version} ({pinned}){note}", timeout=8)
+            elif rec.state == "env_missing":
+                self._status(
+                    f"Installed {rec.title} {rec.version} ({pinned}) — creating its Python "
+                    f"environment…{note}",
+                    timeout=0,
+                )
             else:
                 self._error(f"Installed {rec.title}, but it cannot run: {rec.error}")
+            self.host.envs.ensure(rec.name)
             if then is not None:
                 then(result)
 
@@ -213,6 +226,7 @@ class PluginManagerUI:
             older = new.ref_kind == "tag" and is_newer_tag(entry.ref, new.ref, new.tag_prefix)
             verb = "Downgraded" if older else "Updated"
             self._status(f"{verb} {rec.title} to {shown}{pin}", 8)
+            self.host.envs.ensure(name)  # re-synced only when requires / the lock changed
             if then is not None:
                 then(name)
 
@@ -350,6 +364,7 @@ class PluginManagerUI:
         if rec is None or rec.builtin:
             self._error(f"{name}: not a user plugin")
             return False
+        self.host.envs.cancel(name)
         self.host._unload(rec)  # deactivate first: nothing of it runs while it is deleted
         self.host._rebuild_layers()
         from untitled3000.core import fileops
@@ -360,6 +375,7 @@ class PluginManagerUI:
         def done(_: None) -> None:
             self.updates.pop(name, None)
             self.host.remove_user_plugin(name)
+            self.host.envs.remove(name)  # its environments are a cache
             where = "to the Recycle Bin" if to_trash else "deleted"
             self._status(f"Uninstalled {rec.title} (folder {where})")
             if then is not None:
@@ -369,6 +385,93 @@ class PluginManagerUI:
             name, self.service.remove(name, to_trash=to_trash), done, f"Uninstall of {name}"
         )
         return ok
+
+    # -- restore -------------------------------------------------------------------------------
+    def missing_on_disk(self) -> list[InstalledPlugin]:
+        """Plugins ``plugins.json`` lists with a source URL whose folder does not exist."""
+        root = self.app.paths.plugins_dir
+        return [
+            e
+            for e in self.host.store.user_plugins()
+            if e.repo_url and e.source != "local" and not (root / e.name).is_dir()
+        ]
+
+    def restore_missing(self, *, then: Callable[[int, list[str]], None] | None = None) -> bool:
+        """Install the plugins ``plugins.json`` lists but whose folder is missing — at their
+        recorded tag / branch (pinned and disabled ones too, keeping those flags), one after
+        the other in the background, each with its Python environment; one summary notice
+        at the end. ``then(restored, failed names)`` on the GUI thread."""
+        entries = self.missing_on_disk()
+        if not entries:
+            return False
+        n = len(entries)
+        self.host.log.write(
+            MANAGER, "info", f"restoring {n} plugin(s): {', '.join(e.name for e in entries)}"
+        )
+        self._status(f"Restoring {n} plugin{'s' if n != 1 else ''} listed in plugins.json…", 0)
+        dispatcher = self.app.dispatcher
+        service = self.service
+
+        def progress(i: int, e: InstalledPlugin) -> None:
+            self._status(f"Restoring plugins ({i}/{n}): {e.name} {e.ref or ''}…", 0)
+
+        async def work() -> list[tuple[InstalledPlugin, InstallResult | str]]:
+            out: list[tuple[InstalledPlugin, InstallResult | str]] = []
+            for i, e in enumerate(entries, 1):
+                dispatcher.post(lambda i=i, e=e: progress(i, e))
+                try:
+                    result = await service.install(
+                        e.repo_url,
+                        ref=e.ref or None,
+                        kind=e.ref_kind or None,
+                        subdir=e.subdir,
+                        tag_prefix=e.tag_prefix,
+                        expected_name=e.name,
+                    )
+                except Exception as exc:
+                    out.append((e, str(exc) or type(exc).__name__))
+                else:
+                    out.append((e, result))
+            return out
+
+        def done(results: list[tuple[InstalledPlugin, InstallResult | str]]) -> None:
+            restored = 0
+            failed: list[str] = []
+            for e, r in results:
+                if isinstance(r, str):
+                    failed.append(e.name)
+                    self.host.log.write(e.name, "error", f"restoring from {e.repo_url}: {r}")
+                    continue
+                entry = replace(r.entry, enabled=e.enabled, pinned=e.pinned)
+                rec = self.host.add_user_plugin(entry)
+                for w in r.warnings:
+                    self.host.log.write(e.name, "warning", w)
+                self.host.log.write(e.name, "info", f"restored {entry.ref or entry.version}")
+                restored += 1
+                if rec.state != "disabled":
+                    self.host.envs.ensure(e.name, quiet=True)
+            self._restore_notice(restored, failed)
+            if then is not None:
+                then(restored, failed)
+
+        return self._run("<restore>", work(), done, "Restoring plugins")
+
+    def _restore_notice(self, restored: int, failed: list[str]) -> None:
+        frame = self._frame()
+        if frame is None:
+            return
+        parts = []
+        if restored:
+            parts.append(f"Restored {restored} plugin{'s' if restored != 1 else ''}")
+        if failed:
+            parts.append(f"{len(failed)} could not be restored ({', '.join(failed)})")
+        envs = [n for n in self.host.envs.jobs]
+        if envs:
+            parts.append(f"creating the Python environment of {', '.join(envs)}")
+        text = "; ".join(parts) + " — click for the Plugins log"
+        frame.set_status_action(
+            text, lambda: self.show_log(frame), timeout=NOTICE_TIMEOUT_S if failed else 15
+        )
 
     # -- the Plugins log tab -----------------------------------------------------------------
     def show_log(self, frame: MainFrame) -> EditorView:

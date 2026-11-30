@@ -9,7 +9,8 @@ touched at all: any access to their files would boot them.
 
 :class:`WslPrograms` (shared instance :data:`PROGRAMS`) answers "does ``git`` / ``glab`` /
 ``gh`` run inside this distribution?" once per run, for the git and forge runners' WSL
-transport (``docs/dev/git.md``).
+transport (``docs/dev/git.md``); with ``login=True`` it answers "is ``claude`` on the login
+shell's ``PATH`` there?" without running it (the Claude Code installation check).
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from untitled3000.core.claude_target import LOGIN_SCRIPT
 from untitled3000.core.paths import wsl_path
 from untitled3000.core.wsl import (
     WSL_EXE_ENV,
@@ -111,24 +113,32 @@ async def list_distros(
 
 @dataclass(frozen=True, slots=True)
 class ProbeResult:
-    """Whether ``program`` runs inside ``distro``; ``detail`` = its ``--version`` line or
-    why not."""
+    """Whether ``program`` runs inside ``distro``; ``detail`` = its ``--version`` line (a
+    ``login`` probe: its path) or why not; ``missing`` = the distribution answered and the
+    program is not installed there (not: WSL failed, a time-out)."""
 
     distro: str
     program: str
     ok: bool
     detail: str
+    missing: bool = False
 
 
-type _Key = tuple[str, str, tuple[tuple[str, str], ...]]
+type _Key = tuple[str, str, tuple[tuple[str, str], ...], bool]
+
+#: ``login`` probes: ``command -v`` in the login shell (:data:`LOGIN_SCRIPT`) — the program
+#: is found on the PATH the user's ``~/.profile`` / ``~/.bashrc`` set up, and never run.
+LOCATE_SCRIPT = 'command -v "$1"'
 
 
 class WslPrograms:
     """Which programs (git, glab, gh) can run inside which distribution.
 
     :meth:`probe` runs ``wsl.exe -d <distro> --cd / --exec env [K=V…] <program> --version``
-    once per (distribution, program, environment) and caches the answer for the rest of the
-    run (:meth:`forget` clears it, e.g. after a settings change). Runs on the async loop —
+    (with ``login=True``: ``command -v <program>`` through the login shell, the way a Claude
+    Code terminal starts ``claude`` there) once per (distribution, program, environment,
+    kind) and caches the answer for the rest of the run (:meth:`forget` clears it, e.g. after
+    a settings change, or only one distribution's answers). Runs on the async loop —
     never on the GUI thread: the first call boots a stopped distribution (seconds).
     ``wsl`` replaces ``wsl.exe`` (tests).
     """
@@ -147,32 +157,46 @@ class WslPrograms:
             self._looked_up = True
         return self._wsl
 
-    def cached(self, distro: str, program: str) -> ProbeResult | None:
-        for (d, p, _env), res in self._results.items():
-            if d == distro.casefold() and p == program:
+    def cached(self, distro: str, program: str, *, login: bool = False) -> ProbeResult | None:
+        for (d, p, _env, lg), res in self._results.items():
+            if d == distro.casefold() and p == program and lg == login:
                 return res
         return None
 
-    def forget(self) -> None:
-        self._results.clear()
-        self._inflight.clear()
+    def forget(self, distro: str | None = None) -> None:
+        """Drop the cached answers (only those of ``distro`` when given)."""
+        if distro is None:
+            self._results.clear()
+            self._inflight.clear()
+            return
+        d = distro.casefold()
+        for store in (self._results, self._inflight):
+            for key in [k for k in store if k[0] == d]:
+                del store[key]
 
-    def remember(self, result: ProbeResult, env: Mapping[str, str] | None = None) -> None:
+    def remember(
+        self, result: ProbeResult, env: Mapping[str, str] | None = None, *, login: bool = False
+    ) -> None:
         """Store a result (a failure noticed while running, or a test's override)."""
-        key = (result.distro.casefold(), result.program, tuple(sorted((env or {}).items())))
+        key = (result.distro.casefold(), result.program, tuple(sorted((env or {}).items())), login)
         self._results[key] = result
 
     async def probe(
-        self, distro: str, program: str, *, env: Mapping[str, str] | None = None
+        self,
+        distro: str,
+        program: str,
+        *,
+        env: Mapping[str, str] | None = None,
+        login: bool = False,
     ) -> ProbeResult:
-        key = (distro.casefold(), program, tuple(sorted((env or {}).items())))
+        key = (distro.casefold(), program, tuple(sorted((env or {}).items())), login)
         found = self._results.get(key)
         if found is not None:
             return found
         loop = asyncio.get_running_loop()
         task = self._inflight.get(key)
         if task is None or task.get_loop() is not loop:  # one probe at a time per key
-            task = loop.create_task(self._probe(distro, program, env or {}))
+            task = loop.create_task(self._probe(distro, program, env or {}, login=login))
             self._inflight[key] = task
         try:
             res = await asyncio.shield(task)
@@ -183,13 +207,18 @@ class WslPrograms:
         log.info("WSL %s: %s %s (%s)", distro, program, "ok" if res.ok else "unusable", res.detail)
         return res
 
-    async def _probe(self, distro: str, program: str, env: Mapping[str, str]) -> ProbeResult:
+    async def _probe(
+        self, distro: str, program: str, env: Mapping[str, str], *, login: bool = False
+    ) -> ProbeResult:
         exe = self.exe()
         if exe is None:
             return ProbeResult(distro, program, False, "wsl.exe not found")
         argv = [exe, "-d", distro, "--cd", "/", "--exec", "env"]
         argv += [f"{k}={v}" for k, v in env.items()]
-        argv += [program, "--version"]
+        if login:
+            argv += ["sh", "-c", LOGIN_SCRIPT, "u3k", "sh", "-c", LOCATE_SCRIPT, "u3k", program]
+        else:
+            argv += [program, "--version"]
         try:
             out = await process.run(argv, env={**os.environ, **WSL_EXE_ENV}, timeout=self.timeout)
         except TimeoutError:
@@ -200,12 +229,16 @@ class WslPrograms:
             return ProbeResult(distro, program, False, f"wsl.exe failed: {e}")
         text = out.stdout.decode("utf-8", "replace").strip()
         if out.returncode == 0 and text:
-            return ProbeResult(distro, program, True, text.splitlines()[0])
+            # a login shell may print its own lines first (~/.bashrc): the path is the last
+            line = text.splitlines()[-1 if login else 0].strip()
+            return ProbeResult(distro, program, True, line)
         if is_service_error(out.returncode):
             msg = decode_wsl_output(out.stdout).strip() or decode_wsl_output(out.stderr).strip()
             return ProbeResult(distro, program, False, (msg.splitlines() or ["WSL failed"])[0])
-        if out.returncode == 127:
-            return ProbeResult(distro, program, False, f"{program} is not installed in {distro}")
+        if out.returncode == 127 or (login and out.returncode == 1):
+            return ProbeResult(
+                distro, program, False, f"{program} is not installed in {distro}", missing=True
+            )
         err = out.stderr.decode("utf-8", "replace").strip()
         first = (err or text).splitlines()[0] if (err or text) else ""
         return ProbeResult(

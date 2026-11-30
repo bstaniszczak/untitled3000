@@ -8,7 +8,8 @@ reports what it finds:
 * a key that is not a setting, with the right place when the same key exists elsewhere
   ("`editor.markdown` is not a setting — did you mean the top-level `markdown` section?")
   or a close spelling among its siblings (:mod:`difflib`);
-* a value whose type does not match the default's (a string for a number, …);
+* a value whose type does not match the default's (a string for a number, …), or that is
+  not one of a setting's few values (``claude.enabled``: ``"auto"``, ``true``, ``false``);
 * a theme that does not exist (``theme_names``);
 * an unknown syntax id under ``"syntax"``, a key set twice in one object.
 
@@ -60,6 +61,11 @@ _ALSO: Mapping[str, tuple[str, ...]] = {
     "terminal.profiles.*.command": ("string",),
     "terminal.profiles.*.args": ("string",),
     "terminal.profiles.*.platforms": ("string",),
+    "claude.enabled": ("boolean",),
+}
+# Settings that take only these values (strings / booleans; other types: ``_ALSO``).
+_CHOICES: Mapping[str, tuple[str | bool, ...]] = {
+    "claude.enabled": ("auto", True, False),
 }
 # Top-level keys of .untitled/project.json that are project config, not settings.
 PROJECT_KEYS = frozenset(
@@ -421,6 +427,17 @@ class _Checker:
             return
         if path == ("theme",) and isinstance(value, str):
             self.theme(v, value, shown)
+        choices = _CHOICES.get(".".join(path))
+        if choices is not None and not any(type(value) is type(c) and value == c for c in choices):
+            listed = [json.dumps(c) for c in choices]
+            allowed = ", ".join(listed[:-1]) + " or " + listed[-1]
+            self.report(
+                f"{_fmt(shown)} should be {allowed}, not {json.dumps(value, ensure_ascii=False)}",
+                shown,
+                v.start,
+                v.end,
+                code="type",
+            )
 
     def theme(self, v: Node, name: str, shown: tuple[str, ...]) -> None:
         names = self.theme_names

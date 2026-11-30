@@ -20,6 +20,7 @@ _STATE = {
     "failed": "failed",
     "disabled": "disabled",
     "invalid": "invalid",
+    "env_missing": "environment missing",
 }
 
 
@@ -51,7 +52,11 @@ def _describe(rec: PluginRecord, host: PluginHost) -> str:
     upd = mgr.updates.get(rec.name) if mgr is not None else None
     if upd is not None:
         parts.append(f"update: {_ref_text(upd.latest, upd.tag_prefix)}")
-    parts.append(_STATE.get(rec.state, rec.state))
+    envs = host._envs
+    if envs is not None and envs.busy(rec.name):
+        parts.append("creating its environment…")
+    else:
+        parts.append(_STATE.get(rec.state, rec.state))
     return " · ".join(p for p in parts if p)
 
 
@@ -211,6 +216,24 @@ def _actions(ctx: CommandContext, rec: PluginRecord) -> None:
                 "re-read the code",
                 lambda: frame.run_command("plugins.reload", {"name": rec.name}),
             )
+        )
+    envs = host._envs
+    if envs is not None and envs.busy(rec.name):
+        acts.append(
+            (
+                "Cancel Environment",
+                "stop creating its Python environment",
+                lambda: frame.run_command("plugins.cancel_environment", {"name": rec.name}),
+            )
+        )
+    elif rec.state == "env_missing":
+        acts.insert(
+            0,
+            (
+                "Retry Environment",
+                rec.error or "create its Python environment again",
+                lambda: frame.run_command("plugins.retry_environment", {"name": rec.name}),
+            ),
         )
     entry = host.store.get(rec.name) if not rec.builtin else None
     if entry is not None and entry.repo_url:
@@ -534,6 +557,53 @@ def check_updates(ctx: CommandContext) -> None:
     downloaded or changed). Found updates are offered, never installed silently (unless
     `plugins.auto_update` is on)."""
     _host(ctx).manager.check_updates()
+
+
+@commands.command("plugins.retry_environment", title="Plugins: Retry Plugin Environment…")
+def retry_environment(ctx: CommandContext, name: str | None = None) -> None:
+    """Create the Python environment of a plugin again — one marked *environment missing*
+    (its packages could not be installed, e.g. while offline, or the creation was
+    cancelled). The plugin starts once its environment is ready."""
+    host = _host(ctx)
+    if name is None:
+        recs = [r for r in _records(ctx) if r.state == "env_missing"]
+        _pick(
+            ctx,
+            recs,
+            lambda r: retry_environment(ctx, r.name),
+            "Retry the environment of plugin…",
+            "No plugin is missing its environment",
+        )
+        return
+    rec = _named(ctx, name)
+    if rec is None:
+        return
+    if host.envs.busy(name):
+        ctx.window.set_status_message(f"The environment of {rec.title} is being created")
+    elif not host.envs.retry(name):
+        ctx.window.set_status_message(f"{rec.title} needs no Python environment")
+
+
+@commands.command("plugins.cancel_environment", title="Plugins: Cancel Plugin Environment…")
+def cancel_environment(ctx: CommandContext, name: str | None = None) -> None:
+    """Stop creating a plugin's Python environment (uv is stopped, nothing half-built is
+    left). The plugin stays installed, marked *environment missing*, until *Plugins: Retry
+    Plugin Environment…*."""
+    host = _host(ctx)
+    if name is None:
+        envs = host._envs
+        recs = [r for r in _records(ctx) if envs is not None and envs.busy(r.name)]
+        _pick(
+            ctx,
+            recs,
+            lambda r: cancel_environment(ctx, r.name),
+            "Cancel the environment of plugin…",
+            "No plugin environment is being created",
+        )
+        return
+    rec = _named(ctx, name)
+    if rec is not None and not host.envs.cancel(name):
+        ctx.window.set_status_message(f"No environment of {rec.title} is being created")
 
 
 # -- for plugin authors ---------------------------------------------------------------------

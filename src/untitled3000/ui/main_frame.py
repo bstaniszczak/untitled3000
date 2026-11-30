@@ -504,6 +504,7 @@ class MainFrame(wx.Frame):
         view.on_configured = self._on_view_configured
         view.on_files_dropped = lambda names: self.open_files([Path(n) for n in names])
         view.on_context_menu = self._on_editor_menu
+        view.on_text_input = lambda v, text: self.app.plugins.ui.text_input(self, v, text)
         view.UsePopUp(stc.STC_POPUP_NEVER)
         if at is not None:  # in place of a restored tab's placeholder (lazy_tabs.py)
             self.notebook.InsertPage(at, page, buffer.display_name, select=select)

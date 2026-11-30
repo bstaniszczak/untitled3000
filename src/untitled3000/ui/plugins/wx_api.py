@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import inspect
+import re
+import site
 import sys
-from collections.abc import Callable, Coroutine, Iterable, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,14 +28,17 @@ from untitled3000 import api
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.commands import CommandContext as CoreContext
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.view_scroll import SCROLL_AT, clamp_line, first_row_for
 from untitled3000.ui.plugins import decor
 
 if TYPE_CHECKING:
+    from untitled3000.services.plugin_env import EnvInfo
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost, PluginRecord
 
 DEFAULT_HIGHLIGHT = "#e5c07b"
+CARET_INS_MASK = 0xF  # Scintilla SC_CARETSTYLE_INS_MASK: the caret style of insert mode
 
 
 # -- positions -------------------------------------------------------------------------------
@@ -46,6 +52,12 @@ def to_byte(ed: EditorView, pos: int) -> int:
 def to_char(ed: EditorView, byte: int) -> int:
     byte = max(0, min(byte, ed.GetLength()))
     return ed.CountCharacters(0, byte)
+
+
+def _int(what: str, value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{what} must be an int, not {type(value).__name__}")
+    return value
 
 
 def _region(r: api.Region | tuple[int, int]) -> tuple[int, int]:
@@ -155,6 +167,64 @@ class WxView(api.View):
         if not isinstance(text, str):
             raise TypeError(f"set_text needs a str, not {type(text).__name__}")
         return self.editor.replace_all_text(text, minimal=minimal)
+
+    # -- scrolling (display rows ↔ document lines: Scintilla's contraction state) ----------
+    def visible_lines(self) -> tuple[int, int]:
+        ed = self.editor
+        count = ed.GetLineCount()
+        top = ed.GetFirstVisibleLine()
+        first = clamp_line(ed.DocLineFromVisible(top), count)
+        last = clamp_line(ed.DocLineFromVisible(top + self.page_lines() - 1), count)
+        return first, max(first, last)
+
+    def scroll_to_line(self, line: int, *, at: api.ScrollAt = "top") -> None:
+        if at not in SCROLL_AT:
+            raise ValueError(f'at must be "top", "center" or "bottom", not {at!r}')
+        ed = self.editor
+        line = clamp_line(_int("line", line), ed.GetLineCount())
+        rows = ed.WrapCount(line) if ed.GetLineVisible(line) else 1
+        row = ed.VisibleFromDocLine(line)
+        ed.SetFirstVisibleLine(first_row_for(row, rows, self.page_lines(), at))
+
+    def scroll_lines(self, n: int) -> None:
+        ed = self.editor
+        ed.SetFirstVisibleLine(max(ed.GetFirstVisibleLine() + _int("n", n), 0))
+
+    def page_lines(self) -> int:
+        return max(self.editor.LinesOnScreen(), 1)
+
+    def shift_line(self, line: int, n: int) -> int:
+        ed = self.editor
+        count = ed.GetLineCount()
+        row = ed.VisibleFromDocLine(clamp_line(_int("line", line), count)) + _int("n", n)
+        return clamp_line(ed.DocLineFromVisible(max(row, 0)), count)
+
+    def begin_undo_group(self) -> Disposable:
+        ed = self.editor
+        if self._rt.stopped:
+            return Disposable()
+        ed.BeginUndoAction()
+        return self._rt.open_undo_group(ed)
+
+    def set_caret(
+        self, style: api.CaretStyle | None = None, *, overtype: bool | None = None
+    ) -> None:
+        import wx.stc as stc
+
+        if style not in (None, "line", "block"):
+            raise ValueError(f'caret style must be "line" or "block", not {style!r}')
+        if overtype is not None and not isinstance(overtype, bool):
+            raise TypeError(f"overtype must be a bool, not {type(overtype).__name__}")
+        ed = self.editor
+        if self._rt.stopped:
+            return
+        self._rt.remember_caret(ed)
+        if style is not None:
+            base = stc.STC_CARETSTYLE_BLOCK if style == "block" else stc.STC_CARETSTYLE_LINE
+            # keep the flags above the insert-mode bits (overstrike / block-after styles)
+            ed.SetCaretStyle((ed.GetCaretStyle() & ~CARET_INS_MASK) | base)
+        if overtype is not None:
+            ed.SetOvertype(overtype)
 
     # -- decorations ---------------------------------------------------------------------
     def highlight(
@@ -380,6 +450,128 @@ class _Task(api.Task):
         return self.fut.done()
 
 
+_FIELD_NAME = re.compile(r"[A-Za-z0-9_]+")
+
+
+class _StatusField(api.StatusField):
+    """A plugin's status bar field: one ``ui/extensions.StatusField`` per window, named
+    ``plugin:<plugin>.<name>`` (never clashes with the subsystems' fields)."""
+
+    def __init__(
+        self,
+        rt: PluginRuntime,
+        name: str,
+        *,
+        width: int,
+        order: int,
+        collapse_when_empty: bool,
+        on_click: Callable[[], None] | None,
+        menu: Callable[[], Sequence[tuple[str, str]]] | None,
+    ) -> None:
+        self._rt = rt
+        self._name = name
+        self.key = f"plugin:{rt.name}.{name}"
+        self._width = width
+        self._order = order
+        self._collapse = collapse_when_empty
+        self._on_click = on_click
+        self._menu = menu
+        self._text = ""
+        self._frames: list[tuple[MainFrame, Disposable]] = []
+        self.disposed = False
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def text(self) -> str:
+        return self._text
+
+    def attach(self, frame: MainFrame) -> None:
+        """Add the field to ``frame`` (every window at creation, later ones on install)."""
+        from untitled3000.ui.extensions import StatusField
+
+        if self.disposed or any(f is frame for f, _ in self._frames):
+            return
+        spec = StatusField(
+            self.key,
+            self._width,
+            order=self._order,
+            collapse_when_empty=self._collapse,
+            on_click=(lambda _pos: self._clicked()) if self._on_click is not None else None,
+            menu=self._entries if self._menu is not None else None,
+        )
+        d = frame.ext.add_status_field(spec)
+        self._frames.append((frame, d))
+        if self._text:
+            frame.ext.status.set(self.key, self._text)
+
+    def _clicked(self) -> None:
+        if self._on_click is not None:
+            self._rt.guard(f"status field {self._name} click", self._on_click)
+
+    def _entries(self) -> list[tuple[str, str]]:
+        if self._menu is None:
+            return []
+        got = self._rt.guard(f"status field {self._name} menu", self._menu) or []
+        try:
+            return [(str(label), str(cmd)) for label, cmd in got]
+        except (TypeError, ValueError) as e:
+            self._rt.host.report(self._rt.record, f"status field {self._name} menu", e)
+            return []
+
+    def set(self, text: str, *, window: api.Window | None = None) -> None:
+        if not isinstance(text, str):
+            raise TypeError(f"a status field's text is a str, not {type(text).__name__}")
+        if self.disposed or self._rt.stopped:
+            return
+        target = None
+        if window is not None:
+            if not isinstance(window, WxWindow):
+                raise TypeError("window must be an api.Window of this editor")
+            target = window.frame
+        self._text = text
+        self._frames = [(f, d) for f, d in self._frames if f]  # closed windows
+        for frame, _d in self._frames:
+            if target is None or frame is target:
+                with contextlib.suppress(KeyError, RuntimeError):  # the field / window is gone
+                    frame.ext.status.set(self.key, text)
+
+    def dispose(self) -> None:
+        if self.disposed:
+            return
+        self.disposed = True
+        self._rt.host.ui.remove_field(self)
+        frames, self._frames = self._frames, []
+        for frame, d in frames:
+            if frame:
+                d.dispose()
+
+
+class _TextInputHook:
+    """One ``ctx.on_text_input`` registration (kept in ``PluginUI.text_hooks``)."""
+
+    __slots__ = ("fn", "rt", "when")
+
+    def __init__(
+        self,
+        rt: PluginRuntime,
+        fn: api.TextInputHandler,
+        when: Callable[[Mapping[str, Any]], bool] | None,
+    ) -> None:
+        self.rt = rt
+        self.fn = fn
+        self.when = when
+
+    def __call__(self, ed: EditorView, text: str) -> bool:
+        """True: the plugin consumed ``text``."""
+        if self.rt.stopped:
+            return False
+        result = self.rt.guard("text input handler", self.fn, api.TextInput(self.rt.view(ed), text))
+        return result is True
+
+
 class PluginRuntime(api.PluginContext):
     """The :class:`api.PluginContext` of one activation of a plugin."""
 
@@ -395,6 +587,9 @@ class PluginRuntime(api.PluginContext):
         self._tasks: set[_Task] = set()
         self._indicators: dict[str, int] = {}  # key -> indicator number (from decor's pool)
         self._decorated: list[EditorView] = []
+        self._site_paths: list[str] = []  # sys.path entries of its environment
+        self._carets: list[tuple[EditorView, int, bool]] = []  # (view, style, overtype) before
+        self._undo_groups: list[Disposable] = []  # View.begin_undo_group handles still open
 
     # -- PluginContext ---------------------------------------------------------------------
     @property
@@ -429,6 +624,12 @@ class PluginRuntime(api.PluginContext):
     def window(self) -> api.Window | None:
         frame = self.host.app.active_window()
         return WxWindow(frame, self) if frame is not None else None
+
+    @property
+    def environment(self) -> api.Environment:
+        frame = self.host.app.active_window()
+        info = self.host.envs.environment(self.record, frame.project_root if frame else None)
+        return api.Environment(info.kind, info.ready, info.python, info.bin_dir, info.site_packages)
 
     def run_async[T](
         self,
@@ -489,7 +690,87 @@ class PluginRuntime(api.PluginContext):
         )
         return self.subscriptions.add(d)
 
+    def set_context(
+        self, key: str, value: api.ContextValue | None, *, view: api.View | None = None
+    ) -> None:
+        if self.stopped:
+            return
+        if view is not None and not isinstance(view, WxView):
+            raise TypeError("view must be an api.View of this editor")
+        self.host.ui.context.set(self.name, key, value, view.id if view is not None else None)
+
+    def status_field(
+        self,
+        name: str,
+        *,
+        width: int = 150,
+        order: int = 100,
+        collapse_when_empty: bool = False,
+        on_click: Callable[[], None] | None = None,
+        menu: Callable[[], Sequence[tuple[str, str]]] | None = None,
+    ) -> api.StatusField:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        if not isinstance(name, str) or _FIELD_NAME.fullmatch(name) is None:
+            raise ValueError(f"status field name {name!r}: use letters, digits and _")
+        for what, value in (("width", width), ("order", order)):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{what} must be an int, not {type(value).__name__}")
+        if width <= 0:
+            raise ValueError("width must be a positive number of pixels")
+        if on_click is not None and menu is not None:
+            raise ValueError("give on_click or menu, not both")
+        for what, fn in (("on_click", on_click), ("menu", menu)):
+            if fn is not None and not callable(fn):
+                raise TypeError(f"{what} must be a function")
+        field = _StatusField(
+            self,
+            name,
+            width=width,
+            order=order,
+            collapse_when_empty=bool(collapse_when_empty),
+            on_click=on_click,
+            menu=menu,
+        )
+        self.host.ui.add_field(field)  # ValueError: the name is taken
+        for frame in self.host.app.windows:
+            if frame:
+                field.attach(frame)
+        self.subscriptions.add(field.dispose)
+        return field
+
+    def on_text_input(
+        self, handler: api.TextInputHandler, *, when: str | None = None
+    ) -> Disposable:
+        from untitled3000.core.when import compile_when
+
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        if not callable(handler):
+            raise TypeError("a text input handler must be a function")
+        if when is not None and not isinstance(when, str):
+            raise TypeError(f"when must be a str, not {type(when).__name__}")
+        pred = compile_when(when) if when else None  # WhenError is a ValueError
+        hook = _TextInputHook(self, handler, pred)
+        return self.subscriptions.add(self.host.ui.add_text_hook(hook))
+
     # -- editor side -------------------------------------------------------------------------
+    def add_site_packages(self, info: EnvInfo) -> None:
+        """A ready private environment's site-packages (and its ``.pth`` entries) on
+        ``sys.path`` while the plugin is active — appended: the editor's own packages win."""
+        sp = info.site_packages
+        if info.kind != "plugin" or not info.ready or sp is None or not sp.is_dir():
+            return
+        before = set(sys.path)
+        site.addsitedir(str(sp))
+        self._site_paths = [p for p in sys.path if p not in before]
+
+    def remove_site_packages(self) -> None:
+        for p in self._site_paths:
+            while p in sys.path:
+                sys.path.remove(p)
+        self._site_paths = []
+
     def guard(self, what: str, fn: Callable[..., Any], *args: Any) -> Any:
         """Call plugin code; an exception goes to the Plugins log (returns None then)."""
         if self.stopped:
@@ -511,6 +792,25 @@ class PluginRuntime(api.PluginContext):
     def touch(self, ed: EditorView) -> None:
         if not any(v is ed for v in self._decorated):
             self._decorated.append(ed)
+
+    def open_undo_group(self, ed: EditorView) -> Disposable:
+        """The handle of an undo group just begun on ``ed`` (ended once: by the plugin or
+        when it stops)."""
+
+        def end() -> None:
+            if handle in self._undo_groups:
+                self._undo_groups.remove(handle)
+            if ed:
+                ed.EndUndoAction()
+
+        handle = Disposable(end)
+        self._undo_groups.append(handle)
+        return handle
+
+    def remember_caret(self, ed: EditorView) -> None:
+        """Keep ``ed``'s caret style and overtype before this plugin's first change."""
+        if not any(v is ed for v, _s, _o in self._carets):
+            self._carets.append((ed, ed.GetCaretStyle(), bool(ed.GetOvertype())))
 
     def paint_indicator(
         self,
@@ -537,12 +837,20 @@ class PluginRuntime(api.PluginContext):
         decor.clear_annotations(ed, self.name, key)
 
     def dispose(self) -> list[BaseException]:
-        """Stop: cancel tasks, undo subscriptions, remove decorations."""
+        """Stop: cancel tasks, undo subscriptions, end open undo groups, remove decorations,
+        restore carets."""
         self.stopped = True
         for t in list(self._tasks):
             t.cancel()
         self._tasks.clear()
         errors = self.subscriptions.dispose_all()
+        self.host.ui.plugin_stopped(self.name)
+        for group in reversed(list(self._undo_groups)):  # left open by the plugin
+            try:
+                group.dispose()
+            except Exception as e:
+                errors.append(e)
+        self._undo_groups.clear()
         for ed in self._decorated:
             if ed:
                 try:
@@ -550,7 +858,16 @@ class PluginRuntime(api.PluginContext):
                 except Exception as e:  # a half-destroyed widget
                     errors.append(e)
         self._decorated.clear()
+        for ed, style, overtype in reversed(self._carets):
+            if ed:
+                try:
+                    ed.SetCaretStyle(style)
+                    ed.SetOvertype(overtype)
+                except Exception as e:
+                    errors.append(e)
+        self._carets.clear()
         for number in self._indicators.values():
             decor.release(number)
         self._indicators.clear()
+        self.remove_site_packages()
         return errors

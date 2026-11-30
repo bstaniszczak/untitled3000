@@ -193,8 +193,11 @@ def test_text_changed_meanwhile_is_saved_as_it_is(u3k: Any, fmt: Any, tmp_path: 
     view.GotoPos(view.GetLength())
     view.AddText("z=3\n")  # the user types while the formatter runs
     expected = SOURCE + "z=3\n"  # nothing of the participants' work is applied
-    assert pump(lambda: not u3k._save_runs and p.read_bytes() == expected.encode(), 5)
-    assert view.GetText() == expected and not view.dirty
+    # the file is written before the tab is marked saved: wait for both (macOS runner)
+    assert pump(
+        lambda: not u3k._save_runs and p.read_bytes() == expected.encode() and not view.dirty, 5
+    )
+    assert view.GetText() == expected
     assert "the text changed while the save participants ran" in status(u3k)
 
 

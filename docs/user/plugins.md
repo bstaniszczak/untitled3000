@@ -82,13 +82,64 @@ The installed list is `%APPDATA%\Untitled3000\plugins.json` (name, source URL, t
 branch it is installed from, version, enabled; for a plugin of a monorepo also its folder
 `subdir` and tag prefix `tag_prefix`; the installed `commit`; `pinned` when you pinned it).
 
+**On a new machine** (or after copying your settings folder): about a second after the
+start the editor installs, in the background, every plugin `plugins.json` lists whose folder
+is missing — at the tag or branch it records, keeping *disabled* and *pinned* — together
+with the plugins' Python environments, and ends with one message, e.g. *"Restored 3
+plugins — click for the Plugins log"* (plugins that could not be restored are named there
+and in the log). Turn it off with `plugins.restore_missing: false`. Plugins put into the
+folder by hand (no source URL) cannot be restored.
+
+## Plugins that need Python packages
+
+Some plugins need Python packages from PyPI (a database driver, a parser …); their
+`plugin.json` lists them (`"requires": ["psycopg[binary]>=3.2"]`). Installing such a plugin
+also **creates its own Python environment** — a private virtual environment with exactly
+those packages, made with **uv** (bundled with the editor) and the editor's own Python
+version:
+
+1. the plugin is installed as usual and its commands appear;
+2. right after, in the background, the status bar shows the progress (*Python environment
+   of SQL Client: Installed 4 packages … — click to cancel*);
+3. when it is ready the plugin starts as any other (*The Python environment of SQL Client is
+   ready*).
+
+The environment lives in your **cache** folder (`%LOCALAPPDATA%\Untitled3000\Cache\plugin-envs\<plugin>\`,
+`~/.cache/Untitled3000/plugin-envs/…` on Linux, `~/Library/Caches/Untitled3000/…` on
+macOS): deleting it costs only a rebuild. **Updating** the plugin rebuilds it only when the
+plugin's packages (or its `uv.lock`) changed; otherwise the update is as quick as any other.
+**Uninstalling** the plugin deletes its environments.
+
+**Environment missing.** If the environment cannot be created — you are **offline**, a
+package does not exist, or you clicked to **cancel** — the status bar says why (*⚠ SQL
+Client: its Python environment could not be created: … — click to retry*) and the details
+are in **Plugins: Show Log**. The plugin stays installed but is marked **environment
+missing** in **Plugins: Manage Installed Plugins** and does not start; running one of its
+commands offers the retry again. **Retry** with a click on the message, the plugin's
+**Retry Environment** action or **Plugins: Retry Plugin Environment…**; the editor also
+tries again by itself at the next start. **Plugins: Cancel Plugin Environment…** (or a
+click on the progress message) stops a creation that takes too long.
+
+**Plugins that use your project's environment** (`"env": "project"`, e.g. a tool that must
+see your project's packages): the editor checks the project's `.venv` when the plugin
+starts and when you switch to another project. It **never installs anything into your
+project silently**: when packages are missing it asks — **Install into the Project** (uv
+installs them into the project's `.venv`), **Use a Private Environment** (the plugin gets
+its own, your project stays as it is) or **Not Now**. The answer is remembered for that
+project (in `plugin_envs.json` next to `plugins.json`) and asked again only when the plugin
+needs other packages. A project without a `.venv` (or inside WSL) can only use a private
+environment.
+
+uv: an installed editor uses its bundled uv; running from source it uses `plugins.uv_path`
+or the uv on `PATH`.
+
 ## Managing
 
 **Plugins: Manage Installed Plugins** lists the built-in and installed plugins with their
 version, source as `repository › folder @ tag` (e.g.
 `github.com/mstaniszczak/untitled3000-plugins › vim @ v0.1.0`; `@ branch main` for a
 branch), *pinned*, a known update and the state (*running*, *not loaded yet*, *disabled*,
-*failed*, *invalid*). The first entry is **Update all (N)** when updates are known, else
+*failed*, *invalid*, *environment missing*, *creating its environment…*). The first entry is **Update all (N)** when updates are known, else
 **Check for Updates**. Pick a plugin for its actions:
 
 - **Disable / Enable** — takes effect at once, no restart: a disabled plugin is stopped and
@@ -104,6 +155,8 @@ branch), *pinned*, a known update and the state (*running*, *not loaded yet*, *d
   Plugin…**) — a pinned plugin stays at its version: no update notices, and *Update all* and
   `plugins.auto_update` leave it alone. You can still update it by hand (that unpins it) or
   choose another version.
+- **Retry Environment / Cancel Environment** — for a plugin whose Python environment is
+  missing or being created ([Plugins that need Python packages](#plugins-that-need-python-packages)).
 - **Reload** — stop it, re-read it from disk, start it again (after editing a plugin).
 - **Uninstall** — asks first, stops the plugin, moves its folder to the Recycle Bin and
   removes it from the list (**Plugins: Uninstall Plugin…**).
@@ -190,6 +243,8 @@ if it keeps getting in the way.
 | `plugins.check_updates_delay_s` | `20` | how long after the start |
 | `plugins.check_interval_hours` | `12` | then again every this many hours while the editor runs (at least 1) |
 | `plugins.auto_update` | `false` | install found updates right away |
+| `plugins.restore_missing` | `true` | after the start, install the plugins `plugins.json` lists but whose folder is missing |
+| `plugins.uv_path` | `""` | the uv for plugin environments when the editor has no bundled one (running from source); `""` = uv on `PATH` |
 | `plugins.save_participant_timeout_ms` | `5000` | how long one save participant may take (unless the plugin sets its own timeout) |
 | `plugins.save_budget_ms` | `10000` | all save participants of one save together |
 | `plugins.save_close_budget_ms` | `5000` | the same when the save must finish first (closing, before a rename / debug session) |

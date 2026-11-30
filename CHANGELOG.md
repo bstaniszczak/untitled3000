@@ -40,11 +40,93 @@ minor versions may still change settings, commands and the plugin API.
     one undo step; `minimal` replaces only the differing parts (a line diff trimmed to the
     changed characters), keeping carets, selections, folds and scroll; False when the text
     was already `text`.
-  `PluginContext` and `View` gained abstract methods: a test double that subclasses them
-  must implement `on_will_save` / `set_text`. Plugins supporting older editors check
-  `hasattr(ctx, "on_will_save")`.
+  - `PluginContext.environment -> Environment` (abstract property) and the frozen
+    dataclass `Environment(kind: Literal["none", "plugin", "project"] = "none", ready: bool
+    = True, python: Path | None = None, bin_dir: Path | None = None, site_packages: Path |
+    None = None)` — the plugin's Python environment (below), read when needed.
+  - `PluginContext.set_context(key: str, value: ContextValue | None, *, view: View | None
+    = None) -> None` — a context key for the `when` clauses of the plugin's key bindings,
+    menu entries and commands. `key` must be `<plugin name>.<name>` (letters, digits, `_`,
+    dots), `value` a bool, number or string (`ContextValue`), `None` removes it; otherwise
+    `ValueError` (`TypeError` for a `view` that is not an `api.View`). Without `view` the
+    key is global; with `view` it applies while that tab is the focused editor (or its
+    window's active tab while the focus is elsewhere), overrides a global value and is
+    forgotten when the tab closes. Removed when the plugin stops. The key reference lists
+    plugin keys as `<plugin>.*`.
+  - `PluginContext.status_field(name: str, *, width: int = 150, order: int = 100,
+    collapse_when_empty: bool = False, on_click: Callable[[], None] | None = None, menu:
+    Callable[[], Sequence[tuple[str, str]]] | None = None) -> StatusField` — a status bar
+    field of the plugin's own in every window (also windows opened later), added to
+    `ctx.subscriptions`. `name`: letters, digits, `_`, unique per plugin (`ValueError`);
+    `width` fixed pixels; `collapse_when_empty`: no room while empty; `order` among the
+    contributed fields (the editor's: 10 MicroPython, 20 debug, 40 Claude Code, 50 review
+    requests); a click on a non-empty field calls `on_click()` or pops up `menu()` =
+    `[(label, command id)]` (not both: `ValueError`; after the plugin stopped:
+    `RuntimeError`). New abstract class `StatusField`:
+    `name`, `text`, `set(text: str, *, window: Window | None = None)` (every window, or
+    one; `TypeError` for a non-str), `dispose()` (idempotent).
+  - `View.set_caret(style: CaretStyle | None = None, *, overtype: bool | None = None) ->
+    None` — this view's caret: `CaretStyle = Literal["line", "block"]` (a block over the
+    next character), `overtype` = typing overwrites (also toggled by the Insert key);
+    `None` leaves that part unchanged; a bad style is a `ValueError`, a non-bool overtype a
+    `TypeError`. Per view; the editor restores each view's style and overtype when the
+    plugin stops.
+  - `View.begin_undo_group() -> Disposable` — an undo group that stays open across
+    events until the handle is disposed: every change of the view meanwhile (typing
+    included) is one undo step. Groups nest; `dispose()` ends exactly its own group, once;
+    groups still open are ended when the plugin stops (a stopped plugin gets a no-op
+    handle).
+  - `PluginContext.on_text_input(handler: TextInputHandler, *, when: str | None = None) ->
+    Disposable` — `handler(TextInput(view, text))` gets each character typed into the
+    focused editor that no key binding took (AltGr / Option letters, dead-key
+    compositions, any layout's letters; not Enter / Tab / Backspace / Escape / Ctrl or
+    Command combinations, paste or IME), just before it is inserted; returning `True`
+    consumes it. `when`: called only while that clause holds (a bad clause: `ValueError`;
+    after the plugin stopped: `RuntimeError`).
+    Handlers run in registration order, the first `True` wins; an exception is logged and
+    the text inserted. New frozen dataclass `TextInput(view: View, text: str)`,
+    `TextInputHandler = Callable[[TextInput], bool | None]`.
+  - Scrolling by lines (none of them moves the caret; `TypeError` for a non-int line /
+    count): `View.visible_lines() -> tuple[int, int]` (first and last document line on
+    screen, folds and wrapping respected); `View.scroll_to_line(line: int, *, at: ScrollAt
+    = "top") -> None` (`ScrollAt = Literal["top", "center", "bottom"]`: the line at the top,
+    its first row half a page down, or its last row on the last row; `line` clamped; a bad
+    `at` is a `ValueError`); `View.scroll_lines(n: int) -> None` (by `n` display rows,
+    negative = up); `View.page_lines() -> int` (display rows on screen, ≥ 1);
+    `View.shift_line(line: int, n: int) -> int` (the document line `n` display rows below /
+    above `line`'s first row, folded lines skipped, clamped).
+  `PluginContext` and `View` gained abstract members: a test double that subclasses them
+  must implement `on_will_save` / `set_text` / `environment` / `set_context` /
+  `status_field` / `set_caret` / `begin_undo_group` / `on_text_input` / `visible_lines` /
+  `scroll_to_line` / `scroll_lines` / `page_lines` / `shift_line`. Plugins supporting
+  older editors check `hasattr(ctx, "on_will_save")`.
 - Settings `plugins.save_participant_timeout_ms` (5000), `plugins.save_budget_ms` (10000),
   `plugins.save_close_budget_ms` (5000), `plugins.save_order` (`[]`).
+- **Plugins that need Python packages**: installing such a plugin also creates its own
+  Python environment — a private virtual environment with the packages its `plugin.json`
+  lists, made in the background with **uv** and the editor's Python version, with progress
+  in the status bar (click to cancel). Until it is ready the plugin is *environment
+  missing*: its commands are there but it does not start. Offline or a failed install: a
+  readable message with **Retry** (click it, the plugin's *Retry Environment* action or
+  *Plugins: Retry Plugin Environment…*; the editor also retries at the next start); the
+  plugin stays installed. An update rebuilds the environment only when the plugin's
+  packages (or its `uv.lock`) changed; uninstalling removes it. The environments live in
+  the user cache (`plugin-envs/`). Plugins that use the **project's** environment
+  (`"env": "project"`) never change it silently: when packages are missing you are asked to
+  install them into the project's `.venv` or to use a private environment of the plugin —
+  remembered per project ([Plugins that need Python
+  packages](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#plugins-that-need-python-packages)).
+  New commands *Plugins: Retry Plugin Environment…*, *Plugins: Cancel Plugin
+  Environment…*; new setting `plugins.uv_path` (`""`: the uv when the editor has no bundled
+  one, i.e. running from source).
+- **Plugins are restored on a new machine**: after the start, plugins `plugins.json` lists
+  but whose folder is missing (a new computer, a copied settings folder) are installed again
+  in the background — at the recorded tag / branch, keeping *disabled* / *pinned*, with
+  their Python environments — ending in one notice (*Restored 2 plugins …*; failures named,
+  details in the Plugins log). New setting `plugins.restore_missing` (default `true`).
+- **uv 0.13.10 is bundled** with the Windows, Linux and macOS packages (MIT OR Apache-2.0,
+  `tools/uv/`, listed in *Help: About*): plugin environments need nothing installed on the
+  machine.
 - **Plugins from a repository of several plugins** (a monorepo, like
   [untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins)):
   *Plugins: Install from URL…* accepts `<url>#<folder>` and `<url> path:<folder>`
@@ -66,6 +148,20 @@ minor versions may still change settings, commands and the plugin API.
   updates `old → new` (*Plugins: Show Plugin Updates*) with a link to each plugin's
   CHANGELOG on GitHub / GitLab, *Update all*, and per plugin update / open CHANGELOG / choose
   version. A background check announces the same update only once.
+- **The Claude integration hides itself without Claude Code**: new setting
+  **`claude.enabled`** — `"auto"` (default), `true`, `false`. With `"auto"` the editor looks
+  in the background (never delaying startup) for the command of the project's Claude Code
+  terminal profile where *Terminal: New Claude Code* would start it — on `PATH`, or inside
+  the project's WSL distribution through your login shell (only once such a project is
+  opened; Claude Code itself is never run) — and when it is missing hides the editor's
+  *Claude* submenu, the `Claude: …` commands in the palette, the Claude Code profile in
+  the terminal's profile lists and *Terminal: New Claude Code*, and the Claude status bar
+  fields. `true` always shows them (npx, wrappers, unusual paths), `false` never does; a
+  running Claude Code terminal always shows them. New command **Claude: Check
+  Installation** (`claude.check_installation`, also in the *Claude* menu) checks again and
+  says where Claude Code was found or how to install it; the editor also re-checks after a
+  project switch and when the profile settings change. New context key `claude_enabled`
+  ([Without Claude Code installed](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/claude-code.md#without-claude-code-installed)).
 
 ### Changed
 - **macOS: a purple app icon plate**: the light lavender plate of the Dock and Finder icon
@@ -77,6 +173,15 @@ minor versions may still change settings, commands and the plugin API.
   (its folder in a monorepo), `tag_prefix` (its tags are `<tag_prefix><version>`), `commit`
   (the installed commit) and `pinned`; they are written only when set, so today's records
   stay as they are. **Install spec**: the new forms above; today's forms are unchanged.
+- **`plugin.json`** (contract, additive): `"requires"` — PEP 508 requirements of the
+  packages the plugin needs (`["requests>=2.31", "psycopg[binary]>=3.2"]`, each package
+  once, no pip options) — and `"env"`: `"plugin"` (default, a private environment) or
+  `"project"` (the project's environment). A plugin folder with `uv.lock` +
+  `pyproject.toml` gets `uv sync --frozen` instead of installing `requires`. Wrong values
+  are manifest problems (`requires[1]: "-e ." is not a package requirement …`, `"env":
+  "global" must be "plugin" or "project"`); older editors warn about the unknown keys.
+- The import check of user plugins (a warning in the Plugins log) accepts the packages of
+  the plugin's own environment.
 
 ### Fixed
 - **`"markdown.preview.layout": "side_by_side"`** opens a Markdown file with its preview next

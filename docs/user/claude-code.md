@@ -71,6 +71,48 @@ line for every Claude Code terminal. In Claude Code itself, `/status` shows the 
 and the login method, and `!echo $CLAUDE_CONFIG_DIR` the folder it was started with
 (empty = `~/.claude`).
 
+## Without Claude Code installed
+
+You don't need Claude Code to use the editor. When it is not installed, the editor hides
+what only works with it: the *Claude* submenu of the editor's right-click menu, the
+`Claude: …` commands in the command palette, the Claude Code profile in the terminal's
+profile lists (*New Terminal…*, the pane's **+** menu) and *Terminal: New Claude Code*, and
+the Claude fields of the status bar. The items of the **Claude** menu stay in the menu bar,
+greyed out; **Claude: Check Installation** always works.
+
+The setting `claude.enabled` decides:
+
+| Value | The Claude integration is shown … |
+|---|---|
+| `"auto"` (default) | when Claude Code is installed where the project's Claude Code terminal would start it |
+| `true` | always — e.g. `claude` runs through `npx`, a wrapper script or a path the check does not see |
+| `false` | never |
+
+With `"auto"`, a Claude Code terminal that is running in the project shows the integration
+whatever the check says; `false` hides it even then.
+
+With `"auto"` the editor looks for the command of the project's Claude Code profile
+(`terminal.claude_profile`, its `command`; normally `claude`) **in the background** — it
+never delays startup or typing — exactly where *Terminal: New Claude Code* would start it:
+
+- on Windows, Linux and macOS: on `PATH`, the way the terminal finds programs (on Windows
+  also npm's `claude.cmd`);
+- for a project **inside WSL** (or a Claude Code profile with `"run_in": "wsl"`): inside
+  that distribution, through your login shell (`command -v claude` — so an npm / nvm /
+  native install set up in `~/.profile` or `~/.bashrc` counts). Claude Code itself is
+  never run. This happens only when such a project is opened — a WSL project you are not
+  working on never starts WSL — and the answer is kept per distribution until you check
+  again.
+
+Until the check has answered (or when it could not answer, e.g. WSL did not respond), the
+integration stays shown. The editor checks again when `claude.enabled`,
+`terminal.claude_profile` or `terminal.profiles` change and when you switch projects.
+
+**Claude: Check Installation** (also in the **Claude** menu) checks right away and says in
+the status bar where Claude Code was found — `Claude Code found: C:\Users\me\.local\bin\claude.exe`,
+`Claude Code found in Ubuntu: /home/me/.local/bin/claude` — or that it is missing and how
+to install it. Use it after installing Claude Code while the editor is open.
+
 ## The status bar
 
 Right end of the status bar, for the project shown in the window:

@@ -1,0 +1,157 @@
+{
+  "description": "first_row_for(row, rows, page, at): the first display row (0-based) to scroll to so that a line whose first display row is `row` and which takes `rows` display rows (a wrapped line takes more than one; values below 1 count as 1) shows at the top, center or bottom of a page of `page` rows (below 1 counts as 1). top: row; center: row - floor(page / 2); bottom: the line's last row on the page's last row, row + rows - page. Never below 0. Another `at`: {\"error\": \"bad_at\"}.",
+  "cases": [
+    {
+      "id": "top",
+      "input": {
+        "row": 100,
+        "rows": 1,
+        "page": 40,
+        "at": "top"
+      },
+      "expected": 100
+    },
+    {
+      "id": "top_first_line",
+      "input": {
+        "row": 0,
+        "rows": 1,
+        "page": 40,
+        "at": "top"
+      },
+      "expected": 0
+    },
+    {
+      "id": "center_even_page",
+      "input": {
+        "row": 100,
+        "rows": 1,
+        "page": 40,
+        "at": "center"
+      },
+      "expected": 80
+    },
+    {
+      "id": "center_odd_page",
+      "input": {
+        "row": 100,
+        "rows": 1,
+        "page": 41,
+        "at": "center"
+      },
+      "expected": 80
+    },
+    {
+      "id": "center_near_start",
+      "input": {
+        "row": 5,
+        "rows": 1,
+        "page": 40,
+        "at": "center"
+      },
+      "expected": 0
+    },
+    {
+      "id": "bottom",
+      "input": {
+        "row": 100,
+        "rows": 1,
+        "page": 40,
+        "at": "bottom"
+      },
+      "expected": 61
+    },
+    {
+      "id": "bottom_near_start",
+      "input": {
+        "row": 10,
+        "rows": 1,
+        "page": 40,
+        "at": "bottom"
+      },
+      "expected": 0
+    },
+    {
+      "id": "bottom_wrapped_line",
+      "input": {
+        "row": 100,
+        "rows": 3,
+        "page": 40,
+        "at": "bottom"
+      },
+      "expected": 63
+    },
+    {
+      "id": "top_wrapped_line",
+      "input": {
+        "row": 100,
+        "rows": 3,
+        "page": 40,
+        "at": "top"
+      },
+      "expected": 100
+    },
+    {
+      "id": "center_wrapped_line",
+      "input": {
+        "row": 100,
+        "rows": 3,
+        "page": 40,
+        "at": "center"
+      },
+      "expected": 80
+    },
+    {
+      "id": "one_row_page",
+      "input": {
+        "row": 7,
+        "rows": 1,
+        "page": 1,
+        "at": "center"
+      },
+      "expected": 7
+    },
+    {
+      "id": "zero_page_counts_as_one",
+      "input": {
+        "row": 7,
+        "rows": 1,
+        "page": 0,
+        "at": "bottom"
+      },
+      "expected": 7
+    },
+    {
+      "id": "zero_rows_counts_as_one",
+      "input": {
+        "row": 7,
+        "rows": 0,
+        "page": 10,
+        "at": "bottom"
+      },
+      "expected": 0
+    },
+    {
+      "id": "line_taller_than_page",
+      "input": {
+        "row": 50,
+        "rows": 30,
+        "page": 10,
+        "at": "bottom"
+      },
+      "expected": 70
+    },
+    {
+      "id": "bad_at",
+      "input": {
+        "row": 1,
+        "rows": 1,
+        "page": 10,
+        "at": "middle"
+      },
+      "expected": {
+        "error": "bad_at"
+      }
+    }
+  ]
+}

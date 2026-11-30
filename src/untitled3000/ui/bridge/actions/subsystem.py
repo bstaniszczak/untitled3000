@@ -1,5 +1,7 @@
 """Claude actions as a window subsystem (``ui/subsystems.py``): the *Claude* submenu of the
-editor's right-click menu, the prompt box, the ``claude_available`` context key.
+editor's right-click menu, the prompt box, the ``claude_available`` context key — and whether
+the window shows the Claude integration at all (``claude.enabled``, the installation check:
+``ui/bridge/presence.py``, the ``claude_enabled`` context key).
 
 The per-window :class:`~untitled3000.ui.bridge.actions.actions.ClaudeActions` is provided
 as ``frame.ext.get("claude_actions")``; the commands live in ``commands.py``. The Claude
@@ -19,6 +21,9 @@ if TYPE_CHECKING:
 CONTEXT_KEYS: dict[str, str] = {
     "claude_available": "true when Claude Code is running in a terminal of the current "
     "project (a target for the Claude actions exists)",
+    "claude_enabled": "true when the window shows the Claude integration: the setting "
+    'claude.enabled is true, or "auto" and Claude Code was not found missing for the '
+    "current project (or the check has not answered yet), or Claude Code is running in it",
 }
 
 COMMANDS = commands
@@ -26,13 +31,16 @@ COMMANDS = commands
 
 def install(frame: MainFrame) -> None:
     from untitled3000.ui.bridge.actions.actions import ClaudeActions
+    from untitled3000.ui.bridge.presence import SERVICE, ClaudePresence
 
     ext = frame.ext
+    presence = ClaudePresence(frame)
+    ext.provide(SERVICE, presence)
     actions = ClaudeActions(frame)
     ext.provide("claude_actions", actions)
 
     def keys(focus: Any) -> dict[str, Any]:
-        return {"claude_available": actions.available()}
+        return {"claude_available": actions.available(), "claude_enabled": presence.visible()}
 
     ext.add_context_keys(keys)
     ext.add_editor_menu(actions.menu_group)
@@ -51,5 +59,16 @@ def install(frame: MainFrame) -> None:
         )
     )
     ext.add_workspace_hook(WorkspaceHook(shown=lambda root, warm: actions.update_status()))
+    ext.add_workspace_hook(WorkspaceHook(shown=lambda root, warm: presence.workspace_shown()))
+
+    def refresh_fields() -> None:  # the status fields follow the visibility
+        actions.update_status()
+        bridge = ext.get("claude_bridge") if ext.has("claude_bridge") else None
+        update: Any = getattr(bridge, "update_status", None)
+        if update is not None:
+            update()
+
+    presence.on_change(refresh_fields)
     ext.on_close(actions.close)
+    ext.on_close(presence.close)
     frame.app.dispatcher.post(actions.hook)  # after the terminal / bridge subsystems

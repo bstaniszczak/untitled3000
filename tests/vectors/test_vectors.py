@@ -6,6 +6,7 @@ with ``expected``. The files are plain JSON, so any other tool can run them too.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import tempfile
 from collections.abc import Callable, Mapping
@@ -532,6 +533,16 @@ def plugin_manifest_compatible(inp: dict[str, Any]) -> Any:
     return check_compatible(m, inp["editor_version"])
 
 
+def plugin_manifest_environment(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import ManifestError, parse_manifest
+
+    try:
+        m = parse_manifest({"name": "p", "version": "1.0.0", "entry": "m:f", **inp["manifest"]})
+    except ManifestError as e:
+        return {"problems": e.problems}
+    return {"requires": list(m.requires), "env": m.env}
+
+
 def plugin_manifest_menu(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_manifest import MenuContribution, merge_menu, order_menus
 
@@ -598,6 +609,75 @@ def plugin_source_check_due(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_source import check_due
 
     return check_due(inp["last"], inp["now"], inp["interval_hours"])
+
+
+# ------------------------------------------------------------------------------ plugin_env
+
+
+def plugin_env_requirement(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_env import parse_requirement
+
+    r = parse_requirement(inp["text"])
+    if r is None:
+        return None
+    return {
+        "name": r.name,
+        "key": r.key,
+        "module": r.module,
+        "extras": list(r.extras),
+        "specifier": r.specifier,
+        "url": r.url,
+        "marker": r.marker,
+    }
+
+
+def _env_spec(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_env import EnvSpec
+
+    return EnvSpec(
+        tuple(inp["requires"]), inp.get("env", "plugin"), inp["lock_sha"], inp["pyproject_sha"]
+    )
+
+
+def plugin_env_key(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_env import env_key
+
+    spec = _env_spec(inp)
+    return {"mode": spec.mode, "key": env_key(spec, inp["python"]) if spec.needed else None}
+
+
+def plugin_env_plan(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_env import plan_env
+
+    p = plan_env(_env_spec(inp), inp["python"], inp["existing"], private=inp["private"])
+    return {"action": p.action, "key": p.key, "mode": p.mode, "remove": list(p.remove)}
+
+
+def plugin_env_layout(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_env import venv_layout
+
+    lay = venv_layout(windows=inp["windows"], python=inp["python"])
+    return {"python": lay.python, "bin_dir": lay.bin_dir, "site_packages": lay.site_packages}
+
+
+def plugin_env_missing(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_env import missing_packages
+
+    return missing_packages(inp["requires"], inp["installed"])
+
+
+def plugin_env_modules(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_env import importable_names, requirement_modules
+
+    if "requires" in inp:
+        return sorted(requirement_modules(inp["requires"]))
+    return sorted(importable_names(inp["entries"]))
+
+
+def plugin_env_choice(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_env import remembered_choice
+
+    return remembered_choice(inp["record"], inp["requires"])
 
 
 # ------------------------------------------------------------------------------ find
@@ -800,6 +880,89 @@ def save_participants_save_order(inp: dict[str, Any]) -> Any:
     return list(parse_save_order(inp["value"]))
 
 
+# ------------------------------------------------------------------------------ claude_presence
+
+
+def claude_presence_visible(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.claude_presence import is_visible
+
+    return is_visible(inp["enabled"], inp["found"], inp["running"])
+
+
+def claude_presence_parse_enabled(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.claude_presence import parse_enabled
+
+    return parse_enabled(inp["value"])
+
+
+def claude_presence_site(inp: dict[str, Any]) -> Any:
+    from pathlib import Path
+
+    from untitled3000.core.claude_presence import claude_site
+    from untitled3000.core.terminal_profiles import parse_profiles
+
+    profiles, _errors = parse_profiles(inp["profiles"])
+    site = claude_site(
+        profiles,
+        project_root=Path("/home/me/proj"),
+        project=inp["project"],
+        user_profile=inp["user_profile"],
+        env=inp["env"],
+        home=Path("/home/me"),
+        platform=inp["platform"],
+        is_windows=False,
+    )
+    return {
+        "kind": site.kind,
+        "programs": list(site.programs),
+        "distro": site.distro,
+        "profile_id": site.profile_id,
+    }
+
+
+# ------------------------------------------------------------------------------ plugin_context
+
+
+def plugin_context_check(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_context import check_key, check_value
+
+    code = check_key(inp["plugin"], inp["key"]) or check_value(inp["value"])
+    return None if code is None else {"error": code}
+
+
+def plugin_context_keys(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_context import ContextKeyError, ContextStore
+
+    store = ContextStore()
+    for op in inp["ops"]:
+        if "drop_plugin" in op:
+            store.drop_plugin(op["drop_plugin"])
+        elif "drop_view" in op:
+            store.drop_view(op["drop_view"])
+        else:
+            with contextlib.suppress(ContextKeyError):
+                store.set(op["plugin"], op["key"], op["value"], op["view"])
+    return store.keys(inp["view"])
+
+
+# ------------------------------------------------------------------------------ view_scroll
+
+
+def view_scroll_first_row(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_scroll import first_row_for
+
+    try:
+        return first_row_for(inp["row"], inp["rows"], inp["page"], inp["at"])
+    except ValueError:
+        return {"error": "bad_at"}
+
+
+def view_scroll_clamp_line(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_scroll import clamp_line
+
+    return clamp_line(inp["line"], inp["count"])
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -841,6 +1004,14 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_manifest/activation": plugin_manifest_activation,
     "plugin_manifest/compatible": plugin_manifest_compatible,
     "plugin_manifest/menu": plugin_manifest_menu,
+    "plugin_manifest/environment": plugin_manifest_environment,
+    "plugin_env/requirement": plugin_env_requirement,
+    "plugin_env/key": plugin_env_key,
+    "plugin_env/plan": plugin_env_plan,
+    "plugin_env/layout": plugin_env_layout,
+    "plugin_env/missing": plugin_env_missing,
+    "plugin_env/choice": plugin_env_choice,
+    "plugin_env/modules": plugin_env_modules,
     "plugin_source/parse": plugin_source_parse,
     "plugin_source/versions": plugin_source_versions,
     "plugin_source/is_newer": plugin_source_is_newer,
@@ -861,6 +1032,13 @@ ADAPTERS: dict[str, Adapter] = {
     "save_participants/timeout": save_participants_timeout,
     "save_participants/limits": save_participants_limits,
     "save_participants/save_order": save_participants_save_order,
+    "claude_presence/visible": claude_presence_visible,
+    "claude_presence/parse_enabled": claude_presence_parse_enabled,
+    "claude_presence/site": claude_presence_site,
+    "plugin_context/check": plugin_context_check,
+    "plugin_context/keys": plugin_context_keys,
+    "view_scroll/first_row": view_scroll_first_row,
+    "view_scroll/clamp_line": view_scroll_clamp_line,
 }
 
 

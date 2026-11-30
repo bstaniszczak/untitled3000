@@ -1,0 +1,206 @@
+{
+  "description": "check(plugin, key, value): may the plugin set this context key to this value (Plugin API 1.1.0 ctx.set_context)? A key is an identifier when clauses can read (letters, digits, _ and dots, not starting with a digit, at least one dot, no empty part) inside the plugin's namespace '<plugin>.'; a value is a bool, a number or a string, null = remove the key. expected = null (allowed) or {\"error\": code} with code bad_key, outside_namespace (the key is checked first) or bad_value.",
+  "cases": [
+    {
+      "id": "simple",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.mode",
+        "value": "normal"
+      },
+      "expected": null
+    },
+    {
+      "id": "nested",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.ctrl.r",
+        "value": true
+      },
+      "expected": null
+    },
+    {
+      "id": "number",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.count",
+        "value": 3
+      },
+      "expected": null
+    },
+    {
+      "id": "float",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.ratio",
+        "value": 0.5
+      },
+      "expected": null
+    },
+    {
+      "id": "remove",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.mode",
+        "value": null
+      },
+      "expected": null
+    },
+    {
+      "id": "underscore_plugin",
+      "input": {
+        "plugin": "black_format",
+        "key": "black_format.busy",
+        "value": false
+      },
+      "expected": null
+    },
+    {
+      "id": "digit_part",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.ctrl.2",
+        "value": true
+      },
+      "expected": null
+    },
+    {
+      "id": "no_namespace",
+      "input": {
+        "plugin": "vim",
+        "key": "mode",
+        "value": "normal"
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    },
+    {
+      "id": "only_namespace",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.",
+        "value": true
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    },
+    {
+      "id": "empty_part",
+      "input": {
+        "plugin": "vim",
+        "key": "vim..mode",
+        "value": true
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    },
+    {
+      "id": "space",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.my mode",
+        "value": true
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    },
+    {
+      "id": "dash",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.my-mode",
+        "value": true
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    },
+    {
+      "id": "not_a_string",
+      "input": {
+        "plugin": "vim",
+        "key": 5,
+        "value": true
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    },
+    {
+      "id": "other_plugin",
+      "input": {
+        "plugin": "vim",
+        "key": "emacs.mode",
+        "value": "x"
+      },
+      "expected": {
+        "error": "outside_namespace"
+      }
+    },
+    {
+      "id": "prefix_is_not_namespace",
+      "input": {
+        "plugin": "vim",
+        "key": "vimx.mode",
+        "value": "x"
+      },
+      "expected": {
+        "error": "outside_namespace"
+      }
+    },
+    {
+      "id": "editor_key",
+      "input": {
+        "plugin": "vim",
+        "key": "editor.focus",
+        "value": true
+      },
+      "expected": {
+        "error": "outside_namespace"
+      }
+    },
+    {
+      "id": "list_value",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.modes",
+        "value": [
+          "a"
+        ]
+      },
+      "expected": {
+        "error": "bad_value"
+      }
+    },
+    {
+      "id": "object_value",
+      "input": {
+        "plugin": "vim",
+        "key": "vim.state",
+        "value": {
+          "a": 1
+        }
+      },
+      "expected": {
+        "error": "bad_value"
+      }
+    },
+    {
+      "id": "bad_key_before_value",
+      "input": {
+        "plugin": "vim",
+        "key": "mode",
+        "value": [
+          "a"
+        ]
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    }
+  ]
+}

@@ -181,7 +181,9 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `claude_connected` | true while a Claude Code session is connected to the bridge of the project shown in this window |
 | `claude_diff_focus` | true while the active tab is a Claude Code diff (proposed changes waiting for Accept / Reject) |
 | `claude_available` | true when Claude Code is running in a terminal of the current project (a target for the Claude actions exists) |
+| `claude_enabled` | true when the window shows the Claude integration: the setting claude.enabled is true, or "auto" and Claude Code was not found missing for the current project (or the check has not answered yet), or Claude Code is running in it |
 | `terminal_focus` | true when the keyboard focus is in the integrated terminal (it keeps typing, Ctrl+letters, Alt+letters, Escape, arrows …; other bound shortcuts stay global) |
 | `docker_focus` | true when the keyboard focus is in the Docker pane |
 | `docker_ready` | true when Docker was checked for the current project and can be used (a compose file, the docker CLI, a running engine, Compose v2); false until the Docker pane was shown or a docker command ran |
 | `docker_debug_service` | true when this window runs a compose service of the shown project in debug mode (Docker: Run Service in Debug Mode) that has not been run normally again |
+| `<plugin>.*` | plugin-defined: keys a plugin sets for its own `when` clauses, always in its namespace `<plugin name>.` (e.g. `vim.mode`) — see the plugin's documentation |

@@ -1,0 +1,299 @@
+{
+  "description": "claude_site(profiles, project, user_profile, env, platform) on Linux / macOS (project_root /home/me/proj): where Terminal: New Claude Code would start claude and what is looked up. profiles = the setting terminal.profiles, project = the project's .untitled/project.json (null = none), user_profile = terminal.claude_profile. Result: kind host / wsl / none, the programs looked up, the WSL distribution, the profile id (\"\" = none)",
+  "cases": [
+    {
+      "id": "default_profile",
+      "input": {
+        "profiles": {
+          "shell": {
+            "name": "Shell",
+            "kind": "shell",
+            "command": [
+              "$SHELL",
+              "/bin/sh"
+            ]
+          },
+          "claude": {
+            "name": "Claude Code",
+            "kind": "claude",
+            "command": [
+              "claude"
+            ]
+          }
+        },
+        "project": null,
+        "user_profile": "claude",
+        "env": {},
+        "platform": "linux"
+      },
+      "expected": {
+        "kind": "host",
+        "programs": [
+          "claude"
+        ],
+        "distro": "",
+        "profile_id": "claude"
+      }
+    },
+    {
+      "id": "command_alternatives_expanded",
+      "description": "every alternative is looked up, $VAR expanded, empty results dropped",
+      "input": {
+        "profiles": {
+          "claude": {
+            "kind": "claude",
+            "command": [
+              "$CLAUDE_BIN",
+              "claude",
+              "/opt/c/claude"
+            ]
+          }
+        },
+        "project": null,
+        "user_profile": "claude",
+        "env": {
+          "CLAUDE_BIN": "/home/me/bin/claude"
+        },
+        "platform": "linux"
+      },
+      "expected": {
+        "kind": "host",
+        "programs": [
+          "/home/me/bin/claude",
+          "claude",
+          "/opt/c/claude"
+        ],
+        "distro": "",
+        "profile_id": "claude"
+      }
+    },
+    {
+      "id": "unset_variable_dropped",
+      "input": {
+        "profiles": {
+          "claude": {
+            "kind": "claude",
+            "command": [
+              "$CLAUDE_BIN",
+              "claude"
+            ]
+          }
+        },
+        "project": null,
+        "user_profile": "claude",
+        "env": {},
+        "platform": "macos"
+      },
+      "expected": {
+        "kind": "host",
+        "programs": [
+          "claude"
+        ],
+        "distro": "",
+        "profile_id": "claude"
+      }
+    },
+    {
+      "id": "user_setting",
+      "description": "terminal.claude_profile names the profile",
+      "input": {
+        "profiles": {
+          "claude": {
+            "name": "Claude Code",
+            "kind": "claude",
+            "command": [
+              "claude"
+            ]
+          },
+          "work": {
+            "kind": "claude",
+            "command": [
+              "claude-work"
+            ]
+          }
+        },
+        "project": null,
+        "user_profile": "work",
+        "env": {},
+        "platform": "linux"
+      },
+      "expected": {
+        "kind": "host",
+        "programs": [
+          "claude-work"
+        ],
+        "distro": "",
+        "profile_id": "work"
+      }
+    },
+    {
+      "id": "project_wins",
+      "description": "a project's .untitled/project.json \"terminal\": {\"claude_profile\": …} wins over the setting",
+      "input": {
+        "profiles": {
+          "claude": {
+            "name": "Claude Code",
+            "kind": "claude",
+            "command": [
+              "claude"
+            ]
+          },
+          "work": {
+            "kind": "claude",
+            "command": [
+              "claude-work"
+            ]
+          }
+        },
+        "project": {
+          "terminal": {
+            "claude_profile": "work"
+          }
+        },
+        "user_profile": "claude",
+        "env": {},
+        "platform": "linux"
+      },
+      "expected": {
+        "kind": "host",
+        "programs": [
+          "claude-work"
+        ],
+        "distro": "",
+        "profile_id": "work"
+      }
+    },
+    {
+      "id": "npx_wrapper",
+      "description": "a profile running npx: npx is what is looked up",
+      "input": {
+        "profiles": {
+          "claude": {
+            "kind": "claude",
+            "command": [
+              "npx"
+            ],
+            "args": [
+              "@anthropic-ai/claude-code"
+            ]
+          }
+        },
+        "project": null,
+        "user_profile": "claude",
+        "env": {},
+        "platform": "linux"
+      },
+      "expected": {
+        "kind": "host",
+        "programs": [
+          "npx"
+        ],
+        "distro": "",
+        "profile_id": "claude"
+      }
+    },
+    {
+      "id": "disabled_profile_falls_back_to_another_claude_profile",
+      "input": {
+        "profiles": {
+          "claude": {
+            "kind": "claude",
+            "command": [
+              "claude"
+            ],
+            "enabled": false
+          },
+          "other": {
+            "kind": "claude",
+            "command": [
+              "claude2"
+            ]
+          }
+        },
+        "project": null,
+        "user_profile": "claude",
+        "env": {},
+        "platform": "linux"
+      },
+      "expected": {
+        "kind": "host",
+        "programs": [
+          "claude2"
+        ],
+        "distro": "",
+        "profile_id": "other"
+      }
+    },
+    {
+      "id": "no_claude_profile",
+      "input": {
+        "profiles": {
+          "shell": {
+            "name": "Shell",
+            "kind": "shell",
+            "command": [
+              "$SHELL",
+              "/bin/sh"
+            ]
+          }
+        },
+        "project": null,
+        "user_profile": "claude",
+        "env": {},
+        "platform": "linux"
+      },
+      "expected": {
+        "kind": "none",
+        "programs": [],
+        "distro": "",
+        "profile_id": ""
+      }
+    },
+    {
+      "id": "profile_not_on_this_platform",
+      "input": {
+        "profiles": {
+          "claude": {
+            "kind": "claude",
+            "command": [
+              "claude"
+            ],
+            "platforms": [
+              "windows"
+            ]
+          }
+        },
+        "project": null,
+        "user_profile": "claude",
+        "env": {},
+        "platform": "linux"
+      },
+      "expected": {
+        "kind": "none",
+        "programs": [],
+        "distro": "",
+        "profile_id": ""
+      }
+    },
+    {
+      "id": "no_command",
+      "input": {
+        "profiles": {
+          "claude": {
+            "kind": "claude"
+          }
+        },
+        "project": null,
+        "user_profile": "claude",
+        "env": {},
+        "platform": "linux"
+      },
+      "expected": {
+        "kind": "none",
+        "programs": [],
+        "distro": "",
+        "profile_id": "claude"
+      }
+    }
+  ]
+}

@@ -22,6 +22,7 @@ from typing import Any, Literal
 from untitled3000.core import jsonc, semver
 from untitled3000.core import when as when_mod
 from untitled3000.core.keymap import KeymapError, normalize_key
+from untitled3000.core.plugin_env import ENV_KINDS, EnvKind, parse_requirement
 
 _q = jsonc.quote
 
@@ -42,6 +43,8 @@ _TOP_KEYS = {
     "min_editor_version",
     "activation",
     "contributes",
+    "requires",
+    "env",
     "$schema",
 }
 _CONTRIB_KEYS = {"commands", "keymap", "settings", "menu"}
@@ -113,6 +116,8 @@ class Manifest:
     keymap: tuple[KeyContribution, ...] = ()
     settings: tuple[SettingContribution, ...] = ()
     menu: tuple[MenuContribution, ...] = ()
+    requires: tuple[str, ...] = ()  # PEP 508 requirements (core/plugin_env.py)
+    env: EnvKind = "plugin"  # where they come from: a private venv, or the project's
     warnings: tuple[str, ...] = ()
 
     @property
@@ -219,6 +224,11 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
     keymap = _keymap(contrib.get("keymap", []), problems)
     settings = _settings(contrib.get("settings", {}), problems)
     menu = _menu(contrib.get("menu", []), problems)
+    requires = _requires(obj.get("requires", []), problems)
+    env = obj.get("env", "plugin")
+    if env not in ENV_KINDS:
+        problems.append(f'"env": {_q(env)} must be "plugin" or "project"')
+        env = "plugin"
 
     if problems:
         raise ManifestError(source, problems)
@@ -237,8 +247,36 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
         keymap=tuple(keymap),
         settings=tuple(settings),
         menu=tuple(menu),
+        requires=tuple(requires),
+        env=env,
         warnings=tuple(warnings),
     )
+
+
+def _requires(raw: Any, problems: list[str]) -> list[str]:
+    """``requires``: package requirements (``"requests>=2.31"``), each named once."""
+    if not isinstance(raw, list):
+        problems.append(f'"requires" must be a list of strings, not {_q(raw)}')
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for i, item in enumerate(raw):
+        where = f"requires[{i}]: "
+        if not isinstance(item, str):
+            problems.append(f"{where}must be a string, not {_q(item)}")
+            continue
+        req = parse_requirement(item)
+        if req is None:
+            problems.append(
+                f'{where}{_q(item)} is not a package requirement (e.g. "requests>=2.31")'
+            )
+            continue
+        if req.key in seen:
+            problems.append(f"{where}package {_q(req.name)} is listed twice")
+            continue
+        seen.add(req.key)
+        out.append(req.text)
+    return out
 
 
 def _commands(raw: Any, problems: list[str]) -> list[CommandContribution]:

@@ -535,8 +535,19 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   clickable notice opens the list `old → new` with CHANGELOG links.
 - **Uninstall**: deactivate, remove the directory (to the Recycle Bin), drop the entry.
 - **Dependencies (v1)**: a plugin may import **only the standard library +
-  `untitled3000.api`** — the same rule as built-in plugins (import lint at load time warns).
-  PyPI dependencies (a venv per plugin vs a shared one) are a future extension.
+  `untitled3000.api`** — the same rule as built-in plugins (import lint at load time warns)
+  — plus the packages of its own environment.
+- **Environments** (0.3.0): `plugin.json` `requires` (PEP 508) + `env` (`"plugin"` /
+  `"project"`). `env: "plugin"` = a private venv per plugin in the user cache
+  (`plugin-envs/<name>/<key>`, key = hash of requires / `uv.lock` + `pyproject.toml` / the
+  editor's `major.minor`), built with the bundled uv after the install / update (background,
+  progress, cancellable, Retry); until it is ready the plugin is *environment missing*
+  (contributed, not activated). `env: "project"` = the project's `.venv`, never changed
+  without asking (answer remembered per project). Plugin code gets `ctx.environment` (run
+  tools from its `bin_dir`; its site-packages is also on `sys.path` while the plugin runs).
+  Pure planning `core/plugin_env.py`, uv `services/plugin_env.py`, GUI `ui/plugins/envs.py`.
+- **Restore**: plugins listed in `plugins.json` but missing on disk are installed again
+  after startup (recorded ref, with their environments).
 - **Trust**: a plugin is someone else's code with the editor's full rights → explicit
   install, a pinned ref, no silent code updates; a permission / capability model later.
   Optional central catalogue (one JSON in a repo listing available plugins + URLs) for

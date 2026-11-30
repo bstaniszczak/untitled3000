@@ -1,0 +1,174 @@
+{
+  "description": "is_visible(enabled, found, running): is the Claude integration shown? enabled = the parsed setting claude.enabled (\"auto\", true, false); found = the installation check for the current project (\"found\", \"missing\", \"unknown\" = not answered yet or WSL failed); running = a Claude Code terminal runs in the project",
+  "cases": [
+    {
+      "id": "auto_found_idle",
+      "description": "auto: installed -> shown",
+      "input": {
+        "enabled": "auto",
+        "found": "found",
+        "running": false
+      },
+      "expected": true
+    },
+    {
+      "id": "auto_found_running",
+      "input": {
+        "enabled": "auto",
+        "found": "found",
+        "running": true
+      },
+      "expected": true
+    },
+    {
+      "id": "auto_missing_idle",
+      "description": "auto: not installed -> hidden",
+      "input": {
+        "enabled": "auto",
+        "found": "missing",
+        "running": false
+      },
+      "expected": false
+    },
+    {
+      "id": "auto_missing_running",
+      "description": "auto: a running Claude Code terminal shows the integration even when the check missed it",
+      "input": {
+        "enabled": "auto",
+        "found": "missing",
+        "running": true
+      },
+      "expected": true
+    },
+    {
+      "id": "auto_unknown_idle",
+      "description": "auto: not checked yet / the check failed -> shown",
+      "input": {
+        "enabled": "auto",
+        "found": "unknown",
+        "running": false
+      },
+      "expected": true
+    },
+    {
+      "id": "auto_unknown_running",
+      "input": {
+        "enabled": "auto",
+        "found": "unknown",
+        "running": true
+      },
+      "expected": true
+    },
+    {
+      "id": "true_found_idle",
+      "input": {
+        "enabled": true,
+        "found": "found",
+        "running": false
+      },
+      "expected": true
+    },
+    {
+      "id": "true_found_running",
+      "input": {
+        "enabled": true,
+        "found": "found",
+        "running": true
+      },
+      "expected": true
+    },
+    {
+      "id": "true_missing_idle",
+      "description": "true is the escape hatch: shown even when not found",
+      "input": {
+        "enabled": true,
+        "found": "missing",
+        "running": false
+      },
+      "expected": true
+    },
+    {
+      "id": "true_missing_running",
+      "input": {
+        "enabled": true,
+        "found": "missing",
+        "running": true
+      },
+      "expected": true
+    },
+    {
+      "id": "true_unknown_idle",
+      "input": {
+        "enabled": true,
+        "found": "unknown",
+        "running": false
+      },
+      "expected": true
+    },
+    {
+      "id": "true_unknown_running",
+      "input": {
+        "enabled": true,
+        "found": "unknown",
+        "running": true
+      },
+      "expected": true
+    },
+    {
+      "id": "false_found_idle",
+      "description": "false: hidden even when installed",
+      "input": {
+        "enabled": false,
+        "found": "found",
+        "running": false
+      },
+      "expected": false
+    },
+    {
+      "id": "false_found_running",
+      "input": {
+        "enabled": false,
+        "found": "found",
+        "running": true
+      },
+      "expected": false
+    },
+    {
+      "id": "false_missing_idle",
+      "input": {
+        "enabled": false,
+        "found": "missing",
+        "running": false
+      },
+      "expected": false
+    },
+    {
+      "id": "false_missing_running",
+      "description": "false is never overruled, not even by a running Claude Code terminal",
+      "input": {
+        "enabled": false,
+        "found": "missing",
+        "running": true
+      },
+      "expected": false
+    },
+    {
+      "id": "false_unknown_idle",
+      "input": {
+        "enabled": false,
+        "found": "unknown",
+        "running": false
+      },
+      "expected": false
+    },
+    {
+      "id": "false_unknown_running",
+      "input": {
+        "enabled": false,
+        "found": "unknown",
+        "running": true
+      },
+      "expected": false
+    }
+  ]
+}

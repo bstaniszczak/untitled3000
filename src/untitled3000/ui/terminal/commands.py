@@ -23,6 +23,12 @@ def _has_profile(pid: str) -> Any:
     return check
 
 
+def _claude_shown(ctx: CommandContext) -> bool:
+    from untitled3000.ui.bridge.presence import claude_shown
+
+    return claude_shown(ctx.window)
+
+
 def _has_terminal(ctx: CommandContext) -> bool:
     return ctx.window.ext.has("terminal") and _term(ctx).current() is not None
 
@@ -62,7 +68,7 @@ def new(ctx: CommandContext, profile: str | None = None) -> None:
     from untitled3000.ui.palette import QuickItem
 
     w = ctx.window
-    items = [QuickItem(p.label, p.kind, p.id) for p in m.available_profiles()]
+    items = [QuickItem(p.label, p.kind, p.id) for p in m.picker_profiles()]
     if not items:
         w.set_status_message("No terminal profiles — see the setting terminal.profiles")
         return
@@ -107,11 +113,14 @@ def new_shell(ctx: CommandContext) -> None:
     _term(ctx).new_terminal("shell")
 
 
-@COMMANDS.command("terminal.new_claude", title="Terminal: New Claude Code")
+@COMMANDS.command(
+    "terminal.new_claude", title="Terminal: New Claude Code", is_enabled=_claude_shown
+)
 def new_claude(ctx: CommandContext) -> None:
     """Start Claude Code (the ``claude`` CLI, your own login) in the project folder — for a
     project inside WSL the distribution's own ``claude``; connected to the editor's IDE
-    bridge when it runs."""
+    bridge when it runs. Unavailable while the window hides the Claude integration
+    (``claude.enabled``; *Claude: Check Installation*)."""
     _term(ctx).start_claude()
 
 

@@ -10,7 +10,7 @@
 #
 # Steps: checks -> uv sync (wxPython has macOS arm64 wheels on PyPI) -> PyInstaller (.app with
 # Info.plist, icon, bundle id) -> bundled tools (ruff, basedpyright + Node.js, standalone
-# Python, ripgrep: packaging/bundle_tools.py) into Contents/Resources/tools -> ad-hoc code
+# Python, ripgrep, uv: packaging/bundle_tools.py) into Contents/Resources/tools -> ad-hoc code
 # signature of every Mach-O file in them, then of the app (so that they can run) -> each
 # tool runs -> --self-test of the built app (once more with PATH=/usr/bin:/bin: the language
 # servers must be the bundled ones); no run writes into the bundle -> the bundle checked
@@ -95,7 +95,7 @@ rm -rf "$BUILD"
 
 TOOLS="$APP/Contents/Resources/tools"
 if [ "${U3K_NO_TOOLS:-}" != 1 ]; then
-    step "Bundled tools (ruff, basedpyright, Node.js, Python, ripgrep)"
+    step "Bundled tools (ruff, basedpyright, Node.js, Python, ripgrep, uv)"
     BEFORE="$(du -sm "$APP" | cut -f1)"
     # Contents/Resources: _MEIPASS is Contents/Frameworks, core.bundled looks next to it
     env "${NOWRITE[@]}" "$PY" packaging/bundle_tools.py "$TOOLS" \
@@ -107,7 +107,7 @@ fi
 # one, then of the whole app; verified: the build stops on an invalid signature.
 sign_app() {
     if [ -d "$TOOLS" ]; then
-        # The bundled programs (node, ruff, rg, the Python interpreter and every .so / .dylib
+        # The bundled programs (node, ruff, rg, uv, the Python interpreter and every .so / .dylib
         # of it) are loose Mach-O files in Contents/Resources: `codesign --deep` does not look
         # there, so each one is signed by itself first (the app's seal then covers them).
         local signed=0 f
@@ -122,7 +122,7 @@ sign_app() {
     codesign --verify --deep --strict --verbose=2 "$APP" || die "invalid signature: $APP"
     if [ -d "$TOOLS" ]; then
         local exe
-        for exe in node/node ruff/ruff rg/rg python/bin/python3; do
+        for exe in node/node ruff/ruff rg/rg uv/uv python/bin/python3; do
             codesign --verify --strict --verbose=1 "$TOOLS/$exe" || die "bad signature: $exe"
         done
     fi
@@ -144,7 +144,7 @@ sign_app
 "$PY" packaging/bundle_manifest.py write "$APP" "$MANIFEST_RUNS"
 
 if [ -d "$TOOLS" ]; then
-    step "Bundled tools: run each one (ruff, node, python, rg, LSP handshakes)"
+    step "Bundled tools: run each one (ruff, node, python, rg, uv, LSP handshakes)"
     env "${NOWRITE[@]}" "$PY" packaging/bundle_tools.py "$TOOLS" --check-only
 fi
 

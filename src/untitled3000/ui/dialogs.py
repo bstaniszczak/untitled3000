@@ -104,3 +104,46 @@ def ask_name(
         if not error:
             return value
         message = f"{prompt}\n\n⚠ {error}"
+
+
+type EnvAnswer = Literal["project", "plugin", "later"]
+
+
+def ask_plugin_environment(
+    parent: wx.Window | None, plugin: str, root: Path, missing: list[str], *, has_env: bool
+) -> EnvAnswer:
+    """A plugin with ``"env": "project"`` needs packages the project's environment lacks
+    (or the project has none): install them there / use a private environment of the
+    plugin / not now. The project's environment is never changed without this answer."""
+    listed = "\n".join(f"  • {m}" for m in missing[:15])
+    if has_env:
+        msg = (
+            f"The plugin {plugin} uses the Python environment of the project\n{root}\n"
+            f"but these packages are not installed there:\n\n{listed}\n\n"
+            "Install them into the project's environment, or give the plugin its own "
+            "private environment (your project stays as it is)? The answer is remembered "
+            "for this project."
+        )
+        style = wx.YES_NO | wx.CANCEL | wx.ICON_QUESTION
+    else:
+        msg = (
+            f"The plugin {plugin} uses the Python environment of the project\n{root}\n"
+            f"but the project has none (.venv). It needs:\n\n{listed}\n\n"
+            "Give the plugin its own private environment? The answer is remembered for "
+            "this project."
+        )
+        style = wx.YES_NO | wx.ICON_QUESTION
+    dlg = wx.MessageDialog(parent, msg, TITLE, style)
+    if has_env:
+        dlg.SetYesNoCancelLabels(
+            "&Install into the Project", "Use a &Private Environment", "&Not Now"
+        )
+    else:
+        dlg.SetYesNoLabels("Use a &Private Environment", "&Not Now")
+    try:
+        answer = dlg.ShowModal()
+    finally:
+        dlg.Destroy()
+    if has_env:
+        return "project" if answer == wx.ID_YES else "plugin" if answer == wx.ID_NO else "later"
+    return "plugin" if answer == wx.ID_YES else "later"

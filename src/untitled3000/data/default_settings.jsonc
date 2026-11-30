@@ -371,6 +371,8 @@
   },
 
   "claude": {
+    // --- the Claude integration ---
+    "enabled": "auto", // show the Claude integration (the Claude submenu of the editor's right-click menu, the claude.* commands in the palette, the Claude Code terminal profile and "Terminal: New Claude Code", the Claude status bar fields): "auto" = when Claude Code is installed where the project's Claude Code terminal starts it (its profile's command on PATH, or inside the project's WSL distribution — checked in the background; "Claude: Check Installation" checks again and says where), true = always (claude started through npx, a wrapper or an unusual path), false = never; a running Claude Code terminal always shows it
     // --- Claude actions ---
     // The Claude submenu of the editor's right-click menu and the prompt box; they talk to Claude Code running in the terminal (docs/user/claude-actions.md).
     "prompt_presets": [ // prompts of the Claude submenu, sent about the code at the caret (the selection, else the function / method / class around the caret, else the line): {"name": shown in the menu, "template": the prompt}; placeholders {target} (in words: the method `Shape.area`), {symbol} (qualified name), {kind} (function, method, class, section …), {path} (relative to the project), {lines} (12-30), {language} (syntax id), {selection} (the selected text, else the symbol's source); other braces stay as typed. The list is replaced as a whole by a higher settings layer
@@ -396,6 +398,9 @@
     "check_updates_delay_s": 20, // seconds after startup before the first background check runs
     "check_interval_hours": 12, // how often the background check runs again while the editor stays open, in hours (the minimum is 1)
     "auto_update": false, // install the updates the check finds right away (the status bar still says what was updated); false = only offer them ("Plugins: Update Plugins")
+    "restore_missing": true, // after startup, install again the plugins plugins.json lists but whose folder is missing (a new machine, a copied configuration): at their recorded version, with their Python environments, in the background, ending in one notice
+    // --- plugin environments --- (plugins that need Python packages: "requires" in their plugin.json; see docs/user/plugins.md)
+    "uv_path": "", // the uv that creates plugin environments when the editor has no bundled uv (running from source): a full path or a command name; "" = uv on PATH. An installed editor always uses its own bundled uv first
     // --- save participants --- (plugins that change a file just before it is saved, e.g. a formatter; see docs/user/plugins.md)
     "save_participant_timeout_ms": 5000, // how long one save participant may take, in milliseconds, unless the plugin sets its own timeout; a slower one is skipped (the file is saved without its changes, the status bar says so)
     "save_budget_ms": 10000, // all save participants of one save together, in milliseconds; the ones that don't get a turn in time are skipped — the file is always saved

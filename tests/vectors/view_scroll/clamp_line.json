@@ -1,0 +1,45 @@
+{
+  "description": "clamp_line(line, count): `line` (0-based) kept within a text of `count` lines; a text has at least one line (count below 1 counts as 1).",
+  "cases": [
+    {
+      "id": "inside",
+      "input": {
+        "line": 5,
+        "count": 10
+      },
+      "expected": 5
+    },
+    {
+      "id": "last",
+      "input": {
+        "line": 9,
+        "count": 10
+      },
+      "expected": 9
+    },
+    {
+      "id": "past_end",
+      "input": {
+        "line": 10,
+        "count": 10
+      },
+      "expected": 9
+    },
+    {
+      "id": "negative",
+      "input": {
+        "line": -3,
+        "count": 10
+      },
+      "expected": 0
+    },
+    {
+      "id": "empty_text",
+      "input": {
+        "line": 4,
+        "count": 0
+      },
+      "expected": 0
+    }
+  ]
+}

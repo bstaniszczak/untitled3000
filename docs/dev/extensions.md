@@ -40,7 +40,7 @@ status bar, menus and the built-in default layout are made, in `SUBSYSTEMS` orde
 | Point | API | Notes |
 |---|---|---|
 | Panes | `add_pane(spec, window, on_shown=…)` | `PaneSpec` (`ui/panes.py`) = default dock side, size, layer / row / position. The layout is saved per project with every other pane (AUI perspective; a pane missing from an old layout keeps its default placement). `on_shown` runs after each layout change while the pane is visible — build the content lazily there. Toggle command: `frame.panes.toggle(name)` + `frame.after_layout_change()`. |
-| Status fields | `add_status_field(StatusField(name, width, order, collapse_when_empty, on_click, menu))`, `frame.ext.status.set(name, text)` | After the built-in fields (message … git), sorted by `order` (MicroPython board 10, debug session 20, Claude Code bridge 40, review requests waiting for me 50 — `ui/forge/inbox.py`, registered by the forge bridge after the subsystems). A click on a non-empty field calls `on_click(pos)` or pops up `menu()` = `[(label, command id)]`. Texts may be set before the status bar exists. |
+| Status fields | `add_status_field(StatusField(name, width, order, collapse_when_empty, on_click, menu))`, `frame.ext.status.set(name, text)` | After the built-in fields (message … git), sorted by `order` (MicroPython board 10, debug session 20, Claude Code bridge 40, review requests waiting for me 50 — `ui/forge/inbox.py`, registered by the forge bridge after the subsystems; plugins' fields `plugin:<plugin>.<name>` from `ctx.status_field`, added to every window by `ui/plugins/subsystem.py`). A click on a non-empty field calls `on_click(pos)` or pops up `menu()` = `[(label, command id)]`. Texts may be set before the status bar exists. |
 | Context keys | `add_context_keys(provider)` | `provider(focus) -> dict` for `when` clauses; evaluated on every key press — keep it cheap. Document every key in the module's `CONTEXT_KEYS` (`tests/ui/test_docs.py`; the generated key reference lists them). |
 | Workspace hooks | `add_workspace_hook(WorkspaceHook(shown, parked, discarded, keep_alive, close_warnings))` | `shown(root, warm)` after a project became visible (warm = resumed, else restored from disk); `parked(root)` on a switch away; `discarded(root)` when a parked workspace is freed; `keep_alive(root)` pins it (parked even with `projects.keep_warm` 0, never freed, not counted against `keep_warm` — ARCHITECTURE §7); `close_warnings()` → reasons to confirm before the window closes. `root` is `None` for the no-project window. |
 | Menus | `add_menu([MenuContribution(menu, command, args, caption)])` | Merged like a plugin manifest's `menu` (`core/plugin_manifest.merge_menu`): appended after a separator to that top-level menu, or a new menu before Preferences and Help (`order_menus` keeps those two last in every menu bar). |
@@ -119,3 +119,50 @@ panel (newest first).
 
 Tests: `tests/ui/test_claude_actions_model.py` (pure), `tests/ui/test_claude_actions.py`
 (fakes of the three services provided through `frame.ext`).
+
+### Showing or hiding the Claude integration (`claude.enabled`)
+
+The same subsystem installs `ui/bridge/presence.py` — `frame.ext.get("claude_presence")`,
+one `ClaudePresence` per window — and the context key `claude_enabled`. The decision is
+pure: `core/claude_presence.is_visible(enabled, found, running)` (vectors in
+`tests/vectors/claude_presence/`): `claude.enabled` `true` / `false` win, `"auto"` hides
+only on a `"missing"` answer (`"unknown"` = not answered yet or WSL failed → shown), and
+a Claude Code terminal running in the current project (a target in `claude_targets`, or
+`TerminalManager.claude_running(root)` while it starts) always shows it.
+
+The answer comes from `services/claude_install.ClaudeDetector` (no wx; the shared
+`DETECTOR`), on the async loop:
+
+- **where** — `core/claude_presence.claude_site(...)`: the terminal's own
+  `claude_profile_id` + `plan_target`, read in a worker thread (the project's
+  `.untitled/project.json` is read there); `host` (the profile's command alternatives),
+  `wsl` (the distribution + program) or `none`;
+- **host** — `services/terminal/pty.find_program` on each alternative (the terminal's
+  lookup: `PATHEXT`, npm's `claude.cmd`), in a thread, never cached;
+- **WSL** — `services/wsl.PROGRAMS.probe(distro, program, login=True)`: `wsl.exe -d
+  <distro> --cd / --exec env sh -c LOGIN_SCRIPT u3k sh -c 'command -v "$1"' u3k claude`
+  (the login shell's `PATH`, never runs `claude`); exit 0 → found (the last output line is
+  the path), 1 / 127 → `missing`, anything else → `unknown`. Cached per (distribution,
+  program, login) for the run; `ClaudeDetector.forget(site)` drops that distribution.
+
+When it runs: only with `"auto"`, debounced (`DEBOUNCE_S`) after the window is built, a
+workspace is shown (project switch / startup: so a WSL project probes its distribution
+only once it is opened), and on changes of `claude.enabled`, `terminal.claude_profile` or
+`terminal.profiles.*`. `claude.check_installation` runs it at once with `report=True`
+(forgets the cached WSL answer, writes `describe(...)` to the status bar). The GUI thread
+reads two settings and submits the job — nothing else at startup.
+
+Gates (all through `presence.claude_shown(window)`, `True` without the service): the
+editor menu provider (`ClaudeActions.menu_group` returns `None`), the `is_enabled` of every
+`claude.*` command except `claude.check_installation` and of `terminal.new_claude`
+(hidden from the palette, greyed in the menu bar, not run from keys),
+`TerminalManager.picker_profiles()` (the *New Terminal…* picker and the pane's + menu drop
+`kind: "claude"` profiles and the `terminal.claude_profile` one; `terminal.new` with an
+explicit `profile` still works) and the two status fields (`claude_prompt`, `claude`: empty
+text; `presence.on_change` refreshes them).
+
+Tests: `tests/core/test_claude_presence.py`, `tests/services/test_claude_install.py` (fake
+`find_program`, fake `wsl.exe`), `tests/ui/test_claude_presence.py`; the GUI fixture
+`u3k` replaces `claude_install.DETECTOR` with `tests/ui/conftest.FakeClaudeInstall`
+(answers `"found"`; the `claude_install` fixture changes it) — GUI tests never look at the
+real `PATH` or WSL.
