@@ -53,8 +53,10 @@ ICNS_TYPES = (
 MAC_PLATE = 824  # px, centred: a 100 px transparent margin for the system's shadow
 MAC_SUPERELLIPSE = 5.0  # exponent of the plate's continuous-corner outline
 MAC_ART = 0.80  # the artwork's longer side, relative to the plate
-MAC_PLATE_TOP = (196, 150, 255)  # a saturated purple gradient: the plate stands out in the
-MAC_PLATE_BOTTOM = (150, 95, 230)  # Dock, and the artwork's dark outline still reads on it
+# a deep purple gradient: the plate stands out in the Dock, and both the light purple monitor
+# body and the artwork's dark outline read on it
+MAC_PLATE_TOP = (140, 80, 225)
+MAC_PLATE_BOTTOM = (98, 44, 178)
 
 
 def load_master(size: int = MASTER) -> wx.Image:
