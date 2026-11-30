@@ -55,6 +55,7 @@ program folder under `tools/LICENSES/`.
 | basedpyright | 1.40.2 | MIT; its bundled typeshed stubs: Apache-2.0 / MIT | https://github.com/detachhead/basedpyright |
 | Node.js (runs basedpyright; from `nodejs-wheel-binaries`) | 24.19.0 | MIT, plus the licences of the code it includes | https://nodejs.org |
 | ripgrep | 16.0.0 | MIT OR Unlicense | https://github.com/BurntSushi/ripgrep |
+| uv (creates the environments of plugins that need Python packages) | 0.13.10 | MIT OR Apache-2.0 | https://github.com/astral-sh/uv — the release binary, unmodified (`tools/uv/`); both licence texts in `tools/LICENSES/uv/`. |
 | MinGit (Windows only) | 2.56.1 (`v2.56.1.windows.1`) | GPL-2.0 (and others for included components) | Distributed unmodified; the complete source is published at https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.1 (`tools/git/SOURCE.txt` in the program folder names the release). |
 
 ## Development only

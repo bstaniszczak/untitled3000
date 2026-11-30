@@ -11,7 +11,7 @@
 #
 # Steps: uv sync into a Linux-only environment (wxPython 4.3 has no Linux wheels on PyPI: uv
 # builds it from the sdist once, ~6 min, then reuses its cache) -> PyInstaller onedir ->
-# bundled tools (ruff, basedpyright + Node.js, standalone Python, ripgrep:
+# bundled tools (ruff, basedpyright + Node.js, standalone Python, ripgrep, uv:
 # packaging/bundle_tools.py) into _internal/tools + a glibc check of every ELF file in them ->
 # AppDir (AppRun, .desktop, icon) -> appimagetool + type2 runtime (pinned versions, SHA-256
 # checked, downloaded once into the tools dir) ->
@@ -74,7 +74,7 @@ APP="$BUILD/pyinstaller/dist/untitled3000"
 [ -x "$APP/untitled3000" ] || die "PyInstaller did not produce $APP/untitled3000"
 
 if [ "${U3K_NO_TOOLS:-}" != 1 ]; then
-    step "Bundled tools (ruff, basedpyright, Node.js, Python, ripgrep)"
+    step "Bundled tools (ruff, basedpyright, Node.js, Python, ripgrep, uv)"
     BEFORE="$(du -sm "$APP" | cut -f1)"
     "$PY" packaging/bundle_tools.py "$APP/_internal/tools" --cache "$BUILD/tools-cache"
     echo "app folder ${BEFORE} MB -> $(du -sm "$APP" | cut -f1) MB with the tools"

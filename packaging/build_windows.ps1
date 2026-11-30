@@ -9,7 +9,7 @@
 
   Steps: uv sync (locked, incl. the dev group with PyInstaller) -> PyInstaller onedir
   (build\pyinstaller\dist\untitled3000) -> the bundled tools (ruff, basedpyright + Node.js,
-  a standalone Python, ripgrep, MinGit: packaging\bundle_tools.py, downloads cached in
+  a standalone Python, ripgrep, uv, MinGit: packaging\bundle_tools.py, downloads cached in
   build\tools-cache) into _internal\tools -> a quick self-test of the built exe -> portable
   zip -> ISCC. Artefacts land in dist\:
       untitled3000-<version>-win-x64-setup.exe
@@ -107,7 +107,7 @@ if (-not (Test-Path $Exe)) { throw "PyInstaller did not produce $Exe" }
 
 # --- bundled tools -------------------------------------------------------------------------
 if (-not $NoTools) {
-    Write-Step "Bundled tools (ruff, basedpyright, Node.js, Python, ripgrep, MinGit)"
+    Write-Step "Bundled tools (ruff, basedpyright, Node.js, Python, ripgrep, uv, MinGit)"
     $sizeBefore = (Get-ChildItem -Recurse -File $AppDir | Measure-Object -Sum Length).Sum
     Invoke-Native "uv" @("run", "--no-sync", "python", "packaging\bundle_tools.py",
         (Join-Path $AppDir "_internal\tools"), "--cache", (Join-Path $Root "build\tools-cache"))

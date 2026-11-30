@@ -45,8 +45,8 @@ hand. The tests have their own workflow (`.github/workflows/tests.yml`,
   needed). The `.icns` puts the artwork on a squircle plate on Apple's icon grid
   (`mac_master`): macOS 26+ shows any other shape inside a small grey plate. Re-run only when
   the design changes; the files are committed.
-- **Bundled tools**: ruff, basedpyright + Node.js, a standalone Python, ripgrep and (Windows)
-  MinGit — see [Bundled tools](#bundled-tools-complete-package).
+- **Bundled tools**: ruff, basedpyright + Node.js, a standalone Python, ripgrep, uv and
+  (Windows) MinGit — see [Bundled tools](#bundled-tools-complete-package).
 - **Two Pythons**: the app runs on 3.15 (frozen by PyInstaller from the build venv:
   `requires-python` in `pyproject.toml`, `.python-version`, `UV_PYTHON` in the release
   workflow; plugins run in it too); the bundled interpreter for users' projects without a
@@ -76,6 +76,7 @@ previous version's tools on update), macOS `Untitled 3000.app/Contents/Resources
 | Node.js 24.19.0 | `nodejs-wheel-binaries` (basedpyright's dependency, `uv.lock`): only the `node` binary, no npm / corepack | `node/node[.exe]` | 103.7 MB | 126.0 MB |
 | Python 3.12 (3.12.14 / 3.12.13: uv's newest known patch) | python-build-standalone via `uv python install 3.12 --install-dir build/tools-cache/… --no-bin [--no-registry]` (never the user's uv folders, no registry entries); without tkinter / IDLE / turtle / the test suite / static `libpython*.a`; pip + ensurepip kept; uv's `EXTERNALLY-MANAGED` marker kept (pip works in venvs made from it, not in the bundle itself) | `python/` | 50.5 MB | 90.4 MB |
 | ripgrep 16.0.0 | GitHub release archive, pinned SHA-256 | `rg/rg[.exe]` | 4.1 MB | 5.2 MB |
+| uv 0.13.10 | GitHub release archive (`uv-<target>.zip` / `.tar.gz`; Linux: the static musl build), pinned SHA-256 from the release's `.sha256` files; only `uv[.exe]` (not `uvx` / `uvw`) | `uv/uv[.exe]` | 32.8 MB | 44.8 MB |
 | MinGit 2.56.1 (Windows) | Git for Windows release `MinGit-2.56.1-64-bit.zip`, pinned SHA-256, unmodified | `git/` (+ `SOURCE.txt`) | 96.2 MB | — |
 | | | **total** | **304 MB** | **269 MB** |
 
@@ -83,7 +84,8 @@ Plus `manifest.json` (versions, licences: *Help: About* lists them via
 `core.bundled.versions()`) and `LICENSES/<tool>/` (ruff's and basedpyright's dist-info
 licences, typeshed's, Node's `LICENSE` from the release tag, CPython's `LICENSE.txt` + a
 note on python-build-standalone's third-party libraries, ripgrep's `COPYING` / `LICENSE-MIT`
-/ `UNLICENSE`, MinGit's `LICENSE.txt` + `SOURCE.txt`). Downloads are cached in
+/ `UNLICENSE`, uv's `LICENSE-MIT` / `LICENSE-APACHE` from the release tag, MinGit's
+`LICENSE.txt` + `SOURCE.txt`). Downloads are cached in
 `build/tools-cache` (Linux: `~/.cache/untitled3000-build/tools-cache`) and verified.
 
 Package sizes (before → with the tools): Windows setup 22 → 92 MB, portable zip 28 → 139 MB,
@@ -101,6 +103,7 @@ command is never replaced):
 | debuggee Python (`dap.python.resolve_interpreter`) | launch `"python"` → `project.json` → project venv → `PATH` → bundled (source `"bundled"`) |
 | ripgrep (`file_index.resolve_rg`) | `search.rg_path` → `PATH` → winget folder → bundled → built-in search |
 | git (`GitRunner.executable`) | `git.path` (missing = error) → `PATH` → bundled MinGit (Windows); WSL repositories keep the distribution's git |
+| uv for plugin environments (`services/plugin_env.find_uv`) | **bundled first** (the pinned uv the editor was tested with) → `plugins.uv_path` → `PATH` (running from source: uv on `PATH`, as `uv run` puts it there) |
 
 The *Language Servers* details tab shows `source: bundled with the editor`
 (`ServerDetails.bundled`) and the log says `LSP: using the bundled …` / `git: using the
@@ -114,7 +117,8 @@ program's `--version`, the Python imports `ssl`, `sqlite3`, `ctypes`, `venv`, `e
 **Updating** the tools: ruff / basedpyright / Node.js = bump them in `uv.lock`
 (`uv lock --upgrade-package ruff` …) and rebuild; ripgrep / MinGit = change the pinned
 version + SHA-256 (from the release's `.sha256` file / release notes) at the top of
-`bundle_tools.py`; Python = `PYTHON_REQUEST` (uv picks the newest patch release it knows —
+`bundle_tools.py` (uv: `UV_VERSION` + `UV_ASSETS`, the four `<asset>.sha256` files of the
+release); Python = `PYTHON_REQUEST` (uv picks the newest patch release it knows —
 update uv for newer ones). `-NoTools` (Windows) / `U3K_NO_TOOLS=1` (Linux, macOS) builds
 without them (quick test builds).
 
