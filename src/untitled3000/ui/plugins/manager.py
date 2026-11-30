@@ -8,6 +8,9 @@ Updates are **never silent**: a background check (after the start, then every
 each plugin's CHANGELOG (``plugins.show_updates``). Only the setting ``plugins.auto_update``
 makes it install them right away, and the status bar still says so. Pinned plugins are
 never checked.
+
+After an install or an update the plugin's Python environment is created / synced
+(``ui/plugins/envs.py``); an uninstall removes it.
 """
 
 from __future__ import annotations
@@ -130,8 +133,15 @@ class PluginManagerUI:
             note = " — warnings in Plugins: Show Log" if result.warnings else ""
             if rec.state in ("inactive", "active"):
                 self._status(f"Installed {rec.title} {rec.version} ({pinned}){note}", timeout=8)
+            elif rec.state == "env_missing":
+                self._status(
+                    f"Installed {rec.title} {rec.version} ({pinned}) — creating its Python "
+                    f"environment…{note}",
+                    timeout=0,
+                )
             else:
                 self._error(f"Installed {rec.title}, but it cannot run: {rec.error}")
+            self.host.envs.ensure(rec.name)
             if then is not None:
                 then(result)
 
@@ -213,6 +223,7 @@ class PluginManagerUI:
             older = new.ref_kind == "tag" and is_newer_tag(entry.ref, new.ref, new.tag_prefix)
             verb = "Downgraded" if older else "Updated"
             self._status(f"{verb} {rec.title} to {shown}{pin}", 8)
+            self.host.envs.ensure(name)  # re-synced only when requires / the lock changed
             if then is not None:
                 then(name)
 
@@ -350,6 +361,7 @@ class PluginManagerUI:
         if rec is None or rec.builtin:
             self._error(f"{name}: not a user plugin")
             return False
+        self.host.envs.cancel(name)
         self.host._unload(rec)  # deactivate first: nothing of it runs while it is deleted
         self.host._rebuild_layers()
         from untitled3000.core import fileops
@@ -360,6 +372,7 @@ class PluginManagerUI:
         def done(_: None) -> None:
             self.updates.pop(name, None)
             self.host.remove_user_plugin(name)
+            self.host.envs.remove(name)  # its environments are a cache
             where = "to the Recycle Bin" if to_trash else "deleted"
             self._status(f"Uninstalled {rec.title} (folder {where})")
             if then is not None:

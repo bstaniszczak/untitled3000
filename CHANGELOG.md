@@ -40,11 +40,35 @@ minor versions may still change settings, commands and the plugin API.
     one undo step; `minimal` replaces only the differing parts (a line diff trimmed to the
     changed characters), keeping carets, selections, folds and scroll; False when the text
     was already `text`.
-  `PluginContext` and `View` gained abstract methods: a test double that subclasses them
-  must implement `on_will_save` / `set_text`. Plugins supporting older editors check
-  `hasattr(ctx, "on_will_save")`.
+  - `PluginContext.environment -> Environment` (abstract property) and the frozen
+    dataclass `Environment(kind: Literal["none", "plugin", "project"] = "none", ready: bool
+    = True, python: Path | None = None, bin_dir: Path | None = None, site_packages: Path |
+    None = None)` — the plugin's Python environment (below), read when needed.
+  `PluginContext` and `View` gained abstract members: a test double that subclasses them
+  must implement `on_will_save` / `set_text` / `environment`. Plugins supporting older
+  editors check `hasattr(ctx, "on_will_save")`.
 - Settings `plugins.save_participant_timeout_ms` (5000), `plugins.save_budget_ms` (10000),
   `plugins.save_close_budget_ms` (5000), `plugins.save_order` (`[]`).
+- **Plugins that need Python packages**: installing such a plugin also creates its own
+  Python environment — a private virtual environment with the packages its `plugin.json`
+  lists, made in the background with **uv** and the editor's Python version, with progress
+  in the status bar (click to cancel). Until it is ready the plugin is *environment
+  missing*: its commands are there but it does not start. Offline or a failed install: a
+  readable message with **Retry** (click it, the plugin's *Retry Environment* action or
+  *Plugins: Retry Plugin Environment…*; the editor also retries at the next start); the
+  plugin stays installed. An update rebuilds the environment only when the plugin's
+  packages (or its `uv.lock`) changed; uninstalling removes it. The environments live in
+  the user cache (`plugin-envs/`). Plugins that use the **project's** environment
+  (`"env": "project"`) never change it silently: when packages are missing you are asked to
+  install them into the project's `.venv` or to use a private environment of the plugin —
+  remembered per project ([Plugins that need Python
+  packages](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#plugins-that-need-python-packages)).
+  New commands *Plugins: Retry Plugin Environment…*, *Plugins: Cancel Plugin
+  Environment…*; new setting `plugins.uv_path` (`""`: the uv when the editor has no bundled
+  one, i.e. running from source).
+- **uv 0.13.10 is bundled** with the Windows, Linux and macOS packages (MIT OR Apache-2.0,
+  `tools/uv/`, listed in *Help: About*): plugin environments need nothing installed on the
+  machine.
 - **Plugins from a repository of several plugins** (a monorepo, like
   [untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins)):
   *Plugins: Install from URL…* accepts `<url>#<folder>` and `<url> path:<folder>`
@@ -74,6 +98,15 @@ minor versions may still change settings, commands and the plugin API.
   (its folder in a monorepo), `tag_prefix` (its tags are `<tag_prefix><version>`), `commit`
   (the installed commit) and `pinned`; they are written only when set, so today's records
   stay as they are. **Install spec**: the new forms above; today's forms are unchanged.
+- **`plugin.json`** (contract, additive): `"requires"` — PEP 508 requirements of the
+  packages the plugin needs (`["requests>=2.31", "psycopg[binary]>=3.2"]`, each package
+  once, no pip options) — and `"env"`: `"plugin"` (default, a private environment) or
+  `"project"` (the project's environment). A plugin folder with `uv.lock` +
+  `pyproject.toml` gets `uv sync --frozen` instead of installing `requires`. Wrong values
+  are manifest problems (`requires[1]: "-e ." is not a package requirement …`, `"env":
+  "global" must be "plugin" or "project"`); older editors warn about the unknown keys.
+- The import check of user plugins (a warning in the Plugins log) accepts the packages of
+  the plugin's own environment.
 
 ## [0.2.4] - 2026-11-30
 

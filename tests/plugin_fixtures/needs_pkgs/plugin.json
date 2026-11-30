@@ -1,0 +1,21 @@
+{
+  // a plugin that needs Python packages (tests/ui/test_plugin_envs.py, with tests/fake_uv.py)
+  "name": "needs_pkgs",
+  "display_name": "Needs Packages",
+  "version": "1.0.0",
+  "description": "Test fixture: requires, ctx.environment, in-process import from its environment.",
+  "entry": "main:activate",
+  "min_editor_version": "0.0.1",
+  "requires": ["fakepkg>=1"],
+  "env": "plugin",
+  "contributes": {
+    "commands": [
+      {
+        "id": "needs_pkgs.show_environment",
+        "title": "Needs Packages: Show Environment",
+        "kind": "text",
+        "description": "Write ctx.environment (and the in-process import) into the view."
+      }
+    ]
+  }
+}
