@@ -51,7 +51,7 @@ def test_site_injects_csp_and_bridge_into_html(plugin: Path) -> None:
     head = html.index("<head>") + len("<head>")
     assert html[head:].startswith('<meta http-equiv="Content-Security-Policy"')
     assert "'wasm-unsafe-eval'" in html
-    assert f'<script src="/{BRIDGE_PATH}"></script>' in html
+    assert f'<script src="/{BRIDGE_PATH}?p=1"></script>' in html
     assert html.index(BRIDGE_PATH) < html.index("main.js")  # before the page's scripts
     bridge = site.respond(prefix + BRIDGE_PATH)
     assert bridge is not None and bridge[1].startswith("text/javascript")

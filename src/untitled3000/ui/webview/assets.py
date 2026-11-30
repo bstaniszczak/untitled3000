@@ -87,6 +87,7 @@ class AssetSite:
         self.csp = rules.build_csp(self.origin, wasm=wasm)
         self.boot = boot
         self.served = 0  # files answered (tests)
+        self.pages = 0  # HTML pages served: a fresh bridge URL each time (no cached boot)
 
     def url(self, path: str) -> str:
         return rules.page_url(self.engine, self.scheme, self.label, path)
@@ -113,7 +114,10 @@ class AssetSite:
         mime = rules.mime_type(rel)
         if mime.startswith("text/html"):
             html = data.decode("utf-8", errors="replace")
-            snippet = rules.head_snippet(self.csp, "/" + BRIDGE_PATH)
+            # the bridge carries the boot data (state, theme): WebKitGTK caches a script
+            # of the same URL across reloads, so every page gets its own query
+            self.pages += 1
+            snippet = rules.head_snippet(self.csp, f"/{BRIDGE_PATH}?p={self.pages}")
             data = rules.inject_head(html, snippet).encode("utf-8")
         return data, mime
 
