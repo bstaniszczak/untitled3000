@@ -496,6 +496,14 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   lint test).
 - Isolation: every plugin call is wrapped; errors go to a "Plugins" log panel. Plugins run
   in-process (trusted, it's my editor); no sandbox.
+- Save participants (API 1.1.0, `ctx.on_will_save`): before a file is written the
+  participants that apply to its syntax run one after another (order: `plugins.save_order`,
+  then `order`, plugin name); each may return the new full text, synchronously or as a
+  coroutine on the async loop. Per-participant timeout + an overall budget; a failure or
+  timeout skips the participant, the save always happens; a buffer edited meanwhile is
+  saved as it is; otherwise the result is applied as a minimal edit in one undo step
+  (`core/minimal_edit.py`). No participants = the unchanged save path. Saves that must
+  finish first (closing) wait at most `plugins.save_close_budget_ms` with input disabled.
 
 ### Plugin manager (designed 2026-11-28 — minimal, git as the mechanism, no marketplace)
 

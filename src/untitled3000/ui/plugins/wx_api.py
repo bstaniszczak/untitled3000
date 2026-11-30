@@ -476,6 +476,19 @@ class PluginRuntime(api.PluginContext):
             self._tasks.add(task)
         return task
 
+    def on_will_save(
+        self,
+        participant: api.SaveParticipant,
+        *,
+        order: int = 100,
+        languages: Sequence[str] | None = None,
+        timeout: float | None = None,
+    ) -> Disposable:
+        d = self.host.add_will_save(
+            self, participant, order=order, languages=languages, timeout=timeout
+        )
+        return self.subscriptions.add(d)
+
     # -- editor side -------------------------------------------------------------------------
     def guard(self, what: str, fn: Callable[..., Any], *args: Any) -> Any:
         """Call plugin code; an exception goes to the Plugins log (returns None then)."""
