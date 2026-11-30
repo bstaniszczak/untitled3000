@@ -26,13 +26,13 @@
       "expected": null
     },
     {
-      "id": "dev_build_before_release",
-      "description": "A development build is older than its release",
+      "id": "dev_build_counts_as_its_release",
+      "description": "A development build counts as the release it leads to (plugins are written against main before the tag)",
       "input": {
         "min_editor_version": "0.2.0",
         "editor_version": "0.2.0.dev0"
       },
-      "expected": "needs Untitled 3000 0.2.0 or newer (this is 0.2.0.dev0)"
+      "expected": null
     },
     {
       "id": "v_prefix",
@@ -50,6 +50,24 @@
         "editor_version": "0.9.0-rc.1"
       },
       "expected": "needs Untitled 3000 v1.0.0 or newer (this is 0.9.0-rc.1)"
+    },
+    {
+      "id": "dev_build_older_than_needed",
+      "input": {
+        "min_editor_version": "0.4.0",
+        "editor_version": "0.3.0.dev0"
+      },
+      "expected": "needs Untitled 3000 0.4.0 or newer (this is 0.3.0.dev0)",
+      "description": "A development build is still older than the next release after it"
+    },
+    {
+      "id": "prerelease_is_not_a_dev_build",
+      "input": {
+        "min_editor_version": "0.3.0",
+        "editor_version": "0.3.0-rc.1"
+      },
+      "expected": "needs Untitled 3000 0.3.0 or newer (this is 0.3.0-rc.1)",
+      "description": "Only development builds count as their release; a release candidate does not"
     }
   ]
 }

@@ -491,9 +491,15 @@ def entry_file(plugin_dir: Path, manifest: Manifest) -> Path | None:
 
 def check_compatible(manifest: Manifest, editor_version: str) -> str | None:
     """Why this editor cannot run the plugin (``min_editor_version``), else None. Both
-    versions are shown as written (``0.2.0.dev0``, ``v1.0.0``), not normalised."""
+    versions are shown as written (``0.2.0.dev0``, ``v1.0.0``), not normalised.
+
+    A **development build** counts as the release it leads to (``0.3.0.dev0`` runs plugins
+    that need ``0.3.0``): plugins are written against the editor's ``main`` before the
+    release is tagged, and only a source checkout is a development build."""
     need = semver.parse(manifest.min_editor_version)
     have = semver.parse(editor_version)
+    if have.is_development:
+        have = semver.Version(have.major, have.minor, have.patch)
     if have < need:
         return (
             f"needs Untitled 3000 {manifest.min_editor_version} or newer (this is {editor_version})"

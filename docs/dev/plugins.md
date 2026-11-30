@@ -675,7 +675,8 @@ untitled3000-plugins/
   value checks; vectors `tests/vectors/plugin_context/`), returned by a context provider for
   the focused editor or else the active tab; `BufferClosed` drops a view's keys, the runtime's
   `dispose` a plugin's. Status fields: `wx_api._StatusField` = one `extensions.StatusField`
-  `plugin:<plugin>.<name>` per window. Typed text: `EditorView._on_char` (EVT_CHAR, bound
+  `plugin:<plugin>.<name>` per window (that is the key of the field in `frame.ext.status`, e.g.
+  `plugin:vim.mode` — what a test reading the status bar asks for). Typed text: `EditorView._on_char` (EVT_CHAR, bound
   before Scintilla's own handler) → `on_text_input` (set in `MainFrame._add_view`) →
   `PluginUI.text_input` → the hooks in order, each behind its compiled `when`. Caret and undo
   groups: `WxView.set_caret` / `begin_undo_group`; the runtime remembers each view's caret
