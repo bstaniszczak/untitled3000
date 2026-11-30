@@ -45,6 +45,35 @@ minor versions may still change settings, commands and the plugin API.
   `hasattr(ctx, "on_will_save")`.
 - Settings `plugins.save_participant_timeout_ms` (5000), `plugins.save_budget_ms` (10000),
   `plugins.save_close_budget_ms` (5000), `plugins.save_order` (`[]`).
+- **Plugins from a repository of several plugins** (a monorepo, like
+  [untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins)):
+  *Plugins: Install from URL…* accepts `<url>#<folder>` and `<url> path:<folder>`
+  (with `tag:` / `branch:` as before; `prefix:` for unusual tag names). Each plugin has its
+  own version tags `<folder>/vX.Y.Z`; the editor fetches only that folder at that tag (a
+  minimal clone per plugin; without git the tag's zip archive) and installs it like any
+  other plugin. Updates and update checks look only at that plugin's tags.
+- **Choose a plugin's version** (*Plugins: Choose Plugin Version…*, also in *Manage
+  Installed Plugins*): its version tags, newest first, to update or downgrade; a version
+  other than the newest pins the plugin there. **Pin / unpin** a plugin (*Plugins: Pin
+  Plugin Version…*, *Plugins: Unpin Plugin…*): a pinned plugin gets no update notices and is
+  skipped by *Update all* and `plugins.auto_update`. **Plugins: Update All Plugins** (also
+  the first entry of *Manage Installed Plugins* when updates are known).
+- *Plugins: Manage Installed Plugins* shows each plugin's source as
+  `repository › folder @ tag`.
+- **Periodic plugin update checks**: besides the check after the start, again every
+  `plugins.check_interval_hours` (new setting, default 12, at least 1) while the editor
+  stays open, in the background. **The update notice is clickable** and opens the list of
+  updates `old → new` (*Plugins: Show Plugin Updates*) with a link to each plugin's
+  CHANGELOG on GitHub / GitLab, *Update all*, and per plugin update / open CHANGELOG / choose
+  version. A background check announces the same update only once.
+
+### Changed
+- Clicking the plugin update notice (and *Plugins: Update Plugins…* without a plugin) opens
+  the list of updates instead of updating at once.
+- **`plugins.json`** (contract, additive): an installed plugin's record may have `subdir`
+  (its folder in a monorepo), `tag_prefix` (its tags are `<tag_prefix><version>`), `commit`
+  (the installed commit) and `pinned`; they are written only when set, so today's records
+  stay as they are. **Install spec**: the new forms above; today's forms are unchanged.
 
 ## [0.2.4] - 2026-11-30
 

@@ -170,6 +170,7 @@ class PluginHost:
 
     def _after_startup(self) -> None:
         self._activate_startup()
+        self.manager.start_periodic()  # plugins.check_interval_hours while the editor runs
         if bool(self.app.settings.get("plugins.check_updates", True)):
             delay = float(self.app.settings.get("plugins.check_updates_delay_s", 20))
             self.app.dispatcher.call_later(max(0.0, delay), self._background_check)
@@ -188,6 +189,8 @@ class PluginHost:
                 self._activate_syntax(view.buffer.syntax)
 
     def shutdown(self) -> None:
+        if self._manager is not None:
+            self._manager.stop_periodic()
         for rec in list(self.records.values()):
             if rec.state == "active":
                 self.deactivate(rec.name)

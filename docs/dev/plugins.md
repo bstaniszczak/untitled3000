@@ -17,7 +17,8 @@ Design: [ARCHITECTURE.md §10](../../ARCHITECTURE.md). Code: `src/untitled3000/a
 `ui/plugins/save_run.py` + `core/save_participants.py` + `core/minimal_edit.py` (save
 participants),
 `services/plugin_manager.py` + `ui/plugins/manager.py` (install / update),
-`core/plugin_manifest.py`, `core/plugin_store.py`, `core/semver.py`,
+`core/plugin_manifest.py`, `core/plugin_store.py`, `core/plugin_source.py` (install spec,
+per-plugin tags), `core/semver.py`,
 `core/plugin_imports.py`.
 
 ## A minimal plugin
@@ -329,6 +330,41 @@ A plugin is a **git repository** with `plugin.json` at its root and **semver tag
 not a pre-release (`v2.0.0-rc.1` is only taken when asked for explicitly), and the update
 check compares tags — so release by bumping `version`, committing and pushing a new tag.
 GitHub / GitLab repositories also work for users without git (archive download).
+
+### Several plugins in one repository (monorepo)
+
+One repository can hold many plugins — ours,
+[untitled3000-plugins](https://github.com/mstaniszczak/untitled3000-plugins), does:
+
+```
+untitled3000-plugins/
+  README.md
+  black_format/          ← one folder per plugin, named exactly like its "name"
+    plugin.json
+    main.py
+    README.md
+    CHANGELOG.md         ← linked from the editor's update list
+  vim/
+    plugin.json
+    …
+```
+
+- **Per-plugin tags** `<folder>/vX.Y.Z` (`black_format/v0.2.0`, `vim/v0.1.0`): each plugin
+  is released on its own; the editor looks only at the tags with its prefix (default: the
+  folder's last component + `/`; a deeper folder `plugins/vim` still uses `vim/…`). Users
+  who need another prefix type `prefix:<p>`.
+- Users install with `<repo-url>#<folder>` (or `<repo-url> path:<folder>`), optionally with
+  `tag:vX.Y.Z` / `branch:<name>`. The editor makes a separate minimal clone per plugin
+  (`--filter=blob:none --depth 1` at the plugin's tag, sparse checkout of the folder) and
+  installs **the folder's contents** as `plugins/<name>/` — exactly what a single-plugin
+  repository would give, so the plugin's code needs nothing special. Files outside the
+  folder (the repository's README, other plugins, shared tooling) are not installed, so
+  a plugin must not import from sibling folders.
+- The folder name must equal the manifest's `name` (install fails otherwise).
+- Keep a `CHANGELOG.md` in the plugin's folder: the update list links to
+  `<repo>/blob/<new tag>/<folder>/CHANGELOG.md` on GitHub / GitLab.
+- Release: bump `version` in the plugin's `plugin.json`, stamp its CHANGELOG, commit, then
+  an annotated tag `<folder>/vX.Y.Z` matching that version, and push the tag.
 
 ## How the host works (editor internals)
 
