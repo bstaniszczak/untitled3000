@@ -206,6 +206,22 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def redirection_guard() -> bool:
+    """Windows: this process cannot follow junctions / symbolic links made by an
+    unprivileged user (RedirectionGuard, inherited from whoever started us — e.g. an Inno
+    Setup 6.7+ installer's "Launch" checkbox) and neither can anything it starts: uv's
+    Pythons (``cpython-3.x-…`` links), Scoop's ``current`` folders, pnpm stores …
+    ``False`` elsewhere and when it cannot be asked."""
+    if not IS_WINDOWS:
+        return False
+    from untitled3000.platform import windows
+
+    try:
+        return windows.redirection_guard_enforced()
+    except OSError, AttributeError:
+        return False
+
+
 # -- quiet test windows (tests/ui/conftest.py) --------------------------------------------------
 def hide_from_taskbar(hwnd: int) -> bool:
     """Keep the not yet shown top-level window ``hwnd`` off the taskbar and Alt+Tab.
