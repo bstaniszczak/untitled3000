@@ -1,0 +1,37 @@
+{
+  "description": "editor_keys(bound, always): the keys a page hands back to the editor — the first keys of the bindings the page does not own, plus always; sorted, unique.",
+  "cases": [
+    {
+      "id": "mixed",
+      "input": {
+        "bound": [
+          "ctrl+shift+p",
+          "ctrl+k",
+          "ctrl+c",
+          "ctrl+k",
+          "enter",
+          "ctrl+tab",
+          "f12"
+        ],
+        "always": [
+          "ctrl+w"
+        ]
+      },
+      "expected": [
+        "ctrl+k",
+        "ctrl+shift+p",
+        "ctrl+tab",
+        "ctrl+w",
+        "f12"
+      ]
+    },
+    {
+      "id": "empty",
+      "input": {
+        "bound": [],
+        "always": []
+      },
+      "expected": []
+    }
+  ]
+}

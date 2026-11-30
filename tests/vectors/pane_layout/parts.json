@@ -1,0 +1,23 @@
+{
+  "description": "pane_parts(text): the pane parts of an AUI perspective by pane name ('|' and ';' escaped with a backslash; names unescaped).",
+  "cases": [
+    {
+      "id": "panes",
+      "input": {
+        "text": "layout2|name=editor;caption=;state=768;dir=5|name=files;caption=Files;state=2044;dir=4;layer=0|name=web\\;odd;caption=A\\|B;dir=2|dock_size(4,0,0)=262|"
+      },
+      "expected": {
+        "editor": "name=editor;caption=;state=768;dir=5",
+        "files": "name=files;caption=Files;state=2044;dir=4;layer=0",
+        "web;odd": "name=web\\;odd;caption=A\\|B;dir=2"
+      }
+    },
+    {
+      "id": "empty",
+      "input": {
+        "text": ""
+      },
+      "expected": {}
+    }
+  ]
+}
