@@ -612,10 +612,9 @@ class TerminalManager:
             names = compose.program if compose else ", ".join(profile.command) or profile.name
             hint = ""
             if profile.kind == "claude":
-                hint = (
-                    " — install Claude Code (https://docs.claude.com/claude-code) or set "
-                    f"the profile's command (terminal.profiles.{profile.id}.command)"
-                )
+                from untitled3000.core.claude_presence import host_install_hint
+
+                hint = host_install_hint(profile.id)
             elif compose is not None:
                 hint = " — install Docker (Docker Desktop) or set docker.docker_path"
             self._fail(t, f"{names}: not found on PATH{hint}")
@@ -756,9 +755,11 @@ class TerminalManager:
         self._ended(t)
         msg = f"process exited with code {code}" if code is not None else "process ended"
         if t.is_claude and code == 127 and t.target is not None and t.target.kind == "wsl":
+            from untitled3000.core.claude_presence import WSL_INSTALL
+
             msg += (
                 f" — is Claude Code installed in {t.target.distro}? Install it there "
-                "(npm install -g @anthropic-ai/claude-code, or the native installer)"
+                f"({WSL_INSTALL})"
             )
         target = t.target
         if t.compose is not None and code == 127 and target is not None and target.kind == "wsl":
