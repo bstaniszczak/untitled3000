@@ -428,7 +428,8 @@ class PluginHost:
         if not rec.builtin:
             from untitled3000.core.plugin_imports import scan_plugin  # ast: only when needed
 
-            for f in scan_plugin(rec.path, own=self._env_modules(rec)):
+            backends = [b.package for b in rec.manifest.backends]
+            for f in scan_plugin(rec.path, own=self._env_modules(rec), skip=backends):
                 self.log.write(
                     rec.name,
                     "warning",

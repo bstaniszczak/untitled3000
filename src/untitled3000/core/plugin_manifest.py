@@ -32,6 +32,8 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _ENTRY_RE = re.compile(r"^(?P<module>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*):(?P<func>[A-Za-z_]\w*)$")
 _COMMAND_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 _SETTING_RE = re.compile(r"^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*$")
+_MODULE_RE = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$")
+_BACKEND_KEYS = {"module", "envs"}
 _KINDS = ("application", "window", "text")
 _TOP_KEYS = {
     "name",
@@ -45,6 +47,7 @@ _TOP_KEYS = {
     "contributes",
     "requires",
     "env",
+    "backends",
     "$schema",
 }
 _CONTRIB_KEYS = {"commands", "keymap", "settings", "menu"}
@@ -93,6 +96,23 @@ class MenuContribution:
 
 
 @dataclass(frozen=True, slots=True)
+class BackendContribution:
+    """A plugin backend declared in ``plugin.json`` ``backends`` (API 1.2.0): a module of
+    the plugin run in its own Python process (``docs/dev/plugin-backends.md``)."""
+
+    name: str
+    module: str  # dotted, relative to the plugin folder ("backend.server")
+    envs: tuple[EnvKind, ...] = ("plugin",)  # where it may run
+
+    @property
+    def package(self) -> str:
+        """The top-level package (or module) of :attr:`module` — the backend's code
+        (``backend`` for ``backend.server``): copied into a container, skipped by the
+        in-process import check."""
+        return self.module.split(".", 1)[0]
+
+
+@dataclass(frozen=True, slots=True)
 class ActivationEvent:
     kind: ActivationKind
     arg: str = ""
@@ -118,6 +138,7 @@ class Manifest:
     menu: tuple[MenuContribution, ...] = ()
     requires: tuple[str, ...] = ()  # PEP 508 requirements (core/plugin_env.py)
     env: EnvKind = "plugin"  # where they come from: a private venv, or the project's
+    backends: tuple[BackendContribution, ...] = ()  # out-of-process backends (API 1.2.0)
     warnings: tuple[str, ...] = ()
 
     @property
@@ -127,6 +148,10 @@ class Manifest:
     @property
     def entry(self) -> str:
         return f"{self.entry_module}:{self.entry_function}"
+
+    def backend(self, name: str) -> BackendContribution | None:
+        """The backend declared as ``name`` in ``backends`` (None: not declared)."""
+        return next((b for b in self.backends if b.name == name), None)
 
     def setting_defaults(self) -> dict[str, Any]:
         """The contributed settings as a tree under the plugin's namespace."""
@@ -229,6 +254,7 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
     if env not in ENV_KINDS:
         problems.append(f'"env": {_q(env)} must be "plugin" or "project"')
         env = "plugin"
+    backends = _backends(obj.get("backends", {}), problems, warnings)
 
     if problems:
         raise ManifestError(source, problems)
@@ -249,6 +275,7 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
         menu=tuple(menu),
         requires=tuple(requires),
         env=env,
+        backends=tuple(backends),
         warnings=tuple(warnings),
     )
 
@@ -276,6 +303,47 @@ def _requires(raw: Any, problems: list[str]) -> list[str]:
             continue
         seen.add(req.key)
         out.append(req.text)
+    return out
+
+
+def _backends(raw: Any, problems: list[str], warnings: list[str]) -> list[BackendContribution]:
+    """``backends``: ``{"<name>": {"module": "backend.server", "envs": ["plugin"]}}``."""
+    if not isinstance(raw, dict):
+        problems.append(f'"backends" must be an object, not {_q(raw)}')
+        return []
+    out: list[BackendContribution] = []
+    for name, spec in raw.items():
+        where = f"backends[{_q(name)}]: "
+        if not NAME_RE.match(name):
+            problems.append(
+                f"{where}the name must be lower case letters, digits and _ (starting with a letter)"
+            )
+            continue
+        if not isinstance(spec, dict) or "module" not in spec:
+            problems.append(f'{where}must be an object with a "module"')
+            continue
+        for k in spec:
+            if k not in _BACKEND_KEYS:
+                warnings.append(f"{where}unknown key {_q(k)} ignored")
+        module = spec["module"]
+        if not isinstance(module, str) or not _MODULE_RE.match(module):
+            problems.append(
+                f'{where}"module": {_q(module)} must be a module name like "backend.server"'
+            )
+            continue
+        envs = spec.get("envs", ["plugin"])
+        if (
+            not isinstance(envs, list)
+            or not envs
+            or not all(isinstance(e, str) and e in ENV_KINDS for e in envs)
+            or len(set(envs)) != len(envs)
+        ):
+            problems.append(
+                f'{where}"envs" must be a non-empty list of "plugin" and / or "project", '
+                f"not {_q(envs)}"
+            )
+            continue
+        out.append(BackendContribution(name, module, tuple(envs)))
     return out
 
 
