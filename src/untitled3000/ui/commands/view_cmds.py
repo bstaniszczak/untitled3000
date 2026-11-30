@@ -155,34 +155,93 @@ def toggle_problems(ctx: CommandContext) -> None:
     ctx.window.after_layout_change()
 
 
-def _md_page(ctx: CommandContext) -> Any:  # EditorPage | None
+def _preview_page(ctx: CommandContext) -> Any:  # EditorPage | None
     view = ctx.view
     page = view.page if view is not None else None
-    if page is None or not page.is_markdown:
-        ctx.window.set_status_message("Not a Markdown tab")
+    if page is None or page.previews.provider is None:
+        ctx.window.set_status_message("No preview for this tab")
         return None
     return page
 
 
-@commands.command("markdown.toggle_preview", title="Markdown: Toggle Preview", kind="text")
+@commands.command("view.toggle_preview", title="View: Toggle Preview", kind="text")
 def toggle_preview(ctx: CommandContext) -> None:
-    """Markdown tab: switch between Edit and Preview (the tabs at the bottom); side by side →
-    back to the editor alone. The preview is GitHub-style, highlights code, draws Mermaid
+    """Show / hide the preview of this tab — the Markdown preview, or a plugin's (a preview
+    provider). Edit / Preview tabs at the bottom: switch between them; side by side → back
+    to the editor alone; a preview shown all the time (a plugin's choice): collapse /
+    expand it. The Markdown preview is GitHub-style, highlights code, draws Mermaid
     diagrams and never touches the network."""
-    page = _md_page(ctx)
+    page = _preview_page(ctx)
     if page is not None:
-        page.toggle_markdown()
+        page.previews.toggle()
 
 
 @commands.command(
-    "markdown.toggle_side_by_side", title="Markdown: Toggle Side-by-Side Preview", kind="text"
+    "view.toggle_preview_layout", title="View: Toggle Side-by-Side Preview", kind="text"
 )
-def toggle_side_by_side(ctx: CommandContext) -> None:
-    """Markdown tab: editor and preview side by side (scrolling together) ⇄ Edit / Preview
-    tabs at the bottom. New tabs start with `markdown.preview.layout`."""
-    page = _md_page(ctx)
+def toggle_preview_layout(ctx: CommandContext) -> None:
+    """Editor and preview together — side by side, or the preview below the editor (the
+    provider decides) — ⇄ Edit / Preview tabs at the bottom. Markdown tabs start with
+    `markdown.preview.layout`; each tab remembers its choice (also in the session)."""
+    page = _preview_page(ctx)
+    if page is not None and not page.previews.toggle_layout():
+        ctx.window.set_status_message("This preview is always shown next to the editor")
+
+
+@commands.command("view.toggle_preview_panel", title="View: Toggle Preview Panel", kind="text")
+def toggle_preview_panel(ctx: CommandContext) -> None:
+    """Collapse / expand the preview panel of a preview shown next to the editor all the
+    time (a plugin's choice); in other tabs the same as *Toggle Preview*."""
+    page = _preview_page(ctx)
     if page is not None:
-        page.toggle_markdown_layout()
+        page.previews.toggle_panel()
+
+
+@commands.command("view.choose_preview", title="View: Choose Preview…", kind="text")
+def choose_preview(ctx: CommandContext, provider: str | None = None) -> None:
+    """Pick which preview this tab shows when several apply to it (e.g. the Markdown
+    preview and a plugin's), and show it. `provider`: `markdown` or
+    `<plugin>.<provider id>`; without it, a list."""
+    from untitled3000.ui.palette import QuickItem
+
+    view = ctx.view
+    page = view.page if view is not None else None
+    reg = getattr(ctx.window.app, "previews", None)
+    if view is None or page is None or reg is None:
+        return
+    if provider is not None:
+        if not page.previews.choose(provider):
+            ctx.window.set_status_message(f"No preview {provider!r} for this tab")
+        return
+    found = reg.matching(
+        syntax=view.buffer.syntax, path=view.buffer.path, root=ctx.window.project_root
+    )
+    if not found:
+        ctx.window.set_status_message("No preview for this tab")
+        return
+    current = page.previews.provider
+    items = [
+        QuickItem(p.title, "current" if p is current else (p.plugin or "built in"), p.key)
+        for p in found
+    ]
+    ctx.window.quick_panel().show(
+        items,
+        lambda it: ctx.window.run_command("view.choose_preview", {"provider": it.payload}),
+        placeholder="Preview…",
+    )
+
+
+# the Markdown names of 0.3 (key maps and menus may still use them)
+@commands.command("markdown.toggle_preview", kind="text")
+def markdown_toggle_preview(ctx: CommandContext) -> None:
+    """Alias of `view.toggle_preview` (kept for key maps and menus)."""
+    toggle_preview(ctx)
+
+
+@commands.command("markdown.toggle_side_by_side", kind="text")
+def markdown_toggle_side_by_side(ctx: CommandContext) -> None:
+    """Alias of `view.toggle_preview_layout` (kept for key maps and menus)."""
+    toggle_preview_layout(ctx)
 
 
 @commands.command("view.show_problems", title="View: Show Problems Pane")

@@ -104,6 +104,14 @@ def _opt_path(v: Any) -> Path | None:
     return Path(v) if isinstance(v, str) and v else None
 
 
+def _preview(v: Any) -> dict[str, Any] | None:
+    """A tab's preview state, validated and normalised (``core/previews.py``)."""
+    from untitled3000.core.previews import parse_state, state_to_json
+
+    state = parse_state(v)
+    return state_to_json(state) if state is not None else None
+
+
 def is_valid_buffer_id(buffer_id: str) -> bool:
     return bool(_BUFFER_ID.match(buffer_id))
 
@@ -134,6 +142,9 @@ class ViewState:
     buffer_id: str | None = None
     disk_mtime_ns: int | None = None
     disk_size: int | None = None
+    # the tab's preview (core/previews.py: provider, layout, shown, sash, collapsed, state);
+    # None: nothing to remember
+    preview: dict[str, Any] | None = None
 
     @property
     def fmt(self) -> TextFormat:
@@ -156,6 +167,8 @@ class ViewState:
             "disk_mtime_ns": self.disk_mtime_ns,
             "disk_size": self.disk_size,
         }
+        if self.preview is not None:
+            d["preview"] = self.preview
         return d
 
     @classmethod
@@ -186,6 +199,7 @@ class ViewState:
             buffer_id=buffer_id,
             disk_mtime_ns=_opt_int(d.get("disk_mtime_ns")),
             disk_size=_opt_int(d.get("disk_size")),
+            preview=_preview(d.get("preview")),
         )
 
 

@@ -70,6 +70,25 @@ placeholder is ignored (it loads when shown).
 Tests: `tests/ui/test_lazy_tabs.py` (incl. a guard that `workspace.load` + `restore` make no
 `Path.exists/is_dir/is_file/stat` call on the project from the GUI thread).
 
+**A tab's preview** (Markdown, plugins' preview providers — [markdown-preview](markdown-preview.md))
+is saved per tab as `ViewState.preview` — also for untitled tabs, and written back
+unchanged by a placeholder. Shared format (`core/previews.py`, vectors
+`tests/vectors/previews/state.json`):
+
+```json
+"preview": {"provider": "markdown", "layout": "split", "shown": "edit",
+            "sash": 0.42, "collapsed": false, "state": {"…": "the page's u3k.setState"}}
+```
+
+`provider`: the key the state belongs to (`markdown`, `<plugin>.<provider id>`; kept while
+that plugin is not running — the tab then shows the editor or another provider with its
+defaults); `layout`: `tabs` | `split` | `null` (the provider's default, Markdown:
+`markdown.preview.layout`); `shown`: `edit` | `preview` (tabs layout); `sash`: the editor's
+share of a split (0.05..0.95) or `null`; `collapsed`: an `always` preview is collapsed;
+`state` (optional): the plugin page's state (≤ 512 KB). The key is left out when nothing was
+chosen; each field is validated on its own (a bad one takes its default), so an old or
+damaged session never fails.
+
 **Tab groups** (a split editor area) are saved too: one `GroupState` per group, the active
 group, `layout` (root orientation + ratios) and the whole split tree in
 `misc["tab_layout"]` — see [editor-tabs](editor-tabs.md#session).

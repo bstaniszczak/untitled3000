@@ -63,6 +63,20 @@ from untitled3000.api.backend import (
 from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
 
+# -- API 1.2: previews
+from .previews import (
+    PreviewFactory,
+    PreviewMode,
+    PreviewPlacement,
+    PreviewSession,
+    TabToolbar,
+    ToolbarButton,
+    ToolbarChoice,
+    ToolbarItem,
+    ToolbarLabel,
+    ToolbarToggle,
+)
+
 # -- API 1.2: secrets
 from .secrets import Secrets, SecretsError
 
@@ -97,6 +111,10 @@ __all__ = [
     "Logger",
     "PanePlacement",
     "PluginContext",
+    "PreviewFactory",
+    "PreviewMode",
+    "PreviewPlacement",
+    "PreviewSession",
     "QuickItem",
     "Region",
     "SaveParticipant",
@@ -107,9 +125,15 @@ __all__ = [
     "Settings",
     "StatusField",
     "Subscriptions",
+    "TabToolbar",
     "Task",
     "TextInput",
     "TextInputHandler",
+    "ToolbarButton",
+    "ToolbarChoice",
+    "ToolbarItem",
+    "ToolbarLabel",
+    "ToolbarToggle",
     "View",
     "WebDialog",
     "WebSurface",
@@ -254,7 +278,7 @@ class CommandContext:
     """First argument of every plugin command. ``view`` is the active editor (always set
     for ``kind="text"`` commands), ``window`` the editor window (None only for
     ``kind="application"`` commands run without one). ``source``: ``"palette"``, ``"key"``,
-    ``"menu"``, ``"context_menu"`` or ``"api"``."""
+    ``"menu"``, ``"context_menu"``, ``"toolbar"`` (a tab toolbar, API 1.2.0) or ``"api"``."""
 
     window: Window | None
     view: View | None
@@ -953,6 +977,73 @@ class PluginContext(abc.ABC):
         the macOS Keychain, the Linux Secret Service): ``await ctx.secrets.get(key)``,
         ``set``, ``delete``, ``prompt`` (a password dialog). Only your own keys; values never
         appear in logs. See :class:`Secrets`; added in API 1.2.0."""
+
+    # -- API 1.2: previews
+    @abc.abstractmethod
+    def preview_provider(
+        self,
+        provider_id: str,
+        *,
+        title: str,
+        entry: str = "web/index.html",
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        placement: PreviewPlacement = "side",
+        mode: PreviewMode = "toggle",
+        factory: PreviewFactory,
+        debounce_ms: int = 300,
+    ) -> Disposable:
+        """A **preview** of the tabs it applies to, shown next to the editor (``placement``
+        ``"side"``) or below it (``"bottom"``) — like the editor's Markdown preview: a page
+        of your plugin (``entry``, inside ``web/``) in each tab. Added to the plugin's
+        subscriptions (the previews go when the plugin stops; each tab keeps its layout for
+        when it comes back). Added in API 1.2.0.
+
+        * ``provider_id``: lower case letters, digits and ``_``, unique among your
+          providers; its key is ``<plugin name>.<provider_id>``. ``title``: the bar's tab
+          (*Edit* | *<title>*) and the *Choose Preview…* list.
+        * ``syntaxes`` / ``globs``: which tabs — as for :meth:`hover_provider`.
+        * ``mode``: ``"toggle"`` — shown on request: *View: Toggle Preview* (Ctrl+K,
+          Ctrl+V) switches the tab between the editor and the preview, *View: Toggle
+          Side-by-Side Preview* (Ctrl+K, Ctrl+Shift+V) shows both; ``"always"`` — both
+          from the start, *View: Toggle Preview Panel* (Ctrl+K, Ctrl+Alt+V) collapses /
+          expands the preview. The editor does the layouts, the bar, the sash and the
+          memory per tab (kept in the session, also for untitled tabs).
+        * ``factory(view, surface)`` is called the first time a tab shows the preview
+          (never when a file is merely opened); ``surface`` is the tab's page — a
+          :class:`WebSurface` (``post``, ``on_message``, ``state`` kept with the tab in the
+          session, ``focus``, ``visible``). Return a :class:`PreviewSession` to hear
+          ``text_changed`` (debounced by ``debounce_ms``, 0..10000), ``saved``,
+          ``caret_moved``, ``shown``, ``hidden``, ``dispose``.
+        * When several providers apply to a tab it shows the one the user chose
+          (*View: Choose Preview…*), else the editor's own first, then by plugin name.
+        * Bad arguments raise ``TypeError`` / ``ValueError``.
+        """
+
+    @abc.abstractmethod
+    def tab_toolbar(
+        self,
+        toolbar_id: str,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        items: Sequence[ToolbarItem],
+    ) -> TabToolbar:
+        """A **toolbar** of native controls above the editor of the tabs it applies to
+        (``syntaxes`` / ``globs`` as for :meth:`hover_provider`): :class:`ToolbarButton`,
+        :class:`ToolbarChoice`, :class:`ToolbarLabel`, :class:`ToolbarToggle` (ids: lower
+        case letters, digits and ``_``, unique in the bar). It follows the colour theme;
+        Tab moves through it, Escape returns to the editor. Added to the plugin's
+        subscriptions; added in API 1.2.0.
+
+        * Buttons and toggles run commands (``ctx.source == "toolbar"``) for their tab,
+          which becomes the active one first.
+        * Values the tab shows are yours: :meth:`TabToolbar.set_value` per tab,
+          :meth:`TabToolbar.update` re-reads callable ``choices`` / ``checked`` and the
+          ``when`` clauses (also when you call :meth:`set_context`).
+        * ``toolbar_id`` unique among your toolbars; bad items raise ``TypeError`` /
+          ``ValueError``.
+        """
 
 
 # -- module-level command decorator ---------------------------------------------------------

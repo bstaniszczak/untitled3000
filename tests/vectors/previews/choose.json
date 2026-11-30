@@ -1,0 +1,154 @@
+{
+  "description": "Which preview provider a tab shows when several apply: candidates {key, plugin (\"\" = built in), seq (registration order)}; remembered: the tab's saved provider (null: none). expected: chosen (the remembered one while it applies, else the first of order; null without candidates) and order (by plugin name, then seq).",
+  "cases": [
+    {
+      "id": "none",
+      "input": {
+        "candidates": [],
+        "remembered": null
+      },
+      "expected": {
+        "chosen": null,
+        "order": []
+      }
+    },
+    {
+      "id": "only_markdown",
+      "input": {
+        "candidates": [
+          {
+            "key": "markdown",
+            "plugin": "",
+            "seq": 0
+          }
+        ],
+        "remembered": null
+      },
+      "expected": {
+        "chosen": "markdown",
+        "order": [
+          "markdown"
+        ]
+      }
+    },
+    {
+      "id": "builtin_first",
+      "input": {
+        "candidates": [
+          {
+            "key": "zz.md",
+            "plugin": "zz",
+            "seq": 1
+          },
+          {
+            "key": "markdown",
+            "plugin": "",
+            "seq": 0
+          }
+        ],
+        "remembered": null
+      },
+      "expected": {
+        "chosen": "markdown",
+        "order": [
+          "markdown",
+          "zz.md"
+        ]
+      }
+    },
+    {
+      "id": "by_plugin_name",
+      "input": {
+        "candidates": [
+          {
+            "key": "sql_client.plan",
+            "plugin": "sql_client",
+            "seq": 1
+          },
+          {
+            "key": "cad.view",
+            "plugin": "cad",
+            "seq": 2
+          }
+        ],
+        "remembered": null
+      },
+      "expected": {
+        "chosen": "cad.view",
+        "order": [
+          "cad.view",
+          "sql_client.plan"
+        ]
+      }
+    },
+    {
+      "id": "same_plugin_by_registration",
+      "input": {
+        "candidates": [
+          {
+            "key": "cad.b",
+            "plugin": "cad",
+            "seq": 5
+          },
+          {
+            "key": "cad.a",
+            "plugin": "cad",
+            "seq": 6
+          }
+        ],
+        "remembered": null
+      },
+      "expected": {
+        "chosen": "cad.b",
+        "order": [
+          "cad.b",
+          "cad.a"
+        ]
+      }
+    },
+    {
+      "id": "remembered_wins",
+      "input": {
+        "candidates": [
+          {
+            "key": "markdown",
+            "plugin": "",
+            "seq": 0
+          },
+          {
+            "key": "slides.deck",
+            "plugin": "slides",
+            "seq": 3
+          }
+        ],
+        "remembered": "slides.deck"
+      },
+      "expected": {
+        "chosen": "slides.deck",
+        "order": [
+          "markdown",
+          "slides.deck"
+        ]
+      }
+    },
+    {
+      "id": "remembered_gone",
+      "input": {
+        "candidates": [
+          {
+            "key": "markdown",
+            "plugin": "",
+            "seq": 0
+          }
+        ],
+        "remembered": "slides.deck"
+      },
+      "expected": {
+        "chosen": "markdown",
+        "order": [
+          "markdown"
+        ]
+      }
+    }
+  ]
+}

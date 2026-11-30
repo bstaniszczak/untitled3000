@@ -175,8 +175,8 @@ class SelfTest:
         view = self.frame.find_view(normalize_path(p))
         assert view is not None
         view.SetFocus()
-        if not self.frame.run_command("markdown.toggle_preview"):
-            raise RuntimeError("markdown.toggle_preview did not run")
+        if not self.frame.run_command("view.toggle_preview"):
+            raise RuntimeError("view.toggle_preview did not run")
         page: Any = view.page
         yield lambda: page.preview is not None and page.preview.rendered_chars > 0
         return f"Markdown preview rendered, {page.preview.rendered_chars} characters"

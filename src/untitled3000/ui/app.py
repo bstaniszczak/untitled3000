@@ -192,6 +192,13 @@ class Application:
 
         # plugins: contributions registered by start() (after the built-in commands)
         self.plugins = PluginHost(self)
+        from untitled3000.ui.editor.preview_registry import PreviewRegistry
+
+        # preview providers (Markdown built in, plugins') and tab toolbars (plugins')
+        self.previews = PreviewRegistry(self)
+        from untitled3000.ui.editor.toolbar_registry import TabToolbars
+
+        self.tab_toolbars = TabToolbars(self)
         from untitled3000.ui.updates import UpdateNotifier
 
         self.updates = UpdateNotifier(self)  # update check + What's new (after startup)

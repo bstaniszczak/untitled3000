@@ -248,6 +248,9 @@ form, a viewer — as a **pane** or a **dialog**:
   plugin itself and what the plugin sends them.
 - They need the web view engine the Markdown preview uses (on Windows the Edge WebView2
   runtime, on Linux WebKitGTK); without it the pane says what is missing.
+- A plugin can also show a **preview** inside the tabs of its files (next to or below the
+  editor, like the Markdown preview) and a **toolbar** above them — see
+  [Previews of other files](editing.md#previews-of-other-files).
 
 ## Passwords and tokens (plugin secrets)
 

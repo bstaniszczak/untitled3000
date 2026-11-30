@@ -65,6 +65,7 @@ def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | N
         else []
     )
     keep_text = view.dirty or (b.is_untitled and view.GetLength() > 0)
+    page = getattr(view, "page", None)
     state = ViewState(
         path=b.path,
         untitled_id=None if b.path else str(b.untitled_index),
@@ -80,6 +81,7 @@ def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | N
         buffer_id=_buffer_id(view) if keep_text else None,
         disk_mtime_ns=b.disk_mtime_ns,
         disk_size=b.disk_size,
+        preview=page.previews.session_state() if page is not None else None,
     )
     return state, ((view.GetText(), b.fmt) if keep_text else None)
 
@@ -168,6 +170,9 @@ def apply_view_state(view: EditorView, state: ViewState) -> None:
     view.SetFirstVisibleLine(
         view.VisibleFromDocLine(min(state.first_visible_line, view.GetLineCount() - 1))
     )
+    page = getattr(view, "page", None)
+    if state.preview is not None and page is not None:
+        page.previews.restore(state.preview)  # layout, sash, … of the tab's preview
 
 
 def restore(
