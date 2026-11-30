@@ -81,8 +81,10 @@ def test_view_selection_goes_inactive_with_the_focus_except_in_the_find_panel(u3
         assert view.GetSelectedText() == "area"
         assert pump(lambda: wx.Window.FindFocus() is panel.find_text)
         assert view.selection_active
-        panel.case.SetFocus()  # moving inside the panel
-        assert pump(lambda: wx.Window.FindFocus() is panel.case)
+        # moving inside the panel (a text field: macOS buttons do not take the keyboard focus)
+        panel.open(replace=True)  # shows the replace field
+        panel.replace_text.SetFocus()
+        assert pump(lambda: wx.Window.FindFocus() is panel.replace_text)
         assert view.selection_active
         other.SetFocus()  # leaving the panel elsewhere
         assert pump(lambda: not view.selection_active)

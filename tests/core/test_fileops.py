@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import os
 from pathlib import Path
 
 import pytest
@@ -85,6 +86,18 @@ def test_create_and_rename_never_overwrite(tmp_path: Path) -> None:
     assert (tmp_path / "b.txt").read_text() == "keep"
     fileops.rename_path(f, tmp_path / "A.txt")  # case-only rename
     assert [p.name for p in tmp_path.iterdir() if p.name.lower() == "a.txt"] == ["A.txt"]
+
+
+def test_rename_onto_a_hard_link_of_itself_is_refused(tmp_path: Path) -> None:
+    f = tmp_path / "a.txt"
+    f.write_text("x")
+    try:
+        os.link(f, tmp_path / "b.txt")
+    except OSError:
+        pytest.skip("no hard links here")
+    with pytest.raises(FileExistsError):  # one file, two names: not a case-only rename
+        fileops.rename_path(f, tmp_path / "b.txt")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.txt", "b.txt"]
 
 
 def test_count_tree_and_summary(tmp_path: Path) -> None:

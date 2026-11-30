@@ -71,15 +71,9 @@ it is skipped without one, and is an error instead when `U3K_TEST_REQUIRE_WEBVIE
 All jobs can also be started by hand (*Actions → Tests → Run workflow*). A native crash
 (SIGSEGV) kills the whole pytest process and the report of every test after it, so on
 Linux each GUI test file runs in its own process; the job's summary names the files that
-failed with their exit code (139 = SIGSEGV). WebKitGTK sometimes crashes (SIGSEGV in JavaScriptCore) when a
-window with a web view (terminal, preview, tutorial) is destroyed at the end of a test —
-seen on `main` too, about one run in two of `test_terminal.py` under WSLg; a file that
-crashes runs once more, with a warning in the job's summary, and fails the job only if
-it crashes again. On the runner `test_terminal.py` and `test_tutorial.py` crashed every
-time, so they carry the marker `webkit_teardown_crash` and the Linux job skips them
-(`U3K_TEST_SKIP_WEBKIT_TEARDOWN_CRASH=1`, the reason in the `-ra` summary); they still run
-on Windows and in a local Linux run. **Open bug**: the crash may hit Linux users closing a
-window with a terminal or preview, so the marker goes once it is fixed. The Windows runner starts at 1024x768; the job sets
+failed with their exit code (139 = SIGSEGV). (Such a crash came from web views: a page
+message that arrived after its view was destroyed — fixed by removing the script handler
+first, `ui/preview.py` `add_script_handler`.) The Windows runner starts at 1024x768; the job sets
 1920x1080 (Windows clamps a window to the display, and the status bar tests need a frame
 wider than 1024 px). Linux builds
 wxPython from its sdist (no Linux wheels on PyPI) as the release builds do; the built wheel

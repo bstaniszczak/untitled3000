@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import wx
@@ -70,6 +71,11 @@ def test_floating_pane_on_a_missing_monitor_comes_back(u3k) -> None:
     pane.Float().FloatingPosition(wx.Point(-5000, -5000)).FloatingSize(wx.Size(300, 400))
     u3k.panes.mgr.Update()
     layout = u3k.panes.save()
+    if "floatx=-5000" not in layout:
+        # macOS keeps floating frames on a screen, so the off-screen spot was not saved:
+        # write it into the layout by hand, as a layout from a vanished monitor would hold it
+        layout = re.sub(r"floatx=-?\d+", "floatx=-5000", layout)
+        layout = re.sub(r"floaty=-?\d+", "floaty=-5000", layout)
     assert "floatx=-5000" in layout
     u3k.panes.load(layout)
     pos = u3k.panes.pane("outline").floating_pos

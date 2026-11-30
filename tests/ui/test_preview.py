@@ -61,8 +61,8 @@ def _open(frame, path: Path):
 
 
 @pytest.mark.skipif(
-    sys.platform == "linux",
-    reason="results come through RunScript: WebKitGTK blocks its eval() (page CSP)",
+    sys.platform in ("linux", "darwin"),
+    reason="results come through RunScript: WebKitGTK / WKWebView block its eval() (page CSP)",
 )
 def test_markdown_tab_switches_edit_preview_and_side_by_side(u3k, tmp_path: Path) -> None:
     p = tmp_path / "doc.md"
@@ -109,8 +109,8 @@ def test_non_markdown_tab_has_no_bar(u3k, tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(
-    sys.platform == "linux",
-    reason="results come through RunScript: WebKitGTK blocks its eval() (page CSP)",
+    sys.platform in ("linux", "darwin"),
+    reason="results come through RunScript: WebKitGTK / WKWebView block its eval() (page CSP)",
 )
 def test_links_open_other_pages_in_preview_and_external_in_browser(u3k, tmp_path: Path) -> None:
     a = tmp_path / "a.md"
@@ -154,8 +154,8 @@ def test_link_clicked_side_by_side_opens_side_by_side(u3k, tmp_path: Path) -> No
 
 
 @pytest.mark.skipif(
-    sys.platform == "linux",
-    reason="results come through RunScript: WebKitGTK blocks its eval() (page CSP)",
+    sys.platform in ("linux", "darwin"),
+    reason="results come through RunScript: WebKitGTK / WKWebView block its eval() (page CSP)",
 )
 def test_help_documentation_tab_navigates_in_place_with_history(u3k) -> None:
     from untitled3000.ui.docs_viewer import DocsPage

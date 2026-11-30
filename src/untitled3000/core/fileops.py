@@ -133,9 +133,21 @@ def retrying[T](fn: Callable[[], T], *, attempts: int = RETRY_ATTEMPTS) -> T:
     raise AssertionError("unreachable")
 
 
+def _case_only_rename(a: Path, b: Path) -> bool:
+    """True for a case-only rename on a case-insensitive volume (macOS default APFS), where
+    the new spelling "exists" as the old file itself. The names must differ in case only:
+    two hard links are one file too, and renaming one onto the other does nothing."""
+    if str(a).casefold() != str(b).casefold():
+        return False
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def rename_path(old: Path, new: Path) -> None:
     """Rename a file or folder; never overwrites (a case-only rename is fine)."""
-    if path_key(old) != path_key(new) and os.path.lexists(new):
+    if path_key(old) != path_key(new) and os.path.lexists(new) and not _case_only_rename(old, new):
         raise FileExistsError(errno.EEXIST, "already exists", str(new))
     retrying(lambda: os.rename(old, new))  # Windows: refuses to replace an existing target
 

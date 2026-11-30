@@ -31,24 +31,9 @@ def pytest_configure(config: pytest.Config) -> None:
         "needs_webview: needs a web view runtime (WebView2 / WebKitGTK / WKWebView): skipped "
         "without one, an error instead when U3K_TEST_REQUIRE_WEBVIEW=1 (CI)",
     )
-    config.addinivalue_line(
-        "markers",
-        "webkit_teardown_crash: WebKitGTK crashes (SIGSEGV in JavaScriptCore) when the test's "
-        "window with a web view is destroyed - an open bug (docs/dev/testing.md); skipped on "
-        "Linux only when U3K_TEST_SKIP_WEBKIT_TEARDOWN_CRASH=1 (the Linux CI job)",
-    )
 
 
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    if (
-        item.get_closest_marker("webkit_teardown_crash") is not None
-        and sys.platform.startswith("linux")
-        and os.environ.get("U3K_TEST_SKIP_WEBKIT_TEARDOWN_CRASH") == "1"
-    ):
-        pytest.skip(
-            "WebKitGTK crashes when this test's window is destroyed (open bug, "
-            "docs/dev/testing.md); runs on Windows and in local Linux runs"
-        )
     if item.get_closest_marker("needs_webview") is None:
         return
     from untitled3000.ui.preview import webview_available

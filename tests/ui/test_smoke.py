@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import wx
@@ -32,6 +33,8 @@ def test_menu_items_register_no_accelerators(u3k) -> None:
     for i in range(bar.GetMenuCount()):
         for item in bar.GetMenu(i).GetMenuItems():
             if not item.IsSeparator() and item.GetAccel() is not None:
+                if sys.platform == "darwin" and item.GetItemLabelText() == "Quit":
+                    continue  # wx moves "Quit" into the app menu with the native Cmd+Q
                 with_accel.append(item.GetItemLabelText())
     assert with_accel == []
 

@@ -9,6 +9,12 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Fixed
+- **macOS and Linux: closing a window with a terminal, a Markdown preview or the
+  documentation** could crash the editor: a message from the page that arrived after its
+  web view was destroyed reached freed memory. The page's message handler is now removed
+  before the view goes.
+- **macOS: renaming a file or folder in case only** (`a.txt` → `A.txt`) works on the usual
+  case-insensitive volumes; it was refused with "already exists".
 - **Status messages are visible in a 1280 px window**: with every status bar field shown
   (MicroPython, the review counter …) the fixed fields took the whole width and the message
   field ("Waiting for second key", errors, plugin notices) had no room. The fixed fields now
