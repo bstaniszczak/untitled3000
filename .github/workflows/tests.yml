@@ -187,6 +187,9 @@ jobs:
         timeout-minutes: 60
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
+          # test_terminal / test_tutorial: WebKitGTK crashes when their windows are destroyed
+          # (an open bug, docs/dev/testing.md); they skip here with that reason
+          U3K_TEST_SKIP_WEBKIT_TEARDOWN_CRASH: "1"
         # a native crash stays in its file (see the script)
         run: bash .github/scripts/gui-tests-per-file.sh
 

@@ -19,7 +19,7 @@ from untitled3000.core.paths import normalize_path
 from untitled3000.core.settings import parse_settings_object
 from untitled3000.services.terminal.prompt import PASTE_END, PASTE_START
 
-pytestmark = pytest.mark.needs_webview
+pytestmark = [pytest.mark.needs_webview, pytest.mark.webkit_teardown_crash]
 
 PY = sys.executable
 ECHO = (
