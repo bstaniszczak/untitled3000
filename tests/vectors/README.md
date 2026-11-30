@@ -89,3 +89,4 @@ behaviour as plain data.
 | `plugin_backend` | `after_crash`, `argv`, `check`, `project_python`, `transport`, `copy` | `core/plugin_backend.py`: plugin backends — restart policy, the runner's command line, `ctx.backend(...)` against `plugin.json`, the project's interpreter and where it runs (local, WSL, Docker), the copies of the runner in a distribution / container |
 | `secrets` | `naming`, `value`, `index` | `core/secrets_naming.py`: plugin secrets — a key's names in Windows Credential Manager / the macOS Keychain / libsecret, allowed keys and values, the index of saved key names |
 | `view_state` | `check`, `set`, `parse` | `core/view_state.py`: a plugin's state per tab (`View.set_state`) — what may be stored, its size, one entry per plugin, reading it back from a session |
+| `group_nav` | `pick` | `core/group_nav.py`: which tab group a direction (left / right / up / down / next / previous) names, from the groups' rectangles |

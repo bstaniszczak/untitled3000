@@ -1142,6 +1142,27 @@ def view_state_parse(inp: dict[str, Any]) -> Any:
     return parse_states(inp["raw"])
 
 
+# ------------------------------------------------------------------------------ group_nav
+
+
+def group_nav_pick(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.group_nav import pick_group
+
+    ref = inp["ref"]
+    try:
+        return pick_group(
+            [tuple(r) for r in inp["rects"]],
+            inp["current"],
+            inp["target"],
+            ref=tuple(ref) if ref is not None else None,
+            recent=inp["recent"],
+        )
+    except ValueError as e:
+        return {
+            "error": _code(str(e), {"unknown direction": "unknown_direction", "": "no_such_group"})
+        }
+
+
 # ------------------------------------------------------------------------------ jsonrpc
 
 _JSONRPC_ERRORS = {
@@ -1475,6 +1496,7 @@ ADAPTERS: dict[str, Adapter] = {
     "view_state/check": view_state_check,
     "view_state/set": view_state_set,
     "view_state/parse": view_state_parse,
+    "group_nav/pick": group_nav_pick,
     "secrets/naming": secrets_naming,
     "secrets/value": secrets_value,
     "secrets/index": secrets_index,
