@@ -543,6 +543,16 @@ def plugin_manifest_environment(inp: dict[str, Any]) -> Any:
     return {"requires": list(m.requires), "env": m.env}
 
 
+def plugin_manifest_web(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_manifest import ManifestError, parse_manifest
+
+    try:
+        m = parse_manifest({"name": "p", "version": "1.0.0", "entry": "m:f", **inp["manifest"]})
+    except ManifestError as e:
+        return {"problems": e.problems}
+    return {"wasm": m.web_wasm, "warnings": list(m.warnings)}
+
+
 def plugin_manifest_menu(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_manifest import MenuContribution, merge_menu, order_menus
 
@@ -1057,6 +1067,7 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_manifest/compatible": plugin_manifest_compatible,
     "plugin_manifest/menu": plugin_manifest_menu,
     "plugin_manifest/environment": plugin_manifest_environment,
+    "plugin_manifest/web": plugin_manifest_web,
     "plugin_env/requirement": plugin_env_requirement,
     "plugin_env/key": plugin_env_key,
     "plugin_env/plan": plugin_env_plan,
