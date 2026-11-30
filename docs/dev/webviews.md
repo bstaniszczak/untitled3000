@@ -40,8 +40,12 @@ platform/webview.py      native calls: scripts without eval(), WebKitGTK scheme 
   `wxWebViewHandler`, which wx deleted with the window: a crash on a later event pump
   (keeping the Python handler alive does not help — `RegisterHandler` hands it to C++).
   So the web view moves to a hidden parking frame, loads `about:blank` and is destroyed
-  200 ms after that load (5 s at most); the parking frame goes when it is empty. Other
-  platforms: False, the view goes with its window.
+  200 ms after that load (5 s at most); the parking frame goes when it is empty. A parked
+  view's end is known from its own `EVT_WINDOW_DESTROY` — not `bool(web)`: a
+  `WebView.New` object is not sip's subclass, its wrapper looks alive after wx deleted it —
+  and a parking frame on its way out (top-level deletion waits for idle time) is forgotten
+  at once, so a view retired meanwhile gets a new frame instead of dying with the old one.
+  Other platforms: False, the view goes with its window.
 - `run_script(web, script)` — fire and forget. Never the synchronous `RunScript` (it waits
   forever inside a web view message handler or a nested event loop). Linux / macOS: the
   script goes straight to the engine (`platform/webview.py`), because wx wraps scripts in

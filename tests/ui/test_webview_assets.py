@@ -157,3 +157,26 @@ def test_destroying_a_page_while_it_still_loads_or_fetches(wx_app: wx.App, tmp_p
     busy.Destroy()
     pump(lambda: False, timeout=1.5)  # requests that would reach a freed handler
     assert pump(lambda: not shared._parked, timeout=10)  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.skipif(wx.Platform != "__WXMAC__", reason="web views are retired on macOS only")
+def test_a_view_retired_while_the_parking_frame_goes_gets_a_new_one(
+    wx_app: wx.App, tmp_path: Path
+) -> None:
+    """The last parked view finishes and the parking frame is destroyed — deferred to idle
+    time, behind a window destroyed just before. That window's view, retired at idle, must
+    not move into the dying frame: it would be deleted with it, and its pending timers would
+    call a deleted view (``bool(web)`` cannot tell: ``WebView.New`` objects are not sip's)."""
+    from untitled3000.ui import webview as shared
+
+    parked: dict[Any, Any] = shared._parked  # pyright: ignore[reportPrivateUsage]
+    web = make_plugin(tmp_path / "plugin")
+    first, _page, _got = _open(wx_app, web, wasm=False)
+    first.Destroy()
+    assert pump(lambda: len(parked) == 1, timeout=5)
+    second, _page, _got = _open(wx_app, web, wasm=False)
+    second.Destroy()  # deleted (and its view retired) at the next idle time …
+    next(iter(parked.values()))()  # … after the first view finished: no views, frame goes
+    assert pump(lambda: len(parked) == 1, timeout=5)  # the second view, in a new frame
+    pump(lambda: False, timeout=shared.PARK_LIMIT_MS / 1000 + 1)  # every timer fired
+    assert not parked

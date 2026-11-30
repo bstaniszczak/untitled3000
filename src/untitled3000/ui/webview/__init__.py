@@ -31,7 +31,7 @@ import wx
 PARK_GRACE_MS = 200  # a retired web view lives this long after ``about:blank`` has loaded
 PARK_LIMIT_MS = 5000  # … and at most this long when that load never reports back
 _parking: wx.Frame | None = None  # hidden owner of the retired web views (macOS)
-_parked: list[Any] = []
+_parked: dict[Any, Any] = {}  # retired web view → its finish() (tests may call it)
 
 
 def webview_backend() -> Any:
@@ -103,15 +103,22 @@ def retire_web_view(web: Any) -> bool:
     So the web view moves to a hidden parking frame, loads ``about:blank`` (the plugin's
     document and its requests end) and is destroyed :data:`PARK_GRACE_MS` after that load;
     the parking frame goes when it is empty, so it never keeps the app from exiting for
-    long. Call it from the owner's ``EVT_WINDOW_DESTROY`` (children are still alive)."""
+    long. Call it from the owner's ``EVT_WINDOW_DESTROY`` (children are still alive).
+
+    Whether a parked view still exists comes from its own ``EVT_WINDOW_DESTROY``, never
+    from ``bool(web)``: a ``WebView.New`` object is not sip's subclass, so its wrapper still
+    looks alive when wx deleted it with its parent (the parking frame went while views
+    waited in it: all windows closed). And a parking frame on its way out (top-level
+    deletion is deferred to idle time) is forgotten at once, never reused."""
     global _parking
     if wx.Platform != "__WXMAC__":
         return False
     import wx.html2 as html2
 
     try:
-        if not _parking:
+        if _parking is None:
             _parking = wx.Frame(None, title="", style=0)
+            _parking.Bind(wx.EVT_WINDOW_DESTROY, _parking_gone)
         for kind in (
             html2.EVT_WEBVIEW_NAVIGATING,
             html2.EVT_WEBVIEW_NEWWINDOW,
@@ -122,30 +129,43 @@ def retire_web_view(web: Any) -> bool:
         web.Reparent(_parking)
     except RuntimeError:  # the C++ view is already gone
         return False
-    _parked.append(web)
-    finished = False
+    done = False  # destroyed (by finish() or with the parking frame)
+
+    def gone(evt: wx.WindowDestroyEvent) -> None:
+        nonlocal done
+        evt.Skip()
+        if not done and evt.GetEventObject() is web:
+            done = True
+            _parked.pop(web, None)
 
     def finish() -> None:
-        nonlocal finished
-        if finished:
+        global _parking
+        if done:
             return
-        finished = True
-        _parked.remove(web)
-        if web:
-            web.Destroy()
-        if not _parked and _parking:
-            _parking.Destroy()
+        web.Destroy()  # → gone()
+        if not _parked and _parking is not None:
+            frame, _parking = _parking, None
+            frame.Destroy()
 
     def loaded(evt: Any) -> None:
         evt.Skip()
         if str(evt.GetURL()).startswith("about:blank"):
             wx.CallLater(PARK_GRACE_MS, finish)
 
+    _parked[web] = finish
+    web.Bind(wx.EVT_WINDOW_DESTROY, gone)
     web.Bind(html2.EVT_WEBVIEW_LOADED, loaded)
     web.Stop()
     web.LoadURL("about:blank")
     wx.CallLater(PARK_LIMIT_MS, finish)
     return True
+
+
+def _parking_gone(evt: wx.WindowDestroyEvent) -> None:
+    global _parking
+    evt.Skip()
+    if evt.GetEventObject() is _parking:
+        _parking = None
 
 
 def run_script(web: Any, script: str) -> None:
