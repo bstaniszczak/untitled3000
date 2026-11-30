@@ -127,3 +127,33 @@ def test_two_pages_at_once_each_serve_their_own_folder(wx_app: wx.App, tmp_path:
             if frame:
                 frame.Destroy()
         pump(lambda: False, timeout=0.1)
+
+
+BUSY_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<script src="busy.js"></script></head><body>busy</body></html>"""
+BUSY = """setInterval(() => fetch("./data.json").catch(() => {}), 20);
+u3k.post({ kind: "report" });
+"""
+
+
+def test_destroying_a_page_while_it_still_loads_or_fetches(wx_app: wx.App, tmp_path: Path) -> None:
+    """macOS: WKWebView outlives its wx window and keeps asking the scheme handler wx deleted
+    with it (a crash on a later event pump) — the web view is retired until its page is gone
+    (``webview.retire_web_view``). Both a page destroyed right after ``LoadURL`` and one that
+    keeps fetching its own assets."""
+    from untitled3000.ui import webview as shared
+
+    web = make_plugin(tmp_path / "plugin")
+    (web / "busy.html").write_text(BUSY_PAGE, encoding="utf-8")
+    (web / "busy.js").write_text(BUSY, encoding="utf-8")
+    fresh, _page, _got = _open(wx_app, web, wasm=False)
+    fresh.Destroy()  # the load has just started: its first request is still to come
+    busy, page, got = _open(wx_app, web, wasm=False)
+    page.entry = "busy.html"
+    page.reload()
+    assert pump(lambda: any(m.get("kind") == "report" for m in got), timeout=20), got
+    served = page.site.served
+    assert pump(lambda: page.site.served > served + 5, timeout=10)  # fetching all along
+    busy.Destroy()
+    pump(lambda: False, timeout=1.5)  # requests that would reach a freed handler
+    assert pump(lambda: not shared._parked, timeout=10)  # pyright: ignore[reportPrivateUsage]

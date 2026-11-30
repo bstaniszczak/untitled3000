@@ -182,7 +182,8 @@ The editor answers no requests from the backend (-32601).
   (vectors: `tests/vectors/plugin_backend/`).
 * **Stop**: the plugin is disabled, reloaded, uninstalled, the editor exits, or
   `await backend.stop()` — `$/shutdown`, 2 s to exit, then the **whole process tree** is
-  killed (a job object on Windows, the process group elsewhere: `services/process.py`). At
+  killed, also when the backend exited by itself (a job object on Windows, the process
+  group elsewhere: `services/process.py`). At
   exit the editor waits (bounded) for every backend to be gone.
 * The editor never blocks on a backend: everything runs on the AsyncRuntime loop.
 
