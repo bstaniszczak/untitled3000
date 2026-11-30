@@ -202,8 +202,8 @@ Our own plugins live in
 
 | Plugin | What it does | Author |
 |---|---|---|
-| `black_format` | formats Python files with your project's black | [mstaniszczak](https://github.com/mstaniszczak) |
-| `isort_format` | sorts Python imports with your project's isort | [mstaniszczak](https://github.com/mstaniszczak) |
+| `black_format` | formats Python files with your project's black, by command or on save | [mstaniszczak](https://github.com/mstaniszczak) |
+| `isort_format` | sorts Python imports with your project's isort, by command or on save | [mstaniszczak](https://github.com/mstaniszczak) |
 | `vim` | Vim emulation: modes, motions, operators, registers, macros, `:` commands | [pstankiewicz](https://github.com/pstankiewicz) |
 
 The list is kept up to date in the [plugins guide](docs/user/plugins.md#our-plugins).
