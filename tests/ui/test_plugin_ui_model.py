@@ -285,3 +285,100 @@ def test_text_hooks_order_when_and_errors(host: FakeHost) -> None:
     assert calls == ["maybe"]
     other.dispose()
     assert host.ui.text_hooks == []
+
+
+# -- scrolling -------------------------------------------------------------------------------
+class ScrollEditor(FakeEditor):
+    """Scintilla's display rows: ``heights[line]`` rows per document line (0 = inside a
+    closed fold, > 1 = wrapped); ``page`` rows fit on screen."""
+
+    def __init__(self, heights: list[int], page: int) -> None:
+        super().__init__(1)
+        self.heights = heights
+        self.page = page
+        self.top = 0
+
+    def rows(self) -> int:
+        return sum(self.heights)
+
+    def GetLineCount(self) -> int:
+        return len(self.heights)
+
+    def LinesOnScreen(self) -> int:
+        return self.page
+
+    def GetFirstVisibleLine(self) -> int:
+        return self.top
+
+    def SetFirstVisibleLine(self, row: int) -> None:
+        self.top = max(0, min(row, self.rows() - 1))  # Scintilla stops at the last row
+
+    def VisibleFromDocLine(self, line: int) -> int:
+        return sum(self.heights[:line])
+
+    def DocLineFromVisible(self, row: int) -> int:
+        if row >= self.rows():  # like Scintilla without folds: not clamped
+            return len(self.heights) + row - self.rows()
+        for line, h in enumerate(self.heights):
+            if row < h:
+                return line
+            row -= h
+        raise AssertionError
+
+    def WrapCount(self, line: int) -> int:
+        return max(self.heights[line], 1)
+
+    def GetLineVisible(self, line: int) -> bool:
+        return self.heights[line] > 0
+
+
+def test_scroll_to_line_top_center_bottom_and_by_rows(host: FakeHost) -> None:
+    rt = runtime(host)
+    ed = ScrollEditor([1] * 500, page=40)
+    v = view(rt, ed)  # type: ignore[arg-type]
+    assert v.page_lines() == 40
+    v.scroll_to_line(100)
+    assert v.visible_lines() == (100, 139)
+    v.scroll_to_line(100, at="center")
+    assert v.visible_lines() == (80, 119)
+    v.scroll_to_line(100, at="bottom")
+    assert v.visible_lines() == (61, 100)
+    v.scroll_to_line(3, at="bottom")  # near the start: the view stops at the first line
+    assert v.visible_lines() == (0, 39)
+    v.scroll_to_line(10_000)  # clamped to the last line
+    assert v.visible_lines() == (499, 499)
+    v.scroll_to_line(100)
+    v.scroll_lines(5)  # Ctrl-E
+    assert v.visible_lines()[0] == 105
+    v.scroll_lines(-1)  # Ctrl-Y
+    assert v.visible_lines()[0] == 104
+    v.scroll_lines(-1000)
+    assert v.visible_lines()[0] == 0
+    with pytest.raises(ValueError):
+        v.scroll_to_line(1, at="middle")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        v.scroll_to_line("1")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        v.scroll_lines(True)
+    ed.page = 0  # a window too small for a row
+    assert v.page_lines() == 1
+
+
+def test_scrolling_respects_folds_and_wrapping(host: FakeHost) -> None:
+    rt = runtime(host)
+    heights = [1] * 200
+    heights[10:20] = [0] * 10  # lines 10-19 inside a closed fold
+    heights[100] = 3  # line 100 wraps into 3 rows
+    ed = ScrollEditor(heights, page=40)
+    v = view(rt, ed)  # type: ignore[arg-type]
+    assert v.visible_lines() == (0, 49)  # rows 0-39: lines 0-9 and 20-49
+    assert v.shift_line(5, 10) == 25  # 10 rows down skips the fold
+    assert v.shift_line(25, -10) == 5
+    assert v.shift_line(99, 1) == 100 and v.shift_line(99, 3) == 100  # wrapped rows count
+    assert v.shift_line(99, 4) == 101
+    assert v.shift_line(5, -50) == 0 and v.shift_line(190, 50) == 199  # clamped
+    # zb on a wrapped line: its last row on the last row of the page
+    v.scroll_to_line(100, at="bottom")
+    row = ed.VisibleFromDocLine(100)
+    assert ed.top == row + 3 - 40
+    assert v.visible_lines()[1] == 100

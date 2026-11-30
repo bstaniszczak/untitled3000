@@ -82,9 +82,19 @@ minor versions may still change settings, commands and the plugin API.
     Handlers run in registration order, the first `True` wins; an exception is logged and
     the text inserted. New frozen dataclass `TextInput(view: View, text: str)`,
     `TextInputHandler = Callable[[TextInput], bool | None]`.
+  - Scrolling by lines (none of them moves the caret; `TypeError` for a non-int line /
+    count): `View.visible_lines() -> tuple[int, int]` (first and last document line on
+    screen, folds and wrapping respected); `View.scroll_to_line(line: int, *, at: ScrollAt
+    = "top") -> None` (`ScrollAt = Literal["top", "center", "bottom"]`: the line at the top,
+    its first row half a page down, or its last row on the last row; `line` clamped; a bad
+    `at` is a `ValueError`); `View.scroll_lines(n: int) -> None` (by `n` display rows,
+    negative = up); `View.page_lines() -> int` (display rows on screen, ≥ 1);
+    `View.shift_line(line: int, n: int) -> int` (the document line `n` display rows below /
+    above `line`'s first row, folded lines skipped, clamped).
   `PluginContext` and `View` gained abstract methods: a test double that subclasses them
   must implement `on_will_save` / `set_text` / `set_context` / `status_field` /
-  `set_caret` / `begin_undo_group` / `on_text_input`. Plugins supporting older editors check
+  `set_caret` / `begin_undo_group` / `on_text_input` / `visible_lines` /
+  `scroll_to_line` / `scroll_lines` / `page_lines` / `shift_line`. Plugins supporting older editors check
   `hasattr(ctx, "on_will_save")`.
 - Settings `plugins.save_participant_timeout_ms` (5000), `plugins.save_budget_ms` (10000),
   `plugins.save_close_budget_ms` (5000), `plugins.save_order` (`[]`).

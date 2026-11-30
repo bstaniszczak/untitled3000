@@ -29,8 +29,10 @@ on the GUI thread.
 :class:`WillSave`), :meth:`View.set_text`, context keys of your own
 (:meth:`PluginContext.set_context`), status bar fields
 (:meth:`PluginContext.status_field`), the caret style (:meth:`View.set_caret`), undo
-groups across events (:meth:`View.begin_undo_group`) and a hook for typed text
-(:meth:`PluginContext.on_text_input`). A plugin that also supports older editors checks
+groups across events (:meth:`View.begin_undo_group`), a hook for typed text
+(:meth:`PluginContext.on_text_input`) and scrolling by lines (:meth:`View.visible_lines`,
+:meth:`View.scroll_to_line`, :meth:`View.scroll_lines`, :meth:`View.page_lines`,
+:meth:`View.shift_line`). A plugin that also supports older editors checks
 ``hasattr(ctx, "on_will_save")`` (or :data:`VERSION`) before using them.
 """
 
@@ -64,6 +66,7 @@ __all__ = [
     "Region",
     "SaveParticipant",
     "SaveReason",
+    "ScrollAt",
     "Settings",
     "StatusField",
     "Subscriptions",
@@ -86,6 +89,7 @@ type EventName = Literal[
 type HighlightStyle = Literal["box", "underline", "squiggle", "fill", "text"]
 type SaveReason = Literal["manual", "auto", "close"]
 type CaretStyle = Literal["line", "block"]
+type ScrollAt = Literal["top", "center", "bottom"]
 type ContextValue = bool | int | float | str
 """A context key's value (:meth:`PluginContext.set_context`) — what ``when`` compares."""
 
@@ -320,6 +324,41 @@ class View(abc.ABC):
         Per view: set it for each view you handle (new tabs start with the line caret).
         What you change is **restored** when your plugin stops. A bad ``style`` raises
         ``ValueError``, a non-bool ``overtype`` ``TypeError``. Added in API 1.1.0."""
+
+    # scrolling (API 1.1.0): "lines" are document lines; a wrapped line takes several
+    # display rows on screen, the lines of a closed fold none
+    @abc.abstractmethod
+    def visible_lines(self) -> tuple[int, int]:
+        """The first and last **document** line on screen (0-based; a line counts when one
+        of its display rows is fully shown). Folds and wrapping are respected: lines inside
+        a closed fold are skipped, a wrapped line may be cut at the top. Added in API
+        1.1.0."""
+
+    @abc.abstractmethod
+    def scroll_to_line(self, line: int, *, at: ScrollAt = "top") -> None:
+        """Scroll so that document ``line`` shows at the ``"top"`` of the view, in the
+        ``"center"`` (its first display row half a page from the top) or at the
+        ``"bottom"`` (its last display row on the last row) — Vim's ``zt`` / ``zz`` / ``zb``.
+        The caret does not move; ``line`` is clamped to the text. Near the start of the text
+        the view stops at the first line. A bad ``at`` raises ``ValueError``. Added in API
+        1.1.0."""
+
+    @abc.abstractmethod
+    def scroll_lines(self, n: int) -> None:
+        """Scroll by ``n`` **display rows** (negative: up) — Vim's Ctrl-E / Ctrl-Y; the caret
+        does not move (keep it on screen with :meth:`visible_lines`). Added in API 1.1.0."""
+
+    @abc.abstractmethod
+    def page_lines(self) -> int:
+        """How many display rows the view shows at once (at least 1) — the size of a page
+        for Ctrl-F / Ctrl-B (a page) and Ctrl-D / Ctrl-U (half a page). Added in API 1.1.0."""
+
+    @abc.abstractmethod
+    def shift_line(self, line: int, n: int) -> int:
+        """The document line ``n`` display rows below (negative: above) the first display
+        row of ``line``: wrapped rows count, lines inside closed folds are skipped; clamped
+        to the text. Where Ctrl-D moves the caret after ``scroll_lines(n)``. Added in API
+        1.1.0."""
 
     # decorations: keyed by your own names; a plugin's decorations vanish when it is disabled
     @abc.abstractmethod

@@ -1,7 +1,7 @@
 """Plugin API 1.1.0 additions in the real editor, through a plugin's runtime (the built-in
 ``line_tools`` plugin's ``ctx``): context keys (``ctx.set_context``), status bar fields
 (``ctx.status_field``), the caret (``View.set_caret``), undo groups (``View.begin_undo_group``),
-the typed-text hook (``ctx.on_text_input``).
+the typed-text hook (``ctx.on_text_input``), scrolling (``View.scroll_to_line`` …).
 
 The fixture plugin using all of them through its manifest (key bindings gated by its own
 context keys): ``test_plugin_modal.py``."""
@@ -284,3 +284,39 @@ def test_text_input_hooks_run_in_order_and_errors_insert_the_text(
     assert calls == ["boom", "takes"]
     type_char(ed, "b")
     assert calls == ["boom", "takes", "takes"]
+
+
+# -- scrolling -----------------------------------------------------------------------------------
+def test_scroll_by_document_lines_and_display_rows(rt: Any, u3k: Any) -> None:
+    import wx.stc as stc
+
+    ed = u3k.new_file()
+    ed.SetWrapMode(stc.STC_WRAP_NONE)
+    ed.SetText("\n".join(f"line {i}" for i in range(500)))
+    pump(lambda: False, timeout=0.05)  # laid out
+    view = rt.view(ed)
+    page = view.page_lines()
+    assert 1 <= page < 150
+    view.scroll_to_line(200)  # zt
+    assert view.visible_lines() == (200, 200 + page - 1)
+    view.scroll_to_line(200, at="center")  # zz
+    assert view.visible_lines()[0] == 200 - page // 2
+    view.scroll_to_line(200, at="bottom")  # zb
+    first, last = view.visible_lines()
+    assert last == 200 and first == 200 - page + 1
+    view.scroll_lines(3)  # Ctrl-E
+    assert view.visible_lines()[0] == first + 3
+    view.scroll_lines(-1000)  # Ctrl-Y past the start
+    assert view.visible_lines()[0] == 0
+    assert ed.GetCurrentPos() == 0  # the caret never moved
+    view.scroll_to_line(9999)  # clamped to the last line
+    assert view.visible_lines()[0] == 499
+    # a closed fold: its lines take no display rows
+    ed.HideLines(10, 19)
+    assert view.shift_line(5, 10) == 25
+    view.scroll_to_line(0)
+    assert view.visible_lines() == (0, page - 1 if page <= 10 else page + 9)
+    ed.ShowLines(10, 19)
+    assert view.shift_line(5, 10) == 15
+    with pytest.raises(ValueError):
+        view.scroll_to_line(1, at="middle")

@@ -168,6 +168,9 @@ the differing parts replaced — carets, selections, folds and scroll stay);
 off for this view; restored when your plugin stops);
 `begin_undo_group() -> Disposable` (1.1.0: one undo step across events until you dispose of
 the handle — [below](#undo-groups-across-events-api-110));
+scrolling (1.1.0, [below](#scrolling-by-lines-api-110)): `visible_lines() -> (first, last)`,
+`scroll_to_line(line, *, at="top"|"center"|"bottom")`, `scroll_lines(n)`, `page_lines()`,
+`shift_line(line, n) -> line`;
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
 `clear_decorations(key=None)`.
@@ -177,7 +180,8 @@ payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
 (`debug/info/warning/error/exception`), `WillSave(view, path, text, syntax, reason,
 project_root)` (1.1.0), the types `SaveReason` (`"manual"` / `"auto"` / `"close"`) and
 `SaveParticipant`; 1.1.0 also: `StatusField`, `TextInput(view, text)`, `TextInputHandler`,
-`ContextValue` (bool / number / string), `CaretStyle` (`"line"` / `"block"`).
+`ContextValue` (bool / number / string), `CaretStyle` (`"line"` / `"block"`), `ScrollAt`
+(`"top"` / `"center"` / `"bottom"`).
 
 ### Rules worth knowing
 
@@ -415,6 +419,31 @@ ctx.on_text_input(typed, when="vim.on")
   Plugins log and the character is inserted.
 - If you can name the key, prefer a key binding (it shows in menus and the key reference).
 
+### Scrolling by lines (API 1.1.0)
+
+Lines in the API are **document lines**. On screen a wrapped line takes several **display
+rows** and the lines of a closed fold take none, so scrolling speaks rows where it has to:
+
+| Method | |
+|---|---|
+| `view.visible_lines() -> (first, last)` | the first and last document line on screen |
+| `view.scroll_to_line(line, *, at="top")` | `line` at the top / in the `"center"` / at the `"bottom"` (its last row on the last row) — Vim's `zt` / `zz` / `zb` |
+| `view.scroll_lines(n)` | scroll by `n` display rows, negative = up — Ctrl-E / Ctrl-Y |
+| `view.page_lines() -> int` | display rows the view shows at once (≥ 1) |
+| `view.shift_line(line, n) -> int` | the document line `n` display rows below (above) `line`'s first row, folds skipped, clamped |
+
+None of them moves the caret. Ctrl-D (half a page down, the cursor moving as far as the
+text) needs the last two — the page size and the row arithmetic across folds and wraps:
+
+```python
+def half_page_down(view: api.View, cursor_line: int, count: int = 1) -> int:
+    delta = count * max(view.page_lines() // 2, 1)
+    target = view.shift_line(cursor_line, delta)   # independent of the scroll position
+    view.scroll_lines(delta)
+    first, last = view.visible_lines()
+    return min(max(target, first), last)           # the line to put the cursor on
+```
+
 ### From editor internals to API 1.1 (the Vim plugin's shim)
 
 Before 1.1 the [Vim plugin](https://github.com/mstaniszczak/untitled3000-plugins/tree/main/vim)
@@ -431,7 +460,10 @@ of those uses has an API now (editor 0.3.0, `"min_editor_version": "0.3.0"`):
 | `begin_undo_group(view)` / `end_undo_group(view)` + the `insert_group` set | an insert session = one undo step | `groups[view.id] = view.begin_undo_group()` on entering insert mode, `groups.pop(view.id).dispose()` on leaving it; groups still open are ended when the plugin stops |
 | `install_key_guards(…)`: the **macOS Control** part (`RawControlDown` → `MetaDown`) | Control+R arrived as a plain `r` | **nothing**: since editor 0.2.3 the physical Control key is `super` on macOS (`ui/keys.py`), so the `super+…` bindings match by themselves |
 | `install_key_guards(…)`: the **EVT_CHAR** part (`blocks_typing`, `on_text`) | Option / AltGr letters and dead keys typed in normal mode were inserted; the command line, a search and `f` / `t` / `r` need them | one `ctx.on_text_input(handler, when="vim.on")` for all views: `handler(inp)` feeds `inp.text` to the engine of `inp.view.id` and returns `True` when the engine took it, else `True` outside insert mode (swallowed) and `False` in insert mode |
-| `visible_lines(view)`, `scroll(view, kind, n, line)` | `zt` / `zz` / `zb`, Ctrl-E / Y / D / U / F / B | not in API 1.1 — still editor internals |
+| `visible_lines(view)` | the lines on screen (keeping the cursor there) | `view.visible_lines()` |
+| `scroll(view, "top" / "center" / "bottom", n, line)` | `zt` / `zz` / `zb` | `view.scroll_to_line(line, at="top" / "center" / "bottom")`; the cursor stays on `line`. (`zb` puts a wrapped line's *last* row at the bottom; the shim put its first row there.) |
+| `scroll(view, "lines", n, line)` | Ctrl-E / Ctrl-Y | `view.scroll_lines(n)` (negative: up), then keep the cursor on screen: `first, last = view.visible_lines()`, `min(max(line, first), last)` |
+| `scroll(view, "half" / "page", n, line)` | Ctrl-D / U (half a page), Ctrl-F / B (a page minus 2) | `page = view.page_lines()`, `delta = n * max(page // 2, 1)` (or `max(page - 2, 1)`), `target = view.shift_line(line, delta)`, `view.scroll_lines(delta)`, then clamp `target` to `view.visible_lines()` — see [scrolling](#scrolling-by-lines-api-110) |
 | `diagnostics(…)`, `watch_raw_keys(…)`, `GUARD_LOG` | *Vim: Diagnose*, `debug_keys` | not in the API (diagnostics of editor internals); keep them optional or report the plugin's own state |
 
 ## Imports (v1)
@@ -549,7 +581,11 @@ untitled3000-plugins/
   `PluginUI.text_input` → the hooks in order, each behind its compiled `when`. Caret and undo
   groups: `WxView.set_caret` / `begin_undo_group`; the runtime remembers each view's caret
   style + overtype before its first change and the open group handles, and restores / ends
-  them in `dispose` (after the subscriptions).
+  them in `dispose` (after the subscriptions). Scrolling: `WxView.visible_lines` /
+  `scroll_to_line` / `scroll_lines` / `page_lines` / `shift_line` over Scintilla's display
+  rows (`GetFirstVisibleLine`, `LinesOnScreen`, `DocLineFromVisible`, `VisibleFromDocLine`,
+  `WrapCount`, `SetFirstVisibleLine`); the arithmetic (`zt` / `zz` / `zb` rows, clamping)
+  is the pure `core/view_scroll.py` (vectors `tests/vectors/view_scroll/`).
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.

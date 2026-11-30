@@ -27,6 +27,7 @@ from untitled3000 import api
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.commands import CommandContext as CoreContext
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.view_scroll import SCROLL_AT, clamp_line, first_row_for
 from untitled3000.ui.plugins import decor
 
 if TYPE_CHECKING:
@@ -49,6 +50,12 @@ def to_byte(ed: EditorView, pos: int) -> int:
 def to_char(ed: EditorView, byte: int) -> int:
     byte = max(0, min(byte, ed.GetLength()))
     return ed.CountCharacters(0, byte)
+
+
+def _int(what: str, value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{what} must be an int, not {type(value).__name__}")
+    return value
 
 
 def _region(r: api.Region | tuple[int, int]) -> tuple[int, int]:
@@ -158,6 +165,37 @@ class WxView(api.View):
         if not isinstance(text, str):
             raise TypeError(f"set_text needs a str, not {type(text).__name__}")
         return self.editor.replace_all_text(text, minimal=minimal)
+
+    # -- scrolling (display rows ↔ document lines: Scintilla's contraction state) ----------
+    def visible_lines(self) -> tuple[int, int]:
+        ed = self.editor
+        count = ed.GetLineCount()
+        top = ed.GetFirstVisibleLine()
+        first = clamp_line(ed.DocLineFromVisible(top), count)
+        last = clamp_line(ed.DocLineFromVisible(top + self.page_lines() - 1), count)
+        return first, max(first, last)
+
+    def scroll_to_line(self, line: int, *, at: api.ScrollAt = "top") -> None:
+        if at not in SCROLL_AT:
+            raise ValueError(f'at must be "top", "center" or "bottom", not {at!r}')
+        ed = self.editor
+        line = clamp_line(_int("line", line), ed.GetLineCount())
+        rows = ed.WrapCount(line) if ed.GetLineVisible(line) else 1
+        row = ed.VisibleFromDocLine(line)
+        ed.SetFirstVisibleLine(first_row_for(row, rows, self.page_lines(), at))
+
+    def scroll_lines(self, n: int) -> None:
+        ed = self.editor
+        ed.SetFirstVisibleLine(max(ed.GetFirstVisibleLine() + _int("n", n), 0))
+
+    def page_lines(self) -> int:
+        return max(self.editor.LinesOnScreen(), 1)
+
+    def shift_line(self, line: int, n: int) -> int:
+        ed = self.editor
+        count = ed.GetLineCount()
+        row = ed.VisibleFromDocLine(clamp_line(_int("line", line), count)) + _int("n", n)
+        return clamp_line(ed.DocLineFromVisible(max(row, 0)), count)
 
     def begin_undo_group(self) -> Disposable:
         ed = self.editor

@@ -826,6 +826,24 @@ def plugin_context_keys(inp: dict[str, Any]) -> Any:
     return store.keys(inp["view"])
 
 
+# ------------------------------------------------------------------------------ view_scroll
+
+
+def view_scroll_first_row(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_scroll import first_row_for
+
+    try:
+        return first_row_for(inp["row"], inp["rows"], inp["page"], inp["at"])
+    except ValueError:
+        return {"error": "bad_at"}
+
+
+def view_scroll_clamp_line(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.view_scroll import clamp_line
+
+    return clamp_line(inp["line"], inp["count"])
+
+
 ADAPTERS: dict[str, Adapter] = {
     "patch_lines/map": patch_lines_map,
     "patch_lines/selection": patch_lines_selection,
@@ -889,6 +907,8 @@ ADAPTERS: dict[str, Adapter] = {
     "save_participants/save_order": save_participants_save_order,
     "plugin_context/check": plugin_context_check,
     "plugin_context/keys": plugin_context_keys,
+    "view_scroll/first_row": view_scroll_first_row,
+    "view_scroll/clamp_line": view_scroll_clamp_line,
 }
 
 
