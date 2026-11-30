@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-11-30
+
 ### Fixed
 - **`"claude": {"config_dir": …}` in `.untitled/project.json`** no longer gets a wrong
   "did you mean `settings.claude`" from the settings check: `config_dir` is read there. Other
