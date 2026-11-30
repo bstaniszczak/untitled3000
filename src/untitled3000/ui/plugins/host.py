@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     from untitled3000 import api
     from untitled3000.api import SaveReason
     from untitled3000.core.save_participants import SaveLimits
+    from untitled3000.services.secrets import SecretService
     from untitled3000.ui.app import Application
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.plugins.envs import PluginEnvsUI
@@ -143,6 +144,7 @@ class PluginHost:
         self.started = False
         self._manager: PluginManagerUI | None = None
         self._envs: PluginEnvsUI | None = None
+        self._secrets: SecretService | None = None
         self._resume: set[str] = set()  # were running before their environment went missing
         from untitled3000.ui.plugins.plugin_ui import PluginUI
 
@@ -165,6 +167,16 @@ class PluginHost:
 
             self._envs = PluginEnvsUI(self)
         return self._envs
+
+    @property
+    def secrets(self) -> SecretService:
+        """The plugins' secrets in the OS credential store (``ctx.secrets``, API 1.2.0;
+        created on first use)."""
+        if self._secrets is None:
+            from untitled3000.ui.plugins.secrets import make_service
+
+            self._secrets = make_service(self)
+        return self._secrets
 
     # == startup =================================================================================
     def start(self, *, defer: bool = True) -> None:

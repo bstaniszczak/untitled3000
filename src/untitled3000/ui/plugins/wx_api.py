@@ -590,6 +590,7 @@ class PluginRuntime(api.PluginContext):
         self._site_paths: list[str] = []  # sys.path entries of its environment
         self._carets: list[tuple[EditorView, int, bool]] = []  # (view, style, overtype) before
         self._undo_groups: list[Disposable] = []  # View.begin_undo_group handles still open
+        self._secrets: api.Secrets | None = None  # ctx.secrets (API 1.2)
 
     # -- PluginContext ---------------------------------------------------------------------
     @property
@@ -753,6 +754,15 @@ class PluginRuntime(api.PluginContext):
         pred = compile_when(when) if when else None  # WhenError is a ValueError
         hook = _TextInputHook(self, handler, pred)
         return self.subscriptions.add(self.host.ui.add_text_hook(hook))
+
+    # -- API 1.2: secrets
+    @property
+    def secrets(self) -> api.Secrets:
+        if self._secrets is None:
+            from untitled3000.ui.plugins.secrets import for_runtime
+
+            self._secrets = for_runtime(self)  # made on first use
+        return self._secrets
 
     # -- editor side -------------------------------------------------------------------------
     def add_site_packages(self, info: EnvInfo) -> None:
