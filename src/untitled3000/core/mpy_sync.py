@@ -25,6 +25,7 @@ from typing import Literal
 
 from untitled3000.core import mpy_paths
 from untitled3000.core.ignore import IgnoreRules
+from untitled3000.core.paths import human_size as _human_size
 
 type SyncAction = Literal["upload", "unchanged", "delete", "keep", "conflict"]
 type CompareMode = Literal["sha256", "size"]
@@ -127,12 +128,7 @@ class SyncPlan:
 
 
 def human_size(n: int) -> str:
-    size = float(n)
-    for unit in ("B", "KB", "MB"):
-        if size < 1024 or unit == "MB":
-            return f"{n} B" if unit == "B" else f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{n} B"  # unreachable
+    return _human_size(n, binary=True)
 
 
 def make_rules(

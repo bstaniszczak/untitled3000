@@ -214,6 +214,32 @@ def path_key(path: str | os.PathLike[str], *, case_insensitive: bool = IS_WINDOW
     return s.casefold() if case_insensitive else s
 
 
+def human_size(n: int, *, binary: bool = False) -> str:
+    """``n`` bytes for a label: ``53.5 MB`` (powers of 1000, ``2 kB``, ``2.50 GB``) or, with
+    ``binary``, powers of 1024 (``5 B``, ``2.0 KB``, ``3.0 MB``)."""
+    if binary:
+        size = float(n)
+        for unit in ("B", "KB", "MB"):
+            if size < 1024 or unit == "MB":
+                return f"{n} B" if unit == "B" else f"{size:.1f} {unit}"
+            size /= 1024
+    if n < 1000 * 1000:
+        return f"{n / 1000:.0f} kB"
+    if n < 1000 * 1000 * 1000:
+        return f"{n / 1e6:.1f} MB"
+    return f"{n / 1e9:.2f} GB"
+
+
+def key_inside(key: str, root_key: str) -> bool:
+    """``key`` is ``root_key`` or below it (both :func:`path_key` values)."""
+    return key == root_key or key.startswith(root_key.rstrip(r"\/") + os.sep)
+
+
+def is_inside(path: str | os.PathLike[str], folder: str | os.PathLike[str]) -> bool:
+    """``path`` is ``folder`` or lies below it (lexically; case-insensitive on Windows)."""
+    return key_inside(path_key(path), path_key(folder))
+
+
 def is_broad_folder(
     folder: str | os.PathLike[str], home: str | os.PathLike[str] | None = None
 ) -> bool:
@@ -355,6 +381,46 @@ def safe_join(root: str | os.PathLike[str], rel: str, *, windows: bool = IS_WIND
     if parts is None:
         return None
     return Path(root).joinpath(*parts)
+
+
+def is_windows_path(p: str) -> bool:
+    r"""``p`` is spelled like a Windows path: a drive (``C:``) or a UNC / device path
+    (``\host``, ``//host``). Decides which rules a path from another system follows."""
+    return (len(p) >= 2 and p[1] == ":") or p.startswith(("\\\\", "//"))
+
+
+def rel_under(
+    path: str,
+    root: str,
+    *,
+    windows: bool | None = None,
+    case_sensitive: bool | None = None,
+) -> str | None:
+    r"""``path`` relative to ``root`` with ``/`` separators (``""`` = the root itself),
+    ``None`` when ``path`` is not inside it. Both are normalised first (``..`` resolved) and
+    compared name by name, so ``/ab`` is not under ``/a``. ``windows`` picks the rules (default:
+    :func:`is_windows_path` of either argument); ``case_sensitive`` defaults to False for
+    Windows paths and True for POSIX ones. WSL UNC paths are compared by distribution (case
+    insensitive) and Linux path. Purely lexical: no file system access."""
+    wp, wr = wsl_parts(path), wsl_parts(root)
+    if wp is not None or wr is not None:
+        if wp is None or wr is None or wp[0].casefold() != wr[0].casefold():
+            return None
+        return rel_under(wp[1], wr[1], windows=False, case_sensitive=case_sensitive)
+    if windows is None:
+        windows = is_windows_path(root) or is_windows_path(path)
+    mod, sep = (ntpath, "\\") if windows else (posixpath, "/")
+    fold = not (case_sensitive if case_sensitive is not None else not windows)
+    p_parts = mod.normpath(path).split(sep)
+    r_parts = mod.normpath(root).rstrip(sep).split(sep)
+    if len(p_parts) < len(r_parts):
+        return None
+    # name by name: casefold() may change a name's length ("Straße" -> "strasse")
+    for a, b in zip(p_parts, r_parts, strict=False):
+        if (a.casefold() != b.casefold()) if fold else (a != b):
+            return None
+    rest = p_parts[len(r_parts) :]
+    return "/".join(rest) if rest != [""] else ""
 
 
 def foreign_unc(path: str | os.PathLike[str], *, windows: bool = IS_WINDOWS) -> bool:

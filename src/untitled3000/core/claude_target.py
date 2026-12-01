@@ -95,7 +95,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from untitled3000.core.disposable import Disposable
-from untitled3000.core.paths import normalize_path, path_key, wsl_parts, wsl_path
+from untitled3000.core.paths import normalize_path, path_key, rel_under, wsl_parts, wsl_path
 from untitled3000.core.wsl import WSL_EXE_ENV
 from untitled3000.platform import IS_WINDOWS
 
@@ -886,5 +886,4 @@ def mention_ref(
 
 
 def _inside(path: str, folder: str, mod: Any) -> bool:
-    p, f = mod.normcase(mod.normpath(path)), mod.normcase(mod.normpath(folder))
-    return p == f or p.startswith(f.rstrip(mod.sep) + mod.sep)
+    return rel_under(path, folder, windows=mod is ntpath) is not None

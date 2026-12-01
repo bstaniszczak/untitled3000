@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from untitled3000.core.docker import ComposeProject, ComposeService
-from untitled3000.core.paths import path_key, safe_join, windows_safe
+from untitled3000.core.paths import human_size, path_key, rel_under, safe_join, windows_safe
 
 CACHE_DIR_NAME = "docker-sitepackages"
 MANIFEST_FILE = "manifest.json"
@@ -185,10 +185,7 @@ def parse_facts(text: str | bytes) -> InterpreterFacts:
 
 def under(path: str, root: str) -> bool:
     """POSIX ``path`` is ``root`` or inside it (container paths)."""
-    path, root = posixpath.normpath(path), posixpath.normpath(root)
-    if root == "/":
-        return path.startswith("/")
-    return path == root or path.startswith(root + "/")
+    return rel_under(path, root, windows=False) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -583,14 +580,6 @@ def tar_target(name: str, *, windows: bool, strip: int = 1) -> tuple[str, ...] |
 
 
 # ------------------------------------------------------------------------------ describing
-def human_size(n: int) -> str:
-    if n < 1000 * 1000:
-        return f"{n / 1000:.0f} kB"
-    if n < 1000 * 1000 * 1000:
-        return f"{n / 1e6:.1f} MB"
-    return f"{n / 1e9:.2f} GB"
-
-
 def when(ts: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else "?"
 

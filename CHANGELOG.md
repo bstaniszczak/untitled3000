@@ -133,6 +133,11 @@ minor versions may still change settings, commands and the plugin API.
   settings read just their own key.
 
 ### Fixed
+- **One "is this path inside that folder" rule.** Provider / watch globs matched against the
+  project folder cut the relative path at the wrong place when the folder name changed
+  length under case folding (`Straße` / `STRASSE`), and a watch whose base was `/` matched
+  nothing; Docker path mapping now also treats `//host/share` as a Windows path. All the
+  folder checks share `core/paths.py` (`rel_under`, `is_inside`, `is_windows_path`).
 - **`ctx.settings.get` returns a copy.** Changing the list or object it returned (for
   example `get("editor.rulers").append(...)`) used to change that setting for the whole
   process; lists and objects are now deep copies.

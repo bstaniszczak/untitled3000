@@ -31,7 +31,6 @@ entries carry ``target`` (int), ``published`` (str), ``protocol`` and an optiona
 from __future__ import annotations
 
 import json
-import ntpath
 import os
 import posixpath
 import re
@@ -41,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from untitled3000.core.claude_target import PathMapper, PathNotMappable
-from untitled3000.core.paths import safe_join, wsl_parts
+from untitled3000.core.paths import is_windows_path, rel_under, safe_join, wsl_parts
 from untitled3000.core.wsl import wsl_command
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
@@ -463,7 +462,7 @@ def cli_path(path: str, place: DockerPlace, *, home: str | None = None) -> str:
                     f"{p}: ~ is unknown for a project outside /home/<user> — use an absolute path"
                 )
             return posixpath.normpath(base + "/" + p[2:].replace("\\", "/"))
-        if wsl_parts(p) is not None or _is_windows_path(p):
+        if wsl_parts(p) is not None or is_windows_path(p):
             try:
                 return place.host_mapper.to_target(p)
             except PathNotMappable as e:
@@ -658,27 +657,10 @@ def docker_argv(
 
 
 # ------------------------------------------------------------------------------ mapping
-def _is_windows_path(p: str) -> bool:
-    return (len(p) >= 2 and p[1] == ":") or p.startswith("\\\\")
-
-
 def _split_under(path: str, root: str) -> str | None:
     """``path`` relative to ``root`` ("" = the root itself) in the CLI's spelling, ``None``
     when ``path`` is not inside ``root``. Windows paths compare case-insensitively."""
-    if _is_windows_path(root):
-        norm_p, norm_r = ntpath.normpath(path), ntpath.normpath(root).rstrip("\\")
-        key_p, key_r = ntpath.normcase(norm_p), ntpath.normcase(norm_r)
-        if key_p == key_r:
-            return ""
-        if key_p.startswith(key_r + "\\"):
-            return norm_p[len(norm_r) + 1 :].replace("\\", "/")
-        return None
-    norm_p, norm_r = posixpath.normpath(path), posixpath.normpath(root).rstrip("/")
-    if norm_p == (norm_r or "/"):
-        return ""
-    if norm_p.startswith(norm_r + "/"):
-        return norm_p[len(norm_r) + 1 :]
-    return None
+    return rel_under(path, root, windows=is_windows_path(root))
 
 
 @dataclass(frozen=True, slots=True)

@@ -291,3 +291,48 @@ def test_find_project_folder_never_inside_libraries(tmp_path: Path, rel: str) ->
     (folder / "package.json").write_text("{}")
     (folder / "Cargo.toml").write_text("")
     assert find_project_folder(folder, home=home) is None
+
+
+def test_rel_under_posix_windows_and_wsl() -> None:
+    from untitled3000.core.paths import is_windows_path, rel_under
+
+    assert rel_under("/a/b/c", "/a") == "b/c"
+    assert rel_under("/a", "/a/") == ""
+    assert rel_under("/ab", "/a") is None  # a name prefix is not a folder
+    assert rel_under("/a/../b", "/a") is None
+    assert rel_under("/x/y", "/") == "x/y" and rel_under("/", "/") == ""
+    assert rel_under("/A/b", "/a") is None  # POSIX: case-sensitive
+    assert rel_under("/A/b", "/a", case_sensitive=False) == "b"
+    assert rel_under(r"C:\Work\p\x.py", "c:/work/P") == "x.py"
+    assert rel_under(r"C:\Workshop", r"C:\Work") is None
+    assert rel_under(r"C:\x", "C:\\") == "x"
+    assert rel_under(r"\\host\s\a", r"\\host\s") == "a"
+    assert rel_under(r"\\wsl$\Ubuntu\home\me\f", "//wsl.localhost/ubuntu/home") == "me/f"
+    assert rel_under(r"\\wsl$\Debian\home", r"\\wsl$\Ubuntu\home") is None
+    assert rel_under(r"C:\x", "/x") is None
+    assert is_windows_path(r"C:\x") and is_windows_path("//h/s") and is_windows_path(r"\\h\s")
+    assert not is_windows_path("/x") and not is_windows_path("x")
+
+
+def test_rel_under_folds_case_name_by_name() -> None:
+    from untitled3000.core.paths import rel_under
+
+    # casefold() changes the length of "Straße"; the remainder must still be cut right
+    assert rel_under("/p/Straße/sub/f", "/p/STRASSE", case_sensitive=False) == "sub/f"
+
+
+def test_human_size_decimal_and_binary() -> None:
+    from untitled3000.core.paths import human_size
+
+    assert human_size(1500) == "2 kB" and human_size(53_500_000) == "53.5 MB"
+    assert human_size(2_500_000_000) == "2.50 GB"
+    assert human_size(5, binary=True) == "5 B" and human_size(2048, binary=True) == "2.0 KB"
+
+
+def test_providers_relative_with_expanding_casefold() -> None:
+    from untitled3000.core.providers import Selector, selector_matches
+
+    sel = Selector(None, ("src/*.py",))
+    assert selector_matches(
+        sel, syntax="python", path="/p/Straße/src/a.py", root="/p/STRASSE", case_sensitive=False
+    )

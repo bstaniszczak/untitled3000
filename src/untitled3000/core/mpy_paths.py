@@ -17,7 +17,7 @@ import posixpath
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from untitled3000.core.paths import safe_join
+from untitled3000.core.paths import rel_under, safe_join
 
 PSEUDO_FILES = frozenset({"<stdin>", "<string>", "<input>"})
 
@@ -47,14 +47,7 @@ def join(*parts: str) -> str:
 def relative_to(path: str, root: str) -> str | None:
     """``path`` relative to board directory ``root`` (``""`` for the root itself), or None
     when it is outside."""
-    path, root = normpath(path), normpath(root)
-    if root == "/":
-        return path.lstrip("/")
-    if path == root:
-        return ""
-    if path.startswith(root + "/"):
-        return path[len(root) + 1 :]
-    return None
+    return rel_under(normpath(path), normpath(root), windows=False)
 
 
 def parent(path: str) -> str:

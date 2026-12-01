@@ -31,6 +31,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from untitled3000.core.globs import compile_glob
+from untitled3000.core.paths import rel_under
 
 HOVER_TIMEOUT_S = 1.0
 DEFINITION_TIMEOUT_S = 2.0
@@ -69,15 +70,15 @@ def make_selector(syntaxes: Any = None, globs: Any = None) -> Selector:
 
 
 def _relative(path: str, root: str | None, case_sensitive: bool) -> str | None:
-    if not root:
+    if not root or not root.replace("\\", "/").strip("/"):
         return None
-    root = root.replace("\\", "/").rstrip("/")
-    if not root:
-        return None
-    a, b = (path, root) if case_sensitive else (path.casefold(), root.casefold())
-    if a.startswith(b + "/"):
-        return path[len(root) + 1 :]
-    return None
+    rel = rel_under(
+        path.replace("\\", "/"),
+        root.replace("\\", "/"),
+        windows=False,
+        case_sensitive=case_sensitive,
+    )
+    return rel or None  # the root itself is not a file inside it
 
 
 def selector_matches(
