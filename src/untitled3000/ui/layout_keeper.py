@@ -46,6 +46,19 @@ class LayoutKeeper:
         self._timer = wx.Timer(frame)
         frame.Bind(wx.EVT_TIMER, self._on_tick, self._timer)
         self._timer.Start(TICK_MS)
+        # a layout only changes while the user works in this window: no ticks while it is in
+        # the background (the first tick after re-activation catches a change made just before)
+        frame.Bind(wx.EVT_ACTIVATE, self._on_activate)
+
+    def _on_activate(self, evt: wx.ActivateEvent) -> None:
+        evt.Skip()
+        if not self.frame:
+            return
+        if evt.GetActive():
+            if not self._timer.IsRunning():
+                self._timer.Start(TICK_MS)
+        elif self._timer.IsRunning():
+            self._timer.Stop()
 
     def baseline(self) -> None:
         """The current layout counts as saved (just loaded / restored / switched)."""
