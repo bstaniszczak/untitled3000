@@ -186,6 +186,7 @@ class LspHub:
                 sink,
                 change_debounce=debounce,
                 request_timeout=timeout,
+                trusted=self.app.trust.is_trusted(root),
             )
             proj = ProjectLsp(root, manager)
             holder.append(proj)
@@ -193,6 +194,12 @@ class LspHub:
             for name, (language, tree) in self._overlays.get(key, {}).items():
                 manager.set_overlay(name, tree, language=language)
         return proj
+
+    def trust_changed(self) -> None:
+        """A folder was trusted / is no longer: servers of the projects whose trust changed
+        start again (a no-op for the others)."""
+        for proj in self.projects.values():
+            proj.manager.set_trusted(self.app.trust.is_trusted(proj.root))
 
     def set_overlay(
         self,

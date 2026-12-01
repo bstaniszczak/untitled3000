@@ -4,7 +4,7 @@
 
 1. the project's virtual environment: ``<root>/.venv`` then ``<root>/venv``
    (``Scripts`` on Windows, ``bin`` elsewhere) — a project pins its own ruff/basedpyright;
-2. ``PATH`` (``shutil.which``);
+2. ``PATH`` (:func:`untitled3000.core.programs.which`: never the current directory);
 3. the programs **bundled** with an installed build (:mod:`untitled3000.core.bundled`):
    ``ruff`` and ``basedpyright-langserver`` (run as ``<bundle>/node <bundle>/basedpyright/
    langserver.index.js``) — so Python works right after installing; never when running from
@@ -16,6 +16,12 @@
 
 A path with a directory part is used as is (relative paths are relative to the project) —
 a configured absolute command is never replaced by a bundled one.
+
+**Untrusted folders** (``trusted=False``, :mod:`untitled3000.core.trust`): the project's
+``.venv`` / ``venv`` is not searched, a relative command (inside the project) is not used,
+and Python servers are given an interpreter the project did not choose (``PATH``, else the
+bundled one) — never the project's. ``PATH`` lookups never search the current directory
+(:func:`untitled3000.core.programs.which`).
 
 Python servers get an interpreter: when ``<root>/.venv`` (or ``venv``) has one and the
 spec's settings do not set ``python.pythonPath`` themselves, it is added there — that is the
@@ -41,14 +47,13 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from untitled3000.core import bundled, cpp, toolchain
+from untitled3000.core import bundled, cpp, programs, toolchain
 from untitled3000.services.lsp.capabilities import FEATURES
 
 log = logging.getLogger(__name__)
@@ -99,7 +104,11 @@ def find_venv(root: Path) -> Path | None:
     return None
 
 
-def venv_python(root: Path) -> Path | None:
+def venv_python(root: Path, *, trusted: bool = True) -> Path | None:
+    """The interpreter of the project's ``.venv`` / ``venv``; None without one, or when the
+    folder is not ``trusted``."""
+    if not trusted:
+        return None
     venv = find_venv(root)
     if venv is None:
         return None
@@ -117,7 +126,7 @@ def path_python(search_path: str | None = None) -> str | None:
         if not d or (IS_WINDOWS and "windowsapps" in d.lower()):
             continue
         for n in names:
-            found = shutil.which(n, path=d)
+            found = programs.which(n, path=d)
             if found:
                 return found
     return None
@@ -137,28 +146,33 @@ def resolve_command(
     *,
     search_path: str | None = None,
     tools: Path | None = None,
+    trusted: bool = False,
 ) -> list[str] | None:
-    """``argv`` with ``argv[0]`` resolved to an executable (a bundled program may need more
-    than one word: ``[node, script]``), or ``None`` if not found.
+    """``argv`` with ``argv[0]`` resolved to an absolute executable (a bundled program may
+    need more than one word: ``[node, script]``), or ``None`` if not found.
 
-    ``search_path`` overrides ``PATH``, ``tools`` the bundle folder (tests)."""
+    ``trusted``: the project folder is trusted — only then its virtual environment and
+    commands relative to it are used. ``search_path`` overrides ``PATH``, ``tools`` the
+    bundle folder (tests)."""
     if not argv:
         return None
     exe, rest = argv[0], list(argv[1:])
     if os.path.dirname(exe):
-        p = Path(exe)
+        p = Path(os.path.expandvars(os.path.expanduser(exe)))
         if not p.is_absolute():
+            if not trusted:
+                log.warning("LSP: %s is inside an untrusted folder: not started", exe)
+                return None
             p = root / p
-        found = shutil.which(str(p))
+        found = programs.which(str(p))
         return [found, *rest] if found else None
     candidates: list[str | None] = []
-    for name in VENV_DIRS:
-        d = _bin_dir(root / name)
-        if d.is_dir():
-            candidates.append(shutil.which(exe, path=str(d)))
-    candidates.append(
-        shutil.which(exe) if search_path is None else shutil.which(exe, path=search_path)
-    )
+    if trusted:
+        for name in VENV_DIRS:
+            d = _bin_dir(root / name)
+            if d.is_dir():
+                candidates.append(programs.which(exe, path=str(d)))
+    candidates.append(programs.which(exe, path=search_path))
     for c in candidates:
         if c:
             return [c, *rest]
@@ -168,7 +182,7 @@ def resolve_command(
         return [*shipped, *rest]
     for d in _editor_dirs():
         if d.is_dir():
-            found = shutil.which(exe, path=str(d))
+            found = programs.which(exe, path=str(d))
             if found:
                 return [found, *rest]
     if _is_llvm_tool(exe):
@@ -275,16 +289,23 @@ def wire_language_id(language_id: str, uri: str) -> str:
 
 
 def fallback_python(
-    root: Path, *, search_path: str | None = None, tools: Path | None = None
+    root: Path,
+    *,
+    search_path: str | None = None,
+    tools: Path | None = None,
+    trusted: bool = False,
 ) -> str | None:
     """The interpreter a Python language server should be told about: the project's venv
-    one, else ``None`` when ``python`` is on ``PATH`` (the server finds it itself), else the
-    bundled Python (``None`` without a bundle). Blocking (file checks)."""
-    py = venv_python(root)
+    one (``trusted`` folders only), else ``None`` when ``python`` is on ``PATH`` (the server
+    finds it itself) — in an untrusted folder that ``python``'s absolute path, so the server
+    never looks for one inside the project —, else the bundled Python (``None`` without a
+    bundle). Blocking (file checks)."""
+    py = venv_python(root, trusted=trusted)
     if py is not None:
         return str(py)
-    if path_python(search_path) is not None:
-        return None
+    on_path = path_python(search_path)
+    if on_path is not None:
+        return None if trusted else on_path
     shipped = bundled.program("python", tools)
     return shipped[0] if shipped else None
 
@@ -296,6 +317,7 @@ def effective_settings(
     search_path: str | None = None,
     tools: Path | None = None,
     overlays: Sequence[Mapping[str, Any]] = (),
+    trusted: bool = False,
 ) -> dict[str, Any]:
     """Spec settings plus ``python.pythonPath`` for Python servers (see module doc), then the
     ``overlays`` (settings the editor adds for this project, e.g. the container packages of
@@ -304,7 +326,7 @@ def effective_settings(
     if "python" in spec.languages:
         section = settings.get("python")
         if not (isinstance(section, dict) and "pythonPath" in section):
-            py = fallback_python(root, search_path=search_path, tools=tools)
+            py = fallback_python(root, search_path=search_path, tools=tools, trusted=trusted)
             if py is not None:
                 if not isinstance(section, dict):
                     section = {}

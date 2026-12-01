@@ -164,8 +164,11 @@ class LspManager:
         change_debounce: float = 0.1,
         request_timeout: float = 10.0,
         search_path: str | None = None,
+        trusted: bool = False,
     ) -> None:
         self._runtime = runtime
+        # the project folder is trusted: its .venv and project-relative commands may be used
+        self._trusted = trusted
         self._loop = runtime.loop
         self.root = normalize_path(root)
         self._sink = sink
@@ -228,6 +231,11 @@ class LspManager:
         user's values win). ``None`` removes the overlay ``name``. Running servers get
         ``workspace/didChangeConfiguration`` when their settings change — no restart."""
         self._post(self._set_overlay, name, settings, language)
+
+    def set_trusted(self, trusted: bool) -> None:
+        """The folder's trust changed: every server is started again (its program and the
+        interpreter it is given depend on it)."""
+        self._post(self._set_trusted, trusted)
 
     def configure(
         self, *, change_debounce: float | None = None, request_timeout: float | None = None
@@ -463,7 +471,9 @@ class LspManager:
         ):
             return
         command = effective_command(srv.spec, self.root)
-        argv = resolve_command(command, self.root, search_path=self._search_path)
+        argv = resolve_command(
+            command, self.root, search_path=self._search_path, trusted=self._trusted
+        )
         if argv is None:
             srv.gave_up = True
             self._set_state(srv, "missing", missing_message(srv.name, srv.spec.command[0]))
@@ -584,7 +594,9 @@ class LspManager:
             for _name, (language, tree) in sorted(self._overlays.items())
             if language in spec.languages
         ]
-        return effective_settings(spec, self.root, search_path=self._search_path, overlays=overlays)
+        return effective_settings(
+            spec, self.root, search_path=self._search_path, overlays=overlays, trusted=self._trusted
+        )
 
     @staticmethod
     def _send_settings(c: LanguageClient, settings: dict[str, Any]) -> None:
@@ -610,6 +622,25 @@ class LspManager:
                 self._send_settings(c, new)
             else:  # still starting: its workspace/configuration requests get the new tree
                 c.settings = new
+
+    def _set_trusted(self, trusted: bool) -> None:
+        if trusted == self._trusted:
+            return
+        self._trusted = trusted
+        for srv in self._servers.values():
+            if srv.restart_handle is not None:
+                srv.restart_handle.cancel()
+            old_client = srv.client
+            srv.client, srv.restart_handle, srv.opened = None, None, set()
+            self._clear_diagnostics(srv)
+            if old_client is not None:
+                self._spawn(old_client.stop())
+            srv.gave_up = False
+            srv.crashes.clear()
+            self._set_state(srv, "stopped", "folder trust changed")
+        for srv in self._servers.values():
+            if any(srv.spec.handles(d.language_id) for d in self._docs.values()):
+                self._ensure_started(srv)
 
     def _update_specs(self, specs: list[ServerSpec]) -> None:
         new = {s.name: s for s in specs}

@@ -25,6 +25,7 @@ from untitled3000.services.plugin_backend import (
     Launch,
     PluginBackend,
     PluginBackends,
+    StartError,
     local_launch,
     local_paths,
     plugin_interpreter,
@@ -111,6 +112,7 @@ class PluginBackendsUI:
         spec = rec.env_spec
         envs = self.host.envs
         docker = docker_command(str(self.app.settings.get("docker.docker_path", "") or ""))
+        trust = self.app.trust
 
         async def resolve() -> Launch:
             loop = asyncio.get_running_loop()
@@ -122,7 +124,13 @@ class PluginBackendsUI:
                     kind, ready, python = info.kind, info.ready, info.python
                 exe = await loop.run_in_executor(None, plugin_interpreter, kind, ready, python)
                 return local_launch(exe, rec.path, req, cwd=root or Path.home())
-            # this machine, the project's WSL distribution or its Docker container
+            # this machine, the project's WSL distribution or its Docker container — the
+            # project's own Python / containers: only in a trusted folder (ui/trust.py)
+            if root is not None and not trust.is_trusted(root):
+                raise StartError(
+                    'env "project" runs in the Python of the project, which is not used '
+                    "while this folder is not trusted (Project: Trust This Folder)"
+                )
             return await project_launch(root, rec.path, rec.name, req, docker=docker)
 
         return resolve

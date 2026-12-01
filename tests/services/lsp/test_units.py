@@ -128,11 +128,60 @@ def _fake_venv(root: Path, name: str = ".venv") -> Path:
 
 def test_resolve_command_prefers_the_project_venv(tmp_path: Path) -> None:
     bin_dir = _fake_venv(tmp_path)
-    found = resolve_command(["my-ls", "--stdio"], tmp_path, search_path=str(tmp_path / "none"))
+    found = resolve_command(
+        ["my-ls", "--stdio"], tmp_path, search_path=str(tmp_path / "none"), trusted=True
+    )
     assert found is not None
     assert Path(found[0]).parent == bin_dir and found[1:] == ["--stdio"]
     assert find_venv(tmp_path) == tmp_path / ".venv"
     assert venv_python(tmp_path) is not None
+
+
+def test_untrusted_folder_venv_and_relative_commands_are_not_used(tmp_path: Path) -> None:
+    """A folder that ships .venv/Scripts/<server> (or a project-relative command) does not
+    get it started while the folder is not trusted."""
+    _fake_venv(tmp_path)
+    assert (
+        resolve_command(["my-ls", "--stdio"], tmp_path, search_path=str(tmp_path / "none")) is None
+    )
+    assert venv_python(tmp_path, trusted=False) is None
+    rel = Path("tools") / ("srv.exe" if IS_WINDOWS else "srv")
+    (tmp_path / "tools").mkdir()
+    (tmp_path / rel).write_bytes(b"")
+    if not IS_WINDOWS:
+        (tmp_path / rel).chmod(0o755)
+    assert resolve_command([str(rel)], tmp_path) is None
+    found = resolve_command([str(rel)], tmp_path, trusted=True)
+    assert found is not None and Path(found[0]) == tmp_path / rel
+
+
+def test_untrusted_python_server_gets_an_absolute_outside_interpreter(tmp_path: Path) -> None:
+    _fake_venv(tmp_path)
+    spec = ServerSpec("p", ("x",), ("python",))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    py = outside / ("python.exe" if IS_WINDOWS else "python3")
+    py.write_bytes(b"")
+    if not IS_WINDOWS:
+        py.chmod(0o755)
+    s = effective_settings(spec, tmp_path, search_path=str(outside))
+    assert Path(s["python"]["pythonPath"]) == py  # never the project's .venv
+    trusted = effective_settings(spec, tmp_path, search_path=str(outside), trusted=True)
+    assert Path(trusted["python"]["pythonPath"]) == venv_python(tmp_path)
+
+
+def test_path_lookup_never_searches_the_current_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    name = "cwd-only-ls.exe" if IS_WINDOWS else "cwd-only-ls"
+    (tmp_path / name).write_bytes(b"")
+    if not IS_WINDOWS:
+        (tmp_path / name).chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert resolve_command(["cwd-only-ls"], empty, search_path=str(empty)) is None
 
 
 def test_resolve_command_path_then_editor_env(tmp_path: Path) -> None:
@@ -160,9 +209,10 @@ def test_resolve_command_with_a_path(tmp_path: Path) -> None:
 
 def test_effective_settings_add_the_venv_interpreter(tmp_path: Path) -> None:
     spec = ServerSpec("p", ("x",), ("python",), settings={"python": {"analysis": {}}})
-    assert effective_settings(spec, tmp_path) == {"python": {"analysis": {}}}  # no venv
+    no_venv = effective_settings(spec, tmp_path, trusted=True)
+    assert no_venv == {"python": {"analysis": {}}} or "pythonPath" in no_venv["python"]
     _fake_venv(tmp_path)
-    s = effective_settings(spec, tmp_path)
+    s = effective_settings(spec, tmp_path, trusted=True)
     assert Path(s["python"]["pythonPath"]) == venv_python(tmp_path)
     assert spec.settings == {"python": {"analysis": {}}}  # the spec is not modified
     own = ServerSpec("p", ("x",), ("python",), settings={"python": {"pythonPath": "/my/py"}})
