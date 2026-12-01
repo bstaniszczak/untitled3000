@@ -239,6 +239,8 @@ minor versions may still change settings, commands and the plugin API.
   breakpoints, Run to Cursor could remove a breakpoint of the other project, and Restart
   (also a Docker restart) looked for the interpreter or the container in the project now
   shown. The session now stays with the project it was started in.
+- **launch.json: `${env:NAME}` ignores the case of the name on Windows**, like Windows
+  does: `${env:Path}` was empty.
 
 ## [0.5.0] - 2026-12-01
 
