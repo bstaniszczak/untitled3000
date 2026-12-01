@@ -146,8 +146,12 @@ class GotoMatcher:
         self._index_mru()
 
     def set_mru(self, paths: Iterable[str]) -> None:
-        """Recently opened files, most recent first (root-relative, like the index)."""
-        self._mru_paths = list(dict.fromkeys(paths))
+        """Recently opened files, most recent first (root-relative, like the index). The
+        same list as before keeps the index (Goto Anything sets it on every keystroke)."""
+        mru = list(dict.fromkeys(paths))
+        if mru == self._mru_paths:
+            return
+        self._mru_paths = mru
         self._index_mru()
 
     def _index_mru(self) -> None:

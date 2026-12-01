@@ -205,3 +205,16 @@ def test_goto_survives_length_changing_lowercase() -> None:
     m = GotoMatcher(["src/İstanbul.py", "src/main.py", "İ/İİ.txt"])
     assert [it.path for it in m.match("ist")] == ["src/İstanbul.py"]
     assert m.match("İİ")[0].path == "İ/İİ.txt"
+
+
+def test_setting_the_same_mru_keeps_the_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    # W-12: Goto Anything sets the MRU on every keystroke; re-indexing walks every path
+    m = GotoMatcher([f"p/{i}.py" for i in range(100)], mru=["p/3.py", "p/1.py"])
+    calls: list[int] = []
+    real = m._index_mru
+    monkeypatch.setattr(m, "_index_mru", lambda: (calls.append(1), real())[1])
+    m.set_mru(["p/3.py", "p/1.py"])
+    assert calls == []
+    m.set_mru(["p/1.py"])
+    assert calls == [1]
+    assert [it.path for it in m.match("")] == ["p/1.py"]

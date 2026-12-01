@@ -245,6 +245,8 @@ minor versions may still change settings, commands and the plugin API.
 - **The git change bars of big files update faster** after a pause in typing: the unchanged
   start and end of the file are skipped before comparing (100 000 lines: 70 → 37 ms,
   500 000 lines: 0.5 → 0.17 s). Reloading a file changed on disk benefits too.
+- **Goto Anything in big projects**: every keystroke re-indexed the recently opened files
+  against all project files (300 000 files: 10 ms per key); now only when that list changes.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
