@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
+import hashlib
 import io
 import json
 import logging
@@ -85,6 +86,38 @@ _CHUNK = 1024 * 1024
 
 class PluginInstallError(Exception):
     """An install / update failed; ``str()`` is a readable reason for the UI."""
+
+
+class CodeChanged(PluginInstallError):
+    """The recorded ref now holds other code than the install recorded (a moved tag, a
+    replaced archive). Nothing was installed; installing again with
+    ``expect=(ref, new)`` accepts the new code."""
+
+    def __init__(self, url: str, ref: str, old: str, new: str) -> None:
+        self.url, self.ref, self.old, self.new = url, ref, old, new
+        what = f"the tag {ref}" if ref else "the archive"
+        super().__init__(
+            f"{what} of {url} now holds different code: {short_digest(old)} → "
+            f"{short_digest(new)} (it was moved or replaced since it was installed)"
+        )
+
+
+def short_digest(digest: str) -> str:
+    """``0123456789`` of a commit, ``sha256:0123456789`` of a tree hash (display)."""
+    kind, sep, value = digest.partition(":")
+    return f"{kind}:{value[:10]}" if sep else digest[:10]
+
+
+def tree_hash(folder: Path) -> str:
+    """``sha256:<hex>`` of the files under ``folder`` (blocking): their relative paths
+    and contents, in sorted order — what a zip install records instead of a commit."""
+    h = hashlib.sha256()
+    files = sorted((p.relative_to(folder).as_posix(), p) for p in folder.rglob("*") if p.is_file())
+    for rel, path in files:
+        data = path.read_bytes()
+        h.update(f"{rel}\0{len(data)}\0".encode())
+        h.update(data)
+    return f"sha256:{h.hexdigest()}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -487,10 +520,17 @@ class PluginManager:
         tag_prefix: str | None = None,
         expected_name: str | None = None,
         replace_existing: bool = False,
+        expect: tuple[str, str] | None = None,
     ) -> InstallResult:
         """Install the plugin at ``url`` (git URL, local path, or a ``.zip`` URL); with
         ``subdir`` the plugin in that folder of a monorepo, versioned by tags
-        ``<tag_prefix><version>`` (default prefix: the folder's name + ``/``)."""
+        ``<tag_prefix><version>`` (default prefix: the folder's name + ``/``).
+
+        ``expect = (ref, digest)``: the code ``ref`` held when it was installed — a commit
+        (git) or a :func:`tree_hash` (zip). When the install resolves to that ref and the
+        code differs, :class:`CodeChanged` is raised before anything is installed (a branch
+        moves by design and is never checked; a digest of the other kind cannot be
+        compared)."""
         url = url.strip()
         if not url:
             raise PluginInstallError("no URL given")
@@ -499,7 +539,13 @@ class PluginManager:
         await self._blocking(cleanup_staging, self.plugins_dir)
         if is_direct_archive(url):
             return await self._install_zip(
-                src, url, "", "", expected_name=expected_name, replace_existing=replace_existing
+                src,
+                url,
+                "",
+                "",
+                expected_name=expected_name,
+                replace_existing=replace_existing,
+                expect=expect,
             )
         use_git = await self.git_available()
         if not use_git and hosted_repo(url) is None:
@@ -515,11 +561,18 @@ class PluginManager:
             zurl = archive_url(url, ref, kind)
             assert zurl is not None
             return await self._install_zip(
-                src, zurl, ref, kind, expected_name=expected_name, replace_existing=replace_existing
+                src,
+                zurl,
+                ref,
+                kind,
+                expected_name=expected_name,
+                replace_existing=replace_existing,
+                expect=expect,
             )
         staging = _staging(self.plugins_dir)
         try:
             commit = await self._clone(src, ref, staging)
+            _check_expected(url, ref, kind, commit, expect)
             manifest, forbidden = await self._finish(
                 staging, expected_name, replace_existing, subdir
             )
@@ -609,6 +662,7 @@ class PluginManager:
         *,
         expected_name: str | None,
         replace_existing: bool,
+        expect: tuple[str, str] | None = None,
     ) -> InstallResult:
         read = read_local_archive if is_local_archive(zurl) else self.fetch
         try:
@@ -620,6 +674,9 @@ class PluginManager:
         staging = _staging(self.plugins_dir)
         try:
             await self._blocking(unpack_zip, data, staging)
+            folder = staging.joinpath(*PurePosixPath(src.subdir).parts)
+            tree = await self._blocking(tree_hash, folder) if folder.is_dir() else ""
+            _check_expected(src.url, ref, kind, tree, expect)
             manifest, forbidden = await self._finish(
                 staging, expected_name, replace_existing, src.subdir
             )
@@ -639,6 +696,7 @@ class PluginManager:
             installed=_now(),
             subdir=src.subdir,
             tag_prefix=src.tag_prefix,
+            tree=tree,
         )
         return InstallResult(entry, manifest, _warnings(manifest, forbidden))
 
@@ -649,10 +707,13 @@ class PluginManager:
         *,
         kind: RefKind | None = None,
         pinned: bool | None = None,
+        expect: tuple[str, str] | None = None,
     ) -> InstallResult:
         """Move ``entry`` to ``to_ref`` (default: the newest tag / the branch's tip) — a
         fresh staging install swapped in only when it is valid. ``kind``: what ``to_ref``
-        is (default: the entry's kind); ``pinned``: the new record's pin (default: kept)."""
+        is (default: the entry's kind); ``pinned``: the new record's pin (default: kept).
+        Installing the entry's own tag again checks its recorded code (:func:`recorded`;
+        ``expect`` overrides it: the user accepted new code)."""
         if not entry.repo_url:
             raise PluginInstallError(f"{entry.name} was installed by hand; it has no source URL")
         kind = kind or entry.ref_kind or "tag"
@@ -665,6 +726,7 @@ class PluginManager:
             tag_prefix=entry.tag_prefix,
             expected_name=entry.name,
             replace_existing=True,
+            expect=expect if expect is not None else recorded(entry),
         )
         keep_pin = entry.pinned if pinned is None else pinned
         return replace(result, entry=replace(result.entry, enabled=entry.enabled, pinned=keep_pin))
@@ -753,6 +815,27 @@ class PluginManager:
             force_rmtree(path)
 
         await self._blocking(work)
+
+
+def recorded(entry: InstalledPlugin) -> tuple[str, str] | None:
+    """``(ref, digest)`` of the code ``entry`` was installed from (``install``'s
+    ``expect``); None when nothing was recorded or the ref is a branch (it moves)."""
+    digest = entry.commit if entry.source == "git" else entry.tree
+    if not digest or entry.ref_kind == "branch":
+        return None
+    return entry.ref, digest
+
+
+def _check_expected(
+    url: str, ref: str, kind: RefKind, digest: str, expect: tuple[str, str] | None
+) -> None:
+    if expect is None or kind == "branch" or not digest:
+        return
+    want_ref, want = expect
+    if want_ref != ref or want.startswith("sha256:") != digest.startswith("sha256:"):
+        return  # another ref (an update), or a commit vs a tree hash: nothing to compare
+    if want != digest:
+        raise CodeChanged(url, ref, want, digest)
 
 
 def _short(exc: BaseException) -> str:

@@ -271,6 +271,102 @@ def test_plugins_folder_is_the_editors_own_whatever_the_trust_list(
     assert res.entry.version == "1.1.0"
 
 
+# -- recorded code: a moved tag / a replaced archive is not installed silently ---------------
+def move_tag(r: PluginRepo, tag: str, version: str) -> str:
+    """Publish a new commit and move ``tag`` onto it (force-pushed); its commit."""
+    commit = r.publish(version, tag=None, edit={"extra.txt": "changed"})
+    sh(r.work, "tag", "-f", tag)
+    sh(r.work, "push", "-q", "-f", "origin", f"refs/tags/{tag}")
+    return commit
+
+
+def test_restoring_a_moved_tag_needs_the_new_commit_accepted(
+    manager: PluginManager, repo: PluginRepo, plugins_dir: Path
+) -> None:
+    entry = run(manager.install(repo.url)).entry
+    assert entry.ref == "v1.1.0" and entry.commit
+    assert pm.recorded(entry) == ("v1.1.0", entry.commit)
+    run(manager.remove(entry.name, to_trash=None))
+    new = move_tag(repo, "v1.1.0", "1.1.0")
+
+    def restore(expect: tuple[str, str] | None) -> pm.InstallResult:
+        return run(
+            manager.install(
+                entry.repo_url, ref=entry.ref, kind="tag", expected_name=entry.name, expect=expect
+            )
+        )
+
+    with pytest.raises(pm.CodeChanged) as e:
+        restore(pm.recorded(entry))
+    assert (e.value.ref, e.value.old, e.value.new) == ("v1.1.0", entry.commit, new)
+    assert f"{entry.commit[:10]} → {new[:10]}" in str(e.value)
+    assert leftovers(plugins_dir) == []  # nothing installed, no staging left
+    res = restore(("v1.1.0", new))  # the user accepted the new code
+    assert res.entry.commit == new and (plugins_dir / "sample_tools" / "extra.txt").is_file()
+
+
+def test_an_unchanged_tag_restores_without_asking(
+    manager: PluginManager, repo: PluginRepo, plugins_dir: Path
+) -> None:
+    entry = run(manager.install(repo.url)).entry
+    run(manager.remove(entry.name, to_trash=None))
+    res = run(manager.install(repo.url, ref=entry.ref, kind="tag", expect=pm.recorded(entry)))
+    assert res.entry.commit == entry.commit
+
+
+def test_update_checks_only_a_reinstall_of_the_same_tag(
+    manager: PluginManager, repo: PluginRepo
+) -> None:
+    entry = run(manager.install(repo.url, ref="v1.0.0")).entry
+    move_tag(repo, "v1.0.0", "1.0.0")
+    with pytest.raises(pm.CodeChanged):  # Choose Version: the installed tag again
+        run(manager.update(entry, "v1.0.0", kind="tag"))
+    res = run(manager.update(entry, "v1.1.0", kind="tag"))  # another tag: new code expected
+    assert res.entry.ref == "v1.1.0"
+
+
+def test_a_branch_moves_by_design(manager: PluginManager, repo: PluginRepo) -> None:
+    entry = run(manager.install(repo.url, ref="main", kind="branch")).entry
+    assert pm.recorded(entry) is None
+    repo.publish("1.2.0", tag=None)
+    assert run(manager.update(entry)).entry.version == "1.2.0"
+
+
+def test_a_replaced_zip_archive_needs_accepting(
+    manager: PluginManager, tmp_path: Path, plugins_dir: Path
+) -> None:
+    src = copy_fixture("sample_tools", tmp_path / "src", version="1.4.0")
+    archive = tmp_path / "sample.zip"
+    archive.write_bytes(zip_of(src))
+    entry = run(manager.install(archive.as_uri())).entry
+    assert entry.tree.startswith("sha256:") and not entry.commit
+    assert entry.tree == pm.tree_hash(plugins_dir / "sample_tools")
+    run(manager.remove(entry.name, to_trash=None))
+    res = run(manager.install(archive.as_uri(), expect=pm.recorded(entry)))  # same archive
+    assert res.entry.tree == entry.tree
+    run(manager.remove(entry.name, to_trash=None))
+    (src / "extra.py").write_text("x = 1\n", encoding="utf-8")
+    archive.write_bytes(zip_of(src))
+    with pytest.raises(pm.CodeChanged, match=r"the archive of .* now holds different code"):
+        run(manager.install(archive.as_uri(), expect=pm.recorded(entry)))
+    assert leftovers(plugins_dir) == []
+
+
+def test_tree_hash_sees_names_and_contents(tmp_path: Path) -> None:
+    a = tmp_path / "a"
+    (a / "sub").mkdir(parents=True)
+    (a / "sub" / "x.py").write_bytes(b"1")
+    first = pm.tree_hash(a)
+    assert first == pm.tree_hash(a)
+    (a / "sub" / "x.py").write_bytes(b"2")
+    assert pm.tree_hash(a) != first
+    (a / "sub" / "x.py").write_bytes(b"1")
+    (a / "sub" / "x.py").rename(a / "sub" / "y.py")
+    assert pm.tree_hash(a) != first
+    assert pm.short_digest("sha256:" + "f" * 64) == "sha256:ffffffffff"
+    assert pm.short_digest("0123456789abcdef") == "0123456789"
+
+
 # -- zip fallback ----------------------------------------------------------------------------
 def test_direct_zip_url(manager: PluginManager, tmp_path: Path, plugins_dir: Path) -> None:
     src = copy_fixture("sample_tools", tmp_path / "src", version="1.4.0")

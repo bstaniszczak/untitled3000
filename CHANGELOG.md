@@ -162,6 +162,12 @@ minor versions may still change settings, commands and the plugin API.
   applied to them. They now run in the plugins folder, and git never looks for a
   repository above it (a home folder kept in git no longer answers for a plugin installed
   from a zip archive).
+- **A moved plugin tag is no longer installed silently.** Restoring a missing plugin (on
+  by default at start, `plugins.restore_missing`) installed whatever its recorded tag
+  pointed to now, then installed the Python packages it lists. The installed commit (for a
+  zip install: a new `tree` hash of its files in `plugins.json`) is now compared: if the
+  code changed, the editor shows the old → new commit and asks before installing. The
+  Plugins log shows the old and new commit of every update.
 
 ### Fixed
 - **Regular expressions work on files with Windows line ends (CRLF).** `foo  $`,

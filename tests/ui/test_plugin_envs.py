@@ -240,6 +240,41 @@ def test_restore_installs_listed_plugins_missing_on_disk(
     assert [e.name for e in host.manager.missing_on_disk()] == ["gone"]  # kept, not dropped
 
 
+@pytest.mark.parametrize("accept", [True, False])
+def test_restore_asks_before_installing_a_moved_tag(
+    host: Any, u3k: Any, repo: PluginRepo, monkeypatch: pytest.MonkeyPatch, accept: bool
+) -> None:
+    from tests.plugin_helpers import sh
+
+    install(host, repo.url)
+    assert settle(host)
+    old = host.store.get(NAME).commit
+    force_rmtree(u3k.app.paths.plugins_dir / NAME)
+    new = repo.publish("1.0.0", tag=None, edit={"extra.txt": "changed"})
+    sh(repo.work, "tag", "-f", "v1.0.0")
+    sh(repo.work, "push", "-q", "-f", "origin", "refs/tags/v1.0.0")
+    asked: list[str] = []
+
+    def confirm(_parent: Any, message: str, *, action: str) -> bool:
+        asked.append(message)
+        return accept
+
+    monkeypatch.setattr(dialogs, "confirm", confirm)
+    results: list[tuple[int, list[str]]] = []
+    assert host.manager.restore_missing(then=lambda n, failed: results.append((n, failed)))
+    assert pump(lambda: bool(results), timeout=30)
+    assert results == [(0, [NAME])]
+    assert len(asked) == 1 and old[:10] in asked[0] and new[:10] in asked[0]
+    if accept:
+        assert pump(lambda: host.store.get(NAME).commit == new, timeout=30)
+        assert (u3k.app.paths.plugins_dir / NAME / "extra.txt").is_file()
+        assert "changed code accepted" in host.log.text()
+    else:
+        assert not (u3k.app.paths.plugins_dir / NAME).exists()
+        assert host.store.get(NAME).commit == old  # still listed, at the recorded commit
+        assert "changed code refused" in host.log.text()
+
+
 # -- env: "project" -------------------------------------------------------------------------------
 def test_env_project_asks_before_touching_the_project(
     host: Any, u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, uv_log: Path

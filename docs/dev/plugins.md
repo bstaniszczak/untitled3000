@@ -2042,6 +2042,12 @@ untitled3000-plugins/
   the plugin / staging folder), `GIT_CEILING_DIRECTORIES` so git never finds a repository
   above the plugins folder, and `GitRunner.run(own=True)` (the editor's own folder: no
   trust check, so local `file://` plugin repositories still clone).
+- Recorded code (`plugins.json` `commit` for git, `tree` = `tree_hash()` = `sha256:<hex>`
+  of the files for zip installs): `install(expect=(ref, digest))` raises `CodeChanged`
+  (old / new digest) before `_finish` when the install resolves to that ref and the code
+  differs; `recorded(entry)` builds `expect` (None for a branch). `restore_missing` and
+  `update()` of the entry's own tag pass it; `PluginManagerUI.ask_code_changed` asks
+  (`dialogs.confirm`), and a yes installs again with `expect=(ref, new)`.
 - A stub runs `_run_contributed`: activate if needed, then call the implementation with an
   `api.CommandContext` built from the core one; the registry already wraps `text` commands
   in an undo group.

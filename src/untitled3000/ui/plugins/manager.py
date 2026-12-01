@@ -14,6 +14,11 @@ After an install or an update the plugin's Python environment is created / synce
 ``plugins.json`` lists but whose folder is missing (a new machine, a copied configuration)
 are installed again at their recorded version, with their environments, in the background,
 ending in one summary notice.
+
+**Changed code is asked about**: installing a recorded tag again (restore, choosing the
+installed version) compares the code with the recorded commit / tree hash; when the tag was
+moved or the archive replaced (:class:`~untitled3000.services.plugin_manager.CodeChanged`)
+nothing is installed until the user accepts ``old → new`` in a dialog.
 """
 
 from __future__ import annotations
@@ -32,7 +37,14 @@ from untitled3000.core.plugin_source import (
     short_tag,
 )
 from untitled3000.core.plugin_store import InstalledPlugin, RefKind
-from untitled3000.services.plugin_manager import InstallResult, PluginManager, UpdateInfo
+from untitled3000.services.plugin_manager import (
+    CodeChanged,
+    InstallResult,
+    PluginManager,
+    UpdateInfo,
+    recorded,
+    short_digest,
+)
 
 if TYPE_CHECKING:
     from untitled3000.core.async_bridge import Cancellable
@@ -91,7 +103,10 @@ class PluginManagerUI:
         coro: Coroutine[Any, Any, T],
         on_done: Callable[[T], None],
         what: str,
+        on_error: Callable[[BaseException], bool] | None = None,
     ) -> bool:
+        """Run ``coro`` on the runtime (one operation per ``key``); ``on_done`` on the GUI
+        thread. ``on_error`` may handle a failure (True) instead of the error message."""
         if key in self.busy:
             coro.close()
             self._status(f"{what}: already running for {key}")
@@ -108,6 +123,12 @@ class PluginManagerUI:
 
         def failed(exc: BaseException) -> None:
             self.busy.discard(key)
+            if on_error is not None:
+                try:
+                    if on_error(exc):
+                        return
+                except Exception:
+                    log.exception("%s: handling the failure failed", what)
             self._error(f"{what} failed: {exc}")
 
         run_async(self.app.runtime, self.app.dispatcher, coro, on_done=done, on_error=failed)
@@ -211,8 +232,19 @@ class PluginManagerUI:
         *,
         pinned: bool | None,
         then: Callable[[str], None] | None,
+        expect: tuple[str, str] | None = None,
     ) -> bool:
         name = entry.name
+
+        def changed(exc: BaseException) -> bool:
+            if not isinstance(exc, CodeChanged):
+                return False
+            if self.ask_code_changed(name, exc):
+                accepted = (exc.ref, exc.new)
+                self._move(entry, to_ref, kind, pinned=pinned, then=then, expect=accepted)
+            else:
+                self._status(f"Update of {name} cancelled: its code changed", 8)
+            return True
 
         def done(result: InstallResult) -> None:
             self.updates.pop(name, None)
@@ -220,7 +252,7 @@ class PluginManagerUI:
             for w in result.warnings:
                 self.host.log.write(name, "warning", w)
             new = result.entry
-            self.host.log.write(name, "info", f"installed {entry.ref or '?'} → {new.ref}")
+            self.host.log.write(name, "info", f"installed {_ref_code(entry)} → {_ref_code(new)}")
             shown = short_tag(new.ref, new.tag_prefix) if new.ref else rec.version
             pin = " (pinned)" if new.pinned else ""
             older = new.ref_kind == "tag" and is_newer_tag(entry.ref, new.ref, new.tag_prefix)
@@ -230,8 +262,32 @@ class PluginManagerUI:
             if then is not None:
                 then(name)
 
-        coro = self.service.update(entry, to_ref, kind=kind, pinned=pinned)
-        return self._run(name, coro, done, f"Update of {name}")
+        coro = self.service.update(entry, to_ref, kind=kind, pinned=pinned, expect=expect)
+        return self._run(name, coro, done, f"Update of {name}", on_error=changed)
+
+    def ask_code_changed(self, name: str, exc: CodeChanged) -> bool:
+        """Ask whether to install the changed code of plugin ``name`` (GUI thread); the
+        answer is logged. No window: no."""
+        self.host.log.write(name, "warning", str(exc))
+        frame = self._frame()
+        if frame is None:
+            return False
+        from untitled3000.ui import dialogs
+
+        what = f"Its tag {exc.ref}" if exc.ref else "Its archive"
+        ok = dialogs.confirm(
+            frame,
+            f"The plugin {name} has changed since it was installed.\n\n"
+            f"{what} now holds different code:\n"
+            f"    installed: {short_digest(exc.old)}\n"
+            f"    now:       {short_digest(exc.new)}\n\n"
+            "The author may have re-released the version — or someone else changed it. "
+            "Plugins run with the editor's full rights, and installing also installs the "
+            "Python packages the plugin lists.\n\nInstall the changed code?",
+            action="Install",
+        )
+        self.host.log.write(name, "info", "changed code accepted" if ok else "changed code refused")
+        return ok
 
     def versions(self, name: str, then: Callable[[list[str]], None]) -> bool:
         """The version tags of plugin ``name`` (newest first) to ``then`` (GUI thread)."""
@@ -415,8 +471,8 @@ class PluginManagerUI:
         def progress(i: int, e: InstalledPlugin) -> None:
             self._status(f"Restoring plugins ({i}/{n}): {e.name} {e.ref or ''}…", 0)
 
-        async def work() -> list[tuple[InstalledPlugin, InstallResult | str]]:
-            out: list[tuple[InstalledPlugin, InstallResult | str]] = []
+        async def work() -> list[tuple[InstalledPlugin, InstallResult | str | CodeChanged]]:
+            out: list[tuple[InstalledPlugin, InstallResult | str | CodeChanged]] = []
             for i, e in enumerate(entries, 1):
                 dispatcher.post(lambda i=i, e=e: progress(i, e))
                 try:
@@ -427,34 +483,74 @@ class PluginManagerUI:
                         subdir=e.subdir,
                         tag_prefix=e.tag_prefix,
                         expected_name=e.name,
+                        expect=recorded(e),
                     )
+                except CodeChanged as exc:
+                    out.append((e, exc))
                 except Exception as exc:
                     out.append((e, str(exc) or type(exc).__name__))
                 else:
                     out.append((e, result))
             return out
 
-        def done(results: list[tuple[InstalledPlugin, InstallResult | str]]) -> None:
+        def done(results: list[tuple[InstalledPlugin, InstallResult | str | CodeChanged]]) -> None:
             restored = 0
             failed: list[str] = []
+            changed: list[tuple[InstalledPlugin, CodeChanged]] = []
             for e, r in results:
+                if isinstance(r, CodeChanged):
+                    failed.append(e.name)
+                    changed.append((e, r))
+                    continue
                 if isinstance(r, str):
                     failed.append(e.name)
                     self.host.log.write(e.name, "error", f"restoring from {e.repo_url}: {r}")
                     continue
-                entry = replace(r.entry, enabled=e.enabled, pinned=e.pinned)
-                rec = self.host.add_user_plugin(entry)
-                for w in r.warnings:
-                    self.host.log.write(e.name, "warning", w)
-                self.host.log.write(e.name, "info", f"restored {entry.ref or entry.version}")
+                self._restored(e, r)
                 restored += 1
-                if rec.state != "disabled":
-                    self.host.envs.ensure(e.name, quiet=True)
             self._restore_notice(restored, failed)
+            for e, exc in changed:  # asked one by one, after the summary
+                if self.ask_code_changed(e.name, exc):
+                    self._restore_one(e, (exc.ref, exc.new))
             if then is not None:
                 then(restored, failed)
 
         return self._run("<restore>", work(), done, "Restoring plugins")
+
+    def _restored(self, e: InstalledPlugin, r: InstallResult) -> None:
+        """Record a restored plugin with its recorded flags (GUI thread)."""
+        entry = replace(r.entry, enabled=e.enabled, pinned=e.pinned)
+        rec = self.host.add_user_plugin(entry)
+        for w in r.warnings:
+            self.host.log.write(e.name, "warning", w)
+        self.host.log.write(e.name, "info", f"restored {_ref_code(entry)}")
+        if rec.state != "disabled":
+            self.host.envs.ensure(e.name, quiet=True)
+
+    def _restore_one(self, e: InstalledPlugin, expect: tuple[str, str]) -> bool:
+        """Restore ``e`` accepting the code ``expect`` (after the user said yes)."""
+        coro = self.service.install(
+            e.repo_url,
+            ref=e.ref or None,
+            kind=e.ref_kind or None,
+            subdir=e.subdir,
+            tag_prefix=e.tag_prefix,
+            expected_name=e.name,
+            expect=expect,
+        )
+
+        def done(r: InstallResult) -> None:
+            self._restored(e, r)
+            self._status(f"Restored {e.name} {r.entry.ref or r.entry.version}", 8)
+
+        def changed(exc: BaseException) -> bool:
+            if not isinstance(exc, CodeChanged):
+                return False
+            if self.ask_code_changed(e.name, exc):  # it changed once more meanwhile
+                self._restore_one(e, (exc.ref, exc.new))
+            return True
+
+        return self._run(e.name, coro, done, f"Restoring {e.name}", on_error=changed)
 
     def _restore_notice(self, restored: int, failed: list[str]) -> None:
         frame = self._frame()
@@ -496,6 +592,13 @@ class PluginManagerUI:
 
         listeners.append(follow)
         return view
+
+
+def _ref_code(e: InstalledPlugin) -> str:
+    """``v1.2.0 (0123456789)`` — the ref and the code it held (Plugins log)."""
+    digest = e.commit or e.tree
+    ref = e.ref or e.version or "?"
+    return f"{ref} ({short_digest(digest)})" if digest else ref
 
 
 def _short_latest(u: UpdateInfo) -> str:
