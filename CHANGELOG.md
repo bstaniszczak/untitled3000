@@ -29,6 +29,9 @@ minor versions may still change settings, commands and the plugin API.
 - The completion list of a language server that sends incomplete lists (clangd,
   rust-analyzer, gopls) no longer asks the server again and again while it is open without
   typing — it asks again only after you type.
+- Accepting a completion after Backspace (or after typing on) no longer replaces the wrong
+  text: `print(foo)` → Backspace → *foobar* gave `print(foobar` (the closing parenthesis
+  was eaten).
 
 ### Security
 - **Trusted folders.** A folder's `.untitled/project.json` could name a program (for

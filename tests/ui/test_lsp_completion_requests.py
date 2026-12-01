@@ -1,5 +1,6 @@
 """Completion requests against a fake manager (no server process): an incomplete list is not
-asked for again without typing (ui/lsp/features.py)."""
+asked for again without typing, and accepting after typing / Backspace replaces the right
+range (ui/lsp/features.py)."""
 
 from __future__ import annotations
 
@@ -87,6 +88,32 @@ def test_an_incomplete_list_is_asked_again_only_after_typing(u3k: Any, tmp_path:
         assert manager.calls[1][1] == {"triggerKind": 3}  # TriggerForIncompleteCompletions
         _settle()
         assert len(manager.calls) == 2
+    finally:
+        feats.completion_cancel()
+        view.lsp_doc = None
+
+
+def test_accept_after_backspace_keeps_the_closing_paren(u3k: Any, tmp_path: Path) -> None:
+    import wx.stc as stc
+
+    view = _view(u3k, tmp_path, "print(foo)\n")
+    view.SetFocus()
+    view.GotoPos(len("print(foo"))
+
+    def answer(pos: dict[str, int]) -> Any:  # the word at the caret: "foo" (6..9)
+        rng = {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 9}}
+        return [{"label": "foobar", "textEdit": {"range": rng, "newText": "foobar"}}]
+
+    _attach(view, FakeManager(answer))
+    feats = u3k.lsp.features
+    try:
+        feats.complete(view)
+        assert pump(feats.completion_visible)
+        view.CmdKeyExecute(stc.STC_CMD_DELETEBACK)  # print(fo|)
+        feats.text_changed(view)
+        assert pump(lambda: feats.completion_visible() and feats.popup().selected_row() is not None)
+        feats.completion_accept()
+        assert view.GetLine(0).rstrip("\r\n") == "print(foobar)"  # before: "print(foobar"
     finally:
         feats.completion_cancel()
         view.lsp_doc = None

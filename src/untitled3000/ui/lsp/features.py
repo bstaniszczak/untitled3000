@@ -146,6 +146,7 @@ class _Request:
     # (view change counter, caret column) of the last ask: an incomplete list is asked
     # for again only when typing changed them (else every answer re-asked, forever)
     lsp_asked: tuple[int, int] | None = None
+    lsp_line_len: int | None = None  # the caret line's UTF-8 length when ``lsp`` was asked
     # provider seq → (plugin name, its items)
     plugins: dict[int, tuple[str, tuple[CompletionItem, ...]]] = field(default_factory=dict)
     run: ProviderRun | None = None  # the plugins' providers, while they work
@@ -466,6 +467,7 @@ class LspFeatures:
         if incomplete:
             context = {"triggerKind": 3}
         view = req.view
+        line_len = len(line_text(view, caret.line).encode("utf-8"))
         req.lsp_asked = (view.change_counter, caret.col)
         fut = doc.manager.completion(doc.uri, _pos(caret), context)
         self._comp_future = fut
@@ -478,6 +480,7 @@ class LspFeatures:
             req.lsp_waiting = False
             req.lsp_exc = exc
             req.lsp = completion_list_from_lsp(result) if exc is None else CompletionList()
+            req.lsp_line_len = line_len  # the items' ranges refer to that line
             self._update(req)
 
         self._settled(fut, arrived)
@@ -655,8 +658,13 @@ class LspFeatures:
         caret = view.pos_of(view.GetCurrentPos())
         if item.source:  # a plugin's: its whole replace region
             edit = plugin_completion_edit(item, line_text(view, caret.line), caret)
-        else:
-            edit = completion_edit(item, line_text(view, caret.line), caret)
+        else:  # the range refers to the line as it was asked for: typing since moved its end
+            edit = completion_edit(
+                item,
+                line_text(view, caret.line),
+                caret,
+                asked_line_len=comp.request.lsp_line_len,
+            )
         main = TextEdit(edit.range, edit.text)
         try:
             reps = to_replacements(view, [main, *edit.additional_edits])
