@@ -77,6 +77,7 @@ class FindResults(stc.StyledTextCtrl):
         self.targets: dict[int, Target] = {}  # results line (0-based) → target
         self._last_file: str | None = None
         self._future: concurrent.futures.Future[SearchSummary] | None = None
+        self._generation = 0  # one per search: late results of an older one are dropped
         self._current = -1
         self.SetMarginWidth(1, 0)
         self.SetMarginWidth(0, 0)
@@ -103,7 +104,11 @@ class FindResults(stc.StyledTextCtrl):
     # -- running --------------------------------------------------------------------------
     def start(self, query: SearchQuery, roots: list[Path], *, title: str) -> None:
         if self._future is not None:
-            self._future.cancel()  # rg is killed, nothing more is delivered
+            self._future.cancel()  # rg is killed, nothing more is produced
+        # batches (and the summary) of the old search may already wait in the dispatcher's
+        # queue: only the current generation's are shown
+        self._generation += 1
+        gen = self._generation
         self._clear()
         self._append(f"Searching {', '.join(str(r) for r in roots)} for {title}\n", _INFO_STYLE)
         app = self.frame.app
@@ -117,14 +122,22 @@ class FindResults(stc.StyledTextCtrl):
         rg = resolve_rg(str(app.settings.get("search.rg_path", "") or "") or None)
         dispatcher = app.dispatcher
 
+        def current() -> bool:
+            return bool(self) and self._generation == gen
+
         def on_batch(batch: list[LineMatch]) -> None:  # async loop thread
-            dispatcher.post(lambda: self._add_batch(batch) if self else None)
+            dispatcher.post(lambda: self._add_batch(batch) if current() else None)
+
+        def on_done(summary: SearchSummary) -> None:
+            if current():
+                self._finished(summary)
+
+        def on_error(exc: BaseException) -> None:
+            if current():
+                self._failed(exc)
 
         coro = find_in_files(query, scopes, rg_path=rg, on_batch=on_batch)
-        fut = run_async(
-            app.runtime, dispatcher, coro, on_done=self._finished, on_error=self._failed
-        )
-        self._future = fut
+        self._future = run_async(app.runtime, dispatcher, coro, on_done=on_done, on_error=on_error)
 
     def _clear(self) -> None:
         self.SetReadOnly(False)

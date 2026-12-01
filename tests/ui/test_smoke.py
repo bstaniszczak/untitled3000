@@ -326,6 +326,50 @@ def test_find_in_files_results_and_navigation(u3k, tmp_path: Path) -> None:
     panel.close()
 
 
+def test_find_results_drop_late_batches_of_an_older_search(
+    u3k, tmp_path: Path, monkeypatch
+) -> None:
+    import asyncio
+    import threading
+
+    from untitled3000.services.search import SearchQuery, SearchSummary
+    from untitled3000.services.search.model import LineMatch, SubMatch
+    from untitled3000.ui import find_results as fr
+
+    posted = threading.Event()
+
+    async def fake(query, scopes, *, rg_path, on_batch):
+        root = scopes[0].root
+        if query.pattern == "first":
+            on_batch([LineMatch(root, "a.txt", 1, "STALE first", (SubMatch(6, 11, 6, 11),))])
+            posted.set()
+            await asyncio.sleep(3600)  # cancelled by the next search
+        on_batch(
+            [
+                LineMatch(root, "b.txt", 2, "żółw second", (SubMatch(5, 11, 8, 14),)),
+                LineMatch(root, "b.txt", 3, "x second", (SubMatch(2, 8, 2, 8),)),
+            ]
+        )
+        return SearchSummary(backend="fake", files_matched=1, lines_matched=2, submatches=2)
+
+    monkeypatch.setattr(fr, "find_in_files", fake)
+    res = u3k.find_results
+    res.start(SearchQuery("first"), [tmp_path], title="first")
+    # the first search's batch now waits in the GUI queue (not pumped yet)
+    assert posted.wait(5)
+    res.start(SearchQuery("second"), [tmp_path], title="second")
+    assert pump(lambda: "matches in" in res.GetText(), timeout=5)
+    text = res.GetText()
+    assert "STALE" not in text
+    assert "żółw second" in text and "x second" in text
+    lines = sorted(res.targets)
+    assert [res.targets[n].line for n in lines] == [2, 3]
+    assert res.GetLine(lines[0]).strip() == "2: żółw second"
+    match_pos = res.PositionFromLine(lines[0]) + len("       2: żółw ".encode())
+    assert res.IndicatorValueAt(fr.MATCH_INDICATOR, match_pos) == 1
+    assert res.IndicatorValueAt(fr.MATCH_INDICATOR, match_pos - 1) == 0
+
+
 def test_pane_layout_is_saved_per_project(u3k, tmp_path: Path) -> None:
     a, b = tmp_path / "la", tmp_path / "lb"
     a.mkdir()

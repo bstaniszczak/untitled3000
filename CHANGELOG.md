@@ -87,6 +87,9 @@ minor versions may still change settings, commands and the plugin API.
   (for example thousands of unreadable folders): only the first 64 kB of its error output
   were read, so ripgrep stopped once the pipe was full and the search, or the file index
   of the folder, never finished.
+- **A new Find in Files search shows only its own results.** Results of the search it
+  replaced that were already on their way could be appended to the new list (and its
+  summary line too).
 
 ## [0.5.0] - 2026-12-01
 
