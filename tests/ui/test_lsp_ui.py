@@ -432,7 +432,8 @@ def test_outside_file_in_its_own_project_gets_that_projects_servers(
     monkeypatch.setattr(bridge, "attach", lambda v: attached.append(v))
     assert bridge.root_for(proj / "a.py") == (proj, False)
     assert bridge.root_for(other / "src" / "a.py") is None  # not looked at yet
-    v1, v2 = SimpleNamespace(lsp_doc=None), SimpleNamespace(lsp_doc=None)
+    # distinct by value too: SimpleNamespace compares equal by attributes
+    v1, v2 = SimpleNamespace(lsp_doc=None, n=1), SimpleNamespace(lsp_doc=None, n=2)
     bridge._find_own_root(v1, other / "src")
     bridge._find_own_root(v2, other / "src")  # the same folder: one look, both wait
     bridge._find_own_root(v1, loose)
