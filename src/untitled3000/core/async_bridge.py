@@ -245,9 +245,11 @@ class DaemonThreadPool(concurrent.futures.ThreadPoolExecutor):
             else:
                 fut.set_result(result)
 
-    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
-        """Stop taking work. ``wait`` waits only for idle threads to leave — never for a
-        task still running (see the class docstring)."""
+    def shutdown(
+        self, wait: bool = True, *, cancel_futures: bool = False, timeout: float = 0.1
+    ) -> None:
+        """Stop taking work. ``wait`` waits for running tasks at most ``timeout`` seconds
+        in all — never for a task that does not end (see the class docstring)."""
         with self._cond:
             self._shutdown = True
             if cancel_futures:
@@ -255,8 +257,9 @@ class DaemonThreadPool(concurrent.futures.ThreadPoolExecutor):
                     self._queue.popleft()[0].cancel()
             self._cond.notify_all()
         if wait:
+            deadline = time.monotonic() + timeout
             for t in list(self._workers):
-                t.join(0.1)
+                t.join(max(0.0, deadline - time.monotonic()))
 
 
 class AsyncRuntime:
@@ -286,8 +289,9 @@ class AsyncRuntime:
         finally:
             try:
                 self.loop.run_until_complete(self.loop.shutdown_asyncgens())
-                # never wait for blocked work (shutdown_default_executor would)
-                self.executor.shutdown(wait=False, cancel_futures=True)
+                # let running work finish, but never wait for blocked work for long
+                # (shutdown_default_executor would wait forever)
+                self.executor.shutdown(wait=True, cancel_futures=True, timeout=1.0)
             finally:
                 self.loop.close()
 
