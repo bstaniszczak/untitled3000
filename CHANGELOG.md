@@ -124,8 +124,19 @@ minor versions may still change settings, commands and the plugin API.
   preview; **Enter** opens it as before. A file that looks binary is now recognised from its
   first 8 kB instead of after reading it whole (opening or previewing a 500 MB binary file:
   130 ms and 500 MB of memory, now under 1 ms).
+- **Less idle and per-key work (performance).** The layout-saving timer stops while the window is in
+  the background; a Docker container event refreshes the pane without re-running
+  `docker compose config`, and waiting for debugpy in a container probes less and less often
+  (every 0.4 s, growing to 1.6 s); the completion popup caches the widths of its labels; the
+  minimap marks only the lines it shows (a big folded region no longer adds a marker per line);
+  a key press checks "has a selection" with one call; terminal profiles and the MicroPython
+  settings read just their own key.
 
 ### Fixed
+- **Crafted Markdown no longer freezes the preview or the hover text.** A document of
+  thousands of identical headings, a front-matter line of 100 000 spaces, or a line of
+  unbalanced `[` / `](` used to take seconds to minutes (quadratic scans); they now take
+  milliseconds. Output is unchanged for normal text (a `[` inside link text now starts a new link).
 - **Plugin margin regions** are cut to the document when painted: a region such as
   `check_region_marker(0, 10**12)` used to build a gutter cell for every line number up to
   the end and hang the window; the cells now cover only existing lines.

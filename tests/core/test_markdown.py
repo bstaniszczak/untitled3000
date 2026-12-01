@@ -750,3 +750,35 @@ def _timed(text: str) -> float:
     t0 = time.perf_counter()
     render(text)
     return time.perf_counter() - t0
+
+
+def test_unique_slug_counters_match_plain_scheme() -> None:
+    from untitled3000.core.markdown.render import unique_slug
+
+    used: set[str] = {"a-1"}
+    counters: dict[str, int] = {}
+    assert [unique_slug("a", used, counters) for _ in range(3)] == ["a", "a-2", "a-3"]
+    plain: set[str] = {"a-1"}
+    assert [unique_slug("a", plain) for _ in range(3)] == ["a", "a-2", "a-3"]
+
+
+def test_repeated_headings_render_fast_and_unique() -> None:
+    start = time.perf_counter()
+    html = render("# Same\n\n" * 3000).html
+    assert time.perf_counter() - start < 20.0
+    assert 'id="same-2999"' in html
+
+
+def test_front_matter_pairs_and_hostile_line() -> None:
+    from untitled3000.core.markdown.render import parse_front_matter
+
+    assert parse_front_matter("title : 'Hi there' \nkey two: x  y \n# c\n") == {
+        "title": "Hi there",
+        "key two": "x  y",
+    }
+    assert parse_front_matter("a: |") is None
+    assert parse_front_matter("nokey") is None
+    start = time.perf_counter()
+    assert parse_front_matter("a" + " " * 100_000 + "x") is None
+    assert parse_front_matter("a:" + " x" * 50_000 + " " * 50_000 + "y") is not None
+    assert time.perf_counter() - start < 2.0

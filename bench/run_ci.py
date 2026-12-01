@@ -55,6 +55,7 @@ SUITE: tuple[Bench, ...] = (
     Bench("replace-all", ("replace_all.py", "10000"), 300),
     Bench("find-search", ("find_search.py",), 300),
     Bench("project-switch", ("project_switch.py",), 300),
+    Bench("hot-paths", ("hot_paths.py",), 300),
 )
 
 

@@ -156,7 +156,7 @@ class DeviceBridge:
 
     def _snapshot(self) -> tuple[dict[str, Any], Path | None]:
         """The user's ``micropython`` section + the project root, read on the GUI thread."""
-        section = self.app.settings.effective().get("micropython")
+        section = self.app.settings.get("micropython")
         return (dict(section) if isinstance(section, dict) else {}), self.frame.project_root
 
     async def _resolve(self, snap: dict[str, Any], root: Path | None) -> Resolved:

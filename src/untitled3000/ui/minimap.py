@@ -158,11 +158,15 @@ class Minimap(stc.StyledTextCtrl):
             first = round(min(ed_top, span) * (total - mm_rows) / span)
         if self.GetFirstVisibleLine() != first:
             self.SetFirstVisibleLine(first)
-        rng = (ed_top, ed_bottom)
+        # only lines the minimap shows can carry the highlight; a folded region of the editor
+        # spans thousands of lines in a few rows (the minimap itself never folds)
+        shown = self.GetFirstVisibleLine()
+        lo, hi = max(ed_top, shown), min(ed_bottom, shown + mm_rows)
+        rng = (lo, hi)
         if rng != self._last_range:
             self._last_range = rng
             self.MarkerDeleteAll(VIEWPORT_MARKER)
-            for line in range(ed_top, ed_bottom + 1):
+            for line in range(lo, hi + 1):
                 self.MarkerAdd(line, VIEWPORT_MARKER)
 
     def _scroll_editor_to_y(self, y: int) -> None:

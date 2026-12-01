@@ -13,9 +13,12 @@ Run: uv run python bench/hot_paths.py
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from collections.abc import Callable
+
+from _results import record
 
 CASES: list[tuple[str, float, Callable[[], Callable[[], object]]]] = []
 
@@ -104,6 +107,9 @@ def main() -> int:
             continue
         took = best(setup())
         ok = took <= budget
+        record(
+            re.sub(r"\W+", "_", name).strip("_").lower() + "_ms", took * 1000, budget=budget * 1000
+        )
         over |= not ok
         print(
             f"{name}: {took * 1000:.1f} ms (budget {budget * 1000:.0f} ms){'' if ok else '  OVER'}"

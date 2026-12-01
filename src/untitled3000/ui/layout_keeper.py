@@ -43,9 +43,31 @@ class LayoutKeeper:
         self.frame = frame
         self._saved: str | None = None  # last layout written (or loaded) for this workspace
         self._candidate: str | None = None
+        self._stopped = False  # the window is closing: never start the timer again
         self._timer = wx.Timer(frame)
         frame.Bind(wx.EVT_TIMER, self._on_tick, self._timer)
         self._timer.Start(TICK_MS)
+        # a layout only changes while the user works in this window: no ticks while it is in
+        # the background (the first tick after re-activation catches a change made just before)
+        frame.Bind(wx.EVT_ACTIVATE, self._on_activate)
+
+    def _on_activate(self, evt: wx.ActivateEvent) -> None:
+        evt.Skip()
+        frame = self.frame
+        # (de)activation also arrives while the window is being closed / destroyed: a timer
+        # started then would fire on a deleted window (a crash)
+        if (
+            self._stopped
+            or not frame
+            or frame.IsBeingDeleted()
+            or getattr(frame, "_closing", False)
+        ):
+            return
+        if evt.GetActive():
+            if not self._timer.IsRunning():
+                self._timer.Start(TICK_MS)
+        elif self._timer.IsRunning():
+            self._timer.Stop()
 
     def baseline(self) -> None:
         """The current layout counts as saved (just loaded / restored / switched)."""
@@ -93,4 +115,5 @@ class LayoutKeeper:
             self.write_global_default(sync=True)
 
     def stop(self) -> None:
+        self._stopped = True
         self._timer.Stop()

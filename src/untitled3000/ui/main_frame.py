@@ -365,7 +365,8 @@ class MainFrame(wx.Frame):
         }
         if view is not None:
             keys["syntax"] = view.buffer.syntax
-            keys["has_selection"] = any(a != c for a, c in view.selections())
+            # one native call each: no per-selection list with thousands of carets
+            keys["has_selection"] = not view.GetSelectionEmpty()
             keys["has_multiple_selections"] = view.GetSelections() > 1
         return keys
 

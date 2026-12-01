@@ -46,9 +46,11 @@ _QUOTE = re.compile(r"^\s{0,3}(?:>\s?)+")
 _BULLET = re.compile(r"^(\s*)[*+](\s+)")
 _CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 _ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
-_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
-_REF_LINK = re.compile(r"\[([^\]]+)\]\[[^\]]*\]")
+# Bracket text may not contain "[" and the URL / label part is length-bounded, so a line of
+# unbalanced "[" / "](" cannot make these scans quadratic.
+_IMAGE = re.compile(r"!\[([^\[\]]*)\]\([^)]{0,1000}\)")
+_LINK = re.compile(r"\[([^\[\]]+)\]\([^)]{0,1000}\)")
+_REF_LINK = re.compile(r"\[([^\[\]]+)\]\[[^\]]{0,1000}\]")
 _AUTOLINK = re.compile(r"<((?:https?|mailto|file):[^>\s]+)>")
 _BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _EMPHASIS = (
