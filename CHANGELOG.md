@@ -74,6 +74,11 @@ minor versions may still change settings, commands and the plugin API.
   `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
+- **Plugins log (performance).** Lines written off the GUI thread (a plugin's `ctx.log` from a worker,
+  a backend's stderr) reach the log tab in batches: one GUI call per burst instead of one per line, and
+  the tab no longer reads its whole text back for every entry.
+- **Web pages (performance).** What is posted to a page that has not loaded yet is capped at 8 MB
+  (oldest dropped, one logged warning; a single larger message is refused) instead of up to 1000 x 64 MB.
 - **Plugin activation (performance).** The check for imports outside the v1 API (read + parse
   every `*.py` of a user plugin, list its environment) runs in the background; its warnings reach
   the plugin log a moment after the plugin started instead of delaying it on the GUI thread.

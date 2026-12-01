@@ -598,14 +598,14 @@ class PluginManagerUI:
         view.buffer.title = LOG_TITLE
         _set_log_text(view, self.host.log.text())
         frame._update_tab(view)
-        listeners = self.host.log.listeners
+        listeners = self.host.log.batch_listeners
 
-        def follow(entry: LogEntry) -> None:
+        def follow(entries: list[LogEntry]) -> None:
             if not view:
                 if follow in listeners:
                     listeners.remove(follow)
                 return
-            _append_log(view, entry.format() + "\n")
+            _append_log(view, "".join(e.format() + "\n" for e in entries))
 
         listeners.append(follow)
         return view
@@ -624,6 +624,7 @@ def _short_latest(u: UpdateInfo) -> str:
 
 def _set_log_text(view: EditorView, text: str) -> None:
     view.SetReadOnly(False)
+    view.log_is_placeholder = not text  # type: ignore[attr-defined]
     view.SetText(text or "(nothing logged yet)\n")
     view.EmptyUndoBuffer()
     view.SetSavePoint()
@@ -632,7 +633,7 @@ def _set_log_text(view: EditorView, text: str) -> None:
 
 
 def _append_log(view: EditorView, text: str) -> None:
-    if view.GetText() == "(nothing logged yet)\n":
+    if getattr(view, "log_is_placeholder", False):  # no GetText() of the whole log per entry
         _set_log_text(view, text)
         return
     view.SetReadOnly(False)

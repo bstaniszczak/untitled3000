@@ -39,7 +39,12 @@ class PluginLog:
     def __init__(self, post: Callable[[Callable[[], None]], None] | None = None) -> None:
         self.entries: deque[LogEntry] = deque(maxlen=MAX_ENTRIES)
         self.listeners: list[Callable[[LogEntry], None]] = []
+        # called once per batch (a list of entries) - cheaper for a Scintilla tab than
+        # one call per line when a plugin or its stderr floods the log
+        self.batch_listeners: list[Callable[[list[LogEntry]], None]] = []
         self.post = post
+        self._lock = threading.Lock()
+        self._pending: list[LogEntry] = []
 
     def write(
         self, plugin: str, level: str, message: str, exc: BaseException | None = None
@@ -53,15 +58,32 @@ class PluginLog:
             _LEVELS.get(level, logging.ERROR), "%s", message
         )
         if self.post is not None and threading.current_thread() is not threading.main_thread():
-            self.post(lambda: self._tell(entry))
+            # one GUI call per batch: entries written meanwhile join the pending list
+            with self._lock:
+                first = not self._pending
+                self._pending.append(entry)
+            if first:
+                self.post(self._flush)
         else:
-            self._tell(entry)
+            self._tell([entry])
         return entry
 
-    def _tell(self, entry: LogEntry) -> None:
+    def _flush(self) -> None:
+        with self._lock:
+            batch, self._pending = self._pending, []
+        if batch:
+            self._tell(batch)
+
+    def _tell(self, batch: list[LogEntry]) -> None:
         for fn in list(self.listeners):
+            for entry in batch:
+                try:
+                    fn(entry)
+                except Exception:
+                    logging.getLogger(__name__).exception("plugin log listener failed")
+        for bfn in list(self.batch_listeners):
             try:
-                fn(entry)
+                bfn(batch)
             except Exception:
                 logging.getLogger(__name__).exception("plugin log listener failed")
 
