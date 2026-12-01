@@ -2,7 +2,8 @@
 # viewer, the Markdown preview and the terminal need it): the runner images ship it; when one
 # does not, the Evergreen runtime is installed with Microsoft's signed bootstrapper.
 # Used by .github/workflows/tests.yml; release.yml keeps the same check inline, as it also
-# builds older refs (dry runs), which have no copy of this script.
+# builds older refs (dry runs), which have no copy of this script (tests/test_workflows.py
+# keeps the two the same).
 $ErrorActionPreference = "Stop"
 $client = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 function Get-WebView2 {

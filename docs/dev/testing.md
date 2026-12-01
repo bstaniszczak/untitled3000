@@ -8,6 +8,7 @@
 | API purity guard | `tests/test_api_purity.py` | the plugin API stays dependency-free and self-contained: `api/**` and `core/disposable.py` (plus the package `__init__`s on the way) import only the standard library and each other — every import read with `ast`, nested and relative ones included |
 | GUI smoke | `tests/ui/test_smoke.py` | real `MainFrame` via the `u3k` fixture (isolated `U3K_HOME`) |
 | Browser guard | `tests/test_external_guard.py` | only `ui/external.py` calls `wx.LaunchDefaultBrowser`; everything else uses `open_external` (http / https / mailto) |
+| Workflow guard | `tests/test_workflows.py` | only the three allowed workflows, `contents: read` by default, no `pull_request_target` / secrets, every action pinned to one SHA; the facts kept in several files agree (uv + Python versions, Linux build packages, the wxPython cache key, the WebView2 check inline in `release.yml`) |
 | Docs guard | `tests/ui/test_docs.py` | commands/settings/context keys documented; generated docs current |
 | Manual e2e | `tests/manual/*.py` | real OS input (needs a focused window); run by hand |
 | Doc screenshots | `tools/gen_screenshots.py` | regenerates `docs/user/images/`; run by hand ([screenshots](screenshots.md)) |
