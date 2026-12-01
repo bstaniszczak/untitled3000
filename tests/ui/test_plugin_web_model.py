@@ -16,7 +16,9 @@ import pytest
 from tests.plugin_helpers import FIXTURES
 from untitled3000 import api
 from untitled3000.core import webview as rules
+from untitled3000.core.async_bridge import ManualDispatcher
 from untitled3000.ui.plugins.plugin_ui import PluginUI
+from untitled3000.ui.plugins.web import PaneSurface
 from untitled3000.ui.plugins.wx_api import PluginRuntime
 
 
@@ -30,7 +32,11 @@ class FakeLog:
 
 class FakeHost:
     def __init__(self) -> None:
-        self.app = SimpleNamespace(windows=[], settings=SimpleNamespace(get=lambda k, d=None: d))
+        self.app = SimpleNamespace(
+            windows=[],
+            settings=SimpleNamespace(get=lambda k, d=None: d),
+            dispatcher=ManualDispatcher(),
+        )
         self.ui = PluginUI(self)  # type: ignore[arg-type]
         self.log = FakeLog()
         self.reports: list[tuple[str, BaseException | None]] = []
@@ -180,3 +186,47 @@ def test_stopped_plugin_gets_no_pane(plugin: Path) -> None:
 def test_api_limits_match_the_rules() -> None:
     assert api.MAX_MESSAGE_BYTES == rules.MAX_PAGE_MESSAGE_BYTES
     assert api.MAX_STATE_BYTES == rules.MAX_STATE_BYTES
+
+
+def test_visibility_handlers_hear_changes_once_settled(
+    plugin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = FakeHost()
+    rt = runtime(host, plugin)
+    pane = rt.web_pane("demo", title="Demo")
+    shown = {"now": False}
+    monkeypatch.setattr(PaneSurface, "visible", property(lambda self: shown["now"]))
+    impl: Any = pane
+    heard: list[bool] = []
+    with pytest.raises(TypeError, match="function"):
+        pane.on_visible(None)  # type: ignore[arg-type]
+    sub = pane.on_visible(heard.append)
+    dispatcher: ManualDispatcher = host.app.dispatcher
+    shown["now"] = True
+    for _ in range(3):  # several events in one turn: one check
+        impl._visibility_changed()
+    assert heard == []  # not before things settled
+    dispatcher.run_pending()
+    assert heard == [True]
+    impl._visibility_changed()  # no change: nothing
+    dispatcher.run_pending()
+    assert heard == [True]
+
+    def broken(_v: bool) -> None:
+        raise ZeroDivisionError
+
+    pane.on_visible(broken)
+    shown["now"] = False
+    impl._visibility_changed()
+    dispatcher.run_pending()
+    assert heard == [True, False]
+    assert [m for m, _e in host.reports] == ["webdemo.demo visibility handler failed"]
+    sub.dispose()
+    shown["now"] = True
+    impl._visibility_changed()
+    dispatcher.run_pending()
+    assert heard == [True, False]
+    rt.dispose()  # the plugin stops: nothing more
+    impl._visibility_changed()
+    dispatcher.run_pending()
+    assert heard == [True, False]

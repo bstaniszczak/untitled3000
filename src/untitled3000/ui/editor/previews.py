@@ -682,6 +682,10 @@ class PagePreview:
         if total > 0:
             sp.SetSashPosition(sash_position(share, total, minimum=MIN_PANE))
 
+    def tab_shown(self) -> bool:
+        """The tab is the selected one of its group (its preview can be on screen)."""
+        return self.alive() and self._seen()
+
     def _seen(self) -> bool:
         """The tab is the selected one of its tab group (what the notebook shows), not just
         a window that is not hidden. Not whether the frame is on screen yet: a session is

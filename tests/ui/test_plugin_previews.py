@@ -392,6 +392,27 @@ def test_preview_only_tab_restored_before_its_plugin_waits_for_it(
     assert not missing.IsShown() and page.previews.content.web.IsShown()
 
 
+def test_preview_surface_visibility_follows_its_tab(
+    u3k: Any, previewdemo: Any, tmp_path: Path
+) -> None:
+    p = tmp_path / "v.demob"
+    p.write_text("v\n", encoding="utf-8")
+    view = _open(u3k, p)
+    assert pump(lambda: view.page.splitter.IsSplit(), timeout=10)
+    surface = previewdemo.SURFACES[f"panel:{view.buffer.id}"]
+    assert surface.visible
+    heard: list[bool] = []
+    surface.on_visible(heard.append)
+    other = tmp_path / "other.txt"
+    other.write_text("x\n", encoding="utf-8")
+    _open(u3k, other)  # another tab in front: the preview is not on screen
+    assert pump(lambda: heard == [False], timeout=5) and not surface.visible
+    u3k.focus_view(view)
+    assert pump(lambda: heard == [False, True], timeout=5) and surface.visible
+    assert u3k.run_command("view.toggle_preview_panel")  # collapsed
+    assert pump(lambda: heard == [False, True, False], timeout=5)
+
+
 def test_always_provider_waits_for_a_background_tab(
     u3k: Any, previewdemo: Any, tmp_path: Path
 ) -> None:

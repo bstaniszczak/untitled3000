@@ -80,6 +80,14 @@ def test_pane_is_lazy_and_toggles_from_the_view_menu_command(u3k: Any, webdemo: 
     assert report["origin"] == page.site.origin
     assert frame.run_command("plugins.toggle_pane", {"pane": KEY})
     assert not frame.panes.is_shown(PANE)
+    # visibility (API 1.3.0): shown / hidden, heard once each
+    pane = webdemo.SURFACES["pane"]
+    heard: list[bool] = []
+    pane.on_visible(heard.append)
+    assert frame.run_command("plugins.toggle_pane", {"pane": KEY})
+    assert pump(lambda: heard == [True], timeout=5) and pane.visible
+    assert frame.run_command("plugins.toggle_pane", {"pane": KEY})
+    assert pump(lambda: heard == [True, False], timeout=5) and not pane.visible
     # the View menu has the entry
     bar = frame.GetMenuBar()
     view = bar.GetMenu(bar.FindMenu("View"))

@@ -26,6 +26,8 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+import wx
+
 from untitled3000 import api
 from untitled3000.core import webview as rules
 from untitled3000.core.async_bridge import Cancellable, Dispatcher
@@ -360,6 +362,12 @@ class PluginPreviewContent(PreviewContent):
         )
         self.web.Hide()
         self.window = self.web
+        # visibility (API 1.3.0): the tab switched, the preview shown / hidden, minimised
+        page.Bind(wx.EVT_SHOW, self.surface._on_show_event)
+        self.web.Bind(wx.EVT_SHOW, self.surface._on_show_event)
+        self._frame = frame
+        if frame is not None:
+            frame.Bind(wx.EVT_ICONIZE, self.surface._on_iconize)
         self.session: Any = None
         self.driver = SessionDriver(
             dispatcher=rt.host.app.dispatcher,
@@ -426,9 +434,11 @@ class PluginPreviewContent(PreviewContent):
         if not self.driver.started:
             self._start()
         self.driver.show()
+        self.surface._visibility_changed()
 
     def hidden(self) -> None:
         self.driver.hide()
+        self.surface._visibility_changed()
 
     def text_changed(self) -> None:
         self.driver.text_changed()
@@ -459,6 +469,11 @@ class PluginPreviewContent(PreviewContent):
     def dispose(self, *, destroy: bool = True) -> None:
         self.surface.disposed = True  # posts from the session's dispose go nowhere
         self.surface._handlers.clear()
+        self.surface._visible_handlers.clear()
+        if self.page:
+            self.page.Unbind(wx.EVT_SHOW, handler=self.surface._on_show_event)
+        if self._frame:
+            self._frame.Unbind(wx.EVT_ICONIZE, handler=self.surface._on_iconize)
         self.driver.dispose()
         if destroy and self.web:
             self.web.Destroy()
@@ -520,5 +535,13 @@ class PreviewSurface(_Base, api.WebSurface):
 
     @property
     def visible(self) -> bool:
+        """The preview is shown in its tab, the tab is the selected one of its group and
+        the window is not minimised."""
         web = self.content.web
-        return not self.disposed and self.content.driver.visible and bool(web) and web.IsShown()
+        page = self.content.page
+        if self.disposed or not self.content.driver.visible or not web or not web.IsShown():
+            return False
+        if not page or not page.previews.tab_shown():
+            return False
+        frame = page.frame
+        return not (frame and frame.IsIconized())

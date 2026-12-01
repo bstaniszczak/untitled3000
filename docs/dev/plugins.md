@@ -642,7 +642,8 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   the page has loaded — the newest 1000; a pane's goes to its page in every window),
   `on_message(fn) -> Disposable`, `state` / `set_state(obj)` (JSON, ≤ 512 KB; a pane's is saved in the
   window's session — the page reads it as `u3k.state`), `reload()`, `focus()` (show the pane
-  and put the keyboard into the page), `visible`. Messages from a page are limited to 4 MB
+  and put the keyboard into the page), `visible`, `on_visible(fn) -> Disposable` (1.3.0,
+  [below](#visibility-of-a-page-api-130)). Messages from a page are limited to 4 MB
   (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged.
 - **The page** (`window.u3k`): `post(msg)`, `onMessage(fn)` (returns an unsubscribe
   function; messages wait for the first handler, which gets them at once, inside the
@@ -671,6 +672,40 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   dialog says what is missing; your calls still work, messages are dropped (logged once).
 - Everything goes when your plugin stops: panes are removed (their place is kept), open
   dialogs close with `None`.
+
+### Visibility of a page (API 1.3.0)
+
+A page nobody sees does not need fresh data: `surface.visible` is true while the page is on
+screen, and `surface.on_visible(fn)` calls `fn(visible: bool)` each time that changes —
+on the GUI thread, once things settled (one call per event-loop turn), only for real
+changes. Added to your subscriptions; `dispose()` removes the handler.
+
+- **A pane**: shown, not hidden behind another tab of its dock, its window not minimised
+  (in any window).
+- **A tab's preview** (its surface): the preview is shown in its tab (not collapsed, not on
+  *Edit*), the tab is the selected one of its group, the window is not minimised.
+- **A dialog**: until it closes (then `False`).
+
+```python
+pane = ctx.web_pane("monitor", title="Serial Monitor", placement="bottom")
+pending: list[str] = []
+
+def got_line(line: str) -> None:              # from your backend, many per second
+    if pane.visible:
+        pane.post({"lines": [line]})
+    else:
+        pending.append(line)                  # keep it (bounded) for later
+
+def visible(now: bool) -> None:
+    if now and pending:
+        pane.post({"lines": pending[-5000:]})
+        pending.clear()
+
+pane.on_visible(visible)
+```
+
+Before 1.3.0 `visible` was true for a pane shown in a minimised window, and for a preview
+whose tab was in the background.
 
 ### Preview providers and tab toolbars (API 1.2.0)
 

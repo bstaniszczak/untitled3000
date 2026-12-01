@@ -49,8 +49,16 @@ minor versions may still change settings, commands and the plugin API.
   returns False); with neither `syntaxes` nor `globs` the provider applies to those files
   only. `PreviewSession.file_changed(view: View)` — a preview-only tab's file changed on
   disk or was reloaded. `PreviewLayoutState.preview_only` is true for such tabs.
+- **Plugin API 1.3.0 — visibility of plugin pages** (additive): `WebSurface.on_visible(
+  handler: Callable[[bool], None]) -> Disposable` — called on the GUI thread when the page
+  becomes visible or hidden (a pane shown / hidden, behind another dock tab or its window
+  minimised; a preview's tab switched, the preview collapsed or on *Edit*; a dialog
+  closed), once the change has settled; added to `ctx.subscriptions`.
 
 ### Changed
+- Plugin API: `WebSurface.visible` is now false for a pane whose window is minimised or
+  that is hidden behind another tab of its dock, and for a preview whose tab is in the
+  background (it was true there).
 - Session format: a tab in `session.json` may carry `"preview_only": "<plugin>.<provider
   id>"` (a preview-only tab; written only for those, older sessions read as before, older
   editors open the file as text).
