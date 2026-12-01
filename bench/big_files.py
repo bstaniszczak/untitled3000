@@ -18,6 +18,8 @@ import sys
 import time
 from collections.abc import Callable
 
+from _results import record
+
 BUDGET_LINE_MAP_1MB_S = 0.1
 BUDGET_LINE_MAP_5MB_S = 0.5
 BUDGET_LSP_LINE_S = 0.1
@@ -77,6 +79,7 @@ def main() -> int:
         took = best(lambda old=old, new=new: line_map_for(old, new))
         ok = took <= budget
         over |= not ok
+        record(f"reload_line_map_{len(old) / 1e6:.0f}mb_ms", took * 1000, budget=budget * 1000)
         print(
             f"reload line map, {len(old) / 1e6:.1f} MB, {changes} changes: "
             f"{took * 1000:.0f} ms (budget {budget * 1000:.0f} ms){'' if ok else '  OVER'}"
@@ -86,6 +89,7 @@ def main() -> int:
         text = "".join(CHUNK.format(n=i) for i in range(n))
         took = best(lambda text=text: python_outline(text), runs=1)
         print(f"python outline, {mb:.1f} MB: {took * 1000:.0f} ms (worker thread, holds the GIL)")
+        record(f"python_outline_{mb:g}mb_ms", took * 1000)
     line = "ż" + "abc, " * 100_000
     ranges = [
         {"start": {"line": 0, "character": k * 499}, "end": {"line": 0, "character": k * 499 + 3}}
@@ -100,6 +104,7 @@ def main() -> int:
     took = best(conv)
     ok = took <= BUDGET_LSP_LINE_S
     over |= not ok
+    record("lsp_1000_ranges_long_line_ms", took * 1000, budget=BUDGET_LSP_LINE_S * 1000)
     print(
         f"LSP: 1000 ranges on a 500k-character line (UTF-16): {took * 1000:.0f} ms "
         f"(budget {BUDGET_LSP_LINE_S * 1000:.0f} ms){'' if ok else '  OVER'}"

@@ -19,6 +19,9 @@
 
   Refuses to run when Untitled 3000 is already installed for this user (it would be
   replaced and removed).
+
+  The installed app's first idle (--bench-startup) must come within U3K_STARTUP_LIMIT_MS
+  (default 4500 ms: three times the 1.5 s budget, for a cold start on a CI runner).
 #>
 [CmdletBinding()]
 param(
@@ -27,6 +30,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$StartupLimitMs = if ($env:U3K_STARTUP_LIMIT_MS) { [int]$env:U3K_STARTUP_LIMIT_MS } else { 4500 }
 $AppGuid = "5DE9F773-1987-4EA1-8451-EA42A1DCD859"
 $UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$AppGuid}_is1"
 $StartMenuLink = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Untitled 3000.lnk"
@@ -98,7 +102,10 @@ function Test-InstalledApp([string]$Dir, [string]$ExpectVersion) {
     Check ((Get-OurUninstallEntries).Count -eq 1) "exactly one 'Untitled 3000' entry in Installed apps"
     Check (Test-Path $StartMenuLink) "Start menu shortcut"
     $r = Invoke-App $exe @("--bench-startup")
-    Check ($r[1] -match "startup_to_idle_ms (\d+)") "starts (bench: $($Matches[1]) ms)"
+    $started = $r[1] -match "startup_to_idle_ms (\d+)"
+    $ms = if ($started) { [int]$Matches[1] } else { -1 }
+    Check $started "starts (bench: $ms ms)"
+    Check ($started -and $ms -le $StartupLimitMs) "first idle within $StartupLimitMs ms (U3K_STARTUP_LIMIT_MS)"
     $r = Invoke-App $exe @("--self-test")
     $r[1].Trim().Split("`n") | ForEach-Object { Write-Host "        $_" }
     Check ($r[0] -eq 0 -and $r[1] -match "SELFTEST RESULT ok") "self-test (docs viewer, Markdown preview, edit/save, git gutter, language servers)"

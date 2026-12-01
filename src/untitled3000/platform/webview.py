@@ -11,7 +11,9 @@ the wrapper outside the page's CSP, so Windows keeps using wx.)
 These functions hand the script to the engine directly — fire and forget, no result:
 
 * Linux: ``webkit_web_view_evaluate_javascript`` (WebKitGTK ≥ 2.40), else the older
-  ``webkit_web_view_run_javascript``, from the ``libwebkit2gtk-4.1`` wx already loaded;
+  ``webkit_web_view_run_javascript``, from the WebKitGTK library wx already loaded
+  (``libwebkit2gtk-4.1`` or ``-4.0``: only one already in the process is used, never a
+  second WebKit loaded next to wx's);
 * macOS: ``-[WKWebView evaluateJavaScript:completionHandler:]`` through the Objective-C
   runtime.
 
@@ -25,6 +27,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import logging
+import os
 import sys
 from functools import cache
 from typing import Any
@@ -32,15 +35,43 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 WEBKITGTK_LIBS = ("libwebkit2gtk-4.1.so.0", "libwebkit2gtk-4.0.so.37")
+#: ``dlopen`` flags: only a library already in the process (Linux ``RTLD_NOLOAD``)
+_NOLOAD = getattr(os, "RTLD_NOLOAD", 0x4) | getattr(os, "RTLD_LAZY", 0x1)
 
 
-@cache
-def _gtk_functions() -> tuple[Any, Any] | None:
+_found: dict[str, Any] = {}  # what _webkit_lib found (a miss is asked again next time)
+
+
+def _webkit_lib() -> Any:
+    """The WebKitGTK library wx's web view uses — whichever of :data:`WEBKITGTK_LIBS` is
+    already loaded (``RTLD_NOLOAD``), or ``None``. Loading one by name could bring in a
+    second WebKit (4.1 next to wx's 4.0, or the reverse) with its own GLib types: calls into
+    it with wx's ``WebKitWebView*`` would crash or misbehave."""
+    if "lib" in _found:
+        return _found["lib"]
     for name in WEBKITGTK_LIBS:
         try:
-            lib = ctypes.CDLL(name)
+            lib = ctypes.CDLL(name, mode=_NOLOAD)
         except OSError:
             continue
+        _found["lib"] = lib
+        return lib
+    log.debug("no WebKitGTK library loaded in this process")
+    return None
+
+
+def _gtk_functions() -> tuple[Any, Any] | None:
+    if "functions" not in _found:
+        funcs = _load_gtk_functions()
+        if funcs is None:
+            return None
+        _found["functions"] = funcs
+    return _found["functions"]
+
+
+def _load_gtk_functions() -> tuple[Any, Any] | None:
+    lib = _webkit_lib()
+    if lib is not None:
         evaluate = getattr(lib, "webkit_web_view_evaluate_javascript", None)
         if evaluate is not None:
             evaluate.argtypes = [
@@ -108,13 +139,18 @@ def _run_mac(native: int, script: bytes) -> bool:
     return True
 
 
-@cache
 def _gtk_security() -> tuple[Any, Any, Any, Any] | None:
-    for name in WEBKITGTK_LIBS:
-        try:
-            lib = ctypes.CDLL(name)
-        except OSError:
-            continue
+    if "security" not in _found:
+        funcs = _load_gtk_security()
+        if funcs is None:
+            return None
+        _found["security"] = funcs
+    return _found["security"]
+
+
+def _load_gtk_security() -> tuple[Any, Any, Any, Any] | None:
+    lib = _webkit_lib()
+    if lib is not None:
         try:
             context = lib.webkit_web_view_get_context
             manager = lib.webkit_web_context_get_security_manager

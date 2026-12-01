@@ -14,6 +14,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from _results import record
+
 BUDGET_MS = 200.0
 
 
@@ -89,6 +91,8 @@ def main() -> int:
         f"project_switch_ms ({n} tabs): median {med:.0f}, max {times[-1]:.0f} "
         f"(n={len(times)}) budget {BUDGET_MS:.0f} -> {'OK' if med <= BUDGET_MS else 'OVER'}"
     )
+    record("project_switch_ms", med, budget=BUDGET_MS)
+    record("project_switch_max_ms", times[-1])
     return 0 if med <= BUDGET_MS else 2
 
 

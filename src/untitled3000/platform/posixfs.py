@@ -24,6 +24,7 @@ import ctypes.util
 import os
 import posixpath
 import sys
+import threading
 import time
 from collections.abc import Iterable, Sequence
 from typing import Literal
@@ -201,6 +202,12 @@ def mac_mounts_from(entries: Sequence[MacStatfs]) -> list[Mount]:
     ]
 
 
+#: getmntinfo() returns a buffer libc keeps and reuses for every call, from any thread: a
+#: second call (another worker asking at the same time) overwrites it while the first is
+#: still reading. Calls and the copy out of the buffer are serialised.
+_GETMNTINFO_LOCK = threading.Lock()
+
+
 def read_mac_mounts() -> list[Mount]:
     libc_name = ctypes.util.find_library("c") or "libc.dylib"
     try:
@@ -212,10 +219,11 @@ def read_mac_mounts() -> list[Mount]:
     fn.argtypes = [ctypes.POINTER(ctypes.POINTER(MacStatfs)), ctypes.c_int]
     fn.restype = ctypes.c_int
     buf = ctypes.POINTER(MacStatfs)()
-    n = fn(ctypes.byref(buf), MNT_NOWAIT)  # the buffer belongs to libc (reused, never freed)
-    if n <= 0 or not buf:
-        return []
-    return mac_mounts_from([buf[i] for i in range(n)])
+    with _GETMNTINFO_LOCK:
+        n = fn(ctypes.byref(buf), MNT_NOWAIT)  # the buffer belongs to libc (reused, never freed)
+        if n <= 0 or not buf:
+            return []
+        return mac_mounts_from([buf[i] for i in range(n)])  # copied out before unlocking
 
 
 _cache: tuple[float, list[Mount]] | None = None

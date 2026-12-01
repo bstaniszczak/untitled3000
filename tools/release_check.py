@@ -3,14 +3,18 @@
     uv run python tools/release_check.py v0.2.0            # check; print the release notes
     uv run python tools/release_check.py v0.2.0 --stamp    # first: Unreleased → [0.2.0] - today
     uv run python tools/release_check.py v0.2.0 --notes-file build/notes.md
+    uv run python tools/release_check.py v0.2.0 --require-on origin/main   # (CI, tag pushed)
 
 Checks that
 
 * the tag is ``v`` + ``[project] version`` of ``pyproject.toml`` (a semantic version);
 * ``CHANGELOG.md`` has a ``## [X.Y.Z] - YYYY-MM-DD`` section that is not empty;
 
-and prints that section followed by the fixed *Installing* footer (:data:`INSTALL_FOOTER`:
-the first start of the unsigned packages, per OS) — the GitHub Release notes
+with ``--require-on REF`` also that the tag's commit is on ``REF`` (``git merge-base
+--is-ancestor <tag> REF``: the release workflow refuses a tag pushed on a commit that is not
+on ``main``); and prints that section followed by the fixed *Installing* footer
+(:data:`INSTALL_FOOTER`: the first start of the unsigned packages, per OS) — the GitHub
+Release notes
 (``gh release create vX.Y.Z --notes-file <file> …``). ``--stamp`` first renames
 ``## [Unreleased]`` to ``## [X.Y.Z] - <today>`` and adds a fresh, empty ``Unreleased``
 above it (commit that before tagging). Exit code 0 = ready, 1 = a problem (printed).
@@ -28,6 +32,8 @@ import argparse
 import contextlib
 import datetime as dt
 import re
+import shutil
+import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -179,6 +185,29 @@ def stamp(tag: str, pyproject_text: str, changelog_text: str, today: dt.date) ->
     return changelog.stamp(changelog_text, version, today.isoformat())
 
 
+def ancestor_problem(tag: str, ref: str, root: Path) -> str | None:
+    """Why the commit of ``tag`` is not on ``ref`` (``None``: it is), asked of git in
+    ``root``."""
+    git = shutil.which("git")
+    if git is None:
+        return "git is not on PATH: cannot check that the tag is on " + ref
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [git, *args], cwd=root, capture_output=True, text=True, check=False, timeout=60
+        )
+
+    for name in (f"refs/tags/{tag}^{{commit}}", f"{ref}^{{commit}}"):
+        if run("rev-parse", "--verify", "--quiet", name).returncode != 0:
+            return f"{name.split('^')[0]} not found (fetch the full history and the tags)"
+    res = run("merge-base", "--is-ancestor", f"refs/tags/{tag}^{{commit}}", ref)
+    if res.returncode == 1:
+        return f"the commit of {tag} is not on {ref}: release only commits that are on it"
+    if res.returncode != 0:
+        return f"git merge-base failed: {res.stderr.strip()}"
+    return None
+
+
 def _write(path: Path, text: str) -> None:
     with path.open("w", encoding="utf-8", newline="") as f:  # line endings kept as read
         f.write(text)
@@ -201,6 +230,11 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, today: dt.date | N
         help="rename '## [Unreleased]' to '## [X.Y.Z] - <today>' first (and add a new one)",
     )
     ap.add_argument("--notes-file", type=Path, help="also write the release notes to this file")
+    ap.add_argument(
+        "--require-on",
+        metavar="REF",
+        help="also require the tag's commit to be on REF (e.g. origin/main; the tag must exist)",
+    )
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # the notes are UTF-8 even when redirected
         reconfigure = getattr(stream, "reconfigure", None)
@@ -244,6 +278,10 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, today: dt.date | N
         print(f"stamped CHANGELOG.md: [Unreleased] -> [{release}]", file=sys.stderr)
 
     report = check(args.tag, pyproject, text)
+    if args.require_on:
+        problem = ancestor_problem(args.tag, args.require_on, root)
+        if problem is not None:
+            report.problems.append(problem)
     for p in report.problems:
         print(f"error: {p}", file=sys.stderr)
     if not report.ok:
