@@ -50,6 +50,13 @@ minor versions may still change settings, commands and the plugin API.
   left it as a preview tab and dropped the jump to the line or symbol. A request to open a
   file that is still loading is now merged with the first one: a normal tab, at the chosen
   place.
+- A file with bytes that are not valid in the encoding it was read with (e.g. a cp1250 file
+  on Linux / macOS, where the fallback encoding is UTF-8, or after *Reopen with Encoding →
+  UTF-8*) showed them as � without any warning, and saving wrote � for good. Such
+  tabs are now marked *(decoding errors)* (and **⚠** next to the encoding in the status
+  bar), the status bar names an encoding that reads the file without errors, *Reopen with
+  Encoding…* marks those encodings, and saving asks first: **Save Anyway** / **Reopen with
+  Encoding…** / **Cancel**.
 
 ## [0.5.0] - 2026-12-01
 

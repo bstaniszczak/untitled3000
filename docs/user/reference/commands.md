@@ -159,7 +159,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `file.open` | File: Open… | `Ctrl+O` | `path`: str | None = `None` | window | Open a file (dialog if no path is given). |
 | `file.reopen_as_text` | File: Reopen as Text |  |  | window | Open a file that a plugin shows as a preview only (a waveform, a model …) in the text editor instead, in the same tab position. Opening the file again later shows the preview again. |
 | `file.reopen_closed` | File: Reopen Closed File | `Ctrl+Shift+T` |  | window | Reopen the most recently closed file. |
-| `file.reopen_with_encoding` | File: Reopen with Encoding… |  | `encoding`: str | None = `None` | window | Reload the file from disk decoded with a chosen encoding. |
+| `file.reopen_with_encoding` | File: Reopen with Encoding… |  | `encoding`: str | None = `None` | window | Reload the file from disk decoded with a chosen encoding. After a load with decoding errors, the encodings that read the file without errors are marked. |
 | `file.save` | File: Save | `Ctrl+S` |  | window | Save the active file (Save As for untitled files). |
 | `file.save_all` | File: Save All | `Ctrl+Alt+S` |  | window | Save every modified file. |
 | `file.save_as` | File: Save As… | `Ctrl+Shift+S` |  | window | Save the active file under a new name. |

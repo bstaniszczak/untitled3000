@@ -45,7 +45,7 @@
 
   "files": {
     "default_encoding": "utf-8", // encoding of new files
-    "fallback_encoding": "system", // used to open files that are not valid UTF-8 ("system" = Windows ANSI code page, e.g. cp1250)
+    "fallback_encoding": "system", // used to open files that are not valid UTF-8 ("system" = Windows ANSI code page, e.g. cp1250; UTF-8 on Linux / macOS); bytes it cannot decode either show as � and saving such a file asks first
     "default_eol": "\n", // line ending for new files: "\n" (LF) or "\r\n" (CRLF); existing files keep theirs
     "atomic_save": true, // save via a temporary file + rename (safer on crash); writes the file directly only when the folder or a locked file refuses the rename, never after a failed write (disk full)
     "show_hidden": true, // show hidden files and folders (dot-files, Windows "hidden" attribute) in the Files pane; .git & caches are always hidden

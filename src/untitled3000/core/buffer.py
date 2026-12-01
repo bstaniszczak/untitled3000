@@ -32,6 +32,10 @@ class Buffer:
     # content hash of the loaded bytes while (disk_mtime_ns, disk_size) was too fresh to trust
     # (LoadedText.digest; coarse-mtime file systems), else None
     disk_digest: bytes | None = None
+    # undecodable bytes were replaced by U+FFFD on load (LoadedText.lossy): saving asks
+    # first; ``suggested_encodings`` decode the file without loss (best first)
+    lossy: bool = False
+    suggested_encodings: tuple[str, ...] = ()
     id: int = field(default_factory=lambda: next(_ids))
     untitled_index: int | None = None
     deleted_on_disk: bool = False  # the file vanished while open (text kept, save recreates it)
@@ -63,3 +67,5 @@ class Buffer:
         self.disk_mtime_ns = mtime_ns
         self.disk_size = size
         self.disk_digest = None
+        self.lossy = False  # what is on disk now is what the editor shows
+        self.suggested_encodings = ()

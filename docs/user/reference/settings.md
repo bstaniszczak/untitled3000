@@ -44,7 +44,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | Key | Default | Description |
 |---|---|---|
 | `files.default_encoding` | `"utf-8"` | *editing.* encoding of new files |
-| `files.fallback_encoding` | `"system"` | *editing.* used to open files that are not valid UTF-8 ("system" = Windows ANSI code page, e.g. cp1250) |
+| `files.fallback_encoding` | `"system"` | *editing.* used to open files that are not valid UTF-8 ("system" = Windows ANSI code page, e.g. cp1250; UTF-8 on Linux / macOS); bytes it cannot decode either show as � and saving such a file asks first |
 | `files.default_eol` | `"\n"` | *editing.* line ending for new files: "\n" (LF) or "\r\n" (CRLF); existing files keep theirs |
 | `files.atomic_save` | `true` | *editing.* save via a temporary file + rename (safer on crash); writes the file directly only when the folder or a locked file refuses the rename, never after a failed write (disk full) |
 | `files.show_hidden` | `true` | *editing.* show hidden files and folders (dot-files, Windows "hidden" attribute) in the Files pane; .git & caches are always hidden |

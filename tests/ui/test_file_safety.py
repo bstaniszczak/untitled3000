@@ -216,3 +216,39 @@ def test_enter_in_goto_anything_while_the_preview_loads(
     assert not view.is_preview and u3k._preview_view is None  # a normal tab
     assert view.GetCurrentLine() == 2
     assert [v for v in u3k.views() if v.buffer.path == p] == [view]
+
+
+# -- D-3: a file loaded with replaced bytes is never saved silently --------------------------
+def test_saving_a_lossy_buffer_asks_first(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.core.settings import parse_settings_object
+    from untitled3000.ui import dialogs
+
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({"files": {"fallback_encoding": "utf-8"}})
+    )
+    data = "zażółć = café\n".encode("cp1250")
+    p = tmp_path / "pl.txt"
+    p.write_bytes(data)
+    view = _open(u3k, p)
+    assert view.buffer.lossy and view.buffer.suggested_encodings[0] == "cp1250"
+    assert "(decoding errors)" in u3k.notebook.GetPageText(u3k.page_index(view))
+    answers = ["cancel"]
+    asked: list[tuple[str, str]] = []
+
+    def ask(_parent: Any, name: str, encoding: str, suggestion: str) -> str:
+        asked.append((encoding, suggestion))
+        return answers.pop(0)
+
+    monkeypatch.setattr(dialogs, "ask_save_lossy", ask)
+    view.AddText("x")
+    assert not u3k.save_view(view)
+    assert asked == [("UTF-8", "Windows-1250 (Central European)")]
+    assert p.read_bytes() == data  # nothing written
+    answers.append("save")
+    assert u3k.save_view(view)  # Save Anyway: written with U+FFFD, on purpose
+    assert pump(lambda: not view.dirty)
+    assert not view.buffer.lossy
+    assert "(decoding errors)" not in u3k.notebook.GetPageText(u3k.page_index(view))
+    assert "�".encode() in p.read_bytes()

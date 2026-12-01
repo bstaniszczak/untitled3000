@@ -13,10 +13,14 @@ from untitled3000.core.textfile import (
     BinaryFileError,
     TextFormat,
     decode_bytes,
+    decode_detect,
     decode_with,
     detect_eol,
+    encode_text,
+    encoding_title,
     read_text_file,
     read_text_file_as,
+    suggest_encodings,
     write_text_file,
 )
 
@@ -202,3 +206,53 @@ def test_failed_replace_with_io_error_does_not_write_in_place(
     assert in_place == []
     monkeypatch.undo()
     assert p.read_bytes() == b"old"
+
+
+# -- lossy decoding is flagged, with encodings that would read the file (D-3) -------------------
+CP1250 = "zażółć = café\n".encode("cp1250")
+
+
+def test_utf8_fallback_on_cp1250_bytes_is_lossy_and_suggests_cp1250(tmp_path: Path) -> None:
+    """Linux / macOS: "system" is UTF-8, so a cp1250 file fell back to UTF-8 with U+FFFD."""
+    p = tmp_path / "pl.txt"
+    p.write_bytes(CP1250)
+    loaded = read_text_file(p, fallback_encoding="utf-8")
+    assert loaded.lossy and "�" in loaded.text
+    assert loaded.fmt.encoding == "utf-8"
+    assert loaded.suggested[0] == "cp1250"
+    assert "utf-8" not in loaded.suggested
+    assert encode_text(loaded.text, loaded.fmt) != CP1250  # saving would lose the bytes
+
+
+def test_clean_decodes_are_not_lossy(tmp_path: Path) -> None:
+    p = tmp_path / "pl.txt"
+    p.write_bytes(CP1250)
+    loaded = read_text_file(p, fallback_encoding="cp1250")
+    assert (loaded.lossy, loaded.suggested) == (False, ())
+    p.write_bytes("a real � in UTF-8\n".encode())
+    assert not read_text_file(p).lossy
+    assert not read_text_file_as(p, "utf-8").lossy
+
+
+def test_reopen_with_a_wrong_encoding_is_lossy(tmp_path: Path) -> None:
+    p = tmp_path / "pl.txt"
+    p.write_bytes(CP1250)
+    loaded = read_text_file_as(p, "utf-8")
+    assert loaded.lossy and loaded.suggested[0] == "cp1250"
+    good = read_text_file_as(p, "cp1250")
+    assert not good.lossy and good.text == "zażółć = café\n"
+
+
+def test_suggestions_skip_the_failed_encoding_and_utf16() -> None:
+    data = b"\x81\x8d abc"  # undefined in cp1250 and cp1252
+    got = suggest_encodings(data, prefer=("cp1250",), exclude="utf-8")
+    assert "cp1250" not in got and "cp1252" not in got and "utf-8" not in got
+    assert not any(e.startswith("utf-16") for e in got)
+    assert got[-1] == "iso8859-1"  # latin-1 reads anything: offered last, never first
+    assert decode_detect(data, "cp1250").lossy
+
+
+def test_encoding_titles() -> None:
+    assert encoding_title("cp1250") == "Windows-1250 (Central European)"
+    assert encoding_title("latin-1") == "ISO-8859-1 (Latin-1)"
+    assert encoding_title("utf-16-le") == "UTF-16 LE"

@@ -18,6 +18,7 @@ TITLE = "Untitled 3000"
 
 type SaveAnswer = Literal["save", "discard", "cancel"]
 type DeletedAnswer = Literal["save_as", "close", "keep"]
+type LossyAnswer = Literal["save", "reopen", "cancel"]
 
 
 def ask_save_changes(
@@ -36,6 +37,33 @@ def ask_save_changes(
         return "save"
     if answer == wx.ID_NO:
         return "discard"
+    return "cancel"
+
+
+def ask_save_lossy(
+    parent: wx.Window | None, name: str, encoding: str, suggestion: str
+) -> LossyAnswer:
+    """Saving a file whose undecodable bytes were replaced by U+FFFD on load: Save Anyway /
+    Reopen with Encoding… / Cancel (the default). ``suggestion``: an encoding that decodes
+    the file without loss ("" = none known)."""
+    msg = (
+        f"{name} contains bytes that are not valid {encoding}; the editor shows them as "
+        "\ufffd.\n\nSaving writes \ufffd in their place: the original bytes are lost."
+    )
+    if suggestion:
+        msg += f"\n\nThe file reads without errors as {suggestion}: reopen it with that encoding."
+    dlg = wx.MessageDialog(
+        parent, msg, TITLE, wx.YES_NO | wx.CANCEL | wx.CANCEL_DEFAULT | wx.ICON_WARNING
+    )
+    dlg.SetYesNoCancelLabels("Save &Anyway", "&Reopen with Encoding…", "Cancel")
+    try:
+        answer = dlg.ShowModal()
+    finally:
+        dlg.Destroy()
+    if answer == wx.ID_YES:
+        return "save"
+    if answer == wx.ID_NO:
+        return "reopen"
     return "cancel"
 
 

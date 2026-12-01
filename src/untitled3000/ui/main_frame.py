@@ -42,6 +42,7 @@ from untitled3000.core.textfile import (
     BinaryFileError,
     LoadedText,
     TextFormat,
+    encoding_title,
     read_text_file,
     read_text_file_as,
     write_text_file,
@@ -717,6 +718,8 @@ class MainFrame(wx.Frame):
             self.set_status_message(
                 f"{path.name}: mixed line endings (new lines use {loaded.fmt.eol_name})"
             )
+        if loaded.lossy:
+            self._tell_lossy(view)
         self.app.watcher.watch_file(path, mtime_ns=loaded.mtime_ns, size=loaded.size)
         buffer.disk_mtime_ns, buffer.disk_size = loaded.mtime_ns, loaded.size
         self._recheck_fresh_load(view, loaded)
@@ -1274,6 +1277,8 @@ class MainFrame(wx.Frame):
                 return False
             path = chosen
         target = normalize_path(path)
+        if view.buffer.lossy and not self._confirm_lossy_save(view):
+            return False
         replaces = None
         if target != view.buffer.path:  # Save As onto a file open in another tab (D-22)
             replaces = self._tab_of_path(target, besides=view)
@@ -1371,6 +1376,36 @@ class MainFrame(wx.Frame):
 
             view.replace_all_text(match_line_endings(before, text))
         return "; ".join(parts)
+
+    def _tell_lossy(self, view: EditorView) -> None:
+        """The status bar note of a file loaded with replaced bytes (click: Reopen with
+        Encoding…)."""
+        b = view.buffer
+        hint = ""
+        if b.suggested_encodings:
+            hint = f" ({encoding_title(b.suggested_encodings[0])} reads it without errors)"
+        self.set_status_action(
+            f"⚠ {b.display_name}: bytes not valid {b.fmt.encoding_label} show as \ufffd; "
+            f"click to reopen with another encoding{hint}",
+            lambda: self._reopen_with_encoding(view),
+            timeout=30,
+        )
+
+    def _reopen_with_encoding(self, view: EditorView) -> None:
+        if view and self.page_index(view) >= 0:
+            self.focus_view(view)
+            self.run_command("file.reopen_with_encoding")
+
+    def _confirm_lossy_save(self, view: EditorView) -> bool:
+        """Saving would write U+FFFD for bytes the load could not decode: ask (D-3)."""
+        from untitled3000.ui import dialogs
+
+        b = view.buffer
+        hint = encoding_title(b.suggested_encodings[0]) if b.suggested_encodings else ""
+        answer = dialogs.ask_save_lossy(self, b.display_name, b.fmt.encoding_label, hint)
+        if answer == "reopen":
+            self._reopen_with_encoding(view)
+        return answer == "save"
 
     def _tab_of_path(
         self, path: Path, *, besides: EditorView
@@ -1699,6 +1734,8 @@ class MainFrame(wx.Frame):
             title += " (deleted)"
         elif b.conflict:
             title += " (changed on disk)"
+        if b.lossy:
+            title += " (decoding errors)"
         if self.notebook.GetPageText(idx) != title:  # SetPageText re-lays out the tab bar
             self.notebook.SetPageText(idx, title)
         tip = str(view.buffer.path) if view.buffer.path else view.buffer.display_name
@@ -1899,6 +1936,8 @@ class MainFrame(wx.Frame):
             self._update_tab(view)
             self._update_status()
             self.set_status_message(f"Reloaded {path.name} ({loaded.fmt.encoding_label})")
+            if loaded.lossy:
+                self._tell_lossy(view)
 
         def failed(exc: BaseException) -> None:
             self.show_error(f"Cannot reload {path}: {exc}")
@@ -2077,7 +2116,7 @@ class MainFrame(wx.Frame):
             SB_POSITION: f"Line {line}, Column {col}",
             SB_SELECTION: sel,
             SB_INDENT: indent,
-            SB_ENCODING: b.fmt.encoding_label,
+            SB_ENCODING: b.fmt.encoding_label + (" ⚠" if b.lossy else ""),
             SB_EOL: b.fmt.eol_name,
             SB_SYNTAX: _syntax_name(b.syntax) + (" (large file)" if view.is_large() else ""),
         }
