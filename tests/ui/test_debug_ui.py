@@ -483,6 +483,63 @@ def test_debug_current_file_stop_inspect_step_continue(u3k, tmp_path: Path) -> N
     assert not u3k.context_keys()["debug_active"]
 
 
+@pytest.mark.lsp
+@pytest.mark.dap_integration
+@pytest.mark.skipif(not HAS_DEBUGPY, reason="debugpy missing")
+def test_resting_the_mouse_on_a_name_shows_its_value(u3k, tmp_path: Path, monkeypatch) -> None:
+    """The dwell event of a paused program's tab (with a language server on it too) shows
+    ``name = value`` — the value first, the server's text below."""
+    from untitled3000.ui.editor import tips
+
+    root = _project(u3k, tmp_path, {"app.py": LOOP_SUM})
+    view = _open(u3k, root / "app.py")
+    assert pump(lambda: view.lsp_doc is not None, timeout=20.0)
+    view.GotoLine(2)
+    assert u3k.run_command("debug.toggle_breakpoint")
+    dbg = _start(u3k)
+    assert pump(lambda: dbg.stopped and dbg.exec_mark is not None and dbg.exec_mark[1] == 2)
+    assert view.GetMouseDwellTime() != stc.STC_TIME_FOREVER  # dwell events are on
+    # the language server lets go of the tab (a restart): the debugger still holds the dwell
+    u3k.lsp.features.unbind_hover(view)
+    assert view.holds_dwell("debug") and view.GetMouseDwellTime() != stc.STC_TIME_FOREVER
+    shown: list[str] = []
+    real_show = tips.show
+
+    def spy(ed: Any, pos: int, text: str, highlight: Any = None) -> None:
+        shown.append(text)
+        real_show(ed, pos, text, highlight)
+
+    monkeypatch.setattr(tips, "show", spy)
+    evt = stc.StyledTextEvent(stc.wxEVT_STC_DWELLSTART, view.GetId())
+    evt.SetEventObject(view)
+    evt.SetPosition(view.PositionFromLine(2) + 6)  # on "total"
+    view.GetEventHandler().ProcessEvent(evt)
+    assert pump(lambda: any(t.startswith("total = 0") for t in shown), timeout=10), shown
+    assert view.CallTipActive()
+    end = stc.StyledTextEvent(stc.wxEVT_STC_DWELLEND, view.GetId())
+    end.SetEventObject(view)
+    view.GetEventHandler().ProcessEvent(end)
+    assert not view.CallTipActive()
+    assert u3k.run_command("debug.stop")
+    assert pump(lambda: dbg.sstate == "terminated", timeout=TIMEOUT)
+    assert not view.holds_dwell("debug")  # the session ended: nobody holds the dwell
+    assert view.GetMouseDwellTime() == stc.STC_TIME_FOREVER
+
+
+def test_dwell_time_is_the_smallest_of_its_holders(u3k, tmp_path: Path) -> None:
+    view = _open(u3k, _project(u3k, tmp_path, {"a.txt": "x"}) / "a.txt")
+    forever = stc.STC_TIME_FOREVER
+    assert view.GetMouseDwellTime() == forever
+    view.acquire_dwell("lsp", 500)
+    view.acquire_dwell("debug", 300)
+    assert view.GetMouseDwellTime() == 300
+    view.release_dwell("debug")
+    assert view.GetMouseDwellTime() == 500
+    view.release_dwell("debug")  # twice: harmless
+    view.release_dwell("lsp")
+    assert view.GetMouseDwellTime() == forever
+
+
 LOOP_SUM = """\
 total = 0
 for i in range(5):

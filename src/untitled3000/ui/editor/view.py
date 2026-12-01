@@ -126,6 +126,7 @@ class EditorView(stc.StyledTextCtrl):
         self.on_text_input: Callable[[EditorView, str], bool] | None = None
         self.lsp_doc: Any = None  # ui.lsp.bridge.ViewDoc while a language server has it open
         self.extra_marks = False  # an extra store's diagnostics painted (settings problems)
+        self._dwell_owners: dict[str, int] = {}  # see acquire_dwell
         self.hover_bound = False  # mouse dwell → hover (a language server or plugin providers)
         self.git_doc: Any = None  # ui.git.bridge.GitDoc while the file is in a git repository
         self.debug_doc: Any = None  # ui.debug.bridge._ViewHook (breakpoint margin, edits)
@@ -751,6 +752,26 @@ class EditorView(stc.StyledTextCtrl):
         self.set_selections(state.sels, state.main)  # keeps our order → states compare equal
         self.ScrollRange(main_anchor, main_caret)
         self._sel_state = state
+
+    # -- mouse dwell ------------------------------------------------------------------------
+    def acquire_dwell(self, owner: str, ms: int) -> None:
+        """``owner`` (``"lsp"``, ``"debug"``) wants dwell events after ``ms`` ms. The view's
+        dwell time is the smallest of its owners' delays and is FOREVER (no events) only
+        when nobody holds it, so one user letting go never switches off another's."""
+        self._dwell_owners[owner] = max(1, ms)
+        self._apply_dwell()
+
+    def release_dwell(self, owner: str) -> None:
+        if self._dwell_owners.pop(owner, None) is not None:
+            self._apply_dwell()
+
+    def holds_dwell(self, owner: str) -> bool:
+        return owner in self._dwell_owners
+
+    def _apply_dwell(self) -> None:
+        ms = min(self._dwell_owners.values(), default=stc.STC_TIME_FOREVER)
+        if self.GetMouseDwellTime() != ms:
+            self.SetMouseDwellTime(ms)
 
     # -- helpers for text commands ----------------------------------------------------------
     def selections(self) -> list[tuple[int, int]]:
