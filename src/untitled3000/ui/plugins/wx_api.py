@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import copy
 import inspect
 import re
 import site
@@ -612,6 +613,23 @@ class _Settings(api.Settings):
         from untitled3000.ui.plugins.host_services import write_setting
 
         return write_setting(self._rt, key, None, scope=scope, remove=True)
+
+    def inspect(self, key: str) -> api.SettingLayers:
+        from untitled3000.core.plugin_host import setting_path
+
+        full = ".".join(setting_path(self._rt.name, key))  # TypeError / ValueError
+        settings = self._rt.host.app.settings
+        layers = settings.layer_values(full)
+        return api.SettingLayers(
+            full,
+            value=copy.deepcopy(settings.get(full)),
+            default=layers.get("default"),
+            user=layers.get("user"),
+            project=layers.get("project"),
+            has_default="default" in layers,
+            has_user="user" in layers,
+            has_project="project" in layers,
+        )
 
 
 class _Logger(api.Logger):

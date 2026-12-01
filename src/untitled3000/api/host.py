@@ -1,12 +1,14 @@
-"""Host services (Plugin API 1.3.0): results that arrive later (:class:`Pending`) and a
-plugin's persistent key / value storage (:class:`Storage`). Re-exported by
+"""Host services (Plugin API 1.3.0): results that arrive later (:class:`Pending`), a
+plugin's persistent key / value storage (:class:`Storage`) and one of its settings layer by
+layer (:class:`SettingLayers`). Re-exported by
 :mod:`untitled3000.api`; author guide: ``docs/dev/plugins.md``, "Host services (API
 1.3.0)".
 
 Where they are used: :meth:`~untitled3000.api.Settings.set` / ``unset`` and the file dialogs
 (:meth:`~untitled3000.api.Window.save_file_dialog`, ``open_file_dialog``) return a
 :class:`Pending`; :attr:`~untitled3000.api.PluginContext.storage` and
-:attr:`~untitled3000.api.PluginContext.project_storage` are :class:`Storage`.
+:attr:`~untitled3000.api.PluginContext.project_storage` are :class:`Storage`;
+:meth:`~untitled3000.api.Settings.inspect` returns :class:`SettingLayers`.
 
 This module is part of the plugin API contract (it imports only the standard library).
 """
@@ -16,13 +18,26 @@ from __future__ import annotations
 import abc
 import concurrent.futures
 from collections.abc import Callable, Generator, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 
-__all__ = ["MAX_STORAGE_BYTES", "FileFilter", "Pending", "SettingScope", "Storage"]
+__all__ = [
+    "MAX_STORAGE_BYTES",
+    "FileFilter",
+    "Pending",
+    "SettingLayer",
+    "SettingLayers",
+    "SettingScope",
+    "Storage",
+]
 
 type SettingScope = Literal["user", "project"]
 """Where :meth:`~untitled3000.api.Settings.set` writes: the user settings file or the
 active project's ``.untitled/project.json`` (its ``"settings"`` object)."""
+
+type SettingLayer = Literal["default", "user", "project"]
+"""A layer of :class:`SettingLayers`: the defaults (yours from ``contributes.settings``), the
+user settings file, the active project's ``project.json``."""
 
 type FileFilter = tuple[str, str | Sequence[str]]
 """A file dialog filter: ``(label, pattern)`` — ``("STEP", "*.step;*.stp")`` or
@@ -107,3 +122,41 @@ class Storage(abc.ABC):
     @abc.abstractmethod
     def keys(self) -> list[str]:
         """Every key, sorted."""
+
+
+@dataclass(frozen=True, slots=True)
+class SettingLayers:
+    """One of your plugin's settings **layer by layer** — what
+    :meth:`~untitled3000.api.Settings.inspect` returns. Added in API 1.3.0.
+
+    * ``key``: the full key (``"sql_client.connections"``). ``value``: what
+      :meth:`~untitled3000.api.Settings.get` returns (None when no layer sets it).
+    * ``default``: the default — your manifest's ``contributes.settings`` (merged with the
+      editor's own defaults, if any). ``user``: the value in the **user settings file**,
+      ``project``: in the **active window's project** (``.untitled/project.json``,
+      ``"settings"``) — each that file's own value, an object *not* merged with the layers
+      below: write it back changed with :meth:`~untitled3000.api.Settings.set` and that
+      ``scope``, and the file keeps everything else it had.
+    * ``has_default`` / ``has_user`` / ``has_project``: whether that layer sets the key at
+      all — a key set to ``null`` in a file has ``has_user=True`` and ``user=None``; a key a
+      layer does not set has ``False`` and None. Per-syntax sections are not layers here.
+    * The values are copies (change them freely)."""
+
+    key: str
+    value: Any = None
+    default: Any = None
+    user: Any = None
+    project: Any = None
+    has_default: bool = False
+    has_user: bool = False
+    has_project: bool = False
+
+    @property
+    def source(self) -> SettingLayer | None:
+        """The highest layer that sets the key (``"project"``, ``"user"``, ``"default"``) —
+        where ``value`` comes from (for an object: its top layer) — or None."""
+        if self.has_project:
+            return "project"
+        if self.has_user:
+            return "user"
+        return "default" if self.has_default else None

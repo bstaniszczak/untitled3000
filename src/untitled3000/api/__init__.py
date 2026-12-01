@@ -55,7 +55,8 @@ layout of a tab's preview, content conditions and preview-only tabs
 (:meth:`PluginContext.watch`, :class:`FileEvent`), debug sessions
 (:attr:`PluginContext.debug`, :class:`DebugSession`) and these host services: writing your
 own settings (:meth:`Settings.set`,
-:meth:`Settings.unset`), native file dialogs (:meth:`Window.save_file_dialog`,
+:meth:`Settings.unset`) and reading them layer by layer (:meth:`Settings.inspect`,
+:class:`SettingLayers`), native file dialogs (:meth:`Window.save_file_dialog`,
 :meth:`Window.open_file_dialog`, :class:`Pending`), a view's window and project
 (:attr:`View.window`, :attr:`View.project_root`), persistent storage
 (:attr:`PluginContext.storage`, :attr:`PluginContext.project_storage`, :class:`Storage`),
@@ -107,7 +108,15 @@ from .diagnostics import Diagnostic, DiagnosticCollection, DiagnosticSeverity
 from .groups import GroupDirection, TabGroup
 
 # -- API 1.3: host services
-from .host import MAX_STORAGE_BYTES, FileFilter, Pending, SettingScope, Storage
+from .host import (
+    MAX_STORAGE_BYTES,
+    FileFilter,
+    Pending,
+    SettingLayer,
+    SettingLayers,
+    SettingScope,
+    Storage,
+)
 
 # -- API 1.3: margin and region markers
 from .markers import MARGIN_ICONS, MarginIcon, MarginMarker, RegionMarker, RegionStyle
@@ -222,6 +231,8 @@ __all__ = [
     "ScrollAt",
     "Secrets",
     "SecretsError",
+    "SettingLayer",
+    "SettingLayers",
     "SettingScope",
     "Settings",
     "StackFrame",
@@ -897,6 +908,20 @@ class Settings(abc.ABC):
         ``project.json`` (every spelling of the key there, with its trailing comment), like
         :meth:`set`; the default (``contributes.settings``) applies again. Nothing there:
         the file is left alone. Added in API 1.3.0."""
+
+    @abc.abstractmethod
+    def inspect(self, key: str) -> SettingLayers:
+        """One of **your plugin's settings layer by layer** (:class:`SettingLayers`): the
+        default, the value in the user settings file and in the active project's
+        ``project.json`` — each that file's own value — and whether each layer sets it (a
+        key set to ``null`` is not a missing one). ``key`` as for :meth:`set` (full, or
+        short without a dot); outside your namespace ``ValueError``. Added in API 1.3.0.
+
+        For a form that edits a list kept in either file: read the list of the file an
+        entry comes from, change it, :meth:`set` it back with that ``scope`` — the rest of
+        that file's list stays (:meth:`get` would hand you the project's list alone, or a
+        merged object). Instant (the editor's loaded settings; a :meth:`set` is visible
+        once its :class:`Pending` is done)."""
 
 
 class Events(abc.ABC):

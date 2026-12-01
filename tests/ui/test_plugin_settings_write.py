@@ -112,3 +112,53 @@ def test_set_with_project_scope_writes_project_json(u3k: Any, rt: Any, tmp_path:
     assert _done(rt.settings.unset(f"{PLUGIN}.last", scope="project")) is None
     assert rt.settings.get_own("last") is None
     assert jsonc.loads(config.read_text(encoding="utf-8"))["settings"] == {PLUGIN: {}}
+
+
+# == inspect ====================================================================================
+def test_inspect_gives_each_layer_and_tells_null_from_missing(
+    u3k: Any, rt: Any, tmp_path: Path
+) -> None:
+    app = u3k.app
+    got = rt.settings.inspect("case_sensitive")  # the manifest's default only
+    assert got == api.SettingLayers(
+        f"{PLUGIN}.case_sensitive", value=True, default=True, has_default=True
+    )
+    assert got.source == "default"
+    missing = rt.settings.inspect(f"{PLUGIN}.connections")
+    assert (missing.value, missing.source, missing.has_user) == (None, None, False)
+
+    app.paths.user_settings.write_text(
+        f'{{"{PLUGIN}.connections": [{{"name": "a"}}], "{PLUGIN}": {{"case_sensitive": null}}}}',
+        encoding="utf-8",
+    )
+    app.load_settings()
+    root = tmp_path / "proj"
+    (root / ".untitled").mkdir(parents=True)
+    u3k.open_folder(root)
+    wait_project(u3k)
+    assert _done(rt.settings.set("connections", [{"name": "b"}], scope="project")) is None
+    conns = rt.settings.inspect("connections")
+    assert (conns.user, conns.project, conns.value) == (
+        [{"name": "a"}],
+        [{"name": "b"}],
+        [{"name": "b"}],
+    )
+    assert (conns.has_default, conns.has_user, conns.has_project) == (False, True, True)
+    assert conns.source == "project"
+    # write back the user file's list, changed: the project's stays as it is
+    assert _done(rt.settings.set("connections", [*conns.user, {"name": "c"}])) is None
+    again = rt.settings.inspect("connections")
+    assert again.user == [{"name": "a"}, {"name": "c"}] and again.project == [{"name": "b"}]
+    # null in the user file is set (to None), not missing
+    case = rt.settings.inspect(f"{PLUGIN}.case_sensitive")
+    assert (case.user, case.has_user, case.default, case.value) == (None, True, True, None)
+    # copies
+    again.user.append({"name": "x"})
+    assert rt.settings.inspect("connections").user == [{"name": "a"}, {"name": "c"}]
+
+
+def test_inspect_reads_only_own_keys(rt: Any) -> None:
+    with pytest.raises(ValueError, match="own settings"):
+        rt.settings.inspect("editor.font_size")
+    with pytest.raises(TypeError):
+        rt.settings.inspect(3)

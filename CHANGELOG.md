@@ -186,6 +186,16 @@ minor versions may still change settings, commands and the plugin API.
     `scope="project"` without a project, a value over 256 KB), `TypeError` (not JSON data);
     later: the `Pending` fails (`JsoncError`: the file is broken; `OSError`).
     `SettingScope = Literal["user", "project"]`.
+  - `Settings.inspect(key: str) -> SettingLayers` — one of the plugin's own settings
+    (full or short key, as for `set`; another namespace raises `ValueError`) layer by
+    layer: `SettingLayers(key: str, value: Any = None, default: Any = None, user: Any =
+    None, project: Any = None, has_default: bool = False, has_user: bool = False,
+    has_project: bool = False)` (frozen) — `default` from `contributes.settings`, `user` /
+    `project` the user settings file's / the active project's own value (an object not
+    merged with the layers below), `has_*` whether that layer sets the key (a key set to
+    `null` has `has_user=True, user=None`), `value` what `get` returns; property `source
+    -> SettingLayer | None` (the highest layer that sets it). `SettingLayer =
+    Literal["default", "user", "project"]`. Copies; per-syntax sections are not layers.
   - `Window.save_file_dialog(*, title: str = "Save As", default_path: str | Path | None =
     None, filters: Sequence[FileFilter] | None = None) -> Pending[Path | None]` and
     `Window.open_file_dialog(*, title: str = "Open", default_path=None, filters=None,

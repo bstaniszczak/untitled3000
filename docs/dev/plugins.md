@@ -188,8 +188,8 @@ unknown args are reported as a configuration error.
 **`Settings`** — `get(key, default=None, *, syntax=None)` (any setting, as the user sees
 it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest);
 `set(key, value, *, scope="user") -> Pending[None]`, `unset(key, *, scope="user") ->
-Pending[None]` (1.3.0, your own settings only — [writing your own
-settings](#writing-your-own-settings)).
+Pending[None]`, `inspect(key) -> SettingLayers` (1.3.0, your own settings only — [writing your own
+settings](#writing-your-own-settings), [layer by layer](#your-settings-layer-by-layer)).
 
 **`Window`** — `project_root`, `active_view()`, `views()`,
 `open_file(path, *, line=None, column=0, then=None)` (asynchronous: `then(view)` once it is
@@ -244,7 +244,8 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `DiagnosticCollection`, `DiagnosticSeverity` (`"error"` / `"warning"` / `"info"` /
 `"hint"`), `MarginMarker`, `MarginIcon`, `MARGIN_ICONS`, `RegionMarker`, `RegionStyle`
 (`"band"` / `"box"` / `"separator"`), `Pending`, `Storage`, `MAX_STORAGE_BYTES`,
-`SettingScope` (`"user"` / `"project"`), `FileFilter`, `MAX_BLOB_BYTES`,
+`SettingScope` (`"user"` / `"project"`), `SettingLayers`, `SettingLayer` (`"default"` /
+`"user"` / `"project"`), `FileFilter`, `MAX_BLOB_BYTES`,
 `WebSurface.on_blob`, `Backend.local_path` / `remote_path`
 ([host services](#host-services-api-130)), `FileEvent`, `FileEventKind`, `MAX_WATCHES`
 ([file watching](#file-watching-api-130)), `Debug`, `DebugSession`, `DebugSessionState`,
@@ -1557,6 +1558,34 @@ def remember(conn: dict) -> None:
 - Settings are for what the user chooses and may edit by hand; keep other data in
   [storage](#storage), passwords in [secrets](#secrets-api-120). Declare your keys in
   `contributes.settings` so the settings check knows them.
+
+#### Your settings layer by layer
+
+`ctx.settings.inspect(key) -> api.SettingLayers` shows one of your settings in each layer
+(`key` as for `set`: full or short; another namespace raises `ValueError`) — for a form
+that edits a list the user may keep in either file. `get` cannot tell: it returns the
+project's list alone when the project sets one, and an object merged over the layers.
+
+```python
+layers = ctx.settings.inspect("connections")
+# SettingLayers(key="sql_client.connections", value=[...], default=[], user=[...],
+#               project=[...], has_default=True, has_user=True, has_project=True)
+
+def save(entry: dict, scope: api.SettingScope) -> None:
+    layers = ctx.settings.inspect("connections")
+    mine = (layers.project if scope == "project" else layers.user) or []
+    others = [c for c in mine if c["name"] != entry["name"]]
+    ctx.settings.set("connections", [*others, entry], scope=scope)  # that file's list
+```
+
+- `default` (your `contributes.settings` default), `user` (the user settings file) and
+  `project` (the active window's `project.json`, `"settings"`) are **that layer's own
+  value** — an object is not merged with the layers below. `value` is what `get` returns.
+- `has_default` / `has_user` / `has_project`: whether the layer sets the key at all — a
+  key set to `null` in a file is `has_user=True, user=None`, a missing one `False, None`.
+  `source`: the highest layer that sets it (`"project"`, `"user"`, `"default"`) or None.
+- Instant (the loaded settings); after `set` the new value is there once its `Pending`
+  is done. The values are copies. Per-syntax sections are not layers here.
 
 #### File dialogs
 
