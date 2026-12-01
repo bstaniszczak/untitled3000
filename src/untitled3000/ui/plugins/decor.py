@@ -58,8 +58,9 @@ class PoolExhausted(RuntimeError):
 def allocate() -> int:
     if not _free:
         raise PoolExhausted(
-            f"all {len(INDICATOR_POOL)} plugin highlight slots are in use; reuse a key "
-            "or clear_decorations() first"
+            f"all {len(INDICATOR_POOL)} highlight slots (shared by all plugins) are in use; "
+            "reuse a key, or clear a key in every tab with clear_decorations(key) to free "
+            "its slot"
         )
     return _free.pop(0)
 
@@ -93,6 +94,14 @@ def fill(ed: stc.StyledTextCtrl, number: int, ranges: Iterable[tuple[int, int]])
 def clear_indicator(ed: stc.StyledTextCtrl, number: int) -> None:
     ed.SetIndicatorCurrent(number)
     ed.IndicatorClearRange(0, ed.GetLength())
+
+
+def has_ranges(ed: stc.StyledTextCtrl, number: int) -> bool:
+    """Whether indicator ``number`` is set anywhere in ``ed``'s document."""
+    length = ed.GetLength()
+    if length <= 0:
+        return False
+    return ed.IndicatorValueAt(number, 0) != 0 or ed.IndicatorEnd(number, 0) < length
 
 
 # -- annotations ----------------------------------------------------------------------------

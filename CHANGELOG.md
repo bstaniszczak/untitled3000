@@ -180,6 +180,10 @@ minor versions may still change settings, commands and the plugin API.
   parent) no longer breaks the tree (an error, and a `refresh()` that never finished); the
   newer answer wins and the item is shown in one place. An item moved to another parent no
   longer disappears when its old parent is reloaded.
+- Plugin highlights: a highlight key cleared in every tab (`clear_decorations(key)`) now
+  gives its slot back. The eight slots shared by all plugins were freed only when a plugin
+  stopped, so a plugin using changing keys ran out of them, and the error's advice
+  (`clear_decorations()`) did not help.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

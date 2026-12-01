@@ -1291,11 +1291,29 @@ class PluginRuntime(api.PluginContext):
     def clear_view(self, ed: EditorView, key: str | None) -> None:
         if not ed:
             return
+        cleared: list[str] = []
         for k, number in list(self._indicators.items()):
             if key is None or k == key:
                 decor.clear_indicator(ed, number)
+                cleared.append(k)
         decor.clear_annotations(ed, self.name, key)
         margins.clear(ed, self.name, key)  # margin and region markers (API 1.3.0)
+        self._release_unused(cleared)
+
+    def _release_unused(self, keys: list[str]) -> None:
+        """A highlight key no tab shows any more gives its slot back to the shared pool
+        (there are only :data:`decor.INDICATOR_POOL` for all plugins together)."""
+        for k in keys:
+            number = self._indicators.get(k)
+            if number is None:
+                continue
+            try:
+                shown = any(v and decor.has_ranges(v, number) for v in self._decorated)
+            except RuntimeError:  # a half-destroyed widget
+                shown = True
+            if not shown:
+                del self._indicators[k]
+                decor.release(number)
 
     def dispose(self) -> list[BaseException]:
         """Stop: cancel tasks, undo subscriptions, end open undo groups, remove decorations,
