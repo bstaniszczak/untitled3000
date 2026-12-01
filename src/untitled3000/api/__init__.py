@@ -66,6 +66,9 @@ from untitled3000.api.backend import (
 from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
 
+# -- API 1.3: diagnostics
+from .diagnostics import Diagnostic, DiagnosticCollection, DiagnosticSeverity
+
 # -- API 1.2: groups
 from .groups import GroupDirection, TabGroup
 
@@ -109,6 +112,9 @@ __all__ = [
     "Commands",
     "ContextValue",
     "DefinitionProvider",
+    "Diagnostic",
+    "DiagnosticCollection",
+    "DiagnosticSeverity",
     "Disposable",
     "Environment",
     "Event",
@@ -1178,6 +1184,25 @@ class PluginContext(abc.ABC):
           ``when`` clauses (also when you call :meth:`set_context`).
         * ``toolbar_id`` unique among your toolbars; bad items raise ``TypeError`` /
           ``ValueError``.
+        """
+
+    # -- API 1.3: diagnostics
+    @abc.abstractmethod
+    def diagnostics(self, name: str) -> DiagnosticCollection:
+        """A **collection of diagnostics** (:class:`DiagnosticCollection`): problems your
+        plugin finds — a linter's, a database's — shown **like a language server's**:
+        squiggles, the dots in the gutter, the hover tip (and *LSP: Show Hover Info*),
+        F8 / Shift+F8 (*Go to Next / Previous Problem*), the Problems pane and the error /
+        warning counts in the status bar — merged with the language server's for the same
+        file, in files without one too. Added to the plugin's subscriptions (its
+        diagnostics go when the plugin stops); added in API 1.3.0.
+
+        * ``name``: letters, digits, ``_``, ``.``, ``-`` (``"pylint"``); the default
+          ``source`` of its diagnostics. Asking again for a name returns the same
+          collection (a new one after it was disposed). A bad name raises ``TypeError`` /
+          ``ValueError``.
+        * Diagnostics of different collections (and plugins) for one file are shown
+          together; each collection replaces only its own.
         """
 
 

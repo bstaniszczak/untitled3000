@@ -979,6 +979,12 @@ class PluginRuntime(api.PluginContext):
         self.subscriptions.add(Disposable(bar.dispose))
         return bar
 
+    # -- API 1.3: diagnostics
+    def diagnostics(self, name: str) -> api.DiagnosticCollection:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        return self.host.diagnostics.collection(self, name)
+
     # -- API 1.2: backends
     def backend(
         self,

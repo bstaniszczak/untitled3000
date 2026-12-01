@@ -21,3 +21,4 @@ def install(frame: MainFrame) -> None:
     host = getattr(frame.app, "plugins", None)
     if host is not None:
         host.ui.install(frame)
+        host.attach_window(frame)  # the plugins' diagnostics (API 1.3.0)

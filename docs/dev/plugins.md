@@ -147,7 +147,9 @@ menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-11
 placement="side", mode="toggle", factory, debounce_ms=300) -> Disposable` and
 `tab_toolbar(toolbar_id, *, syntaxes=None, globs=None, items) -> TabToolbar` (1.2.0,
 [preview providers and tab toolbars](#preview-providers-and-tab-toolbars-api-120)),
-`secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)).
+`secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)),
+`diagnostics(name) -> DiagnosticCollection` (1.3.0,
+[diagnostics](#diagnostics-api-130)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -216,8 +218,9 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `PreviewMode` (`"toggle"` / `"always"`), `TabToolbar`, `ToolbarButton`, `ToolbarChoice`,
 `ToolbarLabel`, `ToolbarToggle`, `ToolbarItem`,
 `TabGroup(index, views, active_view, rect)`, `GroupDirection` (`"left"` / `"right"` /
-`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`; 1.3.0:
-`MarginMarker`, `MarginIcon`, `MARGIN_ICONS`, `RegionMarker`, `RegionStyle`
+`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`; 1.3.0: `Diagnostic`,
+`DiagnosticCollection`, `DiagnosticSeverity` (`"error"` / `"warning"` / `"info"` /
+`"hint"`), `MarginMarker`, `MarginIcon`, `MARGIN_ICONS`, `RegionMarker`, `RegionStyle`
 (`"band"` / `"box"` / `"separator"`).
 
 ### Rules worth knowing
@@ -253,7 +256,8 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
   is marked *failed* until it is reloaded.
 - **Disposal**: everything registered through `ctx` (commands, handlers, `on_dispose`
   callbacks, tasks, decorations; 1.1.0: context keys, status fields, text input hooks;
-  1.2.0: web panes, open web dialogs; 1.3.0: margin and region markers) is
+  1.2.0: web panes, open web dialogs; 1.3.0: diagnostic collections, margin and region
+  markers) is
   undone on disable / reload / uninstall / exit — carets you changed are restored, undo
   groups you left open are ended. Module
   globals survive only until then — the modules are removed from `sys.modules`.
@@ -967,6 +971,61 @@ errors, transports — is in **[Plugin backends](plugin-backends.md)**.
 backend = ctx.backend("main")
 ctx.run_async(backend.request("query", {"sql": sql}, timeout=60), on_done=show_rows)
 ```
+
+### Diagnostics (API 1.3.0)
+
+Problems your plugin finds (a linter, a database rejecting a query, a
+test run) shown **exactly like a language server's**: squiggles (red errors, yellow
+warnings, dotted info / hints), the dot in the gutter, the hover tip (the mouse, *LSP: Show
+Hover Info*), F8 / Shift+F8 (*Go to Next / Previous Problem*), the **Problems** pane and the
+`✕ 1  ⚠ 2` counts in the status bar — merged with the language server's for the same file,
+and in files without a server too (plain text, untitled tabs).
+
+```python
+import re
+
+from untitled3000 import api
+
+def activate(ctx: api.PluginContext) -> None:
+    lint = ctx.diagnostics("sqlcheck")  # one collection per name; in ctx.subscriptions
+
+    def check(event: api.Event) -> None:
+        view = event.view
+        text = view.text()
+        problems = []
+        for m in re.finditer(r"\bSELEC\b", text):
+            problems.append(api.Diagnostic(
+                "unknown keyword SELEC", region=api.Region(m.start(), m.end()), code="S001"))
+        if "WHERE" not in text:
+            problems.append(api.Diagnostic("no WHERE clause", "warning", line=0))
+        lint.set(view, problems)  # replaces what this collection showed in the tab
+
+    ctx.events.on("text_changed", check)
+```
+
+- `ctx.diagnostics(name) -> DiagnosticCollection` — `name`: letters, digits, `_`, `.`, `-`;
+  it is the default `source` (shown as `source(code)` in the Problems pane and the hover).
+  Asking for the same name again gives the same collection. Collections never touch each
+  other's diagnostics, nor the language server's.
+- `collection.set(target, items)` — `target` is a `View` (untitled tabs too) or an
+  **absolute path** (`Path` / `str`) of a file, open or not: a file opened later shows them
+  then. `items`: `[api.Diagnostic(message, severity="error", region=None, line=None,
+  source=None, code=None)]` with a `region` (character offsets, like the rest of the API)
+  or a whole `line` (0-based; squiggled from its first non-blank character) — one of them.
+  `[]` clears the target. Regions are offsets into the target's text **as it is now**: the
+  tab's text, or — for a path that is not open — the file on disk, read in the background
+  (the squiggles appear a moment later; a newer `set` / `clear` wins over a read still on
+  its way). After that the squiggles **follow the user's edits** until you set them again,
+  the same way a language server's do.
+- `collection.clear(target=None)` (None: every file), `collection.dispose()` (removes all;
+  also when your plugin stops). An untitled tab's diagnostics go when it is closed or saved
+  under a name.
+- Bad items raise `TypeError` / `ValueError` before anything changes (unknown severity,
+  both or neither of region / line, a negative line, a relative path …).
+- Call it on the GUI thread; for slow checks compute in `ctx.run_async(…)` (or a
+  [backend](#backends-api-120)) and call `set` in `on_done` — take the view's text first,
+  and ignore a result when the text changed meanwhile (`text_changed`), or your offsets
+  point at old text.
 
 ### Margin markers and region markers (API 1.3.0)
 

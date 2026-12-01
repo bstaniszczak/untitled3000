@@ -290,6 +290,9 @@ never the values.
 
 Besides commands, panes and previews, a plugin can mark up the text of a tab:
 
+- **Problems** — squiggles, gutter dots, hover text, F8 / Shift+F8 and Problems pane rows,
+  exactly like a language server's ([Code intelligence](language-servers.md)); the
+  *Source* column names the plugin's check.
 - **The plugin column** — a narrow column in the gutter, between the line numbers and the
   problem dots, appears when a plugin puts something there: a short text such as an
   execution counter (`12`) or an icon (✓, ✕, ▶, ●, ↻ …), with a tooltip when the mouse
