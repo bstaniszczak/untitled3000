@@ -146,6 +146,32 @@ def _changed_keys(old: LayerData, new: LayerData) -> set[str]:
     return changed
 
 
+def _resolve_chain(chain: list[Tree], parts: list[str]) -> Any:
+    """The value at the key path ``parts`` seen through ``chain`` (lowest priority first),
+    ``_MISSING`` when no layer has it."""
+    # Highest layer first; stop at the first value that is not an object (it replaces
+    # everything below) or at a layer whose value at a prefix of the path is not an object
+    # (it replaces the whole namespace there, as in :meth:`effective`).
+    found: list[Tree] = []
+    for layer in reversed(chain):
+        v = _lookup_parts(layer, parts)
+        if v is _MISSING:
+            continue
+        if v is _SHADOWED:
+            break
+        if not isinstance(v, dict):
+            if not found:
+                return v
+            break
+        found.append(v)
+    if not found:
+        return _MISSING
+    out: Tree = {}
+    for v in reversed(found):
+        deep_merge(out, v)
+    return out
+
+
 class Settings:
     def __init__(self) -> None:
         self._layers: dict[str, LayerData] = {name: LayerData() for name in LAYERS}
@@ -176,28 +202,7 @@ class Settings:
         return self._resolve(key, syntax) is not _MISSING
 
     def _resolve(self, key: str, syntax: str | None) -> Any:
-        # Highest layer first; stop at the first value that is not an object (it replaces
-        # everything below) or at a layer whose value at a prefix of ``key`` is not an object
-        # (it replaces the whole namespace there, as in :meth:`effective`).
-        parts = key.split(".")
-        found: list[Tree] = []
-        for layer in reversed(self._chain(syntax)):
-            v = _lookup_parts(layer, parts)
-            if v is _MISSING:
-                continue
-            if v is _SHADOWED:
-                break
-            if not isinstance(v, dict):
-                if not found:
-                    return v
-                break
-            found.append(v)
-        if not found:
-            return _MISSING
-        out: Tree = {}
-        for v in reversed(found):
-            deep_merge(out, v)
-        return out
+        return _resolve_chain(self._chain(syntax), key.split("."))
 
     def effective(self, *, syntax: str | None = None) -> Tree:
         """Deep-merged settings tree as seen through the chain."""
