@@ -10,7 +10,9 @@
    - in an editor: `view.setting("editor.my_key", default)` — honours per-syntax settings and
      per-tab overrides;
    - elsewhere: `app.settings.get("ns.key", default, syntax=None)`.
-3. React to changes: `EditorView.configure()` re-applies everything on `SettingsChanged`; for
+3. React to changes: `EditorView.configure()` re-applies everything on `SettingsChanged`
+   (through `EditorPage.configure_when_shown`: the tabs shown now at once, hidden tabs when
+   they are shown next — restyling costs 20-80 ms per tab; zoom works the same way); for
    other consumers subscribe on the event bus (`app.bus.on(SettingsChanged, …)`) and check
    `evt.keys` (leaf paths such as `editor.font_size`).
 4. Regenerate docs: `uv run python tools/gen_docs.py`.

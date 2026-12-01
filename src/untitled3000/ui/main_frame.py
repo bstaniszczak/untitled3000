@@ -1040,7 +1040,7 @@ class MainFrame(wx.Frame):
         tab bar and file tree) — cheaper than configuring hidden tabs at every change."""
         keys, ws.stale_keys = ws.stale_keys, set()
         for page in self.pages():
-            page.configure(self.app.settings, self.app.theme)
+            page.configure_when_shown(self.app.settings, self.app.theme)
         if ws.sidebar is not None:
             if "theme" in keys:
                 ws.sidebar.apply_theme(self.app.theme)
@@ -1876,6 +1876,8 @@ class MainFrame(wx.Frame):
             return
         self.lazy.page_changed()  # a restored tab shown for the first time: build it
         view = self.active_view()
+        if view is not None and view.page is not None:
+            view.page.ensure_configured()  # a change made while it was hidden (W-14)
         self._update_title(view)
         self._update_status()
         self.app.watcher.set_active(view.buffer.path if view else None)
@@ -2323,8 +2325,8 @@ class MainFrame(wx.Frame):
         self.Refresh()
 
     def _on_settings_changed(self, evt: SettingsChanged) -> None:
-        for page in self.pages():
-            page.configure(self.app.settings, self.app.theme)
+        for page in self.pages():  # hidden tabs: when shown (W-14)
+            page.configure_when_shown(self.app.settings, self.app.theme)
         for ws in self.workspace.warm.values():  # parked: configured when shown again
             ws.stale_keys |= evt.keys
         if "theme" in evt.keys:

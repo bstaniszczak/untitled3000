@@ -85,9 +85,31 @@ class EditorPage(wx.Panel):
         # the preview of the tab's provider (Markdown, plugins): built when first shown
         self.previews = PagePreview(self)
         self.toolbars = PageToolbars(self)  # plugins' tab toolbars (built when wanted)
+        # settings / theme / zoom changed while the tab was hidden: configured when shown
+        self._stale: tuple[Settings, Theme] | None = None
         self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
+        self.Bind(wx.EVT_SHOW, self._on_show)
+
+    def configure_when_shown(self, settings: Settings, theme: Theme) -> None:
+        """:meth:`configure` now if the tab is shown, else the next time it is (review W-14:
+        every settings change and every zoom step restyled every tab, 20-80 ms each)."""
+        if self.IsShown():
+            self.configure(settings, theme)
+        else:
+            self._stale = (settings, theme)
+
+    def ensure_configured(self) -> None:
+        """Catch up on a change :meth:`configure_when_shown` deferred."""
+        if self._stale is not None:
+            self.configure(*self._stale)
+
+    def _on_show(self, evt: wx.ShowEvent) -> None:
+        evt.Skip()
+        if evt.IsShown():
+            self.ensure_configured()
 
     def configure(self, settings: Settings, theme: Theme) -> None:
+        self._stale = None
         self._theme = theme
         self.view.configure(settings, theme)
         if self._conflict_bar is not None:

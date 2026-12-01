@@ -46,6 +46,9 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- Changing a setting (or the theme) and zooming with many tabs open no longer pauses the
+  window for every tab: only the tabs on screen are restyled at once (20-80 ms each), the
+  others when they are shown.
 - A Goto Anything preview whose file was still being read when the highlight moved on (or
   the panel closed) no longer opens a stray tab when the read ends.
 - A long run of small changes inside one undo step (a plugin or tool inserting text in many
