@@ -304,8 +304,7 @@
     if (!drafts) return;
     var lost = 0;
     drafts.forEach(function (d) {
-      var c = d.c;
-      c.req = null;
+      var c = d.c; // c.req stays: its result may still come (the composer is found by it)
       if (c.kind === "new") {
         var a = rowByNums(d.start);
         var b = rowByNums(d.end);
@@ -1099,6 +1098,12 @@
     }
   }
 
+  function composerByReq(req) {
+    var keys = Object.keys(S.composers);
+    for (var i = 0; i < keys.length; i++) if (S.composers[keys[i]].req === req) return S.composers[keys[i]];
+    return null;
+  }
+
   function onResult(msg) {
     var info = S.pending[msg.req];
     if (!info) return;
@@ -1106,8 +1111,12 @@
     var ok = !!msg.ok;
     var error = msg.error ? String(msg.error) : "The request failed.";
     if (info.kind === "composer") {
-      var c = S.composers[info.key];
-      if (!c || c.req !== msg.req) return;
+      var c = composerByReq(msg.req);
+      if (!c) {
+        // cancelled, or dropped by a new diff, while the request ran: only a failure matters
+        if (!ok) toast(error);
+        return;
+      }
       c.req = null;
       if (ok) {
         if (c.kind === "new" && S.sel) setSel(null);

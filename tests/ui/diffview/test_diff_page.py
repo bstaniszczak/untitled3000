@@ -536,6 +536,37 @@ def test_focused_composer_stays_rendered_when_scrolled_away(diff: DiffPage) -> N
     assert diff.ops("stage") == [] and diff.ops("discard") == []
 
 
+def test_result_after_a_refresh_still_finds_the_composer(diff: DiffPage) -> None:
+    msg = docs.pr_init()
+    diff.init(msg)
+    first = docs.row_of(msg["doc"], "new", 10)
+    diff.js(
+        f"document.querySelector('.ln[data-l=\"{first}\"]').scrollIntoView({{block: 'center'}});"
+    )
+    diff.until(f"!!document.querySelector('.ln[data-l=\"{first}\"] .plus')", lambda v: v is True)
+    diff.js(
+        MOUSE + f"var p = document.querySelector('.ln[data-l=\"{first}\"] .plus');"
+        " __mouse(p, 'mousedown'); __mouse(p, 'mouseup');"
+    )
+    diff.until("diffview.stats().composers.length", lambda n: n == 1)
+    diff.js(
+        "var t = document.querySelector('.composer textarea'); t.value = 'Once';"
+        " t.dispatchEvent(new Event('input', {bubbles: true}));"
+        " document.querySelector('.composer [data-a=cp-submit]').click();"
+    )
+    sent = diff.wait_op("comment")
+    # the diff is refreshed while the comment is on its way: still sending
+    diff.init(dict(msg, version=2, keepPosition=True))
+    got = diff.until(
+        "{n: diffview.stats().composers.length,"
+        " off: !!document.querySelector('.composer [data-a=cp-submit][disabled]')}",
+        lambda v: v["n"] == 1,
+    )
+    assert got["off"] is True
+    diff.send({"op": "result", "req": sent["req"], "ok": True})
+    diff.until("diffview.stats().composers.length", lambda n: n == 0)
+
+
 def test_reply_with_a_suggestion_and_edit(diff: DiffPage) -> None:
     msg = docs.pr_init()
     diff.init(msg)
