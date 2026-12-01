@@ -57,13 +57,20 @@ class DiffDocument:
     hunks: tuple[DocHunk, ...]
     split: tuple[tuple[int, int], ...]   # (left row | -1, right row | -1) per split line
     complete: bool                       # False: has "gap" rows (texts missing / too big)
+                                         # or the end is unknown (both texts missing)
 
     def row_of(self, side: Literal["old", "new"], line: int) -> int | None: ...
     def change_rows(self) -> list[int]: ...       # first row of each change block (next / prev)
     def lines_in(self, rows: Iterable[int]) -> dict[int, frozenset[int]]: ...
         # rows -> {source hunk: line indices} for core.gitdiff.build_patch (only +/- rows of
         # stageable hunks; context rows are ignored)
-    def to_wire(self, styles: ...) -> dict: ...   # see "Wire form"
+    def to_wire(self, styles: Mapping[int, StyleRuns] | None = None, *,
+                word_diff: bool = True) -> dict: ...   # see "Wire form"
+
+@dataclass(frozen=True, slots=True)
+class Anchor:
+    row: int                 # row of the (last) line
+    start_row: int | None = None  # first row of a range (None: single line)
 ```
 
 **Builders**
@@ -100,6 +107,55 @@ code units** (JS string indices) — `Span = (start, length)`.
 | None` — the row of the last line (+ first row of a range), None when the line is not in
 the document (gap / outside). Deciding *whether* an outdated thread still belongs there is
 the forge layer's job (W4, as `services/forge/patch.py` does today).
+
+**As built (W1)** — details the shapes above leave open:
+
+- `from_hunks`, `from_texts` and `anchor` are **module-level functions** of
+  `core/diffdoc.py` (not class methods). `from_hunks(old_text, new_text, fd, *,
+  max_lines=MAX_LINES (50 000), encoding="utf-8")`: `encoding` decodes the hunk lines
+  (bytes) and must be the encoding the host decoded the texts with — otherwise they do not
+  match and the document is hunks only. A `FileDiff` binary → an empty document.
+- **None texts**: in `from_hunks` a side that does not exist in the `FileDiff` (added file:
+  old side; deleted file: new side) may be None = empty text; a None for an existing side
+  is "missing" → hunks only. In `from_texts` None is always the empty text.
+- **Validation** covers more than the hunk lines: the lines between / after the hunks must
+  be equal on both sides (old line k = new line k + offset), the remaining line counts after
+  the last hunk must agree, and the final-newline state must match (`\ No newline` markers
+  vs the texts).
+- **Hunks only**: the trailing gap's size comes from whichever text is known (outside the
+  hunks both sides have the same number of lines); with both texts missing there is **no
+  trailing gap** (its size is unknown) and `complete` is False. A hunks-only document whose
+  hunks cover the whole file has no gap rows and is `complete`.
+- `Row.hunk` is the index into `DiffDocument.hunks`; a source hunk without lines (malformed)
+  gets no `DocHunk`, so use `DocHunk.source` (not `Row.hunk`) for `fd.hunks`.
+  `lines_in` returns `{source hunk: frozenset(line indices)}`, sorted, skipping context /
+  gap rows, rows of computed hunks and out-of-range rows.
+- **Change block** (split pairing, `change_rows`, `eol_changed`, word spans): a maximal run
+  of `-`/`+` rows of the same doc hunk, whatever their order; the i-th `-` pairs with the
+  i-th `+`.
+- `from_texts`: lines are compared with their line-ending kind (CRLF ≠ LF) and the missing
+  final newline, like git; with `ignore_whitespace` every whitespace run (incl. the `\r`)
+  is removed, so EOL-only changes disappear. Equal rows show the **new** side's text.
+  Hunks are formed like git's: `context` lines around each change, changes at most
+  `2 * context` lines apart share a hunk; `context=None` shows the whole file and uses 3
+  for the hunk ranges; with a `context`, the rest becomes gap rows. Headers `@@ -a,b +c,d @@`
+  (no section), `source=None`.
+- `anchor`: a range start that is not in the document or lies after the end row is
+  dropped (`start_row=None`); `start_side` defaults to `side`.
+- `to_wire`: word spans for each split pair of a `-` and a `+` row (not for `eol_changed`
+  pairs); `styles` runs are copied as given (`[start, length, style]`, UTF-16).
+- **Style runs helper** (for W3): `core/textoffsets.py` — `runs_from_styles(styles)`
+  collapses a line's per-byte style numbers into `(byte_start, byte_len, style)` runs;
+  `utf8_runs_to_utf16(text, runs)` converts them to UTF-16 `(start, length, style)` for the
+  line's `str` (offsets inside a character round down to its start; empty runs dropped).
+- Bench: `uv run python bench/diffdoc.py` (5 000 / 50 000 lines). 5 000 lines with a change
+  every 50 lines: `from_hunks` ≈ 8 ms, `from_texts` ≈ 10 ms, `to_wire` with word spans
+  ≈ 4 ms, 0.52 MB of JSON.
+- Page contract: `tests/ui/diffview/test_wire_model.py` (no GUI) runs `to_wire()` of
+  documents from every builder through the page's wire-shape check (`test_page_files.py`)
+  and, under node, through `model.js` (split pairing, layout, code HTML with UTF-16 spans).
+  That check measures span ends in UTF-16 units and accepts `complete: false` without gap
+  rows (hunks only, end unknown).
 
 ### Wire form (`to_wire`)
 
