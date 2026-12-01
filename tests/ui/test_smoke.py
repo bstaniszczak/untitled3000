@@ -326,6 +326,50 @@ def test_find_in_files_results_and_navigation(u3k, tmp_path: Path) -> None:
     panel.close()
 
 
+def test_find_results_drop_late_batches_of_an_older_search(
+    u3k, tmp_path: Path, monkeypatch
+) -> None:
+    import asyncio
+    import threading
+
+    from untitled3000.services.search import SearchQuery, SearchSummary
+    from untitled3000.services.search.model import LineMatch, SubMatch
+    from untitled3000.ui import find_results as fr
+
+    posted = threading.Event()
+
+    async def fake(query, scopes, *, rg_path, on_batch):
+        root = scopes[0].root
+        if query.pattern == "first":
+            on_batch([LineMatch(root, "a.txt", 1, "STALE first", (SubMatch(6, 11, 6, 11),))])
+            posted.set()
+            await asyncio.sleep(3600)  # cancelled by the next search
+        on_batch(
+            [
+                LineMatch(root, "b.txt", 2, "żółw second", (SubMatch(5, 11, 8, 14),)),
+                LineMatch(root, "b.txt", 3, "x second", (SubMatch(2, 8, 2, 8),)),
+            ]
+        )
+        return SearchSummary(backend="fake", files_matched=1, lines_matched=2, submatches=2)
+
+    monkeypatch.setattr(fr, "find_in_files", fake)
+    res = u3k.find_results
+    res.start(SearchQuery("first"), [tmp_path], title="first")
+    # the first search's batch now waits in the GUI queue (not pumped yet)
+    assert posted.wait(5)
+    res.start(SearchQuery("second"), [tmp_path], title="second")
+    assert pump(lambda: "matches in" in res.GetText(), timeout=5)
+    text = res.GetText()
+    assert "STALE" not in text
+    assert "żółw second" in text and "x second" in text
+    lines = sorted(res.targets)
+    assert [res.targets[n].line for n in lines] == [2, 3]
+    assert res.GetLine(lines[0]).strip() == "2: żółw second"
+    match_pos = res.PositionFromLine(lines[0]) + len("       2: żółw ".encode())
+    assert res.IndicatorValueAt(fr.MATCH_INDICATOR, match_pos) == 1
+    assert res.IndicatorValueAt(fr.MATCH_INDICATOR, match_pos - 1) == 0
+
+
 def test_pane_layout_is_saved_per_project(u3k, tmp_path: Path) -> None:
     a, b = tmp_path / "la", tmp_path / "lb"
     a.mkdir()
@@ -350,8 +394,8 @@ def test_find_panel_incremental_next_all_and_replace(u3k) -> None:
     assert u3k.run_command("find.show")
     panel = u3k.find_panel
     assert panel.IsShown()
-    panel.find_text.SetValue("foo")  # incremental: selects the first match
-    assert len(panel.matches) == 3
+    panel.find_text.SetValue("foo")  # search as you type (after a pause): the first match
+    assert pump(lambda: len(panel.matches) == 3)
     first = len("żółw ".encode())
     assert (view.GetSelectionStart(), view.GetSelectionEnd()) == (first, first + 3)
     panel.find_next()
@@ -371,6 +415,89 @@ def test_find_panel_incremental_next_all_and_replace(u3k) -> None:
     view.Undo()  # replace all = one undo step
     assert view.GetText() == "żółw foo\nFoo bar foo\n"
     panel.close()
+
+
+def test_f3_searches_again_after_an_edit_or_in_another_tab(u3k) -> None:
+    view = u3k.new_file()
+    view.SetText("one foo two foo")
+    view.GotoPos(0)
+    assert u3k.run_command("find.show")
+    panel = u3k.find_panel
+    panel.find_text.ChangeValue("foo")
+    panel.refresh()
+    assert len(panel.matches) == 2
+    view.SetFocus()
+    view.InsertText(0, "żółw ")  # the old offsets now point into the middle of words
+    view.GotoPos(0)
+    assert u3k.run_command("find.next")
+    assert view.GetSelectedText() == "foo"
+    assert view.GetSelectionStart() == len("żółw one ".encode())
+    other = u3k.new_file()  # another tab: its own matches
+    other.SetText("x foo")
+    other.GotoPos(0)
+    assert u3k.active_view() is other
+    assert u3k.run_command("find.next")
+    assert (other.GetSelectionStart(), other.GetSelectedText()) == (2, "foo")
+    panel.close()
+
+
+def test_find_panel_pathological_regex_does_not_freeze(u3k) -> None:
+    import time
+
+    view = u3k.new_file()
+    view.SetText("a" * 60 + "b\n")
+    assert u3k.run_command("find.show")
+    panel = u3k.find_panel
+    panel.regex.SetValue(True)
+    t0 = time.perf_counter()
+    panel.find_text.SetValue("(a|aa)+$")  # backtracks for ages
+    assert time.perf_counter() - t0 < 0.1  # typing only schedules the search
+    assert pump(lambda: panel.info.GetLabel() == "Enter to search", timeout=3)
+    t0 = time.perf_counter()
+    panel.find_next()  # Enter: the full budget, then gives up
+    assert time.perf_counter() - t0 < 3.0
+    assert panel.info.GetLabel() == "Regex too slow"
+    assert panel.matches == []
+    panel.close()
+
+
+def test_speed_replace_all_10k_is_one_quick_undo_step(u3k) -> None:
+    import time
+
+    import wx.stc as stc
+
+    view = u3k.new_file()
+    view.SetEOLMode(stc.STC_EOL_CRLF)
+    original = "".join(f"row {i}: alpha = beta;  \r\n" for i in range(10_000))
+    view.SetText(original)
+    view.EmptyUndoBuffer()
+    batches: list[int] = []
+    view.on_text_changed = lambda v, edits: batches.append(len(edits))  # LSP stand-in
+    panel = u3k.find_panel
+    u3k.run_command("find.show_replace")
+    panel.regex.SetValue(True)
+    panel.find_text.ChangeValue(r"alpha = (\w+);[ \t]+$")  # trailing blanks, CRLF kept
+    panel.replace_text.ChangeValue(r"gamma = \1;")
+    t0 = time.perf_counter()
+    panel.replace_everything()
+    t_replace = time.perf_counter() - t0
+    expected = original.replace("alpha = beta;  ", "gamma = beta;")
+    assert view.GetText() == expected
+    assert batches == [20_000]  # one batch: delete + insert per match
+    t0 = time.perf_counter()
+    u3k.run_command("editor.undo")
+    t_undo = time.perf_counter() - t0
+    assert view.GetText() == original  # one undo step
+    assert view.GetSelections() == 1  # more places than are worth restoring
+    t0 = time.perf_counter()
+    u3k.run_command("editor.redo")
+    t_redo = time.perf_counter() - t0
+    assert view.GetText() == expected
+    view.on_text_changed = None
+    view.SetSavePoint()
+    panel.close()
+    # generous bounds (CI machines): measured ~0.2-0.3 s each on a desktop
+    assert max(t_replace, t_undo, t_redo) < 5.0, (t_replace, t_undo, t_redo)
 
 
 def test_find_under_caret(u3k) -> None:

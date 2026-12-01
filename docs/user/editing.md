@@ -36,7 +36,8 @@ lines).
 
 **Ctrl+Z / Ctrl+Y keep the multi-cursor**: undoing an edit made with several carets brings all
 carets back — re-inserted text is selected again (e.g. undo after typing over 3 selected
-words reselects the 3 words). Clicking somewhere collapses to one caret as usual.
+words reselects the 3 words). Clicking somewhere collapses to one caret as usual. An edit
+made at more than 1000 places (Replace All in a large file) undoes to a single caret.
 
 Typing, Backspace/Delete and pasting go to every caret. When the clipboard has as many lines
 as there are carets, each caret gets one line (`editor.multi_paste`).
@@ -50,7 +51,9 @@ multi-line selection turns on *in selection*). **Ctrl+H** opens it with the repl
 
 ![The find panel at the bottom of the editor with the query "area": every match is highlighted in the text, the counter says 1 of 9](images/find-panel.png)
 
-- Matches are highlighted as you type (also in the minimap); the counter shows *N of M*.
+- Matches are highlighted as you type, once typing pauses (also in the minimap); the
+  counter shows *N of M*. Search as you type stops at 20 000 matches (*20000+ matches*) and
+  in files over 2 MB, or when a pattern is slow, waits for **Enter** (*Enter to search*).
 - **Enter** / **Shift+Enter** — next / previous match; **F3** / **Shift+F3** work anywhere.
 - **Alt+Enter** — select **all** matches as multiple selections (then type to edit them all).
 - Options (buttons left of the field, or **Alt+R / Alt+C / Alt+W / Alt+S** while typing):
@@ -59,6 +62,13 @@ multi-line selection turns on *in selection*). **Ctrl+H** opens it with the repl
 - **Replace** replaces the current match and moves to the next; **Replace All** replaces
   every match (in the selection if *in selection* is on) as **one undo step**.
 - In regex mode the replacement can use groups: `\1`, `\g<name>`, or `$1`, `${name}`.
+- Regular expressions see every line end as `\n`, also in files with Windows line ends
+  (CRLF): `$`, `^`, `.` and `\s` work there as in LF files, and a match never takes half
+  of a CRLF. A line break in the replacement (`\n`) becomes the file's line end; text a
+  group copies from the match keeps its own line ends.
+- Regular expressions use Python's syntax. A pattern that would search practically forever
+  (catastrophic backtracking, like `(a|aa)+$` on a long run of `a`s) stops after about a
+  second with *Regex too slow* instead of freezing the editor.
 - **Ctrl+F3** / **Ctrl+Shift+F3** — find the next/previous occurrence of the word under the
   caret (whole word, case-sensitive) without opening the panel.
 - **Escape** in the panel closes it and returns to the editor.

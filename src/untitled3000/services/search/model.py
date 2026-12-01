@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import codecs
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 from untitled3000.core.file_index import FileIndex, from_rel, normalize_root
@@ -136,7 +137,8 @@ def make_line(
     if text.isascii():
         subs = tuple(SubMatch(s, e, s, e) for s, e in spans)
     else:
-        subs = tuple(_sub(text, s, e) for s, e in spans)
+        byte_at = _byte_offsets(text, (p for span in spans for p in span))
+        subs = tuple(SubMatch(s, e, byte_at[s], byte_at[e]) for s, e in spans)
     offset = 0
     if len(text) > MAX_PREVIEW_CHARS:
         first = spans[0][0] if spans else 0
@@ -145,9 +147,33 @@ def make_line(
     return LineMatch(root, rel, line_no, text, subs, offset, is_context)
 
 
-def _sub(text: str, s: int, e: int) -> SubMatch:
-    bs = len(text[:s].encode("utf-8", "surrogatepass"))
-    return SubMatch(s, e, bs, bs + len(text[s:e].encode("utf-8", "surrogatepass")))
+def _byte_offsets(text: str, offsets: Iterable[int]) -> dict[int, int]:
+    """Char offsets into ``text`` → UTF-8 byte offsets, in one pass over the sorted offsets
+    (per offset from the start was O(line length * matches): seconds on a minified line)."""
+    out: dict[int, int] = {}
+    prev_c = prev_b = 0
+    for c in sorted(set(offsets)):
+        at = min(max(c, 0), len(text))
+        prev_b += len(text[prev_c:at].encode("utf-8", "surrogatepass"))
+        prev_c = at
+        out[c] = prev_b
+    return out
+
+
+def char_offsets(raw: bytes, offsets: Iterable[int], encoding: str = "utf-8") -> dict[int, int]:
+    """Byte offsets into ``raw`` → char offsets in ``raw`` decoded (``errors="replace"``), in one
+    pass over the sorted offsets. An offset inside a multi-byte character counts that character
+    (as decoding the bytes before it would: one replacement character)."""
+    dec = codecs.getincrementaldecoder(encoding)("replace")
+    out: dict[int, int] = {}
+    prev_b = chars = 0
+    for b in sorted(set(offsets)):
+        at = min(max(b, 0), len(raw))
+        if at > prev_b:
+            chars += len(dec.decode(raw[prev_b:at]))
+            prev_b = at
+        out[b] = chars + (1 if dec.getstate()[0] else 0)
+    return out
 
 
 def strip_eol(s: str) -> str:

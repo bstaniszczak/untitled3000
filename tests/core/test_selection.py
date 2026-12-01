@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import random
+import time
+
+import pytest
+
 from untitled3000.core.selection import (
     SelectionState,
     add_caret_line,
@@ -146,3 +151,78 @@ def test_add_caret_line_counts_characters_not_bytes() -> None:
     s = add_caret_line(text, st((caret, caret)), down=True)
     line1 = len("żółw\n".encode())
     assert regions(s)[-1] == (line1 + 2, line1 + 2)
+
+
+def _reference_selections(changes: list[tuple[str, int, int]]) -> list[tuple[int, int]]:
+    """The straightforward O(n²) version: every change moves every region."""
+    regions: list[list[int]] = []
+    for kind, pos, length in changes:
+        if kind == "insert":
+            regions = [r for r in regions if not (r[0] == r[1] == pos)]
+            for r in regions:
+                for i in (0, 1):
+                    if r[i] >= pos:
+                        r[i] += length
+            regions.append([pos, pos + length])
+        else:
+            end = pos + length
+            for r in regions:
+                for i in (0, 1):
+                    if r[i] >= end:
+                        r[i] -= length
+                    elif r[i] > pos:
+                        r[i] = pos
+            regions.append([pos, pos])
+    out: dict[int, int] = {}
+    for start, end in regions:
+        if end > out.get(start, start - 1):
+            out[start] = end
+    return sorted(out.items())
+
+
+def test_selections_from_changes_matches_reference_on_random_edits() -> None:
+    rnd = random.Random(7)
+    for _ in range(400):
+        size = rnd.randint(0, 40)
+        changes: list[tuple[str, int, int]] = []
+        for _ in range(rnd.randint(0, 30)):
+            if size and rnd.random() < 0.45:
+                pos = rnd.randint(0, size - 1)
+                length = rnd.randint(1, min(6, size - pos))
+                changes.append(("delete", pos, length))
+                size -= length
+            else:
+                pos = rnd.randint(0, size)
+                length = rnd.randint(1, 5)
+                changes.append(("insert", pos, length))
+                size += length
+        assert selections_from_changes(changes) == _reference_selections(changes), changes
+
+
+def _replace_all_undo(n: int, *, redo: bool) -> list[tuple[str, int, int]]:
+    """What Scintilla reports for undoing (or redoing) a Replace All of ``n`` matches
+    ``alpha`` → ``gamma_delta`` on lines ``row: alpha = beta;``."""
+    line, old, new = 22, 5, 11
+    changes: list[tuple[str, int, int]] = []
+    if redo:  # the original order: from the last match to the first
+        for k in reversed(range(n)):
+            pos = k * line + 5
+            changes += [("delete", pos, old), ("insert", pos, new)]
+    else:  # undo: the reverse — first match first, each replacement undone in turn
+        for k in range(n):
+            pos = k * line + 5
+            changes += [("delete", pos, new), ("insert", pos, old)]
+    return changes
+
+
+@pytest.mark.parametrize("redo", [False, True])
+def test_speed_selections_from_changes_for_replace_all(redo: bool) -> None:
+    # 20 000 replacements = 40 000 changes: quadratic took minutes, this takes milliseconds
+    changes = _replace_all_undo(20_000, redo=redo)
+    t0 = time.perf_counter()
+    sels = selections_from_changes(changes)
+    elapsed = time.perf_counter() - t0
+    assert len(sels) == 20_000
+    assert elapsed < 2.0, f"{elapsed:.2f} s"
+    small = _replace_all_undo(300, redo=redo)
+    assert selections_from_changes(small) == _reference_selections(small)

@@ -78,7 +78,7 @@ def test_view_selection_goes_inactive_with_the_focus_except_in_the_find_panel(u3
         assert u3k.run_command("find.show")
         panel = u3k.find_panel
         panel.find_text.SetValue("area")
-        assert view.GetSelectedText() == "area"
+        assert pump(lambda: view.GetSelectedText() == "area")  # search as you type: a pause
         assert pump(lambda: wx.Window.FindFocus() is panel.find_text)
         assert view.selection_active
         # moving inside the panel (a text field: macOS buttons do not take the keyboard focus)

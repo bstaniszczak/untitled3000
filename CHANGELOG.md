@@ -71,6 +71,53 @@ minor versions may still change settings, commands and the plugin API.
   carry, one with a double quote or a line break, stops the start with a message — use the
   list form `["cc", "${file}"]`).
 
+### Fixed
+- **Regular expressions work on files with Windows line ends (CRLF).** `foo  $`,
+  `[ \t]+$` and `^$` found nothing there, `(.*)` took the `\r`, and Replace All of `\s+$`
+  with nothing turned CRLF line ends into LF without a word. Regex search now reads every
+  CRLF as one line break, so patterns behave as on LF files; a `\n` in the replacement
+  becomes the file's line end, and line ends a group copies keep their kind.
+- **Replace All replaces every match.** It stopped silently after 100 000 matches and
+  reported "Replaced 100000" with the rest of the file untouched; only the highlighting of
+  matches keeps a limit.
+- **Undo and Redo of an edit at many places are fast.** Bringing back the carets after
+  undoing Replace All took seconds for a few thousand replacements (10 000: about 10 s,
+  100 000: minutes with a frozen window); this part now takes milliseconds. An edit at
+  more than 1000 places undoes to a single caret instead of a selection at every place.
+- **Replace All is about ten times faster in files a language server has open**
+  (10 000 replacements: 2.7 s → 0.2-0.5 s): every single change went to the language
+  servers in a message of its own; Replace All, Undo and Redo now send one batch.
+- **Find in Files on minified files.** A long line with many matches and one non-ASCII
+  character (a minified script) took seconds to minutes to process (400 kB with 133 000
+  matches: 45 s), and meanwhile language servers, git and the other background work
+  stood still; now about a second.
+- **Find in Files and opening a folder no longer hang when ripgrep reports many errors**
+  (for example thousands of unreadable folders): only the first 64 kB of its error output
+  were read, so ripgrep stopped once the pipe was full and the search, or the file index
+  of the folder, never finished.
+- **A new Find in Files search shows only its own results.** Results of the search it
+  replaced that were already on their way could be appended to the new list (and its
+  summary line too).
+- **Find in Files results appear faster**: a batch of 1000 result lines took 50-90 ms of
+  the window's time (a few calls per line and match), now about 8 ms; a match outside the
+  shown part of a very long line no longer highlights text on the following lines.
+- **A runaway regular expression no longer freezes the editor.** The find panel ran
+  patterns in Python's `re`, which cannot be interrupted: `(a+)+$` on a line of 26 `a`s
+  froze the window for 6 s, a few more characters for good, with unsaved work at risk.
+  Patterns now run in the `regex` engine (same syntax and behaviour) with a time limit per
+  search step and stop with *Regex too slow*. New dependency: `regex`
+  (Apache-2.0 AND CNRI-Python).
+- **Typing in the find panel stays smooth in large files.** Every keystroke searched the
+  whole buffer at once (2 MB: 150-280 ms per key). The search now runs when typing pauses
+  (120 ms), stops at 20 000 matches and after 100 ms (~40 ms for 2 MB); **Enter** / **F3**
+  still search everything.
+- **F3 finds the right text after an edit or in another tab.** It reused the matches of
+  the last search, so after typing (or in another tab) it selected shifted ranges,
+  sometimes half a character; it now searches again when the text, the tab or the query
+  changed.
+- **The find panel's option buttons and match counter scale with the display** (they had
+  fixed pixel widths and were too narrow on a display scaled to 150 % or more).
+
 ## [0.5.0] - 2026-12-01
 
 ### Added
