@@ -37,6 +37,7 @@ from untitled3000.ui.debug.model import (
     relative,
     variable_label,
 )
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor.styling import colour
 
 if TYPE_CHECKING:
@@ -631,9 +632,21 @@ class CallStackPane(_Pane):
         if node is None:
             return
         if node.kind == "frame" and node.frame is not None:
-            wx.CallAfter(self.bridge.select_frame, node.frame, thread_id=node.thread_id)
+            post_alive(
+                self.bridge.app.dispatcher,
+                self,
+                self.bridge.select_frame,
+                node.frame,
+                thread_id=node.thread_id,
+            )
         elif node.kind == "more" and node.thread_id is not None:
-            wx.CallAfter(self.bridge.load_frames, node.thread_id, more=True)
+            post_alive(
+                self.bridge.app.dispatcher,
+                self,
+                self.bridge.load_frames,
+                node.thread_id,
+                more=True,
+            )
 
     def _on_activated(self, evt: wx.TreeEvent) -> None:
         node = self._node(evt.GetItem())
@@ -759,7 +772,7 @@ class BreakpointsPane(_Pane):
     def _checked(self, index: int, on: bool) -> None:
         if self._updating or not 0 <= index < len(self.rows):
             return
-        wx.CallAfter(self.bridge.set_enabled, self.rows[index], on)
+        post_alive(self.bridge.app.dispatcher, self, self.bridge.set_enabled, self.rows[index], on)
 
     def open_row(self, index: int) -> None:
         if not 0 <= index < len(self.rows):
@@ -800,7 +813,7 @@ class BreakpointsPane(_Pane):
             ("Go to Line", lambda: self.open_row(index)),
         ):
             item = menu.Append(wx.ID_ANY, label)
-            menu.Bind(wx.EVT_MENU, lambda e, f=fn: wx.CallAfter(f), item)
+            menu.Bind(wx.EVT_MENU, lambda e, f=fn: post_alive(b.app.dispatcher, self, f), item)
         self.list.PopupMenu(menu)
         menu.Destroy()
 
