@@ -117,7 +117,8 @@ are pure (`is_dir` is injected).
 
 Speed (this machine, Python 3.12): a 50 KB README-like file ~27 ms, the whole `docs/` folder
 (17 files, ~100 KB) ~70 ms, a 1 MB file ~600 ms (linear). The UI renders debounced in the
-executor and drops stale results.
+executor, one render at a time (`MarkdownPreview._rendering`: an edit during a render asks
+for one more when it ends), and drops stale results.
 
 ## The page (`data/preview/`)
 

@@ -53,6 +53,8 @@ minor versions may still change settings, commands and the plugin API.
 - The Outline of a Markdown file no longer renders the whole document (with code
   highlighting) after every pause in typing just to find its headings (400 code blocks:
   125 ms, now 27 ms).
+- The Markdown preview renders one version at a time: typing during a slow render no
+  longer starts another render on every pause while the earlier ones still run.
 - Opening a big project no longer holds the window while the file watcher is set up: on
   Linux that walks every folder of the project (`node_modules` included) to add one
   inotify watch each; it now happens in the background.
