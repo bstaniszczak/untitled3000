@@ -411,3 +411,32 @@ def test_offset_of_never_splits_a_character(u3k, tmp_path: Path) -> None:
     assert view.offset_of(Pos(0, 3)) == 2  # inside "ó"
     assert view.offset_of(Pos(0, 99)) == view.GetLineEndPosition(0)
     assert view.offset_of(Pos(9, 0)) == view.GetLength()
+
+
+def test_outside_file_in_its_own_project_gets_that_projects_servers(
+    u3k, tmp_path: Path, monkeypatch
+) -> None:
+    """W-20: the folder of an outside file is looked at off the GUI thread, once."""
+    from types import SimpleNamespace
+
+    tmp_path = tmp_path.resolve()
+    proj, other, loose = tmp_path / "proj", tmp_path / "other", tmp_path / "loose"
+    for d in (proj, other / "src", loose):
+        d.mkdir(parents=True)
+    (other / ".venv").mkdir()
+    u3k.open_folder(proj)
+    wait_project(u3k)
+    proj = u3k.project_root
+    bridge = u3k.lsp
+    attached: list[object] = []
+    monkeypatch.setattr(bridge, "attach", lambda v: attached.append(v))
+    assert bridge.root_for(proj / "a.py") == (proj, False)
+    assert bridge.root_for(other / "src" / "a.py") is None  # not looked at yet
+    v1, v2 = SimpleNamespace(lsp_doc=None), SimpleNamespace(lsp_doc=None)
+    bridge._find_own_root(v1, other / "src")
+    bridge._find_own_root(v2, other / "src")  # the same folder: one look, both wait
+    bridge._find_own_root(v1, loose)
+    assert pump(lambda: len(attached) == 3)
+    assert attached.count(v1) == 2 and attached.count(v2) == 1
+    assert bridge.root_for(other / "src" / "a.py") == (other, True)
+    assert bridge.root_for(loose / "a.py") == (proj, False)

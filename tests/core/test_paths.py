@@ -227,3 +227,67 @@ def test_broad_folders_in_wsl() -> None:
         assert is_broad_folder(wsl_path("Ubuntu", p)), p
     for p in ("/home/me/proj", "/srv", "/tmp/x"):
         assert not is_broad_folder(wsl_path("Ubuntu", p)), p
+
+
+def test_find_project_folder_walks_up_to_the_nearest_marker(tmp_path: Path) -> None:
+    """An outside file below its own project gets that project's servers."""
+    from untitled3000.core.paths import find_project_folder
+
+    home = tmp_path / "users" / "me"
+    other = home / "code" / "other"
+    deep = other / "src" / "pkg"
+    deep.mkdir(parents=True)
+    (other / ".venv").mkdir()
+    assert find_project_folder(deep, home=home) == normalize_path(other)
+    assert find_project_folder(other, home=home) == normalize_path(other)
+    (other / "src" / "pyproject.toml").write_text("")  # the nearest one wins
+    assert find_project_folder(deep, home=home) == normalize_path(other / "src")
+    (other / "src" / ".untitled").mkdir()
+    (other / "src" / ".untitled" / "project.json").write_text("{}")
+    assert find_project_folder(other / "src", home=home) == normalize_path(other / "src")
+
+
+def test_find_project_folder_stops_before_broad_folders(tmp_path: Path) -> None:
+    from untitled3000.core.paths import find_project_folder
+
+    home = tmp_path / "users" / "me"
+    loose = home / "notes" / "2026"
+    loose.mkdir(parents=True)
+    (home / ".git").mkdir()  # a dotfiles repository in the home folder: not a project here
+    assert find_project_folder(loose, home=home) is None
+    assert find_project_folder(home, home=home) is None
+    (home / "notes" / "package.json").write_text("{}")
+    assert find_project_folder(loose, home=home) == normalize_path(home / "notes")
+
+
+def test_find_project_folder_asks_each_marker_once_per_folder(tmp_path: Path) -> None:
+    from untitled3000.core.paths import PROJECT_MARKERS, find_project_folder
+
+    home = tmp_path / "home"
+    asked: list[str] = []
+    found = find_project_folder(
+        home / "a" / "b", home=home, exists=lambda p: asked.append(p) or False
+    )
+    assert found is None
+    assert len(asked) == 2 * len(PROJECT_MARKERS)  # a/b and a; home is broad: not asked
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "proj/.venv/Lib/site-packages/requests",
+        "proj/node_modules/basedpyright/dist",
+        ".rustup/toolchains/stable/lib/rustlib/src/rust/library/core/src",
+        "app/basedpyright/dist/typeshed-fallback/stdlib",
+    ],
+)
+def test_find_project_folder_never_inside_libraries(tmp_path: Path, rel: str) -> None:
+    """A definition opened in a library stays with the window's project's servers."""
+    from untitled3000.core.paths import find_project_folder
+
+    home = tmp_path / "home"
+    folder = home / rel
+    folder.mkdir(parents=True)
+    (folder / "package.json").write_text("{}")
+    (folder / "Cargo.toml").write_text("")
+    assert find_project_folder(folder, home=home) is None

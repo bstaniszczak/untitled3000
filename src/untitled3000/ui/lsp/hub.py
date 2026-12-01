@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from untitled3000.core.fileops import is_inside
 from untitled3000.services.lsp.uris import uri_key
 
 if TYPE_CHECKING:
@@ -69,6 +70,25 @@ def project_key(root: Path, *, single_file: bool = False) -> str:
     """Key of a root's servers in ``LspHub.projects`` (single-file servers apart)."""
     key = str(root).casefold()
     return key + "\0single-file" if single_file else key
+
+
+def servers_root(path: Path, project: Path | None, own: Path | None) -> tuple[Path, bool]:
+    """``(root, loose)`` of the servers the file ``path`` talks to. ``project``: the
+    window's project; ``own``: the project folder ``path`` itself lies in
+    (``core.paths.find_project_folder`` of its folder; only asked for outside files).
+
+    * no project open: the file's folder, loose (released a while after its last file);
+    * a file of the window's project, or an outside file without a project of its own (a
+      search result, a file next to the project): the window project's servers;
+    * an outside file in another project (its own ``.venv``, ``pyproject.toml`` …): that
+      folder's servers, loose — not checked against the window project's environment. A
+      folder holding the window's project (an outer repository) is not "another project".
+    """
+    if project is None:
+        return path.parent, True
+    if own is None or is_inside(path, project) or is_inside(project, own):
+        return project, False
+    return own, True
 
 
 def _new_store() -> DiagnosticStore:

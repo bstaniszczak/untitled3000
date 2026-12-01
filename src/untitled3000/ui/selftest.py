@@ -32,8 +32,8 @@ Checks (each with a timeout; never blocks the GUI thread — polled with timers)
   :func:`untitled3000.platform.redirection_guard`) — ``packaging/smoke_windows.ps1`` also
   runs the self-test *from the installer* to check that;
 * **lsp_venv** — a trusted project (the self-test opens its own temporary folder as the
-  project and trusts it; a project's programs run only in trusted folders, and a file from
-  outside the shown project talks to that project's servers) whose own ``.venv`` (made by
+  project and trusts it; a project's programs run only in trusted folders, and the check is
+  about a project's own servers, not those of an outside file) whose own ``.venv`` (made by
   ``uv``; on Windows its
   base Python reached through a junction, like uv's own Pythons) holds the Python language server
   (:mod:`untitled3000.services.selftest_venv`): uv's launcher ``.exe`` starts and the server
@@ -407,8 +407,9 @@ class SelfTest:
         # folder lives in the self-test's temporary home, so trusting it changes nothing else.
         # Trusted before it is shown: no trust question.
         self.frame.app.trust.trust(folder)
-        # the folder must be the project: a file from outside the shown project (the git
-        # step's repository) talks to that project's servers, never to its own folder's
+        # the folder is opened as the project: its file then talks to the project's servers
+        # at once (as an outside file of the git step's repository, the folder's .venv would
+        # give it the folder's servers too, but only after a look for the project markers)
         self._message = "the folder never became the project"
         yield from self._open_project(folder)
         p = folder / "self_test.py"

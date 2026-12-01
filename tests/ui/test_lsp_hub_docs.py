@@ -145,3 +145,20 @@ def test_single_file_servers_are_kept_apart_from_a_project_in_that_folder(
     assert hub.project_of(tmp_path) is proj
     hub.release(single)
     assert hub.project_of(tmp_path) is proj and single.key not in hub.projects
+
+
+def test_servers_root_of_outside_files(tmp_path: Path) -> None:
+    """W-20: an outside file in a project of its own talks to that project's servers."""
+    from untitled3000.ui.lsp.hub import servers_root
+
+    proj, other = tmp_path / "proj", tmp_path / "other"
+    # no project: the file's folder, loose
+    assert servers_root(other / "a.py", None, None) == (other, True)
+    # the window's project: its own files, outside files without a project of their own
+    assert servers_root(proj / "src" / "a.py", proj, None) == (proj, False)
+    assert servers_root(tmp_path / "notes" / "a.py", proj, None) == (proj, False)
+    # an outside file in another project: that project's servers, released a while later
+    assert servers_root(other / "src" / "a.py", proj, other) == (other, True)
+    # a folder holding the window's project (an outer repository) is not another project
+    assert servers_root(tmp_path / "b.py", proj, tmp_path) == (proj, False)
+    assert servers_root(proj / "a.py", proj, proj) == (proj, False)
