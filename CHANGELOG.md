@@ -23,6 +23,9 @@ minor versions may still change settings, commands and the plugin API.
 - Language servers / debug adapters that print a stray line before their first message no
   longer break the connection for good (every later message was lost); a message claiming
   to be larger than 512 MiB is refused instead of filling memory.
+- Closing the last file of a language (or changing the server settings) while its language
+  server is still starting no longer leaves the server process running until the editor
+  exits; a server whose output cannot be read is ended before it is restarted.
 
 ### Security
 - **Trusted folders.** A folder's `.untitled/project.json` could name a program (for

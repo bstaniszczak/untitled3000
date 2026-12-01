@@ -137,6 +137,13 @@ class LanguageClient:
         except OSError as e:
             self._fail_ready(e)
             raise
+        if self._stopping:
+            # stop() ran while the process was being created: it found nothing to stop, so
+            # the process must not outlive this call (it would run until the editor exits)
+            err = ServerNotRunning(f"{self.name} was stopped while starting")
+            self._fail_ready(err)
+            await asyncio.shield(process.kill_tree(self._proc))
+            raise err
         self.pid = self._proc.pid
         self.hooks.on_spawned(self)
         self._tasks = [
@@ -268,6 +275,10 @@ class LanguageClient:
             raise
         except Exception:
             log.exception("%s: reader failed", self.name)
+            # treated as the end of the server below (and maybe restarted): the process
+            # must go too, or it lingers next to its successor
+            with contextlib.suppress(Exception):
+                await process.kill_tree(self._proc)
         await self._on_eof()
 
     async def _on_eof(self) -> None:
