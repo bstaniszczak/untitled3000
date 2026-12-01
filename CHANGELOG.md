@@ -189,8 +189,6 @@ minor versions may still change settings, commands and the plugin API.
   with "the board kept sending other output" after a bounded time. An operation whose
   connection dropped during that recovery also never finished; it now fails with "connection
   lost".
-
-### Fixed
 - **Regular expressions work on files with Windows line ends (CRLF).** `foo  $`,
   `[ \t]+$` and `^$` found nothing there, `(.*)` took the `\r`, and Replace All of `\s+$`
   with nothing turned CRLF line ends into LF without a word. Regex search now reads every
@@ -236,6 +234,11 @@ minor versions may still change settings, commands and the plugin API.
   changed.
 - **The find panel's option buttons and match counter scale with the display** (they had
   fixed pixel widths and were too narrow on a display scaled to 150 % or more).
+- **Debugger: switching projects during a session no longer disturbs it.** Showing another
+  project in the window while a program was being debugged cleared the program's
+  breakpoints, Run to Cursor could remove a breakpoint of the other project, and Restart
+  (also a Docker restart) looked for the interpreter or the container in the project now
+  shown. The session now stays with the project it was started in.
 
 ## [0.5.0] - 2026-12-01
 

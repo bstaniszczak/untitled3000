@@ -64,7 +64,9 @@ Disable*, *Remove*, and *Run to Line* while paused.
 
 Breakpoints stay on their text while you edit (lines inserted or deleted above move them;
 while debugging, the moved breakpoints are sent to the program again). They are kept per
-project and come back when you reopen it.
+project and come back when you reopen it. A debug session stays with the project it was
+started in: switching the window to another project while it runs leaves the session's
+breakpoints, Restart and Run to Cursor working on the first project.
 
 In the **Edit Breakpoint** dialog (**Shift+F9**, or right click):
 

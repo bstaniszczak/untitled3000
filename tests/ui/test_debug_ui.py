@@ -352,6 +352,48 @@ def test_fake_session_panes_paging_and_set_value(u3k, tmp_path: Path) -> None:
     assert dbg.store.all()[0].verified is False  # session state cleared
 
 
+def test_session_keeps_its_project_when_another_is_shown(u3k, tmp_path: Path) -> None:
+    """Review D-10: switching the shown project during a session neither clears the
+    session's breakpoints nor lets its run-to-cursor breakpoint remove the other project's
+    breakpoint with the same id; the manager follows the shown project after the end."""
+    prog = "".join(f"line{i}\n" for i in range(20))
+    root_b = _project(u3k, tmp_path, {"prog.py": prog}, name="b")
+    view_b = _open(u3k, root_b / "prog.py")
+    _margin_click(view_b, 1)
+    _margin_click(view_b, 2)  # ids 1 and 2 in B's store
+    root_a = _project(u3k, tmp_path, {"prog.py": prog}, name="a")
+    view_a = _open(u3k, root_a / "prog.py")
+    _margin_click(view_a, 4)  # id 1 in A's store
+    dbg = u3k.debug
+    log = tmp_path / "fake.jsonl"
+    dbg._launch(_fake_config(tmp_path, log=str(log)), None)
+    assert pump(lambda: dbg.stopped, timeout=TIMEOUT)
+    store_a = dbg.store
+    dbg.run_to_line(view_a, 9)  # a temporary breakpoint: id 2 in A's store
+    u3k.workspace.load(root_b)
+    wait_project(u3k)
+    assert u3k.project_root == root_b
+    assert pump(lambda: dbg.stopped and dbg.exec_mark == ("fake.py", 9), timeout=TIMEOUT)
+    assert [b.line for b in dbg.store.all()] == [1, 2]  # B's breakpoints untouched
+    assert [b.line for b in store_a.all()] == [4]  # the temporary one left A's store
+    assert dbg._sroot == root_a
+
+    def cleared_a() -> bool:  # an empty list sent for A's file
+        for raw in log.read_text(encoding="utf-8").splitlines():
+            msg = json.loads(raw)
+            if msg.get("command") == "setBreakpoints":
+                args = msg["arguments"]
+                if Path(args["source"]["path"]) == root_a / "prog.py" and not args["breakpoints"]:
+                    return True
+        return False
+
+    assert not cleared_a()
+    assert u3k.run_command("debug.stop")
+    assert pump(lambda: dbg.sstate == "terminated", timeout=TIMEOUT)
+    assert dbg._spd is None and dbg._sroot is None
+    assert [b.line for b in dbg.store.all()] == [1, 2]
+
+
 def _iter(tree: wx.TreeCtrl, item: wx.TreeItemId | None = None) -> list[wx.TreeItemId]:
     item = item if item is not None else tree.GetRootItem()
     out: list[wx.TreeItemId] = []

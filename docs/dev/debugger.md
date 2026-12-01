@@ -411,6 +411,17 @@ session exists). Kept in the session's `misc["debug"]` (`workspace.capture` →
 its in-memory state. `project_changed()` (open / close folder, resume a warm workspace)
 re-sends the shown project's breakpoints (`set_all_breakpoints`) and repaints.
 
+**A session belongs to the project it started in.** `_launch` binds `_spd` (that
+project's `ProjectDebug`) and `_sroot`; while they are set, `project_changed()` only
+repaints and marks `_resync` — the manager keeps the session's root (Restart finds the
+same interpreter) and breakpoints. Breakpoint statuses, the exit's `clear_status`, the
+exception filters seen and the unmapped-files check use `session_store`. Each pending send
+remembers its store (`_unsent: path → store`) and the run-to-cursor breakpoint is
+`(store, id)` — ids start at 1 in every project. `_ended` unbinds (unless `debug.restart`
+is replacing the session: `_restarting`) and, after a switch, configures the manager for
+the shown project. A Docker restart relaunches with `root=` its own project
+(`_Session.root`), also for `restore` / the after-stop question.
+
 **Views.** The frame calls `attach(view)` after the text is loaded / restored (replaying a
 hot-exit undo history must not move breakpoints), `detach`, `reconfigured`, `saved(view,
 old_path)` (Save As moves breakpoints: `rename_path`). `attach` binds on the view:
