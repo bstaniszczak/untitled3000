@@ -50,7 +50,7 @@ Histories = dict[str, JournalSnapshot]
 
 
 def _buffer_id(view: EditorView) -> str:
-    return f"b{view.buffer.id}"
+    return view.buffer.session_id
 
 
 def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | None]:

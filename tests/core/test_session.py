@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,7 @@ from untitled3000.core.session import (
     ViewState,
     WindowGeometry,
     _legacy_session_key,  # pyright: ignore[reportPrivateUsage]
+    is_valid_buffer_id,
     session_key,
 )
 from untitled3000.core.textfile import TextFormat
@@ -461,3 +464,55 @@ def test_view_state_preview_only_round_trips_and_is_optional() -> None:
     assert ViewState.from_json(plain).preview_only is None
     for bad in (3, "", "Bad Key", "x" * 300):
         assert ViewState.from_json({**raw, "preview_only": bad}).preview_only is None
+
+
+def test_two_processes_never_delete_each_others_buffers(tmp_path: Path) -> None:
+    # D-1: a second editor on the same session deleted every buffer file it did not know
+    root = tmp_path / "proj"
+    a, b = SessionStore(tmp_path / "sessions"), SessionStore(tmp_path / "sessions")
+    va = ViewState(untitled_id="1", dirty=True, buffer_id="ba")
+    vb = ViewState(untitled_id="1", dirty=True, buffer_id="bb")
+    a.save(Session(root, [GroupState([va])]), {"ba": ("text of A", TextFormat())})
+    b.save(Session(root, [GroupState([vb])]), {"bb": ("text of B", TextFormat())})
+    a.save(Session(root, [GroupState([va])]), {"ba": ("text of A, later", TextFormat())})
+    bdir = a.dir_for(root) / "buffers"
+    assert sorted(p.name for p in bdir.glob("*.txt")) == ["ba.txt", "bb.txt"]
+    # the last session written (A's) does not name B's buffer: it comes back as a tab
+    _s, buffers = SessionStore(tmp_path / "sessions").load(root)
+    assert {k: t for k, (t, _f) in buffers.items()} == {
+        "ba": "text of A, later",
+        "bb": "text of B",
+    }
+
+
+def test_loaded_buffers_are_collected_once_saved_or_closed(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    store.save(sample_session(root), {"b2": ("a", TextFormat()), "u1": ("b", TextFormat())})
+    later = SessionStore(tmp_path / "sessions")  # the next start
+    s, _buffers = later.load(root)
+    s.groups[1].tabs.clear()
+    later.save(s, {"b2": ("a", TextFormat())})  # u1 was closed: it was loaded, so it goes
+    bdir = later.dir_for(root) / "buffers"
+    assert sorted(p.name for p in bdir.iterdir()) == ["b2.json", "b2.txt"]
+
+
+def test_young_temp_files_of_another_writer_are_kept(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    bdir = store.dir_for(root) / "buffers"
+    bdir.mkdir(parents=True)
+    young, old = bdir / ".x.txt.1.u3k-tmp", bdir / ".x.txt.2.u3k-tmp"
+    young.write_bytes(b"writing")
+    old.write_bytes(b"crashed")
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    store.save(sample_session(root), {"b2": ("a", TextFormat()), "u1": ("b", TextFormat())})
+    assert young.exists() and not old.exists()
+
+
+def test_buffer_session_ids_are_unique_and_valid() -> None:
+    from untitled3000.core.buffer import Buffer
+
+    ids = {Buffer().session_id for _ in range(1000)}
+    assert len(ids) == 1000
+    assert all(is_valid_buffer_id(i) for i in ids)

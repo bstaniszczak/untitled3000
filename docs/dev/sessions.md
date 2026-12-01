@@ -15,7 +15,14 @@
 - `core/undo_journal.py` + `EditorView` — the undo history that survives hot exit.
 
 Per dirty buffer the store keeps `buffers/<id>.txt` (current text, UTF-8), `<id>.json`
-(encoding / BOM / EOL to save with) and optionally `<id>.undo` (history, JSON).
+(encoding / BOM / EOL to save with) and optionally `<id>.undo` (history, JSON). The `<id>`
+is `Buffer.session_id`: `b` + a random UUID, unique across processes (a per-process counter
+let two editors overwrite each other's buffers). A store deletes only buffer files **it**
+wrote or loaded and no longer needs, never another process's; temp files of an interrupted
+write only when older than `STALE_TEMP_S`. A buffer file nobody references (another
+process's, a crash between writes) comes back as a recovered untitled tab on the next load.
+A buffer that is not valid UTF-8 is restored with replacement characters, its exact bytes
+kept in `<session>/<id>.txt.bak`.
 
 The `<hash>` is of `core.paths.path_key(root)`: `normalize_path` (absolute, normalised, and
 WSL paths in the canonical `\\wsl.localhost\<distro>\…` form — `\\wsl$\…`, forward slashes
@@ -52,8 +59,8 @@ it shown there if the placeholder was, and removes the placeholder. A failed rea
 an error (anything else, e.g. an unreachable share — retried on the next activation).
 
 **Hot-exit buffers** keep their text (and undo history) in the placeholder and get a fresh
-`Buffer` up front: its id names the buffer in the next capture (`b<id>`), because the saved
-id came from another process and may equal a live buffer's id. Everything that asks about
+`Buffer` up front: its `session_id` names the buffer in the next capture (the saved file
+was loaded, so the store deletes it once the new one is written). Everything that asks about
 unsaved changes realises them first, synchronously (`lazy.realize_dirty()` /
 `realize_if_dirty(page)`: `close_all`, `save_all`, closing the window without hot exit, the
 tab's × button, `tab_ops.close_pages`).

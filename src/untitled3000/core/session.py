@@ -16,6 +16,9 @@ Guarantees
 * Every file is written atomically (temp file + ``os.replace``): a crash leaves the previous or
   the new version, never a torn file. Buffers are written *before* ``session.json`` and
   orphans are removed only *after* it, so the session on disk always finds its buffers.
+* A store deletes only buffer files it wrote or loaded itself, never another process's (a
+  second editor that saved the same session meanwhile): buffer ids are random
+  (``Buffer.session_id``), and files nobody references come back as recovered tabs.
 * Loading never raises: a corrupt/unknown ``session.json`` is moved to ``session.json.bak`` and
   an empty session is returned. Hot-exit buffers are never silently dropped: buffers that no
   view references (crash between writes, corrupt session) come back as extra untitled tabs.
@@ -60,6 +63,9 @@ SCHEMA_VERSION = 1
 SCRATCH_KEY = "__scratch__"
 SESSION_FILE = "session.json"
 BUFFERS_DIR = "buffers"
+#: temp files of an interrupted write are removed once this old (younger: another process
+#: may be writing them right now)
+STALE_TEMP_S = 600.0
 
 _EOL_TO_NAME = {"\n": "lf", "\r\n": "crlf", "\r": "cr"}
 _NAME_TO_EOL = {v: k for k, v in _EOL_TO_NAME.items()}
@@ -364,6 +370,8 @@ class SessionStore:
         self._written: dict[tuple[str, str], tuple[bytes, TextFormat]] = {}
         # (key, buffer id) -> (text hash, journal revision) of the .undo file on disk
         self._written_undo: dict[tuple[str, str], tuple[bytes, tuple[int, int]]] = {}
+        # key -> buffer ids this store wrote or loaded: the only files it may delete
+        self._known: dict[str, set[str]] = {}
 
     def dir_for(self, project_root: str | os.PathLike[str] | None) -> Path:
         return self.sessions_dir / session_key(project_root)
@@ -378,7 +386,8 @@ class SessionStore:
 
         ``histories`` (``{buffer_id: JournalSnapshot}``) are the undo histories of those
         buffers; a buffer without one (or with an empty one) loses its stored history.
-        Buffer files not in ``dirty_buffers`` are deleted afterwards (they were saved or closed).
+        Buffer files not in ``dirty_buffers`` that this store wrote or loaded are deleted
+        afterwards (they were saved or closed); other files are left alone.
         Raises ``OSError`` if the session could not be written (the old one stays intact).
         """
         histories = histories or {}
@@ -411,6 +420,7 @@ class SessionStore:
                         },
                     )
                 self._written[(key, bid)] = (digest, fmt)
+                self._known.setdefault(key, set()).add(bid)
                 self._save_history(key, bdir, bid, digest, len(data), histories.get(bid))
             doc = session.to_json()
             doc["saved_at"] = time.time()
@@ -445,16 +455,22 @@ class SessionStore:
         self._written_undo[(key, bid)] = token
 
     def _collect_garbage(self, key: str, bdir: Path, keep: set[str]) -> None:
+        """Delete the buffer files of this store (written or loaded) no longer in ``keep``.
+        Files of other processes stay; temp files only once they are old (a crash)."""
         if not bdir.is_dir():
             return
-        remove_stale_temp_files(bdir)
-        remove_stale_temp_files(bdir.parent)
+        remove_stale_temp_files(bdir, min_age_s=STALE_TEMP_S)
+        remove_stale_temp_files(bdir.parent, min_age_s=STALE_TEMP_S)
+        known = self._known.setdefault(key, set())
+        gone = known - keep
         for p in bdir.iterdir():
-            if p.suffix in (".txt", ".json", ".undo") and p.stem not in keep:
+            if p.suffix in (".txt", ".json", ".undo") and p.stem in gone:
                 with contextlib.suppress(OSError):
                     p.unlink()
-                self._written.pop((key, p.stem), None)
-                self._written_undo.pop((key, p.stem), None)
+        for bid in gone:
+            self._written.pop((key, bid), None)
+            self._written_undo.pop((key, bid), None)
+        known -= gone
 
     def load(
         self, project_root: str | os.PathLike[str] | None
@@ -481,6 +497,7 @@ class SessionStore:
                 else:
                     buffers[view.buffer_id] = loaded
             self._recover_orphans(session, bdir, buffers)
+            self._known.setdefault(d.name, set()).update(buffers)
         return session, buffers
 
     def load_history(
@@ -534,6 +551,7 @@ class SessionStore:
             key = d.name
             self._written = {k: v for k, v in self._written.items() if k[0] != key}
             self._written_undo = {k: v for k, v in self._written_undo.items() if k[0] != key}
+            self._known.pop(key, None)
             shutil.rmtree(d, ignore_errors=True)
 
     def _load_session(self, path: Path, root: Path | None) -> Session:
