@@ -155,7 +155,8 @@ class PathMapper:
     * ``to_target``: ``\\wsl.localhost\<distro>\home\me\p`` and ``\\wsl$\<distro>\…`` (any
       slash, ``\\?\UNC\`` prefix, any host case) → ``/home/me/p``; a Windows drive path
       ``C:\Work\x`` → ``/mnt/c/Work/x`` (WSL's automount; ``mount_root`` when
-      ``/etc/wsl.conf`` moves it); another distribution or a network share →
+      ``/etc/wsl.conf`` moves it); another distribution, a network share or a drive path
+      whose ``..`` climbs above the drive's root (``C:\..\etc``) →
       :class:`PathNotMappable`.
     * ``to_host``: ``/home/me/p`` → ``\\wsl.localhost\<distro>\home\me\p`` (canonical form);
       ``/mnt/c/Work/x`` → ``C:\Work\x``; relative paths are taken relative to ``cwd``.
@@ -189,6 +190,9 @@ class PathMapper:
         if drive is None:
             raise PathNotMappable(f"{s} is not reachable from WSL distribution {self.distro}")
         letter, rest = drive
+        rest = posixpath.normpath(rest) if rest else "."
+        if rest == ".." or rest.startswith("../"):  # C:\..\etc would become /etc
+            raise PathNotMappable(f"{s} leaves the root of drive {letter.upper()}:")
         root = self.mount_root.strip("/")
         return posixpath.normpath(f"/{root}/{letter.lower()}/{rest}".replace("//", "/"))
 

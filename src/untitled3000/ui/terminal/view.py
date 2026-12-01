@@ -53,7 +53,7 @@ class ViewHost(Protocol):
     def page_title(self, tid: str, title: str) -> None: ...
     def page_key(self, key: str) -> None: ...
     def page_copy(self, text: str) -> None: ...
-    def page_paste(self, tid: str) -> None: ...
+    def page_paste(self, tid: str, text: str | None = None) -> None: ...
     def page_menu(self, tid: str, has_selection: bool) -> None: ...
     def page_focus(self, tid: str, on: bool) -> None: ...
     def page_screen(self, tid: str, msg: dict[str, Any]) -> None: ...
@@ -216,7 +216,8 @@ class TerminalView(wx.Panel):
             elif kind == "copy":
                 host.page_copy(str(msg.get("text", "")))
             elif kind == "paste":
-                host.page_paste(tid)
+                text = msg.get("text")  # a paste event's own text (else: the clipboard)
+                host.page_paste(tid, text if isinstance(text, str) else None)
             elif kind == "menu":
                 host.page_menu(tid, bool(msg.get("sel")))
             elif kind == "focus":
@@ -236,9 +237,11 @@ class TerminalView(wx.Panel):
             log.exception("terminal: handling %r failed", kind)
 
     def _on_navigating(self, evt: Any) -> None:
+        from untitled3000.core.uris import is_page_url
+
         url = evt.GetURL()
-        if url.startswith("file:") and url.split("#")[0].endswith("terminal.html"):
-            return
+        if is_page_url(url, page_url()):
+            return  # the page itself — exactly ours, not any terminal.html
         evt.Veto()  # never navigate the terminal page away
         if url.startswith(("http://", "https://")):
             open_external(url)

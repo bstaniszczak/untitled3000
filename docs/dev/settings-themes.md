@@ -107,7 +107,8 @@ an interpreter from settings or from the project folder goes through the scope c
 
 A shell command line built from a template (launch.json `"build"` as a string) substitutes
 variables with `core.launch.substitute_shell`, which quotes each value for where it lands
-(cmd.exe or POSIX sh; unquoted, inside `"…"` or `'…'`).
+(cmd.exe or POSIX sh; unquoted, inside `"…"` or `'…'`). The cmd.exe rules live in
+`core/cmd_quote.py` (`cmd_arg`, `cmd_segment`).
 
 ## Themes
 

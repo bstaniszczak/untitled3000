@@ -236,7 +236,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `terminal.profiles.powershell.cwd` | `""` | *profiles.* folder the terminal starts in; empty = the project folder (relative paths are relative to it, ~ = your home folder) |
 | `terminal.profiles.powershell.env` | `{}` | *profiles.* extra environment variables, e.g. {"PYTHONUTF8": "1"} |
 | `terminal.profiles.powershell.icon` | `""` | *profiles.* short text shown before the name on the tab, e.g. "PS" |
-| `terminal.profiles.powershell.platforms` | `["windows"]` | *profiles.* where the profile is offered: "windows", "linux", "macos"; [] = everywhere |
+| `terminal.profiles.powershell.platforms` | `["windows"]` | *profiles.* where the profile is offered: "windows", "linux", "macos"; [] = everywhere (another name is reported in the log and matches no system) |
 | `terminal.profiles.powershell.run_in` | `"auto"` | *profiles.* where it runs: "auto" (shells on the host; WSL and Claude Code profiles inside the project's distribution for a project inside WSL), "windows" (always the Windows program), "wsl" (always inside WSL: the project's distribution or "distro") |
 | `terminal.profiles.powershell.distro` | `""` | *profiles.* WSL distribution for "run_in": "wsl" or a WSL profile outside a WSL project; empty = the project's distribution (or WSL's default) |
 | `terminal.profiles.powershell.enabled` | `true` | *profiles.* false = hide this profile |
@@ -287,6 +287,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `terminal.start_on_show` | `true` | *behaviour.* showing the Terminal pane in a project without a terminal starts one with the project's default profile |
 | `terminal.close_on_exit` | `"clean"` | *behaviour.* close a terminal's tab when its program ends: "clean" = only with exit code 0, "always", "never" (an ended terminal keeps its output until you close it) |
 | `terminal.editor_keys` | `[]` | *behaviour.* keys that stay editor shortcuts even while the terminal has the focus, e.g. ["ctrl+p"] (by default the terminal keeps typing, Ctrl+letters, Alt+letters, Escape, arrows and Tab; every other bound key is a shortcut) |
+| `terminal.confirm_multiline_paste` | `true` | *behaviour.* ask before pasting text with line breaks into a program that did not ask for bracketed paste (there every line break presses Enter, so each line runs as a command at once; shows the first lines); false = paste without asking (a project's settings can turn it off only in a trusted folder) |
 | `terminal.font_face` | `""` | *appearance.* terminal font; empty = editor.font_face |
 | `terminal.font_size` | `0` | *appearance.* terminal font size in points; 0 = editor.font_size |
 | `terminal.line_height` | `1.0` | *appearance.* line height as a multiple of the font size |
