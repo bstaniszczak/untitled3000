@@ -2,26 +2,40 @@
 
 from __future__ import annotations
 
+import time
+from bisect import bisect_left
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import wx
 import wx.stc as stc
 
-from untitled3000.core.find import FindError, FindQuery, Match, find_all, next_match, replace_all
+from untitled3000.core.find import (
+    FindError,
+    FindQuery,
+    FindTimeout,
+    Match,
+    find_all,
+    next_match,
+    replace_all,
+)
 from untitled3000.core.keymap import key_label
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
 
 if TYPE_CHECKING:
+    from untitled3000.core.async_bridge import Cancellable, Dispatcher
     from untitled3000.ui.editor.view import EditorView
 
 FIND_INDICATOR = 9  # container indicators start at 8
 # fill opacity (0-255) of the match highlight in the editor: drawn over the selection too, so
 # the current match is ``find_highlight`` at this alpha over ``selection`` (tests/core/test_theme)
 FIND_ALPHA = 70
-MAX_HIGHLIGHTS = 20_000
+MAX_HIGHLIGHTS = 20_000  # also where search as you type stops collecting matches
 INCREMENTAL_LIMIT = 2 * 1024 * 1024  # above this size, search only on Enter
+SEARCH_DELAY = 0.12  # s after the last keystroke before searching as you type
+# s one search as you type may take: longer (a slow pattern, a huge buffer) → Enter searches
+INCREMENTAL_BUDGET = 0.1
 
 
 def define_find_indicator(ed: stc.StyledTextCtrl, theme: Theme, *, minimap: bool = False) -> None:
@@ -35,22 +49,39 @@ def define_find_indicator(ed: stc.StyledTextCtrl, theme: Theme, *, minimap: bool
     ed.IndicatorSetUnder(FIND_INDICATOR, True)
 
 
+def _eol(view: EditorView) -> str:
+    """The buffer's line end: what a line break in a replacement becomes."""
+    return {stc.STC_EOL_CRLF: "\r\n", stc.STC_EOL_CR: "\r"}.get(view.GetEOLMode(), "\n")
+
+
 class FindPanel(wx.Panel):
     def __init__(
-        self, parent: wx.Window, get_view: Callable[[], EditorView | None], theme: Theme
+        self,
+        parent: wx.Window,
+        get_view: Callable[[], EditorView | None],
+        theme: Theme,
+        dispatcher: Dispatcher | None = None,  # None: search as you type at once (no delay)
     ) -> None:
         super().__init__(parent)
         self.get_view = get_view
+        self._dispatcher = dispatcher
+        self._pending: Cancellable | None = None  # the delayed search as you type
+        self._partial = False  # matches of a search as you type that stopped at its cap
         self.matches: list[Match] = []
         self.query: FindQuery | None = None
         self._origin = 0
         self._scope: tuple[int, int] | None = None  # "in selection" byte range
+        self._scope_view: EditorView | None = None  # the view ``_scope`` belongs to
+        # what ``matches`` were computed for: (view, its change_counter, query, scope)
+        self._searched: tuple[EditorView, int, FindQuery, tuple[int, int] | None] | None = None
         self._highlighted: EditorView | None = None
         self._kept_active: EditorView | None = None  # see _on_child_focus
         self.replace_mode = False
 
         def toggle(label: str, tip: str) -> wx.ToggleButton:
-            b = wx.ToggleButton(self, label=label, size=(34, -1), style=wx.BORDER_NONE)
+            b = wx.ToggleButton(
+                self, label=label, size=self.FromDIP(wx.Size(34, -1)), style=wx.BORDER_NONE
+            )
             b.SetToolTip(tip)
             b.Bind(wx.EVT_TOGGLEBUTTON, lambda e: self.refresh())
             return b
@@ -63,7 +94,9 @@ class FindPanel(wx.Panel):
         self.find_text.SetHint("Find")
         self.replace_text = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
         self.replace_text.SetHint("Replace")
-        self.info = wx.StaticText(self, label="", size=(110, -1), style=wx.ST_NO_AUTORESIZE)
+        self.info = wx.StaticText(
+            self, label="", size=self.FromDIP(wx.Size(110, -1)), style=wx.ST_NO_AUTORESIZE
+        )
         btn_prev = wx.Button(self, label="Prev", style=wx.BU_EXACTFIT)
         btn_prev.SetToolTip(
             f"Previous match ({key_label('shift+enter')} / {key_label('shift+f3')})"
@@ -74,7 +107,9 @@ class FindPanel(wx.Panel):
         btn_all.SetToolTip(f"Select every match as multiple selections ({key_label('alt+enter')})")
         self.btn_replace = wx.Button(self, label="Replace", style=wx.BU_EXACTFIT)
         self.btn_replace_all = wx.Button(self, label="Replace All", style=wx.BU_EXACTFIT)
-        btn_close = wx.Button(self, label="✕", size=(28, -1), style=wx.BU_EXACTFIT)
+        btn_close = wx.Button(
+            self, label="✕", size=self.FromDIP(wx.Size(28, -1)), style=wx.BU_EXACTFIT
+        )
 
         # Find in Files: "Where" field (folders, include globs, -exclude globs)
         self.where_text = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
@@ -117,7 +152,7 @@ class FindPanel(wx.Panel):
         self.SetSizer(outer)
         self.apply_theme(theme)
 
-        self.find_text.Bind(wx.EVT_TEXT, lambda e: self.refresh(incremental=True))
+        self.find_text.Bind(wx.EVT_TEXT, lambda e: self._search_soon())
         for ctrl in (self.find_text, self.replace_text):
             ctrl.Bind(wx.EVT_KEY_DOWN, self._on_key)
         btn_next.Bind(wx.EVT_BUTTON, lambda e: self.find_next())
@@ -179,6 +214,7 @@ class FindPanel(wx.Panel):
                 self.in_sel.SetValue(True)
             if self.in_sel.GetValue() and view.GetSelectionStart() != view.GetSelectionEnd():
                 self._scope = (view.GetSelectionStart(), view.GetSelectionEnd())
+                self._scope_view = view
         self.Show()
         self.GetParent().Layout()
         self.find_text.SetFocus()
@@ -200,11 +236,36 @@ class FindPanel(wx.Panel):
             return None
         return FindQuery(pattern, self.regex.GetValue(), self.case.GetValue(), self.word.GetValue())
 
+    def _search_soon(self) -> None:
+        """Typing in the find field: search when the typing pauses (each keystroke searched
+        the whole buffer at once: 150-280 ms per key in a 2 MB file)."""
+        self._cancel_pending()
+        if self._dispatcher is None:
+            self.refresh(incremental=True)
+            return
+        self._pending = self._dispatcher.call_later(SEARCH_DELAY, self._search_now)
+
+    def _search_now(self) -> None:
+        self._pending = None
+        if self:  # not destroyed meanwhile
+            self.refresh(incremental=True)
+
+    def _cancel_pending(self) -> None:
+        if self._pending is not None:
+            self._pending.cancel()
+            self._pending = None
+
     def refresh(self, *, incremental: bool = False) -> bool:
-        """Recompute matches + highlights. Returns False if there is nothing to search."""
+        """Recompute matches + highlights. Returns False if there is nothing to search.
+
+        ``incremental`` (search as you type): at most :data:`MAX_HIGHLIGHTS` matches and
+        :data:`INCREMENTAL_BUDGET` seconds; otherwise every match up to ``MAX_MATCHES``."""
+        self._cancel_pending()
         view = self.get_view()
         self._clear_highlights()
         self.matches = []
+        self._partial = False
+        self._searched = None
         if self.files_mode:  # searching files: Enter runs it, nothing to do in the buffer
             self._set_info("Enter: search files")
             return False
@@ -216,14 +277,32 @@ class FindPanel(wx.Panel):
         if incremental and view.GetLength() > INCREMENTAL_LIMIT:
             self._set_info("Enter to search")
             return False
-        if not self.in_sel.GetValue():
-            self._scope = None
+        if not self.in_sel.GetValue() or self._scope_view is not view:
+            self._scope = None  # (a range of another tab means nothing here)
         start, end = self._scope if self._scope else (0, None)
         try:
-            self.matches = find_all(view.GetText(), q, start=start, end=end)
+            if incremental:
+                self.matches = find_all(
+                    view.GetText(),
+                    q,
+                    start=start,
+                    end=end,
+                    limit=MAX_HIGHLIGHTS,
+                    deadline=time.monotonic() + INCREMENTAL_BUDGET,
+                )
+                self._partial = len(self.matches) >= MAX_HIGHLIGHTS
+            else:
+                self.matches = find_all(view.GetText(), q, start=start, end=end)
+        except FindTimeout:
+            # as you type: too slow to keep up with the keys; Enter searches (longer budget)
+            self._set_info(
+                "Enter to search" if incremental else "Regex too slow", error=not incremental
+            )
+            return False
         except FindError as e:
             self._set_info(str(e).split(":")[0], error=True)
             return False
+        self._searched = (view, view.change_counter, q, self._scope)
         self._highlight(view)
         if incremental and self.matches:
             m = next_match(self.matches, self._origin)
@@ -256,9 +335,13 @@ class FindPanel(wx.Panel):
         if not n:
             self._set_info("No results", error=True)
             return
+        if self._partial:
+            self._set_info(f"{n}+ matches")
+            return
         cur = view.GetSelectionStart()
-        idx = next((i for i, m in enumerate(self.matches) if m.start == cur), None)
-        self._set_info(f"{idx + 1} of {n}" if idx is not None else f"{n} matches")
+        i = bisect_left(self.matches, cur, key=lambda m: m.start)
+        found = i < n and self.matches[i].start == cur
+        self._set_info(f"{i + 1} of {n}" if found else f"{n} matches")
 
     def _set_info(self, text: str, *, error: bool = False) -> None:
         self.info.SetLabel(text)
@@ -266,9 +349,26 @@ class FindPanel(wx.Panel):
         key = "brace_bad" if error else "chrome_foreground"
         self.info.SetForegroundColour(colour(theme.color(key, theme.color("foreground"))))
 
+    def _up_to_date(self, view: EditorView) -> bool:
+        """Are ``matches`` those of the current query in ``view`` as it is now? (Not after an
+        edit or in another tab: their offsets would select shifted text, even half a
+        character.)"""
+        searched = self._searched
+        return (
+            searched is not None
+            and searched[0] is view
+            and searched[1] == view.change_counter
+            and searched[2] == self.current_query()
+            and searched[3] == (self._scope if self.in_sel.GetValue() else None)
+            and self._pending is None  # typed, but the delayed search has not run yet
+            and not self._partial  # search as you type stopped at its cap
+        )
+
     def find_next(self, *, forward: bool = True) -> None:
         view = self.get_view()
-        if view is None or (not self.matches and not self.refresh()):
+        if view is None:
+            return
+        if not self._up_to_date(view) and not self.refresh():
             return
         if not self.matches:
             return
@@ -297,7 +397,9 @@ class FindPanel(wx.Panel):
             from untitled3000.core.find import expand_replacement
 
             try:
-                rep = expand_replacement(self.query, hit, self.replace_text.GetValue())
+                rep = expand_replacement(
+                    self.query, hit, self.replace_text.GetValue(), eol=_eol(view)
+                )
             except FindError as e:
                 self._set_info(str(e), error=True)
                 return
@@ -313,10 +415,16 @@ class FindPanel(wx.Panel):
         q = self.current_query()
         if view is None or q is None:
             return
-        start, end = self._scope if (self._scope and self.in_sel.GetValue()) else (0, None)
+        in_sel = self._scope and self.in_sel.GetValue() and self._scope_view is view
+        start, end = self._scope if in_sel and self._scope else (0, None)
         try:
             pairs = replace_all(
-                view.GetText(), q, self.replace_text.GetValue(), start=start, end=end
+                view.GetText(),
+                q,
+                self.replace_text.GetValue(),
+                start=start,
+                end=end,
+                eol=_eol(view),
             )
         except FindError as e:
             self._set_info(str(e), error=True)
@@ -324,13 +432,12 @@ class FindPanel(wx.Panel):
         if not pairs:
             self._set_info("No results", error=True)
             return
-        view.BeginUndoAction()
-        try:
+        # one undo step; the language servers get all the changes in one message
+        with view.undo_group(), view.batched_text_changes():
             for m, rep in reversed(pairs):
-                view.SetTargetRange(m.start, m.end)
-                view.ReplaceTarget(rep)
-        finally:
-            view.EndUndoAction()
+                if rep != m.text:  # replacing a match with itself would only add undo work
+                    view.SetTargetRange(m.start, m.end)
+                    view.ReplaceTarget(rep)
         self._clear_highlights()
         self.matches = []
         self._set_info(f"Replaced {len(pairs)}")

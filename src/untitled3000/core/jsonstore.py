@@ -93,16 +93,22 @@ def quarantine(path: Path, reason: str) -> Path | None:
     return bak
 
 
-def remove_stale_temp_files(directory: Path) -> int:
-    """Delete leftover ``*.u3k-tmp`` files (from a crash mid-write). Returns how many."""
+def remove_stale_temp_files(directory: Path, *, min_age_s: float = 0.0) -> int:
+    """Delete leftover ``*.u3k-tmp`` files (from a crash mid-write). Returns how many.
+
+    ``min_age_s``: only files not modified for that long — in a folder another process
+    may write to, a younger temp file can be that process's write in progress."""
     n = 0
     try:
         entries = list(directory.iterdir())
     except OSError:
         return 0
+    cutoff = time.time() - min_age_s
     for p in entries:
         if p.name.endswith(TMP_SUFFIX):
             with contextlib.suppress(OSError):
+                if min_age_s > 0 and p.stat().st_mtime > cutoff:
+                    continue
                 p.unlink()
                 n += 1
     return n

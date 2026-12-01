@@ -39,8 +39,8 @@ from untitled3000.core.textpos import (
     LineLookup,
     Pos,
     Span,
+    char_offset,
     span_from_lsp,
-    to_offset,
 )
 
 
@@ -129,7 +129,7 @@ def to_replacements(lines: LineLookup, edits: Iterable[EditLike]) -> list[tuple[
     """``(start_byte, end_byte, new_text)`` sorted descending (apply in list order)."""
     # descending order keeps the offsets of earlier edits valid while later ones are applied;
     # same-start edits come out reversed, which yields the given order when applied in turn
-    return _resolve(lambda p: to_offset(lines, p), edits)[::-1]
+    return _resolve(lambda p: char_offset(lines, p), edits)[::-1]
 
 
 # -- workspace edits -------------------------------------------------------------------------

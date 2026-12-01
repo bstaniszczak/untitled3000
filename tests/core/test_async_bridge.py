@@ -212,3 +212,45 @@ def test_shutdown_cancels_pending_tasks() -> None:
     assert not rt.running
     with pytest.raises(RuntimeError):
         rt.submit(long())
+
+
+def test_daemon_pool_runs_work_concurrently_and_never_waits_at_shutdown() -> None:
+    import threading as th
+
+    from untitled3000.core.async_bridge import DaemonThreadPool
+
+    pool = DaemonThreadPool(max_workers=4)
+    gate = th.Event()
+    blocked = pool.submit(gate.wait, 30)  # e.g. a stat on a hung network share
+    assert pool.submit(lambda: 2 + 2).result(2) == 4  # not stuck behind the blocked task
+    assert pool.submit(lambda x, y=0: x + y, 1, y=2).result(2) == 3
+    failed = pool.submit(lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        failed.result(2)
+    t = time.monotonic()
+    pool.shutdown(wait=True, cancel_futures=True)
+    assert time.monotonic() - t < 1.0
+    with pytest.raises(RuntimeError):
+        pool.submit(print)
+    gate.set()
+    assert blocked.result(2) is True
+
+
+def test_process_exits_although_a_background_task_blocks(tmp_path) -> None:
+    # D-35: a blocked executor task kept the windowless editor process alive
+    import subprocess
+    import sys
+
+    script = tmp_path / "exit.py"
+    script.write_text(
+        "import time\n"
+        "from untitled3000.core.async_bridge import AsyncRuntime\n"
+        "rt = AsyncRuntime().start()\n"
+        "rt.run_blocking(time.sleep, 60)\n"
+        "time.sleep(0.2)\n"
+        "rt.shutdown(timeout=0.5)\n",
+        encoding="utf-8",
+    )
+    t = time.monotonic()
+    subprocess.run([sys.executable, str(script)], check=True, timeout=30)
+    assert time.monotonic() - t < 15
