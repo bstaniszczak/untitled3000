@@ -23,6 +23,8 @@ and the editor talk, without touching a web view:
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
 from collections.abc import Iterable, Mapping
@@ -41,7 +43,12 @@ MAX_PAGE_MESSAGE_BYTES = 4 * 1024 * 1024  # one message from a page (JSON text, 
 MAX_POST_BYTES = 64 * 1024 * 1024  # one message to a page
 MAX_STATE_BYTES = 512 * 1024  # a page's saved state (kept in the session)
 
-PAGE_MESSAGE_TYPES = ("ready", "message", "state", "close", "key", "focus", "error")
+MAX_BLOB_BYTES = 64 * 1024 * 1024  # one u3k.postBlob (API 1.3.0)
+BLOB_CHUNK_BYTES = 1024 * 1024  # the bytes of one chunk (u3k.js; base64 in the message)
+MAX_BLOB_NAME = 256
+MAX_BLOB_TRANSFERS = 8  # transfers of one page in progress at once
+
+PAGE_MESSAGE_TYPES = ("ready", "message", "state", "close", "key", "focus", "error", "blob")
 
 type Engine = Literal["edge", "webkit"]
 
@@ -245,7 +252,9 @@ class PageMessage:
     * ``close`` — ``u3k.close(data)`` (dialogs);
     * ``key`` — an editor shortcut pressed in the page (``key``, ``core.keymap`` spelling);
     * ``focus`` — the page got (``data`` true) or lost the keyboard focus;
-    * ``error`` — an uncaught script error (``data``: ``{message, source, line}``)."""
+    * ``error`` — an uncaught script error (``data``: ``{message, source, line}``);
+    * ``blob`` — one chunk of a ``u3k.postBlob`` (``data``: an object, see
+      :class:`BlobAssembler`; API 1.3.0)."""
 
     type: str
     data: Any = None
@@ -290,7 +299,106 @@ def parse_page_message(text: str, *, max_bytes: int = MAX_PAGE_MESSAGE_BYTES) ->
             raise WebMessageError("too_large")
     elif kind == "ready":
         data = None
+    elif kind == "blob" and not isinstance(data, dict):
+        raise WebMessageError("bad_field")
     return PageMessage(kind, data, key)
+
+
+# -- blobs (API 1.3.0) ----------------------------------------------------------------------------
+def _int_field(data: dict[str, Any], name: str, low: int, high: int) -> int:
+    v = data.get(name)
+    if isinstance(v, bool) or not isinstance(v, int) or not low <= v <= high:
+        raise WebMessageError("bad_field")
+    return v
+
+
+class _Transfer:
+    __slots__ = ("count", "data", "name", "next", "size")
+
+    def __init__(self, name: str, count: int, size: int) -> None:
+        self.name = name
+        self.count = count
+        self.size = size
+        self.next = 0
+        self.data = bytearray()
+
+
+class BlobAssembler:
+    """Puts the chunks of ``u3k.postBlob(name, blob)`` back together (one per page).
+
+    A chunk is a ``blob`` message whose ``data`` is ``{"id": n, "name": str, "seq": i,
+    "count": chunks, "size": bytes, "chunk": base64}``: the page sends a transfer's chunks
+    in order (``seq`` 0 … ``count`` - 1), each at most :data:`BLOB_CHUNK_BYTES` decoded;
+    ``name``, ``count`` and ``size`` are the same in every chunk. :meth:`feed` returns
+    ``(name, bytes)`` when the last chunk arrived, else None; a bad chunk raises
+    :class:`WebMessageError` and drops its transfer — codes ``bad_field``, ``too_large``
+    (``size`` over :data:`MAX_BLOB_BYTES`, or more bytes than announced), ``bad_chunk``
+    (not base64, too long), ``out_of_order`` (a chunk without its predecessors),
+    ``size_mismatch`` (the bytes do not add up to ``size``), ``too_many`` (more than
+    :data:`MAX_BLOB_TRANSFERS` at once)."""
+
+    def __init__(self) -> None:
+        self._open: dict[int, _Transfer] = {}
+
+    @property
+    def pending(self) -> int:
+        """Transfers in progress."""
+        return len(self._open)
+
+    def reset(self) -> None:
+        """The page (re)loaded: transfers in progress are dropped."""
+        self._open.clear()
+
+    def feed(self, data: Any) -> tuple[str, bytes] | None:
+        if not isinstance(data, dict):
+            raise WebMessageError("bad_field")
+        tid = _int_field(data, "id", 0, 2**53)
+        try:
+            return self._feed(tid, data)
+        except WebMessageError:
+            self._open.pop(tid, None)
+            raise
+
+    def _feed(self, tid: int, data: dict[str, Any]) -> tuple[str, bytes] | None:
+        name = data.get("name")
+        if not isinstance(name, str) or not name or len(name) > MAX_BLOB_NAME:
+            raise WebMessageError("bad_field")
+        size = data.get("size")
+        if isinstance(size, int) and not isinstance(size, bool) and size > MAX_BLOB_BYTES:
+            raise WebMessageError("too_large")
+        size = _int_field(data, "size", 0, MAX_BLOB_BYTES)
+        count = _int_field(data, "count", 1, max(1, size))  # a chunk holds at least a byte
+        seq = _int_field(data, "seq", 0, count - 1)
+        chunk = data.get("chunk")
+        if not isinstance(chunk, str):
+            raise WebMessageError("bad_field")
+        if len(chunk) > 4 * (-(-BLOB_CHUNK_BYTES // 3)):
+            raise WebMessageError("bad_chunk")
+        t = self._open.get(tid)
+        if seq == 0:
+            if t is None and len(self._open) >= MAX_BLOB_TRANSFERS:
+                raise WebMessageError("too_many")
+            t = self._open[tid] = _Transfer(name, count, size)
+        elif t is None or t.next != seq:
+            raise WebMessageError("out_of_order")
+        elif (t.name, t.count, t.size) != (name, count, size):
+            raise WebMessageError("bad_field")
+        try:
+            raw = base64.b64decode(chunk, validate=True)
+        except binascii.Error, ValueError:
+            raise WebMessageError("bad_chunk") from None
+        if len(raw) > BLOB_CHUNK_BYTES:
+            raise WebMessageError("bad_chunk")
+        if len(t.data) + len(raw) > t.size:
+            raise WebMessageError("too_large")
+        t.data += raw
+        t.next += 1
+        if t.next < t.count:
+            return None
+        del self._open[tid]
+        if len(t.data) != t.size:
+            raise WebMessageError("size_mismatch")
+        return t.name, bytes(t.data)
 
 
 def encode_json(value: Any, *, max_bytes: int, what: str = "message") -> str:

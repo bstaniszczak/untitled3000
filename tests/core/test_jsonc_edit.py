@@ -10,6 +10,7 @@ from untitled3000.core.jsonc_edit import (
     find_values,
     member_at,
     parse,
+    remove_member,
     set_member,
 )
 from untitled3000.core.settings import normalize_tree
@@ -210,3 +211,44 @@ def test_add_member_crlf_empty_and_one_line() -> None:
     assert jsonc.loads(out) == {"a": 1, "b": 2} and out[at:].startswith('"b": 2')
     with pytest.raises(jsonc.JsoncError):
         add_member("[]", "b", "1")
+
+
+# -- remove_member / within / pretty (plugin settings, API 1.3) -------------------------------
+def test_remove_member_every_spelling_keeps_the_rest() -> None:
+    text = '{\n  "a.b": 1, // one\n  "a": {\n    "b": 2,\n    "c": 3\n  },\n  "d": 4\n}\n'
+    out = remove_member(text, ["a", "b"])
+    assert out == '{\n  "a": {\n    "c": 3\n  },\n  "d": 4\n}\n'
+    assert remove_member(text, ["x"]) == text
+    assert remove_member("", ["x"]) == ""
+
+
+def test_remove_member_one_line_and_crlf() -> None:
+    assert jsonc.loads(remove_member('{"a": 1, "b": 2}', ["a"])) == {"b": 2}
+    assert jsonc.loads(remove_member('{"a": 1, "b": 2}', ["b"])) == {"a": 1}
+    out = remove_member('{\r\n  "a": 1,\r\n  "b": 2\r\n}\r\n', ["a"])
+    assert out == '{\r\n  "b": 2\r\n}\r\n'
+    with pytest.raises(jsonc.JsoncError):
+        remove_member("[1]", ["a"])
+
+
+def test_within_an_object_its_dotted_keys_count() -> None:
+    text = '{\n  "settings": {\n    "p.k": 1\n  },\n  "p": {"k": 9}\n}\n'
+    out = set_member(text, ["p", "k"], 2, within=["settings"])
+    assert jsonc.loads(out) == {"settings": {"p.k": 2}, "p": {"k": 9}}
+    out = remove_member(text, ["p", "k"], within=["settings"])
+    assert jsonc.loads(out) == {"settings": {}, "p": {"k": 9}}
+    created = set_member('{\n  "exclude": []\n}\n', ["p", "k"], 1, within=["settings"])
+    assert jsonc.loads(created) == {"exclude": [], "settings": {"p": {"k": 1}}}
+    with pytest.raises(jsonc.JsoncError):
+        set_member('{"settings": 3}', ["p", "k"], 1, within=["settings"])
+
+
+def test_pretty_long_values_take_the_file_indentation() -> None:
+    long = [{"name": f"connection-{i}", "host": "db.example.com"} for i in range(3)]
+    out = set_member('{\n    "a": 1\n}\n', ["p", "list"], long, pretty=True)
+    assert jsonc.loads(out)["p"]["list"] == long
+    assert '\n            {\n                "name": "connection-0",' in out
+    again = set_member(out, ["p", "list"], long[:2], pretty=True)
+    assert jsonc.loads(again)["p"]["list"] == long[:2]
+    short = set_member('{\n  "a": 1\n}\n', ["a"], [1, 2], pretty=True)
+    assert short == '{\n  "a": [1, 2]\n}\n'

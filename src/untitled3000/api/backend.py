@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import abc
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Literal
 
 from untitled3000.core.disposable import Disposable
@@ -146,3 +147,27 @@ class Backend(abc.ABC):
         """Stop the process: the ``$/shutdown`` notification, up to 2 s to exit, then its
         whole process tree is killed. Pending requests raise :class:`BackendError`
         (:data:`BACKEND_STOPPED`). A later request starts it again."""
+
+    # -- API 1.3: paths
+    @abc.abstractmethod
+    def local_path(self, remote: str) -> Path | None:
+        r"""The editor's path of a path the backend uses — a traceback's file, a location it
+        found — or None when the editor cannot reach it. Added in API 1.3.0.
+
+        * ``env="plugin"`` and a project on this machine: the same file system (a relative
+          path is taken relative to the backend's working directory, the project folder).
+        * A project inside **WSL**: ``/home/me/app.py`` →
+          ``\\wsl.localhost\<distro>\home\me\app.py``, ``/mnt/c/Work/x`` → ``C:\Work\x``.
+        * A **Docker** container: through the project's bind mounts (``/app/pkg/x.py`` →
+          ``<project>\pkg\x.py``); a path outside every mount (``/usr/lib/python3/…``) →
+          None. Relative paths: against the container's working directory.
+        * Pure path work, no file system access (the file may not exist). For ``env="project"``
+          the mapping is known from the backend's start on — after the first request or
+          notification, by state ``"ready"`` at the latest (WSL / Docker is decided then);
+          None before that. ``env="plugin"``: at once."""
+
+    @abc.abstractmethod
+    def remote_path(self, local: Path | str) -> str | None:
+        """The backend's spelling of an editor path (to send in a request), or None when the
+        backend cannot reach it (another WSL distribution, a folder no bind mount covers).
+        The reverse of :meth:`local_path`, with the same rules. Added in API 1.3.0."""

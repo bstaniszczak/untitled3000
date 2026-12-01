@@ -1,0 +1,239 @@
+{
+  "description": "edit_setting(text, path, value, scope, remove): a plugin's setting written into a settings file keeping its comments and layout — scope 'user': the user settings file (top level; dotted keys count), 'project': the 'settings' object of a project.json (created when missing; its dotted keys count). remove: the members that set the path go (with their comma and trailing comment; lines of their own go whole). Values longer than 72 characters on one line (objects / lists) are written over several lines in the file's indentation. Result {text} or {error: not_jsonc}.",
+  "cases": [
+    {
+      "id": "user_insert_into_namespace",
+      "input": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n  },\n}\n",
+        "path": [
+          "sql_client",
+          "last"
+        ],
+        "value": "prod",
+        "scope": "user",
+        "remove": false
+      },
+      "expected": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n    \"last\": \"prod\",\n  },\n}\n"
+      }
+    },
+    {
+      "id": "user_replace",
+      "input": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n  },\n}\n",
+        "path": [
+          "sql_client",
+          "x"
+        ],
+        "value": 2,
+        "scope": "user",
+        "remove": false
+      },
+      "expected": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 2,\n  },\n}\n"
+      }
+    },
+    {
+      "id": "user_new_namespace",
+      "input": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n  },\n}\n",
+        "path": [
+          "vim",
+          "mode"
+        ],
+        "value": "normal",
+        "scope": "user",
+        "remove": false
+      },
+      "expected": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n  },\n  \"vim\": {\n    \"mode\": \"normal\",\n  },\n}\n"
+      }
+    },
+    {
+      "id": "user_long_value_pretty",
+      "input": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n  },\n}\n",
+        "path": [
+          "sql_client",
+          "connections"
+        ],
+        "value": [
+          {
+            "name": "prod",
+            "host": "db.example.com",
+            "port": 5432
+          },
+          {
+            "name": "dev",
+            "host": "localhost"
+          }
+        ],
+        "scope": "user",
+        "remove": false
+      },
+      "expected": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n    \"connections\": [\n      {\n        \"name\": \"prod\",\n        \"host\": \"db.example.com\",\n        \"port\": 5432\n      },\n      {\n        \"name\": \"dev\",\n        \"host\": \"localhost\"\n      }\n    ],\n  },\n}\n"
+      }
+    },
+    {
+      "id": "user_empty_file",
+      "input": {
+        "text": "",
+        "path": [
+          "sql_client",
+          "x"
+        ],
+        "value": true,
+        "scope": "user",
+        "remove": false
+      },
+      "expected": {
+        "text": "{\n  \"sql_client\": {\n    \"x\": true,\n  },\n}\n"
+      }
+    },
+    {
+      "id": "user_remove",
+      "input": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n  },\n}\n",
+        "path": [
+          "sql_client",
+          "x"
+        ],
+        "value": null,
+        "scope": "user",
+        "remove": true
+      },
+      "expected": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n  },\n}\n"
+      }
+    },
+    {
+      "id": "user_remove_dotted_with_comment",
+      "input": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n  },\n}\n",
+        "path": [
+          "editor",
+          "font_size"
+        ],
+        "value": null,
+        "scope": "user",
+        "remove": true
+      },
+      "expected": {
+        "text": "{\n  // my settings\n  \"sql_client\": {\n    \"x\": 1,\n  },\n}\n"
+      }
+    },
+    {
+      "id": "user_remove_missing",
+      "input": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n  },\n}\n",
+        "path": [
+          "sql_client",
+          "nope"
+        ],
+        "value": null,
+        "scope": "user",
+        "remove": true
+      },
+      "expected": {
+        "text": "{\n  // my settings\n  \"editor.font_size\": 12, // big\n  \"sql_client\": {\n    \"x\": 1,\n  },\n}\n"
+      }
+    },
+    {
+      "id": "project_creates_settings",
+      "input": {
+        "text": "{\n    \"exclude\": [\"node_modules\"]\n}\n",
+        "path": [
+          "sql_client",
+          "last"
+        ],
+        "value": "prod",
+        "scope": "project",
+        "remove": false
+      },
+      "expected": {
+        "text": "{\n    \"exclude\": [\"node_modules\"],\n    \"settings\": {\n        \"sql_client\": {\n            \"last\": \"prod\",\n        },\n    }\n}\n"
+      }
+    },
+    {
+      "id": "project_replaces_dotted",
+      "input": {
+        "text": "{\n    \"settings\": {\n        \"sql_client.last\": \"dev\", // the last one\n        \"editor.tab_size\": 4\n    }\n}\n",
+        "path": [
+          "sql_client",
+          "last"
+        ],
+        "value": "prod",
+        "scope": "project",
+        "remove": false
+      },
+      "expected": {
+        "text": "{\n    \"settings\": {\n        \"sql_client.last\": \"prod\", // the last one\n        \"editor.tab_size\": 4\n    }\n}\n"
+      }
+    },
+    {
+      "id": "project_remove_dotted",
+      "input": {
+        "text": "{\n    \"settings\": {\n        \"sql_client.last\": \"dev\", // the last one\n        \"editor.tab_size\": 4\n    }\n}\n",
+        "path": [
+          "sql_client",
+          "last"
+        ],
+        "value": null,
+        "scope": "project",
+        "remove": true
+      },
+      "expected": {
+        "text": "{\n    \"settings\": {\n        \"editor.tab_size\": 4\n    }\n}\n"
+      }
+    },
+    {
+      "id": "project_remove_no_settings",
+      "input": {
+        "text": "{\n    \"exclude\": [\"node_modules\"]\n}\n",
+        "path": [
+          "sql_client",
+          "last"
+        ],
+        "value": null,
+        "scope": "project",
+        "remove": true
+      },
+      "expected": {
+        "text": "{\n    \"exclude\": [\"node_modules\"]\n}\n"
+      }
+    },
+    {
+      "id": "project_top_level_is_not_a_setting",
+      "input": {
+        "text": "{\n  \"sql_client\": {\"last\": \"x\"}\n}\n",
+        "path": [
+          "sql_client",
+          "last"
+        ],
+        "value": "prod",
+        "scope": "project",
+        "remove": false
+      },
+      "expected": {
+        "text": "{\n  \"sql_client\": {\"last\": \"x\"},\n  \"settings\": {\n    \"sql_client\": {\n      \"last\": \"prod\",\n    },\n  }\n}\n"
+      }
+    },
+    {
+      "id": "broken_file",
+      "input": {
+        "text": "{\n  \"a\": \n}\n",
+        "path": [
+          "sql_client",
+          "x"
+        ],
+        "value": 1,
+        "scope": "user",
+        "remove": false
+      },
+      "expected": {
+        "error": "not_jsonc"
+      }
+    }
+  ]
+}

@@ -153,6 +153,8 @@ placement="side", mode="toggle", factory, debounce_ms=300) -> PreviewProvider` (
 `secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)),
 `diagnostics(name) -> DiagnosticCollection` (1.3.0,
 [diagnostics](#diagnostics-api-130)),
+`storage -> Storage`, `project_storage -> Storage | None`,
+`project_storage_for(project_root) -> Storage` (1.3.0, [storage](#storage)),
 `tree_view(view_id, *, title=None, provider, placement=None, show_filter=False) -> TreeView`
 (1.3.0, [tree views](#tree-views-api-130)).
 
@@ -177,7 +179,10 @@ unknown args are reported as a configuration error.
 | `caret_moved` (1.2.0) | `view`, `path`, `pos` (the main caret's character offset; throttled) |
 
 **`Settings`** — `get(key, default=None, *, syntax=None)` (any setting, as the user sees
-it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest).
+it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest);
+`set(key, value, *, scope="user") -> Pending[None]`, `unset(key, *, scope="user") ->
+Pending[None]` (1.3.0, your own settings only — [writing your own
+settings](#writing-your-own-settings)).
 
 **`Window`** — `project_root`, `active_view()`, `views()`,
 `open_file(path, *, line=None, column=0, then=None)` (asynchronous: `then(view)` once it is
@@ -187,7 +192,10 @@ loaded), `new_file(text="", *, title=None, syntax=None, state=None) -> View` (`s
 `quick_panel(items: [QuickItem], on_select, *, placeholder="", on_cancel=None)`,
 `web_dialog(entry, *, title, size=(640, 480), data=None) -> WebDialog` (1.2.0,
 [web views](#web-views-api-120)), `groups() -> [TabGroup]`, `active_group() -> int`,
-`focus_group(target) -> bool` (1.2.0, [tab groups](#tab-groups-api-120)).
+`focus_group(target) -> bool` (1.2.0, [tab groups](#tab-groups-api-120)),
+`save_file_dialog(*, title="Save As", default_path=None, filters=None) -> Pending[Path |
+None]`, `open_file_dialog(*, title="Open", default_path=None, filters=None,
+multiple=False) -> Pending[Path | list[Path] | None]` (1.3.0, [file dialogs](#file-dialogs)).
 
 **`View`** — `id`, `path`, `syntax`, `is_dirty`, `is_alive`; `text()`,
 `substr(region)`, `length()`, `line_count()`, `line_of(pos)`, `line_region(line)`;
@@ -208,7 +216,9 @@ color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text
 [per-tab state](#per-tab-state-api-120)); `set_margin_markers(key, markers)`,
 `clear_margin_markers(key=None)`, `set_region_markers(key, regions)`,
 `clear_region_markers(key=None)` (1.3.0,
-[margin and region markers](#margin-markers-and-region-markers-api-130)).
+[margin and region markers](#margin-markers-and-region-markers-api-130)); `window ->
+Window | None`, `project_root -> Path | None` (1.3.0, [the view's window and
+project](#a-views-window-and-project)).
 
 **Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
@@ -226,8 +236,11 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`; 1.3.0: `Diagnostic`,
 `DiagnosticCollection`, `DiagnosticSeverity` (`"error"` / `"warning"` / `"info"` /
 `"hint"`), `MarginMarker`, `MarginIcon`, `MARGIN_ICONS`, `RegionMarker`, `RegionStyle`
-(`"band"` / `"box"` / `"separator"`), `TreeItem`, `TreeDataProvider`, `TreeView`,
-`TreeIcon`, `TREE_ICONS`.
+(`"band"` / `"box"` / `"separator"`), `Pending`, `Storage`, `MAX_STORAGE_BYTES`,
+`SettingScope` (`"user"` / `"project"`), `FileFilter`, `MAX_BLOB_BYTES`,
+`WebSurface.on_blob`, `Backend.local_path` / `remote_path`
+([host services](#host-services-api-130)), `TreeItem`, `TreeDataProvider`, `TreeView`,
+`TreeIcon`, `TREE_ICONS` ([tree views](#tree-views-api-130)).
 
 ### Rules worth knowing
 
@@ -660,12 +673,16 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   window's session — the page reads it as `u3k.state`), `reload()`, `focus()` (show the pane
   and put the keyboard into the page), `visible`, `on_visible(fn) -> Disposable` (1.3.0,
   [below](#visibility-of-a-page-api-130)). Messages from a page are limited to 4 MB
-  (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged.
+  (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged — binary data up to 64 MB
+  goes with `u3k.postBlob(name, blob)` → `on_blob(fn(name, data: bytes)) -> Disposable`
+  (1.3.0: a screenshot of a big 3D view, an exported file; sent in chunks over the bridge).
 - **The page** (`window.u3k`): `post(msg)`, `onMessage(fn)` (returns an unsubscribe
   function; messages wait for the first handler, which gets them at once, inside the
   `onMessage` call — register it after the document is parsed: a module script, `defer`,
   or `DOMContentLoaded`), `state`, `setState(obj)`, `data`,
-  `close(result)`, `isDialog`, `theme` (`{name, dark, vars}`) and `onTheme(fn)`. Style with
+  `close(result)`, `isDialog`, `theme` (`{name, dark, vars}`), `onTheme(fn)` and (1.3.0)
+  `postBlob(name, blob)` (a `Blob`, `ArrayBuffer` or typed array; a promise that resolves
+  once it is sent, rejects over 64 MiB or for a bad name). Style with
   the CSS variables the editor sets on `<html>` and keeps in step with its theme:
   `--u3k-bg`, `--u3k-fg`, `--u3k-muted`, `--u3k-border`, `--u3k-accent`,
   `--u3k-selection`, `--u3k-hover`, `--u3k-panel-bg` / `-fg`, `--u3k-input-bg` / `-fg`,
@@ -1388,6 +1405,126 @@ a column of its own and annotation rows: Scintilla's 32 gutter markers (and so f
 line backgrounds) are all in use by the editor — breakpoints, diagnostics, git, merge
 conflicts, review threads, folding.
 
+### Host services (API 1.3.0)
+
+Services plugins used to build themselves: writing their settings, native file dialogs,
+a view's window and project, persistent storage, a backend's paths and large binary data
+from a page. A plugin that also runs on older editors checks `hasattr(ctx, "storage")` (or
+`api.VERSION`) first.
+
+**`api.Pending[T]`** — what the calls that finish later return (settings writes, file
+dialogs). The call itself never waits; take the result on the GUI thread with
+`pending.then(fn, on_error=None)` (failure without `on_error`: the Plugins log), await it in
+a coroutine (`path = await pending`), or ignore it. Also `done`, `result()` (`RuntimeError`
+before it is there) and `future()` (a `concurrent.futures.Future`). Callbacks never run
+after your plugin stopped.
+
+#### Writing your own settings
+
+`ctx.settings.set(key, value, *, scope="user")` and `ctx.settings.unset(key, *,
+scope="user")` write **your plugin's settings** — `key` is the full key
+(`"sql_client.connections"`, only `<your name>.<name>…` is allowed) or, without a dot, the
+short one as `get_own` takes it (`"connections"`) — into the user settings
+file or, with `scope="project"`, into the active project's `.untitled/project.json`
+(`"settings"`, created when missing):
+
+```python
+def remember(conn: dict) -> None:
+    conns = ctx.settings.get_own("connections", []) + [conn]
+    ctx.settings.set("sql_client.connections", conns).then(
+        lambda _: ctx.window and ctx.window.status_message("Connection saved"),
+        on_error=lambda e: ctx.window and ctx.window.show_error(f"Not saved: {e}"),
+    )
+```
+
+- The file is **edited in place** (`core/jsonc_edit`): comments, layout and every other
+  key stay; an existing value is replaced in every spelling (`"sql_client": {"x": …}` and
+  `"sql_client.x": …`), a new one goes into your namespace's object; long objects / lists
+  are written over several lines in the file's indentation. `unset` removes the member
+  with its trailing comment; your manifest's default applies again.
+- Written **in the background**, in order per file; then it takes effect like a save by
+  the user (`settings_changed` fires). When the `Pending` is done, `get` returns the new
+  value — unless a higher layer hides it (a project value hides a user one). A tab with
+  the file and unsaved changes gets the usual "changed on disk" question.
+- **At once** (nothing written): `ValueError` for a key outside your namespace or with
+  other characters than letters, digits, `_` and `-` between the dots, for
+  `scope="project"` without a project, for a value over 256 KB as JSON; `TypeError` for a
+  value that is not JSON data. **Later** (the `Pending` fails): a file that is not valid
+  JSONC right now (`JsoncError`; the file is left alone) or cannot be written (`OSError`).
+- Settings are for what the user chooses and may edit by hand; keep other data in
+  [storage](#storage), passwords in [secrets](#secrets-api-120). Declare your keys in
+  `contributes.settings` so the settings check knows them.
+
+#### File dialogs
+
+`window.save_file_dialog(*, title="Save As", default_path=None, filters=None)` and
+`window.open_file_dialog(*, title="Open", default_path=None, filters=None, multiple=False)`
+show the system's Save / Open dialog over `window` and return a `Pending` at once — the
+dialog opens after your code has returned to the editor, never inside your call:
+
+```python
+@ctx.command("cad.export_step", title="CAD: Export STEP…")
+def export_step(c: api.CommandContext) -> None:
+    assert c.window is not None
+    pending = c.window.save_file_dialog(
+        title="Export STEP", default_path="out/model.step",
+        filters=[("STEP", "*.step;*.stp"), ("All files", "*")],
+    )
+    pending.then(lambda path: path and backend.notify("export", {"path": backend.remote_path(path)}))
+```
+
+- The result: a `Path`, a `list[Path]` with `multiple=True`, or `None` (cancelled, or your
+  plugin stopped). The save dialog asks before replacing a file; writing it is up to you.
+- `default_path`: a file (its folder opens, its name is filled in) or a folder; relative to
+  the window's project folder (else the home folder) — also the start without one. In a
+  project inside WSL a Linux path (`/home/me/out`) is the distribution's.
+- `filters`: `(label, pattern)` pairs (`api.FileFilter`), a pattern `"*.a;*.b"` or a list;
+  the first is selected; none = every file. A save name typed without an extension gets
+  the chosen filter's when it has a single `*.<ext>` pattern.
+- Modal to the window — or to a plugin dialog open over it. Bad arguments raise
+  `TypeError` / `ValueError` at once.
+
+#### A view's window and project
+
+`view.window` (the `Window` the tab is in, None while it closes) and `view.project_root`
+(the folder of the tab's project — also for a tab of a project the window keeps ready
+in the background while it shows another) — e.g. a formatter that looks for its
+configuration, or `ctx.project_storage_for(view.project_root)`.
+
+#### Storage
+
+`ctx.storage` (global) and `ctx.project_storage` (the active window's project; None
+without one) — or `ctx.project_storage_for(root)` — are an `api.Storage`: small JSON values
+by key that survive restarts and plugin updates.
+
+```python
+recent = ctx.storage.get("recent", [])
+ctx.storage.set("recent", [path, *recent][:10])
+if ctx.project_storage is not None:
+    ctx.project_storage.set("last_connection", "prod")
+```
+
+- `get(key, default=None)` (a copy), `set(key, value)`, `delete(key) -> bool`, `keys()`.
+  Keys: 1 to 256 characters, no control characters; values: JSON data (`TypeError`
+  otherwise); the whole store at most `api.MAX_STORAGE_BYTES` (1 MiB) as JSON
+  (`ValueError`, nothing changes).
+- Read once, then kept in memory (instant on the GUI thread); changes are written in the
+  background, atomically, several in a row as one write; the editor waits for the last
+  ones when it exits.
+- Where: `<data folder>/plugin-storage/<plugin>.json`, a project's in
+  `<data folder>/sessions/<project>/plugin-storage/<plugin>.json` — never inside the
+  project. **Uninstalling** the plugin deletes them; disabling or updating does not.
+
+#### A backend's paths, a page's large data
+
+- `backend.local_path(remote) -> Path | None` and `backend.remote_path(local) -> str | None`
+  map paths between the editor and a [backend](plugin-backends.md#paths-api-130) running in
+  WSL or a Docker container (bind mounts) — no more guessing for tracebacks or "go to".
+- `surface.on_blob(fn(name, data: bytes))` receives `await u3k.postBlob(name, blob)` from a
+  page — up to `api.MAX_BLOB_BYTES` (64 MiB), sent in chunks over the bridge (no network,
+  the CSP stays). See [web views](#web-views-api-120) and
+  [webviews.md](webviews.md#the-bridge-datawebviewu3kjs).
+
 ## Imports (v1)
 
 Only the standard library (of Python 3.15: `sys.stdlib_module_names` is the allow-list) and
@@ -1614,6 +1751,25 @@ untitled3000-plugins/
   operations are the pure `core/secrets_naming.py` (vectors `tests/vectors/secrets/`).
   `plugins.forget_secrets` and the question after `plugins.uninstall` use
   `secrets.forget` / `offer_forget_after_uninstall`.
+- Host services (API 1.3.0): `api/host.py` (`Pending`, `Storage`); the pure rules in
+  `core/plugin_host.py` (setting keys and the file edit, storage keys / format / limit,
+  dialog filters / start / extension; vectors `tests/vectors/plugin_host/`).
+  `ui/plugins/host_services.py`: `PendingResult` (a `concurrent.futures.Future`, callbacks
+  through the dispatcher, guarded, none after the plugin stopped), `write_setting`
+  (`PluginHost.settings_writer` = `services/settings_writer.SettingsWriter`: an asyncio lock
+  per file, I/O in the executor, the layer read back in the same worker and applied on the
+  GUI thread — see [settings-themes](settings-themes.md#editing-jsonc-files-in-place-corejsonc_editpy))
+  and `file_dialog` (`os.path.isdir` of the start in a worker, then
+  `dialogs.ask_file_paths` from the dispatcher; parent: a dialog open over the frame, else
+  the frame). `PluginHost.storages` = `services/plugin_storage.PluginStorages` (one
+  `PluginStore` per file, shared by every activation; read once, one writer job at a time
+  per store through `runtime.run_blocking`, atomic writes; `flush()` in
+  `PluginHost.shutdown`, `remove_plugin` from `remove_user_plugin`). `WxView.window` /
+  `project_root` look the editor up in every window's shown and warm workspaces.
+  Backend paths: `Launch.paths` (`core/plugin_backend.BackendPaths`) from each launch,
+  kept by `PluginBackend.paths` (env `"plugin"`: set when the handle is made). Blobs:
+  `ui/plugins/web._Base.on_blob` / `_blob_event` over `core/webview.BlobAssembler` (one per
+  page).
 - Tree views (API 1.3.0): `ui/plugins/trees.py` — `TreeViews` (`PluginUI.trees`, made on
   first use) holds a `PluginTreeView` per `<plugin>.<id>` (the `api.TreeView`), which owns
   the pure `core/tree_view.TreeModel` (loaded levels per parent id, one generation per

@@ -1,0 +1,373 @@
+{
+  "description": "Native file dialogs (window.save_file_dialog / open_file_dialog). op 'filters': check_filters + file_wildcard — [label, pattern] pairs (pattern: 'a;b' or a list) → {wildcard: 'Label (globs)|globs|…'} | {error: type | value}. op 'start': dialog_target(default_path, project_root, home, windows) → target (absolute; relative to the project root, else home; in a WSL project a Linux path is the distribution's), then split_target(target, is_dir) → [folder, file name]. op 'extension': with_extension(name, globs) → the name with the filter's extension added when it has none (one '*.ext' glob only).",
+  "cases": [
+    {
+      "id": "one",
+      "input": {
+        "op": "filters",
+        "filters": [
+          [
+            "STEP",
+            "*.step"
+          ]
+        ]
+      },
+      "expected": {
+        "wildcard": "STEP (*.step)|*.step"
+      }
+    },
+    {
+      "id": "several_globs",
+      "input": {
+        "op": "filters",
+        "filters": [
+          [
+            "STEP",
+            "*.step;*.stp"
+          ],
+          [
+            "All files",
+            "*"
+          ]
+        ]
+      },
+      "expected": {
+        "wildcard": "STEP (*.step;*.stp)|*.step;*.stp|All files (*)|*"
+      }
+    },
+    {
+      "id": "list_of_globs",
+      "input": {
+        "op": "filters",
+        "filters": [
+          [
+            "Images",
+            [
+              "*.png",
+              "*.jpg"
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "wildcard": "Images (*.png;*.jpg)|*.png;*.jpg"
+      }
+    },
+    {
+      "id": "none",
+      "input": {
+        "op": "filters",
+        "filters": null
+      },
+      "expected": {
+        "wildcard": ""
+      }
+    },
+    {
+      "id": "empty",
+      "input": {
+        "op": "filters",
+        "filters": []
+      },
+      "expected": {
+        "wildcard": ""
+      }
+    },
+    {
+      "id": "pipe_in_label",
+      "input": {
+        "op": "filters",
+        "filters": [
+          [
+            "A|B",
+            "*.a"
+          ]
+        ]
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "pipe_in_glob",
+      "input": {
+        "op": "filters",
+        "filters": [
+          [
+            "A",
+            "*.a|*.b"
+          ]
+        ]
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "empty_glob",
+      "input": {
+        "op": "filters",
+        "filters": [
+          [
+            "A",
+            ""
+          ]
+        ]
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "not_pairs",
+      "input": {
+        "op": "filters",
+        "filters": [
+          "*.step"
+        ]
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "string",
+      "input": {
+        "op": "filters",
+        "filters": "*.step"
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "none_project",
+      "input": {
+        "op": "start",
+        "default_path": null,
+        "project_root": "C:\\Work\\proj",
+        "home": "C:\\Users\\me",
+        "windows": true,
+        "is_dir": true
+      },
+      "expected": {
+        "target": "C:\\Work\\proj",
+        "start": [
+          "C:\\Work\\proj",
+          ""
+        ]
+      }
+    },
+    {
+      "id": "none_no_project",
+      "input": {
+        "op": "start",
+        "default_path": null,
+        "project_root": null,
+        "home": "/home/me",
+        "windows": false,
+        "is_dir": true
+      },
+      "expected": {
+        "target": "/home/me",
+        "start": [
+          "/home/me",
+          ""
+        ]
+      }
+    },
+    {
+      "id": "relative_file",
+      "input": {
+        "op": "start",
+        "default_path": "out/model.step",
+        "project_root": "C:\\Work\\proj",
+        "home": "C:\\Users\\me",
+        "windows": true,
+        "is_dir": false
+      },
+      "expected": {
+        "target": "C:\\Work\\proj\\out\\model.step",
+        "start": [
+          "C:\\Work\\proj\\out",
+          "model.step"
+        ]
+      }
+    },
+    {
+      "id": "relative_no_project",
+      "input": {
+        "op": "start",
+        "default_path": "model.step",
+        "project_root": null,
+        "home": "/home/me",
+        "windows": false,
+        "is_dir": false
+      },
+      "expected": {
+        "target": "/home/me/model.step",
+        "start": [
+          "/home/me",
+          "model.step"
+        ]
+      }
+    },
+    {
+      "id": "absolute_dir",
+      "input": {
+        "op": "start",
+        "default_path": "D:\\Exports",
+        "project_root": "C:\\Work\\proj",
+        "home": "C:\\Users\\me",
+        "windows": true,
+        "is_dir": true
+      },
+      "expected": {
+        "target": "D:\\Exports",
+        "start": [
+          "D:\\Exports",
+          ""
+        ]
+      }
+    },
+    {
+      "id": "dotdot",
+      "input": {
+        "op": "start",
+        "default_path": "../other/x.txt",
+        "project_root": "/home/me/proj",
+        "home": "/home/me",
+        "windows": false,
+        "is_dir": false
+      },
+      "expected": {
+        "target": "/home/me/other/x.txt",
+        "start": [
+          "/home/me/other",
+          "x.txt"
+        ]
+      }
+    },
+    {
+      "id": "wsl_linux_path",
+      "input": {
+        "op": "start",
+        "default_path": "/home/me/out/x.step",
+        "project_root": "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj",
+        "home": "C:\\Users\\me",
+        "windows": true,
+        "is_dir": false
+      },
+      "expected": {
+        "target": "\\\\wsl.localhost\\Ubuntu\\home\\me\\out\\x.step",
+        "start": [
+          "\\\\wsl.localhost\\Ubuntu\\home\\me\\out",
+          "x.step"
+        ]
+      }
+    },
+    {
+      "id": "wsl_relative",
+      "input": {
+        "op": "start",
+        "default_path": "out/x.step",
+        "project_root": "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj",
+        "home": "C:\\Users\\me",
+        "windows": true,
+        "is_dir": false
+      },
+      "expected": {
+        "target": "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj\\out\\x.step",
+        "start": [
+          "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj\\out",
+          "x.step"
+        ]
+      }
+    },
+    {
+      "id": "posix_absolute_not_wsl",
+      "input": {
+        "op": "start",
+        "default_path": "/tmp/x",
+        "project_root": "/home/me/proj",
+        "home": "/home/me",
+        "windows": false,
+        "is_dir": false
+      },
+      "expected": {
+        "target": "/tmp/x",
+        "start": [
+          "/tmp",
+          "x"
+        ]
+      }
+    },
+    {
+      "id": "adds",
+      "input": {
+        "op": "extension",
+        "name": "model",
+        "globs": [
+          "*.step"
+        ]
+      },
+      "expected": "model.step"
+    },
+    {
+      "id": "keeps_own",
+      "input": {
+        "op": "extension",
+        "name": "model.stp",
+        "globs": [
+          "*.step"
+        ]
+      },
+      "expected": "model.stp"
+    },
+    {
+      "id": "ext_several_globs",
+      "input": {
+        "op": "extension",
+        "name": "model",
+        "globs": [
+          "*.step",
+          "*.stp"
+        ]
+      },
+      "expected": "model"
+    },
+    {
+      "id": "star",
+      "input": {
+        "op": "extension",
+        "name": "model",
+        "globs": [
+          "*"
+        ]
+      },
+      "expected": "model"
+    },
+    {
+      "id": "dotfile",
+      "input": {
+        "op": "extension",
+        "name": ".env",
+        "globs": [
+          "*.txt"
+        ]
+      },
+      "expected": ".env.txt"
+    },
+    {
+      "id": "folder_with_dot",
+      "input": {
+        "op": "extension",
+        "name": "my.dir/model",
+        "globs": [
+          "*.step"
+        ]
+      },
+      "expected": "my.dir/model.step"
+    }
+  ]
+}
