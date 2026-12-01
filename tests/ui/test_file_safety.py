@@ -187,3 +187,32 @@ def test_save_as_onto_an_open_file_can_be_cancelled(
     pump(lambda: False, timeout=0.3)
     assert old in u3k.views() and new.buffer.path is None
     assert a.read_bytes() == b"old a\n"
+
+
+# -- D-24: a second open of a file that is still loading -------------------------------------
+def test_enter_in_goto_anything_while_the_preview_loads(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.ui import main_frame
+
+    p = tmp_path / "big.py"
+    p.write_bytes(b"line 0\nline 1\nline 2\n")
+    reading, gate = threading.Event(), threading.Event()
+    real = main_frame.read_text_file
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        reading.set()
+        gate.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(main_frame, "read_text_file", slow)
+    u3k.open_preview(p)  # the preview tab starts loading
+    assert pump(reading.is_set)
+    landed: list[Any] = []
+    u3k.commit_preview(p, then=lambda v: (v.GotoLine(2), landed.append(v)))  # Enter: line 3
+    gate.set()
+    assert pump(lambda: bool(landed), timeout=5)
+    view = landed[0]
+    assert not view.is_preview and u3k._preview_view is None  # a normal tab
+    assert view.GetCurrentLine() == 2
+    assert [v for v in u3k.views() if v.buffer.path == p] == [view]

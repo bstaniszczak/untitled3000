@@ -31,7 +31,8 @@ from untitled3000.core.events import (
     SettingsChanged,
 )
 from untitled3000.core.keymap import Keymap, KeyResolver, format_keys, shortcut
-from untitled3000.core.paths import display_name, normalize_path
+from untitled3000.core.paths import display_name, normalize_path, path_key
+from untitled3000.core.pending_opens import OpenRequest, PendingOpens, merge
 from untitled3000.core.plugin_manifest import order_menus
 from untitled3000.core.reload import COARSE_MTIME_NS, LineMap, ReloadAction, decide, file_hash
 from untitled3000.core.session import ViewState
@@ -123,7 +124,7 @@ class MainFrame(wx.Frame):
         self.resolver = KeyResolver(app.keymap)
         self.palette: Any = None
         self.closed_paths: list[Path] = []
-        self._loading: set[Path] = set()
+        self._loading = PendingOpens()  # path key -> open requests while it is read
         self._menu_ids: dict[int, str] = {}
         self._status_timer: wx.CallLater | None = None
         self._status_set_at = 0.0  # time.monotonic() of the last status message
@@ -615,16 +616,17 @@ class MainFrame(wx.Frame):
         if placeholder is not None:  # a restored tab not built yet
             self.lazy.open(placeholder, focus=focus, select=select, then=then)
             return
-        if path in self._loading:
-            return
-        self._loading.add(path)
+        key = path_key(path)
+        request = OpenRequest(focus=focus, select=select, preview=preview, then=then)
+        if not self._loading.add(key, request):
+            return  # being read: that read opens it for this request too (D-24)
         self.set_status_message(f"Opening {path.name}…", timeout=0)
         # a plugin's preview-only file (API 1.3.0): never read into the editor
         previews = getattr(self.app, "previews", None)
         only = previews.preview_only_for(path, self.project_root) if previews else None
 
         def done(loaded: LoadedText | None) -> None:
-            self._loading.discard(path)
+            merged = self._loading.pop(key) or merge([request])
             if not self:
                 return
             self.set_status_message("")
@@ -634,15 +636,15 @@ class MainFrame(wx.Frame):
             self._finish_open(
                 path,
                 loaded,
-                focus=focus,
-                select=select,
-                then=then,
-                preview=preview,
+                focus=merged.focus,
+                select=merged.select,
+                then=merged.then,
+                preview=merged.preview,
                 preview_only=only,
             )
 
         def failed(exc: BaseException) -> None:
-            self._loading.discard(path)
+            self._loading.pop(key)
             if isinstance(exc, BinaryFileError):
                 self.show_error(f"{path.name} looks like a binary file — not opened")
             elif isinstance(exc, FileNotFoundError):

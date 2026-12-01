@@ -46,6 +46,10 @@ minor versions may still change settings, commands and the plugin API.
 - **Save As** onto a file already open in another tab left two tabs of one file; saving the
   older one later overwrote the newer content without a warning. Now the editor asks
   (*Replace*) and closes the other tab once the file is written.
+- Pressing Enter in Goto Anything before the preview of a large or remote file had loaded
+  left it as a preview tab and dropped the jump to the line or symbol. A request to open a
+  file that is still loading is now merged with the first one: a normal tab, at the chosen
+  place.
 
 ## [0.5.0] - 2026-12-01
 
