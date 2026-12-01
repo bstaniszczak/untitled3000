@@ -27,7 +27,7 @@ import os
 import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Protocol
 
 COMMAND = "u3k"
@@ -80,7 +80,7 @@ def launch_target(
         return LaunchTarget(appimage or executable)
     program = executable
     if windows:
-        pythonw = str(Path(executable).with_name("pythonw.exe"))
+        pythonw = str(PureWindowsPath(executable).with_name("pythonw.exe"))
         if exists(pythonw):
             program = pythonw
     return LaunchTarget(program, ("-m", "untitled3000"))
