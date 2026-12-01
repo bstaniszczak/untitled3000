@@ -588,11 +588,15 @@ conditional (`GitLabRepo` keeps `(ETag, page)` per list endpoint → `If-None-Ma
 the kept page). Inside WSL every request costs a `wsl.exe` start (0.3–1 s).
 
 Details = `get`, then `threads` + `comments` + `files` + the description rendered with
-`core.markdown.render` (worker thread) **side by side** (`_together`, a TaskGroup that
+`core.markdown.render(…, RenderOptions(untrusted=True))` (worker thread: anyone who can
+open a pull request writes it — no raw HTML, no image loads, links only http / https /
+mailto) **side by side** (`_together`, a TaskGroup that
 re-raises the first error as is; GitLab's `threads` and `comments` share one running
-`…/discussions` request) → `model.details_html` (links
-`u3k:thread:<i>:open|reply|resolve`, `u3k:comment:<i>:edit|delete`, `u3k:general`; other
-links → `dialogs.open_url`). The caption follows the provider and the waiting count
+`…/discussions` request) → `model.details_html` (editor actions are
+`model.action_href(nonce, …)` = `u3k:<nonce>:thread:<i>:open|reply|resolve`,
+`u3k:<nonce>:comment:<i>:edit|delete`, `u3k:<nonce>:general`; `ReviewPane.nonce` is random
+per pane and `click_link` follows only links with it; other links →
+`dialogs.open_url` only when `core.external_urls.is_external_url`, else refused + logged). The caption follows the provider and the waiting count
 (`model.pane_title(kind, waiting)` → `Pull Requests (2 to review)`; `update_caption`,
 applied again after layout changes because perspectives store captions).
 

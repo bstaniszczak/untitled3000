@@ -52,3 +52,61 @@ def test_preview_js_line_interpolation() -> None:
     assert out["roundTrip"] == pytest.approx([0.5, 2.5, 5.25, 7, 12.5, 19])
     assert out["empty"] == [0, 0]
     assert out["strip"] == '<p class="x">a</p>'
+
+
+POLICY = r"""
+const p = require(process.argv[1]);
+const base = "file:///C:/repo/docs/";
+const values = JSON.parse(process.argv[2]);
+console.log(JSON.stringify({
+  resource: values.resource.map(v => p.resourceAllowed(v, base)),
+  srcset: values.srcset.map(v => p.srcsetAllowed(v, base)),
+  style: values.style.map(v => p.cleanStyle(v)),
+}));
+"""
+
+ALLOWED = ["img/a.png", "../b.png", "/C:/x.png", "file:///D:/x.png", "data:image/png;base64,AA"]
+REFUSED = [
+    "//host/x.png",
+    "\\\\host\\share\\x.png",
+    "/\\host/x.png",
+    "\\/host/x.png",
+    "file://host/share/x.png",
+    "file:\\\\host\\x.png",
+    "https://e.com/x.png",
+    "http://127.0.0.1/x",
+    "ftp://h/x",
+    " //host/x.png",
+    "\t//host/x.png",
+]
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_preview_js_resource_policy() -> None:
+    assert NODE is not None
+    js = preview_dir() / "preview.js"
+    values = {
+        "resource": ALLOWED + REFUSED,
+        "srcset": ["a.png 1x, b.png 2x", "a.png 1x, //host/b.png 2x", "https://e.com/a.png"],
+        "style": [
+            "color: red",
+            "background: url(//host/x.png) no-repeat",
+            "background-image: URL( 'file://host/s/x' )",
+            "background: u\\72l(//host/x)",
+            "background: image-set('//host/x' 1x)",
+        ],
+    }
+    r = subprocess.run(
+        [NODE, "-e", POLICY, str(js), json.dumps(values)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["resource"] == [True] * len(ALLOWED) + [False] * len(REFUSED)
+    assert out["srcset"] == [True, False, False]
+    assert out["style"][0] == "color: red"
+    for cleaned in out["style"][1:]:
+        assert "url(" not in cleaned.lower() and "host" not in cleaned, cleaned

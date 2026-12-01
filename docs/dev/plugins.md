@@ -795,7 +795,9 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   workers and `blob:` / `data:` images. **Not**: the network (`fetch("https://…")` is
   blocked — do HTTP in Python and `post` the result), inline `<script>` code or `onclick=`
   attributes (put code in `.js` files), `eval` / `new Function`, frames. **WebAssembly**:
-  add `"web": {"wasm": true}` to `plugin.json`. Links to `http(s)` open in the browser.
+  add `"web": {"wasm": true}` to `plugin.json`. Links to `http(s)` / `mailto` the user
+  clicks open in the browser; `window.open` or `location = …` from script without a click
+  opens nothing (refused, logged).
 - **Keys**: a focused page gets typing, Tab, Enter, Escape, arrows and Ctrl+A / C / V / X /
   Z / Y; the editor's other shortcuts (Ctrl+Shift+P, Ctrl+K …, Ctrl+W, Ctrl+Tab, F-keys)
   still work. To keep one of them in your page, call `event.preventDefault()` in your own
