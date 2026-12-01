@@ -191,20 +191,57 @@ the debugger on such paths. The editor logs a warning when it starts with the gu
 (`platform.redirection_guard()`); `/U3KSELFTEST=1` (release checks only) makes Setup run the
 installed app's `--self-test` itself, hidden, its output in the `/LOG` file.
 
+**The `u3k` command** (task `shellcommand`, *Add the "u3k" command to PATH*, checked by
+default): `[Files]` installs `packaging/windows/u3k.cmd` as `{app}\bin\u3k.cmd` and `[Code]`
+(`CurStepChanged` → `AddToUserPath`) appends `{app}\bin` to the user `PATH`
+(`HKCU\Environment\Path`, `REG_EXPAND_SZ`) unless an entry already names it
+(case-insensitive, quotes / trailing `\` ignored); `ChangesEnvironment=yes` makes Setup and
+the uninstaller broadcast `WM_SETTINGCHANGE`. An update with the task unticked removes the
+launcher (`[InstallDelete]`) and the entry; the uninstaller removes the entry
+(`CurUninstallStepChanged`), nothing else in `PATH`. The launcher is
+`start "" "%~dp0..\untitled3000.exe" %*`: a batch file waits for the program it runs, `start`
+does not, and keeps the current folder, so the editor resolves `.` and relative paths
+itself (`__main__.command_line_paths`); the exe is windowed (`console=False` in the spec).
+`u3k.cmd` is generated from `core/shell_command.SETUP_LAUNCHER` (CRLF;
+`tests/test_packaging.py` compares them). cmd.exe limits: no UNC current folder (`u3k .` in
+a `\\wsl.localhost\…` folder from PowerShell opens `C:\Windows`; full paths work), and
+PowerShell passes `a&b.txt` unquoted, which cmd splits — the same as any `.cmd` shim.
+
+The in-app command **Application: Install 'u3k' Command in PATH**
+(`app.install_shell_command`; `app.uninstall_shell_command` undoes it) covers the portable
+zip, the AppImage, macOS and source runs. Pure parts (script text, `PATH` string edits,
+install / uninstall with an injected `UserPath`) are in `core/shell_command.py`, the
+registry and the broadcast in `platform/winenv.py` (`platform.user_path()`), the command in
+`ui/commands/app_cmds.py`, which runs the file / registry work through
+`AsyncRuntime.run_blocking` and reports in a message box. The launcher goes into
+`core/paths.shell_command_dir()`: `%LOCALAPPDATA%\Untitled3000\bin` on Windows (added to the
+user `PATH`; local, not roaming — it names this machine's exe), `~/.local/bin` on Linux /
+macOS (no shell start-up file is edited; the message says when the folder is missing from
+the `PATH` the editor inherited — `platform.inherited_path()`, before the tool folders were
+appended), `<U3K_HOME>/bin` under `U3K_HOME`. Targets: the exe, the AppImage (`$APPIMAGE`,
+not the short-lived mount), the binary inside the `.app`, or from source this Python
+(`pythonw.exe` on Windows) with `-m untitled3000`; POSIX scripts run it with
+`nohup … >/dev/null 2>&1 &`. Every launcher carries the marker comment
+`u3k launcher written by Untitled 3000`: a `u3k` without it is never replaced or removed.
+On an installed build where Setup's launcher is on the `PATH` the command does nothing and
+says so.
+
 **Smoke test** `smoke_windows.ps1 -Setup <vN> [-UpgradeSetup <vN+1>]` (refuses to run when the
 editor is already installed for the user; the release workflow runs it on a fresh runner):
 silent per-user install into a temp folder with `/U3KSELFTEST=1` → the setup log shows
 Setup did not enable RedirectionGuard and the self-test Setup started passed
 (`SELFTEST redirection_guard ok`, `SELFTEST RESULT ok`) → uninstall entry, Start-menu
 shortcut, `--bench-startup`, `--self-test`, and `--self-test` once more with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
-ruff `(bundled)`, the git gutter with `git: bundled`) → (with
+ruff `(bundled)`, the git gutter with `git: bundled`) → `bin\u3k.cmd` and `bin` on the user
+`PATH`; `u3k .` returns at once and starts the installed editor (temporary `U3K_HOME`) → (with
 `-UpgradeSetup`) update without `/DIR` lands in the same folder, stale files gone, one
 entry → the older setup is refused → same-version repair with the *Open with* task → a
-running editor blocks the setup → silent uninstall: entry, shortcut, context menu, files
-gone, `%APPDATA%\Untitled3000` untouched. A test build of a newer version:
+running editor blocks the setup → silent uninstall: entry, shortcut, context menu, files,
+`u3k.cmd` and its `PATH` entry gone, `%APPDATA%\Untitled3000` untouched. A test build of a newer version:
 `$env:U3K_BUILD_VERSION="0.0.2"; .\packaging\build_windows.ps1 -SkipSelfTest`.
 
-Silent install by hand: `setup.exe /VERYSILENT /CURRENTUSER [/DIR="…"] [/MERGETASKS="openwith,desktopicon"] [/LOG="…"]`.
+Silent install by hand: `setup.exe /VERYSILENT /CURRENTUSER [/DIR="…"] [/MERGETASKS="openwith,desktopicon"] [/LOG="…"]`
+(`/MERGETASKS="!shellcommand"` leaves out the `u3k` command).
 
 ## Linux (AppImage, built on Ubuntu 22.04)
 
