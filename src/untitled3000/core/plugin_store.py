@@ -1,7 +1,7 @@
 """The installed-plugins list: ``<user data>/plugins.json`` (ARCHITECTURE §10).
 
 ``{name: {"repo_url", "ref", "ref_kind", "version", "enabled", "source", "installed",
-"subdir", "tag_prefix", "commit", "pinned"}}`` — one entry per user plugin (its code lives
+"subdir", "tag_prefix", "commit", "tree", "pinned"}}`` — one entry per user plugin (its code lives
 in ``<user data>/plugins/<name>/``), plus an entry ``{"builtin": true, "enabled": false}``
 for every built-in plugin the user disabled.
 
@@ -16,9 +16,12 @@ for every built-in plugin the user disabled.
   ``""`` = plain ``v1.2.3`` tags). Both empty = a plugin at the root of its own repository.
   The plugin's files are always ``plugins/<name>/`` (a monorepo folder is moved up).
 * ``commit`` is the commit a git install was made from (branch update checks compare it
-  with the remote branch); ``pinned`` holds the plugin at its version: update checks,
-  *Update all* and ``plugins.auto_update`` skip it.
-* The four fields above are written only when set, so older records stay unchanged.
+  with the remote branch; installing the same tag again — restoring a missing plugin —
+  asks first when the tag now points to another commit); ``tree`` is the same for a zip
+  install: ``sha256:<hex>`` of its files (``services.plugin_manager.tree_hash``);
+  ``pinned`` holds the plugin at its version: update checks, *Update all* and
+  ``plugins.auto_update`` skip it.
+* The five fields above are written only when set, so older records stay unchanged.
 
 Pure data + JSON (de)serialisation; the file is written atomically
 (:mod:`untitled3000.core.jsonstore`) and a corrupt file is moved aside, never crashing
@@ -56,6 +59,7 @@ class InstalledPlugin:
     tag_prefix: str = ""  # its version tags are <tag_prefix><version>
     commit: str = ""  # the commit installed (git installs)
     pinned: bool = False  # held at this version: no update notices / auto updates
+    tree: str = ""  # "sha256:<hex>" of the installed files (zip installs)
 
     @property
     def pinned_to_tag(self) -> bool:
@@ -73,7 +77,7 @@ class InstalledPlugin:
         return d
 
 
-_OPTIONAL = ("subdir", "tag_prefix", "commit", "pinned")
+_OPTIONAL = ("subdir", "tag_prefix", "commit", "tree", "pinned")
 
 
 def _from_json(name: str, obj: Any) -> InstalledPlugin | None:
@@ -99,6 +103,7 @@ def _from_json(name: str, obj: Any) -> InstalledPlugin | None:
         subdir=s("subdir"),
         tag_prefix=s("tag_prefix"),
         commit=s("commit"),
+        tree=s("tree"),
         pinned=obj.get("pinned") is True,
     )
 

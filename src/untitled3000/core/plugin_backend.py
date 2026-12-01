@@ -215,8 +215,88 @@ def _missing() -> PythonChoice:
 
 
 # -- transports (env "project": a WSL distribution, a Docker container) -----------------------
-COPY_ROOT = "/tmp/u3k-plugins"  # where the runner + a backend's package are copied
+COPY_ROOT = "/tmp/u3k-plugins"  # the old shared location (vectors); see COPY_SCRIPT
 COMPLETE_MARKER = ".complete"  # written last: a copy without it is incomplete
+
+#: The shell script (``sh -c COPY_SCRIPT u3k <plugin> <hash> check|install``) that keeps the
+#: copies of the runner + a backend's package inside a WSL distribution / a container, run
+#: as the user the backend runs as. The copies live in a folder of that user only:
+#: ``$HOME/.cache/u3k-plugins`` (``/tmp/u3k-plugins-<uid>`` when there is no writable home),
+#: made with ``umask 077`` and refused unless it belongs to the user and nobody else may
+#: write to it. ``check`` prints ``dest:<folder>`` and, for a finished copy whose files
+#: all belong to the user, are no symbolic links and are not group / world writable,
+#: ``sha256sum`` lines of its files (:func:`verify_copy` compares them with the expected
+#: hash); a copy that fails that is deleted. ``install`` unpacks a tar stream from stdin
+#: (``tar -o``: owned by the user) into a fresh temporary folder, removes group / world
+#: write access, adds :data:`COMPLETE_MARKER` and moves it into place.
+COPY_SCRIPT = r"""set -eu
+umask 077
+plugin=$1 digest=$2 mode=$3
+uid=$(id -u)
+if [ -n "${HOME:-}" ] && [ "$HOME" != / ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then
+  base=$HOME/.cache/u3k-plugins
+else
+  base=/tmp/u3k-plugins-$uid
+fi
+mkdir -p "$base/$plugin"
+mine() {
+  set -- $(ls -ldn "$1")
+  [ "$3" = "$uid" ] || return 1
+  case $1 in ?????w????*|????????w?*) return 1;; esac
+}
+for d in "$base" "$base/$plugin"; do
+  [ ! -L "$d" ] && mine "$d" || { echo "not private: $d" >&2; exit 3; }
+done
+dest=$base/$plugin/$digest
+echo "dest:$dest"
+if [ "$mode" = check ]; then
+  bad=x
+  if [ -d "$dest" ] && [ -f "$dest/.complete" ]; then
+    bad=$(find "$dest" \( ! -user "$uid" -o -type l -o -perm -020 -o -perm -002 \) -print)
+  fi
+  if [ -z "$bad" ]; then
+    cd "$dest" && find . -type f ! -name .complete -exec sha256sum {} +
+  else
+    rm -rf "$dest"
+    echo missing
+  fi
+  exit 0
+fi
+tmp=$dest.tmp.$$
+rm -rf "$tmp"
+mkdir -p "$tmp"
+(umask 022 && tar -x -o -f - -C "$tmp")  # files 0644, folders 0755
+chmod -R go-w "$tmp"
+: > "$tmp/.complete"
+rm -rf "$dest"
+mv "$tmp" "$dest"
+"""
+
+
+def parse_copy_answer(text: str) -> tuple[str | None, list[tuple[str, str]] | None]:
+    """``(folder, [(relative path, sha256 hex)] or None)`` from :data:`COPY_SCRIPT`'s
+    output; None as the listing: no usable copy there (``missing``, or unreadable)."""
+    dest: str | None = None
+    files: list[tuple[str, str]] = []
+    usable = True
+    for line in text.splitlines():
+        if line.startswith("dest:"):
+            dest = line[5:]
+        elif line.strip() == "missing":
+            usable = False
+        elif line.strip():
+            digest, sep, path = line.partition("  ")
+            if not sep or len(digest) != 64 or not path.startswith("./"):
+                usable = False
+                continue
+            files.append((path[2:], digest.lower()))
+    return dest, (files if usable and dest else None)
+
+
+def verify_copy(listing: list[tuple[str, str]] | None, digest: str) -> bool:
+    """The files listed by ``check`` are exactly the copy named ``digest``
+    (:func:`content_hash`)."""
+    return listing is not None and content_hash(listing) == digest
 
 
 def backend_transport(
@@ -254,11 +334,11 @@ def content_hash(files: Iterable[tuple[str, str]]) -> str:
     return h.hexdigest()[:16]
 
 
-def copy_target(plugin: str, digest: str) -> str:
-    """The folder of a copy inside a distribution / container:
-    ``/tmp/u3k-plugins/<plugin>/<hash>`` (``backend_runtime/``, ``plugin/<package>``,
-    :data:`COMPLETE_MARKER`)."""
-    return f"{COPY_ROOT}/{plugin}/{digest}"
+def copy_target(plugin: str, digest: str, base: str = COPY_ROOT) -> str:
+    """The folder of a copy below ``base``: ``<base>/<plugin>/<hash>``
+    (``backend_runtime/``, ``plugin/<package>``, :data:`COMPLETE_MARKER`). The transports
+    use the per-user folder :data:`COPY_SCRIPT` chooses."""
+    return f"{base}/{plugin}/{digest}"
 
 
 # -- paths: the editor's side ↔ the backend's side (API 1.3.0) --------------------------------
@@ -368,10 +448,15 @@ def _under(path: str, root: str, mod: Any, *, fold: bool) -> str | None:
     """``path`` relative to ``root`` (POSIX separators; "" = the root itself), None when it
     is not inside."""
     sep = "\\" if mod is ntpath else "/"
-    key_p = path.casefold() if fold else path
-    key_r = (root.casefold() if fold else root).rstrip(sep)
-    if key_p == key_r or (not key_r and key_p == sep):
-        return ""
-    if key_p.startswith(key_r + sep):
-        return path[len(key_r) + 1 :].replace("\\", "/")
-    return None
+    base = root.rstrip(sep)
+    if not base:  # the file system's root
+        return path[1:].replace("\\", "/") if path.startswith(sep) else None
+    # compared name by name: casefold() may change a name's length ("Straße" → "strasse")
+    p_parts, r_parts = path.split(sep), base.split(sep)
+    if len(p_parts) < len(r_parts):
+        return None
+    for a, b in zip(p_parts, r_parts, strict=False):
+        if (a.casefold() != b.casefold()) if fold else (a != b):
+            return None
+    rest = p_parts[len(r_parts) :]
+    return "/".join(rest).replace("\\", "/") if rest != [""] else ""

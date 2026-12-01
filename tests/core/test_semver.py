@@ -79,3 +79,14 @@ def test_pep440_development_version() -> None:
     assert sv.parse("1.0.0.dev5") < sv.parse("1.0.0-alpha") < sv.parse("1.0.0-rc.1")
     for bad in ("0.2.0.dev", "0.2.dev0", "0.2.0.dev01x", "0.2.0dev0"):
         assert sv.parse_tag(bad) is None, bad
+
+
+def test_a_huge_version_is_not_a_version() -> None:
+    from untitled3000.core.plugin_source import newest_tag
+
+    huge = "1.0." + "9" * 5000  # more digits than int() converts
+    with pytest.raises(semver.SemverError, match="longer than"):
+        semver.parse(huge)
+    assert semver.parse_tag("v" + huge) is None
+    # one hostile tag never breaks a plugin's update check
+    assert newest_tag(["v1.0.0", "v" + huge, "v1.0.0-" + "1" * 5000], "") == "v1.0.0"

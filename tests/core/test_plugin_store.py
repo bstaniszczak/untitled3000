@@ -81,7 +81,7 @@ def test_monorepo_fields_are_optional(tmp_path: Path) -> None:
     store.save()
     data = json.loads(path.read_text(encoding="utf-8"))
     # a plugin at a repository root is written exactly as before
-    assert not {"subdir", "tag_prefix", "commit", "pinned"} & set(data["root"])
+    assert not {"subdir", "tag_prefix", "commit", "tree", "pinned"} & set(data["root"])
     assert data["vim"]["subdir"] == "vim" and data["vim"]["tag_prefix"] == "vim/"
     assert data["vim"]["commit"] == "abc123" and data["vim"]["pinned"] is True
     again = PluginStore(path).load()
@@ -90,6 +90,15 @@ def test_monorepo_fields_are_optional(tmp_path: Path) -> None:
     path.write_text('{"x": {"repo_url": "u", "subdir": 5, "pinned": "yes"}}', encoding="utf-8")
     x = PluginStore(path).load().get("x")
     assert x is not None and (x.subdir, x.pinned) == ("", False)
+
+
+def test_tree_hash_of_a_zip_install_round_trips(tmp_path: Path) -> None:
+    path = tmp_path / "plugins.json"
+    store = PluginStore(path)
+    store.put(InstalledPlugin("z", repo_url="https://x/z.zip", source="zip", tree="sha256:ab"))
+    store.save()
+    assert json.loads(path.read_text(encoding="utf-8"))["z"]["tree"] == "sha256:ab"
+    assert PluginStore(path).load().get("z") == store.get("z")
 
 
 def test_remove(tmp_path: Path) -> None:

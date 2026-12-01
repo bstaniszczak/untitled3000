@@ -649,6 +649,24 @@ class _Settings(api.Settings):
         )
 
 
+def _no_exit(e: BaseException) -> BaseException:
+    """A plugin's ``SystemExit`` as an ordinary error (it must not end the editor)."""
+    if isinstance(e, SystemExit):
+        err = RuntimeError(f"the plugin called sys.exit({e.code!r}); ignored")
+        err.__traceback__ = e.__traceback__
+        return err
+    return e
+
+
+async def _contained[T](coro: Coroutine[Any, Any, T]) -> T:
+    """``coro`` with a ``SystemExit`` turned into an error: it would stop the editor's
+    async runtime (the loop thread)."""
+    try:
+        return await coro
+    except SystemExit as e:
+        raise _no_exit(e) from None
+
+
 class _Logger(api.Logger):
     def __init__(self, rt: PluginRuntime) -> None:
         self._rt = rt
@@ -888,6 +906,7 @@ class PluginRuntime(api.PluginContext):
             coro = in_thread()
         else:
             raise TypeError("run_async needs a function or a coroutine")
+        coro = _contained(coro)
         holder: list[_Task] = []
 
         def live() -> bool:
@@ -1237,8 +1256,8 @@ class PluginRuntime(api.PluginContext):
             return None
         try:
             return fn(*args)
-        except Exception as e:
-            self.host.report(self.record, f"{what} failed", e)
+        except (Exception, SystemExit) as e:  # sys.exit() in a plugin never ends the editor
+            self.host.report(self.record, f"{what} failed", _no_exit(e))
             return None
 
     def command_context(self, ctx: CoreContext) -> api.CommandContext:
@@ -1291,11 +1310,29 @@ class PluginRuntime(api.PluginContext):
     def clear_view(self, ed: EditorView, key: str | None) -> None:
         if not ed:
             return
+        cleared: list[str] = []
         for k, number in list(self._indicators.items()):
             if key is None or k == key:
                 decor.clear_indicator(ed, number)
+                cleared.append(k)
         decor.clear_annotations(ed, self.name, key)
         margins.clear(ed, self.name, key)  # margin and region markers (API 1.3.0)
+        self._release_unused(cleared)
+
+    def _release_unused(self, keys: list[str]) -> None:
+        """A highlight key no tab shows any more gives its slot back to the shared pool
+        (there are only :data:`decor.INDICATOR_POOL` for all plugins together)."""
+        for k in keys:
+            number = self._indicators.get(k)
+            if number is None:
+                continue
+            try:
+                shown = any(v and decor.has_ranges(v, number) for v in self._decorated)
+            except RuntimeError:  # a half-destroyed widget
+                shown = True
+            if not shown:
+                del self._indicators[k]
+                decor.release(number)
 
     def dispose(self) -> list[BaseException]:
         """Stop: cancel tasks, undo subscriptions, end open undo groups, remove decorations,

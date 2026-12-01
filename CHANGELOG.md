@@ -228,6 +228,42 @@ minor versions may still change settings, commands and the plugin API.
   the board's `machine.unique_id()` is now checked as well.
 - **Docker error messages name the compose command** ("docker compose up failed: …"
   instead of "docker compose -f failed: …").
+- A plugin dialog whose waiting task was cancelled (a timeout, the plugin's own
+  `Task.cancel()`) no longer leaves an open dialog that cannot be closed while every editor
+  window ignores input; the dialog stays answerable and closes normally. A plugin dialog
+  destroyed together with its window no longer leaves the editor's windows disabled.
+- A plugin whose `plugin.json` declares a setting that is also the group of another (`a`
+  and `a.b`) no longer keeps the editor from starting: such a manifest is refused with a
+  clear message, and one plugin's broken key bindings or settings never stop the others
+  from loading.
+- Plugin tree views: an item id a plugin lists under two parents (or moves to another
+  parent) no longer breaks the tree (an error, and a `refresh()` that never finished); the
+  newer answer wins and the item is shown in one place. An item moved to another parent no
+  longer disappears when its old parent is reloaded.
+- Plugin highlights: a highlight key cleared in every tab (`clear_decorations(key)`) now
+  gives its slot back. The eight slots shared by all plugins were freed only when a plugin
+  stopped, so a plugin using changing keys ran out of them, and the error's advice
+  (`clear_decorations()`) did not help.
+- A plugin writing to its log (`ctx.log`) from a worker thread no longer updates the open
+  *Plugins Log* tab from that thread (which could crash the editor); the tab is updated on
+  the GUI thread.
+- Plugin backends in Docker: a project under a folder whose name changes length when
+  compared case-insensitively (`Straße`) no longer gets wrong container paths (one character
+  of the path was cut off).
+- `sys.exit()` in a plugin's command, callback, provider, save participant or background
+  task no longer ends the editor (or its background work); it is reported in the Plugins
+  log like any other error.
+- Plugin storage (`ctx.storage`): a stored text with a lone surrogate character no longer
+  makes the whole store read as empty (and set aside as corrupt) at the next start, and a
+  write that failed (disk full) is retried at the next change or when the editor exits
+  instead of being taken for written.
+- *Update all* (or several installs at once) no longer breaks itself: each install deleted
+  the temporary folders of the installs still running.
+- Uninstalling a plugin: it can no longer be started (by opening a file of its language)
+  while its folder is being deleted, and when deleting fails the plugin is read again from
+  what is left (shown as broken if needed) instead of staying in a half-removed state.
+- One tag with thousands of digits in a plugin's repository (or in the editor's own update
+  check) no longer makes the update check fail: such a tag is simply not a version.
 - **A file name with `İ` (Turkish dotted capital I) no longer breaks fuzzy matching.**
   One such file in the project made Goto Anything, the command palette, the completion
   filter and symbol search fail with an error.
@@ -400,6 +436,36 @@ minor versions may still change settings, commands and the plugin API.
 - **Docker: a compose service name is never passed where docker reads options.** A
   launch.json `"docker"` block or a compose file naming a service like `--privileged` could
   have slipped an option onto a docker command line; such names are now refused.
+- **The plugin list shows a repository's real host.** A plugin URL such as
+  `https://github.com:@evil.example/a/b` (the host is `evil.example`) was shown as a GitHub
+  repository; it is now shown as `evil.example/a/b`, and user names / passwords in a URL are
+  no longer shown.
+- **Plugin archives are downloaded over HTTPS only and unpacked with limits.** A `.zip`
+  plugin URL could be `http://` or `ftp://`, and an HTTPS download could be redirected to
+  plain HTTP; now only HTTPS is used (a zip on your own disk still installs from its
+  `file:///…` address). The 50 MB limit covered only the download: a small archive could
+  unpack to gigabytes. An archive may now unpack to at most 200 MB and 20,000 entries.
+- **Plugin installs and update checks no longer run git in the editor's current folder.**
+  `git ls-remote` / `git clone` for plugins ran wherever the editor was started, so that
+  folder's repository configuration (for example a URL rewrite or a program it names)
+  applied to them. They now run in the plugins folder, and git never looks for a
+  repository above it (a home folder kept in git no longer answers for a plugin installed
+  from a zip archive).
+- **A moved plugin tag is no longer installed silently.** Restoring a missing plugin (on
+  by default at start, `plugins.restore_missing`) installed whatever its recorded tag
+  pointed to now, then installed the Python packages it lists. The installed commit (for a
+  zip install: a new `tree` hash of its files in `plugins.json`) is now compared: if the
+  code changed, the editor shows the old → new commit and asks before installing. The
+  Plugins log shows the old and new commit of every update.
+- **Plugin backends in WSL and Docker are copied to a private folder.** The code of an
+  `env: "project"` backend was copied to a shared `/tmp/u3k-plugins/<plugin>/<hash>` and
+  reused whenever a `.complete` file was there; the Docker copy was world-writable and owned
+  by root, so another user of the distribution or container could replace the code the
+  editor then ran. Copies now go to `~/.cache/u3k-plugins` of the user the backend runs as
+  (a folder only that user may write; `/tmp/u3k-plugins-<uid>` without a home), files are
+  0644 / folders 0755, and a copy is reused only after checking its owner, permissions and
+  content hash — otherwise it is made again. A shared folder the editor cannot trust stops
+  the backend with a message instead.
 - **Markdown preview: a link could start a program.** Clicking a link that looked like a
   folder link in a Markdown preview (e.g. in a cloned repository's README) could run a
   program instead. Now only real folders open in the file manager (anything else opens in

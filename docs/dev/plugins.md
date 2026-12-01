@@ -90,7 +90,7 @@ manifest still loads in an older editor.
 | `backends` | no | `{"<name>": {"module": "backend.server", "envs": ["plugin", "project"]}}` — modules that run as [plugin backends](plugin-backends.md) in their own Python process (API 1.2.0); `envs` default `["plugin"]`. Their package is skipped by the import check below |
 | `contributes.commands` | no | `[{id, title, description, kind, when}]` — `kind` = `window` (default) / `text` / `application`; no `title` = hidden from the palette |
 | `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
-| `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`) |
+| `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`). A key cannot also be the group of another (`a` and `a.b`): the manifest is refused |
 | `contributes.menu` | no | `[{menu, command, args, caption}]` — appended (after a separator) to the top-level menu with that caption (`"Edit"`, `"View"` …); an unknown caption makes a new menu before Preferences and Help (they always close the menu bar) |
 | `contributes.panes` | no | `[{id, title, entry, placement}]` — [web panes](#web-views-api-120) known before your code runs (API 1.2.0): a *View* menu entry each, `plugins.toggle_pane` starts your plugin; `entry` default `"web/index.html"`, `placement` `"right"` (default) / `"left"` / `"bottom"` |
 | `contributes.tree_views` | no | `[{id, title, placement}]` — [tree views](#tree-views-api-130) known before your code runs (API 1.3.0), like declared panes; `placement` `"left"` (default) / `"right"` / `"bottom"`; an id is a pane's or a tree view's, not both |
@@ -769,6 +769,9 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   the close button or your plugin stopping give `None`. Get the result with
   `dialog.then(fn)` (GUI thread) or `result = await dialog` in a coroutine you run with
   `ctx.run_async(...)`. `dialog.done`, `dialog.result()`, `dialog.close(result)`.
+  Cancelling the coroutine that awaits it (`asyncio.wait_for`, `Task.cancel()`) does not
+  close the dialog — the user still answers it; call `dialog.close()` yourself if you give
+  up. Cancelling `dialog.future()` closes it with `None`.
 - **`WebSurface`** (panes and dialogs): `id`, `post(message)` (any JSON value; waits until
   the page has loaded — the newest 1000; a pane's goes to its page in every window),
   `on_message(fn) -> Disposable`, `state` / `set_state(obj)` (JSON, ≤ 512 KB; a pane's is saved in the
@@ -2035,6 +2038,21 @@ untitled3000-plugins/
   `core/plugin_manifest.merge_menu`, used by `MainFrame.build_menu`; the window's
   subsystems contribute menu entries the same way — [extension points](extensions.md)). `on_startup` plugins and the background update check run after
   the first idle.
+- Install safety (`services/plugin_manager.py`): `default_fetch` downloads `https://`
+  only and follows redirects only to `https://` (`_HttpsOnlyRedirects`); a `file:` archive
+  is read by `read_local_archive`; both stop at `MAX_ARCHIVE_BYTES`. `unpack_zip` refuses
+  more than `MAX_ARCHIVE_ENTRIES` entries or `MAX_UNPACKED_BYTES` (the declared sizes
+  first, then the bytes really written). Every git command of the manager goes through
+  `PluginManager._git`: never the editor's current folder (`cwd` = the plugins folder, or
+  the plugin / staging folder), `GIT_CEILING_DIRECTORIES` so git never finds a repository
+  above the plugins folder, and `GitRunner.run(own=True)` (the editor's own folder: no
+  trust check, so local `file://` plugin repositories still clone).
+- Recorded code (`plugins.json` `commit` for git, `tree` = `tree_hash()` = `sha256:<hex>`
+  of the files for zip installs): `install(expect=(ref, digest))` raises `CodeChanged`
+  (old / new digest) before `_finish` when the install resolves to that ref and the code
+  differs; `recorded(entry)` builds `expect` (None for a branch). `restore_missing` and
+  `update()` of the entry's own tag pass it; `PluginManagerUI.ask_code_changed` asks
+  (`dialogs.confirm`), and a yes installs again with `expect=(ref, new)`.
 - A stub runs `_run_contributed`: activate if needed, then call the implementation with an
   `api.CommandContext` built from the core one; the registry already wraps `text` commands
   in an undo group.

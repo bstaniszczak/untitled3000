@@ -234,18 +234,27 @@ machine / the distribution; a compose file → its container (its only service, 
   with the project's interpreter inside the distribution (`project.json` `"python"` as a
   Linux path or a command on the distribution's `PATH`, else `<root>/.venv/bin/python`,
   `<root>/venv/bin/python`); the runner and the plugin folder are used through
-  `/mnt/<drive>/…` when a probe finds them there, else copied into the distribution through
-  its `\\wsl.localhost` share (`/tmp/u3k-plugins/<plugin>/<hash>/`: the runner and the
-  backend's package, copied again only when their content changed). `wsl.exe` runs it
+  `/mnt/<drive>/…` when a probe finds them there, else copied into the distribution (see
+  *Copies* below). `wsl.exe` runs it
   through the editor's WSL wrapper (`core/wsl.wsl_command`): killing `wsl.exe` ends the
   backend's whole process group inside the distribution.
 * **Docker** — the container of the service must be running (*Docker: Up*). The runner and
-  the plugin's backend package (never the rest of the plugin) are copied with `docker cp -`
-  (a tar stream) to `/tmp/u3k-plugins/<plugin>/<hash>/` — the hash of their content, so a
-  copy is made only when it changed (`.complete` marks a finished copy) — and started with
+  the plugin's backend package (never the rest of the plugin) are copied into the container
+  (see *Copies* below) and started with
   `docker exec -i [-w <the project folder in the container>] <container> python3 …`
   (`python3`, else `python`, of the image). The project's docker CLI is used: the host's
   (`docker.docker_path`) or, for a project inside WSL, the distribution's.
+* **Copies** (`ensure_copy`, the shell script `core/plugin_backend.COPY_SCRIPT`, run with
+  `sh -c` inside the distribution / container as the user the backend runs as): the
+  runner and the backend's package go to `$HOME/.cache/u3k-plugins/<plugin>/<hash>/`
+  (`/tmp/u3k-plugins-<uid>/…` when the user has no writable home) — a folder made with
+  `umask 077` that must belong to that user and be writable by nobody else (else the start
+  fails: *not private*). They arrive as a tar stream on stdin (files 0644, folders 0755,
+  unpacked with `tar -o`, so the user owns them) into a temporary folder that is moved into
+  place with `.complete`. `<hash>` is the hash of their content; before a copy is reused,
+  its files must still belong to the user, be no symbolic links, not be group / world
+  writable and hash (`sha256sum`) to the folder's name — otherwise it is made again. (Before
+  0.6.0 copies went to a shared `/tmp/u3k-plugins/…` that other users could replace.)
 * When `docker exec` / `wsl.exe` is killed, the runner sees its stdin close and ends itself
   (after its `on_shutdown` callbacks, at most 3 s later) — a process inside a container is
   not reached by the editor's process tree kill.

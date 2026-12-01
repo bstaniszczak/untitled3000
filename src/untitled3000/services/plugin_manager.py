@@ -6,7 +6,9 @@ Git is the mechanism, there is no marketplace:
   ``<user data>/plugins/``; ``ref`` = the **newest semver tag** by default (``v1.2.3`` /
   ``1.2.3``, pre-releases skipped), an explicit tag or branch only when asked for — never
   the moving HEAD of the default branch. Without git: the tag / branch **zip archive** of a
-  GitHub / GitLab repository (or a direct ``….zip`` URL) is downloaded and unpacked. The
+  GitHub / GitLab repository (or a direct ``….zip`` URL) is downloaded (``https://`` only,
+  :func:`default_fetch`; a ``file:`` archive is read from disk) and unpacked (size and
+  entry limits, :func:`unpack_zip`). The
   staging folder is validated (manifest, name, ``min_editor_version``, entry module) and
   only then renamed to ``plugins/<name>``; on any failure it is deleted — nothing is left
   behind.
@@ -36,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
+import hashlib
 import io
 import json
 import logging
@@ -48,7 +51,9 @@ import urllib.request
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from http.client import HTTPMessage
 from pathlib import Path, PurePosixPath
+from typing import IO
 
 from untitled3000.core.plugin_env import requirement_modules
 from untitled3000.core.plugin_imports import ForbiddenImport, scan_plugin
@@ -64,20 +69,55 @@ from untitled3000.core.plugin_source import (
 )
 from untitled3000.core.plugin_store import InstalledPlugin, RefKind
 from untitled3000.services.git import GitError, GitNotFound, GitRunner
-from untitled3000.services.git.runner import NETWORK_TIMEOUT
+from untitled3000.services.git.runner import DEFAULT_TIMEOUT, NETWORK_TIMEOUT, GitOutput
 
 log = logging.getLogger(__name__)
 
 STAGING_PREFIX = ".staging-"
 OLD_PREFIX = ".old-"
-MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 50 * 1024 * 1024  # a downloaded / local archive
+MAX_UNPACKED_BYTES = 200 * 1024 * 1024  # all files of an archive, unpacked
+MAX_ARCHIVE_ENTRIES = 20_000  # entries (files and folders) of an archive
 HTTP_TIMEOUT = 60.0
 API_PAGE_SIZE = 100  # tags per page of the GitHub / GitLab API
 API_PAGES = 10  # pages read at most (1000 tags)
+_CHUNK = 1024 * 1024
 
 
 class PluginInstallError(Exception):
     """An install / update failed; ``str()`` is a readable reason for the UI."""
+
+
+class CodeChanged(PluginInstallError):
+    """The recorded ref now holds other code than the install recorded (a moved tag, a
+    replaced archive). Nothing was installed; installing again with
+    ``expect=(ref, new)`` accepts the new code."""
+
+    def __init__(self, url: str, ref: str, old: str, new: str) -> None:
+        self.url, self.ref, self.old, self.new = url, ref, old, new
+        what = f"the tag {ref}" if ref else "the archive"
+        super().__init__(
+            f"{what} of {url} now holds different code: {short_digest(old)} → "
+            f"{short_digest(new)} (it was moved or replaced since it was installed)"
+        )
+
+
+def short_digest(digest: str) -> str:
+    """``0123456789`` of a commit, ``sha256:0123456789`` of a tree hash (display)."""
+    kind, sep, value = digest.partition(":")
+    return f"{kind}:{value[:10]}" if sep else digest[:10]
+
+
+def tree_hash(folder: Path) -> str:
+    """``sha256:<hex>`` of the files under ``folder`` (blocking): their relative paths
+    and contents, in sorted order — what a zip install records instead of a commit."""
+    h = hashlib.sha256()
+    files = sorted((p.relative_to(folder).as_posix(), p) for p in folder.rglob("*") if p.is_file())
+    for rel, path in files:
+        data = path.read_bytes()
+        h.update(f"{rel}\0{len(data)}\0".encode())
+        h.update(data)
+    return f"sha256:{h.hexdigest()}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,13 +184,60 @@ def is_direct_archive(url: str) -> bool:
     return urllib.parse.urlparse(url).path.lower().endswith(".zip")
 
 
+def is_local_archive(url: str) -> bool:
+    """``url`` is a ``file:`` URI (an archive the user chose on their own disk)."""
+    return url.strip().lower().startswith("file:")
+
+
+def _too_big() -> PluginInstallError:
+    return PluginInstallError(f"archive larger than {MAX_ARCHIVE_BYTES // 2**20} MB")
+
+
+class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to another ``https://`` address (never down to ``http``)."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        if urllib.parse.urlsplit(newurl).scheme.lower() != "https":
+            raise PluginInstallError(f"refused a redirect to a non-HTTPS address: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def default_fetch(url: str) -> bytes:
-    """Download ``url`` (http(s) or file://); refuses more than :data:`MAX_ARCHIVE_BYTES`."""
+    """Download ``url`` — ``https://`` only, redirects only to ``https://`` too; refuses
+    more than :data:`MAX_ARCHIVE_BYTES`."""
+    if urllib.parse.urlsplit(url).scheme.lower() != "https":
+        raise PluginInstallError(f"only https:// downloads are allowed: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "untitled3000-plugin-manager"})
-    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+    opener = urllib.request.build_opener(_HttpsOnlyRedirects)
+    with opener.open(req, timeout=HTTP_TIMEOUT) as resp:
         data = resp.read(MAX_ARCHIVE_BYTES + 1)
     if len(data) > MAX_ARCHIVE_BYTES:
-        raise PluginInstallError(f"download larger than {MAX_ARCHIVE_BYTES // 2**20} MB")
+        raise _too_big()
+    return data
+
+
+def read_local_archive(url: str) -> bytes:
+    """The bytes of a ``file:`` archive (blocking); refuses more than
+    :data:`MAX_ARCHIVE_BYTES`."""
+    parts = urllib.parse.urlsplit(url.strip())
+    if parts.netloc not in ("", "localhost"):
+        raise PluginInstallError(f"not a local file: {url}")
+    path = Path(urllib.request.url2pathname(parts.path))
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_ARCHIVE_BYTES + 1)
+    except OSError as e:
+        raise PluginInstallError(f"cannot read {path}: {e.strerror or e}") from None
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise _too_big()
     return data
 
 
@@ -171,30 +258,52 @@ def force_rmtree(path: Path) -> None:
         shutil.rmtree(path, onexc=onexc)
 
 
-def cleanup_staging(plugins_dir: Path) -> None:
-    """Remove leftovers of an interrupted install / update (editor killed meanwhile)."""
+def cleanup_staging(plugins_dir: Path, keep: frozenset[str] = frozenset()) -> None:
+    """Remove leftovers of an interrupted install / update (editor killed meanwhile) —
+    never the folders in ``keep`` (names of installs still under way)."""
     try:
         children = list(plugins_dir.iterdir())
     except OSError:
         return
     for p in children:
+        if p.name in keep:
+            continue
         if p.is_dir() and p.name.startswith((STAGING_PREFIX, OLD_PREFIX)):
             with contextlib.suppress(OSError):
                 force_rmtree(p)
 
 
-def _staging(plugins_dir: Path) -> Path:
+def _staging(plugins_dir: Path, active: set[str] | None = None) -> Path:
+    """A new staging folder's path; its name and the name of the ``.old-`` folder the
+    swap may make (:func:`_old_of`) go into ``active`` while the operation runs."""
     plugins_dir.mkdir(parents=True, exist_ok=True)
-    return plugins_dir / f"{STAGING_PREFIX}{secrets.token_hex(4)}"
+    path = plugins_dir / f"{STAGING_PREFIX}{secrets.token_hex(4)}"
+    if active is not None:
+        active |= {path.name, _old_of(path).name}
+    return path
+
+
+def _old_of(staging: Path) -> Path:
+    """Where the replaced plugin folder waits during the swap of ``staging`` (same token)."""
+    return staging.with_name(OLD_PREFIX + staging.name.removeprefix(STAGING_PREFIX))
 
 
 def unpack_zip(data: bytes, dest: Path) -> None:
     """Unpack an archive into ``dest``; a single top folder (``repo-1.2.3/``, as GitHub /
-    GitLab archives have) is stripped. Paths escaping ``dest`` are refused."""
+    GitLab archives have) is stripped. Paths escaping ``dest`` are refused, and so are
+    archives of more than :data:`MAX_ARCHIVE_ENTRIES` entries or
+    :data:`MAX_UNPACKED_BYTES` unpacked (the declared sizes are checked first, the bytes
+    really written while copying)."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as e:
         raise PluginInstallError(f"not a zip archive: {e}") from None
+    infos = zf.infolist()
+    if len(infos) > MAX_ARCHIVE_ENTRIES:
+        raise PluginInstallError(f"the archive has more than {MAX_ARCHIVE_ENTRIES} entries")
+    too_big = f"the archive unpacks to more than {MAX_UNPACKED_BYTES // 2**20} MB"
+    if sum(i.file_size for i in infos) > MAX_UNPACKED_BYTES:
+        raise PluginInstallError(too_big)
     names = [n for n in zf.namelist() if n and not n.endswith("/")]
     if not names:
         raise PluginInstallError("the archive is empty")
@@ -202,7 +311,8 @@ def unpack_zip(data: bytes, dest: Path) -> None:
     strip = len(tops) == 1 and not any(len(PurePosixPath(n).parts) == 1 for n in names)
     dest.mkdir(parents=True, exist_ok=True)
     root = dest.resolve()
-    for info in zf.infolist():
+    budget = MAX_UNPACKED_BYTES
+    for info in infos:
         parts = PurePosixPath(info.filename).parts
         if strip:
             parts = parts[1:]
@@ -215,7 +325,11 @@ def unpack_zip(data: bytes, dest: Path) -> None:
             raise PluginInstallError(f"unsafe path in the archive: {info.filename}")
         target.parent.mkdir(parents=True, exist_ok=True)
         with zf.open(info) as src, open(target, "wb") as out:
-            shutil.copyfileobj(src, out)
+            while chunk := src.read(min(_CHUNK, budget + 1)):
+                budget -= len(chunk)
+                if budget < 0:  # the header lied about the size
+                    raise PluginInstallError(too_big)
+                out.write(chunk)
 
 
 def _finish(
@@ -245,6 +359,7 @@ def _finish(
         own=requirement_modules(manifest.requires),
         skip=[b.package for b in manifest.backends],
     )
+    old = _old_of(staging)
     staging = source
     final = plugins_dir / manifest.name
     if final.exists():
@@ -253,7 +368,6 @@ def _finish(
                 f"a plugin named {manifest.name!r} is already installed "
                 f"(uninstall it first, or update it)"
             )
-        old = plugins_dir / f"{OLD_PREFIX}{secrets.token_hex(4)}"
         final.rename(old)
         try:
             staging.rename(final)
@@ -290,9 +404,40 @@ class PluginManager:
         self.runner = runner
         self.editor_version = editor_version
         self.fetch = fetch
+        # staging / old folders of operations under way: cleanup_staging leaves them alone
+        # (Update all runs several installs at once)
+        self._active: set[str] = set()
 
     async def _blocking[T](self, fn: Callable[..., T], *args: object) -> T:
         return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
+
+    async def _git(
+        self,
+        args: list[str],
+        *,
+        cwd: Path | None = None,
+        write: bool = False,
+        timeout: float | None = None,
+    ) -> GitOutput:
+        """Run git for the manager. Never in the editor's current folder (whose
+        ``.git/config`` could name programs): ``cwd`` None = the plugins folder itself, for
+        commands that need no repository (``ls-remote``, ``clone``). Git never looks for a
+        repository above the plugins folder (``GIT_CEILING_DIRECTORIES``), and the folder
+        is the editor's own (``own``: no trust check). The executable is the runner's
+        absolute path (``core.programs.which`` / ``git.path``)."""
+        if cwd is None:
+            await self._blocking(lambda: self.plugins_dir.mkdir(parents=True, exist_ok=True))
+            where, ceiling = self.plugins_dir, self.plugins_dir.parent
+        else:
+            where, ceiling = cwd, self.plugins_dir
+        return await self.runner.run(
+            args,
+            cwd=where,
+            write=write,
+            timeout=timeout if timeout is not None else DEFAULT_TIMEOUT,
+            env={"GIT_CEILING_DIRECTORIES": os.fspath(ceiling)},
+            own=True,
+        )
 
     async def git_available(self) -> bool:
         try:
@@ -304,9 +449,7 @@ class PluginManager:
     # -- remote queries ----------------------------------------------------------------------
     async def remote_tags(self, url: str) -> list[str]:
         """Tag names of the remote repository (``git ls-remote --tags``)."""
-        out = await self.runner.run(
-            ["ls-remote", "--tags", "--refs", "--", url], cwd=None, timeout=NETWORK_TIMEOUT
-        )
+        out = await self._git(["ls-remote", "--tags", "--refs", "--", url], timeout=NETWORK_TIMEOUT)
         tags = []
         for line in out.text.splitlines():
             _, _, ref = line.partition("\t")
@@ -315,10 +458,8 @@ class PluginManager:
         return tags
 
     async def remote_branch_commit(self, url: str, branch: str) -> str | None:
-        out = await self.runner.run(
-            ["ls-remote", "--heads", "--", url, f"refs/heads/{branch}"],
-            cwd=None,
-            timeout=NETWORK_TIMEOUT,
+        out = await self._git(
+            ["ls-remote", "--heads", "--", url, f"refs/heads/{branch}"], timeout=NETWORK_TIMEOUT
         )
         for line in out.text.splitlines():
             sha, _, ref = line.partition("\t")
@@ -395,19 +536,32 @@ class PluginManager:
         tag_prefix: str | None = None,
         expected_name: str | None = None,
         replace_existing: bool = False,
+        expect: tuple[str, str] | None = None,
     ) -> InstallResult:
         """Install the plugin at ``url`` (git URL, local path, or a ``.zip`` URL); with
         ``subdir`` the plugin in that folder of a monorepo, versioned by tags
-        ``<tag_prefix><version>`` (default prefix: the folder's name + ``/``)."""
+        ``<tag_prefix><version>`` (default prefix: the folder's name + ``/``).
+
+        ``expect = (ref, digest)``: the code ``ref`` held when it was installed — a commit
+        (git) or a :func:`tree_hash` (zip). When the install resolves to that ref and the
+        code differs, :class:`CodeChanged` is raised before anything is installed (a branch
+        moves by design and is never checked; a digest of the other kind cannot be
+        compared)."""
         url = url.strip()
         if not url:
             raise PluginInstallError("no URL given")
         prefix = default_prefix(subdir) if tag_prefix is None else tag_prefix
         src = _Source(url, subdir, prefix)
-        await self._blocking(cleanup_staging, self.plugins_dir)
+        await self._blocking(cleanup_staging, self.plugins_dir, frozenset(self._active))
         if is_direct_archive(url):
             return await self._install_zip(
-                src, url, "", "", expected_name=expected_name, replace_existing=replace_existing
+                src,
+                url,
+                "",
+                "",
+                expected_name=expected_name,
+                replace_existing=replace_existing,
+                expect=expect,
             )
         use_git = await self.git_available()
         if not use_git and hosted_repo(url) is None:
@@ -423,17 +577,26 @@ class PluginManager:
             zurl = archive_url(url, ref, kind)
             assert zurl is not None
             return await self._install_zip(
-                src, zurl, ref, kind, expected_name=expected_name, replace_existing=replace_existing
+                src,
+                zurl,
+                ref,
+                kind,
+                expected_name=expected_name,
+                replace_existing=replace_existing,
+                expect=expect,
             )
-        staging = _staging(self.plugins_dir)
+        staging = _staging(self.plugins_dir, self._active)
         try:
             commit = await self._clone(src, ref, staging)
+            _check_expected(url, ref, kind, commit, expect)
             manifest, forbidden = await self._finish(
                 staging, expected_name, replace_existing, subdir
             )
         except BaseException:
             await self._blocking(force_rmtree, staging)
             raise
+        finally:
+            self._active -= {staging.name, _old_of(staging).name}
         if subdir:  # the plugin's folder moved up; the rest of the clone goes
             await self._blocking(force_rmtree, staging)
         entry = InstalledPlugin(
@@ -456,7 +619,7 @@ class PluginManager:
         shallow clone + sparse checkout); the commit it is at."""
         sparse = ["--filter=blob:none", "--no-checkout"] if src.subdir else []
         try:
-            await self.runner.run(
+            await self._git(
                 [
                     "-c",
                     "advice.detachedHead=false",
@@ -471,23 +634,22 @@ class PluginManager:
                     src.url,
                     str(staging),
                 ],
-                cwd=None,
                 write=True,
                 timeout=NETWORK_TIMEOUT,
             )
             if src.subdir:
-                await self.runner.run(
+                await self._git(
                     ["sparse-checkout", "set", "--no-cone", f"/{src.subdir}/"],
                     cwd=staging,
                     write=True,
                 )
-                await self.runner.run(
+                await self._git(
                     ["checkout", "--quiet"], cwd=staging, write=True, timeout=NETWORK_TIMEOUT
                 )
         except GitError as e:
             raise PluginInstallError(f"git clone of {ref} failed: {_short(e)}") from None
         try:
-            out = await self.runner.run(["rev-parse", "HEAD"], cwd=staging)
+            out = await self._git(["rev-parse", "HEAD"], cwd=staging)
         except GitError:
             return ""
         return out.text.strip()
@@ -518,22 +680,29 @@ class PluginManager:
         *,
         expected_name: str | None,
         replace_existing: bool,
+        expect: tuple[str, str] | None = None,
     ) -> InstallResult:
+        read = read_local_archive if is_local_archive(zurl) else self.fetch
         try:
-            data = await self._blocking(self.fetch, zurl)
+            data = await self._blocking(read, zurl)
         except PluginInstallError:
             raise
         except Exception as e:
             raise PluginInstallError(f"download of {zurl} failed: {e}") from None
-        staging = _staging(self.plugins_dir)
+        staging = _staging(self.plugins_dir, self._active)
         try:
             await self._blocking(unpack_zip, data, staging)
+            folder = staging.joinpath(*PurePosixPath(src.subdir).parts)
+            tree = await self._blocking(tree_hash, folder) if folder.is_dir() else ""
+            _check_expected(src.url, ref, kind, tree, expect)
             manifest, forbidden = await self._finish(
                 staging, expected_name, replace_existing, src.subdir
             )
         except BaseException:
             await self._blocking(force_rmtree, staging)
             raise
+        finally:
+            self._active -= {staging.name, _old_of(staging).name}
         if src.subdir:
             await self._blocking(force_rmtree, staging)
         entry = InstalledPlugin(
@@ -547,6 +716,7 @@ class PluginManager:
             installed=_now(),
             subdir=src.subdir,
             tag_prefix=src.tag_prefix,
+            tree=tree,
         )
         return InstallResult(entry, manifest, _warnings(manifest, forbidden))
 
@@ -557,10 +727,13 @@ class PluginManager:
         *,
         kind: RefKind | None = None,
         pinned: bool | None = None,
+        expect: tuple[str, str] | None = None,
     ) -> InstallResult:
         """Move ``entry`` to ``to_ref`` (default: the newest tag / the branch's tip) — a
         fresh staging install swapped in only when it is valid. ``kind``: what ``to_ref``
-        is (default: the entry's kind); ``pinned``: the new record's pin (default: kept)."""
+        is (default: the entry's kind); ``pinned``: the new record's pin (default: kept).
+        Installing the entry's own tag again checks its recorded code (:func:`recorded`;
+        ``expect`` overrides it: the user accepted new code)."""
         if not entry.repo_url:
             raise PluginInstallError(f"{entry.name} was installed by hand; it has no source URL")
         kind = kind or entry.ref_kind or "tag"
@@ -573,6 +746,7 @@ class PluginManager:
             tag_prefix=entry.tag_prefix,
             expected_name=entry.name,
             replace_existing=True,
+            expect=expect if expect is not None else recorded(entry),
         )
         keep_pin = entry.pinned if pinned is None else pinned
         return replace(result, entry=replace(result.entry, enabled=entry.enabled, pinned=keep_pin))
@@ -637,7 +811,7 @@ class PluginManager:
 
     async def local_commit(self, name: str) -> str | None:
         try:
-            out = await self.runner.run(["rev-parse", "HEAD"], cwd=self.plugins_dir / name)
+            out = await self._git(["rev-parse", "HEAD"], cwd=self.plugins_dir / name)
         except GitError, OSError:
             return None
         return out.text.strip() or None
@@ -661,6 +835,27 @@ class PluginManager:
             force_rmtree(path)
 
         await self._blocking(work)
+
+
+def recorded(entry: InstalledPlugin) -> tuple[str, str] | None:
+    """``(ref, digest)`` of the code ``entry`` was installed from (``install``'s
+    ``expect``); None when nothing was recorded or the ref is a branch (it moves)."""
+    digest = entry.commit if entry.source == "git" else entry.tree
+    if not digest or entry.ref_kind == "branch":
+        return None
+    return entry.ref, digest
+
+
+def _check_expected(
+    url: str, ref: str, kind: RefKind, digest: str, expect: tuple[str, str] | None
+) -> None:
+    if expect is None or kind == "branch" or not digest:
+        return
+    want_ref, want = expect
+    if want_ref != ref or want.startswith("sha256:") != digest.startswith("sha256:"):
+        return  # another ref (an update), or a commit vs a tree hash: nothing to compare
+    if want != digest:
+        raise CodeChanged(url, ref, want, digest)
 
 
 def _short(exc: BaseException) -> str:

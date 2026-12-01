@@ -222,6 +222,43 @@ def test_duplicate_ids_under_two_parents_are_noted() -> None:
     assert m.parent_of("x") == "b"
 
 
+def test_an_id_under_two_parents_is_in_one_place_only() -> None:
+    h = Harness()
+    m = h.model
+    changed: list[Any] = []
+    m.ensure(None)
+    h.answer(None, [item("a", collapsible=True), item("b", collapsible=True)])
+    m.ensure("a")
+    h.answer("a", [item("x"), item("y")])
+    m.ensure("b")
+    m._changed = changed.append  # pyright: ignore[reportAttributeAccessIssue]
+    h.answer("b", [item("x")])
+    lv_a, lv_b = m.level("a"), m.level("b")
+    assert lv_a is not None and lv_b is not None
+    assert [n.id for n in lv_a.nodes] == ["y"]  # the newer answer wins: x left a
+    assert [n.id for n in lv_b.nodes] == ["x"]
+    assert changed == ["a", "b"]  # a's rows are updated too
+
+
+def test_an_item_moved_to_another_parent_survives_the_old_parents_reload() -> None:
+    h = Harness()
+    m = h.model
+    m.ensure(None)
+    h.answer(None, [item("a", collapsible=True), item("b", collapsible=True)])
+    m.ensure("a")
+    h.answer("a", [item("x", collapsible=True)])
+    m.ensure("x")
+    h.answer("x", [item("x/1")])
+    m.ensure("b")
+    h.answer("b", [item("x", collapsible=True)])  # moved from a to b
+    m.refresh("a")
+    h.answer("a", [])  # a no longer lists it
+    assert m.node("x") is not None and m.parent_of("x") == "b"
+    assert m.node("x/1") is not None  # its loaded children stay too
+    lv_b = m.level("b")
+    assert lv_b is not None and [n.id for n in lv_b.nodes] == ["x"]
+
+
 def test_clear_drops_late_answers() -> None:
     h = Harness()
     h.model.ensure(None)

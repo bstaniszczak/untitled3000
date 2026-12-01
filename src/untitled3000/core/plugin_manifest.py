@@ -214,14 +214,20 @@ class Manifest:
         return next((b for b in self.backends if b.name == name), None)
 
     def setting_defaults(self) -> dict[str, Any]:
-        """The contributed settings as a tree under the plugin's namespace."""
+        """The contributed settings as a tree under the plugin's namespace. A key that is
+        also the group of another (refused by validation) is skipped, never raised on."""
         out: dict[str, Any] = {}
-        for s in self.settings:
+        for s in sorted(self.settings, key=lambda c: -c.key.count(".")):  # groups first
             node = out.setdefault(self.name, {})
             *parents, last = s.key.split(".")
             for p in parents:
-                node = node.setdefault(p, {})
-            node[last] = s.default
+                child = node.setdefault(p, {})
+                if not isinstance(child, dict):
+                    break
+                node = child
+            else:
+                if not isinstance(node.get(last), dict):
+                    node[last] = s.default
         return out
 
     def activates_on_startup(self) -> bool:
@@ -680,7 +686,16 @@ def _settings(raw: Any, problems: list[str]) -> list[SettingContribution]:
             problems.append(f'{where}"description" must be a string, not {_q(desc)}')
             desc = ""
         out.append(SettingContribution(key, spec["default"], desc))
-    return out
+    # "a" and "a.b" cannot both be settings: "a" would be a value and a group at once
+    keys = {c.key for c in out}
+    clashes = sorted(k for k in keys if any(o.startswith(k + ".") for o in keys))
+    for k in clashes:
+        inner = sorted(o for o in keys if o.startswith(k + "."))
+        problems.append(
+            f"settings[{_q(k)}]: is also the group of {', '.join(map(_q, inner))} — a "
+            "setting cannot be both a value and a group"
+        )
+    return [c for c in out if c.key not in clashes] if clashes else out
 
 
 def _menu(raw: Any, problems: list[str]) -> list[MenuContribution]:

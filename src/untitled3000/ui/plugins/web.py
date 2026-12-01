@@ -29,6 +29,7 @@ it (``ctx.web_pane`` with the declared id) or gets it made right after ``activat
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import itertools
 import logging
 from collections.abc import Callable
@@ -444,11 +445,17 @@ class DialogSurface(_Base, api.WebDialog):
     ) -> None:
         super().__init__(rt, f"{rt.name}.dialog.{next(_dialog_ids)}")
         self._future: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        # Closed is our own flag, not the future's state: a plugin awaiting the dialog can
+        # cancel the future (a timeout, Task.cancel()) while the dialog is still open.
+        self._closed = False
+        self._result: Any = None
+        self._future.add_done_callback(self._future_done)
         self._data = data
         self._callbacks: list[Callable[[Any], None]] = []
         self._dialog: wx.Dialog | None = None
         self._page: WebPage | None = None
         self._disabler: Any = None
+        self._dialog_id = wx.ID_NONE
         self._open(frame, entry, title, size)
         self._sub = rt.subscriptions.add(Disposable(lambda: self.close(None)))
 
@@ -477,12 +484,30 @@ class DialogSurface(_Base, api.WebDialog):
         dlg.SetBackgroundColour(wx.Colour(rt.host.app.theme.color("background", "#1e1f22")))
         dlg.Bind(wx.EVT_CLOSE, lambda _e: self.close(None))
         dlg.Bind(wx.EVT_CHAR_HOOK, self._on_key)
+        dlg.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
         self._dialog = dlg
+        self._dialog_id = dlg.GetId()
         self._page = page
         self._disabler = modal_disabler(dlg)  # modal without a nested event loop
         dlg.Show()
         page.ensure_built()
         page.focus_page()
+
+    def _on_destroy(self, evt: wx.WindowDestroyEvent) -> None:
+        """The dialog went without :meth:`close` (its window was destroyed with it): the
+        other windows must take input again."""
+        evt.Skip()
+        # by id: on Windows the event comes from the destructor, its object is no longer
+        # the same Python wrapper as the dialog
+        if evt.GetId() == self._dialog_id and not self._closed:
+            self._dialog = None  # being destroyed: not touched again
+            self.close(None)
+
+    def _future_done(self, fut: concurrent.futures.Future[Any]) -> None:
+        """The future was cancelled (any thread) while the dialog is open: close it with
+        None on the GUI thread — nobody waits for its answer any more."""
+        if fut.cancelled() and not self._closed:
+            self.rt.host.app.dispatcher.post(lambda: self.close(None))
 
     def _on_key(self, evt: wx.KeyEvent) -> None:
         if evt.GetKeyCode() == wx.WXK_ESCAPE:
@@ -543,12 +568,12 @@ class DialogSurface(_Base, api.WebDialog):
     # -- WebDialog ---------------------------------------------------------------------------
     @property
     def done(self) -> bool:
-        return self._future.done()
+        return self._closed
 
     def result(self) -> Any:
         if not self.done:
             raise RuntimeError("the dialog is still open")
-        return self._future.result()
+        return self._result
 
     def then(self, fn: Callable[[Any], None]) -> None:
         if not callable(fn):
@@ -562,9 +587,12 @@ class DialogSurface(_Base, api.WebDialog):
         return self._future
 
     def close(self, result: Any = None) -> None:
-        if self.done:
+        if self._closed:
             return
-        self._future.set_result(result)
+        self._closed = True
+        self._result = result
+        with contextlib.suppress(concurrent.futures.InvalidStateError):
+            self._future.set_result(result)  # unless it was cancelled
         self._check_visible()  # closed: no longer visible (heard at once)
         self.disposed = True
         self._handlers.clear()
@@ -587,7 +615,7 @@ class DialogSurface(_Base, api.WebDialog):
             app.dispatcher.post(lambda fn=fn: self._call(fn))
 
     def _call(self, fn: Callable[[Any], None]) -> None:
-        self.rt.guard(f"{self.key} result callback", fn, self._future.result())
+        self.rt.guard(f"{self.key} result callback", fn, self._result)
 
     def dispose(self) -> None:
         self.close(None)
