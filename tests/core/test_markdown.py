@@ -14,9 +14,13 @@ from untitled3000.core.markdown import (
     RenderOptions,
     classify_link,
     filter_raw_html,
+    is_network_path,
+    is_shell_url,
+    network_prompt,
     preview_dir,
     render,
     script_call,
+    settle_directory,
     shell_path,
     shell_url,
     slugify,
@@ -313,6 +317,70 @@ def test_raw_html_filtered() -> None:
     assert "<details><summary>More</summary>" in r.html and "<em>md</em>" in r.html
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '<img/src="//host/x.png">',
+        '<img src="&#47;/host/x.png">',
+        '<img src="&#x2F;&#x2F;host/x.png">',
+        '<img src="\\\\host\\share\\x.png">',
+        '<img src="/\\host/x.png">',
+        '<img src="%5C%5Chost%5Cx.png">',
+        '<img src="file://host/share/x.png">',
+        '<img src="FILE://host/share/x.png">',
+        '<img src="file:\\\\host\\share\\x.png">',
+        '<img src = "https://e.com/x.png">',
+        "<img src=//host/x.png>",
+        '<img title=">" src="//host/x.png">',
+        '<img srcset="a.png 1x, //host/b.png 2x">',
+        '<picture><source srcset="https://e.com/a.webp"></picture>',
+        '<div style="background:url(//host/x.png)">x</div>',
+        "<div style=\"background-image: URL('file://host/s/x.png')\">x</div>",
+        '<div style="background:u\\72l(//host/x)">x</div>',
+        '<svg><image href="//host/i.png"/></svg>',
+        '<svg><image xlink:href="file://host/s/i.png"/></svg>',
+        '<svg><use href="//host/s.svg#a"/></svg>',
+        '<svg><rect fill="url(//host/p.svg#g)"/></svg>',
+        '<video poster="\\\\host\\p.jpg"></video>',
+        '<table background="//host/t.png"><tr><td>x</td></tr></table>',
+        '<input type="image" src="//host/i.png">',
+        '<img src="x.png" onerror="alert(1)">',
+        '<img title=">" onerror="alert(1)" src="x.png">',
+    ],
+)
+def test_filter_blocks_every_remote_load(raw: str) -> None:
+    out = filter_raw_html(raw)
+    assert REMOTE_LOAD.search(out) is None, out
+    assert re.search(r"[\s/]on[a-z]+\s*=", out) is None, out
+    assert re.search(r"""\sstyle\s*=\s*["'][^"']*url""", out, re.IGNORECASE) is None, out
+    assert (
+        re.search(
+            r"""\s(?:src|href|xlink:href|poster|background|srcset)\s*=\s*["']?[^"'\s>]*host""", out
+        )
+        is None
+    ), out
+
+
+def test_filter_keeps_local_and_in_page_resources() -> None:
+    keep = (
+        '<img src="img/a.png">',
+        '<img src="file:///C:/pics/a.png">',
+        '<img src="data:image/png;base64,AAAA">',
+        '<img srcset="a.png 1x, b.png 2x">',
+        '<svg><rect fill="url(#grad)"/></svg>',
+        '<div style="color: red">x</div>',
+        '<a href="//host/share/x">link</a>',  # a link loads nothing; a click asks the host
+    )
+    for raw in keep:
+        assert filter_raw_html(raw) == raw, raw
+
+
+def test_network_images_are_placeholders() -> None:
+    for src in ("file://host/share/p.png", "//host/p.png", "FILE://HOST/s/p.png"):
+        html = render(f"![x]({src})\n").html
+        assert "<img" not in html and "u3k-remote-image" in html, src
+
+
 def test_filter_keeps_web_links_and_plain_text() -> None:
     assert filter_raw_html('<a href="https://e.com">e</a>') == '<a href="https://e.com">e</a>'
     assert filter_raw_html("go on=1") == "go on=1"
@@ -331,7 +399,70 @@ def test_javascript_links_dropped_file_links_kept() -> None:
     assert '<a href="file:///C:/docs/y.md">c</a>' in r.html
 
 
+UNTRUSTED = RenderOptions(untrusted=True)
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "[CI](u3k:thread:0:resolve)",
+        "[x](u3k:abc:comment:0:delete)",
+        "<u3k:general>",
+        "[logs](tools/setup.bat)",
+        "[x](file://host/share/payload.exe)",
+        "[x](file:///C:/Windows/System32/calc.exe)",
+        "[x](C:\\Windows\\notepad.exe)",
+        "[y](ms-msdt:/id)",
+        "[y](search-ms:query=x)",
+        "[x](//evil/share/run.bat)",
+        "[x](\\\\evil\\share\\run.bat)",
+        "[x](javascript:alert(1))",
+        "[x](data:text/html,hi)",
+    ],
+)
+def test_untrusted_text_has_no_non_web_links(src: str) -> None:
+    html = render(src + "\n", options=UNTRUSTED).html
+    assert "<a " not in html, html
+
+
+def test_untrusted_text_has_no_raw_html_and_loads_no_images() -> None:
+    src = (
+        '<img src="//host/x.png"> <a href="u3k:general">g</a> <b>bold</b>\n\n'
+        "![p](https://evil.example/p.png) ![f](file://host/share/p.png) "
+        "![d](data:image/png;base64,AAAA) ![l](img/local.png)\n"
+    )
+    for opts in (UNTRUSTED, RenderOptions(untrusted=True, html=True)):  # html can't undo it
+        html = render(src, options=opts).html
+        assert "<img" not in html and "<b>" not in html and 'href="u3k' not in html
+        assert "&lt;img" in html
+        assert '<a href="https://evil.example/p.png">' in html  # shown as a link, not loaded
+
+
+def test_untrusted_text_keeps_web_and_mail_links() -> None:
+    html = render(
+        "[ok](https://x.org/a) <https://y.org> www.z.org a@b.co [m](mailto:a@b.c)\n",
+        options=UNTRUSTED,
+    ).html
+    for href in ("https://x.org/a", "https://y.org", "http://www.z.org", "mailto:a@b.co"):
+        assert f'<a href="{href}">' in html, href
+    assert '<a href="mailto:a@b.c">m</a>' in html
+
+
 # --------------------------------------------------------------------------- shell / assets
+
+
+def test_is_shell_url_is_exactly_our_shell(tmp_path: Path) -> None:
+    url = shell_url()
+    assert is_shell_url(url) and is_shell_url(url + "#top") and is_shell_url(url + "?x=1")
+    assert is_shell_url(url.replace("file:///", "file://localhost/", 1))
+    other = (tmp_path / "repo" / "shell.html").as_uri()
+    assert not is_shell_url(other)
+    assert not is_shell_url(url.replace("shell.html", "x/shell.html"))
+    assert not is_shell_url("https://evil.example/shell.html")
+    assert not is_shell_url("file://evil/share/shell.html")
+    assert not is_shell_url("")
+    if sys.platform == "win32":
+        assert is_shell_url(url.upper().replace("FILE:", "file:"))
 
 
 def test_shell_has_strict_csp_and_no_remote_urls() -> None:
@@ -469,6 +600,116 @@ def test_classify_windows_paths(tmp_path: Path) -> None:
     assert (t.kind, str(t.path)) == ("file", "\\\\server\\share\\b.txt")
     t = classify_link("/root.md", Path("D:/proj/docs/x.md"))
     assert t.path == Path("D:/root.md")
+
+
+def test_classify_dot_segments_are_directories(tmp_path: Path) -> None:
+    current = tmp_path / "docs" / "README.md"
+    for href, want in (
+        ("..", tmp_path),
+        (".", tmp_path / "docs"),
+        ("sub/..", tmp_path / "docs"),
+        ("sub/.", tmp_path / "docs" / "sub"),
+    ):
+        t = classify_link(href, current)
+        assert (t.kind, t.path) == ("directory", want), href
+    assert classify_link("file:///D:/proj/..").kind == "directory"
+    assert classify_link("..md", current).kind == "file"  # a name, not a segment
+
+
+def test_is_network_path() -> None:
+    assert is_network_path(Path("//server/share/x"))
+    assert is_network_path(classify_link("file://evil/share/x.hta/").path or Path())
+    assert not is_network_path(Path("/usr/share"))
+    assert not is_network_path(Path("C:/repo/docs"))
+
+
+def test_network_prompt_for_every_local_kind_on_another_computer(tmp_path: Path) -> None:
+    readme = tmp_path / "README.md"
+    for href, want in (
+        ("//evil/share/x.txt", "file"),
+        ("\\\\evil\\share\\x.txt", "file"),
+        ("file://evil/share/x.txt", "file"),
+        ("file://evil/share/guide.md#top", "file"),  # markdown: still a file to read
+        ("//evil/share/run.bat/", "folder"),
+        ("file://evil/share/x.hta/", "folder"),
+    ):
+        t = classify_link(href, readme)
+        assert network_prompt(t, readme) == want, href
+        assert network_prompt(t, None) == want, href
+
+
+def test_network_prompt_not_for_local_or_web_links(tmp_path: Path) -> None:
+    readme = tmp_path / "README.md"
+    for href in ("notes.txt", "sub/", "..", "#top", "https://x.org/a", "mailto:a@b.c"):
+        assert network_prompt(classify_link(href, readme), readme) is None, href
+    assert network_prompt(classify_link("file://localhost/C:/x/y.txt"), readme) is None
+
+
+def test_network_prompt_same_server_as_the_document_does_not_ask() -> None:
+    # a README opened from \\nas\docs: its relative links stay on the server it came from
+    current = Path("//nas/docs/README.md")
+    t = classify_link("//NAS/docs/other.txt", current)
+    assert network_prompt(t, current) is None
+    t = classify_link("file://evil/share/x.txt", current)
+    assert network_prompt(t, current) == "file"
+
+
+def _launched(target: LinkTarget, is_dir) -> bool:
+    """Would the preview hand ``target`` to the system (file manager / ShellExecute)?"""
+    return settle_directory(target, is_dir).kind == "directory"
+
+
+def test_settle_directory_never_launches_a_file(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "setup.exe").write_bytes(b"MZ")
+    readme = repo / "README.md"
+    # each one claims "directory" by its trailing slash; none of them is one
+    hrefs = ("docs/setup.exe/", "//evil/share/run.bat/", "file://evil/share/x.hta/")
+    for href in hrefs:
+        t = classify_link(href, readme)
+        assert t.kind == "directory", href  # only the claim
+        assert not _launched(t, lambda _p: False), href  # no stat: "evil" is not contacted
+        settled = settle_directory(t, lambda _p: False)
+        assert (settled.kind, settled.path) == ("file", t.path), href  # → the editor
+    t = settle_directory(classify_link("docs/setup.exe/", readme), Path.is_dir)
+    assert (t.kind, t.path) == ("file", repo / "docs" / "setup.exe")
+
+
+def test_settle_directory_keeps_real_folders(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "docs" / "sub").mkdir(parents=True)
+    readme = repo / "docs" / "README.md"
+    for href, want in (
+        ("..", repo),
+        (".", repo / "docs"),
+        ("sub/", repo / "docs" / "sub"),
+        ("../docs/sub/", repo / "docs" / "sub"),
+    ):
+        t = settle_directory(classify_link(href, readme), Path.is_dir)
+        assert (t.kind, t.path) == ("directory", want), href
+
+
+def test_settle_directory_trailing_slash_file_opens_in_editor(tmp_path: Path) -> None:
+    (tmp_path / "notes.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "guide.md").write_text("# g", encoding="utf-8")
+    current = tmp_path / "README.md"
+    t = settle_directory(classify_link("notes.txt/", current), Path.is_dir)
+    assert (t.kind, t.path) == ("file", tmp_path / "notes.txt")
+    t = settle_directory(classify_link("guide.md/#intro", current), Path.is_dir)
+    assert (t.kind, t.path, t.fragment) == ("markdown", tmp_path / "guide.md", "intro")
+    t = settle_directory(classify_link("missing/", current), Path.is_dir)
+    assert t.kind == "file"  # a missing target: the editor reports it
+
+
+def test_settle_directory_stat_error_is_not_a_folder() -> None:
+    def boom(_p: Path) -> bool:
+        raise PermissionError("denied")
+
+    t = settle_directory(LinkTarget("directory", Path("x")), boom)
+    assert t.kind == "file"
+    other = LinkTarget("external", url="https://x.org")
+    assert settle_directory(other, boom) is other  # only directories are checked
 
 
 # --------------------------------------------------------------------------- speed

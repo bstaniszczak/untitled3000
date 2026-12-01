@@ -57,8 +57,11 @@ class MergeInput:
 
 
 def open_url(url: str) -> None:
-    """Open ``url`` in the default browser (tests replace this)."""
-    wx.LaunchDefaultBrowser(url)
+    """Open ``url`` in the default browser — http / https / mailto only, whatever a forge
+    or a pull request author put there (tests replace this)."""
+    from untitled3000.ui.external import open_external
+
+    open_external(url)
 
 
 def confirm(parent: wx.Window | None, message: str, *, action: str) -> bool:
