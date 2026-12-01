@@ -410,8 +410,15 @@ def test_branch_checkout_and_create(u3k, repo: Path) -> None:
 
 
 def test_diff_tab(u3k, repo: Path) -> None:
+    """The text diff tab (``diff.web_view`` off; the diff view: tests/ui/diffview)."""
+    from untitled3000.core.settings import parse_settings_object
+
     write(repo / "a.txt", TEXT.replace("line 5\n", "line five\n"))
     view = open_doc(u3k, repo / "a.txt")
+    u3k.app.settings.set_layer(
+        "user",
+        parse_settings_object({"git": {"status_debounce_ms": 20}, "diff": {"web_view": False}}),
+    )
     before = len(u3k.views())
     u3k.focus_view(view)
     u3k.run_command("git.diff_file")

@@ -45,6 +45,7 @@ from untitled3000.core.textfile import (
 from untitled3000.core.textpos import Pos
 from untitled3000.core.undo_journal import JournalSnapshot
 from untitled3000.core.watch import Deleted, WatchEvent
+from untitled3000.ui import diffview
 from untitled3000.ui.app import Application
 from untitled3000.ui.editor.page import EditorPage
 from untitled3000.ui.editor.styling import colour
@@ -316,6 +317,7 @@ class MainFrame(wx.Frame):
             "has_open_views": view is not None,
             "completion_visible": self.lsp.completion_visible(),
             "docs_active": self._docs_active(),
+            "diff_focus": diffview.has_focus(self, focus),
             **self.debug.context_keys(),
             **self.ext.context_keys(focus),  # the subsystems' keys (MicroPython, …)
         }
@@ -1389,6 +1391,7 @@ class MainFrame(wx.Frame):
             self.app.bus.emit(BufferSaved(view.buffer.id, str(target)))
             self.lsp.saved(view)
             self.git.saved(view)
+            diffview.file_saved(self, target)
             self.debug.saved(view, old_path)
             self.app.on_file_saved(target)
 

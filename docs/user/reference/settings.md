@@ -162,6 +162,16 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `git.trust_wsl_repositories` | `true` | *repository.* when Git for Windows is used for a WSL project (git.wsl_mode "windows", or git missing in the distribution): let it work on projects inside WSL (\\wsl.localhost\<distro>\…): those files belong to the Linux user, so git refuses them as "dubious ownership"; this trusts the trusted folder that holds the repository (not the whole distribution, and nothing in a folder you have not trusted) for the editor's own git / gh / glab calls only (your global git config is not changed) |
 | `git.wsl_mode` | `"inside"` | *repository.* projects inside WSL (\\wsl.localhost\<distro>\…): "inside" = run the distribution's own git through wsl.exe (much faster than over the file share; its git config, SSH keys, credential helper and hooks apply, like in a WSL terminal), falling back to Git for Windows with a notice when git is not installed there; "windows" = always Git for Windows over \\wsl.localhost |
 
+## `diff`
+
+| Key | Default | Description |
+|---|---|---|
+| `diff.web_view` | `true` | *repository.* show diffs (Git: Diff File, the Changes pane, Compare with Branch, a commit of a blame line) in the diff view: whole file, unified or side by side, word changes, syntax colours, staging single lines; false = as unified diff text in a read-only tab (also without a web view engine) |
+| `diff.layout` | `"unified"` | *repository.* how a new diff tab starts: "unified" (one column, removed lines above the added ones) or "split" (old file left, new file right); Diff: Toggle Layout switches a tab |
+| `diff.ignore_whitespace` | `false` | *repository.* new diff tabs hide changes that only touch whitespace or line endings (lines and hunks cannot be staged one by one then; Diff: Toggle Ignore Whitespace) |
+| `diff.word_diff` | `true` | *repository.* highlight the changed words inside a changed line |
+| `diff.max_lines` | `50000` | *repository.* a side with more lines than this shows only the changed parts (hunks) and no syntax colours |
+
 ## `debug`
 
 | Key | Default | Description |

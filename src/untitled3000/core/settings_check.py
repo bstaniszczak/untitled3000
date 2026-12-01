@@ -71,6 +71,7 @@ _ALSO: Mapping[str, tuple[str, ...]] = {
 # Settings that take only these values (strings / booleans; other types: ``_ALSO``).
 _CHOICES: Mapping[str, tuple[str | bool, ...]] = {
     "claude.enabled": ("auto", True, False),
+    "diff.layout": ("unified", "split"),
 }
 # Top-level keys of .untitled/project.json that are project config, not settings.
 PROJECT_KEYS = frozenset(

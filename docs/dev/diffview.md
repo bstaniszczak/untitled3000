@@ -1,9 +1,9 @@
 # The diff view (0.6.0)
 
-> **Status: architect's spec (draft).** It fixes the shapes the workers build against: the
-> `DiffDocument` model (W1), the page <-> host JSON protocol (W2 / W3 / W4), the commands,
-> settings and theme keys. Workers turn the sections into the final developer guide as they
-> land their parts; changes to a fixed shape go through the architect first.
+> **Status:** the model (W1), the page (W2) and the host (W3) are built as described here;
+> the review parts (threads, comments, suggestions, pending review, viewed — W4) are the
+> spec they build against. Changes to a fixed shape (wire form, protocol, command ids,
+> settings, theme keys, context keys) go through the architect first.
 
 One component shows every diff of the editor the way GitHub / GitLab do: the working
 changes of a file (index <-> worktree, HEAD <-> index), a commit, a branch compare, and a
@@ -180,15 +180,45 @@ Compact, one JSON object; rows are arrays to keep a 5000-line file around 1 MB:
 
 ## Syntax colours (W3, `ui/diffview/styles.py`)
 
-One hidden `stc.StyledTextCtrl` per frame, configured like an editor view of the file's
-syntax (the editor's own lexer + theme code — no second highlighter). For each side: `SetText`,
-`Colourise(0, -1)`, `GetStyledText` → per-line runs of equal style, converted from UTF-8
-bytes to UTF-16 offsets. Removed rows use the old text's runs, the others the new text's.
-`styles` = for every style number used: `{"fg", "bg", "bold", "italic", "underline"}`
-(`bg` only when it differs from the default background). Lines over 2000 chars and files
-over `diff.max_lines` get no runs. Runs on the GUI thread, in slices (≤ 8 ms each, via the
-`Dispatcher`) for big files; the doc is sent first without runs only if that takes longer
-than 150 ms (then a `styles` message follows).
+The editor's own lexers and theme colour the page — no second highlighter. One hidden
+`wx.stc.StyledTextCtrl` per window (`styles.styler_of(frame)`, a child of the frame, never
+shown) is configured through **the same code path an editor view uses**:
+`ui.editor.styling.apply_base_style(ctrl, theme, face, size)` + `apply_syntax(ctrl, theme,
+syntax)` (`EditorView.configure` calls the same two), with the file's syntax from
+`core.syntax.detect_syntax` (and `files.associations`).
+
+A job (`Styler.style(syntax, old, new, done)`) colours both sides one after the other:
+`SetText`, `Colourise` in calls of 32 KB, at most **8 ms per event-loop turn** (the next slice
+via `Dispatcher.call_later(0, …)`), then one `GetStyledText(0, length)`; its odd bytes are the
+style of every UTF-8 byte. On the GUI thread the style table is built from the styles in use
+(`StyleGetForeground` / `Background` / `Bold` / `Italic` / `Underline`, `#rrggbb`); a style
+equal to `STC_STYLE_DEFAULT` (same colours, no bold / italic / underline) is *plain* and gets
+no runs. The per-line runs are made off the GUI thread (`asyncio.to_thread`):
+`core.diffview.style_runs_by_line(text, styles, table)` splits the text like `diffdoc` (`\n`,
+`\r\n`, lone `\r`), collapses equal styles with a bytes regex and converts each line's byte
+runs to UTF-16 (`core.textoffsets.utf8_runs_to_utf16`). `core.diffview.runs_for_rows`: removed
+rows take the old text's line, every other row the new text's (context rows show the new
+side). Jobs are queued per window (the control holds one text at a time); a cancelled job
+(the tab refreshed or closed) is skipped.
+
+The controller starts the job when the document is built and arms a **150 ms** timer
+(`controller.STYLE_WAIT`): runs ready before it go into the `init` (`apply_runs` writes row
+field 6 of the wire form); otherwise `init` is sent without runs and a `styles` message
+(`runs: [[row, runs], …]`) follows. No runs: lines over 2000 characters
+(`core.diffview.MAX_STYLED_LINE`), files with more than `diff.max_lines` lines on a side,
+binary / empty documents, syntaxes without a lexer (plain text) and **container lexers**
+(`STC_LEX_CONTAINER`: their owner styles them in `EVT_STC_STYLENEEDED`, which only an editor
+view answers — the hidden control would stay unstyled). All lexers of 0.6.0 are built-in
+Scintilla lexers (`ui/editor/lexers.py`); plugins cannot add lexers yet, so every syntax with
+a `LexerDef` is coloured, and a future lexer that goes through `apply_syntax` is too. A theme
+change re-sends the theme and re-styles the open diff tabs (`DiffTab._on_theme` →
+`refresh(reload=False)`).
+
+Measured (Windows 11, a 5000-line Python file with a change every 50 lines): configure 1 ms,
+`SetText` 4 ms per side, `Colourise` 24 ms in total (the longest 32 KB call 2.6 ms),
+`GetStyledText` 1 ms (GUI thread, in slices); runs per line 38 ms (background); runs → rows
+4 ms; `encode_json` of the `init` 7 ms (0.72 MB). Styled in ≈ 80 ms, so the first `init` of
+such a file already has its colours.
 
 ## Page <-> host protocol
 
@@ -211,8 +241,13 @@ Page -> host: `u3k.post(msg)`. Requests from the page that change something carr
 | `nav` | `what`: `change`/`comment`/`hunk`, `dir`: 1 / -1 | From the commands (Alt+F5 …); the page moves its cursor row and scrolls it to the centre; answers `{"op": "status", "text"}` ("Change 3 of 7", "No more comments"). |
 | `reveal` | `side`, `line` | Scroll to a line (opened from a thread in the review pane, from the editor): the cursor goes there, centred. Not in the doc → `{"op": "status", "text": "Line N is not in this diff"}`. |
 | `rendered` | `req`, `html` | Answer to `render` (composer preview). |
-| `result` | `req`, `ok`, `error` | Answer to a request. |
+| `result` | `req`, `ok`, `error`, `cancelled`? | Answer to a request. `cancelled: true` (W3): the user said no to a question (discard) — `ok` is false and the page shows no error. |
 | `busy` | `text` / null | A long operation (stage, submit) — the page dims the affected actions. |
+
+The host sends `init` only after the bridge's `ready`; when the page loads again (`ready`
+once more) it gets the last `init` again with `keepPosition: false`. Requests the host does
+not know are answered with `ok: false` (`"<op> is not supported here"`); other unknown ops
+are logged once and ignored.
 
 `caps` (what the page offers): `{"stage", "unstage", "discard", "lines"` (line-level
 staging; false with Ignore whitespace / computed hunks), `"comment"`, `"commentOutsideHunks"`
@@ -373,57 +408,163 @@ diff.css     layout and colours (CSS variables only, see Theme keys)
 
 ## Host (W3, `ui/diffview/`)
 
-- `DiffTab(wx.Panel)`: holds the `WebPage`, the source, the current `DiffDocument` and
-  `FileDiff`, the layout, ignore-whitespace flag; title **`DIFF: <name>`** (+ `(staged)`,
-  `(#12)` / `(!12)`, `(abc1234)`, `(main…feature)`); tooltip = source + path. One tab per
-  (source, path): opening it again focuses and refreshes it. Not restored with the session
-  in 0.6.0 (closed on exit) — *open question for later*.
-- **Sources** (`sources.py`, async, `AsyncRuntime`): each yields `(old_text | None, new_text
-  | None, FileDiff | None, caps)`:
-  - `WorkingChanges(repo, path)` — index ↔ worktree (`git show :path`, the file on disk,
-    `repo.diff(path)`); stage / discard.
-  - `StagedChanges(repo, path)` — HEAD ↔ index; unstage.
-  - `Untracked(repo, path)` — empty ↔ file (`from_texts`); stage = `git add` the file.
-  - `CommitFile(repo, sha, path)` — `sha^` ↔ `sha` (root commit: empty old side); read-only.
-  - `Compare(repo, base, head, path)` — `merge-base(base, head)` ↔ `head` (three-dot like
-    GitHub); read-only.
-  - `ChangeRequestFile(fs, cr, file)` (W4) — old text at the merge base (GitHub: `git
-    merge-base base_sha head_sha`; GitLab: `diff_refs.base_sha`), new text at `head_sha`,
-    hunks from `ChangedFile.patch`; missing commits → hunks-only document + a *Fetch* action.
-- **Refresh**: git sources follow the repo state (`RepoState` change events, saves of the
-  file) — debounced 300 ms, `init` with `keepPosition`. The file deleted / no longer changed
-  → the page shows "No changes" (the tab stays until closed).
-- **Entry points**: `git.diff_file` / `git.diff_file_staged` (ids kept) open the DiffTab;
-  the Git pane's double-click on a file; blame → *Show Commit Diff of This Line*; the review
-  pane's file list (W4). With `diff.web_view: false` or without a web view engine they open
-  the text tabs as before.
-- **Double-click → editor**: `frame.open_file(path, then=goto line)`.
+```
+ui/diffview/__init__.py    enabled(app), tabs / active_tab / has_focus (context key diff_focus),
+                           open_source (one tab per source key), open_git, the text fallback,
+                           file_saved (MainFrame.save_view) — imported at startup, small
+ui/diffview/sources.py     DiffSource protocol + Loaded; the git sources (no wx)
+ui/diffview/controller.py  DiffController: protocol, loading, staging, refresh; DiffHost (no wx)
+ui/diffview/tab.py         DiffTab(wx.Panel): WebPage + controller, the DiffHost of the window
+ui/diffview/styles.py      Styler: syntax runs from the editor's lexers
+ui/commands/diff_cmds.py   the diff.* commands
+core/diffview.py           pure rules: titles, open line, selections, runs, theme variables
+```
+
+**`DiffTab`** — a page of `frame.notebook` like `DocsPage`: not an `EditorPage`, so the
+session (`workspace.capture`), tab operations (`tab_ops.close_pages`), lazy tabs and
+`active_view()` (None while it is active) leave it alone; the tab bar's ×, middle click and
+*File: Close* (`file.close` closes any non-editor page now) close it. **Not restored with the
+session** in 0.6.0. It holds `WebPage(root=package_data_dir()/"webview"/"diff",
+entry="index.html", label="diff", key_frame=…)`, built at once, and a `DiffController`.
+Title **`DIFF: <name>`** + the source's suffix (`(staged)`, `(abc1234)`, `(main…feature)`;
+W4: `(#12)` / `(!12)`), tooltip `<source label>\n<path>` (`SetPageToolTip`). One tab per
+`source.key` (`(kind, repo root, path, …)`): `open_source` selects the existing tab,
+reveals the requested line and refreshes it. Page messages (`message` envelopes) are handled
+via `Dispatcher.post`, after the web view's callback returns — the discard question and the
+native menu are modal. `theme_payload(app)` = the plugin pages' `u3k.theme` +
+`diff_theme_vars` (below); `ext.on_theme` re-sends it.
+
+**`DiffController`** (no wx; tests drive it with a fake page and host) talks to the window
+through `DiffHost`: `run(coro, on_done, on_error, write=)` (reads: `run_async` on the
+`AsyncRuntime`; writes: `GitBridge.run` → status refresh + file watcher poll), `later`
+(Dispatcher timers), `setting`, `syntax_of`, `encoding_of` (the open tab's encoding),
+`confirm` (`ui/git/dialogs.confirm`), `status`, `copy` (`WxClipboard.set_text`),
+`open_file` (`frame.open_at`, 1-based line, UTF-8 column), `open_text`
+(`GitBridge.open_text_tab`, read-only), `popup_menu` (CSS px → `FromDIP`), `style`,
+`title_changed`. Hooks for W4 (no rework of the git part): `controller.ops[op] = handler`
+(extra page ops — `comment`, `reply`, `resolve`, `edit`, `delete`, `applySuggestion`,
+`review`, `viewed`, `render`, `openThread`), `controller.init_extras` (callables returning
+extra `init` fields: `threads`, `orphans`, `review`, `viewed`, and `caps` overrides merged into
+`caps`), `controller.menu_extras` (context menu entries for the selected rows). A
+`ChangeRequestFile` source implements `DiffSource`.
+
+**Loading.** `refresh(keep, reload)` (one in flight; a second call while loading re-runs
+once with the newer state): `source.load(encoding=, fallback=files.fallback_encoding)` and
+`build()` in the background — binary → empty document; *Ignore whitespace* →
+`from_texts(ignore_whitespace=True)` with `without_staging` and `caps.lines = false`; a
+computed source (untracked) → `from_texts`; no `FileDiff` → empty document ("No changes");
+else `from_hunks(..., max_lines=diff.max_lines, encoding=loaded.encoding)`, `without_staging`
+when `caps.lines` is false — then `to_wire(word_diff=diff.word_diff)`; syntax runs (above);
+`init` (`file` + `tabSize` (`editor.tab_size` of the syntax) and `language` (syntax id);
+`source.detail` = the loaded detail (commit subject, merge base) or the path; `threads` /
+`orphans` `[]`, `review` / `viewed` null for git sources). `keepPosition` is true for every
+`init` after the first.
+
+**Sources** (`sources.py`; each `load()` returns `Loaded(old_text, new_text, fd, encoding,
+file, caps, computed, detail)`; `patch_text()` = the unified diff text; `apply(op, selection |
+None, fd)` stages; `worktree_path()` = the file to open / follow; `live` = follows the
+repository and saves). git diffs use `--no-color --no-ext-diff --no-textconv --no-relative
+--src-prefix=a/ --dst-prefix=b/ -U3 --no-renames` and `:(literal)` pathspecs.
+
+| Source | Old ↔ new | `caps` | Notes |
+|---|---|---|---|
+| `WorkingChanges(repo, path)` | `show(":path")` ↔ the file on disk; `git diff` | stage, discard, lines, openInEditor | file deleted on disk: all `-`, *Open* shows the old text |
+| `StagedChanges(repo, path)` | `show("HEAD:path")` ↔ `show(":path")`; `git diff --cached` | unstage, lines | title `(staged)` |
+| `Untracked(repo, path)` | `""` ↔ the file (`from_texts`, status `"?"`) | stage, discard (whole file: `git add` / delete, asks "DELETE …") | binary (`looks_binary`): sizes only; once tracked it shows its working changes ("No changes") |
+| `CommitFile(repo, oid, path)` | first parent ↔ commit (`rev-list --parents`; root commit: `diff-tree -p --root`, empty old side) | openInEditor | title `(abc1234)`, detail `Commit abc1234: subject`; read-only |
+| `Compare(repo, base, head, path, head_label)` | `merge-base(base, head)` ↔ `head` (unrelated: `base`) | openInEditor | title `(base…head_label)`, detail with the merge base; read-only |
+
+**Encoding**: one encoding for both sides (`decode_pair`): the open tab's
+(`view.buffer.fmt.encoding`), else what `core.textfile.decode_bytes` detects for the new side
+(the old side when there is no new one) with `files.fallback_encoding`. A UTF-8 BOM stays in
+the text (U+FEFF) because git's hunk lines carry it too. **Binary**, **rename / copy**
+(only from forge sources: git sources run with `--no-renames`) and **mode changes**
+(`stageable(fd)` false): `caps.lines` false, hunks not stageable — whole-file actions only;
+`file.mode` = `"100644 → 100755"`, `oldSize` / `newSize` for binary files.
+
+**Staging** (`stage` / `unstage` / `discard` requests, the commands, the menu):
+`file: true` → `source.apply(op, None)` (`repo.stage` / `unstage` / `discard`, untracked:
+`discard(untracked=True)`); `hunk` → `{doc.hunks[h].source: None}`; `rows` →
+`doc.lines_in(rows)` (needs `caps.lines`) — then `build_patch(fd, selection, reverse=op !=
+"stage")` and `repo.apply(patch, cached=op != "discard")`, the semantics of
+`GitBridge.apply_selection`. Refused when the op is not in `caps`, nothing stageable is
+selected, or another operation runs (`result` with the reason). `discard` asks first
+(`core.diffview.discard_question`; No → `result` `cancelled`). While it runs: `busy`
+`"Staging…"` / null. Then `result` ok, the status message ("Staged lines in a.txt") and a
+refresh with `keepPosition`. The commands act on the page's last `selection`
+(`[first, last]` → every row in between), else the hunk at the `cursor` row.
+
+**Other page messages.** `open` → `open_in_editor(side, line, column)`: the new side's line
+(`core.diffview.open_line` maps an old-side line: its context row's new number, the paired
+added line of its change block, else the next new line), the UTF-16 column converted to a
+UTF-8 column (`utf16_to_utf8_column`); without a new side (deleted file) or without
+`caps.openInEditor` a read-only text tab `<name> (old)` / `(new)` at the line. Commit and
+compare diffs open the working-tree file at the new side's line (it may have moved since).
+`layout` / `ignoreWhitespace` → kept per tab (rebuild without reloading). `cursor`,
+`selection` → kept. `menu` → native menu at (x, y): *Stage / Unstage / Discard Selected
+Lines* or *… Hunk* (per `caps`, disabled when nothing stageable), W4's entries, *Open in
+Editor*, *Copy* (the rows' text). `copy` → the clipboard. `status` → the status bar. `link`
+→ nothing (the `WebPage` navigation rules open links).
+
+**Refresh**: `RepoHub` listeners (`RepoState.version` changed) and `diffview.file_saved`
+(every window's diff tabs of that file) call `schedule_refresh()` — 300 ms debounce
+(`controller.REFRESH_DELAY`), live sources only (working / staged / untracked). A file that
+is no longer changed shows "No changes"; the tab stays.
+
+**Entry points**: `git.diff_file` (the caret's line is revealed when it is in the diff) /
+`git.diff_file_staged` → `GitBridge.diff_file` → `open_diff` → `diffview.open_git`; the
+Changes pane's Enter / double-click on a **file** (`GitPane.activate(item, diff=True)`; hunks
+and lines still open the file, conflicted files too) and its *Diff* button / *Open Diff*;
+`diff.compare_with_branch` (the quick panel of branches like *Switch Branch*, base = the
+picked branch, head = `HEAD` named after the current branch); `diff.show_commit_file` (the
+blame line at the caret: the cached inline blame of the text version or `blame --contents
+-`; uncommitted lines → a status message; `CommitFile(oid, blame filename)` revealing the
+commit's line). The review pane's file list is W4's. Without the diff view
+(`diffview.enabled`: `diff.web_view` and `webview_available()`) every entry point opens the
+text form instead: `GitBridge.open_text_diff` for working / staged / untracked,
+`source.patch_text()` in a `diff`-syntax text tab for the others.
 
 ## Commands, keys, settings, context, theme
 
-Commands (`area.verb_object`, titles under **Diff:**): `diff.toggle_layout`,
-`diff.toggle_ignore_whitespace`, `diff.next_change`, `diff.prev_change`, `diff.next_comment`,
-`diff.prev_comment`, `diff.stage_selection`, `diff.unstage_selection`,
-`diff.discard_selection`, `diff.comment_selection`, `diff.open_in_editor`, `diff.as_text`
-(the current diff as a text tab — today's view), `diff.refresh`, `diff.toggle_viewed`,
-`diff.compare_with_branch` (file vs a branch, picker), `diff.show_commit_file` (blame line's
-commit). `git.diff_file`, `git.diff_file_staged` keep their ids and open a DiffTab.
+Commands (`ui/commands/diff_cmds.py`, `area.verb_object`, titles under **Diff:**, enabled while
+a diff tab is active unless noted): `diff.toggle_layout` (`layout` arg; checked = split),
+`diff.toggle_ignore_whitespace` (checked), `diff.next_change`, `diff.prev_change`,
+`diff.next_comment`, `diff.prev_comment` (send `nav`), `diff.stage_selection`,
+`diff.unstage_selection`, `diff.discard_selection` (enabled by `caps`), `diff.open_in_editor`,
+`diff.as_text` (the current diff as a text tab — today's view), `diff.refresh`,
+`diff.compare_with_branch` (an editor tab or a diff tab; `branch` arg skips the picker),
+`diff.show_commit_file` (an editor tab of a repository file). `git.diff_file`,
+`git.diff_file_staged` keep their ids and open a DiffTab. W4 adds `diff.comment_selection`
+and `diff.toggle_viewed`.
 
-Keys (`default_keymap.jsonc`, `when: "diff_focus"`): Alt+F5 / Alt+Shift+F5 next / prev
-change, Ctrl+K Ctrl+S / Ctrl+K Ctrl+Shift+S / Ctrl+K Ctrl+Z stage / unstage / discard
-selection (the hunk at the cursor without a selection), F12 open in editor, Ctrl+Alt+N /
-Ctrl+Alt+Shift+N next / prev comment. The page's own single-letter keys are page-local.
+Keys (`default_keymap.jsonc`, `when: "diff_focus"`, after the git keys so they win): Alt+F5 /
+Alt+Shift+F5 next / prev change, Ctrl+K Ctrl+S / Ctrl+K Ctrl+Shift+S / Ctrl+K Ctrl+Z stage /
+unstage / discard selection (the hunk at the cursor without a selection), F12 open in
+editor. All of them are editor keys the page hands back (F-keys, the Ctrl+K chord:
+`core.webview.page_owns_key` is false; on Windows `u3k.js` forwards them, on Linux / macOS
+the window's key hook sees them first). **No Ctrl+Alt+letter** (AltGr on Polish keyboards: a
+handed-back binding would eat "ń" typed into a comment) — next / previous comment have no
+default key (`n` / `p` inside the page). The page's own single-letter keys are page-local.
 
-Context key (`ui/context_keys.py`): `diff_focus` — a diff tab's page has the keyboard focus.
+Context key (`ui/context_keys.py`): `diff_focus` — the active tab is a diff tab and its page
+has the keyboard focus (`WebPage.has_focus(FindFocus())`: the web view, or no wx focus
+while `page_focused`).
 
-Settings (`default_settings.jsonc`, with `// description`):
-`diff.web_view` (true), `diff.layout` (`"unified"`), `diff.ignore_whitespace` (false),
-`diff.word_diff` (true), `diff.max_lines` (50000 — per side; beyond: hunks only).
+Settings (`default_settings.jsonc`, with `// description`): `diff.web_view` (true),
+`diff.layout` (`"unified"`; `settings_check` choices `unified` / `split`),
+`diff.ignore_whitespace` (false), `diff.word_diff` (true), `diff.max_lines` (50000 — per
+side; beyond: hunks only and no syntax colours).
 
-Theme keys (both bundled themes; fallbacks derived from `git_added` / `git_deleted` at
-15 % / 35 % alpha over `background` when a theme lacks them): `diff_added_background`,
+Theme keys (both bundled themes; a contract like every theme key): `diff_added_background`,
 `diff_removed_background`, `diff_added_word`, `diff_removed_word`, `diff_filler`,
-`diff_hunk_background`. Sent to the page as `--diff-*` variables next to the `--u3k-*` ones.
+`diff_hunk_background`; optional `diff_added_gutter`, `diff_removed_gutter`,
+`diff_selection`. `core.diffview.diff_theme_vars(theme.ui, theme.dark)` turns them into the
+`--diff-*` variables, added to the `--u3k-*` ones in the page's `u3k.theme`
+(`ui/diffview/tab.theme_payload`). A theme without a key gets an opaque colour blended over
+`background`: `git_added` / `git_deleted` at 15 % (rows) and 35 % (words), `foreground` at 5 %
+(filler), `palette_match` at 10 % (hunks); the optional ones are sent only when set (the page
+derives them). `tests/core/test_theme.py` checks the bundled values: `foreground` ≥ 4.5 and
+every syntax colour ≥ 3 on the row and word backgrounds.
 
 | Theme key | CSS variable (the exact name the page reads) | Used for |
 |---|---|---|
@@ -433,8 +574,8 @@ Theme keys (both bundled themes; fallbacks derived from `git_added` / `git_delet
 | `diff_removed_word` | `--diff-removed-word` | intraline word spans on removed rows |
 | `diff_filler` | `--diff-filler` | the empty side of a split pair |
 | `diff_hunk_background` | `--diff-hunk-bg` | hunk bars, gap rows |
-| — (optional) | `--diff-added-gutter`, `--diff-removed-gutter` | number / marker columns of changed rows |
-| — (optional) | `--diff-selection` | the row selection overlay (translucent) |
+| `diff_added_gutter`, `diff_removed_gutter` (optional) | `--diff-added-gutter`, `--diff-removed-gutter` | number / marker columns of changed rows |
+| `diff_selection` (optional) | `--diff-selection` | the row selection overlay (translucent) |
 
 Every variable is optional for the page: without it `diff.css` derives the colour from the
 `--u3k-*` ones with `color-mix()` (`--u3k-success` / `--u3k-error` at 15 % / 40 % / 25 %
@@ -443,12 +584,17 @@ without `color-mix()`, uses fixed translucent rgba values.
 
 ## Fallbacks and limits
 
-- No web view engine / `diff.web_view: false`: text tabs (today's `open_diff` /
-  `show_patch` with `PatchTab` comments).
+- No web view engine / `diff.web_view: false`: text tabs (`GitBridge.open_text_diff`, or a
+  source's `patch_text()`), as before 0.6.0.
 - Binary: the page shows "Binary file" (+ sizes); stage / unstage / discard the whole file.
 - Rename / copy / mode change: a header line; hunk / line staging off for those files (as
-  today, `core/gitdiff` patches carry no rename info) — whole-file actions only.
-- Over `diff.max_lines`: hunks only (gap rows) — still stageable, commentable.
+  today, `core/gitdiff` patches carry no rename info) — whole-file actions only. git sources
+  run with `--no-renames`, so a rename shows as a deleted + an added file there.
+- Over `diff.max_lines` lines on a side: hunks only (gap rows) — still stageable,
+  commentable; no syntax colours.
+- Lines over 2000 characters: no syntax runs.
+- Container lexers (none built in yet): no syntax colours.
+- Not restored with the session (0.6.0).
 
 ## Tests
 
@@ -468,7 +614,16 @@ without `color-mix()`, uses fixed translucent rgba values.
   `reveal` → `status`, threads / orphans / review bar / Viewed, the composer (`render`,
   `comment` with `req`, text kept on failure), reply with a suggestion, edit,
   `keepPosition`, copy, `styles`, gap rows.
-- W3: non-GUI tests for sources (temp git repos), styles conversion (UTF-8 → UTF-16 runs,
-  pure part in `core`), commands registered + documented; GUI tests for the tab (CI).
+- W3: `tests/core/test_diffview_rules.py` (titles, open line, selections, UTF-8 → UTF-16
+  style runs, theme variables); `tests/ui/diffview/test_controller.py` (no window: the
+  controller with a fake page and host against real temporary repositories — every source,
+  stage rows / hunk / file, unstage, discard with the question, untracked add / delete,
+  commit + root commit + compare, open / cursor / selection / menu / copy, layout, ignore
+  whitespace, nav, unknown ops, styles inline or late, debounced refresh, reveal, as text,
+  binary, a cp1250 file); `test_commands_keys.py` (commands documented, keys resolve with
+  `diff_focus`, no Ctrl+Alt+letter); `tests/core/test_theme.py` (diff colours readable). GUI
+  (`-m gui`, CI): `test_diff_tab.py` — `git.diff_file` → a DiffTab, staging a line from the
+  page, the same tab reused, layout / nav / ignore whitespace / as text commands, keys,
+  refresh after a save and `file.close`, the Changes pane's double-click, the text fallback.
 - W4: fake forge (`services/forge/fake.py`) end to end: threads placed, reply / resolve /
   suggestion apply (local + API path), review submit, viewed (GitHub GraphQL, GitLab local).

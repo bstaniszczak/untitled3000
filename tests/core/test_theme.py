@@ -96,6 +96,13 @@ READABLE = [
     ("diagnostic_error", "background", 3.0),
     ("diagnostic_warning", "background", 3.0),
     ("diagnostic_info", "background", 3.0),
+    # the diff view's rows and word highlights carry the editor's text colours
+    ("foreground", "diff_added_background", 4.5),
+    ("foreground", "diff_removed_background", 4.5),
+    ("foreground", "diff_added_word", 4.5),
+    ("foreground", "diff_removed_word", 4.5),
+    ("foreground", "diff_filler", 4.5),
+    ("foreground", "diff_hunk_background", 4.5),
 ]
 
 
@@ -148,3 +155,18 @@ def test_light_theme_reaches_the_terminal_and_the_markdown_preview() -> None:
     css = theme_vars(light)
     assert css["dark"] is False
     assert css["--u3k-bg"] == "#ffffff" and css["--u3k-link"] == "#0969da"
+
+
+@pytest.mark.parametrize("name", ["untitled-dark", "untitled-light"])
+def test_syntax_colours_stay_readable_in_the_diff_view(name: str) -> None:
+    """The diff page draws syntax colours over the added / removed rows and words."""
+    t = load_theme(THEMES_DIR / f"{name}.jsonc")
+    for key in (
+        "diff_added_background",
+        "diff_removed_background",
+        "diff_added_word",
+        "diff_removed_word",
+    ):
+        bg = t.color(key)
+        low = {s: round(contrast(st.fg, bg), 2) for s, st in t.scopes.items() if st.fg}
+        assert {s: r for s, r in low.items() if r < 3.0} == {}, key
