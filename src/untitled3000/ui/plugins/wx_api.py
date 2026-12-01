@@ -888,8 +888,11 @@ class PluginRuntime(api.PluginContext):
         mode: api.PreviewMode = "toggle",
         factory: api.PreviewFactory,
         debounce_ms: int = 300,
-    ) -> Disposable:
-        from untitled3000.ui.plugins.previews import make_provider
+        content: str | None = None,
+        applies: api.PreviewCondition | None = None,
+        preview_only: Sequence[str] | None = None,
+    ) -> api.PreviewProvider:
+        from untitled3000.ui.plugins.previews import ProviderHandle, make_provider
 
         if self.stopped:
             raise RuntimeError("the plugin has stopped")
@@ -904,8 +907,13 @@ class PluginRuntime(api.PluginContext):
             mode=mode,
             factory=factory,
             debounce_ms=debounce_ms,
+            content=content,
+            applies=applies,
+            preview_only=preview_only,
         )
-        return self.subscriptions.add(self.host.app.previews.add(provider))
+        handle = ProviderHandle(provider, self.host.app.previews.add(provider))
+        self.subscriptions.add(handle)
+        return handle
 
     def tab_toolbar(
         self,

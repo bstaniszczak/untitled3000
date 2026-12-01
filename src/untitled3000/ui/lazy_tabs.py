@@ -24,6 +24,8 @@ Rules (docs/dev/sessions.md):
   anything that asks about unsaved changes first calls :meth:`LazyTabs.realize_dirty`, so
   such text is never closed or skipped silently. Session capture writes a placeholder's
   state (and text) back unchanged, under a buffer id that is unique in this process.
+* **Preview-only tabs** (``ViewState.preview_only``, Plugin API 1.3.0) are realised
+  without reading the file (a stat only), whether or not their provider is there yet.
 * **A file that vanished** drops its placeholder: a background existence check after the
   restore, or the failed read on activation (an unreachable location keeps the tab).
 """
@@ -226,6 +228,7 @@ class LazyTabs:
             return
         ph.loading = True
         frame = self.frame
+        only = ph.state.preview_only
 
         def done(loaded: LoadedText | None) -> None:
             ph.loading = False
@@ -247,6 +250,7 @@ class LazyTabs:
                         select=False,
                         then=self._then(ph),
                         place=lambda build: self._swap(ph, build),
+                        preview_only=only,
                     )
             finally:
                 _run_all(settled)
@@ -266,7 +270,7 @@ class LazyTabs:
             finally:
                 _run_all(settled)
 
-        frame.read_file_async(path, done, failed)
+        frame.read_file_async(path, done, failed, text=only is None)
 
     def _then(self, ph: TabPlaceholder) -> Callable[[EditorView], None]:
         from untitled3000.ui.workspace import apply_view_state

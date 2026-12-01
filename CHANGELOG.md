@@ -13,6 +13,55 @@ minor versions may still change settings, commands and the plugin API.
   `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
   with `args`, e.g. `{"direction": "left"}` or `{"group": 0}`.
+- **Plugin API 1.3.0 — the layout of a tab's preview** (additive; `api/previews.py`,
+  re-exported):
+  - `PluginContext.preview_provider(...)` now returns `PreviewProvider` (a `Disposable`
+    subclass, so `dispose()` works as before) with `id: str`,
+    `state(view: View) -> PreviewLayoutState | None`, `show(view: View, *, layout:
+    PreviewLayout | None = None) -> bool` (expands an `always` preview; never takes the
+    focus; a bad `layout` raises `ValueError`) and `hide(view: View) -> bool`; None /
+    False for a tab whose preview is not this provider's.
+  - `PreviewLayoutState(provider: str, mode: PreviewMode, layout: PreviewLayout, shown:
+    PreviewShown, collapsed: bool, editor_visible: bool, preview_visible: bool,
+    preview_only: bool = False)` (frozen); `PreviewLayout = Literal["tabs", "split"]`,
+    `PreviewShown = Literal["edit", "preview"]`.
+  - `PreviewSession.layout_changed(state: PreviewLayoutState)` — the tab's layout changed
+    (the user's keys, menu or bar, or the plugin's `show` / `hide`; not a drag of the
+    divider), after `shown()` / `hidden()`.
+- **Plugin API 1.3.0 — content conditions for preview providers** (additive):
+  `PluginContext.preview_provider(..., content: str | None = None, applies:
+  PreviewCondition | None = None)` — `content` is a regular expression (`re.MULTILINE`,
+  ≤ 1000 characters) searched in the first 64 KB of the tab's text; `applies(view: View)
+  -> bool` is called on the GUI thread (keep it under a millisecond; an exception counts
+  as False, logged once). Both must hold, on top of `syntaxes` / `globs`; checked when the
+  tab opens, after each save and 500 ms after the last edit. `PreviewCondition =
+  Callable[[View], bool]`. *View: Choose Preview…* lists only the previews whose
+  conditions hold.
+- **Preview-only tabs**: a plugin can show some files only as its preview (a waveform, a
+  model, a binary file) — the file is never loaded into the editor, however big; the tab
+  keeps its title, path, place in the session and *Reveal in Sidebar*, is never modified
+  or saved. **File: Reopen as Text** (`file.reopen_as_text`) opens such a file in the
+  editor instead; a tab whose plugin is not running says so and offers *Open as Text*.
+- **Plugin API 1.3.0 — preview-only tabs** (additive):
+  `PluginContext.preview_provider(..., preview_only: Sequence[str] | None = None)` —
+  globs (as `globs`) of files opened as this provider's preview alone (`view.text()` is
+  `""`, `view.path` the file; the layout commands do nothing; `PreviewProvider.hide`
+  returns False); with neither `syntaxes` nor `globs` the provider applies to those files
+  only. `PreviewSession.file_changed(view: View)` — a preview-only tab's file changed on
+  disk or was reloaded. `PreviewLayoutState.preview_only` is true for such tabs.
+- **Plugin API 1.3.0 — visibility of plugin pages** (additive): `WebSurface.on_visible(
+  handler: Callable[[bool], None]) -> Disposable` — called on the GUI thread when the page
+  becomes visible or hidden (a pane shown / hidden, behind another dock tab or its window
+  minimised; a preview's tab switched, the preview collapsed or on *Edit*; a dialog
+  closed), once the change has settled; added to `ctx.subscriptions`.
+
+### Changed
+- Plugin API: `WebSurface.visible` is now false for a pane whose window is minimised or
+  that is hidden behind another tab of its dock, and for a preview whose tab is in the
+  background (it was true there).
+- Session format: a tab in `session.json` may carry `"preview_only": "<plugin>.<provider
+  id>"` (a preview-only tab; written only for those, older sessions read as before, older
+  editors open the file as text).
 
 ### Fixed
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was

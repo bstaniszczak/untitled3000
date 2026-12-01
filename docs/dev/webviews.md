@@ -227,6 +227,17 @@ hand-back; None in dialogs).
   `PreviewSurface` keeps the state in the tab's preview state (saved with the tab,
   `ViewState.preview`), not in `misc.web_panes`. Theme pushes come from the tab's
   `configure`; the key hand-back is the same as for panes.
+- **Visibility** (API 1.3.0, `WebSurface.visible` / `on_visible`): a pane is visible while
+  AUI shows it, its `WebPage` is on screen (`IsShownOnScreen`: not hidden behind another
+  tab of its dock) and its window is not minimised — in any window; a tab's preview while
+  its session is shown (not collapsed / on *Edit*), its tab is the selected one of its
+  group (`PagePreview.tab_shown`) and the window is not minimised; a dialog until it
+  closes. What may change it — `frame.ext.on_layout_change` (pane toggles, layouts),
+  `EVT_SHOW` of the page (and of the preview's tab, switched by the notebook),
+  `EVT_ICONIZE` of the window, a preview shown / hidden — calls
+  `_Base._visibility_changed`, which posts one `post_latest` check per surface; the
+  handlers hear only a real change (the value when the first handler was added is the
+  starting point), each guarded (an exception goes to the Plugins log).
 
   - **Declared panes** (`contributes.panes`, `PaneContribution` in
     `core/plugin_manifest.py`): while the plugin contributes, `PluginHost.menu_contributions`
@@ -245,7 +256,8 @@ hand-back; None in dialogs).
   `concurrent.futures.Future` (`await dialog` wraps it for asyncio; `then(fn)` calls back on
   the GUI thread). `u3k.close(result)`, Escape (page or dialog), the close button and the
   plugin stopping finish it (the last three with None); the dialog is destroyed after the
-  message handler unwinds. macOS: the disabler also begins a modal session on the event
+  message handler unwinds. On close the visibility handlers hear `False` at once. macOS:
+  the disabler also begins a modal session on the event
   loop that is active when it is made and ends it there; `modal_disabler` gives it the
   app's main loop (none outside `MainLoop`, i.e. in tests: no session). A dialog opened
   during a short-lived nested loop (a synchronous script call while a web view is built, a

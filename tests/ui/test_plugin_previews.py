@@ -217,6 +217,202 @@ def test_always_provider_splits_below_and_collapses(
     assert _saved(u3k, p)["collapsed"] is False
 
 
+def test_plugin_reads_and_changes_the_layout_and_hears_the_user(
+    u3k: Any, previewdemo: Any, tmp_path: Path
+) -> None:
+    from untitled3000 import api
+
+    p = tmp_path / "s.demob"
+    p.write_text("select 1\n", encoding="utf-8")
+    view = _open(u3k, p)
+    page = view.page
+    sp = page.splitter
+    assert pump(lambda: sp.IsSplit(), timeout=10)
+    panel = previewdemo.PROVIDERS["panel"]
+    rt = u3k.app.plugins.records["previewdemo"].runtime
+    pv = rt.view(view)
+    state = panel.state(pv)
+    assert state == api.PreviewLayoutState(
+        "previewdemo.panel", "always", "split", "edit", False, True, True
+    )
+    assert previewdemo.PROVIDERS["outline"].state(pv) is None  # not its tab
+    # the user collapses it: the session hears the new layout
+    assert u3k.run_command("view.toggle_preview_panel")
+    changed = _calls(previewdemo, "panel.layout_changed")
+    assert [s.collapsed for s in changed] == [True]
+    assert panel.state(pv).collapsed and not panel.state(pv).preview_visible
+    # the plugin expands it (e.g. a query ran): no focus taken, the session hears it too
+    assert panel.show(pv)
+    assert sp.IsSplit() and not page.previews.state.collapsed
+    assert [s.collapsed for s in _calls(previewdemo, "panel.layout_changed")] == [True, False]
+    assert panel.hide(pv) and not sp.IsSplit()
+    assert _saved(u3k, p)["collapsed"] is True
+
+    # a toggle provider: show with a layout, hide back to the editor
+    q = tmp_path / "s.demo"
+    q.write_text("x\n", encoding="utf-8")
+    other = _open(u3k, q)
+    outline = previewdemo.PROVIDERS["outline"]
+    ov = rt.view(other)
+    assert outline.state(ov).layout == "tabs" and not outline.state(ov).preview_visible
+    assert outline.show(ov, layout="split")
+    assert other.page.splitter.IsSplit() and outline.state(ov).editor_visible
+    assert outline.hide(ov)
+    s = outline.state(ov)
+    assert (s.layout, s.shown, s.preview_visible) == ("tabs", "edit", False)
+    # the first show made the session: it hears that change too (after the factory)
+    changes = _calls(previewdemo, "outline.layout_changed")
+    assert [x.layout for x in changes] == ["split", "tabs"]
+
+
+def test_content_condition_brings_the_preview_with_the_text(
+    u3k: Any, previewdemo: Any, tmp_path: Path
+) -> None:
+    p = tmp_path / "part.py"
+    p.write_text("x = 1\n", encoding="utf-8")
+    view = _open(u3k, p)
+    page = view.page
+    pump(lambda: False, timeout=0.3)
+    previews: Any = page.previews  # (not narrowed: it changes below)
+    assert previews.provider is None and page.md_bar is None
+
+    def bar_shown() -> bool:
+        bar: Any = page.md_bar
+        return bar is not None and bar.IsShown()
+
+    messages: list[str] = []
+    real = u3k.set_status_message
+    u3k.set_status_message = lambda m, *a, **k: (messages.append(m), real(m, *a, **k))
+    try:
+        u3k.run_command("view.toggle_preview")  # no provider applies: today's message
+    finally:
+        u3k.set_status_message = real
+    assert "No preview for this tab" in messages
+    # an edit that qualifies: the provider comes once typing pauses
+    view.GotoPos(0)
+    view.AddText("import democad\n")
+    assert pump(lambda: previews.provider is not None, timeout=5)
+    provider: Any = previews.provider
+    assert provider.key == "previewdemo.cad"
+    assert pump(lambda: bar_shown(), timeout=5)
+    assert u3k.run_command("view.toggle_preview")
+    assert _calls(previewdemo, "cad.factory") == [view.buffer.id]
+    assert u3k.run_command("view.toggle_preview_layout")  # typing next to it
+    # the plugin's own condition (applies) says no: the preview goes
+    view.GotoPos(0)
+    view.AddText("# nocad\n")
+    assert pump(lambda: previews.provider is None, timeout=5)
+    assert _calls(previewdemo, "cad.dispose") == [None]
+    assert view.IsShown() and not bar_shown()
+    # saved without the import: still none after the save
+    view.SetText("print(1)\n")
+    assert u3k.save_view(view)
+    pump(lambda: False, timeout=0.7)
+    assert previews.provider is None
+
+
+def test_preview_only_tab_never_loads_the_text(u3k: Any, previewdemo: Any, tmp_path: Path) -> None:
+    from untitled3000 import api
+
+    p = tmp_path / "run.wave"
+    p.write_text("signal 1\n", encoding="utf-8")
+    view = _open(u3k, p)
+    page = view.page
+    assert view.buffer.preview_only == "previewdemo.wave"
+    assert view.GetLength() == 0 and view.GetReadOnly()  # never read into the editor
+    assert pump(lambda: page.previews.content is not None, timeout=10)
+    assert _calls(previewdemo, "wave.read") == ["signal 1\n"]  # the plugin reads it
+    web = page.previews.content.web
+    assert web.IsShown() and not view.IsShown() and not page.md_bar.IsShown()
+    rt = u3k.app.plugins.records["previewdemo"].runtime
+    state = previewdemo.PROVIDERS["wave"].state(rt.view(view))
+    assert state.preview_only and state.preview_visible and not state.editor_visible
+    assert not previewdemo.PROVIDERS["wave"].hide(rt.view(view))  # no editor to go back to
+    # the layout commands do nothing; saving writes nothing; never dirty
+    for cmd in ("view.toggle_preview", "view.toggle_preview_layout", "view.toggle_preview_panel"):
+        assert u3k.run_command(cmd)
+    assert web.IsShown() and not view.IsShown()
+    assert u3k.save_view(view) and p.read_text(encoding="utf-8") == "signal 1\n"
+    assert not view.dirty
+    # the file changes on disk: the session hears it, the editor stays empty
+    p.write_text("signal 2\n", encoding="utf-8")
+    u3k.reload_view(view)
+    assert _calls(previewdemo, "wave.file_changed") == ["signal 2\n"]
+    from untitled3000.core.watch import Changed
+
+    p.write_text("signal 3\n", encoding="utf-8")
+    st = p.stat()
+    u3k.handle_disk_event(Changed(p, st.st_mtime_ns, st.st_size))  # what the watcher sends
+    u3k.handle_disk_event(Changed(p, st.st_mtime_ns, st.st_size))  # the same state: once
+    assert _calls(previewdemo, "wave.file_changed") == ["signal 2\n", "signal 3\n"]
+    assert view.GetLength() == 0
+    # the session keeps it as a preview-only tab
+    assert _tab_state(u3k, p).preview_only == "previewdemo.wave"
+    # opening it again: the same tab
+    u3k.open_file(p)
+    pump(lambda: False, timeout=0.2)
+    assert [v for v in u3k.views() if v.buffer.path == p.resolve()] == [view]
+    # Reopen as Text: the editor, in the same place
+    idx = u3k.page_index(view)
+    assert u3k.run_command("file.reopen_as_text")
+    assert pump(lambda: not view, timeout=5)
+    text_view = u3k.find_view(p.resolve())
+    assert text_view is not None and text_view.buffer.preview_only is None
+    assert text_view.GetText().splitlines() == ["signal 3"]
+    assert u3k.page_index(text_view) == idx
+    assert _tab_state(u3k, p).preview_only is None
+    assert isinstance(state, api.PreviewLayoutState)
+
+
+def test_preview_only_tab_restored_before_its_plugin_waits_for_it(
+    u3k: Any, previewdemo: Any, tmp_path: Path
+) -> None:
+    host = u3k.app.plugins
+    host.deactivate("previewdemo")
+    root = normalize_path(tmp_path / "proj")
+    root.mkdir()
+    p = root / "big.wave"
+    p.write_bytes(b"\x00\x01binary\xff" * 1000)  # binary: never opened as text
+    state = ViewState(path=p, display_name=p.name, preview_only="previewdemo.wave")
+    session = Session(project_root=root, groups=[GroupState([state], 0)], sidebar=SidebarState())
+    u3k.app.sessions.save(session, {}, {})
+    u3k.workspace.load(root)
+    wait_project(u3k)
+    wait_tabs(u3k)
+    assert pump(lambda: u3k.find_view(p) is not None, timeout=10)
+    view = u3k.find_view(p)
+    page = view.page
+    assert view.GetLength() == 0 and page.previews.provider is None
+    missing = page.previews._missing
+    assert missing is not None and missing.IsShown() and not view.IsShown()
+    assert "previewdemo" in missing.text.GetLabel()
+    assert _tab_state(u3k, p).preview_only == "previewdemo.wave"  # kept as it was
+    assert host.activate("previewdemo")
+    assert pump(lambda: page.previews.content is not None, timeout=10)
+    assert not missing.IsShown() and page.previews.content.web.IsShown()
+
+
+def test_preview_surface_visibility_follows_its_tab(
+    u3k: Any, previewdemo: Any, tmp_path: Path
+) -> None:
+    p = tmp_path / "v.demob"
+    p.write_text("v\n", encoding="utf-8")
+    view = _open(u3k, p)
+    assert pump(lambda: view.page.splitter.IsSplit(), timeout=10)
+    surface = previewdemo.SURFACES[f"panel:{view.buffer.id}"]
+    assert surface.visible
+    heard: list[bool] = []
+    surface.on_visible(heard.append)
+    other = tmp_path / "other.txt"
+    other.write_text("x\n", encoding="utf-8")
+    _open(u3k, other)  # another tab in front: the preview is not on screen
+    assert pump(lambda: heard == [False], timeout=5) and not surface.visible
+    u3k.focus_view(view)
+    assert pump(lambda: heard == [False, True], timeout=5) and surface.visible
+    assert u3k.run_command("view.toggle_preview_panel")  # collapsed
+    assert pump(lambda: heard == [False, True, False], timeout=5)
+
+
 def test_always_provider_waits_for_a_background_tab(
     u3k: Any, previewdemo: Any, tmp_path: Path
 ) -> None:

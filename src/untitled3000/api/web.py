@@ -89,7 +89,18 @@ class WebSurface(abc.ABC):
     @property
     @abc.abstractmethod
     def visible(self) -> bool:
-        """Shown in some window (a pane may be hidden; a dialog is visible until closed)."""
+        """On screen in some window: a pane that is shown (not closed, not hidden behind
+        another tab of its dock, its window not minimised); a tab's preview that is shown
+        in the selected tab of its group; a dialog until it closes. (Before API 1.3.0 a
+        pane counted as visible in a minimised window, a preview while its tab was in the
+        background.)"""
+
+    @abc.abstractmethod
+    def on_visible(self, handler: Callable[[bool], None]) -> Disposable:
+        """``handler(visible)`` each time :attr:`visible` changes (on the GUI thread, once
+        the change has settled — at most once per event-loop turn): stop pushing data to a
+        page nobody sees and catch up when it is shown again. Added to the plugin's
+        subscriptions; ``dispose()`` removes the handler. Added in API 1.3.0."""
 
 
 class WebDialog(WebSurface):

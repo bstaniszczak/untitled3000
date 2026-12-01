@@ -69,12 +69,17 @@ from untitled3000.core.disposable import Disposable
 # -- API 1.2: groups
 from .groups import GroupDirection, TabGroup
 
-# -- API 1.2: previews
+# -- API 1.2: previews (1.3: layout state, content conditions, preview-only tabs)
 from .previews import (
+    PreviewCondition,
     PreviewFactory,
+    PreviewLayout,
+    PreviewLayoutState,
     PreviewMode,
     PreviewPlacement,
+    PreviewProvider,
     PreviewSession,
+    PreviewShown,
     TabToolbar,
     ToolbarButton,
     ToolbarChoice,
@@ -118,10 +123,15 @@ __all__ = [
     "Logger",
     "PanePlacement",
     "PluginContext",
+    "PreviewCondition",
     "PreviewFactory",
+    "PreviewLayout",
+    "PreviewLayoutState",
     "PreviewMode",
     "PreviewPlacement",
+    "PreviewProvider",
     "PreviewSession",
+    "PreviewShown",
     "QuickItem",
     "Region",
     "SaveParticipant",
@@ -1073,12 +1083,16 @@ class PluginContext(abc.ABC):
         mode: PreviewMode = "toggle",
         factory: PreviewFactory,
         debounce_ms: int = 300,
-    ) -> Disposable:
+        content: str | None = None,
+        applies: PreviewCondition | None = None,
+        preview_only: Sequence[str] | None = None,
+    ) -> PreviewProvider:
         """A **preview** of the tabs it applies to, shown next to the editor (``placement``
         ``"side"``) or below it (``"bottom"``) — like the editor's Markdown preview: a page
         of your plugin (``entry``, inside ``web/``) in each tab. Added to the plugin's
         subscriptions (the previews go when the plugin stops; each tab keeps its layout for
-        when it comes back). Added in API 1.2.0.
+        when it comes back). Added in API 1.2.0; returns a :class:`PreviewProvider` since
+        1.3.0 (a :class:`Disposable` before — ``dispose()`` works as it did).
 
         * ``provider_id``: lower case letters, digits and ``_``, unique among your
           providers; its key is ``<plugin name>.<provider_id>``. ``title``: the bar's tab
@@ -1098,6 +1112,28 @@ class PluginContext(abc.ABC):
           ``caret_moved``, ``shown``, ``hidden``, ``dispose``.
         * When several providers apply to a tab it shows the one the user chose
           (*View: Choose Preview…*), else the editor's own first, then by plugin name.
+        * **Content conditions** (API 1.3.0) — only tabs whose text qualifies, on top of
+          ``syntaxes`` / ``globs``: ``content``, a regular expression (``re.MULTILINE``)
+          searched in the first 64 KB of the text, and / or ``applies(view) -> bool``
+          (called on the GUI thread: keep it well under a millisecond, look at the start
+          of the text only). Both given: both must hold; an exception counts as False
+          (logged once). They are checked when a tab is opened (or the provider is
+          added), after each save and 500 ms after the last edit — never for a tab the
+          selectors already rule out; the bar comes and goes with the answer.
+        * **Preview-only tabs** (API 1.3.0) — ``preview_only``: globs (as ``globs``) of
+          the files your preview *is* the tab of (a waveform, a binary model). Opening one
+          never reads it into the editor — any size, binary too: the tab shows your preview
+          alone, ``view.text()`` is ``""`` and ``view.path`` the file (read it yourself,
+          off the GUI thread with :meth:`run_async`); it keeps its title, path, session
+          entry, *Reveal in Sidebar* and closes as usual, is never dirty and never saved;
+          the layout commands do nothing there. :meth:`PreviewSession.file_changed` tells
+          you when the file changes on disk. *File: Reopen as Text* opens it in the editor
+          instead (your provider then applies to it as to any tab its selectors match —
+          the ``preview_only`` files included). With ``preview_only`` and neither
+          ``syntaxes`` nor ``globs`` the provider applies to those files only. Content
+          conditions are not checked for them. The session remembers such a tab: restored
+          while your plugin is not running yet, it waits for it; a file opened before your
+          plugin runs opens as text (activate ``on_startup`` to have it from the start).
         * Bad arguments raise ``TypeError`` / ``ValueError``.
         """
 

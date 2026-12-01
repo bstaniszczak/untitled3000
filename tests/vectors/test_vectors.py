@@ -1140,7 +1140,14 @@ def previews_arguments(inp: dict[str, Any]) -> Any:
     from untitled3000.core import previews
 
     check = inp["check"]
-    if check not in ("valid_provider_id", "check_debounce", "check_placement", "check_mode"):
+    if check not in (
+        "valid_provider_id",
+        "check_debounce",
+        "check_placement",
+        "check_mode",
+        "check_layout",
+        "valid_provider_key",
+    ):
         raise AssertionError(f"unknown check {check}")
     try:
         return getattr(previews, check)(inp["value"])
@@ -1148,6 +1155,33 @@ def previews_arguments(inp: dict[str, Any]) -> Any:
         return {"error": "type"}
     except ValueError:
         return {"error": "value"}
+
+
+def previews_layout_info(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.previews import layout_info
+
+    state = _preview_state(inp["state"])
+    return layout_info(state, inp["mode"], inp["default"], only=inp["only"])
+
+
+def previews_content(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import previews
+
+    op = inp["op"]
+    if op == "check":
+        try:
+            previews.check_content(inp["value"])
+        except TypeError:
+            return {"error": "type"}
+        except ValueError:
+            return {"error": "value"}
+        return True
+    limit = inp["limit"] if inp["limit"] is not None else previews.CONTENT_SCAN_BYTES
+    head = previews.head_text(inp["text"].encode("utf-8"), limit)
+    if op == "head":
+        return head
+    pattern = previews.check_content(inp["pattern"])
+    return previews.content_matches(pattern, head)
 
 
 # ------------------------------------------------------------------------------ webview
@@ -1584,6 +1618,8 @@ ADAPTERS: dict[str, Adapter] = {
     "previews/sash": previews_sash,
     "previews/choose": previews_choose,
     "previews/arguments": previews_arguments,
+    "previews/layout_info": previews_layout_info,
+    "previews/content": previews_content,
     "webview/asset_path": _webview_call("asset_path"),
     "webview/entry_path": _webview_call("entry_path"),
     "webview/uri_path": _webview_call("uri_path"),

@@ -6,6 +6,11 @@ only.
   answers each message with an ``echo``.
 * ``previewdemo.panel`` — ``*.demob`` files, ``placement="bottom"``, ``mode="always"``,
   ``debounce_ms=50``.
+* ``previewdemo.cad`` (API 1.3.0 content conditions) — ``*.py`` files that import
+  ``democad`` near the top (``content``) and do not say ``nocad`` in their first line
+  (``applies``).
+* ``previewdemo.wave`` (API 1.3.0 preview-only tabs) — ``*.wave`` files open as its
+  preview alone; the session reads the file itself and hears ``file_changed``.
 * the tab toolbar ``previewdemo.bar`` on both: a label, a choice, a Run button (enabled while
   the context key ``previewdemo.ready`` is true) and a toggle.
 
@@ -24,6 +29,7 @@ FLAGS: dict[int, bool] = {}  # view id -> the toggle's state
 CHOSEN: list[tuple[int, str]] = []  # (view id, connection)
 SURFACES: dict[str, Any] = {}
 BAR: dict[str, Any] = {}
+PROVIDERS: dict[str, Any] = {}  # name -> the api.PreviewProvider handle (API 1.3.0)
 
 
 class Session(api.PreviewSession):
@@ -56,12 +62,19 @@ class Session(api.PreviewSession):
     def hidden(self) -> None:
         CALLS.append((f"{self.name}.hidden", None))
 
+    def layout_changed(self, state: api.PreviewLayoutState) -> None:
+        CALLS.append((f"{self.name}.layout_changed", state))
+
+    def file_changed(self, view: api.View) -> None:
+        path = view.path
+        CALLS.append((f"{self.name}.file_changed", path.read_text() if path else None))
+
     def dispose(self) -> None:
         CALLS.append((f"{self.name}.dispose", None))
 
 
 def activate(ctx: api.PluginContext) -> None:
-    ctx.preview_provider(
+    PROVIDERS["outline"] = ctx.preview_provider(
         "outline",
         title="Outline",
         globs=["*.demo"],
@@ -69,7 +82,7 @@ def activate(ctx: api.PluginContext) -> None:
         mode="toggle",
         factory=lambda view, surface: Session("outline", view, surface),
     )
-    ctx.preview_provider(
+    PROVIDERS["panel"] = ctx.preview_provider(
         "panel",
         title="Panel",
         globs=["*.demob"],
@@ -77,6 +90,29 @@ def activate(ctx: api.PluginContext) -> None:
         mode="always",
         debounce_ms=50,
         factory=lambda view, surface: Session("panel", view, surface),
+    )
+
+    def not_opted_out(view: api.View) -> bool:
+        first = view.substr(api.Region(0, min(view.length(), 200))).split("\n", 1)[0]
+        return "nocad" not in first
+
+    PROVIDERS["cad"] = ctx.preview_provider(
+        "cad",
+        title="Model",
+        globs=["*.py"],
+        content=r"^\s*(import|from)\s+democad\b",
+        applies=not_opted_out,
+        factory=lambda view, surface: Session("cad", view, surface),
+    )
+
+    def wave(view: api.View, surface: api.WebSurface) -> Session:
+        session = Session("wave", view, surface)
+        path = view.path
+        CALLS.append(("wave.read", path.read_text() if path else None))
+        return session
+
+    PROVIDERS["wave"] = ctx.preview_provider(
+        "wave", title="Waves", preview_only=["*.wave"], factory=wave
     )
 
     def connections(view: api.View) -> list[str]:

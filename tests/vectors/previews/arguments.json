@@ -1,5 +1,5 @@
 {
-  "description": "Argument checks of ctx.preview_provider / ctx.tab_toolbar. check valid_provider_id → bool (1-64 of a-z 0-9 _); check_debounce → the value, or {error: type} (not an int; bool refused) / {error: value} (outside 0..10000); check_placement (side | bottom) and check_mode (toggle | always) → the value or {error: value}.",
+  "description": "Argument checks of ctx.preview_provider / ctx.tab_toolbar. check valid_provider_id → bool (1-64 of a-z 0-9 _); check_debounce → the value, or {error: type} (not an int; bool refused) / {error: value} (outside 0..10000); check_placement (side | bottom) and check_mode (toggle | always) → the value or {error: value}. check_layout (API 1.3.0) → null / tabs / split, or {error: value}; valid_provider_key (API 1.3.0: a key a session may name, markdown or <plugin>.<id>) → bool.",
   "cases": [
     {
       "id": "id_ok",
@@ -180,6 +180,88 @@
       "expected": {
         "error": "value"
       }
+    },
+    {
+      "id": "layout_none",
+      "input": {
+        "check": "check_layout",
+        "value": null
+      },
+      "expected": null
+    },
+    {
+      "id": "layout_tabs",
+      "input": {
+        "check": "check_layout",
+        "value": "tabs"
+      },
+      "expected": "tabs"
+    },
+    {
+      "id": "layout_split",
+      "input": {
+        "check": "check_layout",
+        "value": "split"
+      },
+      "expected": "split"
+    },
+    {
+      "id": "layout_bad",
+      "input": {
+        "check": "check_layout",
+        "value": "side"
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "key_markdown",
+      "input": {
+        "check": "valid_provider_key",
+        "value": "markdown"
+      },
+      "expected": true
+    },
+    {
+      "id": "key_plugin",
+      "input": {
+        "check": "valid_provider_key",
+        "value": "vcd_view.wave"
+      },
+      "expected": true
+    },
+    {
+      "id": "key_upper",
+      "input": {
+        "check": "valid_provider_key",
+        "value": "Vcd.wave"
+      },
+      "expected": false
+    },
+    {
+      "id": "key_space",
+      "input": {
+        "check": "valid_provider_key",
+        "value": "a b"
+      },
+      "expected": false
+    },
+    {
+      "id": "key_not_str",
+      "input": {
+        "check": "valid_provider_key",
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "id": "key_too_long",
+      "input": {
+        "check": "valid_provider_key",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expected": false
     }
   ]
 }
