@@ -283,9 +283,9 @@ class LspFeatures:
         if view.hover_bound:
             return
         view.hover_bound = True
-        view.SetMouseDwellTime(
-            int(self.frame.app.settings.get("lsp.hover_delay_ms", 500) or 0) or stc.STC_TIME_FOREVER
-        )
+        delay = int(self.frame.app.settings.get("lsp.hover_delay_ms", 500) or 0)
+        if delay:
+            view.acquire_dwell("lsp", delay)
         view.Bind(stc.EVT_STC_DWELLSTART, self._on_dwell_start)
         view.Bind(stc.EVT_STC_DWELLEND, self._on_dwell_end)
         view.Bind(wx.EVT_KILL_FOCUS, self._on_kill_focus)
@@ -295,7 +295,7 @@ class LspFeatures:
         if not view or not view.hover_bound:
             return
         view.hover_bound = False
-        view.SetMouseDwellTime(stc.STC_TIME_FOREVER)
+        view.release_dwell("lsp")
         view.Unbind(stc.EVT_STC_DWELLSTART, handler=self._on_dwell_start)
         view.Unbind(stc.EVT_STC_DWELLEND, handler=self._on_dwell_end)
         view.Unbind(wx.EVT_KILL_FOCUS, handler=self._on_kill_focus)

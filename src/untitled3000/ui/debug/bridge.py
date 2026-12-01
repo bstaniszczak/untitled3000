@@ -100,7 +100,7 @@ class _ViewHook:
     on_dwell_start: Callable[[stc.StyledTextEvent], None]
     on_dwell_end: Callable[[stc.StyledTextEvent], None]
     icon_size: int = 0  # size the markers were defined for (0: not yet)
-    dwell_set: bool = False  # we set the mouse dwell time (no language server did)
+    dwell_set: bool = False  # the view holds the "debug" mouse dwell (View.acquire_dwell)
 
 
 type _Waiter = tuple[Callable[[int], None], Callable[[BaseException], None]]
@@ -395,6 +395,7 @@ class DebugBridge:
         view.debug_doc = None
         if not view:
             return
+        view.release_dwell("debug")
         view.Unbind(stc.EVT_STC_MODIFIED, handler=hook.on_modified)
         view.Unbind(stc.EVT_STC_MARGINCLICK, handler=hook.on_margin)
         view.Unbind(stc.EVT_STC_MARGIN_RIGHT_CLICK, handler=hook.on_margin_menu)
@@ -1820,18 +1821,17 @@ class DebugBridge:
         hook: _ViewHook | None = view.debug_doc
         if hook is None or not view or not self.setting("hover", True):
             return
-        if view.GetMouseDwellTime() == stc.STC_TIME_FOREVER:
-            delay = int(self.app.settings.get("lsp.hover_delay_ms", 500) or 500)
-            view.SetMouseDwellTime(delay)
-            hook.dwell_set = True
+        delay = int(self.app.settings.get("lsp.hover_delay_ms", 500) or 500)
+        view.acquire_dwell("debug", delay)
+        hook.dwell_set = True
 
     def _release_dwell(self) -> None:
-        for v in self.frame.views():
+        for v in self.frame.all_views():
             hook: _ViewHook | None = v.debug_doc
             if hook is not None and hook.dwell_set:
                 hook.dwell_set = False
-                if v.lsp_doc is None:
-                    v.SetMouseDwellTime(stc.STC_TIME_FOREVER)
+                if v:
+                    v.release_dwell("debug")
 
     def _hover_start(self, view: EditorView, pos: int) -> None:
         self._hover_gen += 1
@@ -1846,8 +1846,8 @@ class DebugBridge:
         gen = self._hover_gen
 
         def ok(r: EvaluateResult) -> None:
-            if gen != self._hover_gen or not view or self.frame.active_view() is not view:
-                log.debug("debug hover of %r dropped: the mouse moved on or the tab changed", text)
+            if gen != self._hover_gen or not view or not view.IsShownOnScreen():
+                log.debug("debug hover of %r dropped: mouse moved on / view hidden", text)
                 return
             value = r.result if len(r.result) <= HOVER_MAX else r.result[:HOVER_MAX] + "…"
             tip = f"{text} = {value}"

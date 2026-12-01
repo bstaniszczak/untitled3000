@@ -499,6 +499,9 @@ def test_resting_the_mouse_on_a_name_shows_its_value(u3k, tmp_path: Path, monkey
     dbg = _start(u3k)
     assert pump(lambda: dbg.stopped and dbg.exec_mark is not None and dbg.exec_mark[1] == 2)
     assert view.GetMouseDwellTime() != stc.STC_TIME_FOREVER  # dwell events are on
+    # the language server lets go of the tab (a restart): the debugger still holds the dwell
+    u3k.lsp.features.unbind_hover(view)
+    assert view.holds_dwell("debug") and view.GetMouseDwellTime() != stc.STC_TIME_FOREVER
     shown: list[str] = []
     real_show = tips.show
 
@@ -519,6 +522,22 @@ def test_resting_the_mouse_on_a_name_shows_its_value(u3k, tmp_path: Path, monkey
     assert not view.CallTipActive()
     assert u3k.run_command("debug.stop")
     assert pump(lambda: dbg.sstate == "terminated", timeout=TIMEOUT)
+    assert not view.holds_dwell("debug")  # the session ended: nobody holds the dwell
+    assert view.GetMouseDwellTime() == stc.STC_TIME_FOREVER
+
+
+def test_dwell_time_is_the_smallest_of_its_holders(u3k, tmp_path: Path) -> None:
+    view = _open(u3k, _project(u3k, tmp_path, {"a.txt": "x"}) / "a.txt")
+    forever = stc.STC_TIME_FOREVER
+    assert view.GetMouseDwellTime() == forever
+    view.acquire_dwell("lsp", 500)
+    view.acquire_dwell("debug", 300)
+    assert view.GetMouseDwellTime() == 300
+    view.release_dwell("debug")
+    assert view.GetMouseDwellTime() == 500
+    view.release_dwell("debug")  # twice: harmless
+    view.release_dwell("lsp")
+    assert view.GetMouseDwellTime() == forever
 
 
 LOOP_SUM = """\
