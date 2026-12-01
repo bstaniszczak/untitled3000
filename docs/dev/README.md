@@ -18,6 +18,7 @@ uv run python tools/gen_docs.py           # regenerate docs/user/reference/*
 uv run python tools/gen_preview_css.py    # regenerate data/preview/pygments.css
 uv run python tools/gen_screenshots.py    # regenerate docs/user/images/* (by hand, Windows)
 uv run python bench/startup.py            # cold start budget (1.5 s)
+uv run python bench/startup.py 3 --session 30  # restored 30-tab session (editable_ms)
 uv run python bench/keystroke.py 1        # keystroke budget (p95 < 16 ms)
 uv run python tests/manual/keys_typing.py # real-keyboard e2e check (needs focus)
 ```

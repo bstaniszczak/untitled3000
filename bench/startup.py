@@ -14,6 +14,16 @@ file so the language servers start. Every run prints the startup trace (marks, s
 stalls — ``core/startup_trace.py``) and ``editable_ms`` (the active tab is usable);
 ``--linger`` keeps the app running that long after the first idle so the asynchronous
 phases are recorded; ``--stacks`` samples the thread stacks during GUI stalls.
+
+``--session N`` is the heavier profile without a project of your own: a generated project
+(packages of Python modules, Markdown, JSON; a git repository when ``git`` is on PATH) is
+opened with ``N`` tabs and two expanded folders, and the measured runs restore that session
+— ``editable_ms`` is then the time until the restored active tab can be typed in.
+
+    uv run python bench/startup.py 3 --session 30
+
+Budgets: ``startup_to_idle_ms`` and ``editable_ms`` (when measured), median of the runs,
+:data:`BUDGET_MS` each; exit code 2 when one is over.
 """
 
 from __future__ import annotations
@@ -21,11 +31,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from _results import record
 
 BUDGET_MS = 1500
 TEXT_EXT = {
@@ -78,6 +91,59 @@ def pick_files(root: Path, n: int) -> list[Path]:
     return [p for _, p in found[:n]]
 
 
+MODULE = '''"""Module {pkg}.mod_{i}: generated for the startup benchmark."""
+
+from __future__ import annotations
+
+import dataclasses
+
+
+@dataclasses.dataclass
+class Record{i}:
+    name: str
+    value: int = {i}
+
+    def describe(self) -> str:
+        return f"{{self.name}} = {{self.value}}"
+
+
+def compute_{i}(items: list[int]) -> int:
+    total = 0
+    for n, item in enumerate(items):
+        if item % 3 == 0:
+            total += item * n
+    return total
+'''
+
+
+def make_project(root: Path) -> list[str]:
+    """A generated project under ``root`` (~100 files, 2-40 kB); returns the folders to expand.
+
+    Six packages of fifteen modules, Markdown docs, a JSON file; committed to a git
+    repository when ``git`` is available (the gutter and the git pane have work to do)."""
+    for p in range(6):
+        pkg = root / "src" / f"pkg_{p}"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text(f'"""Package {p}."""\n', encoding="utf-8")
+        for i in range(15):
+            body = MODULE.format(pkg=f"pkg_{p}", i=i) * (2 + (i * 7 + p) % 9)
+            (pkg / f"mod_{i}.py").write_text(body, encoding="utf-8")
+    docs = root / "docs"
+    docs.mkdir()
+    for i in range(8):
+        text = f"# Chapter {i}\n\n" + "Some text with `code` and a [link](x.md).\n\n" * 80
+        (docs / f"chapter_{i}.md").write_text(text, encoding="utf-8")
+    rows = ",\n".join(f'  {{"id": {i}, "name": "item {i}", "tags": []}}' for i in range(400))
+    (root / "data.json").write_text("[\n" + rows + "\n]\n", encoding="utf-8")
+    (root / "README.md").write_text("# Generated project\n", encoding="utf-8")
+    git = shutil.which("git")
+    if git:
+        ident = ["-c", "user.name=bench", "-c", "user.email=bench@example.invalid"]
+        for args in (["init", "-q"], ["add", "-A"], [*ident, "commit", "-q", "-m", "init"]):
+            subprocess.run([git, *args], cwd=root, check=False, capture_output=True)
+    return ["src", "src/pkg_0", "docs"]
+
+
 def run_app(args: list[str], env: dict[str, str], timeout: float) -> list[str]:
     out = subprocess.run(
         [sys.executable, "-m", "untitled3000", "--bench-startup", *args],
@@ -112,11 +178,18 @@ def main() -> int:
     ap.add_argument("--with", dest="extra", default="")
     ap.add_argument("--linger", type=int, default=0)
     ap.add_argument("--stacks", action="store_true")
+    ap.add_argument("--session", type=int, default=0, metavar="N")
     ns = ap.parse_args()
     times: list[float] = []
     editable: list[float] = []
-    with tempfile.TemporaryDirectory() as home:
+    with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as gen:
         env = {**os.environ, "U3K_HOME": home}
+        if ns.session:
+            ns.project = Path(gen) / "project"
+            ns.project.mkdir()
+            expand = make_project(ns.project)
+            ns.tabs = ns.session
+            ns.expand = ns.expand or ",".join(expand)
         if ns.linger:
             env["U3K_BENCH_LINGER_MS"] = str(ns.linger)
         if ns.stacks:
@@ -152,16 +225,23 @@ def main() -> int:
         print("no measurements (app failed to start?)")
         return 1
     med = statistics.median(times)
+    ok = med <= BUDGET_MS
     if editable:
+        ed_med = statistics.median(editable)
+        ok = ok and ed_med <= BUDGET_MS
         print(
-            f"editable_ms: median {statistics.median(editable):.0f}, min {min(editable):.0f}, "
-            f"max {max(editable):.0f} (n={len(editable)})"
+            f"editable_ms: median {ed_med:.0f}, min {min(editable):.0f}, "
+            f"max {max(editable):.0f} (n={len(editable)}) budget {BUDGET_MS} -> "
+            f"{'OK' if ed_med <= BUDGET_MS else 'OVER'}"
         )
+        record("editable_ms", ed_med, budget=BUDGET_MS)
     print(
         f"startup_to_idle_ms: median {med:.0f}, min {min(times):.0f}, max {max(times):.0f} "
         f"(n={len(times)}) budget {BUDGET_MS} -> {'OK' if med <= BUDGET_MS else 'OVER'}"
     )
-    return 0 if med <= BUDGET_MS else 2
+    record("startup_to_idle_ms", med, budget=BUDGET_MS)
+    record("startup_to_idle_max_ms", max(times))
+    return 0 if ok else 2
 
 
 if __name__ == "__main__":

@@ -79,7 +79,8 @@ Every GUI-thread step is one dispatcher callback; `DispatchQueue` time-slices th
 window repaints and takes input between steps instead of freezing for the whole restore.
 
 **Measuring:** `uv run python bench/startup.py [runs] [--project P --tabs N --expand DIRS
---with FILES --linger MS --stacks]` prints the trace of `core/startup_trace.py` per run:
+--with FILES --linger MS --stacks]` (or `--session N`: a generated project restored with N
+tabs, no project of your own needed) prints the trace of `core/startup_trace.py` per run:
 marks (`first_paint`, `active_tab_editable`, `project_ready`, `tree_root_listed`,
 `index_built`, `git_first_status`, `lsp_<state>_<server>`, `first_idle`), accumulated spans
 and the longest GUI stalls (gaps of a 10 ms heartbeat timer). `--stacks`

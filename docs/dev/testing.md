@@ -120,7 +120,8 @@ run only after a maintainer approves the workflow run in the Actions tab.
 
 | Budget | Script | Target |
 |---|---|---|
-| Cold start → first idle | `bench/startup.py` | < 1.5 s |
+| Cold start → first idle (README, empty home) | `bench/startup.py` | < 1.5 s |
+| Restored session: a generated project (~100 files, git) with 30 tabs and expanded folders → the active tab editable (`editable_ms`) and first idle | `bench/startup.py 3 --session 30` | < 1.5 s each |
 | Keystroke → paint (1 MB / 5 MB file): lines typed through the editor's real key path (`EVT_CHAR_HOOK` key bindings → `EVT_KEY_DOWN` → `EVT_CHAR`) with the main loop and its timers running, a pause after each line; also prints the longest GUI stall (`gui_stall_ms`, typing and pauses) | `bench/keystroke.py [MB]` | p95 < 16 ms; stall < 100 ms (reported, not in the exit code) |
 | Goto Anything per keystroke (50k files) | `bench/goto_anything.py` | < 50 ms |
 | Project switch (warm) | `bench/project_switch.py` | < 200 ms |
