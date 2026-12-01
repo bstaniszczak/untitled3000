@@ -290,7 +290,7 @@ the version changes with LLVM releases) — without it `lldb-dap.exe` exits with
 reads `liblldb.dll`'s PE import table (`core/toolchain.pe_imports`, headers + import
 directory only, cached per folder), then looks for the DLL: `debug.lldb_python_dir` (only
 there when set) → `PATH` (nothing to do) → `%LOCALAPPDATA%/Programs/Python/Python3XY`,
-`%ProgramFiles%/Python3XY`, `C:/Python3XY`, uv-managed `%APPDATA%/uv/python/cpython-3.XY.*`,
+`%ProgramFiles%/Python3XY` (not `C:/Python3XY`: any user can create a folder at the root of `C:`), uv-managed `%APPDATA%/uv/python/cpython-3.XY.*`,
 pyenv-win, Scoop. Found → prepended to the adapter's `PATH`, and `PYTHONHOME` is set when the
 folder is a regular install (`Lib/os.py`; an embeddable one with `python3XY._pth` finds its
 zip itself). Not found → a `LaunchError` naming the DLL and the setting. Verified with an

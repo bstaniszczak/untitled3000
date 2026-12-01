@@ -81,6 +81,10 @@ minor versions may still change settings, commands and the plugin API.
 - **MicroPython: "edit on device" refuses board files named like Windows devices**
   (`nul`, `con.py`, `com3`, …): their local copy would have opened the device instead of a
   file.
+- **C/C++ debugging no longer looks for lldb-dap's Python DLL in `C:\Python3XY`.** Any
+  user of the computer can create that folder, so a DLL placed there would have run inside
+  the debugger as you. A Python installed there can still be used through
+  `debug.lldb_python_dir`.
 
 ### Fixed
 - **Debugger: Stop during the start no longer leaves the program running.** Pressing Stop
