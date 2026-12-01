@@ -272,6 +272,43 @@ def test_completion_edit_text_edit_extended_while_typing() -> None:
     assert ed.additional_edits[0].new_text == "# x\n"
 
 
+def test_completion_edit_after_backspace_keeps_the_closing_paren() -> None:
+    # print(foo|) asked → range "foo" (6..9); Backspace → print(fo|) → accept "foobar"
+    it = completion_item_from_lsp(
+        {"label": "foobar", "textEdit": {"range": r(0, 6, 0, 9), "newText": "foobar"}}
+    )
+    asked = len("print(foo)")
+    line = "print(fo)"
+    ed = completion_edit(it, line, Pos(0, 8), asked_line_len=asked)
+    assert ed.range == S(0, 6, 0, 8)
+    new = apply_text_edits(line, [{"range": _lsp(ed.range), "newText": ed.text}])
+    assert new == "print(foobar)"  # before: "print(foobar" (the paren was eaten)
+
+
+def test_completion_edit_follows_typing_and_never_leaves_the_line() -> None:
+    it = completion_item_from_lsp(
+        {"label": "foobar", "textEdit": {"range": r(0, 6, 0, 9), "newText": "foobar"}}
+    )
+    asked = len("print(foo)")
+    ed = completion_edit(it, "print(foob)", Pos(0, 10), asked_line_len=asked)  # typed "b"
+    assert ed.range == S(0, 6, 0, 10)
+    # caret moved without typing: the range stays as the server sent it
+    assert completion_edit(it, "print(foo)", Pos(0, 7), asked_line_len=asked).range == S(0, 6, 0, 9)
+    # three Backspaces past the range's start: never before its start
+    assert completion_edit(it, "print)", Pos(0, 6), asked_line_len=asked + 50).range == S(
+        0, 6, 0, 6
+    )
+    # replace mode moves the same way
+    it2 = completion_item_from_lsp(
+        {
+            "label": "foo",
+            "textEdit": {"insert": r(0, 0, 0, 2), "replace": r(0, 0, 0, 5), "newText": "foo"},
+        }
+    )
+    ed = completion_edit(it2, "fbar", Pos(0, 1), mode="replace", asked_line_len=5)
+    assert ed.range == S(0, 0, 0, 4)
+
+
 def test_completion_edit_insert_replace_modes() -> None:
     it = completion_item_from_lsp(
         {

@@ -20,7 +20,10 @@ does I/O either — the caller feeds received bytes in and takes bytes to send o
 
 * **Framing** — ``Content-Length: N\\r\\n\\r\\n`` + ``N`` bytes of UTF-8 JSON. Other headers
   (``Content-Type``) are ignored; header names are case-insensitive; junk before a header
-  block is tolerated as long as the block contains ``Content-Length``.
+  block (also lines ending in a bare ``\\n``) is tolerated as long as the block contains
+  ``Content-Length``. A length above :data:`MAX_CONTENT_LENGTH` is refused (the header is
+  dropped, the parser looks for the next one); a body nested too deeply for ``json`` is a
+  :class:`ProtocolError` like any other undecodable body.
 * **Ids** — outgoing request ids are increasing integers; responses are correlated with the
   pending request (and carry its ``method``). A response to an unknown id is a
   :class:`ProtocolError`; a response to a request that was cancelled with
@@ -37,6 +40,7 @@ from __future__ import annotations
 import contextlib
 import itertools
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,6 +50,9 @@ type JsonValue = Any  # a value json.loads can produce; kept loose so TypedDicts
 
 CANCEL_METHOD = "$/cancelRequest"
 MAX_HEADER_BYTES = 64 * 1024
+# A larger frame is refused (not buffered): a bogus length must not grow memory without end.
+MAX_CONTENT_LENGTH = 512 * 1024 * 1024
+_CONTENT_LENGTH = re.compile(rb"content-length[ \t]*:[ \t]*(-?\d+)", re.IGNORECASE)
 
 
 class ErrorCode:
@@ -155,7 +162,11 @@ class FrameParser:
                 del self._buf[: end + 4]
                 length = _content_length(header)
                 if length is None:
-                    out.append(ProtocolError("missing or invalid Content-Length", header))
+                    out.append(ProtocolError("missing or invalid Content-Length", header[:200]))
+                    continue
+                if length > MAX_CONTENT_LENGTH:
+                    # never buffer that much: drop the header, look for the next one
+                    out.append(ProtocolError(f"Content-Length {length} too large", header[:200]))
                     continue
                 self._need = length
             if len(self._buf) < self._need:
@@ -165,20 +176,23 @@ class FrameParser:
             self._need = None
             try:
                 out.append(json.loads(body))
-            except (ValueError, UnicodeDecodeError) as e:
-                out.append(ProtocolError(f"invalid JSON: {e}", body[:200]))
+            except (ValueError, UnicodeDecodeError, RecursionError) as e:
+                # RecursionError: nested too deeply — one bad frame, not a broken stream
+                out.append(ProtocolError(f"invalid JSON: {e!s:.200}", body[:200]))
 
 
 def _content_length(header: bytes) -> int | None:
-    for line in header.split(b"\r\n"):
-        name, sep, value = line.partition(b":")
-        if sep and name.strip().lower() == b"content-length":
-            try:
-                n = int(value.strip())
-            except ValueError:
-                return None
-            return n if n >= 0 else None
-    return None
+    """The block's ``Content-Length`` (the last one: junk before the header may hold
+    anything), found anywhere in it — a stray line ending in a bare ``\\n`` before the
+    header must not hide it."""
+    matches = _CONTENT_LENGTH.findall(header)
+    if not matches:
+        return None
+    digits: bytes = matches[-1]
+    if len(digits) > 18:  # int() refuses very long digit strings; no body is that large
+        return None
+    n = int(digits)
+    return n if n >= 0 else None
 
 
 @dataclass(slots=True)
@@ -300,6 +314,12 @@ class Connection:
         return events
 
     def _classify(self, msg: JsonValue) -> Event | None:
+        try:
+            return self._classify_unsafe(msg)
+        except RecursionError:  # json may decode deeper than repr() can print
+            return ProtocolError("message nested too deeply")
+
+    def _classify_unsafe(self, msg: JsonValue) -> Event | None:
         if not isinstance(msg, dict):
             return ProtocolError(f"not a JSON-RPC message: {msg!r:.200}")
         method = msg.get("method")

@@ -20,6 +20,8 @@ Every operation returns a new :class:`SelectionState` whose ``history`` lets Ctr
 
 from __future__ import annotations
 
+import itertools
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 
 Sel = tuple[int, int]  # (anchor, caret)
@@ -236,31 +238,112 @@ def selections_from_changes(changes: list[tuple[str, int, int]]) -> list[Sel]:
     selected region, a deletion leaves a caret where the text was — so undoing a multi-caret
     edit gives you all the carets / selections back instead of a single caret.
     """
-    regions: list[list[int]] = []  # [start, end] in the final document
-    for kind, pos, length in changes:
-        if kind == "insert":
-            # a caret left by a deletion at this very spot is replaced by the inserted region
-            regions = [r for r in regions if not (r[0] == r[1] == pos)]
-            for r in regions:
-                for i in (0, 1):
-                    if r[i] >= pos:
-                        r[i] += length
-            regions.append([pos, pos + length])
-        else:  # delete [pos, pos+length)
-            end = pos + length
-            for r in regions:
-                for i in (0, 1):
-                    if r[i] >= end:
-                        r[i] -= length
-                    elif r[i] > pos:
-                        r[i] = pos
-            regions.append([pos, pos])
-    # an insert and a delete at the same spot → keep the (larger) region
-    out: dict[int, int] = {}
-    for start, end in regions:
-        if end > out.get(start, start - 1):
-            out[start] = end
-    return [(s, e) for s, e in sorted(out.items())]
+    return _PointList(_backwards(changes)).run(changes)
+
+
+def _backwards(changes: list[tuple[str, int, int]]) -> bool:
+    """Do the changes mostly go from the end of the document to its start?"""
+    down = sum(1 for a, b in itertools.pairwise(changes) if b[1] < a[1])
+    up = sum(1 for a, b in itertools.pairwise(changes) if b[1] > a[1])
+    return down > up
+
+
+class _PointList:
+    """Every region end as a point in one sorted list; a change moves the points at or after
+    its position. Linear for the usual Undo / Redo of an edit made at many places (Replace All,
+    multi-caret typing), where moving every later point per change was quadratic:
+
+    * points are stored as ``coord - base``: moving the points after a change touches the
+      shorter side (those points, or ``base`` plus the points before them);
+    * ``coord`` is the position (``sign`` 1) or minus the position (``sign`` -1, for changes
+      that go backwards), so new points land at the end of the list instead of its start.
+    """
+
+    def __init__(self, backwards: bool) -> None:
+        self.sign = -1 if backwards else 1
+        self.vals: list[int] = []  # coord - base, sorted
+        self.owners: list[int] = []  # region index * 2 + (0 = start, 1 = end)
+        self.base = 0
+        self.alive: list[bool] = []
+
+    def _key(self, pos: int) -> int:
+        return self.sign * pos - self.base
+
+    def _at_or_after(self, pos: int) -> tuple[int, int]:
+        """Index range of the points with a position >= ``pos``."""
+        if self.sign > 0:
+            return bisect_left(self.vals, self._key(pos)), len(self.vals)
+        return 0, bisect_right(self.vals, self._key(pos))
+
+    def _between(self, pos: int, end: int) -> tuple[int, int]:
+        """Index range of the points strictly between ``pos`` and ``end``."""
+        if self.sign > 0:
+            return bisect_right(self.vals, self._key(pos)), bisect_left(self.vals, self._key(end))
+        return bisect_right(self.vals, self._key(end)), bisect_left(self.vals, self._key(pos))
+
+    def _move(self, lo: int, hi: int, delta: int) -> None:
+        """Move the positions of the points ``lo:hi`` (a prefix or a suffix) by ``delta``."""
+        vals, n = self.vals, len(self.vals)
+        if lo >= hi or delta == 0:
+            return
+        d = self.sign * delta
+        if hi - lo <= n - (hi - lo):
+            for i in range(lo, hi):
+                vals[i] += d
+        else:  # move everything via ``base``, then the (shorter) rest back
+            self.base += d
+            for i in range(hi, n) if lo == 0 else range(lo):
+                vals[i] -= d
+
+    def _add_region(self, start: int, end: int) -> None:
+        r = len(self.alive)
+        self.alive.append(True)
+        for pos, owner in ((start, 2 * r), (end, 2 * r + 1)):
+            i = bisect_right(self.vals, self._key(pos))
+            self.vals.insert(i, self._key(pos))
+            self.owners.insert(i, owner)
+
+    def _drop_carets_at(self, pos: int) -> None:
+        vals, owners = self.vals, self.owners
+        lo = bisect_left(vals, self._key(pos))
+        hi = bisect_right(vals, self._key(pos))
+        if hi - lo < 2:
+            return
+        seen: dict[int, int] = {}
+        for o in owners[lo:hi]:
+            seen[o >> 1] = seen.get(o >> 1, 0) + 1
+        carets = {r for r, count in seen.items() if count == 2}
+        if not carets:
+            return
+        keep = [j for j in range(lo, hi) if owners[j] >> 1 not in carets]
+        vals[lo:hi] = [vals[j] for j in keep]
+        owners[lo:hi] = [owners[j] for j in keep]
+        for r in carets:
+            self.alive[r] = False
+
+    def run(self, changes: list[tuple[str, int, int]]) -> list[Sel]:
+        for kind, pos, length in changes:
+            if kind == "insert":
+                # a caret left by a deletion at this very spot is replaced by the inserted text
+                self._drop_carets_at(pos)
+                self._move(*self._at_or_after(pos), length)
+                self._add_region(pos, pos + length)
+            else:  # delete [pos, pos+length): points inside collapse to pos
+                end = pos + length
+                lo, hi = self._between(pos, end)
+                for i in range(lo, hi):
+                    self.vals[i] = self._key(pos)
+                self._move(*self._at_or_after(end), -length)
+                self._add_region(pos, pos)
+        final = [[0, 0] for _ in self.alive]
+        for v, o in zip(self.vals, self.owners, strict=True):
+            final[o >> 1][o & 1] = self.sign * (v + self.base)
+        # an insert and a delete at the same spot → keep the (larger) region
+        out: dict[int, int] = {}
+        for r, (start, end) in enumerate(final):
+            if self.alive[r] and end > out.get(start, start - 1):
+                out[start] = end
+        return [(s, e) for s, e in sorted(out.items())]
 
 
 def _dedupe(sels: list[Sel]) -> list[Sel]:

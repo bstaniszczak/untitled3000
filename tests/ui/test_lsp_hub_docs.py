@@ -1,0 +1,86 @@
+"""The LSP hub's documents (ui/lsp/hub.py; no wx needed): one document shown in two views
+stays open on the servers until the last view closes; a server's edit request goes to a
+window that shows the project."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from untitled3000.services.lsp.uris import path_to_uri
+from untitled3000.ui.lsp.hub import LspHub, ProjectLsp
+
+
+class _Manager:
+    def __init__(self) -> None:
+        self.closed: list[str] = []
+        self.stopped = False
+
+    def close(self, uri: str) -> None:
+        self.closed.append(uri)
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+class _Frame:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.lsp = object()
+
+
+class _View:
+    def __init__(self, frame: _Frame) -> None:
+        self.frame = frame
+
+    def GetTopLevelParent(self) -> _Frame:
+        return self.frame
+
+
+class _App:
+    def __init__(self, active: _Frame | None) -> None:
+        self.active = active
+
+    def active_window(self) -> _Frame | None:
+        return self.active
+
+
+def _hub(tmp_path: Path, active: _Frame | None = None) -> tuple[LspHub, ProjectLsp, _Manager]:
+    hub = LspHub(_App(active))  # type: ignore[arg-type]
+    manager = _Manager()
+    proj = ProjectLsp(tmp_path, manager)  # type: ignore[arg-type]
+    hub.projects[str(tmp_path).casefold()] = proj
+    return hub, proj, manager
+
+
+def test_a_document_in_two_views_closes_with_the_last(tmp_path: Path) -> None:
+    hub, proj, manager = _hub(tmp_path)
+    uri = path_to_uri(tmp_path / "a.py")
+    first, second = _View(_Frame("w1")), _View(_Frame("w2"))
+    hub.doc_opened(proj, uri, first)  # type: ignore[arg-type]
+    hub.doc_opened(proj, uri, second)  # type: ignore[arg-type]
+    hub.doc_closed(proj, uri, first)  # type: ignore[arg-type]
+    # before: didClose went out and the project's servers stopped with the other tab open
+    assert manager.closed == [] and not manager.stopped
+    assert list(proj.docs.values()) == [second]
+    hub.doc_closed(proj, uri, second)  # type: ignore[arg-type]
+    assert manager.closed == [uri] and manager.stopped
+
+
+def test_edit_requests_go_to_a_window_showing_the_project(tmp_path: Path) -> None:
+    active = _Frame("active")
+    hub, proj, _ = _hub(tmp_path, active)
+    assert hub._window_for(proj) is active  # pyright: ignore[reportPrivateUsage]
+    shown = _Frame("shown")
+    hub.doc_opened(proj, path_to_uri(tmp_path / "a.py"), _View(shown))  # type: ignore[arg-type]
+    assert hub._window_for(proj) is shown  # pyright: ignore[reportPrivateUsage]
+
+
+def test_no_window_left_refuses_the_edit(tmp_path: Path) -> None:
+    from untitled3000.services.lsp.events import ApplyEditRequest
+
+    hub, proj, _ = _hub(tmp_path, None)
+    replies: list[Any] = []
+    ev = ApplyEditRequest("fake", {}, _reply=lambda *a: replies.append(a))
+    hub._on_event(proj, ev)  # pyright: ignore[reportPrivateUsage]
+    assert replies == [(False, "no window to apply the edit")]
