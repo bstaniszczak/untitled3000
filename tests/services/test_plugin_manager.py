@@ -548,6 +548,20 @@ def test_cleanup_staging(plugins_dir: Path) -> None:
     assert leftovers(plugins_dir) == ["keep"]
 
 
+def test_an_install_leaves_the_folders_of_installs_under_way_alone(
+    manager: PluginManager, repo: PluginRepo, plugins_dir: Path
+) -> None:
+    # "Update all": another install of this manager is still cloning into its staging
+    busy = pm._staging(plugins_dir, manager._active)  # pyright: ignore[reportPrivateUsage]
+    (busy / "plugin.json").parent.mkdir(parents=True)
+    (busy / "plugin.json").write_text("{}", encoding="utf-8")
+    left = plugins_dir / ".staging-deadbeef"  # an editor killed during an install
+    left.mkdir()
+    run(manager.install(repo.url))
+    assert busy.is_dir() and not left.exists()
+    assert manager._active == {busy.name, pm._old_of(busy).name}  # pyright: ignore[reportPrivateUsage]
+
+
 # -- monorepo plugins: a folder per plugin, per-plugin tags <plugin>/vX.Y.Z -------------------
 @pytest.fixture
 def mono(tmp_path: Path) -> MonoRepo:

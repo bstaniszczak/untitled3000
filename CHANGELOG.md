@@ -197,6 +197,8 @@ minor versions may still change settings, commands and the plugin API.
   makes the whole store read as empty (and set aside as corrupt) at the next start, and a
   write that failed (disk full) is retried at the next change or when the editor exits
   instead of being taken for written.
+- *Update all* (or several installs at once) no longer breaks itself: each install deleted
+  the temporary folders of the installs still running.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

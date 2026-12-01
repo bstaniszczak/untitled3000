@@ -258,21 +258,34 @@ def force_rmtree(path: Path) -> None:
         shutil.rmtree(path, onexc=onexc)
 
 
-def cleanup_staging(plugins_dir: Path) -> None:
-    """Remove leftovers of an interrupted install / update (editor killed meanwhile)."""
+def cleanup_staging(plugins_dir: Path, keep: frozenset[str] = frozenset()) -> None:
+    """Remove leftovers of an interrupted install / update (editor killed meanwhile) —
+    never the folders in ``keep`` (names of installs still under way)."""
     try:
         children = list(plugins_dir.iterdir())
     except OSError:
         return
     for p in children:
+        if p.name in keep:
+            continue
         if p.is_dir() and p.name.startswith((STAGING_PREFIX, OLD_PREFIX)):
             with contextlib.suppress(OSError):
                 force_rmtree(p)
 
 
-def _staging(plugins_dir: Path) -> Path:
+def _staging(plugins_dir: Path, active: set[str] | None = None) -> Path:
+    """A new staging folder's path; its name and the name of the ``.old-`` folder the
+    swap may make (:func:`_old_of`) go into ``active`` while the operation runs."""
     plugins_dir.mkdir(parents=True, exist_ok=True)
-    return plugins_dir / f"{STAGING_PREFIX}{secrets.token_hex(4)}"
+    path = plugins_dir / f"{STAGING_PREFIX}{secrets.token_hex(4)}"
+    if active is not None:
+        active |= {path.name, _old_of(path).name}
+    return path
+
+
+def _old_of(staging: Path) -> Path:
+    """Where the replaced plugin folder waits during the swap of ``staging`` (same token)."""
+    return staging.with_name(OLD_PREFIX + staging.name.removeprefix(STAGING_PREFIX))
 
 
 def unpack_zip(data: bytes, dest: Path) -> None:
@@ -346,6 +359,7 @@ def _finish(
         own=requirement_modules(manifest.requires),
         skip=[b.package for b in manifest.backends],
     )
+    old = _old_of(staging)
     staging = source
     final = plugins_dir / manifest.name
     if final.exists():
@@ -354,7 +368,6 @@ def _finish(
                 f"a plugin named {manifest.name!r} is already installed "
                 f"(uninstall it first, or update it)"
             )
-        old = plugins_dir / f"{OLD_PREFIX}{secrets.token_hex(4)}"
         final.rename(old)
         try:
             staging.rename(final)
@@ -391,6 +404,9 @@ class PluginManager:
         self.runner = runner
         self.editor_version = editor_version
         self.fetch = fetch
+        # staging / old folders of operations under way: cleanup_staging leaves them alone
+        # (Update all runs several installs at once)
+        self._active: set[str] = set()
 
     async def _blocking[T](self, fn: Callable[..., T], *args: object) -> T:
         return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
@@ -536,7 +552,7 @@ class PluginManager:
             raise PluginInstallError("no URL given")
         prefix = default_prefix(subdir) if tag_prefix is None else tag_prefix
         src = _Source(url, subdir, prefix)
-        await self._blocking(cleanup_staging, self.plugins_dir)
+        await self._blocking(cleanup_staging, self.plugins_dir, frozenset(self._active))
         if is_direct_archive(url):
             return await self._install_zip(
                 src,
@@ -569,7 +585,7 @@ class PluginManager:
                 replace_existing=replace_existing,
                 expect=expect,
             )
-        staging = _staging(self.plugins_dir)
+        staging = _staging(self.plugins_dir, self._active)
         try:
             commit = await self._clone(src, ref, staging)
             _check_expected(url, ref, kind, commit, expect)
@@ -579,6 +595,8 @@ class PluginManager:
         except BaseException:
             await self._blocking(force_rmtree, staging)
             raise
+        finally:
+            self._active -= {staging.name, _old_of(staging).name}
         if subdir:  # the plugin's folder moved up; the rest of the clone goes
             await self._blocking(force_rmtree, staging)
         entry = InstalledPlugin(
@@ -671,7 +689,7 @@ class PluginManager:
             raise
         except Exception as e:
             raise PluginInstallError(f"download of {zurl} failed: {e}") from None
-        staging = _staging(self.plugins_dir)
+        staging = _staging(self.plugins_dir, self._active)
         try:
             await self._blocking(unpack_zip, data, staging)
             folder = staging.joinpath(*PurePosixPath(src.subdir).parts)
@@ -683,6 +701,8 @@ class PluginManager:
         except BaseException:
             await self._blocking(force_rmtree, staging)
             raise
+        finally:
+            self._active -= {staging.name, _old_of(staging).name}
         if src.subdir:
             await self._blocking(force_rmtree, staging)
         entry = InstalledPlugin(
