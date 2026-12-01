@@ -126,6 +126,10 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- **Crafted Markdown no longer freezes the preview or the hover text.** A document of
+  thousands of identical headings, a front-matter line of 100 000 spaces, or a line of
+  unbalanced `[` / `](` used to take seconds to minutes (quadratic scans); they now take
+  milliseconds. Output is unchanged for normal text (a `[` inside link text now starts a new link).
 - **Plugin margin regions** are cut to the document when painted: a region such as
   `check_region_marker(0, 10**12)` used to build a gutter cell for every line number up to
   the end and hang the window; the cells now cover only existing lines.

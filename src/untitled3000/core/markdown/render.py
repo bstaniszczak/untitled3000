@@ -118,13 +118,21 @@ def slugify(text: str) -> str:
     return "".join(out)
 
 
-def unique_slug(base: str, used: set[str]) -> str:
-    """``base``, then ``base-1``, ``base-2`` … (GitHub's duplicate scheme)."""
+def unique_slug(base: str, used: set[str], counters: dict[str, int] | None = None) -> str:
+    """``base``, then ``base-1``, ``base-2`` … (GitHub's duplicate scheme).
+
+    ``counters`` remembers the last suffix handed out per base, so a document full of
+    identical headings costs O(1) per heading instead of O(n).
+    """
     slug = base
-    n = 0
+    n = counters.get(base, 0) if counters is not None else 0
+    if n:
+        slug = f"{base}-{n}"
     while slug in used:
         n += 1
         slug = f"{base}-{n}"
+    if counters is not None:
+        counters[base] = n
     used.add(slug)
     return slug
 
@@ -279,7 +287,7 @@ def _drive_to_file_url(src: str) -> str:
 
 # --------------------------------------------------------------------------- front matter
 
-_FM_PAIR_RE = re.compile(r"^([A-Za-z0-9_][\w .-]*?)\s*:\s*(.*?)\s*$")
+_FM_PAIR_RE = re.compile(r"^([A-Za-z0-9_][\w .-]*):(.*)$")  # key/value stripped by the caller
 
 
 def parse_front_matter(text: str) -> dict[str, str] | None:
@@ -291,12 +299,14 @@ def parse_front_matter(text: str) -> dict[str, str] | None:
         if raw[0] in " \t-":
             return None
         m = _FM_PAIR_RE.match(raw)
-        if m is None or m.group(2) in ("|", ">", "|-", ">-"):
+        if m is None:
             return None
-        value = m.group(2)
+        value = m.group(2).strip()
+        if value in ("|", ">", "|-", ">-"):
+            return None
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
             value = value[1:-1]
-        pairs[m.group(1)] = value
+        pairs[m.group(1).rstrip()] = value
     return pairs
 
 
@@ -333,6 +343,7 @@ def _core_rule(state: StateCore) -> None:
     env = state.env
     used = {str(t.attrGet("id")) for t in tokens if t.type == "heading_open" and t.attrGet("id")}
     headings: list[Heading] = env.setdefault("u3k_headings", [])
+    slug_counters: dict[str, int] = {}
     footnote_depth = 0
     for i, token in enumerate(tokens):
         if token.type == "footnote_block_open":
@@ -353,7 +364,7 @@ def _core_rule(state: StateCore) -> None:
         text = _inline_text(inline.children).strip()
         slug = token.attrGet("id")
         if not slug:
-            slug = unique_slug(slugify(text), used)
+            slug = unique_slug(slugify(text), used, slug_counters)
             token.attrSet("id", slug)
         slug = str(slug)
         anchor = Token("link_open", "a", 1)

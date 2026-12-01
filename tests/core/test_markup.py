@@ -152,3 +152,18 @@ def test_signature_param_doc_and_limits() -> None:
     assert st is not None and st.text == "h(x)" and st.highlight == (2, 3)
     no_params = signature_help_text({"signatures": [{"label": "k()"}]})
     assert no_params is not None and no_params.active_parameter is None
+
+
+def test_markup_links_on_normal_input_unchanged() -> None:
+    assert markdown_to_text("see [docs](http://x.y/z) and ![img](a.png) and [ref][1]") == (
+        "see docs and img and ref"
+    )
+
+
+def test_markup_hostile_brackets_finish_quickly() -> None:
+    import time
+
+    for hostile in ("[a" * 50_000, "[a](" * 25_000, "![" * 50_000, "[a][" * 25_000):
+        start = time.perf_counter()
+        markdown_to_text(hostile)
+        assert time.perf_counter() - start < 5.0
