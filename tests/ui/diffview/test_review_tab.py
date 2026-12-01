@@ -12,9 +12,17 @@ import pytest
 
 from tests.ui.conftest import pump
 from tests.ui.diffview.test_diff_tab import Probe, diff_tab, loaded
-from tests.ui.test_forge_ui import GH, TIMEOUT, _git_isolation, github, wait_calls
+from tests.ui.test_forge_ui import (
+    GH,
+    TIMEOUT,
+    _git_isolation,
+    default_threads,
+    gh_threads,
+    github,
+    wait_calls,
+)
 from tests.ui.test_forge_ui import loaded as forge_loaded
-from untitled3000.services.forge.fake import viewed_files
+from untitled3000.services.forge.fake import review_comment_node, thread_node, viewed_files
 
 pytestmark = pytest.mark.needs_webview
 _ = _git_isolation  # autouse: the user's git config stays out
@@ -41,13 +49,20 @@ def open_pr_diff(frame: Any, path: str = "src/app.py") -> Any:
 def test_pane_diff_opens_the_review_diff(u3k: Any, tmp_path: Path) -> None:
     r, fake = github(tmp_path)
     fake.graphql("ForgeViewedFiles", viewed_files({"src/app.py": "UNVIEWED"}))
+    here = thread_node(
+        "T-here",
+        line=3,
+        comments=(review_comment_node(1010, diff_hunk="@@ -1,3 +1,3 @@\n line 2\n+line three"),),
+    )
+    gh_threads(fake, here, *default_threads(r))  # the others' diff_hunk is not this diff's
     forge_loaded(u3k, r, gh=fake, diff_view=True)
     tab = open_pr_diff(u3k)
     nb = u3k.notebook
     assert nb.GetPageText(nb.GetPageIndex(tab)) == "DIFF: app.py (#7)"
     assert tab.review is not None
     init = tab.controller.last_init
-    assert {t["id"] for t in init["threads"]} >= {"T-line3", "T-range"}
+    assert [t["id"] for t in init["threads"]] == ["T-here"]
+    assert {t["id"] for t in init["orphans"]} >= {"T-line3", "T-range"}
     assert init["caps"]["comment"] and init["review"]["pending"] is False
     probe = Probe(tab)
     stats = loaded(probe)
