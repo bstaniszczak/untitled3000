@@ -314,6 +314,12 @@ class Connection:
         return events
 
     def _classify(self, msg: JsonValue) -> Event | None:
+        try:
+            return self._classify_unsafe(msg)
+        except RecursionError:  # json may decode deeper than repr() can print
+            return ProtocolError("message nested too deeply")
+
+    def _classify_unsafe(self, msg: JsonValue) -> Event | None:
         if not isinstance(msg, dict):
             return ProtocolError(f"not a JSON-RPC message: {msg!r:.200}")
         method = msg.get("method")

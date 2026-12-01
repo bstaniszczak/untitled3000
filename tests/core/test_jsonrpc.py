@@ -127,8 +127,13 @@ def test_deeply_nested_json_is_one_protocol_error() -> None:
     data = before + b"Content-Length: %d\r\n\r\n%s" % (len(deep), deep) + after
     events = c.receive(data)  # never raises: the events before the bad frame survive
     assert events[0] == J.Notification("a")
-    assert isinstance(events[1], J.ProtocolError) and "invalid JSON" in events[1].message
+    # json refuses it (Windows) or decodes it and repr() cannot print it (Linux): either way
+    # one protocol error, never an exception
+    assert isinstance(events[1], J.ProtocolError)
     assert events[2] == J.Notification("b")
+    deep_dict = b'{"a":' * 100_000 + b"1" + b"}" * 100_000
+    events = c.receive(b"Content-Length: %d\r\n\r\n%s" % (len(deep_dict), deep_dict) + after)
+    assert isinstance(events[0], J.ProtocolError) and events[1] == J.Notification("b")
 
 
 def test_oversized_header_block_is_dropped() -> None:
