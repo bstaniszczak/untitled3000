@@ -42,7 +42,9 @@ print("wynik", x)
 
 
 # ------------------------------------------------------------------------------- helpers
-def _project(frame: Any, tmp_path: Path, files: dict[str, str], name: str = "proj") -> Path:
+def _project(
+    frame: Any, tmp_path: Path, files: dict[str, str], name: str = "proj", *, switch: bool = False
+) -> Path:
     root = tmp_path / name
     for rel, text in files.items():
         p = root / rel
@@ -51,7 +53,10 @@ def _project(frame: Any, tmp_path: Path, files: dict[str, str], name: str = "pro
     cfg = root / ".untitled" / "project.json"
     cfg.parent.mkdir(parents=True, exist_ok=True)
     cfg.write_text(json.dumps({"python": sys.executable}), encoding="utf-8")
-    frame.workspace.load(root)
+    if switch:  # keeps the project shown so far (warm), as the UI does
+        frame.workspace.switch(root)
+    else:
+        frame.workspace.load(root)
     wait_project(frame)
     return frame.project_root
 
@@ -379,7 +384,7 @@ def test_session_keeps_its_project_when_another_is_shown(u3k, tmp_path: Path) ->
     view_b = _open(u3k, root_b / "prog.py")
     _margin_click(view_b, 1)
     _margin_click(view_b, 2)  # ids 1 and 2 in B's store
-    root_a = _project(u3k, tmp_path, {"prog.py": prog}, name="a")
+    root_a = _project(u3k, tmp_path, {"prog.py": prog}, name="a", switch=True)
     view_a = _open(u3k, root_a / "prog.py")
     _margin_click(view_a, 4)  # id 1 in A's store
     dbg = u3k.debug
@@ -388,7 +393,7 @@ def test_session_keeps_its_project_when_another_is_shown(u3k, tmp_path: Path) ->
     assert pump(lambda: dbg.stopped, timeout=TIMEOUT)
     store_a = dbg.store
     dbg.run_to_line(view_a, 9)  # a temporary breakpoint: id 2 in A's store
-    u3k.workspace.load(root_b)
+    u3k.workspace.switch(root_b)
     wait_project(u3k)
     assert u3k.project_root == root_b
     assert pump(lambda: dbg.stopped and dbg.exec_mark == ("fake.py", 9), timeout=TIMEOUT)
