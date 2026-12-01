@@ -242,6 +242,9 @@ minor versions may still change settings, commands and the plugin API.
   positions in UTF-16 (the default) re-encoded the whole line for every position: 1000
   diagnostics on a 500 000-character minified line took 1.3 s, now 30 ms; closed files
   named in answers are no longer read again for every answer while unchanged.
+- **The git change bars of big files update faster** after a pause in typing: the unchanged
+  start and end of the file are skipped before comparing (100 000 lines: 70 → 37 ms,
+  500 000 lines: 0.5 → 0.17 s). Reloading a file changed on disk benefits too.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
