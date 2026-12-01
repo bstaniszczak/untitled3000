@@ -13,12 +13,38 @@ minor versions may still change settings, commands and the plugin API.
   `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
   with `args`, e.g. `{"direction": "left"}` or `{"group": 0}`.
+- **A gutter column for plugins** (between the line numbers and the problem dots, shown
+  only while a plugin uses it): a short text or an icon per line with a tooltip — a click
+  runs the plugin's action for that line — and coloured bars along regions of lines;
+  plugins can also draw full-width rules with a title between blocks of lines (e.g. the
+  `# %%` cells of a script). All of it follows your edits.
+- **Plugin API 1.3.0 — margin markers and region markers** (additive; new module
+  `api/markers.py`, re-exported):
+  - `View.set_margin_markers(key: str, markers: Mapping[int, MarginMarker]) -> None`,
+    `View.clear_margin_markers(key: str | None = None) -> None`; `MarginMarker(text: str |
+    None = None, icon: MarginIcon | None = None, color: str | None = None, tooltip: str |
+    None = None, command: str | None = None, args: Mapping[str, Any] | None = None)` —
+    1 to 3 characters or an icon of `MARGIN_ICONS` (`MarginIcon`: `"dot"`, `"circle"`,
+    `"square"`, `"diamond"`, `"play"`, `"check"`, `"cross"`, `"warning"`, `"info"`,
+    `"star"`, `"arrow"`, `"refresh"`); a click runs `command` with `args` plus `line`
+    (`CommandContext.source == "gutter"`).
+  - `View.set_region_markers(key: str, regions: Sequence[RegionMarker]) -> None`,
+    `View.clear_region_markers(key: str | None = None) -> None`; `RegionMarker(start_line:
+    int, end_line: int, style: RegionStyle = "band", color: str | None = None, label: str |
+    None = None)`, `RegionStyle = Literal["band", "box", "separator"]` (a gutter bar, a rule
+    above / below, a rule above).
+  - Markers and regions follow edits; `View.clear_decorations(key)` removes them too.
+    Invalid arguments raise `TypeError` / `ValueError`.
+
 ### Changed
-- **F8 / Shift+F8 also walk the problems of settings files**, and work in files
+- **F8 / Shift+F8 also walk the problems of settings files and plugins**, and work in files
   without a language server; resting the mouse on such a problem in a file without a
   language server shows it (before: only *Ctrl+K, Ctrl+I*).
 
 ### Fixed
+- A plugin's note below a line (`View.annotate`) now stays with its line when lines are
+  inserted or deleted above it; before, it could show twice after the next change of the
+  plugin's notes or of review threads.
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was
   opened while the editor was briefly busy in a nested event loop (e.g. while another web
   view was being set up). The dialog stays modal as before.

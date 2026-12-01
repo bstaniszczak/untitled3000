@@ -30,7 +30,7 @@ from untitled3000.core.async_bridge import run_async
 from untitled3000.core.commands import CommandContext as CoreContext
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.view_scroll import SCROLL_AT, clamp_line, first_row_for
-from untitled3000.ui.plugins import decor
+from untitled3000.ui.plugins import decor, margins
 
 if TYPE_CHECKING:
     from untitled3000.services.plugin_env import EnvInfo
@@ -255,10 +255,65 @@ class WxView(api.View):
     def annotate(self, key: str, line: int, text: str | None) -> None:
         ed = self.editor
         self._rt.touch(ed)
+        margins.track(ed, self._rt.host.app)  # notes follow edits (API 1.3.0)
         decor.set_annotation(ed, (self._rt.name, key), line, text)
 
     def clear_decorations(self, key: str | None = None) -> None:
         self._rt.clear_view(self.editor, key)
+
+    # -- API 1.3: margin and region markers
+    def set_margin_markers(self, key: str, markers: Mapping[int, api.MarginMarker]) -> None:
+        from untitled3000.core import plugin_marks as pm
+
+        key = pm.check_key(key)
+        if not isinstance(markers, Mapping):
+            raise TypeError("markers must be a dict: line -> api.MarginMarker")
+        checked: dict[int, pm.MarginMark] = {}
+        for line, m in markers.items():
+            ln = pm.check_line(line)
+            if not isinstance(m, api.MarginMarker):
+                raise TypeError(f"a marker must be an api.MarginMarker, not {type(m).__name__}")
+            checked[ln] = pm.check_margin_marker(
+                m.text, m.icon, m.color, m.tooltip, m.command, m.args
+            )
+        ed = self.editor
+        if self._rt.stopped:
+            return
+        self._rt.touch(ed)
+        margins.set_marks(ed, self._rt.host.app, (self._rt.name, key), checked)
+
+    def clear_margin_markers(self, key: str | None = None) -> None:
+        if key is not None:
+            from untitled3000.core.plugin_marks import check_key
+
+            check_key(key)
+        margins.clear(self.editor, self._rt.name, key, regions=False)
+
+    def set_region_markers(self, key: str, regions: Sequence[api.RegionMarker]) -> None:
+        from untitled3000.core import plugin_marks as pm
+
+        key = pm.check_key(key)
+        if isinstance(regions, str | bytes) or not isinstance(regions, Sequence):
+            raise TypeError("regions must be a list of api.RegionMarker")
+        checked: list[pm.RegionMark] = []
+        for r in regions:
+            if not isinstance(r, api.RegionMarker):
+                raise TypeError(f"a region must be an api.RegionMarker, not {type(r).__name__}")
+            checked.append(
+                pm.check_region_marker(r.start_line, r.end_line, r.style, r.color, r.label)
+            )
+        ed = self.editor
+        if self._rt.stopped:
+            return
+        self._rt.touch(ed)
+        margins.set_regions(ed, self._rt.host.app, (self._rt.name, key), checked)
+
+    def clear_region_markers(self, key: str | None = None) -> None:
+        if key is not None:
+            from untitled3000.core.plugin_marks import check_key
+
+            check_key(key)
+        margins.clear(self.editor, self._rt.name, key, marks=False)
 
     # -- API 1.2: view state
     def get_state(self) -> dict[str, Any]:
@@ -1030,6 +1085,7 @@ class PluginRuntime(api.PluginContext):
             if key is None or k == key:
                 decor.clear_indicator(ed, number)
         decor.clear_annotations(ed, self.name, key)
+        margins.clear(ed, self.name, key)  # margin and region markers (API 1.3.0)
 
     def dispose(self) -> list[BaseException]:
         """Stop: cancel tasks, undo subscriptions, end open undo groups, remove decorations,

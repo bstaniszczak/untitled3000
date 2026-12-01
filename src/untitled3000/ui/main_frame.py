@@ -994,6 +994,10 @@ class MainFrame(wx.Frame):
         self.git.reconfigured(view)
         self.debug.reconfigured(view)
         self.forge.reconfigured(view)
+        if getattr(view, "_u3k_plugin_margins", None) is not None:
+            from untitled3000.ui.plugins.margins import reconfigured
+
+            reconfigured(view)  # plugins' margin markers / regions / notes (API 1.3.0)
 
     def set_lsp_status(self, text: str) -> None:
         if self.status.GetStatusText(SB_LSP) != text:

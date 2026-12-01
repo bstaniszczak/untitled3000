@@ -151,7 +151,7 @@ placement="side", mode="toggle", factory, debounce_ms=300) -> Disposable` and
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
-`"menu"`, `"toolbar"` (1.2.0), `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
+`"menu"`, `"toolbar"` (1.2.0), `"gutter"` (1.3.0: a click on a margin marker), `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
 unknown args are reported as a configuration error.
 
 **`Commands`** — `execute(id, args=None) -> bool` (any command, in the active window),
@@ -198,7 +198,10 @@ scrolling (1.1.0, [below](#scrolling-by-lines-api-110)): `visible_lines() -> (fi
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
 `clear_decorations(key=None)`; `get_state() -> dict`, `set_state(state)` (1.2.0,
-[per-tab state](#per-tab-state-api-120)).
+[per-tab state](#per-tab-state-api-120)); `set_margin_markers(key, markers)`,
+`clear_margin_markers(key=None)`, `set_region_markers(key, regions)`,
+`clear_region_markers(key=None)` (1.3.0,
+[margin and region markers](#margin-markers-and-region-markers-api-130)).
 
 **Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
@@ -213,7 +216,9 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `PreviewMode` (`"toggle"` / `"always"`), `TabToolbar`, `ToolbarButton`, `ToolbarChoice`,
 `ToolbarLabel`, `ToolbarToggle`, `ToolbarItem`,
 `TabGroup(index, views, active_view, rect)`, `GroupDirection` (`"left"` / `"right"` /
-`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`.
+`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`; 1.3.0:
+`MarginMarker`, `MarginIcon`, `MARGIN_ICONS`, `RegionMarker`, `RegionStyle`
+(`"band"` / `"box"` / `"separator"`).
 
 ### Rules worth knowing
 
@@ -238,15 +243,17 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
   the same key replaces the old ranges. They vanish when the plugin stops. Highlights and
   line marks share a pool of 8 indicator numbers among *all* plugins (each key takes one);
   Scintilla's 32 gutter markers are all used by the editor, so a "line mark" is a box over
-  the line, not a gutter icon. Annotations (text below a line) give way to pull-request
-  review threads on the same line and stay on their line number (re-set them after edits).
+  the line, not a gutter icon — for the gutter use margin markers (1.3.0, a column of its
+  own). Annotations (text below a line) give way to pull-request review threads on the
+  same line; since 1.3.0 they follow edits like margin markers (lines inserted above move
+  them, joining their line with the next one removes them).
 - **Errors never break the editor**: an exception from your code (activate, a command, a
   handler, a callback) is written with its traceback to the **Plugins log**
   (`Plugins: Show Log`) and shown once in the status bar. If `activate` raises, the plugin
   is marked *failed* until it is reloaded.
 - **Disposal**: everything registered through `ctx` (commands, handlers, `on_dispose`
   callbacks, tasks, decorations; 1.1.0: context keys, status fields, text input hooks;
-  1.2.0: web panes, open web dialogs) is
+  1.2.0: web panes, open web dialogs; 1.3.0: margin and region markers) is
   undone on disable / reload / uninstall / exit — carets you changed are restored, undo
   groups you left open are ended. Module
   globals survive only until then — the modules are removed from `sys.modules`.
@@ -960,6 +967,69 @@ errors, transports — is in **[Plugin backends](plugin-backends.md)**.
 backend = ctx.backend("main")
 ctx.run_async(backend.request("query", {"sql": sql}, timeout=60), on_done=show_rows)
 ```
+
+### Margin markers and region markers (API 1.3.0)
+
+**Margin markers** — a **plugin gutter column** between the line numbers and the
+diagnostics' dots: per line a short text (1 to 3 characters — an execution counter
+`"12"`, `"*"` while running) or an icon (`MARGIN_ICONS`: `dot`, `circle`, `square`,
+`diamond`, `play`, `check`, `cross`, `warning`, `info`, `star`, `arrow`, `refresh`), in a
+colour, with a tooltip and a command run on a click.
+
+```python
+@ctx.command("cells.run_cell", title="Cells: Run Cell")
+def run_cell(c: api.CommandContext, line: int = 0) -> None:
+    ...  # c.source == "gutter" for a click; line = the marker's line now
+
+view.set_margin_markers("exec", {
+    4: api.MarginMarker("12", tooltip="Ran in 0.3 s", command="cells.run_cell"),
+    9: api.MarginMarker(icon="refresh", color="#e5c07b", tooltip="Running…"),
+})
+view.clear_margin_markers("exec")  # or set_margin_markers("exec", {})
+```
+
+- `view.set_margin_markers(key, {line: MarginMarker(text=None, icon=None, color=None,
+  tooltip=None, command=None, args=None)})` replaces your markers of `key` in that tab.
+  `color`: `"#rrggbb"` / `"#rgb"` (default: the line numbers' colour). A click runs
+  `command` with `args` plus `line` — the tab becomes the active one first, `c.source` is
+  `"gutter"`.
+- The column appears while any plugin has a marker (or a region bar) in the tab and is as
+  wide as its widest line. Several keys / plugins on one line show side by side (plugins
+  by name, your keys in the order you first set them), in the colour of the first one;
+  the tooltip lists every marker's tooltip.
+- Markers **stay on their lines while the user edits**: lines inserted above move them
+  down (also text inserted at the very start of their line); when a line break is deleted
+  (lines joined, lines deleted) the marker of that line goes and the next line's moves up.
+  Re-set them when you know better (e.g. after re-parsing the cells).
+
+**Region markers** — ranges of whole lines, e.g. the cells of a `# %%` script:
+
+```python
+# parse(view) -> [(first line, last line, title)] of the cells: yours
+cells = [api.RegionMarker(a, b, "separator", label=title) for a, b, title in parse(view)]
+cells[current] = dataclasses.replace(cells[current], style="box", color="#4fa6ff")
+view.set_region_markers("cells", cells)
+```
+
+- `view.set_region_markers(key, [RegionMarker(start_line, end_line, style="band",
+  color=None, label=None)])` (0-based, inclusive lines) replaces your regions of `key`.
+  Styles: `"band"` — a bar in `color` along the lines in the plugin gutter column (like
+  a notebook's current-cell bar; `label` is its tooltip); `"separator"` — a full-width
+  rule above the first line: a thin tinted row with `label` in it (none above line 0);
+  `"box"` — the rule above (with the label), one below the last line and the bar. Default
+  colour: the theme's accent.
+- A rule is a row of its own between two lines — nothing can be typed there; on a line
+  with a pull-request review thread it is not shown. Rules between the same two lines (a
+  box's bottom and the next region's top) are drawn in the first one's colour. A rule
+  shares the rows below its line with your `annotate` notes (notes first).
+- Regions **follow edits**: lines inserted inside a region or at the end of its last line
+  join it; a region whose lines were all deleted goes.
+
+Both kinds of markers are removed by `clear_decorations(key)` too and when your plugin
+stops; a bad key, line or marker raises `TypeError` / `ValueError` (nothing changes). Why
+a column of its own and annotation rows: Scintilla's 32 gutter markers (and so full-width
+line backgrounds) are all in use by the editor — breakpoints, diagnostics, git, merge
+conflicts, review threads, folding.
 
 ## Imports (v1)
 
