@@ -156,7 +156,8 @@ minor versions may still change settings, commands and the plugin API.
     debounce_ms: int = 200, recursive: bool = True) -> Disposable` — `fn(events)` on the
     GUI thread once per debounce window (at the latest `max(1 s, 4 * debounce_ms)` after
     the first change), the events coalesced per path (created + deleted = nothing,
-    deleted + created = modified, a lone rename = `moved`), never an empty batch, at most
+    deleted + created = modified, a lone rename = `moved`; on macOS a rename may arrive
+    as `deleted` + `created`, a replaced file as `created`), never an empty batch, at most
     10 000 events (the rest dropped, noted in the Plugins log). A `Path` or a string
     without `* ? [ {` is a file (need not exist) or a folder (everything in it;
     `recursive=False`: its direct entries); other strings are globs (`core/globs.py`

@@ -1459,6 +1459,11 @@ def activate(ctx: api.PluginContext) -> None:
   Never an empty call; at most 10 000 events per batch (the rest of a flood is dropped and
   noted in the Plugins log). When the OS loses events you get `"modified"` for the folder
   concerned: read it again.
+- **macOS**: FSEvents merges what happened to a path within a moment, so the kinds are
+  less exact there — a rename may arrive as `"deleted"` + `"created"` instead of
+  `"moved"`, a file another program replaced as `"created"` instead of `"modified"`, a
+  file created and deleted meanwhile as `"deleted"`. Treat the kinds alike when all you
+  need is "something changed" (a rebuild).
 - **Not reported**: the editor's own saves of a tab (listen to `file_saved` for those);
   under the project root, what a glob matches in the project's excludes (`"exclude"` in
   `project.json`, `.git`, `__pycache__`, tool caches — `.gitignore` does not count); the

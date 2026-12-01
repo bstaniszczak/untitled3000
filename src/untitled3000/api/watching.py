@@ -31,7 +31,9 @@ class FileEvent:
       was deleted and created again, e.g. an atomic save);
     * ``"deleted"`` — ``path`` is gone;
     * ``"moved"`` — ``path`` was renamed to ``dest`` (both inside the watch; a rename into or
-      out of the watch is a ``"created"`` / ``"deleted"``).
+      out of the watch is a ``"created"`` / ``"deleted"``). On macOS a rename may arrive as
+      ``"deleted"`` + ``"created"`` (FSEvents does not always pair it), a replaced file as
+      ``"created"`` and a file that came and went as ``"deleted"``.
 
     ``path`` and ``dest`` are absolute. A folder can appear too (its creation, deletion,
     rename — never "modified"), except for a lost-events notice: when the OS dropped events

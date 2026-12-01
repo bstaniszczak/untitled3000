@@ -61,8 +61,11 @@ A rename inside the tree arrives as ``Deleted`` + ``Created`` — or, for a tree
 ``moves=True`` (the plugins' watches), as one :class:`Moved` when nothing else happened to
 either path in the same debounce window; such a tree also reports a file that was replaced
 within the window (deleted + created, an atomic save) as ``Changed`` and drops one that came
-and went. ``recursive=False`` watches the root's direct
-entries only.
+and went — except on macOS, where FSEvents merges a path's flags (a file created a moment
+before the window still says "created"), so the order of the kinds tells nothing: there a
+replaced file is ``Created`` and a vanished one ``Deleted`` as for other trees, and a rename
+FSEvents does not pair arrives as ``Deleted`` + ``Created``. ``recursive=False`` watches the
+root's direct entries only.
 
 :meth:`FileWatcher.is_own_write` tells a tree consumer whether a file's state is one the
 editor wrote itself (a save of a watched file, or one still being written) — tree events
@@ -78,6 +81,7 @@ import fnmatch
 import logging
 import os
 import stat as stat_mod
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -93,6 +97,11 @@ from untitled3000.core.async_bridge import AsyncRuntime
 from untitled3000.core.paths import PathClass, classify_path, normalize_path, path_key
 
 log = logging.getLogger(__name__)
+
+# Whether a path's first event kind in a window says if it existed before: not with FSEvents,
+# which merges the flags of everything that happened to the path lately (watchdog then
+# reports "created" for a file that was there before the window).
+ORDERED_KINDS = sys.platform != "darwin"
 
 
 # --- events -----------------------------------------------------------------------------------
@@ -966,7 +975,8 @@ class FileWatcher:
         entry = tree._pending.get(key)
         if entry is None:
             # moves=True: "^" marks a path that existed when the window began
-            kinds = {kind, "^"} if tree.moves and kind != "created" else {kind}
+            exact = tree.moves and ORDERED_KINDS
+            kinds = {kind, "^"} if exact and kind != "created" else {kind}
             tree._pending[key] = (path, kinds, is_dir)
         else:
             entry[1].add(kind)
@@ -1031,7 +1041,7 @@ class FileWatcher:
             if isinstance(st, OSError):
                 continue
             if st is None:
-                if tree.moves and "^" not in kinds:
+                if tree.moves and ORDERED_KINDS and "^" not in kinds:
                     continue  # created and deleted again within the window
                 event: TreeEvent = Deleted(path, is_dir=is_dir)
             elif tree.moves and "^" in kinds and not st.is_dir:

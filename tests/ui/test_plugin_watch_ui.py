@@ -16,6 +16,7 @@ import pytest
 
 from tests.ui.conftest import pump, wait_project
 from untitled3000 import api
+from untitled3000.core import watch as watch_mod
 
 pytestmark = pytest.mark.gui
 
@@ -96,7 +97,14 @@ def test_glob_watch_reports_changes_in_batches_on_the_gui_thread(
     _write(root / "src" / "part.py", "a = 2\n")
     got.wait(("modified", "part.py", None))
     (root / "src" / "part.py").rename(root / "src" / "shape.py")
-    got.wait(("moved", "part.py", "shape.py"))
+    # macOS (FSEvents) may not pair a rename: then it is deleted + created
+    assert pump(
+        lambda: (
+            ("moved", "part.py", "shape.py") in got.events
+            or {("deleted", "part.py", None), ("created", "shape.py", None)} <= set(got.events)
+        ),
+        timeout=TIMEOUT,
+    ), got.events
     (root / "src" / "shape.py").unlink()
     got.wait(("deleted", "shape.py", None))
     # not matched, excluded by the project, or created and deleted within one batch
@@ -107,7 +115,11 @@ def test_glob_watch_reports_changes_in_batches_on_the_gui_thread(
     _write(root / "src" / "last.py", "x")
     got.wait(("created", "last.py", None))
     names = {name for _, name, _ in got.events}
-    assert not names & {"notes.txt", "gen.py", "temp.py"}
+    assert not names & {"notes.txt", "gen.py"}
+    # created + deleted in one batch is nothing — macOS may report a "deleted" for it
+    assert ("created", "temp.py", None) not in got.events
+    if watch_mod.ORDERED_KINDS:
+        assert "temp.py" not in names
     assert all(batch for batch in got.batches)  # never an empty call
     assert all(isinstance(e.path, Path) and e.path.is_absolute() for b in got.batches for e in b)
 

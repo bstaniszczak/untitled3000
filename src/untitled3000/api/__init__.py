@@ -1449,6 +1449,11 @@ class PluginContext(abc.ABC):
           path — a file created and deleted meanwhile is not reported at all. One call of
           ``fn`` per batch, never an empty one; at most 10 000 events per batch (the rest
           of a flood is dropped and noted in the Plugins log).
+        * **macOS** (FSEvents merges what happened to a path): a rename may arrive as
+          ``"deleted"`` + ``"created"`` instead of ``"moved"``, a file replaced by another
+          program as ``"created"`` instead of ``"modified"``, and a file created and
+          deleted meanwhile as ``"deleted"`` — treat the kinds alike when you only care
+          that something changed.
         * **The editor's own saves of a tab are not reported** (like the editor's own
           reload, which ignores them; listen to ``file_saved`` for those). Everything else
           is: other programs, your own writes, the editor's file operations (new file,
