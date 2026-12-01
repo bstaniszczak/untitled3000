@@ -83,6 +83,10 @@ minor versions may still change settings, commands and the plugin API.
   character (a minified script) took seconds to minutes to process (400 kB with 133 000
   matches: 45 s), and meanwhile language servers, git and the other background work
   stood still; now about a second.
+- **Find in Files and opening a folder no longer hang when ripgrep reports many errors**
+  (for example thousands of unreadable folders): only the first 64 kB of its error output
+  were read, so ripgrep stopped once the pipe was full and the search, or the file index
+  of the folder, never finished.
 
 ## [0.5.0] - 2026-12-01
 

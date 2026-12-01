@@ -25,7 +25,7 @@ from typing import Any
 
 from untitled3000.core.file_index import RG_COMMON_ARGS, decode_path
 from untitled3000.core.textfile import system_encoding
-from untitled3000.services.process import iter_lines, running
+from untitled3000.services.process import iter_lines, read_capped, running
 from untitled3000.services.search.model import (
     LineMatch,
     SearchError,
@@ -164,7 +164,7 @@ async def search_rg(
     stopped = False
     async with running(argv, cwd=scope.root) as proc:
         assert proc.stdout is not None and proc.stderr is not None
-        err_task = asyncio.ensure_future(proc.stderr.read(MAX_STDERR))
+        err_task = asyncio.ensure_future(read_capped(proc.stderr, MAX_STDERR))
         try:
             async for lines in iter_lines(proc.stdout):
                 for raw in lines:

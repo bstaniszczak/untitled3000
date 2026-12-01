@@ -412,3 +412,48 @@ def test_speed_long_line_with_many_matches(tmp_path: Path) -> None:
     last = lm.submatches[-1]
     assert (last.start, last.byte_start) == (1 + 3 * 133_332 + 1, 2 + 3 * 133_332 + 1)
     assert elapsed < 3.0, f"{elapsed:.2f} s"
+
+
+# -- a chatty rg (D-37) -----------------------------------------------------------------------
+_CHATTY = r"""
+import json, sys
+sys.stderr.write("rg: permission denied\n" * 100_000)  # ~2 MB: far more than a pipe holds
+sys.stderr.flush()
+data = {"path": {"text": "a.txt"}, "lines": {"text": "needle\n"}, "line_number": 1,
+        "submatches": [{"match": {"text": "needle"}, "start": 0, "end": 6}]}
+print(json.dumps({"type": "match", "data": data}))
+print(json.dumps({"type": "summary", "data": {"stats": {"searches": 1}}}))
+sys.exit(2)
+"""
+
+
+def test_rg_with_lots_of_stderr_does_not_hang(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.core import file_index
+    from untitled3000.services.search import rg as rg_mod
+
+    search = [sys.executable, "-I", "-c", _CHATTY]
+    listing = [sys.executable, "-I", "-c", _CHATTY.split("data =")[0] + "print('a.txt')"]
+    monkeypatch.setattr(rg_mod, "rg_search_argv", lambda *a: search)
+    monkeypatch.setattr(file_index, "rg_files_argv", lambda *a, **k: listing)
+    scope = SearchScope.for_root(tmp_path)
+    found: list[LineMatch] = []
+
+    async def go() -> tuple[object, list[str], list[str]]:
+        stats, errors, _ = await asyncio.wait_for(
+            rg_mod.search_rg(
+                "rg", scope, SearchQuery("needle"), lambda lm: found.append(lm) or True
+            ),
+            30,
+        )
+        files = await asyncio.wait_for(
+            file_index.list_files_rg("rg", str(tmp_path), scope.rules), 30
+        )
+        return stats, errors, files
+
+    stats, errors, files = asyncio.run(go())
+    assert stats == {"searches": 1}
+    assert [lm.text for lm in found] == ["needle"]
+    assert errors and errors[0] == "rg: permission denied"
+    assert files == ["a.txt"]
