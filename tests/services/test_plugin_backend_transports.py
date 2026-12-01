@@ -241,8 +241,8 @@ def test_the_copy_script_refuses_a_folder_others_may_write(tmp_path: Path) -> No
     base.chmod(0o700)
     real = tmp_path / "elsewhere"
     real.mkdir()
-    (base / "backend_demo").symlink_to(real)  # a link planted in place of the folder
-    out = _script(sh, home, "backend_demo", "0" * 16, "check")
+    (base / "planted").symlink_to(real)  # a link planted in place of a plugin's folder
+    out = _script(sh, home, "planted", "0" * 16, "check")
     assert out.returncode == 3 and b"not private" in out.stderr
 
 
