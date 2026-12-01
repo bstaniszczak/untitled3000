@@ -50,8 +50,6 @@ minor versions may still change settings, commands and the plugin API.
 - Projects parked in the background pick up settings and theme changes when shown again.
 - The editor process ends when its window closes even if background work hangs (e.g. on an
   unreachable network share); before, it stayed alive and the installer saw it running.
-
-### Fixed
 - Language servers / debug adapters that print a stray line before their first message no
   longer break the connection for good (every later message was lost); a message claiming
   to be larger than 512 MiB is refused instead of filling memory.
@@ -88,6 +86,130 @@ minor versions may still change settings, commands and the plugin API.
 - A language server position that points inside a multi-byte character (a server bug, or
   one counting differently) no longer splits the character when an edit is applied there
   (it showed up as broken bytes in the file); it means the character's start.
+- A save that failed because the disk was full (or another write error) emptied the file:
+  the editor then retried by writing the file directly, which truncated it first. Now only
+  permission and "file in use" errors are retried that way; any other failure shows the
+  error and the file on disk stays as it was.
+- Changing a setting from the editor or a plugin, or importing Sublime Text settings,
+  replaced a symlinked `settings.jsonc` (e.g. one kept in a dotfiles repository) with a
+  plain file readable only by you. The link now stays a link to the rewritten file, and the
+  file keeps its permissions.
+- Deleting a file or folder on a USB stick or memory card asked "Move to the Recycle Bin?"
+  but Windows deleted it permanently (removable drives have no Recycle Bin). These drives
+  now get the same second question as network locations: *"This location has no Recycle
+  Bin — delete permanently?"*.
+- An open file could stay stale after another program changed it: a write that landed while
+  the editor was reading the file, or (on USB sticks and memory cards, whose file times
+  have a 2-second resolution) a same-size rewrite right after the file was opened, went
+  unnoticed. Such changes now reload the tab, or show the "changed on disk" bar when it
+  has unsaved changes.
+- Text typed right after switching back to the editor (e.g. after a `git pull`) could be
+  lost: the automatic reload of an unmodified tab replaced it when the file read finished.
+  Now the typed text stays and the "changed on disk" bar offers the new version.
+- Saving a tab again while its previous save was still running (a slow network share, a
+  large file) could leave the older text on disk while the tab showed as saved. Saves of
+  one tab now run one after another and the newest text is written last.
+- **Save As** onto a file already open in another tab left two tabs of one file; saving the
+  older one later overwrote the newer content without a warning. Now the editor asks
+  (*Replace*) and closes the other tab once the file is written.
+- Pressing Enter in Goto Anything before the preview of a large or remote file had loaded
+  left it as a preview tab and dropped the jump to the line or symbol. A request to open a
+  file that is still loading is now merged with the first one: a normal tab, at the chosen
+  place.
+- A file with bytes that are not valid in the encoding it was read with (e.g. a cp1250 file
+  on Linux / macOS, where the fallback encoding is UTF-8, or after *Reopen with Encoding →
+  UTF-8*) showed them as � without any warning, and saving wrote � for good. Such
+  tabs are now marked *(decoding errors)* (and **⚠** next to the encoding in the status
+  bar), the status bar names an encoding that reads the file without errors, *Reopen with
+  Encoding…* marks those encodings, and saving asks first: **Save Anyway** / **Reopen with
+  Encoding…** / **Cancel**.
+- **Regular expressions work on files with Windows line ends (CRLF).** `foo  $`,
+  `[ \t]+$` and `^$` found nothing there, `(.*)` took the `\r`, and Replace All of `\s+$`
+  with nothing turned CRLF line ends into LF without a word. Regex search now reads every
+  CRLF as one line break, so patterns behave as on LF files; a `\n` in the replacement
+  becomes the file's line end, and line ends a group copies keep their kind.
+- **Replace All replaces every match.** It stopped silently after 100 000 matches and
+  reported "Replaced 100000" with the rest of the file untouched; only the highlighting of
+  matches keeps a limit.
+- **Undo and Redo of an edit at many places are fast.** Bringing back the carets after
+  undoing Replace All took seconds for a few thousand replacements (10 000: about 10 s,
+  100 000: minutes with a frozen window); this part now takes milliseconds. An edit at
+  more than 1000 places undoes to a single caret instead of a selection at every place.
+- **Replace All is about ten times faster in files a language server has open**
+  (10 000 replacements: 2.7 s → 0.2-0.5 s): every single change went to the language
+  servers in a message of its own; Replace All, Undo and Redo now send one batch.
+- **Find in Files on minified files.** A long line with many matches and one non-ASCII
+  character (a minified script) took seconds to minutes to process (400 kB with 133 000
+  matches: 45 s), and meanwhile language servers, git and the other background work
+  stood still; now about a second.
+- **Find in Files and opening a folder no longer hang when ripgrep reports many errors**
+  (for example thousands of unreadable folders): only the first 64 kB of its error output
+  were read, so ripgrep stopped once the pipe was full and the search, or the file index
+  of the folder, never finished.
+- **A new Find in Files search shows only its own results.** Results of the search it
+  replaced that were already on their way could be appended to the new list (and its
+  summary line too).
+- **Find in Files results appear faster**: a batch of 1000 result lines took 50-90 ms of
+  the window's time (a few calls per line and match), now about 8 ms; a match outside the
+  shown part of a very long line no longer highlights text on the following lines.
+- **A runaway regular expression no longer freezes the editor.** The find panel ran
+  patterns in Python's `re`, which cannot be interrupted: `(a+)+$` on a line of 26 `a`s
+  froze the window for 6 s, a few more characters for good, with unsaved work at risk.
+  Patterns now run in the `regex` engine (same syntax and behaviour) with a time limit per
+  search step and stop with *Regex too slow*. New dependency: `regex`
+  (Apache-2.0 AND CNRI-Python).
+- **Typing in the find panel stays smooth in large files.** Every keystroke searched the
+  whole buffer at once (2 MB: 150-280 ms per key). The search now runs when typing pauses
+  (120 ms), stops at 20 000 matches and after 100 ms (~40 ms for 2 MB); **Enter** / **F3**
+  still search everything.
+- **F3 finds the right text after an edit or in another tab.** It reused the matches of
+  the last search, so after typing (or in another tab) it selected shifted ranges,
+  sometimes half a character; it now searches again when the text, the tab or the query
+  changed.
+- **The find panel's option buttons and match counter scale with the display** (they had
+  fixed pixel widths and were too narrow on a display scaled to 150 % or more).
+- **Debugger: Stop during the start no longer leaves the program running.** Pressing Stop
+  while the debug adapter was still starting reported the session as ended, but the adapter
+  then started the program anyway, with nothing attached to it. Closing the window during a
+  long launch.json `"build"` step likewise started the adapter and the program afterwards,
+  without a window. Both now start nothing.
+- **MicroPython: a board that keeps printing no longer hangs the editor's operations.** A
+  program printing in a loop that ignores Ctrl+C made connecting, file operations and the
+  recovery after a cancelled operation wait forever while memory grew; they now give up
+  with "the board kept sending other output" after a bounded time. An operation whose
+  connection dropped during that recovery also never finished; it now fails with "connection
+  lost".
+- **Debugger: switching projects during a session no longer disturbs it.** Showing another
+  project in the window while a program was being debugged cleared the program's
+  breakpoints, Run to Cursor could remove a breakpoint of the other project, and Restart
+  (also a Docker restart) looked for the interpreter or the container in the project now
+  shown. The session now stays with the project it was started in.
+- **launch.json: `${env:NAME}` ignores the case of the name on Windows**, like Windows
+  does: `${env:Path}` was empty.
+- **Docker in WSL projects: the compose files are chosen as inside WSL.** A `COMPOSE_FILE`
+  set in Windows was applied to a project inside WSL, and a list in its `.env` was split on
+  `;`; now only the project's `.env` counts there, split on `:` (as the docker CLI in the
+  distribution does).
+- **Debugger: Restart keeps the debug panes open** (they were hidden by the end of the old
+  session and not shown again).
+- **Debugger: a new session shows the current source of container libraries**; it reused
+  the read-only tab of an earlier session, which could show older code.
+- **Breakpoints move with files and folders renamed in the file tree, and go away with
+  deleted ones**, also for files without an open tab (before, only open tabs took their
+  breakpoints along).
+- **MicroPython: overlapping connects no longer open the port twice**, and **Disconnect**
+  during an automatic reconnect attempt now ends up disconnected (the board used to be
+  connected again right after).
+- **MicroPython: connecting to a port given as a Windows device path** (`\\.\COM10`) no
+  longer gets stuck in "connecting".
+- **MicroPython: an interrupted upload or sync no longer leaves half a file on the board.**
+  A file is written under a temporary name and replaces the old one only when complete; a
+  cancelled transfer leaves the old file as it was.
+- **MicroPython: a file opened for editing on the board is saved back only to that board.**
+  After a restart, saving such a tab uploaded it to whatever board was on the same port;
+  the board's `machine.unique_id()` is now checked as well.
+- **Docker error messages name the compose command** ("docker compose up failed: …"
+  instead of "docker compose -f failed: …").
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
@@ -176,95 +298,6 @@ minor versions may still change settings, commands and the plugin API.
 - **Docker: a compose service name is never passed where docker reads options.** A
   launch.json `"docker"` block or a compose file naming a service like `--privileged` could
   have slipped an option onto a docker command line; such names are now refused.
-
-### Fixed
-- **Debugger: Stop during the start no longer leaves the program running.** Pressing Stop
-  while the debug adapter was still starting reported the session as ended, but the adapter
-  then started the program anyway, with nothing attached to it. Closing the window during a
-  long launch.json `"build"` step likewise started the adapter and the program afterwards,
-  without a window. Both now start nothing.
-- **MicroPython: a board that keeps printing no longer hangs the editor's operations.** A
-  program printing in a loop that ignores Ctrl+C made connecting, file operations and the
-  recovery after a cancelled operation wait forever while memory grew; they now give up
-  with "the board kept sending other output" after a bounded time. An operation whose
-  connection dropped during that recovery also never finished; it now fails with "connection
-  lost".
-- **Regular expressions work on files with Windows line ends (CRLF).** `foo  $`,
-  `[ \t]+$` and `^$` found nothing there, `(.*)` took the `\r`, and Replace All of `\s+$`
-  with nothing turned CRLF line ends into LF without a word. Regex search now reads every
-  CRLF as one line break, so patterns behave as on LF files; a `\n` in the replacement
-  becomes the file's line end, and line ends a group copies keep their kind.
-- **Replace All replaces every match.** It stopped silently after 100 000 matches and
-  reported "Replaced 100000" with the rest of the file untouched; only the highlighting of
-  matches keeps a limit.
-- **Undo and Redo of an edit at many places are fast.** Bringing back the carets after
-  undoing Replace All took seconds for a few thousand replacements (10 000: about 10 s,
-  100 000: minutes with a frozen window); this part now takes milliseconds. An edit at
-  more than 1000 places undoes to a single caret instead of a selection at every place.
-- **Replace All is about ten times faster in files a language server has open**
-  (10 000 replacements: 2.7 s → 0.2-0.5 s): every single change went to the language
-  servers in a message of its own; Replace All, Undo and Redo now send one batch.
-- **Find in Files on minified files.** A long line with many matches and one non-ASCII
-  character (a minified script) took seconds to minutes to process (400 kB with 133 000
-  matches: 45 s), and meanwhile language servers, git and the other background work
-  stood still; now about a second.
-- **Find in Files and opening a folder no longer hang when ripgrep reports many errors**
-  (for example thousands of unreadable folders): only the first 64 kB of its error output
-  were read, so ripgrep stopped once the pipe was full and the search, or the file index
-  of the folder, never finished.
-- **A new Find in Files search shows only its own results.** Results of the search it
-  replaced that were already on their way could be appended to the new list (and its
-  summary line too).
-- **Find in Files results appear faster**: a batch of 1000 result lines took 50-90 ms of
-  the window's time (a few calls per line and match), now about 8 ms; a match outside the
-  shown part of a very long line no longer highlights text on the following lines.
-- **A runaway regular expression no longer freezes the editor.** The find panel ran
-  patterns in Python's `re`, which cannot be interrupted: `(a+)+$` on a line of 26 `a`s
-  froze the window for 6 s, a few more characters for good, with unsaved work at risk.
-  Patterns now run in the `regex` engine (same syntax and behaviour) with a time limit per
-  search step and stop with *Regex too slow*. New dependency: `regex`
-  (Apache-2.0 AND CNRI-Python).
-- **Typing in the find panel stays smooth in large files.** Every keystroke searched the
-  whole buffer at once (2 MB: 150-280 ms per key). The search now runs when typing pauses
-  (120 ms), stops at 20 000 matches and after 100 ms (~40 ms for 2 MB); **Enter** / **F3**
-  still search everything.
-- **F3 finds the right text after an edit or in another tab.** It reused the matches of
-  the last search, so after typing (or in another tab) it selected shifted ranges,
-  sometimes half a character; it now searches again when the text, the tab or the query
-  changed.
-- **The find panel's option buttons and match counter scale with the display** (they had
-  fixed pixel widths and were too narrow on a display scaled to 150 % or more).
-- **Debugger: switching projects during a session no longer disturbs it.** Showing another
-  project in the window while a program was being debugged cleared the program's
-  breakpoints, Run to Cursor could remove a breakpoint of the other project, and Restart
-  (also a Docker restart) looked for the interpreter or the container in the project now
-  shown. The session now stays with the project it was started in.
-- **launch.json: `${env:NAME}` ignores the case of the name on Windows**, like Windows
-  does: `${env:Path}` was empty.
-- **Docker in WSL projects: the compose files are chosen as inside WSL.** A `COMPOSE_FILE`
-  set in Windows was applied to a project inside WSL, and a list in its `.env` was split on
-  `;`; now only the project's `.env` counts there, split on `:` (as the docker CLI in the
-  distribution does).
-- **Debugger: Restart keeps the debug panes open** (they were hidden by the end of the old
-  session and not shown again).
-- **Debugger: a new session shows the current source of container libraries**; it reused
-  the read-only tab of an earlier session, which could show older code.
-- **Breakpoints move with files and folders renamed in the file tree, and go away with
-  deleted ones**, also for files without an open tab (before, only open tabs took their
-  breakpoints along).
-- **MicroPython: overlapping connects no longer open the port twice**, and **Disconnect**
-  during an automatic reconnect attempt now ends up disconnected (the board used to be
-  connected again right after).
-- **MicroPython: connecting to a port given as a Windows device path** (`\\.\COM10`) no
-  longer gets stuck in "connecting".
-- **MicroPython: an interrupted upload or sync no longer leaves half a file on the board.**
-  A file is written under a temporary name and replaces the old one only when complete; a
-  cancelled transfer leaves the old file as it was.
-- **MicroPython: a file opened for editing on the board is saved back only to that board.**
-  After a restart, saving such a tab uploaded it to whatever board was on the same port;
-  the board's `machine.unique_id()` is now checked as well.
-- **Docker error messages name the compose command** ("docker compose up failed: …"
-  instead of "docker compose -f failed: …").
 
 ## [0.5.0] - 2026-12-01
 
