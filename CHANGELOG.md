@@ -199,6 +199,9 @@ minor versions may still change settings, commands and the plugin API.
   instead of being taken for written.
 - *Update all* (or several installs at once) no longer breaks itself: each install deleted
   the temporary folders of the installs still running.
+- Uninstalling a plugin: it can no longer be started (by opening a file of its language)
+  while its folder is being deleted, and when deleting fails the plugin is read again from
+  what is left (shown as broken if needed) instead of staying in a half-removed state.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

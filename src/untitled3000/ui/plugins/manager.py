@@ -420,8 +420,12 @@ class PluginManagerUI:
         if rec is None or rec.builtin:
             self._error(f"{name}: not a user plugin")
             return False
+        if name in self.busy:
+            self._status(f"Uninstall of {name}: another operation is running for it")
+            return False
         self.host.envs.cancel(name)
         self.host._unload(rec)  # deactivate first: nothing of it runs while it is deleted
+        rec.state, rec.error = "disabled", "being uninstalled"  # never activated meanwhile
         self.host._rebuild_layers()
         from untitled3000.core import fileops
 
@@ -437,10 +441,23 @@ class PluginManagerUI:
             if then is not None:
                 then()
 
-        ok = self._run(
-            name, self.service.remove(name, to_trash=to_trash), done, f"Uninstall of {name}"
+        def failed(exc: BaseException) -> bool:
+            # the folder may be half deleted: read it again (a broken rest shows as invalid)
+            entry = self.host.store.get(name)
+            if self.host.records.get(name) is rec:
+                rec.error = ""
+                if entry is not None and entry.enabled:
+                    self.host._load(rec)
+            self._error(f"Uninstall of {name} failed: {exc}")
+            return True
+
+        return self._run(
+            name,
+            self.service.remove(name, to_trash=to_trash),
+            done,
+            f"Uninstall of {name}",
+            on_error=failed,
         )
-        return ok
 
     # -- restore -------------------------------------------------------------------------------
     def missing_on_disk(self) -> list[InstalledPlugin]:

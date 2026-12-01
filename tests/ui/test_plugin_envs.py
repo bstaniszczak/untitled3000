@@ -210,6 +210,31 @@ def test_uninstall_removes_the_environment(
     assert pump(lambda: NAME not in host.records and not env_dirs(), timeout=20)
 
 
+def test_uninstall_never_activates_and_a_failure_reloads_the_plugin(
+    host: Any, u3k: Any, repo: PluginRepo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    install(host, repo.url)
+    assert settle(host)
+    gate = asyncio.Event()
+    service = host.manager.service
+
+    async def slow_remove(name: str, *, to_trash: Any) -> None:
+        await gate.wait()
+        raise OSError(32, "The file is in use")
+
+    monkeypatch.setattr(service, "remove", slow_remove)
+    assert host.manager.uninstall(NAME)
+    rec = host.records[NAME]
+    assert rec.state == "disabled" and not host.activate(NAME)  # deleted meanwhile
+    assert not host.manager.uninstall(NAME)  # one operation at a time
+    u3k.app.runtime.loop.call_soon_threadsafe(gate.set)
+    assert pump(lambda: not host.manager.busy, timeout=20)
+    assert host.records[NAME] is rec and rec.state == "inactive"  # read again from disk
+    assert host.store.get(NAME) is not None
+
+
 # -- restore ------------------------------------------------------------------------------------
 def test_restore_installs_listed_plugins_missing_on_disk(
     host: Any, u3k: Any, repo: PluginRepo, tmp_path: Path
