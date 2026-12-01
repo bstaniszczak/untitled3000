@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from untitled3000.core.markdown.assets import (
     CSS_VARS,
+    is_shell_url,
     preview_dir,
     script_call,
     shell_path,
@@ -45,6 +46,7 @@ __all__ = [
     "classify_link",
     "filter_raw_html",
     "is_network_path",
+    "is_shell_url",
     "network_prompt",
     "preview_dir",
     "render",

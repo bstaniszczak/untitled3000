@@ -131,8 +131,10 @@ executor and drops stale results.
 Load it with `WebView.LoadURL(shell_url())` (a `file:` URL, so local images and our scripts
 load). **Register the message handler first**: `AddScriptMessageHandler("wx")` must be called
 *before* `LoadURL`, otherwise the `ready` message is lost (verified). Veto
-`EVT_WEBVIEW_NAVIGATING` for anything but the shell URL (drag-and-drop of a file onto the view
-would otherwise navigate away); the page itself never navigates.
+`EVT_WEBVIEW_NAVIGATING` for anything but **exactly** the shell URL (`is_shell_url`: fragment,
+query, percent escapes and — on Windows — case ignored; a `shell.html` anywhere else, say in a
+cloned repository, has no CSP and would get the message bridge) — drag-and-drop of a file
+onto the view would otherwise navigate away; the page itself never navigates.
 
 ### Host → page (`RunScript`, build calls with `script_call`)
 
@@ -192,7 +194,7 @@ one layout: ~200 ms for a 1.6 MB HTML page, sub-millisecond when cached.
 | `{"type": "ready"}` | `preview.js` has run (once per shell load) — start calling the API |
 | `{"type": "rendered", "chars": 1234}` | after every `setDocument`: the content's text length. Proof that a host → page call arrived (the self-test and Linux / macOS, where scripts bypass wx's `eval` wrapper, rely on it) |
 | `{"type": "scroll", "line": 41.3}` | user scrolled (throttled: ≤ 1 per 50 ms, trailing edge included); not sent for scrolls caused by `scrollToLine` / `setDocument` |
-| `{"type": "link", "href": "<absolute URL>", "raw": "<attribute>"}` | click on any link except an in-page `#anchor` that exists (those scroll inside the page). `href` is resolved against `<base>`; `raw` is the attribute as rendered (markdown-it percent-encodes it). Pass either to `classify_link`. Navigation is always prevented; middle clicks are swallowed |
+| `{"type": "link", "href": "<absolute URL>", "raw": "<attribute>"}` | click on any link — HTML `<a>` / `<area>` and SVG `<a>` with `href` or `xlink:href` — except an in-page `#anchor` that exists (those scroll inside the page). `href` is resolved against `<base>`; `raw` is the attribute as rendered (markdown-it percent-encodes it). Pass either to `classify_link`. Navigation is always prevented; middle clicks are swallowed |
 | `{"type": "toggle_task", "line": 12}` | click on a task checkbox, only with `RenderOptions(task_toggle=True)`; `line` = the list item's `data-line`. The click does not change the box — the host edits the source (`toggle_task(line_text)` gives the char index and new mark) and re-renders |
 | `{"type": "error", "kind": "script", "message", "source", "line", "column"}` | `window.onerror` |
 | `{"type": "error", "kind": "promise", "message"}` | unhandled rejection |

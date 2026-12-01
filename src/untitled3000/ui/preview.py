@@ -196,9 +196,11 @@ class MarkdownPreview(wx.Panel):
             log.warning("preview script error: %s", msg)
 
     def _on_navigating(self, evt: Any) -> None:
+        from untitled3000.core.markdown import is_shell_url
+
         url = evt.GetURL()
-        if url.startswith("file:") and url.split("#")[0].endswith("shell.html"):
-            return  # the shell itself
+        if is_shell_url(url):
+            return  # the shell itself — exactly ours, not any shell.html
         evt.Veto()  # links are handled through messages; never navigate the shell away
         self._link(url, url)
 

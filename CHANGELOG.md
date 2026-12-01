@@ -29,6 +29,9 @@ minor versions may still change settings, commands and the plugin API.
   `file://server/…`) or a web address — also when written in raw HTML in a disguised way —
   is no longer loaded; on Windows, merely loading it could send the server your sign-in
   credentials. Such images show as a placeholder with their link.
+- **The Markdown preview stays on its own page.** Links in image maps and SVG drawings
+  are handled like any other preview link, and the preview no longer shows another
+  `shell.html` (for example one inside a cloned repository) in its place.
 
 ## [0.5.0] - 2026-12-01
 

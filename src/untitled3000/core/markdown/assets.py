@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from untitled3000.core.paths import package_data_dir
 from untitled3000.core.theme import Theme
@@ -50,6 +52,21 @@ def shell_path() -> Path:
 def shell_url() -> str:
     """``file:///…/data/preview/shell.html`` — what the UI passes to ``WebView.LoadURL``."""
     return shell_path().resolve().as_uri()
+
+
+def _url_key(url: str) -> str:
+    base = url.split("#", 1)[0].split("?", 1)[0]
+    base = unquote(base).replace("\\", "/")
+    if base.lower().startswith("file://localhost/"):
+        base = "file:///" + base[len("file://localhost/") :]
+    return base.casefold() if os.name == "nt" else base
+
+
+def is_shell_url(url: str) -> bool:
+    """``url`` is our own preview shell (``shell_url()``; fragment / query ignored, percent
+    escapes and — on Windows — case too). A ``shell.html`` anywhere else (say, in a cloned
+    repository) is not: it has no CSP and would talk to the editor through the bridge."""
+    return bool(url) and _url_key(url) == _url_key(shell_url())
 
 
 def _font_family(face: str | None, fallback: str) -> str:

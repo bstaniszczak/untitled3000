@@ -500,15 +500,32 @@
       if (li && !t.disabled) post({ type: "toggle_task", line: +li.getAttribute("data-line") });
       return;
     }
-    var a = t && t.closest ? t.closest("a[href]") : null;
+    // every link element — HTML a / area, SVG a with href or xlink:href — never navigates
+    // the shell itself: the host decides (a map's area or an SVG link would otherwise slip
+    // past an "a[href]"-only check)
+    var a = t && t.closest ? t.closest("a, area") : null;
     if (!a) return;
     ev.preventDefault();
-    var raw = a.getAttribute("href");
+    var raw = linkHref(a);
+    if (raw === null) return;
     if (raw.charAt(0) === "#") {
-      if (!scrollToAnchor(raw.slice(1))) post({ type: "link", href: a.href, raw: raw });
+      if (!scrollToAnchor(raw.slice(1))) post({ type: "link", href: absolute(raw), raw: raw });
       return;
     }
-    post({ type: "link", href: a.href, raw: raw });
+    post({ type: "link", href: absolute(raw), raw: raw });
+  }
+
+  var XLINK = "http://www.w3.org/1999/xlink";
+
+  function linkHref(el) {
+    var v = el.getAttribute("href");
+    if (v === null) v = el.getAttributeNS(XLINK, "href");
+    if (v === null) v = el.getAttribute("xlink:href");
+    return v;
+  }
+
+  function absolute(raw) {
+    try { return new URL(raw, document.baseURI).href; } catch (e) { return ""; }
   }
 
   // ---------------------------------------------------------------- wiring
@@ -525,7 +542,7 @@
   root.addEventListener("resize", invalidate);
   document.addEventListener("click", onClick, true);
   document.addEventListener("auxclick", function (ev) {
-    if (ev.target && ev.target.closest && ev.target.closest("a[href]")) ev.preventDefault();
+    if (ev.target && ev.target.closest && ev.target.closest("a, area")) ev.preventDefault();
   }, true);
   document.addEventListener("toggle", invalidate, true); // <details>
   document.addEventListener("load", invalidate, true); // images (load does not bubble)

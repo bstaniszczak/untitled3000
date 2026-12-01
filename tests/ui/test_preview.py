@@ -260,6 +260,58 @@ def test_directory_links_open_only_real_folders(
     assert launched[1].resolve() == tmp_path.resolve()
 
 
+# raw HTML as it reaches the page when the host filter misses something: the page's own
+# policy (preview.js sanitizeTree) must still keep every network resource out
+HOSTILE = (
+    '<p><img id="i1" src="//host/a.png"><img id="i2" src="&#47;/host/b.png">'
+    '<img id="i3" src="\\\\host\\share\\c.png"><img id="i4" src="file://host/s/d.png">'
+    '<img id="i5" srcset="ok.png 1x, //host/e.png 2x"><img id="ok" src="data:image/gif;base64,'
+    'R0lGODlhAQABAAAAACw="></p>'
+    '<div id="st" style="background:url(//host/f.png); color: red">x</div>'
+    '<svg><image id="si" href="//host/g.png"/><use id="su" href="file://host/s/h.svg#a"/>'
+    '<a id="sa" xlink:href="https://example.com/svg"><text y="10">svg link</text></a></svg>'
+    '<map name="m"><area id="ar" shape="rect" coords="0,0,10,10" href="https://example.com/area">'
+    "</map>"
+)
+
+
+def test_page_policy_keeps_network_resources_out_and_catches_every_link(
+    u3k, tmp_path: Path
+) -> None:
+    a = tmp_path / "a.md"
+    a.write_text("# A\n", encoding="utf-8")
+    view = _open(u3k, a)
+    view.page.show_markdown("preview")
+    preview = view.page.preview
+    assert pump(lambda: preview is not None and preview.ready, timeout=15.0)
+    links: list[tuple[str, str]] = []
+    preview._link = lambda href, raw: links.append((href, raw))  # type: ignore[method-assign]
+    doc = json.dumps({"html": HOSTILE, "baseUrl": tmp_path.as_uri() + "/", "key": "hostile"})
+    preview.run_script(f"U3K.setDocument({doc});")
+    assert _wait_js(preview, "document.getElementById('ok') !== null", lambda t: t == "true")
+    loads = (
+        "Array.prototype.map.call(document.querySelectorAll('#u3k-content *'), function (e) {"
+        " return ['src','srcset','href','xlink:href'].map(function (n) {"
+        " return e.getAttribute(n) || ''; }).join(' ') + ' ' + (e.getAttribute('style') || '');"
+        " }).join('|')"
+    )
+    text = _js(preview, loads)
+    assert "host" not in text.replace("example.com", ""), text
+    assert "data:image/gif" in text and "color: red" in text
+    # an area of an image map and an SVG link: the host decides, the shell never navigates
+    preview.run_script("document.getElementById('ar').click();")
+    assert pump(lambda: len(links) == 1, timeout=5.0)
+    preview.run_script(
+        "document.getElementById('sa').dispatchEvent(new MouseEvent('click', {bubbles: true}));"
+    )
+    assert pump(lambda: len(links) == 2, timeout=5.0)
+    assert [raw for _href, raw in links] == [
+        "https://example.com/area",
+        "https://example.com/svg",
+    ]
+    assert _js(preview, "location.href").endswith("shell.html")
+
+
 def test_help_documentation_tab_navigates_in_place_with_history(u3k) -> None:
     from untitled3000.ui.docs_viewer import DocsPage
 

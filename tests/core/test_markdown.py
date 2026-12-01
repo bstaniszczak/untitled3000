@@ -15,6 +15,7 @@ from untitled3000.core.markdown import (
     classify_link,
     filter_raw_html,
     is_network_path,
+    is_shell_url,
     network_prompt,
     preview_dir,
     render,
@@ -448,6 +449,20 @@ def test_untrusted_text_keeps_web_and_mail_links() -> None:
 
 
 # --------------------------------------------------------------------------- shell / assets
+
+
+def test_is_shell_url_is_exactly_our_shell(tmp_path: Path) -> None:
+    url = shell_url()
+    assert is_shell_url(url) and is_shell_url(url + "#top") and is_shell_url(url + "?x=1")
+    assert is_shell_url(url.replace("file:///", "file://localhost/", 1))
+    other = (tmp_path / "repo" / "shell.html").as_uri()
+    assert not is_shell_url(other)
+    assert not is_shell_url(url.replace("shell.html", "x/shell.html"))
+    assert not is_shell_url("https://evil.example/shell.html")
+    assert not is_shell_url("file://evil/share/shell.html")
+    assert not is_shell_url("")
+    if sys.platform == "win32":
+        assert is_shell_url(url.upper().replace("FILE:", "file:"))
 
 
 def test_shell_has_strict_csp_and_no_remote_urls() -> None:
