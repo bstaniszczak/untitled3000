@@ -40,6 +40,9 @@ minor versions may still change settings, commands and the plugin API.
   "opens files and folders in the editor (the running one, if any)".
 
 ### Fixed
+- A terminal profile whose `platforms` list only misspelled names (`["linx"]`) is no longer
+  offered on every system; unknown names are reported in the log, and names are accepted in
+  any case (`"Linux"`).
 - Two running editors no longer destroy each other's unsaved (hot-exit) text: buffer files
   are named by a random id and the session deletes only files it wrote or loaded.
 - A hot-exit buffer that is not valid UTF-8 no longer keeps the project from opening at every

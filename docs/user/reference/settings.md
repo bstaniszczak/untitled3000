@@ -236,7 +236,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `terminal.profiles.powershell.cwd` | `""` | *profiles.* folder the terminal starts in; empty = the project folder (relative paths are relative to it, ~ = your home folder) |
 | `terminal.profiles.powershell.env` | `{}` | *profiles.* extra environment variables, e.g. {"PYTHONUTF8": "1"} |
 | `terminal.profiles.powershell.icon` | `""` | *profiles.* short text shown before the name on the tab, e.g. "PS" |
-| `terminal.profiles.powershell.platforms` | `["windows"]` | *profiles.* where the profile is offered: "windows", "linux", "macos"; [] = everywhere |
+| `terminal.profiles.powershell.platforms` | `["windows"]` | *profiles.* where the profile is offered: "windows", "linux", "macos"; [] = everywhere (another name is reported in the log and matches no system) |
 | `terminal.profiles.powershell.run_in` | `"auto"` | *profiles.* where it runs: "auto" (shells on the host; WSL and Claude Code profiles inside the project's distribution for a project inside WSL), "windows" (always the Windows program), "wsl" (always inside WSL: the project's distribution or "distro") |
 | `terminal.profiles.powershell.distro` | `""` | *profiles.* WSL distribution for "run_in": "wsl" or a WSL profile outside a WSL project; empty = the project's distribution (or WSL's default) |
 | `terminal.profiles.powershell.enabled` | `true` | *profiles.* false = hide this profile |

@@ -68,6 +68,24 @@ def test_parse_reports_and_skips_broken_entries() -> None:
     assert parse_profiles([])[1]
 
 
+def test_unknown_platform_names_never_make_a_profile_available_everywhere() -> None:
+    profiles, errors = parse_profiles(
+        {
+            "typo": {"command": ["x"], "platforms": ["linx"]},
+            "mixed": {"command": ["x"], "platforms": ["Linux", "macOS", "bsd"]},
+            "all": {"command": ["x"], "platforms": []},
+        }
+    )
+    assert [p for p in ("windows", "linux", "macos") if profiles["typo"].available_on(p)] == []
+    assert [p for p in ("windows", "linux", "macos") if profiles["mixed"].available_on(p)] == [
+        "linux",
+        "macos",
+    ]
+    assert all(profiles["all"].available_on(p) for p in ("windows", "linux", "macos"))
+    assert len(errors) == 2 and all(".platforms" in e for e in errors)
+    assert "linx" in errors[0] and "bsd" in errors[1]
+
+
 @pytest.mark.parametrize(
     ("root", "project", "user", "platform", "expected"),
     [

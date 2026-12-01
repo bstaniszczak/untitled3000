@@ -266,7 +266,7 @@
         "cwd": "", // folder the terminal starts in; empty = the project folder (relative paths are relative to it, ~ = your home folder)
         "env": {}, // extra environment variables, e.g. {"PYTHONUTF8": "1"}
         "icon": "", // short text shown before the name on the tab, e.g. "PS"
-        "platforms": ["windows"], // where the profile is offered: "windows", "linux", "macos"; [] = everywhere
+        "platforms": ["windows"], // where the profile is offered: "windows", "linux", "macos"; [] = everywhere (another name is reported in the log and matches no system)
         "run_in": "auto", // where it runs: "auto" (shells on the host; WSL and Claude Code profiles inside the project's distribution for a project inside WSL), "windows" (always the Windows program), "wsl" (always inside WSL: the project's distribution or "distro")
         "distro": "", // WSL distribution for "run_in": "wsl" or a WSL profile outside a WSL project; empty = the project's distribution (or WSL's default)
         "enabled": true, // false = hide this profile
