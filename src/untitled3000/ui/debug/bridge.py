@@ -1847,6 +1847,7 @@ class DebugBridge:
 
         def ok(r: EvaluateResult) -> None:
             if gen != self._hover_gen or not view or self.frame.active_view() is not view:
+                log.debug("debug hover of %r dropped: the mouse moved on or the tab changed", text)
                 return
             value = r.result if len(r.result) <= HOVER_MAX else r.result[:HOVER_MAX] + "…"
             tip = f"{text} = {value}"
@@ -1859,7 +1860,7 @@ class DebugBridge:
             self.app.dispatcher,
             self._manager.evaluate(text, self.frame_id, "hover"),
             ok,
-            lambda e: None,
+            lambda e: log.debug("debug hover of %r failed: %s", text, e),
         )
 
     def expression_at(self, view: EditorView, pos: int) -> tuple[str, int] | None:
