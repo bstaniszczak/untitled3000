@@ -293,4 +293,4 @@ def test_only_text_conflicts_with_markers_count_as_resolvable_by_saving() -> Non
     assert has_conflict_markers("a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> b\n")
     assert not has_conflict_markers("a\nb\n")
     assert not has_conflict_markers("text mentioning <<<<<<< inline\n")
-    assert TEXT_CONFLICTS == {"both_modified", "both_added"}
+    assert {"both_modified", "both_added"} == TEXT_CONFLICTS
