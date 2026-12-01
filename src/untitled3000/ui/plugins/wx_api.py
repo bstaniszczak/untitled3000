@@ -1253,6 +1253,16 @@ class PluginRuntime(api.PluginContext):
             self._secrets = for_runtime(self)  # made on first use
         return self._secrets
 
+    # -- API 1.4: trusted folders
+    def is_trusted(self, path: Path | str | None = None) -> bool:
+        if path is None:
+            frame = self.host.app.active_window()
+            root = frame.project_root if frame is not None else None
+            return self.host.app.trust.is_trusted(root)
+        if not isinstance(path, str | Path):
+            raise TypeError(f"path must be a Path or str, not {type(path).__name__}")
+        return self.host.app.trust.is_trusted(path)
+
     # -- API 1.3: storage
     @property
     def storage(self) -> api.Storage:

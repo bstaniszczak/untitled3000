@@ -187,6 +187,9 @@ class WorkspaceTrust:
         app = self.app
         app.settings_loader.reapply_project()  # SettingsChanged → git.path, rg, LSP specs …
         app.settings_problems.project_changed()
+        plugins = getattr(app, "plugins", None)
+        if plugins is not None:
+            plugins.emit_trust_changed()
         for hub_name in ("lsp", "git", "forge"):
             hub = getattr(app, hub_name, None)
             fn = getattr(hub, "trust_changed", None)

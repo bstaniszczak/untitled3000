@@ -45,6 +45,9 @@ the events ``text_changed`` / ``caret_moved`` (:attr:`Event.pos`) and tab groups
 that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
 :data:`VERSION`) before using them.
 
+1.4.0 added trust for plugins: ``"scope": "machine"`` for contributed settings
+(``plugin.json``), :meth:`PluginContext.is_trusted` and the ``trust_changed`` event.
+
 1.3.0 added diagnostics (:meth:`PluginContext.diagnostics`, :class:`Diagnostic`), margin and
 region markers (:meth:`View.set_margin_markers`, :meth:`View.set_region_markers`), the
 layout of a tab's preview, content conditions and preview-only tabs
@@ -269,7 +272,7 @@ __all__ = [
     "command",
 ]
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 """API version (semver): a new major number = a breaking change for plugins."""
 
 type CommandKind = Literal["application", "window", "text"]
@@ -281,6 +284,7 @@ type EventName = Literal[
     "settings_changed",
     "text_changed",
     "caret_moved",
+    "trust_changed",
 ]
 type HighlightStyle = Literal["box", "underline", "squiggle", "fill", "text"]
 type SaveReason = Literal["manual", "auto", "close"]
@@ -298,6 +302,8 @@ EVENTS: tuple[str, ...] = (
     # -- API 1.2: editor events (the editors are watched only while some plugin listens)
     "text_changed",  # a tab's text changed — once per pause in typing: event.view, event.path
     "caret_moved",  # a tab's caret / selection moved (throttled): event.view, event.pos
+    # -- API 1.4: trusted folders
+    "trust_changed",  # the user trusted / untrusted a folder: ask is_trusted() again
 )
 
 
@@ -1477,6 +1483,28 @@ class PluginContext(abc.ABC):
         * ``toolbar_id`` unique among your toolbars; bad items raise ``TypeError`` /
           ``ValueError``.
         """
+
+    # -- API 1.4: trusted folders
+    @abc.abstractmethod
+    def is_trusted(self, path: Path | str | None = None) -> bool:
+        """Is the folder **trusted** (the user chose *Project: Trust This Folder*, or it lies
+        inside a trusted folder)? Until it is, the editor itself runs nothing a folder's own
+        files name — and neither should a plugin: check this before you run a program, a
+        command line or an interpreter that came from the project (its ``project.json``,
+        ``compile_commands.json``, a makefile …). Added in API 1.4.0.
+
+        * ``path`` None: the active window's project folder; without a project there is
+          nothing a folder could name, the answer is ``True``.
+        * ``path`` a folder: that folder; a file: the folder it is in (a loose file is
+          trusted only when that folder is). A folder inside a trusted folder is trusted.
+        * Instant, never blocks (call it on the GUI thread, also in a handler). The answer
+          can change while the editor runs: the ``trust_changed`` event
+          (:data:`EVENTS`) says when to ask again.
+        * Your own settings of ``"scope": "machine"`` (``contributes.settings`` in
+          ``plugin.json``) are already held back by the editor in an untrusted folder:
+          :meth:`Settings.get` then returns the user's or the default value. Use this
+          method for what the settings layers do not cover.
+        * A ``path`` that is not ``str`` / ``Path`` / None raises ``TypeError``."""
 
     # -- API 1.3: storage
     @property

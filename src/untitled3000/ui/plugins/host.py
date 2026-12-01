@@ -893,6 +893,10 @@ class PluginHost:
             if rec.state == "active" and spec is not None and spec.env == "project":
                 self._envs.check_project(rec.name, root)
 
+    def emit_trust_changed(self) -> None:
+        """The ``trust_changed`` event (API 1.4.0): a folder was trusted / untrusted."""
+        self._emit("trust_changed")
+
     def _on_settings(self, ev: SettingsChanged) -> None:
         self._emit("settings_changed", keys=ev.keys)
 
