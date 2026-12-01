@@ -68,8 +68,10 @@ def test_uv_and_python_versions_agree() -> None:
 
 
 def test_linux_build_packages_agree() -> None:
-    # tests.yml adds ripgrep (Find in Files tests), release.yml libfuse2 (appimagetool)
-    assert _apt_packages(TESTS) - {"ripgrep"} == _apt_packages(RELEASE) - {"libfuse2"}
+    # tests.yml adds ripgrep (Find in Files tests) and the Secret Service (the libsecret
+    # tests), release.yml libfuse2 (appimagetool)
+    extra = {"ripgrep", "gnome-keyring", "libsecret-1-0"}
+    assert _apt_packages(TESTS) - extra == _apt_packages(RELEASE) - {"libfuse2"}
 
 
 def test_the_wxpython_cache_key_is_the_same() -> None:

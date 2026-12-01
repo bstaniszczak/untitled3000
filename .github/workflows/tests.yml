@@ -193,12 +193,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: System packages (wxPython source build, virtual display, ripgrep)
+      - name: System packages (wxPython source build, virtual display, ripgrep, keyring)
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
               libgl-dev libegl-dev libjpeg-dev libpng-dev libtiff-dev libsm-dev libxtst-dev \
-              libexpat1-dev xvfb xauth dbus ripgrep
+              libexpat1-dev xvfb xauth dbus ripgrep gnome-keyring libsecret-1-0
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.UV_VERSION }}
@@ -241,7 +241,14 @@ jobs:
           U3K_HOME: ${{ runner.temp }}/u3k-home
           # plugin backends in a real container (the runner has Docker)
           U3K_TEST_DOCKER: "1"
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m "not gui"
+          # plugin secrets against a real Secret Service (libsecret): gnome-keyring in this
+          # D-Bus session, its login keyring created and unlocked with a throwaway password;
+          # "require": a store that does not work fails the tests instead of skipping them
+          U3K_REAL_SECRETS: require
+        run: |
+          dbus-run-session -- bash -c '
+            printf "ci-throwaway" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m "not gui"'
       - name: GUI tests (Xvfb, one process per file)
         if: ${{ !cancelled() }}
         timeout-minutes: 45  # ~6 min
