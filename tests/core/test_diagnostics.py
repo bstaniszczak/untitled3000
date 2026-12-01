@@ -198,3 +198,20 @@ def test_store_shift_with_multibyte_text() -> None:
     assert len(seen) == 2
     d = st.get(A)[0]
     assert isinstance(d, Diagnostic) and d.raw["range"] == r(0, 6, 0, 9)
+
+
+def test_merged_store_walks_every_store() -> None:
+    lsp, plugins = DiagnosticStore(), DiagnosticStore()
+
+    def d(line: int, server: str) -> Diagnostic:
+        return Diagnostic(Span(Pos(line, 0), Pos(line, 1)), "m", Severity.ERROR, server=server)
+
+    lsp.set("file:///a.py", "pyright", [d(5, "pyright")])
+    plugins.set("file:///a.py", "plugin:x/lint", [d(2, "plugin:x/lint")])
+    plugins.set("untitled:7", "plugin:x/lint", [d(0, "plugin:x/lint")])
+    m = DiagnosticStore.merged([lsp, plugins])
+    assert [x.range.start.line for x in m.get("file:///a.py")] == [2, 5]
+    assert m.next_after("file:///a.py", Pos(2, 0)) == d(5, "pyright")
+    assert m.servers("file:///a.py") == ["0:pyright", "1:plugin:x/lint"]
+    assert m.counts().errors == 3
+    assert len(lsp) == 1 and len(plugins) == 2  # the sources are untouched
