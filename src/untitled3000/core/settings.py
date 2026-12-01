@@ -31,6 +31,7 @@ File formats
 
 from __future__ import annotations
 
+import copy
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -203,6 +204,25 @@ class Settings:
 
     def _resolve(self, key: str, syntax: str | None) -> Any:
         return _resolve_chain(self._chain(syntax), key.split("."))
+
+    def layer_values(self, key: str) -> dict[str, Any]:
+        """``key`` layer by layer, without the syntax sections (Plugin API
+        ``Settings.inspect``): ``"default"`` — the defaults merged with the plugins'
+        defaults, what :meth:`get` returns when no file sets the key —, ``"user"`` and
+        ``"project"`` — that layer's own value, not merged with the layers below. A layer
+        that does not set the key is left out (also when a prefix of the key holds a value
+        that is not an object there); a key set to ``null`` is there as None. Deep copies."""
+        parts = key.split(".")
+        d, pl, u, p = (self._layers[n] for n in LAYERS)
+        out: dict[str, Any] = {}
+        default = _resolve_chain([d.general, pl.general], parts)
+        if default is not _MISSING:
+            out["default"] = copy.deepcopy(default)
+        for name, layer in (("user", u), ("project", p)):
+            v = _lookup_parts(layer.general, parts)
+            if v is not _MISSING and v is not _SHADOWED:
+                out[name] = copy.deepcopy(v)
+        return out
 
     def effective(self, *, syntax: str | None = None) -> Tree:
         """Deep-merged settings tree as seen through the chain."""
