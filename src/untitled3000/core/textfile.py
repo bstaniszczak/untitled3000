@@ -149,7 +149,11 @@ def write_text_file(
     Symlinks are followed (the link stays a link). If the atomic replace is not possible
     (permissions, locked file, odd network filesystems) it falls back to an in-place write.
     """
-    data = encode_text(text, fmt)
+    return write_bytes_file(path, encode_text(text, fmt), atomic=atomic)
+
+
+def write_bytes_file(path: Path, data: bytes, *, atomic: bool = True) -> os.stat_result:
+    """Write ``data`` like :func:`write_text_file` (atomic replace, symlinks followed)."""
     target = path.resolve() if path.is_symlink() else path
     if atomic:
         tmp = target.with_name(f".{target.name}.u3k-tmp-{os.getpid()}")

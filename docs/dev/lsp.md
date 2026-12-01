@@ -74,10 +74,10 @@ Other normalisations the UI can rely on:
 LspManager(runtime, root, specs, sink, *, change_debounce=0.1, request_timeout=10.0)
 
 # GUI thread, non-blocking
-open(uri, language_id, text)            # starts matching servers lazily
-change(uri, line, col, deleted, inserted)   # one Scintilla modification, UTF-8 col
+open(uri, language_id, text, stamp=None)    # starts matching servers lazily
+change(uri, line, col, deleted, inserted, stamp=None)   # one Scintilla modification
 change_many(uri, [(line, col, deleted, inserted), ...])
-resync(uri, text)                       # whole text (reload, after ResyncNeededEvent)
+resync(uri, text, stamp=None)           # whole text (reload, after ResyncNeededEvent)
 save(uri, text=None)
 close(uri)
 files_changed([(uri, FileChangeType), ...])   # → didChangeWatchedFiles (registered globs)
@@ -117,6 +117,16 @@ the empty value (`None` / `[]`), they do not fail.
 unconverted object) by the identity of the object the UI got — pass that same object back.
 A copy is returned unchanged.
 
+**Stamps and versions.** `stamp` is the UI's counter of the text after a change (the view's
+`change_counter`). The manager keeps the last one per document and the one of the text it
+last sent to the servers (`synced_stamp`). A `workspace/applyEdit` whose
+`TextDocumentEdit.version` is not the document's current version (or that names a document
+out of sync) is answered `applied: false` at once; otherwise `ApplyEditRequest.stamps`
+carries `{uri: synced_stamp}` of the open documents it touches — the UI applies it only
+while each view's counter still equals that stamp. `rename` and `code_action_resolve`
+raise `manager.StaleEditError` (message *"… the file changed — run it again"*) for a
+version mismatch.
+
 ## Events (`events.py`)
 
 | Event | When | Fields |
@@ -126,7 +136,7 @@ A copy is returned unchanged.
 | `LogMessageEvent` / `ShowMessageEvent` | `window/logMessage` / `window/showMessage` | `server, type, message` |
 | `ProgressEvent` | `$/progress` begin/report/end (status bar spinner) | `server, token, kind, title, message, percentage, cancellable` |
 | `ResyncNeededEvent` | an edit did not match the mirror | `uri, reason` → call `resync(uri, text)` |
-| `ApplyEditRequest` | `workspace/applyEdit` | `server, edit, label`, `reply(applied, failure=None)` |
+| `ApplyEditRequest` | `workspace/applyEdit` (already checked against the documents' versions) | `server, edit, label, stamps`, `reply(applied, failure=None)` |
 | `ShowMessageRequest` | `window/showMessageRequest` | `server, type, message, actions`, `reply(action or None)` |
 
 `reply` is thread-safe and one-shot. When a server crashes its diagnostics are withdrawn (an
@@ -304,7 +314,7 @@ see its docstring for the config keys (encoding, sync kind, crash-on-start count
 |---|---|
 | `ui/lsp/hub.py` | `LspHub` (`Application.lsp`): one `ProjectLsp` per project root = `LspManager` + `DiagnosticStore` + open documents + server states / progress. Manager events arrive here on the GUI thread. A project's servers stop when its last document closes (tab closed, or its parked workspace freed by `projects.keep_warm`, ARCHITECTURE §7). The LSP stack is imported lazily (`warm_up` imports it in a background thread 1 s after the window shows) — it costs ~150 ms. |
 | `ui/lsp/bridge.py` | `LspBridge` (`MainFrame.lsp`): `attach` / `detach` / `saved` / `reconfigured` called by the frame on open, restore, save, settings/syntax change, close, workspace free; forwards `EditorView.on_text_changed` (line, UTF-8 col, deleted, inserted) to `manager.change`; repaints diagnostics (`ui/editor/decorations.py`) per view — the project's and the *extra stores'* (`watch_store`: settings problems, plugins' diagnostics `ui/plugins/diagnostics.py`; untitled tabs as `untitled:<buffer id>`, `view_uri`); Problems pane store; status field `SB_LSP` (counts include the plugins' store); `problem_store()` = what F8 walks (a `DiagnosticStore.merged` snapshot when there are several). |
-| `ui/lsp/features.py` | `LspFeatures` (`bridge.features`, created on first use): completion (popup `ui/completion_popup.py`, client-side filter `core/completion.py`, resolve for docs; a `_Request` asks the server and the plugins' completion providers side by side — every tab's typed characters reach `char_typed` through `LspBridge.char_typed` — and shows each answer as it arrives, merged by `core/plugin_completion.py`; leaving the word cancels what is still open), signature help + hover (call tips `ui/editor/tips.py`, `core/markup.py`), definition / references (quick panel with preview), rename, formatting, code actions, F8 problems, workspace symbols for Goto `#`, and `apply_workspace_edit` (open tabs: one undo group each via `core/text_edits.to_replacements` on the view as `LineLookup`; closed files: edited on disk keeping encoding / EOL; create / rename / delete file operations are refused for now). |
+| `ui/lsp/features.py` | `LspFeatures` (`bridge.features`, created on first use): completion (popup `ui/completion_popup.py`, client-side filter `core/completion.py`, resolve for docs; a `_Request` asks the server and the plugins' completion providers side by side — every tab's typed characters reach `char_typed` through `LspBridge.char_typed` — and shows each answer as it arrives, merged by `core/plugin_completion.py`; leaving the word cancels what is still open), signature help + hover (call tips `ui/editor/tips.py`, `core/markup.py`), definition / references (quick panel with preview), rename, formatting, code actions, F8 problems, workspace symbols for Goto `#`, and `apply_workspace_edit` (all or nothing, `core/workspace_edit.py`: only while the touched tabs still hold the text the edit was made for — `snapshot()` taken when a rename / code action request starts, the manager's `stamps` for `workspace/applyEdit`; open tabs: one undo group each via `core/text_edits.to_replacements` on the view as `LineLookup`; closed files: read, edited and written in the executor keeping encoding / EOL, refused when the decode would not round-trip, written atomically with a restore of the files already written when one fails; create / rename / delete file operations are refused for now). |
 | `ui/lsp/status.py` | Pure: the status field text (`status()` → `StatusText(text, refresh_in)`) and the "Language Servers" tab (`details_text()`, plus `extra` lines). |
 | `ui/commands/lsp_cmds.py` | `lsp.*` commands + `completion.*` keys (bound with the `completion_visible` context key at the end of the default keymap so they win while the list is open). |
 

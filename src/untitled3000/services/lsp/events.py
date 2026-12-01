@@ -101,11 +101,17 @@ class _Once:
 
 @dataclass(frozen=True, slots=True)
 class ApplyEditRequest:
-    """``workspace/applyEdit``: apply ``edit`` (UTF-8 positions), then ``reply(...)``."""
+    """``workspace/applyEdit``: apply ``edit`` (UTF-8 positions), then ``reply(...)``.
+
+    ``stamps``: for each open document the edit touches (by URI), the stamp the UI passed
+    with its last change (``LspManager.change``) when the manager checked the edit's
+    document versions — the text the edit fits. A document whose stamp changed since must
+    not be edited (the user typed meanwhile). ``None``: the UI passed no stamp."""
 
     server: str
     edit: T.WorkspaceEdit
     label: str | None = None
+    stamps: dict[str, int | None] = field(default_factory=dict, compare=False)
     _reply: Callable[..., None] = field(default=lambda *a: None, repr=False, compare=False)
 
     def reply(self, applied: bool, failure: str | None = None) -> None:

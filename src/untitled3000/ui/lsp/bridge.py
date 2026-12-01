@@ -179,7 +179,7 @@ class LspBridge:
         doc = ViewDoc(proj, uri, view.buffer.syntax, path)
         view.lsp_doc = doc
         self.hub.doc_opened(proj, uri, view)
-        proj.manager.open(uri, doc.language, view.GetText())
+        proj.manager.open(uri, doc.language, view.GetText(), stamp=view.change_counter)
         view.on_text_changed = self._on_text_changed
         self.features.view_attached(view)
         self._watch_store(proj)
@@ -261,7 +261,7 @@ class LspBridge:
     def _on_text_changed(self, view: EditorView, line: int, col: int, d: str, i: str) -> None:
         doc: ViewDoc | None = view.lsp_doc
         if doc is not None:
-            doc.manager.change(doc.uri, line, col, d, i)
+            doc.manager.change(doc.uri, line, col, d, i, stamp=view.change_counter)
             self.features.text_changed(view)
         uri = self._extra_uri(view)
         if uri is not None:

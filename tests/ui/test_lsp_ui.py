@@ -301,7 +301,10 @@ def test_lsp_definition_rename_and_format(u3k, tmp_path: Path) -> None:
     doc = view.lsp_doc
     fut = doc.manager.rename(doc.uri, {"line": 0, "character": 5}, "suma")
     edit = fut.result(timeout=20)
-    ok, failure, files = feats.apply_workspace_edit(edit)
+    results: list[tuple[bool, str | None, int]] = []
+    feats.apply_workspace_edit(edit, root=doc.project.root, on_done=lambda *r: results.append(r))
+    assert pump(lambda: bool(results))
+    ok, failure, files = results[0]
     assert ok, failure
     assert files == 1
     assert view.GetText().count("suma") == 2

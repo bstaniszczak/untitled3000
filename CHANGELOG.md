@@ -35,6 +35,15 @@ minor versions may still change settings, commands and the plugin API.
 - Language servers now hear about files changed outside the editor (`git checkout`, a new
   module, an edited `pyproject.toml`) — before, they kept stale problems and completions
   until *LSP: Restart Language Servers*.
+- **Rename, code actions and a language server's own edits no longer damage your text.**
+  They were applied even when you had typed since they were computed (the new name landed
+  in the wrong place) and with no way back when a later file failed. Now an edit is
+  applied only to the text it was made for (else the status bar says *"… the file changed
+  — run it again"*; the document versions a server names are checked too), and as a whole
+  or not at all: files that are not open are read and written in the background (no
+  freeze), the ones already written are restored when another fails, and a file whose
+  encoding would not survive the round trip is not touched. An open file is found under
+  any spelling of its path, so it is edited in its tab rather than on disk.
 
 ### Security
 - **Trusted folders.** A folder's `.untitled/project.json` could name a program (for

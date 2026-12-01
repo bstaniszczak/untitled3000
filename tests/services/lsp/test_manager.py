@@ -441,6 +441,59 @@ def test_apply_edit_round_trip_through_the_ui(
     assert res == {"applied": False, "failureReason": "read-only"}
 
 
+def test_apply_edit_for_an_old_version_is_refused_and_stamps_tell_the_text(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT, stamp=10)
+    m.change(uri, 0, 0, "", "# ", stamp=11)  # version 2 once sent
+    recorder.on_event = lambda e: e.reply(True) if isinstance(e, ApplyEditRequest) else None
+
+    def versioned(version: int) -> dict[str, Any]:
+        doc = {"uri": uri, "version": version}
+        return {
+            "documentChanges": [
+                {"textDocument": doc, "edits": [{"range": r(0, 0, 0, 0), "newText": "x"}]}
+            ]
+        }
+
+    res = m.execute_command("fake.applyEdit", [versioned(1)]).result(TIMEOUT)
+    assert res == {"applied": False, "failureReason": "a.py: the file changed — run it again"}
+    assert recorder.of(ApplyEditRequest) == []  # never offered to the UI
+    res = m.execute_command("fake.applyEdit", [versioned(2)]).result(TIMEOUT)
+    assert res == {"applied": True}
+    ev = recorder.wait(ApplyEditRequest, timeout=TIMEOUT)
+    assert ev.stamps == {uri: 11}  # the UI applies it only while its text is still that one
+
+
+def test_stale_document_versions(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    runtime: AsyncRuntime,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", "abc\n", stamp=1)
+
+    def stale(version: int | None, u: str = uri) -> str | None:
+        edit = {"documentChanges": [{"textDocument": {"uri": u, "version": version}, "edits": []}]}
+
+        async def check() -> str | None:
+            return m._stale(edit)  # pyright: ignore[reportPrivateUsage]
+
+        return runtime.submit(check()).result(TIMEOUT)
+
+    assert stale(1) is None
+    assert stale(None) is None  # no version: nothing to compare
+    assert stale(0) == "a.py: the file changed — run it again"
+    assert stale(7, doc_uri(tmp_path, "b.py")) is None  # not open: the file on disk is meant
+
+
 def test_show_message_request_configuration_and_unknown_requests(
     make_manager: Callable[..., LspManager],
     fake_spec: Callable[..., ServerSpec],

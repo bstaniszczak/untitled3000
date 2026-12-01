@@ -107,6 +107,8 @@ class _Doc:
     pending: list[Change] = field(default_factory=list)
     flush_handle: asyncio.TimerHandle | None = None
     desynced: bool = False
+    stamp: int | None = None  # the UI's stamp of the text in the mirror (see change())
+    synced_stamp: int | None = None  # … of the text last sent to the servers
 
 
 @dataclass(eq=False)
@@ -187,22 +189,34 @@ class LspManager:
         self._overlays: dict[str, tuple[str, Mapping[str, Any]]] = {}
 
     # == GUI-thread API: document sync (non-blocking, ordered) ================================
-    def open(self, uri: str, language_id: str, text: str) -> None:
-        """A document was opened (or re-opened with another language)."""
-        self._post(self._open, uri, language_id, text)
+    def open(self, uri: str, language_id: str, text: str, *, stamp: int | None = None) -> None:
+        """A document was opened (or re-opened with another language). ``stamp``: see
+        :meth:`change`."""
+        self._post(self._open, uri, language_id, text, stamp)
 
-    def change(self, uri: str, line: int, col: int, deleted: str, inserted: str) -> None:
+    def change(
+        self,
+        uri: str,
+        line: int,
+        col: int,
+        deleted: str,
+        inserted: str,
+        *,
+        stamp: int | None = None,
+    ) -> None:
         """One Scintilla modification at UTF-8 ``(line, col)``: ``deleted`` was removed and
-        ``inserted`` inserted there (either may be empty)."""
-        self._post(self._change, uri, line, col, deleted, inserted)
+        ``inserted`` inserted there (either may be empty). ``stamp``: the UI's counter of
+        the text after it (the view's change counter) — handed back with server-initiated
+        edits (:class:`ApplyEditRequest`) so the UI knows which text they fit."""
+        self._post(self._change, uri, line, col, deleted, inserted, stamp)
 
     def change_many(self, uri: str, edits: Sequence[tuple[int, int, str, str]]) -> None:
         """Several :meth:`change`\\ s in order, with one thread hop (replace all, undo groups)."""
         self._post(self._change_many, uri, list(edits))
 
-    def resync(self, uri: str, text: str) -> None:
+    def resync(self, uri: str, text: str, *, stamp: int | None = None) -> None:
         """Replace the whole text (reload from disk, after :class:`ResyncNeededEvent`)."""
-        self._post(self._resync, uri, text)
+        self._post(self._resync, uri, text, stamp)
 
     def save(self, uri: str, text: str | None = None) -> None:
         """The document was saved (``text``: the saved text, if the UI has it at hand)."""
@@ -680,15 +694,15 @@ class LspManager:
                 self._ensure_started(srv)
 
     # == document sync ======================================================================
-    def _open(self, uri: str, language_id: str, text: str) -> None:
+    def _open(self, uri: str, language_id: str, text: str, stamp: int | None = None) -> None:
         key = uri_key(uri)
         old = self._docs.get(key)
         if old is not None:
             if old.language_id == language_id:
-                self._resync(uri, text)
+                self._resync(uri, text, stamp)
                 return
             self._close(uri)
-        doc = _Doc(uri, key, language_id, DocumentMirror(text))
+        doc = _Doc(uri, key, language_id, DocumentMirror(text), stamp=stamp, synced_stamp=stamp)
         self._docs[key] = doc
         for srv in self._servers_for(language_id):
             c = srv.ready_client()
@@ -715,9 +729,14 @@ class LspManager:
         for edit in edits:
             self._change(uri, *edit)
 
-    def _change(self, uri: str, line: int, col: int, deleted: str, inserted: str) -> None:
+    def _change(
+        self, uri: str, line: int, col: int, deleted: str, inserted: str, stamp: int | None = None
+    ) -> None:
         doc = self._doc(uri)
-        if doc is None or doc.desynced:
+        if doc is None:
+            return
+        doc.stamp = stamp
+        if doc.desynced:
             return
         change = doc.mirror.apply(line, col, deleted, inserted)
         if change is None:
@@ -749,6 +768,7 @@ class LspManager:
             return
         changes, doc.pending = doc.pending, []
         doc.version += 1
+        doc.synced_stamp = doc.stamp
         for _srv, c in self._opened_clients(doc):
             kind = caps_mod.sync_kind(c.capabilities)
             if kind == T.TextDocumentSyncKind.None_:
@@ -777,10 +797,13 @@ class LspManager:
         }
         c.notify("textDocument/didChange", params)
 
-    def _resync(self, uri: str, text: str) -> None:
+    def _resync(self, uri: str, text: str, stamp: int | None = None) -> None:
         doc = self._doc(uri)
         if doc is None:
             return
+        if stamp is not None:
+            doc.stamp = stamp
+        doc.synced_stamp = doc.stamp
         if doc.flush_handle is not None:
             doc.flush_handle.cancel()
             doc.flush_handle = None
@@ -849,7 +872,7 @@ class LspManager:
     def _watch_match(self, w: T.FileSystemWatcher, uri: str, typ: int) -> bool:
         try:
             return self._watch_match_unsafe(w, uri, typ)
-        except (KeyError, TypeError, AttributeError, ValueError):
+        except KeyError, TypeError, AttributeError, ValueError:
             return False  # a malformed watcher from the server matches nothing
 
     def _watch_match_unsafe(self, w: T.FileSystemWatcher, uri: str, typ: int) -> bool:
@@ -965,7 +988,20 @@ class LspManager:
     async def _apply_edit(
         self, srv: _Server, client: LanguageClient, params: T.ApplyWorkspaceEditParams
     ) -> T.ApplyWorkspaceEditResult:
-        edit = await self._to_utf8(client, lambda m: convert.workspace_edit(m, params["edit"]))
+        raw = params.get("edit") or {}
+        stale = self._stale(raw)
+        if stale is not None:  # computed for text the server no longer has: never shown
+            log.info("LSP %s: workspace/applyEdit refused: %s", srv.name, stale)
+            return {"applied": False, "failureReason": stale}
+        edit = await self._to_utf8(client, lambda m: convert.workspace_edit(m, raw))
+        stale = self._stale(raw)  # typing went on while files were read for the conversion
+        if stale is not None:
+            return {"applied": False, "failureReason": stale}
+        stamps: dict[str, int | None] = {}
+        for uri in _edit_uris(raw):
+            doc = self._doc(uri)
+            if doc is not None:  # the text the server has (typing not yet sent is newer)
+                stamps[self._ui_uri(uri)] = doc.synced_stamp
         fut: asyncio.Future[Any] = self._loop.create_future()
         reply = once(functools.partial(self._reply_threadsafe, fut))
 
@@ -975,8 +1011,38 @@ class LspManager:
                 res["failureReason"] = failure
             reply(res)
 
-        self._emit(ApplyEditRequest(srv.name, edit, params.get("label"), _reply=answer))
+        self._emit(
+            ApplyEditRequest(srv.name, edit, params.get("label"), stamps=stamps, _reply=answer)
+        )
         return await fut
+
+    def _raise_if_stale(self, edit: Any) -> None:
+        reason = self._stale(edit)
+        if reason is not None:
+            raise StaleEditError(reason)
+
+    def _stale(self, edit: Any) -> str | None:
+        """Why ``edit`` (as the server sent it) does not fit the open documents' text: a
+        ``TextDocumentEdit`` for a version other than the document's current one (or with
+        edits not yet sent to the server), or a document out of sync. None: it fits (or
+        names no versions)."""
+        if not isinstance(edit, dict):
+            return None
+        for uri in _edit_uris(edit):
+            doc = self._doc(uri)
+            if doc is not None and doc.desynced:
+                return f"{_name(uri)}: the language server's copy is out of sync — run it again"
+        for ch in edit.get("documentChanges") or []:
+            if not isinstance(ch, dict) or "kind" in ch:
+                continue
+            td = ch.get("textDocument") or {}
+            version = td.get("version")
+            doc = self._doc(str(td.get("uri", "")))
+            if doc is None or not isinstance(version, int) or isinstance(version, bool):
+                continue  # not open (the file on disk is meant) or no version given
+            if version != doc.version:
+                return f"{_name(doc.uri)}: the file changed — run it again"
+        return None
 
     def _reply_threadsafe(self, fut: asyncio.Future[Any], value: Any) -> None:
         def settle() -> None:
@@ -1232,6 +1298,7 @@ class LspManager:
             if not isinstance(raw, dict):
                 return None
             edit = cast(T.WorkspaceEdit, raw)
+            self._raise_if_stale(edit)
             return await self._to_utf8(c, lambda m: convert.workspace_edit(m, edit))
 
         servers = await self._capable(uri, "rename")
@@ -1323,6 +1390,7 @@ class LspManager:
         if not isinstance(raw, dict):
             return action
         resolved = cast(T.CodeAction, raw)
+        self._raise_if_stale(resolved.get("edit"))
         out = await self._to_utf8(c, lambda m: convert.code_action(m, origin.uri, resolved))
         self._remember(out, _Origin(origin.server, c, origin.uri, resolved))
         return out
@@ -1410,6 +1478,31 @@ def _overlaps(a: T.Range, b: T.Range) -> bool:
         return p["line"], p["character"]
 
     return key(a["start"]) <= key(b["end"]) and key(b["start"]) <= key(a["end"])
+
+
+def _edit_uris(edit: Any) -> list[str]:
+    """The documents a raw ``WorkspaceEdit`` changes with text edits."""
+    if not isinstance(edit, dict):
+        return []
+    out = [str(u) for u in (edit.get("changes") or {})]
+    for ch in edit.get("documentChanges") or []:
+        if isinstance(ch, dict) and "kind" not in ch:
+            out.append(str((ch.get("textDocument") or {}).get("uri", "")))
+    return out
+
+
+def _name(uri: str) -> str:
+    path = uri_to_path(uri)
+    return path.name if path is not None and path.name else uri
+
+
+class StaleEditError(Exception):
+    """A server's edit was computed for another version of a document than the one open
+    now (``TextDocumentEdit.version``): applying it would damage the text."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.message = reason
 
 
 def _commands_of(c: LanguageClient) -> set[str]:

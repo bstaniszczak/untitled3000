@@ -369,7 +369,7 @@ class LspHub:
             view = proj.docs.get(uri_key(ev.uri))
             if view:
                 log.info("resync %s: %s", ev.uri, ev.reason)
-                proj.manager.resync(ev.uri, view.GetText())
+                proj.manager.resync(ev.uri, view.GetText(), stamp=view.change_counter)
         elif isinstance(ev, E.ApplyEditRequest):
             if self.edit_handler is not None:
                 self.edit_handler(proj, ev)
