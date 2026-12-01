@@ -511,7 +511,7 @@ class GitBridge:
             return
         text = view.GetText()
         fmt = view.buffer.fmt
-        contents = encode_text(("﻿" if fmt.bom else "") + text, fmt.encoding)
+        contents = encode_text(("\ufeff" if fmt.bom else "") + text, fmt.encoding)
         counter = view.change_counter
         # long files: only the lines around the caret (W-17); moving out of them asks again
         window = blame_window(text, caret)

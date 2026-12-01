@@ -471,7 +471,7 @@ def decode_blob(data: bytes, encoding: str) -> str:
         text = data.decode(encoding, "replace")
     except LookupError:
         text = data.decode("utf-8", "replace")
-    return text.removeprefix("﻿")
+    return text.removeprefix("\ufeff")
 
 
 def encode_text(text: str, encoding: str) -> bytes:
