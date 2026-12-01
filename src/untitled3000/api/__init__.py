@@ -74,6 +74,9 @@ from untitled3000.api.backend import (
 from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
 
+# -- API 1.3: completion
+from .completion import COMPLETION_KINDS, CompletionItem, CompletionKind, CompletionProvider
+
 # -- API 1.3: debugging
 from .debug import (
     Debug,
@@ -139,6 +142,7 @@ from .web import (
 )
 
 __all__ = [
+    "COMPLETION_KINDS",
     "EVENTS",
     "MARGIN_ICONS",
     "MAX_BLOB_BYTES",
@@ -157,6 +161,9 @@ __all__ = [
     "CommandContext",
     "CommandKind",
     "Commands",
+    "CompletionItem",
+    "CompletionKind",
+    "CompletionProvider",
     "ContextValue",
     "Debug",
     "DebugError",
@@ -1202,6 +1209,47 @@ class PluginContext(abc.ABC):
         ``syntaxes``, ``globs``, ``timeout``, awaitables, errors and stale answers: as for
         :meth:`hover_provider` (an answer is dropped when the caret moved, the tab changed
         or the text was edited meanwhile).
+        """
+
+    # -- API 1.3: completion
+    @abc.abstractmethod
+    def completion_provider(
+        self,
+        fn: CompletionProvider,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        trigger_characters: Sequence[str] = (),
+        timeout: float = 1.0,
+    ) -> Disposable:
+        """Contribute **completions**: ``fn(view, pos)`` returns a list of
+        :class:`CompletionItem` (or None / ``[]``) for the caret's character offset
+        ``pos``. They are shown in the editor's completion list together with the language
+        server's — one list, filtered and sorted as the user types — also in files without
+        a language server. Added to the plugin's subscriptions; added in API 1.3.0.
+
+        * **When it is asked**: when the user starts typing a word (the first identifier
+          character, with the ``lsp.auto_complete`` setting on), on *LSP: Show
+          Completions* (Ctrl+Space) and after one of your ``trigger_characters`` (single
+          characters, e.g. ``["."]``; then only the providers — and the language server —
+          that declared it are asked). Typing on filters the list without asking again.
+        * ``syntaxes`` / ``globs``: which files, as for :meth:`hover_provider`.
+        * It is called on the GUI thread: return at once. For slow work (asking your
+          backend for table names) return an **awaitable**: it runs on the editor's
+          asyncio loop (awaiting :meth:`Backend.request` is fine there, other API calls
+          are not); the list shows what has arrived and takes your items when they come.
+          It is cancelled — and a late answer dropped — when the list closes (the caret
+          left the word, another tab, Esc) or after ``timeout`` seconds.
+        * Merging: the language server's items and every provider's (by plugin name)
+          make one list, ranked by how well they match the typed text, then by
+          ``sort_text``; an item with the label and inserted text of an earlier one is
+          left out.
+        * An exception, a timeout or a result that is not a list of
+          :class:`CompletionItem` skips the provider for that request — noted in the
+          Plugins log once per kind of trouble, never shown as an error. Typing is never
+          blocked.
+        * A bad ``syntaxes`` / ``globs`` / ``trigger_characters`` / ``timeout`` raises
+          ``TypeError`` / ``ValueError``.
         """
 
     # -- API 1.2: web

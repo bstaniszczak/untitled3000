@@ -22,7 +22,7 @@ CONTEXT_KEYS: dict[str, str] = {
     "sidebar_visible": "true when a project is open and the side bar is shown",
     "has_project": "true when a folder/project is open",
     "docs_active": "true when the active tab is the documentation viewer (Help → Documentation)",
-    "completion_visible": "true while the completion list (language server) is shown",
+    "completion_visible": "true while the completion list (language server, plugins) is shown",
     # debugger
     "debug_active": "true while a debug session is starting or running (paused or not)",
     "debug_stopped": "true while the debugged program is paused (breakpoint, step, pause)",

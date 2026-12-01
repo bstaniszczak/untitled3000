@@ -138,6 +138,7 @@ class CompletionItem:
     deprecated: bool = False
     index: int = 0  # position in the server's list
     raw: Mapping[str, Any] = field(default_factory=dict, compare=False, hash=False, repr=False)
+    source: str = ""  # the plugin that offered it ("" = the language server; core/providers.py)
 
     @property
     def kind_label(self) -> str:

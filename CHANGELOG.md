@@ -125,6 +125,42 @@ minor versions may still change settings, commands and the plugin API.
     above / below, a rule above).
   - Markers and regions follow edits; `View.clear_decorations(key)` removes them too.
     Invalid arguments raise `TypeError` / `ValueError`.
+- **Plugins add completions**: a plugin's items (e.g. the table and column names of a
+  database) appear in the completion list together with the language server's — one list,
+  filtered and sorted as you type, the plugin's name under the documentation — when you
+  start a word, on Ctrl+Space and after the plugin's trigger characters, also in files
+  without a language server. A slow plugin does not hold the list up (its items join it
+  when they come); a question still open is dropped when you leave the word, switch tabs or
+  press Esc; a failing plugin is skipped quietly (*Plugins: Show Log*)
+  ([Code intelligence](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/language-servers.md#what-you-get)).
+- **Plugin API 1.3.0 — completion providers** (additive; new module `api/completion.py`,
+  re-exported):
+  - `PluginContext.completion_provider(fn: CompletionProvider, *, syntaxes: Sequence[str]
+    | None = None, globs: Sequence[str] | None = None, trigger_characters: Sequence[str] =
+    (), timeout: float = 1.0) -> Disposable` — added to `ctx.subscriptions`. `fn(view,
+    pos)` is called on the GUI thread with the caret's character offset and returns
+    `Sequence[CompletionItem] | None` or an awaitable of it (run on the editor's asyncio
+    loop; cancelled when the list closes or after `timeout`). Asked when a word is started
+    (`lsp.auto_complete`), on `lsp.complete` and after one of its `trigger_characters`
+    (single characters; then only the providers — and the language server — that declared
+    it). Bad arguments raise `TypeError` / `ValueError`; an exception, a timeout or a wrong
+    result skips the provider for that request (logged once per kind of trouble).
+  - `CompletionItem(label: str, kind: CompletionKind = "text", detail: str | None = None,
+    documentation: str | None = None, insert_text: str | None = None, replace: Region |
+    None = None, sort_text: str | None = None, filter_text: str | None = None)` — frozen
+    dataclass. `documentation` is Markdown (shown as plain text); `kind="snippet"` makes
+    `insert_text` snippet syntax (`$1`, `${1:name}`, `$0`); `replace` (character offsets on
+    the caret's line, containing the caret) is replaced as a whole, else the identifier
+    before the caret; `sort_text` is compared with the language server's sort texts.
+  - `CompletionKind = Literal["text", "method", "function", "constructor", "field",
+    "variable", "class", "interface", "module", "property", "unit", "value", "enum",
+    "keyword", "snippet", "color", "file", "reference", "folder", "enum_member",
+    "constant", "struct", "event", "operator", "type_parameter"]` (the protocol's kinds,
+    with the language server items' badges), `COMPLETION_KINDS: tuple[str, ...]`,
+    `CompletionProvider = Callable[[View, int], Sequence[CompletionItem] |
+    Awaitable[Sequence[CompletionItem] | None] | None]`.
+  - Merging: the server's items, then each provider's (by plugin name); an item with the
+    label and inserted text of an earlier one is left out; ranked by match, then sort text.
 - **Plugins keep their own data and may write their own settings**: what a plugin remembers
   (recent items, choices) survives restarts and updates and is deleted when you uninstall
   it — kept in the editor's data folder, never in your projects. A plugin may write the

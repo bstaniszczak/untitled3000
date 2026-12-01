@@ -273,7 +273,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
 | `lsp.code_actions` | LSP: Code Actions… | `Ctrl+.` |  | text | Quick fixes and refactorings for the caret / selection (fix a problem, add a missing import, organize imports, `noqa` …) — pick one from the list. |
-| `lsp.complete` | LSP: Show Completions | `Ctrl+Space` |  | text | Ask the language server for completions at the caret (they also pop up while you type an identifier or after a trigger character such as `.`; `lsp.auto_complete`). |
+| `lsp.complete` | LSP: Show Completions | `Ctrl+Space` |  | text | Ask the language server and the plugins' completion providers for completions at the caret, in one list (they also pop up while you type an identifier or after a trigger character such as `.`; `lsp.auto_complete`). |
 | `lsp.find_references` | LSP: Find References | `Shift+F12` |  | text | List every use of the symbol at the caret in the project (with preview). |
 | `lsp.format_document` | LSP: Format Document | `Alt+Shift+F` |  | text | Format the whole file with the language server's formatter (e.g. ruff for Python). |
 | `lsp.format_selection` | LSP: Format Selection |  |  | text | Format only the selected lines (the whole file without a selection). |

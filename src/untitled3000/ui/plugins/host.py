@@ -931,7 +931,7 @@ class PluginHost:
         level = "error" if skipped.exc is not None else "warning"
         self.log.write(entry.plugin, level, f"save participant skipped: {skipped.why}", skipped.exc)
 
-    # == hover / definition providers (API 1.2.0) ================================================
+    # == hover / definition (API 1.2.0) and completion (API 1.3.0) providers =====================
     @property
     def providers(self) -> ProviderRegistry:
         """The registered providers (created on first use: no cost without them)."""
@@ -950,11 +950,20 @@ class PluginHost:
         syntaxes: Any,
         globs: Any,
         timeout: Any,
+        trigger_characters: Any = (),
     ) -> Disposable:
-        """``ctx.hover_provider`` / ``ctx.definition_provider``: validate and register."""
+        """``ctx.hover_provider`` / ``ctx.definition_provider`` /
+        ``ctx.completion_provider``: validate and register."""
         label = rt.record.title if getattr(rt, "record", None) is not None else rt.name
         return self.providers.add(
-            rt, kind, fn, syntaxes=syntaxes, globs=globs, timeout=timeout, label=label
+            rt,
+            kind,
+            fn,
+            syntaxes=syntaxes,
+            globs=globs,
+            timeout=timeout,
+            label=label,
+            trigger_characters=trigger_characters,
         )
 
     def _providers_changed(self, kind: Kind) -> None:
@@ -991,9 +1000,11 @@ class PluginHost:
         ed: EditorView,
         pos: int,
         on_done: Callable[[list[Answer]], None],
+        on_answer: Callable[[Answer], None] | None = None,
     ) -> ProviderRun:
         """A run (not started) asking ``entries`` about character offset ``pos`` of ``ed``;
-        skipped and slow providers are noted in the Plugins log (never in the window)."""
+        skipped and slow providers are noted in the Plugins log (never in the window) —
+        a completion provider's once per kind of trouble (it is asked as the user types)."""
         from untitled3000.ui.plugins.providers import ProviderRun
 
         return ProviderRun(
@@ -1004,13 +1015,40 @@ class PluginHost:
             on_done=on_done,
             on_skip=self._provider_skipped,
             on_slow=self._provider_slow,
+            on_answer=on_answer,
         )
 
+    @staticmethod
+    def _first_time(e: ProviderEntry, key: str) -> bool:
+        """Log this trouble? Always for hovers / definitions (asked on demand), once per
+        kind of trouble for a completion provider."""
+        if e.kind != "completion":
+            return True
+        if key in e.logged:
+            return False
+        e.logged.add(key)
+        return True
+
+    def note_provider(self, e: ProviderEntry, key: str, message: str) -> None:
+        """A warning about provider ``e`` in the Plugins log (completion: once per
+        ``key``)."""
+        if self._first_time(e, key):
+            self.log.write(e.plugin, "warning", f"{e.kind} provider: {message}")
+
     def _provider_skipped(self, e: ProviderEntry, why: str, exc: BaseException | None) -> None:
+        if exc is not None:
+            key = type(exc).__name__
+        else:
+            key = "timeout" if why.startswith("timed out") else "result"
+        if not self._first_time(e, key):
+            return
         level = "error" if exc is not None else "warning"
-        self.log.write(e.plugin, level, f"{e.kind} provider skipped: {why}", exc)
+        once = " (logged once)" if e.kind == "completion" else ""
+        self.log.write(e.plugin, level, f"{e.kind} provider skipped{once}: {why}", exc)
 
     def _provider_slow(self, e: ProviderEntry, ms: float) -> None:
+        if not self._first_time(e, "slow"):
+            return
         self.log.write(
             e.plugin,
             "warning",

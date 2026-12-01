@@ -25,6 +25,7 @@ from untitled3000.ui.plugins.providers import (
     ProviderEntry,
     ProviderRegistry,
     ProviderRun,
+    check_completions,
     check_definitions,
     check_hover,
 )
@@ -441,3 +442,122 @@ def test_runtime_registers_into_its_subscriptions(host: PluginHost, tmp_path: Pa
     assert host.providers.entries == []
     with pytest.raises(RuntimeError):
         rt.hover_provider(lambda v, p: None)
+
+
+# -- completion providers (API 1.3.0) ------------------------------------------------------
+def test_completions_are_checked_and_answer_one_by_one(runtime: AsyncRuntime) -> None:
+    items = [api.CompletionItem("users", "class", detail="table"), api.CompletionItem("uid")]
+
+    async def later() -> list[api.CompletionItem]:
+        await asyncio.sleep(0.01)
+        return [api.CompletionItem("orders")]
+
+    h = Harness(
+        runtime,
+        [
+            entry("sync", lambda v, p: items, kind="completion"),
+            entry("async", lambda v, p: later(), kind="completion"),
+            entry("empty", lambda v, p: [], kind="completion"),
+            entry("bad", lambda v, p: ["users"], kind="completion"),
+        ],
+    )
+    arrived: list[str] = []
+    h.run.on_answer = lambda a: arrived.append(a.entry.plugin)
+    h.run.start()
+    assert arrived == ["sync"] and not h.run.done  # the fast one does not wait
+    h.settle(lambda: h.run.done)
+    assert arrived == ["sync", "async"]
+    assert h.values() == [("sync", tuple(items)), ("async", (api.CompletionItem("orders"),))]
+    assert h.skips == [("bad", "returned a str in the list, not an api.CompletionItem")]
+
+
+@pytest.mark.parametrize(
+    ("value", "why"),
+    [
+        ("users", "returned str"),
+        (api.CompletionItem("x"), "returned CompletionItem"),
+        ([api.CompletionItem("")], "label must be a non-empty str"),
+        ([api.CompletionItem(cast(Any, 3))], "label must be a non-empty str"),
+        ([api.CompletionItem("x", cast(Any, "table"))], "kind 'table' is not one of"),
+        ([api.CompletionItem("x", detail=cast(Any, 1))], "detail is int"),
+        ([api.CompletionItem("x", documentation=cast(Any, b"d"))], "documentation is bytes"),
+        ([api.CompletionItem("x", insert_text=cast(Any, 1))], "insert_text is int"),
+        ([api.CompletionItem("x", sort_text=cast(Any, 1))], "sort_text is int"),
+        ([api.CompletionItem("x", filter_text=cast(Any, 1))], "filter_text is int"),
+        ([api.CompletionItem("x", replace=cast(Any, (1, 2)))], "replace must be an api.Region"),
+        ([api.CompletionItem("x", replace=api.Region(-1, 2))], "replace must be an api.Region"),
+    ],
+)
+def test_check_completions_refuses(value: Any, why: str) -> None:
+    with pytest.raises(TypeError, match=why):
+        check_completions(value)
+
+
+def test_check_completions_accepts_and_caps() -> None:
+    from untitled3000.core.plugin_completion import MAX_COMPLETION_ITEMS
+
+    assert check_completions(None) is None and check_completions([]) is None
+    item = api.CompletionItem("x", "keyword", "d", "doc", "x()", api.Region(3, 1), "0", "xx")
+    assert check_completions((item,)) == (item,)
+    many = [api.CompletionItem(f"t{i}") for i in range(MAX_COMPLETION_ITEMS + 10)]
+    got = check_completions(many)
+    assert got is not None and len(got) == MAX_COMPLETION_ITEMS
+
+
+def test_every_completion_kind_has_a_badge() -> None:
+    from untitled3000.core.completion import CompletionItemKind, kind_label
+
+    assert tuple(kind_label(int(k)) for k in CompletionItemKind) == api.COMPLETION_KINDS
+
+
+def test_registry_keeps_trigger_characters() -> None:
+    reg = ProviderRegistry()
+    _add(reg, "sql", kind="completion", trigger_characters=[".", " ", "."])
+    _add(reg, "hover", kind="hover")
+    assert [e.trigger_characters for e in reg.entries] == [(".", " "), ()]
+    assert _names(reg, "completion", "/proj/a.sql") == ["sql"]
+    with pytest.raises(TypeError):
+        _add(reg, "bad", kind="completion", trigger_characters=".")
+    with pytest.raises(ValueError):
+        _add(reg, "bad", kind="completion", trigger_characters=["->"])
+    assert len(reg.entries) == 2
+
+
+def test_host_logs_a_completion_provider_once_per_trouble(host: PluginHost) -> None:
+    calls = {"n": 0}
+
+    def broken(v: Any, p: int) -> Any:
+        calls["n"] += 1
+        raise ValueError(f"backend gone #{calls['n']}")
+
+    host.add_provider(cast(Any, FakeRuntime("sql")), "completion", broken, **_free())
+    host.add_provider(cast(Any, FakeRuntime("wrong")), "completion", lambda v, p: "x", **_free())
+    ed = _ed("/p/a.sql", "sql")
+    entries = host.provider_entries("completion", ed, Path("/p"))
+    for _ in range(3):
+        host.provider_run(entries, ed, 3, lambda answers: None).start()
+    text = host.log.text()
+    assert text.count("completion provider skipped (logged once): backend gone #1") == 1
+    assert "#2" not in text and "#3" not in text
+    assert text.count("returned str, not a list of api.CompletionItem") == 1
+    e = entries[0]
+    host.note_provider(e, "replace", "region off the line")
+    host.note_provider(e, "replace", "region off the line")
+    assert host.log.text().count("region off the line") == 1
+
+
+def test_runtime_registers_a_completion_provider(host: PluginHost, tmp_path: Path) -> None:
+    from untitled3000.ui.plugins.host import PluginRecord
+    from untitled3000.ui.plugins.wx_api import PluginRuntime
+
+    rt = PluginRuntime(host, PluginRecord("sql", tmp_path, builtin=False))
+    d = rt.completion_provider(lambda v, p: None, syntaxes=["sql"], trigger_characters=["."])
+    (e,) = host.providers.entries
+    assert (e.kind, e.timeout_s, e.trigger_characters) == ("completion", 1.0, (".",))
+    with pytest.raises(ValueError):
+        rt.completion_provider(lambda v, p: None, timeout=0)
+    d.dispose()
+    assert host.providers.entries == []
+    rt.dispose()
+    with pytest.raises(RuntimeError):
+        rt.completion_provider(lambda v, p: None)

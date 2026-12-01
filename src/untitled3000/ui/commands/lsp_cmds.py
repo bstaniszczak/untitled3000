@@ -15,8 +15,9 @@ def _features(ctx: CommandContext) -> Any:  # ui.lsp.features.LspFeatures
 
 @commands.command("lsp.complete", title="LSP: Show Completions", kind="text")
 def complete(ctx: CommandContext) -> None:
-    """Ask the language server for completions at the caret (they also pop up while you type
-    an identifier or after a trigger character such as `.`; `lsp.auto_complete`)."""
+    """Ask the language server and the plugins' completion providers for completions at the
+    caret, in one list (they also pop up while you type an identifier or after a trigger
+    character such as `.`; `lsp.auto_complete`)."""
     if ctx.view is not None:
         _features(ctx).complete(ctx.view)
 

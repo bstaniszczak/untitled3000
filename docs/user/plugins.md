@@ -312,6 +312,10 @@ Besides commands, panes and previews, a plugin can mark up the text of a tab:
   `# %%` cell of a script), with the block's title in it. Nothing can be typed in it;
   the text above and below is unchanged.
 - **Highlights and notes** — boxes or underlines over text, and notes below a line.
+- **Completions, hover text and definitions** — next to the language server's: the
+  plugin's items in the completion list (its name under the documentation), its text in
+  the hover tip, its targets in *Go to Definition* — also in files without a language
+  server ([Code intelligence](language-servers.md#what-you-get)).
 
 All of it follows your typing (lines inserted above move it down) and disappears when the
 plugin is disabled.
