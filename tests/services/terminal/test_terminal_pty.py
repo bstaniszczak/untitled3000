@@ -4,8 +4,10 @@ elsewhere): output, exit codes, resize, writing, killing a whole process tree.""
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import queue
+import subprocess
 import sys
 import textwrap
 import time
@@ -181,8 +183,63 @@ def test_windows_command_line() -> None:
     assert windows_command(r"C:\x\pwsh.exe", [], env) == (r"C:\x\pwsh.exe", "")
     app, args = windows_command(r"C:\Program Files\n\claude.cmd", ["a b"], env)
     assert app == r"C:\Windows\System32\cmd.exe"
-    assert args == ' /d /s /c ""C:\\Program Files\\n\\claude.cmd" "a b""'
+    assert args == ' /d /v:off /s /c ""C:\\Program Files\\n\\claude.cmd" "a b""'
+    _app, args = windows_command(r"C:\n\claude.cmd", ["x&calc.exe", "%PATH%"], env)
+    assert args == ' /d /v:off /s /c ""C:\\n\\claude.cmd" "x&calc.exe" ""^%"PATH"^%"""'
+    with pytest.raises(ValueError):
+        windows_command(r"C:\n\claude.cmd", ["two\nlines"], env)
     assert env_block({"A": "1", "B": "x y"}) == "A=1\0B=x y\0"
+
+
+#: Arguments a batch file (an npm shim such as claude.cmd) must get unchanged.
+BATCH_ARGS = [
+    "x&echo.INJECTED",
+    "x&echo INJECTED",
+    "a|echo INJECTED",
+    "%PATH%",
+    "%1 %~dp0",
+    "!PATH!",
+    'say "hi" & echo INJECTED',
+    "^caret^ ^&",
+    "with space",
+    "tail\\",
+    "",
+    "zażółć ☃",
+]
+
+
+def _echo_batch(tmp: Path) -> Path:
+    """A batch file in a folder with a space and an ampersand that prints its ``%*``
+    arguments as ASCII JSON through Python."""
+    d = tmp / "npm & co"
+    d.mkdir()
+    script = d / "echo_args.py"
+    script.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+    batch = d / "echo_args.cmd"
+    batch.write_text(f'@"{PY}" "%~dp0echo_args.py" %*\r\n', encoding="ascii")
+    return batch
+
+
+@pytest.mark.skipif(not WIN, reason="cmd.exe")
+def test_batch_file_arguments_reach_the_program_unchanged(tmp_path: Path) -> None:
+    batch = _echo_batch(tmp_path)
+    app, args = windows_command(str(batch), BATCH_ARGS, os.environ)
+    proc = subprocess.run(f'"{app}"{args}', executable=app, capture_output=True, timeout=30)
+    out = proc.stdout.decode("utf-8", "replace")
+    lines = out.strip().splitlines()
+    assert len(lines) == 1, (out, proc.stderr)  # nothing else ran
+    assert json.loads(lines[0]) == BATCH_ARGS
+
+
+@pytest.mark.skipif(not WIN, reason="ConPTY + cmd.exe")
+def test_batch_file_arguments_through_the_pty(tmp_path: Path) -> None:
+    batch = _echo_batch(tmp_path)
+    r = Runner([str(batch), *BATCH_ARGS], cols=400)
+    assert r.wait_exit()[0] == 0, r.text
+    flat = r.text.replace("\r", "").replace("\n", "")
+    want = json.dumps(BATCH_ARGS)
+    assert want in flat, flat
+    assert "INJECTED" not in [line.strip() for line in r.text.splitlines()]
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc")

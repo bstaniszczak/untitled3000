@@ -9,7 +9,7 @@ core/claude_target.py         the seam: make_target, launch_spec, TargetRegistry
 services/terminal/pty.py      PtyBackend: ConPTY (pywinpty) + job object / openpty + process group
 services/terminal/session.py  TerminalProcess: reader / writer threads, batched output, exit code
 services/terminal/prompt.py   IdleTracker (idle at Claude Code's prompt), ModeTracker, paste_payload
-services/terminal/links.py    file links in the output: find_links, host_paths (pure)
+services/terminal/links.py    file links in the output: find_links, host_paths, may_probe (pure)
 services/terminal/keys.py     which keys the terminal keeps (terminal_owns_key, editor_keys)
 services/terminal/theme.py    editor theme → xterm.js theme
 platform/winjob.py            job object (kill_on_close for terminals)
@@ -28,7 +28,11 @@ data/terminal/                terminal.html / .js / .css + vendor/xterm (xterm.j
 
 - **Windows**: ConPTY through **pywinpty** (`winpty.PTY`, its bundled `conpty.dll` /
   `OpenConsole.exe`). The program is looked up on the profile environment's `PATH`
-  (`PATHEXT`); `.cmd` / `.bat` (npm shims) run through `cmd.exe /d /s /c "…"`. Right after
+  (`PATHEXT`); `.cmd` / `.bat` (npm shims) run through `cmd.exe /d /v:off /s /c "…"` with
+  the script and every argument quoted by `core/cmd_quote.cmd_line` — cmd.exe parses the
+  line, and the shim's `%*` once more, so `&`, `|`, `%PATH%`, `^`, `!` and `"` must stay
+  inside quotes both times (tested against the real cmd.exe and a batch file, also through
+  ConPTY); an argument with a line break cannot be passed and fails the start. Right after
   the spawn the process goes into a **job object with `KILL_ON_JOB_CLOSE`**
   (`platform/winjob.ProcessJob(pid, kill_on_close=True)`): `kill()` terminates the job — the
   whole tree, grandchildren included — and if the editor dies the kernel closes the handle
@@ -118,7 +122,11 @@ system, so `TerminalManager` does it in the executor.
 is loaded once (`file:` URL, CSP `script-src 'self'`, no eval, no network — like the Markdown
 preview) and driven with `RunScriptAsync` only; `AddScriptMessageHandler("wx")` before
 `LoadURL`; calls before `ready` are queued. `EnableBrowserAcceleratorKeys(False)` keeps F5,
-Ctrl+F, Ctrl+P … away from the browser engine.
+Ctrl+F, Ctrl+P … away from the browser engine. `EVT_WEBVIEW_NAVIGATING` is vetoed for
+anything but **exactly** the page's own URL (`core/uris.is_page_url`, shared with the
+Markdown preview's `is_shell_url`): a `terminal.html` anywhere else — dropped onto the view,
+say from a cloned repository — would run without the CSP and get the message bridge;
+`http(s)` links go to `open_external`.
 
 JS API (`U3KT.*`, documented at the top of `terminal.js`): `configure`, `setTheme`,
 `create(id, {watch, cols, rows})`, `show(id, focus)`, `write({id: [data, seq]})`, `paste`,
@@ -135,7 +143,10 @@ URLs, `path:line[:col]`, `path(line,col)`, `path#L12`, bare paths with an extens
 `http(s)` never), maps each candidate with `links.host_paths` — the terminal's
 `PathMapper` (WSL: Linux → UNC) with its start folder and the project root as the cwds,
 or for a compose terminal the `ComposeLaunch.paths` `ContainerMapper` against
-`container_cwd` — checks the unknown paths with **one** `os.path.isfile` batch in a worker
+`container_cwd`; network and device paths are dropped (`links.may_probe`, Windows: an
+`os.path.isfile` on `\\host\share\…` opens an SMB connection and offers the user's NTLM
+credentials — only WSL's `\\wsl.localhost` / `\\wsl$` and the shares of the project root
+and the terminal folder pass) — checks the unknown paths with **one** `os.path.isfile` batch in a worker
 thread (`run_async`; cache `LINK_CACHE_S` = 10 s, at most 2000 entries) and answers
 `U3KT.links(id, req, [{start, end, path, line, col}])`; the page turns them into ranges
 of that row (a request unanswered after 3 s yields none). `activate` with Ctrl / Cmd posts
@@ -152,7 +163,17 @@ Alt+letters, editing keys) go to xterm.js; the **first keys of all key bindings 
 own** plus `terminal.editor_keys` (`editor_keys(...)`, sent with `configure`) are posted as
 `key` messages and fed to the window's `KeyResolver` (`TerminalManager.page_key`; a pending
 chord switches the page to `capture` so the second key comes too). Copy / paste keys are
-handled in the page (Ctrl+C copies only with a selection). Key names come from `event.code`
+handled in the page (Ctrl+C copies only with a selection). **Every paste goes through the
+host**: the paste keys and the menu post `paste {id}` (the host reads the clipboard), a
+paste the browser starts itself (middle click) is caught in the capture phase and posted as
+`paste {id, text}` — xterm.js's own paste would write the text unfiltered, only wrapped in
+`ESC[200~ … ESC[201~`. `page_paste` removes control characters (`prompt.clean_paste`: C0
+except tab / CR / LF, DEL, C1), so a clipboard holding `ESC[201~` cannot end a bracketed
+paste early and have the rest run as typed, then calls `U3KT.paste`. Text with a line
+break while the program has **not** enabled bracketed paste (`Terminal.modes`, the same
+`ModeTracker` as the prompt queue) is asked about first (`terminal.confirm_multiline_paste`,
+machine scope so a folder cannot switch it off; `prompt.paste_question` shows the line count
+and the first lines; the dialog runs from `dispatcher.post`, after the message handler). Key names come from `event.code`
 (layout independent) with a `keyCode` fallback; AltGr characters are text. On Linux / macOS
 the frame's hook sees the keys first, so the web view carries `owns_key =
 terminal_owns_key` (the REPL pane's pattern) and the page does not forward
@@ -192,7 +213,8 @@ hooks) → `running` → `exited` / `failed`.
 
 - `sent` — idle at an **empty** prompt: `text` is written as **one bracketed paste**
   (`ESC[200~ … ESC[201~` when the program enabled mode 2004 — `ModeTracker` follows its
-  output), escape characters stripped (the text cannot end the paste or inject sequences),
+  output), control characters stripped like a user's paste (`clean_paste`: the text cannot
+  end the paste or inject sequences or keys),
   line breaks as `\r` inside the paste (Claude Code keeps them as text); a **trailing line
   break submits**: Enter (`\r`) is written as its own keystroke
   `terminal.claude.submit_delay_ms` after the paste and only once Claude Code's echo has

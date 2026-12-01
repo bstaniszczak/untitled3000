@@ -25,6 +25,11 @@ minor versions may still change settings, commands and the plugin API.
 - **`--new-instance`** command-line flag: start a separate editor even when one is running.
   It opens only what it is given and does not use the session (no restore of the last
   project, no hot exit: modified tabs are asked about on closing).
+- **Terminal: pasting several lines asks first** when the program in the terminal did not
+  ask for bracketed paste (for example cmd.exe or Windows PowerShell), where every line
+  would run as a command at once. The question shows the first lines; the new setting
+  `terminal.confirm_multiline_paste` (default `true`; a project can change it only in a
+  trusted folder) turns it off.
 
 ### Changed
 - **One editor at a time** (behaviour change): starting the editor while it is already
@@ -39,6 +44,9 @@ minor versions may still change settings, commands and the plugin API.
   "opens files and folders in the editor (the running one, if any)".
 
 ### Fixed
+- A terminal profile whose `platforms` list only misspelled names (`["linx"]`) is no longer
+  offered on every system; unknown names are reported in the log, and names are accepted in
+  any case (`"Linux"`).
 - Two running editors no longer destroy each other's unsaved (hot-exit) text: buffer files
   are named by a random id and the session deletes only files it wrote or loaded.
 - A hot-exit buffer that is not valid UTF-8 no longer keeps the project from opening at every
@@ -258,6 +266,28 @@ minor versions may still change settings, commands and the plugin API.
   longer press editor shortcuts, a page cannot open the browser by script without your click
   (links you click still open), its security settings always land in the right place, and
   two plugins with similar names (`abc` and `abc_`) no longer share stored page data.
+- **Terminal links no longer contact network shares.** On Windows, moving the mouse over
+  terminal output that mentioned a path on a network share (`\\server\share\x.py`,
+  `file://server/…`) made the editor check that file, which connects to the server and
+  offers it your Windows login. Such paths are no longer links; WSL paths and paths on the
+  share your project or the terminal's folder is on still are.
+- **Pasting into the terminal removes control characters.** Copied text could hold escape
+  sequences that end the terminal's protected (bracketed) paste early, so the rest ran as if
+  typed. Now every paste — keyboard, menu, middle click — and every prompt the editor types
+  into Claude Code keeps only text, tabs and line breaks.
+- **Terminal profiles that start a `.cmd` / `.bat` program pass its arguments safely.**
+  For such programs (on Windows, e.g. npm's `claude.cmd`) cmd.exe read the arguments of the
+  profile as part of its own command line: `&` or `|` in an argument could start another
+  program and `%NAME%` was replaced by an environment variable. Every argument now reaches
+  the program exactly as written (an argument with a line break stops the start with a
+  message).
+- **Windows paths with `..` no longer leave their drive inside WSL.** Translating a path
+  such as `C:\..\..\etc\passwd` for Claude Code, a plugin backend or a container in WSL
+  gave the distribution's own `/etc/passwd`; a drive path whose `..` climbs above the drive
+  is now refused.
+- **The terminal stays on its own page.** Like the Markdown preview, the terminal no longer
+  shows another `terminal.html` (for example one dropped onto it from a cloned repository)
+  in its place.
 
 ## [0.5.0] - 2026-12-01
 

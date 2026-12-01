@@ -86,10 +86,22 @@ def test_wsl_drive_paths_go_through_the_automount() -> None:
     assert UBU.to_target("d:/work/a b") == "/mnt/d/work/a b"
     assert UBU.to_target("\\\\?\\E:\\x") == "/mnt/e/x"
     assert UBU.to_target("C:\\") == "/mnt/c"
+    assert UBU.to_target(r"C:\Work\..\x.py") == "/mnt/c/x.py"
+    assert UBU.to_target(r"C:\Work\.\a\..\..") == "/mnt/c"
     assert str(UBU.to_host("/mnt/c/Users/Marcin/x.py")) == r"C:\Users\Marcin\x.py"
     assert str(UBU.to_host("/mnt/d")) == "D:\\"
     # /mnt/wsl, /mnt/wslg … are Linux folders, not drives
     assert str(UBU.to_host("/mnt/wslg/x")) == r"\\wsl.localhost\Ubuntu-22.04\mnt\wslg\x"
+
+
+@pytest.mark.parametrize(
+    "path", [r"C:\..\..\etc\passwd", "C:/../etc", r"C:\Work\..\..\etc", r"\\?\C:\..\x", "C:.."]
+)
+def test_wsl_drive_paths_never_climb_above_the_drive(path: str) -> None:
+    with pytest.raises(PathNotMappable):
+        UBU.to_target(path)
+    with pytest.raises(PathNotMappable):
+        PathMapper("Debian", mount_root="/").to_target(path)
 
 
 def test_wsl_custom_mount_root() -> None:
