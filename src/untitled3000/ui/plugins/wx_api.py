@@ -56,6 +56,42 @@ def to_char(ed: EditorView, byte: int) -> int:
     return ed.CountCharacters(0, byte)
 
 
+def to_bytes(ed: EditorView, positions: Sequence[int]) -> list[int]:
+    """:func:`to_byte` of many positions, in one pass: sorted, each step starts at the
+    previous position instead of the start of the document (N hits cost one scan of the
+    text, not N; W-24)."""
+    out = [0] * len(positions)
+    char = byte = 0  # the anchor: char offset ``char`` is byte offset ``byte``
+    length = -1
+    for i in sorted(range(len(positions)), key=lambda i: positions[i]):
+        pos = positions[i]
+        if pos <= 0:
+            continue
+        if pos != char:
+            b = ed.PositionRelative(byte, pos - char)
+            if b < 0 or b <= byte:  # past the end
+                if length < 0:
+                    length = ed.GetLength()
+                b = length
+            char, byte = pos, b
+        out[i] = byte
+    return out
+
+
+def to_chars(ed: EditorView, offsets: Sequence[int]) -> list[int]:
+    """:func:`to_char` of many byte offsets, in one pass (see :func:`to_bytes`)."""
+    size = ed.GetLength()
+    out = [0] * len(offsets)
+    char = byte = 0
+    for i in sorted(range(len(offsets)), key=lambda i: offsets[i]):
+        b = max(0, min(offsets[i], size))
+        if b != byte:
+            char += ed.CountCharacters(byte, b)
+            byte = b
+        out[i] = char
+    return out
+
+
 def _int(what: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"{what} must be an int, not {type(value).__name__}")
@@ -115,7 +151,8 @@ class WxView(api.View):
 
     def substr(self, region: api.Region) -> str:
         ed = self.editor
-        return ed.GetTextRange(to_byte(ed, region.begin), to_byte(ed, region.end))
+        a, b = to_bytes(ed, (region.begin, region.end))
+        return ed.GetTextRange(a, b)
 
     def length(self) -> int:
         ed = self.editor
@@ -131,13 +168,14 @@ class WxView(api.View):
     def line_region(self, line: int) -> api.Region:
         ed = self.editor
         line = max(0, min(line, ed.GetLineCount() - 1))
-        return api.Region(
-            to_char(ed, ed.PositionFromLine(line)), to_char(ed, ed.GetLineEndPosition(line))
-        )
+        a, b = to_chars(ed, (ed.PositionFromLine(line), ed.GetLineEndPosition(line)))
+        return api.Region(a, b)
 
     def selections(self) -> list[api.Region]:
         ed = self.editor
-        sels = [api.Region(to_char(ed, a), to_char(ed, c)) for a, c in ed.selections()]
+        raw = ed.selections()
+        flat = to_chars(ed, [p for pair in raw for p in pair])
+        sels = [api.Region(flat[2 * i], flat[2 * i + 1]) for i in range(len(raw))]
         main = ed.GetMainSelection()
         if 0 < main < len(sels):
             sels.insert(0, sels.pop(main))
@@ -150,7 +188,8 @@ class WxView(api.View):
         pairs = [_region(r) for r in regions]
         if not pairs:
             raise ValueError("set_selections needs at least one region")
-        ed.set_selections([(to_byte(ed, a), to_byte(ed, b)) for a, b in pairs], main)
+        flat = to_bytes(ed, [p for pair in pairs for p in pair])
+        ed.set_selections([(flat[2 * i], flat[2 * i + 1]) for i in range(len(pairs))], main)
 
     def insert(self, pos: int, text: str) -> None:
         ed = self.editor
@@ -158,7 +197,7 @@ class WxView(api.View):
 
     def replace(self, region: api.Region, text: str) -> None:
         ed = self.editor
-        a, b = to_byte(ed, region.begin), to_byte(ed, region.end)
+        a, b = to_bytes(ed, (region.begin, region.end))
         ed.SetTargetRange(a, b)
         ed.ReplaceTarget(text)
 
@@ -238,7 +277,9 @@ class WxView(api.View):
         color: str | None = None,
     ) -> None:
         ed = self.editor
-        ranges = [(to_byte(ed, r.begin), to_byte(ed, r.end)) for r in regions]
+        rs = list(regions)
+        flat = to_bytes(ed, [p for r in rs for p in (r.begin, r.end)])
+        ranges = [(flat[2 * i], flat[2 * i + 1]) for i in range(len(rs))]
         self._rt.paint_indicator(ed, key, style, color, ranges)
 
     def mark_lines(self, key: str, lines: Iterable[int], *, color: str | None = None) -> None:

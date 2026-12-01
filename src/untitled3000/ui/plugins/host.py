@@ -774,8 +774,8 @@ class PluginHost:
     def emit_view_event(self, name: str, ed: EditorView) -> None:
         """``text_changed`` / ``caret_moved`` of ``ed`` (from ``ui/plugins/view_events.py``,
         debounced / throttled there); ``caret_moved`` carries the caret's character offset."""
-        if not ed:
-            return
+        if not ed or not self._handlers.get(name):
+            return  # nobody listens: do not count characters to the caret
         pos = None
         if name == "caret_moved":
             from untitled3000.ui.plugins.wx_api import to_char

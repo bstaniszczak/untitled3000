@@ -74,6 +74,10 @@ minor versions may still change settings, commands and the plugin API.
   `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
+- **Plugin API positions (performance).** Character / byte conversion of several positions at
+  once (`highlight` with many regions, `selections`, `set_selections`, `substr`, `replace`,
+  `line_region`) is one pass over the text instead of one scan from the start per position;
+  `caret_moved` no longer converts the caret when no plugin listens. Same values as before.
 - **Debugger (performance).** Debug Console output is written in batches about 16 times a
   second (a `print` loop or a long traceback no longer costs one editor update per chunk) and
   trimmed to `debug.console_max_lines` with 10 % headroom (one deletion per 100+ lines, not
