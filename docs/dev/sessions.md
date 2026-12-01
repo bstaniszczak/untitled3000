@@ -71,7 +71,8 @@ hot-exit buffers, so one process per user and data folder owns the session:
 - Every torn-down tab (closed, dropped, freed with its parked workspace) goes through
   `MainFrame._teardown_view`: `BufferClosed` for plugins, unwatch, LSP / git / debug detach.
   A parked workspace collects the settings keys changed meanwhile (`stale_keys`) and is
-  configured once when shown again (`MainFrame._catch_up`).
+  configured once when shown again (`MainFrame._catch_up`; like any settings change, only
+  the tabs on screen right away, the others when they are shown).
 
 ## Restoring: lazy tabs
 

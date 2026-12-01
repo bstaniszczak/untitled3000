@@ -167,6 +167,26 @@ def test_backpressure_delivers_everything() -> None:
     assert r.proc.output_chars == len(r.text)
 
 
+def test_hold_stops_delivery_until_resumed() -> None:
+    """While the view is behind (hold), nothing is delivered; resuming delivers it all."""
+    n = 3000
+    r = Runner(
+        [
+            PY,
+            "-c",
+            f"import time\nfor i in range({n}): print(f'line {{i}}', flush=True)\ntime.sleep(4)",
+        ]
+    )
+    r.proc.hold(True)
+    r.pump(lambda: False, timeout=1.5)  # the output arrives; the process is still running
+    assert r.out == [] and not r.exit
+    r.proc.hold(False)
+    assert r.pump(lambda: "line 2999" in r.text)
+    assert r.wait_exit(timeout=60)[0] == 0
+    assert f"line {n - 1}" in r.text
+    assert r.proc.output_chars == len(r.text)
+
+
 def test_transcript_is_bounded() -> None:
     q: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
     p = TerminalProcess(["x"], env={}, cwd=None, post=q.put, transcript_chars=10)

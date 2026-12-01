@@ -215,3 +215,52 @@ def test_merged_store_walks_every_store() -> None:
     assert m.servers("file:///a.py") == ["0:pyright", "1:plugin:x/lint"]
     assert m.counts().errors == 3
     assert len(lsp) == 1 and len(plugins) == 2  # the sources are untouched
+
+
+def _brute_counts(store: DiagnosticStore) -> SeverityCounts:
+    return sum((SeverityCounts.of(store.get(u)) for u in store.uris()), SeverityCounts())
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_running_counts_match_a_full_recount(seed: int) -> None:
+    """The workspace counts are kept up to date, not summed per call (review W-10)."""
+    import random
+
+    rng = random.Random(seed)
+    store = DiagnosticStore()
+    uris = [f"file:///c:/p/f{i}.py" for i in range(6)]
+    for _ in range(300):
+        uri = rng.choice(uris)
+        k = rng.random()
+        if k < 0.6:
+            diags = [
+                lsp(rng.randrange(5), rng.randrange(5), sev=rng.choice([1, 2, 3, 4, None]))
+                for _ in range(rng.randrange(4))
+            ]
+            store.set(uri, rng.choice(["a", "b"]), diags)
+        elif k < 0.75:
+            store.shift(uri, Pos(rng.randrange(4), 0), "", "x\n")
+        elif k < 0.85:
+            store.clear_server(rng.choice(["a", "b"]))
+        elif k < 0.95:
+            store.clear_uri(uri)
+        else:
+            store.clear()
+        assert store.counts() == _brute_counts(store)
+        assert store.counts(uri) == SeverityCounts.of(store.get(uri))
+
+
+def test_speed_status_counts_during_a_workspace_publish() -> None:
+    """2000 files x 20 diagnostics, counted after every publish like the status field:
+    2.1 s when every count summed all files, ~0.1 s with running totals."""
+    import time
+
+    store = DiagnosticStore()
+    seen: list[SeverityCounts] = []
+    store.subscribe(lambda _uris: seen.append(store.counts()))
+    diags = [lsp(i, 0, sev=1 + i % 4) for i in range(20)]
+    t = time.perf_counter()
+    for f in range(2000):
+        store.set(f"file:///c:/p/f{f}.py", "pyright", diags)
+    assert store.counts() == SeverityCounts(10_000, 10_000, 10_000, 10_000)
+    assert time.perf_counter() - t < 1.0

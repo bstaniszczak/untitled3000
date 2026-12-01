@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import wx
 
 from untitled3000.core.async_bridge import Cancellable
+from untitled3000.core.textops import take_chunks
 from untitled3000.ui.external import open_external
 
 if TYPE_CHECKING:
@@ -37,6 +38,8 @@ log = logging.getLogger(__name__)
 
 FLUSH_INTERVAL = 1 / 60  # s
 MAX_FLUSH = 512 * 1024  # characters per terminal per flush
+HOLD_ABOVE = 4 * 1024 * 1024  # queued characters of a terminal that stop its process
+RESUME_BELOW = 1024 * 1024  # ... and the level at which it may go on (W-22)
 
 
 def page_url() -> str:
@@ -56,6 +59,7 @@ class ViewHost(Protocol):
     def page_paste(self, tid: str, text: str | None = None) -> None: ...
     def page_menu(self, tid: str, has_selection: bool) -> None: ...
     def page_focus(self, tid: str, on: bool) -> None: ...
+    def page_hold(self, tid: str, held: bool) -> None: ...
     def page_screen(self, tid: str, msg: dict[str, Any]) -> None: ...
     def page_links(self, tid: str, req: int, text: str) -> None: ...
     def page_open(self, path: str, line: int, col: int) -> None: ...
@@ -73,6 +77,8 @@ class TerminalView(wx.Panel):
         self._queue: list[str] = []
         self._out: dict[str, list[str]] = {}
         self._seq: dict[str, int] = {}
+        self._queued: dict[str, int] = {}  # characters waiting in _out, per terminal
+        self._held: set[str] = set()  # terminals whose process is held back
         self._flush_timer: Cancellable | None = None
         self._last_flush = 0.0
         self.scripts = 0  # scripts sent (tests)
@@ -149,11 +155,17 @@ class TerminalView(wx.Panel):
             return
         self._out.setdefault(tid, []).append(data)
         self._seq[tid] = seq
+        n = self._queued[tid] = self._queued.get(tid, 0) + len(data)
+        if n > HOLD_ABOVE and tid not in self._held:
+            self._held.add(tid)
+            self.host.page_hold(tid, True)
         self._schedule_flush()
 
     def drop(self, tid: str) -> None:
         self._out.pop(tid, None)
         self._seq.pop(tid, None)
+        self._queued.pop(tid, None)
+        self._held.discard(tid)
 
     def _schedule_flush(self) -> None:
         if self._flush_timer is not None or not self.ready:
@@ -168,16 +180,16 @@ class TerminalView(wx.Panel):
         self._last_flush = time.monotonic()
         batch: dict[str, list[Any]] = {}
         for tid, chunks in list(self._out.items()):
-            text = "".join(chunks)
-            if len(text) > MAX_FLUSH:
-                cut = MAX_FLUSH
-                if "\ud800" <= text[cut - 1] <= "\udbff":
-                    cut -= 1  # never split a surrogate pair
-                self._out[tid] = [text[cut:]]
-                text = text[:cut]
+            text, rest = take_chunks(chunks, MAX_FLUSH)
+            if rest:
+                self._out[tid] = rest
             else:
                 del self._out[tid]
             batch[tid] = [text, self._seq.get(tid, 0)]
+            left = self._queued[tid] = max(0, self._queued.get(tid, 0) - len(text))
+            if tid in self._held and left < RESUME_BELOW:
+                self._held.discard(tid)
+                self.host.page_hold(tid, False)
         if batch:
             self._run(f"window.U3KT && U3KT.write({json.dumps(batch, ensure_ascii=False)});")
         if self._out:

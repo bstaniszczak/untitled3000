@@ -168,8 +168,11 @@ class LspManager:
         request_timeout: float = 10.0,
         search_path: str | None = None,
         trusted: bool = False,
+        single_file: bool = False,
     ) -> None:
         self._runtime = runtime
+        # no workspace: ``root`` is only the servers' working directory (initialize_params)
+        self.single_file = single_file
         # the project folder is trusted: its .venv and project-relative commands may be used
         self._trusted = trusted
         self._loop = runtime.loop
@@ -501,7 +504,9 @@ class LspManager:
             self._set_state(srv, "missing", missing_message(srv.name, srv.spec.command[0]))
             return
         settings = self._settings_for(srv.spec)
-        client = LanguageClient(srv.spec, argv, self.root, self, settings=settings)
+        client = LanguageClient(
+            srv.spec, argv, self.root, self, settings=settings, single_file=self.single_file
+        )
         srv.client = client
         srv.opened = set()
         self._set_state(srv, "starting", " ".join(argv))

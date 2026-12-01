@@ -161,6 +161,34 @@ def test_gutter_bars_and_blame_annotation(u3k, tmp_path: Path) -> None:
     assert not view.MarkerGet(0) & git_decor.MARKER_MASK
 
 
+def test_gutter_repaint_touches_only_the_changed_lines(u3k, tmp_path: Path) -> None:
+    """W-17: after a typing pause only the lines whose bars changed are touched."""
+    p = tmp_path / "many.py"
+    p.write_bytes(b"x\n" * 50)
+    u3k.open_file(p)
+    assert pump(lambda: u3k.find_view(p.resolve()) is not None)
+    view = u3k.find_view(p.resolve())
+    git_decor.define(view, u3k.app.theme)
+    m = git_decor.MARKERS
+    painted = git_decor.show_gutter(view, [(git_decor.ADDED, 0, 30)])
+    adds: list[int] = []
+    deletes: list[int] = []
+    real_add, real_delete = view.MarkerAdd, view.MarkerDelete
+    view.MarkerAdd = lambda ln, mk: (adds.append(ln), real_add(ln, mk))[1]
+    view.MarkerDelete = lambda ln, mk: (deletes.append(ln), real_delete(ln, mk))
+    painted = git_decor.show_gutter(
+        view, [(git_decor.ADDED, 0, 30), (git_decor.MODIFIED, 40, 1)], painted=painted
+    )
+    assert adds == [40] and deletes == []
+    assert view.MarkerGet(40) & (1 << m[git_decor.MODIFIED])
+    assert all(view.MarkerGet(i) & (1 << m[git_decor.ADDED]) for i in range(30))
+    git_decor.show_gutter(view, [(git_decor.ADDED, 0, 28)], painted=painted)
+    assert sorted(deletes) == [28, 29, 40] and adds == [40]
+    assert not view.MarkerGet(28) & git_decor.MARKER_MASK
+    assert not view.MarkerGet(40) & git_decor.MARKER_MASK
+    assert view.MarkerGet(27) & (1 << m[git_decor.ADDED])
+
+
 def test_gutter_follows_buffer_edits(u3k, repo: Path) -> None:
     view = open_doc(u3k, repo / "a.txt")
     added = 1 << git_decor.MARKERS[git_decor.ADDED]
@@ -221,6 +249,27 @@ def test_inline_blame_for_committed_and_edited_lines(u3k, repo: Path) -> None:
     u3k.run_command("git.blame_toggle")
     assert view.EOLAnnotationGetText(5) == ""
     assert not u3k.git.blame_on()
+
+
+def test_inline_blame_of_a_long_file_asks_for_the_lines_around_the_caret(u3k, repo: Path) -> None:
+    """W-17: a long file is blamed ±200 lines around the caret, again when it leaves them."""
+    write(repo / "long.txt", "".join(f"row {i}\n" for i in range(1000)))
+    sh(repo, "add", "-A")
+    sh(repo, "commit", "-q", "-m", "long file")
+    view = open_doc(u3k, repo / "long.txt")
+    doc = view.git_doc
+    view.GotoLine(100)
+    u3k._on_caret_moved(view)
+    assert pump(lambda: "long file" in view.EOLAnnotationGetText(100), timeout=10)
+    assert doc.blame_range == (0, 400) and max(doc.blame) == 400
+    view.GotoLine(999)  # outside: blamed again, to the end of the file
+    u3k._on_caret_moved(view)
+    assert pump(lambda: "long file" in view.EOLAnnotationGetText(999), timeout=10)
+    assert doc.blame_range[0] == 599 and min(doc.blame) == 599 and max(doc.blame) == 999
+    view.GotoLine(1000)  # the empty line after the last line break: no new blame
+    u3k._on_caret_moved(view)
+    pump(lambda: False, timeout=0.5)
+    assert not doc.blame_running and doc.blame_range[0] == 599
 
 
 # ------------------------------------------------------------------------------- file tree

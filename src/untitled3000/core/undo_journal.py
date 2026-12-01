@@ -92,6 +92,44 @@ def append_op(ops: list[Op], op: Op) -> None:
     ops.append(op)
 
 
+class _Growing:
+    """The last op of the newest step while it keeps merging (:func:`merge` semantics):
+    the text is kept as parts and joined once when read, so a long run of small changes in
+    one step costs O(total) instead of O(total²) (review W-29)."""
+
+    __slots__ = ("head", "kind", "nbytes", "pos", "tail")
+
+    def __init__(self, op: Op) -> None:
+        self.kind: Literal["i", "d"] = op.kind
+        self.pos, self.nbytes = op.pos, op.nbytes
+        self.head: list[str] = []  # Backspace: prepended texts, newest last
+        self.tail: list[str] = [op.text]  # typing on / Delete key: appended texts
+
+    def extend(self, op: Op) -> bool:
+        """Merge ``op`` in like :func:`merge` would; ``False`` if it doesn't join up."""
+        if op.kind != self.kind:
+            return False
+        if op.kind == INSERT or op.pos == self.pos:
+            if op.kind == INSERT and op.pos != self.pos + self.nbytes:
+                return False
+            self.tail.append(op.text)
+        elif op.pos + op.nbytes == self.pos:
+            self.head.append(op.text)
+            self.pos = op.pos
+        else:
+            return False
+        self.nbytes += op.nbytes
+        return True
+
+    def op(self) -> Op:
+        if self.head:
+            self.tail = ["".join(reversed(self.head)) + "".join(self.tail)]
+            self.head = []
+        elif len(self.tail) > 1:
+            self.tail = ["".join(self.tail)]
+        return Op(self.kind, self.pos, self.tail[0], self.nbytes)
+
+
 def compact(ops: Sequence[Op]) -> list[Op]:
     out: list[Op] = []
     for op in ops:
@@ -252,13 +290,14 @@ class UndoJournal:
         self.uid = next(_uids)
         self.revision = 0
         self.rebases = 0  # how often the journal had to start over (diagnostics/tests)
-        self.steps: list[list[Op]] = []
+        self._steps: list[list[Op]] = []
         self.cur = 0
         self.save_at: int | None = 0
         self._sizes: list[int] = []  # bytes per step
         self._total = 0
         self._pending: list[Op] = []  # ops of the undo/redo in progress
         self._shared = False  # steps[-1] is referenced by a snapshot → copy before appending
+        self._open: _Growing | None = None  # steps[-1][-1] while it keeps merging (stale there)
 
     # -- queries -----------------------------------------------------------------------------
     @property
@@ -269,14 +308,21 @@ class UndoJournal:
     def size(self) -> int:
         return self._total
 
+    @property
+    def steps(self) -> list[list[Op]]:
+        """The steps (oldest first); read-only for callers."""
+        self._flush()
+        return self._steps
+
     # -- state changes ------------------------------------------------------------------------
     def reset(self, *, clean: bool = True) -> None:
         """Forget all steps: the current text becomes the base (after load / EmptyUndoBuffer)."""
-        self.steps, self._sizes = [], []
+        self._steps, self._sizes = [], []
         self.cur, self._total = 0, 0
         self.save_at = 0 if clean else None
         self._pending = []
         self._shared = False
+        self._open = None
         self.revision += 1
 
     def mark_saved(self) -> None:
@@ -292,25 +338,31 @@ class UndoJournal:
         """A change made by the user (or code) — ``start``: Scintilla began a new undo step."""
         if self._pending:  # an undo/redo never reached its last notification
             self._rebase()
-        if self.cur < len(self.steps):  # new change after undo: the redo steps are gone
+        if self.cur < len(self._steps):  # new change after undo: the redo steps are gone
+            self._close()
             if self.save_at is not None and self.save_at > self.cur:
                 self.save_at = None
-            del self.steps[self.cur :]
+            del self._steps[self.cur :]
             del self._sizes[self.cur :]
             self._total = sum(self._sizes)
             self._shared = True  # the new last step may be referenced by a snapshot
         if start or self.cur == 0:
-            self.steps.append([op])
+            self._close()
+            self._steps.append([op])
             self._sizes.append(op.nbytes)
             self.cur += 1
             self._shared = False
+            self._open = _Growing(op)
         else:
             if self.save_at == self.cur:  # Scintilla never joins a step across the save point
                 self.save_at = None
-            if self._shared:
-                self.steps[-1] = list(self.steps[-1])
-                self._shared = False
-            append_op(self.steps[-1], op)
+            if self._open is None or not self._open.extend(op):
+                self._close()
+                if self._shared:
+                    self._steps[-1] = list(self._steps[-1])
+                    self._shared = False
+                append_op(self._steps[-1], op)
+                self._open = _Growing(self._steps[-1][-1])
             self._sizes[-1] += op.nbytes
         self._total += op.nbytes
         self.revision += 1
@@ -322,13 +374,14 @@ class UndoJournal:
         self._pending.append(op)
         if not last:
             return
+        self._close()
         pending, self._pending = self._pending, []
         if redo:
-            ok = self.cur < len(self.steps) and compact(pending) == self.steps[self.cur]
+            ok = self.cur < len(self._steps) and compact(pending) == self._steps[self.cur]
             delta = 1
         else:
             ok = self.cur > 0 and (
-                compact([o.inverted() for o in reversed(pending)]) == self.steps[self.cur - 1]
+                compact([o.inverted() for o in reversed(pending)]) == self._steps[self.cur - 1]
             )
             delta = -1
         if ok:
@@ -339,24 +392,41 @@ class UndoJournal:
 
     def adopt(self, snap: JournalSnapshot) -> None:
         """Take over a restored history (the document was rebuilt to match it)."""
-        self.steps = [list(s) for s in snap.steps]
+        self._steps = [list(s) for s in snap.steps]
         self._sizes = [sum(op.nbytes for op in s) for s in snap.steps]
         self._total = sum(self._sizes)
         self.cur, self.save_at = snap.cur, snap.save_at
-        self._pending, self._shared = [], False
+        self._pending, self._shared, self._open = [], False, None
         self.revision += 1
 
     def snapshot(self) -> JournalSnapshot:
         """Immutable copy for saving off the GUI thread; O(number of steps)."""
+        self._flush()
         self._shared = True
         return JournalSnapshot(
-            tuple(tuple(s) for s in self.steps),
+            tuple(tuple(s) for s in self._steps),
             self.cur,
             self.save_at,
             (self.uid, self.revision),
         )
 
     # -- internals ----------------------------------------------------------------------------
+    def _flush(self) -> None:
+        """Write the growing op into ``steps[-1][-1]`` (it may keep growing afterwards)."""
+        if self._open is None:
+            return
+        op = self._open.op()
+        if self._steps[-1][-1] is not op:
+            if self._shared:
+                self._steps[-1] = list(self._steps[-1])
+                self._shared = False
+            self._steps[-1][-1] = op
+
+    def _close(self) -> None:
+        """Flush and stop growing: the next change starts a new op (or a new step)."""
+        self._flush()
+        self._open = None
+
     def _rebase(self) -> None:
         clean = self.is_clean() if self.is_clean is not None else False
         self.rebases += 1
@@ -372,7 +442,7 @@ class UndoJournal:
             self._rebase()
             return
         if drop:
-            del self.steps[:drop]
+            del self._steps[:drop]
             del self._sizes[:drop]
             self._total = total
             self.cur -= drop

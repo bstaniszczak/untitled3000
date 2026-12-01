@@ -585,7 +585,7 @@ class ReviewPane(wx.Panel):
             threads, comments, files, body = await _together(
                 repo.threads(full),
                 repo.comments(full),
-                repo.files(full),
+                repo.cached_files(full),
                 asyncio.to_thread(_render_markdown, full.body),
             )
             return full, threads, comments, body, files

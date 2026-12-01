@@ -8,6 +8,7 @@ import contextlib
 import difflib
 import functools
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -48,11 +49,14 @@ from untitled3000.core.status_layout import fit_bar
 from untitled3000.core.syntax import detect_syntax
 from untitled3000.core.textfile import (
     BinaryFileError,
+    FileTooLargeError,
     LoadedText,
     TextFormat,
     encoding_title,
     read_text_file,
     read_text_file_as,
+    with_bom,
+    write_bytes_file,
     write_text_file,
 )
 from untitled3000.core.textpos import Pos
@@ -127,6 +131,15 @@ def _stat_only(path: Path) -> LoadedText:
     return LoadedText("", TextFormat(), False, st.st_mtime_ns, st.st_size)
 
 
+def _write_payload(
+    target: Path, payload: str | bytes, fmt: TextFormat, *, atomic: bool
+) -> os.stat_result:
+    """Write a save's content: bytes as they are, text encoded with ``fmt``."""
+    if isinstance(payload, bytes):
+        return write_bytes_file(target, payload, atomic=atomic)
+    return write_text_file(target, payload, fmt, atomic=atomic)
+
+
 class MainFrame(wx.Frame):
     def __init__(self, app: Application) -> None:
         super().__init__(None, title="Untitled 3000", size=(1280, 860))
@@ -145,6 +158,7 @@ class MainFrame(wx.Frame):
         self._close_deadline: float | None = None  # time.monotonic(): saves while closing
         self._bulk = False  # True while adding/removing many tabs at once
         self._preview_view: EditorView | None = None  # Goto Anything preview tab
+        self._preview_wanted: Path | None = None  # the file the preview tab should show now
         self.lazy = LazyTabs(self)  # restored tabs built on first activation (lazy_tabs.py)
         from untitled3000.ui.project_open import ProjectOpener
 
@@ -641,6 +655,8 @@ class MainFrame(wx.Frame):
             if not self:
                 return
             self.set_status_message("")
+            if merged.preview and path != self._preview_wanted:
+                return  # the highlight moved on (or the panel closed) during the read (W-13)
             if loaded is None:  # a folder (checked off the GUI thread)
                 self.open_folder(path)
                 return
@@ -655,15 +671,33 @@ class MainFrame(wx.Frame):
             )
 
         def failed(exc: BaseException) -> None:
-            self._loading.pop(key)
-            if isinstance(exc, BinaryFileError):
+            merged = self._loading.pop(key)
+            if not self:
+                return
+            if isinstance(exc, FileTooLargeError) and merged is not None and not merged.preview:
+                # opened for real while the preview read was refused: read it in full
+                self.open_file(path, focus=merged.focus, select=merged.select, then=merged.then)
+                return
+            if merged is not None and merged.preview and path != self._preview_wanted:
+                return  # a preview nobody waits for any more
+            if isinstance(exc, FileTooLargeError):
+                mb = exc.size / (1024 * 1024)
+                self.set_status_message(
+                    f"{path.name} is too large to preview ({mb:.0f} MB) — Enter opens it"
+                )
+            elif isinstance(exc, BinaryFileError):
                 self.show_error(f"{path.name} looks like a binary file — not opened")
             elif isinstance(exc, FileNotFoundError):
                 self.show_error(f"File not found: {path}")
             else:
                 self.show_error(f"Cannot open {path}: {exc}")
 
-        self.read_file_async(path, done, failed, text=only is None)
+        # a preview reads only files up to the large-file threshold (W-13)
+        limit = None
+        if preview:
+            mb = float(self.app.settings.get("files.large_file_threshold_mb", 5))
+            limit = int(max(mb, 0.0) * 1024 * 1024)
+        self.read_file_async(path, done, failed, text=only is None, max_size=limit)
 
     def read_file_async(
         self,
@@ -672,16 +706,20 @@ class MainFrame(wx.Frame):
         on_error: Callable[[BaseException], None],
         *,
         text: bool = True,
+        max_size: int | None = None,
     ) -> None:
         """Read ``path`` in the executor (encoding detection, EOL); ``on_done(None)`` when it
         is a folder — the stat runs off the GUI thread too (slow on WSL / network shares).
-        ``text=False``: a stat only (a preview-only tab: empty text, any size, binary too)."""
+        ``text=False``: a stat only (a preview-only tab: empty text, any size, binary too).
+        ``max_size``: fail with :class:`FileTooLargeError` above it, without reading."""
         settings = self.app.settings
         reader: Callable[[], LoadedText] = functools.partial(
             read_text_file,
             path,
             fallback_encoding=str(settings.get("files.fallback_encoding", "system")),
             default_eol=str(settings.get("files.default_eol", "\n")),
+            max_size=max_size,
+            defer_text=True,  # _add_view -> EditorView.load takes loaded.raw
         )
         if not text:
             reader = functools.partial(_stat_only, path)
@@ -844,6 +882,7 @@ class MainFrame(wx.Frame):
                 then(current)
             return
         self.close_preview()
+        self._preview_wanted = path
 
         def shown(view: EditorView) -> None:
             if self.palette is not None:
@@ -858,6 +897,7 @@ class MainFrame(wx.Frame):
     def close_preview(self) -> None:
         """Close the preview tab (if it wasn't committed or edited)."""
         view, self._preview_view = self._preview_view, None
+        self._preview_wanted = None
         if view and getattr(view, "is_preview", False) and not view.dirty:
             self.close_view(view)
 
@@ -1015,7 +1055,7 @@ class MainFrame(wx.Frame):
         tab bar and file tree) — cheaper than configuring hidden tabs at every change."""
         keys, ws.stale_keys = ws.stale_keys, set()
         for page in self.pages():
-            page.configure(self.app.settings, self.app.theme)
+            page.configure_when_shown(self.app.settings, self.app.theme)
         if ws.sidebar is not None:
             if "theme" in keys:
                 ws.sidebar.apply_theme(self.app.theme)
@@ -1485,9 +1525,12 @@ class MainFrame(wx.Frame):
                     busy.future.result(timeout=WRITE_WAIT_S)
             busy.stale, busy.queued = True, None
             del self._writes[bid]
-        text = view.get_text()
-        snapshot = view.change_counter
         fmt = view.buffer.fmt
+        # UTF-8 goes out as Scintilla holds it: no str and no second encode (W-31)
+        payload: str | bytes = (
+            with_bom(view.GetTextRaw(), fmt) if fmt.encoding == "utf-8" else view.get_text()
+        )
+        snapshot = view.change_counter
         atomic = bool(self.app.settings.get("files.atomic_save", True))
         watcher = self.app.watcher
         old_path = view.buffer.path
@@ -1561,7 +1604,7 @@ class MainFrame(wx.Frame):
 
         if sync:
             try:
-                st = write_text_file(target, text, fmt, atomic=atomic)
+                st = _write_payload(target, payload, fmt, atomic=atomic)
             except (OSError, UnicodeEncodeError) as e:
                 failed(e)
                 return False
@@ -1570,7 +1613,7 @@ class MainFrame(wx.Frame):
 
         async def write() -> Any:
             return await asyncio.get_running_loop().run_in_executor(
-                None, functools.partial(write_text_file, target, text, fmt, atomic=atomic)
+                None, functools.partial(_write_payload, target, payload, fmt, atomic=atomic)
             )
 
         self._writes[bid] = slot
@@ -1852,6 +1895,8 @@ class MainFrame(wx.Frame):
             return
         self.lazy.page_changed()  # a restored tab shown for the first time: build it
         view = self.active_view()
+        if view is not None and view.page is not None:
+            view.page.ensure_configured()  # a change made while it was hidden (W-14)
         self._update_title(view)
         self._update_status()
         self.app.watcher.set_active(view.buffer.path if view else None)
@@ -2299,8 +2344,8 @@ class MainFrame(wx.Frame):
         self.Refresh()
 
     def _on_settings_changed(self, evt: SettingsChanged) -> None:
-        for page in self.pages():
-            page.configure(self.app.settings, self.app.theme)
+        for page in self.pages():  # hidden tabs: when shown (W-14)
+            page.configure_when_shown(self.app.settings, self.app.theme)
         for ws in self.workspace.warm.values():  # parked: configured when shown again
             ws.stale_keys |= evt.keys
         if "theme" in evt.keys:

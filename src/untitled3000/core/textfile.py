@@ -27,7 +27,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from untitled3000.core.safe_write import (
     atomic_write,
@@ -83,6 +83,9 @@ class LoadedText:
     lossy: bool = False
     # codec names that decode the same bytes without loss, best first (only when lossy)
     suggested: tuple[str, ...] = ()
+    # ``defer_text``: the UTF-8 bytes of the text (BOM stripped) instead of ``text`` (left
+    # empty) -- the editor hands them to Scintilla as they are (SetTextRaw)
+    raw: bytes | None = None
 
 
 _TITLES = {
@@ -124,8 +127,11 @@ def resolve_encoding(name: str) -> str:
     return system_encoding() if name in ("", "system") else name
 
 
+_BINARY_PROBE = 8192  # bytes looked at by looks_binary
+
+
 def looks_binary(data: bytes) -> bool:
-    head = data[:8192]
+    head = data[:_BINARY_PROBE]
     if any(head.startswith(bom) for bom, enc in _BOMS if enc.startswith("utf-16")):
         return False
     return b"\x00" in head
@@ -137,6 +143,21 @@ def _decode(data: bytes, enc: str) -> tuple[str, bool]:
         return data.decode(enc), False
     except UnicodeDecodeError:
         return data.decode(enc, errors="replace"), True
+
+
+def _valid_utf8(data: bytes) -> bool:
+    """Is ``data`` strict UTF-8 (ASCII is answered without decoding)?"""
+    if data.isascii():
+        return True
+    dec = codecs.getincrementaldecoder("utf-8")()
+    view = memoryview(data)
+    try:  # in 1 MB steps: the decoded pieces are dropped at once, no str of the whole file
+        for i in range(0, len(view), 1 << 20):
+            dec.decode(view[i : i + (1 << 20)])
+        dec.decode(b"", final=True)
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def decode_detect(data: bytes, fallback_encoding: str = "system") -> Decoded:
@@ -186,11 +207,13 @@ def _codec_name(name: str) -> str:
         return ""
 
 
-def detect_eol(text: str, default: str = "\n") -> tuple[str, bool]:
-    """Return ``(majority_eol, mixed)``; ``default`` if the text has no line breaks."""
-    crlf = text.count("\r\n")
-    lf = text.count("\n") - crlf
-    cr = text.count("\r") - crlf
+def detect_eol(text: str | bytes, default: str = "\n") -> tuple[str, bool]:
+    """Return ``(majority_eol, mixed)``; ``default`` if the text has no line breaks (also
+    for UTF-8 ``bytes``)."""
+    nl: tuple[Any, ...] = (b"\r\n", b"\n", b"\r") if isinstance(text, bytes) else EOLS
+    crlf = text.count(nl[0])
+    lf = text.count(nl[1]) - crlf
+    cr = text.count(nl[2]) - crlf
     counts = {"\r\n": crlf, "\n": lf, "\r": cr}
     present = [e for e, c in counts.items() if c]
     if not present:
@@ -233,12 +256,33 @@ def content_hash(data: bytes) -> bytes:
     return hashlib.blake2b(data, digest_size=16).digest()
 
 
-def read_snapshot(path: Path) -> tuple[bytes, os.stat_result, bytes | None]:
+class FileTooLargeError(ValueError):
+    """The file is bigger than the caller wanted to read (e.g. a Goto Anything preview)."""
+
+    def __init__(self, path: str, size: int) -> None:
+        super().__init__(path)
+        self.size = size
+
+
+def read_snapshot(
+    path: Path, *, text_only: bool = False, max_size: int | None = None
+) -> tuple[bytes, os.stat_result, bytes | None]:
     """``(data, stat, digest)`` of one open file: the stat is taken from the handle before
     reading (never newer than the bytes); ``digest`` is the :func:`content_hash` when the
-    stat is too fresh to tell later same-size writes apart (:func:`mtime_ambiguous`)."""
+    stat is too fresh to tell later same-size writes apart (:func:`mtime_ambiguous`).
+
+    ``text_only``: raise :class:`BinaryFileError` after reading only the first 8 kB when they
+    look binary; ``max_size``: raise :class:`FileTooLargeError` above it without reading
+    (review W-13: a preview read whole multi-gigabyte files before either check).
+    """
     with open(path, "rb") as f:
         st = os.fstat(f.fileno())
+        if max_size is not None and st.st_size > max_size:
+            raise FileTooLargeError(str(path), st.st_size)
+        if text_only:
+            if looks_binary(f.read(_BINARY_PROBE)):
+                raise BinaryFileError(str(path))
+            f.seek(0)
         data = f.read()
     digest = content_hash(data) if mtime_ambiguous(st.st_mtime_ns, time.time_ns()) else None
     return data, st, digest
@@ -269,10 +313,30 @@ def read_text_file(
     fallback_encoding: str = "system",
     default_eol: str = "\n",
     allow_binary: bool = False,
+    max_size: int | None = None,
+    defer_text: bool = False,
 ) -> LoadedText:
-    data, st, digest = read_snapshot(path)
-    if not allow_binary and looks_binary(data):
+    """Read and decode ``path``. ``defer_text``: for valid UTF-8 (with or without BOM) skip
+    building the ``str`` -- ``raw`` holds the bytes for ``SetTextRaw`` and ``text`` is empty
+    (a 200 MB file otherwise lives as bytes + str + the toolkit's copies, review W-31)."""
+    data, st, digest = read_snapshot(path, text_only=not allow_binary, max_size=max_size)
+    if not allow_binary and looks_binary(data):  # it grew a NUL meanwhile
         raise BinaryFileError(str(path))
+    if defer_text:
+        bom = data.startswith(codecs.BOM_UTF8)
+        body = data[len(codecs.BOM_UTF8) :] if bom else data
+        # a NUL would end SetTextRaw's string early: such a file takes the str path
+        if b"\x00" not in body and _valid_utf8(body):
+            eol, mixed = detect_eol(body, default_eol)
+            return LoadedText(
+                "",
+                TextFormat("utf-8", bom, eol),
+                mixed,
+                st.st_mtime_ns,
+                st.st_size,
+                digest=digest,
+                raw=body,
+            )
     text, enc, bom, lossy = decode_detect(data, fallback_encoding)
     eol, mixed = detect_eol(text, default_eol)
     fmt = TextFormat(enc, bom, eol)
@@ -298,6 +362,11 @@ def encode_text(text: str, fmt: TextFormat) -> bytes:
             if enc == fmt.encoding:
                 return bom + body
     return body
+
+
+def with_bom(raw: bytes, fmt: TextFormat) -> bytes:
+    """UTF-8 ``raw`` (e.g. Scintilla's bytes) as the file content for a ``utf-8`` format."""
+    return codecs.BOM_UTF8 + raw if fmt.bom else raw
 
 
 def write_text_file(

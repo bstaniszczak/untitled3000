@@ -431,6 +431,20 @@ def test_blame_committed_and_unsaved(repo: GitRepo, repo_path: Path) -> None:
     assert run(repo.blame("untracked-file.txt")) == []
 
 
+def test_blame_of_a_line_range(repo: GitRepo, repo_path: Path) -> None:
+    """``lines`` blames only part of the file (W-17: the inline blame of a long file after
+    every typing pause); same answers as the whole-file blame for those lines."""
+    whole = run(repo.blame("a.txt"))
+    part = run(repo.blame("a.txt", lines=(3, 5)))
+    assert [b.line for b in part] == [3, 4, 5]
+    assert [(b.oid, b.orig_line) for b in part] == [(b.oid, b.orig_line) for b in whole[3:6]]
+    text = TEXT_V1.replace("line 3\n", "line 3\nNEW\n")
+    part = run(repo.blame("a.txt", contents=text.encode(), lines=(3, 3)))
+    assert [(b.line, b.uncommitted) for b in part] == [(3, True)]
+    with pytest.raises(ValueError):
+        run(repo.blame("a.txt", lines=(5, 4)))
+
+
 def test_blame_after_rename(repo: GitRepo, repo_path: Path) -> None:
     sh(repo_path, "mv", "gone.txt", "kept.txt")
     commit_all(repo_path, "rename")

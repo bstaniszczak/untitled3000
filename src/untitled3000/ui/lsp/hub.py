@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from untitled3000.core.fileops import is_inside
 from untitled3000.services.lsp.uris import uri_key
 
 if TYPE_CHECKING:
@@ -65,6 +66,31 @@ def warm_up() -> None:
     trace.mark("lsp_warm_up_done")
 
 
+def project_key(root: Path, *, single_file: bool = False) -> str:
+    """Key of a root's servers in ``LspHub.projects`` (single-file servers apart)."""
+    key = str(root).casefold()
+    return key + "\0single-file" if single_file else key
+
+
+def servers_root(path: Path, project: Path | None, own: Path | None) -> tuple[Path, bool]:
+    """``(root, loose)`` of the servers the file ``path`` talks to. ``project``: the
+    window's project; ``own``: the project folder ``path`` itself lies in
+    (``core.paths.find_project_folder`` of its folder; only asked for outside files).
+
+    * no project open: the file's folder, loose (released a while after its last file);
+    * a file of the window's project, or an outside file without a project of its own (a
+      search result, a file next to the project): the window project's servers;
+    * an outside file in another project (its own ``.venv``, ``pyproject.toml`` …): that
+      folder's servers, loose — not checked against the window project's environment. A
+      folder holding the window's project (an outer repository) is not "another project".
+    """
+    if project is None:
+        return path.parent, True
+    if own is None or is_inside(path, project) or is_inside(project, own):
+        return project, False
+    return own, True
+
+
 def _new_store() -> DiagnosticStore:
     from untitled3000.core.diagnostics import DiagnosticStore
 
@@ -92,6 +118,14 @@ class ProjectLsp:
     # started and killed a whole set of servers per file)
     loose: bool = False
     release_timer: Any = None
+    # loose files in a folder too broad to index (the home folder, a drive root): servers
+    # without a workspace (single-file mode), kept apart from a project opened there
+    single_file: bool = False
+
+    @property
+    def key(self) -> str:
+        """Its key in ``LspHub.projects``."""
+        return project_key(self.root, single_file=self.single_file)
 
     def status(self, now: float | None = None, tick: int = 0) -> Any:
         """``ui.lsp.status.StatusText`` for the status bar field."""
@@ -178,10 +212,11 @@ class LspHub:
             proj.manager.configure(change_debounce=debounce, request_timeout=timeout)
 
     # -- projects ---------------------------------------------------------------------------
-    def project(self, root: Path, *, loose: bool = False) -> ProjectLsp:
+    def project(self, root: Path, *, loose: bool = False, single_file: bool = False) -> ProjectLsp:
         """The servers of ``root`` (created on first use). ``loose``: ``root`` is the
-        folder of a file opened without a project (delayed release)."""
-        key = str(root).casefold()
+        folder of a file opened without a project (delayed release); ``single_file``: start
+        them without a workspace (``root`` too broad to index, e.g. the home folder)."""
+        key = project_key(root, single_file=single_file)
         proj = self.projects.get(key)
         if proj is not None and not loose:
             proj.loose = False  # opened as a project now: released at once again
@@ -203,11 +238,12 @@ class LspHub:
                 change_debounce=debounce,
                 request_timeout=timeout,
                 trusted=self.app.trust.is_trusted(root),
+                single_file=single_file,
             )
-            proj = ProjectLsp(root, manager, loose=loose)
+            proj = ProjectLsp(root, manager, loose=loose, single_file=single_file)
             holder.append(proj)
             self.projects[key] = proj
-            for name, (language, tree) in self._overlays.get(key, {}).items():
+            for name, (language, tree) in self._overlays.get(str(root).casefold(), {}).items():
                 manager.set_overlay(name, tree, language=language)
         return proj
 
@@ -288,7 +324,7 @@ class LspHub:
 
         proj.fs_timer = None
         changes, proj.fs_pending = coalesce(proj.fs_pending), []
-        if changes and self.projects.get(str(proj.root).casefold()) is proj:
+        if changes and self.projects.get(proj.key) is proj:
             proj.manager.files_changed(changes)
 
     def doc_opened(self, proj: ProjectLsp, uri: str, view: EditorView) -> None:
@@ -325,14 +361,14 @@ class LspHub:
 
     def _release_idle(self, proj: ProjectLsp) -> None:
         proj.release_timer = None
-        if not proj.docs and self.projects.get(str(proj.root).casefold()) is proj:
+        if not proj.docs and self.projects.get(proj.key) is proj:
             self.release(proj)
 
     def release(self, proj: ProjectLsp) -> None:
         if proj.release_timer is not None:
             proj.release_timer.cancel()
             proj.release_timer = None
-        key = str(proj.root).casefold()
+        key = proj.key
         if self.projects.get(key) is proj:
             del self.projects[key]
         if proj.fs_timer is not None:
@@ -360,7 +396,7 @@ class LspHub:
     def _on_event(self, proj: ProjectLsp, ev: E.LspEvent) -> None:
         from untitled3000.services.lsp import events as E
 
-        if self.projects.get(str(proj.root).casefold()) is not proj:
+        if self.projects.get(proj.key) is not proj:
             if isinstance(ev, E.ApplyEditRequest | E.ShowMessageRequest):
                 ev.reply(None) if isinstance(ev, E.ShowMessageRequest) else ev.reply(False)
             return  # released meanwhile

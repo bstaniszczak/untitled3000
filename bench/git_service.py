@@ -6,7 +6,8 @@ Run: uv run python bench/git_service.py [--files N] [--lines N] [--commits N]
 * ``status`` on a repository with N files (default 10 000; cold = first call, warm =
   median of the next ones; with a few modified + untracked files);
 * ``blame`` of an N-line file (default 5 000) with history (default 30 commits touching
-  it), from HEAD and with ``--contents`` (unsaved buffer);
+  it), from HEAD and with ``--contents`` (unsaved buffer), whole and ±200 lines around a
+  caret (``-L``, what the inline blame asks for);
 * ``diff`` of that file with scattered edits, ``line_changes`` (gutter) on it.
 
 The user's git config is kept out (``GIT_CONFIG_GLOBAL`` = empty file, no system config).
@@ -107,6 +108,13 @@ async def main_async(args: argparse.Namespace, root: Path) -> None:
     print(
         f"blame --contents           first {first:7.1f} ms   median {med:6.1f} ms"
         f"   ({unc} uncommitted lines)"
+    )
+    caret = len(lines) // 2
+    window = (max(0, caret - 200), min(len(lines) - 1, caret + 200))
+    first, med, bl = await timed(lambda: repo.blame(big, contents=edited.encode(), lines=window), 4)
+    print(
+        f"blame --contents -L ±200   first {first:7.1f} ms   median {med:6.1f} ms"
+        f"   ({len(bl)} lines; the inline blame after a typing pause)"
     )
     big.write_text(edited, encoding="utf-8", newline="\n")
     first, med, diffs = await timed(lambda: repo.diff(big), 5)

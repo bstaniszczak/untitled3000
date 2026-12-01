@@ -226,3 +226,38 @@ def test_speed_selections_from_changes_for_replace_all(redo: bool) -> None:
     assert elapsed < 2.0, f"{elapsed:.2f} s"
     small = _replace_all_undo(300, redo=redo)
     assert selections_from_changes(small) == _reference_selections(small)
+
+
+def test_shift_after_edits_matches_summing_the_earlier_deltas() -> None:
+    """W-28: one sorted pass instead of summing every earlier delta per range."""
+    from untitled3000.core.selection import shift_after_edits
+
+    rng = random.Random(7)
+    for _ in range(200):
+        starts = sorted(rng.sample(range(0, 400, 4), rng.randint(0, 30)))
+        ranges = [(s, s + rng.randint(0, 3)) for s in starts]
+        ranges += [(s, s) for s in rng.sample(starts, min(3, len(starts)))]  # shared starts
+        rng.shuffle(ranges)
+        deltas = [rng.randint(-2, 3) for _ in ranges]
+        expected = [
+            (
+                s + sum(d for (t, _), d in zip(ranges, deltas, strict=True) if t < s),
+                e + sum(d for (t, _), d in zip(ranges, deltas, strict=True) if t < s) + deltas[i],
+            )
+            for i, (s, e) in enumerate(ranges)
+        ]
+        assert shift_after_edits(ranges, deltas) == expected
+
+
+def test_find_next_searches_forward_and_wraps() -> None:
+    """W-28: Ctrl+D finds the next occurrence without listing all of them first."""
+    from untitled3000.core.selection import _find_next
+
+    text = b"foo food foo xfoo foo"
+    assert _find_next(text, b"foo", 1, True, {(0, 3)}) == (9, 12)
+    assert _find_next(text, b"foo", 13, True, set()) == (18, 21)  # "xfoo" is not a word
+    assert _find_next(text, b"foo", 19, True, {(0, 3)}) == (9, 12)  # wraps, skips taken
+    assert _find_next(text, b"foo", 13, False, set()) == (14, 17)  # literal: inside xfoo
+    taken = {(0, 3), (9, 12), (18, 21)}
+    assert _find_next(text, b"foo", 0, True, taken) is None
+    assert _find_next(text, b"", 0, False, set()) is None

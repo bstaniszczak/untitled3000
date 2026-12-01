@@ -89,6 +89,52 @@ def test_thread_on_head_maps_to_working_tree(
     assert loc.line == 15 and not loc.exact
 
 
+def test_threads_of_one_file_share_the_commit_text_and_diff(
+    gh_fake: FakeForgeCli,
+    gh_repo: ForgeRepo,
+    gh_scenario: Scenario,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """20 threads of a file read it from git and diff it once, not once each (W-19)."""
+    cr = _cr(gh_scenario)
+    _shift_worktree(gh_scenario)
+    shows: list[str] = []
+    real_show = gh_repo.git.show
+
+    async def counting(commit: str, path: str) -> bytes | None:
+        shows.append(commit)
+        return await real_show(commit, path)
+
+    monkeypatch.setattr(gh_repo.git, "show", counting)
+    from untitled3000.core import review_lines
+
+    diffs: list[int] = []
+    real_from_texts = review_lines.LineMap.from_texts.__func__  # type: ignore[attr-defined]
+
+    def counted(cls: type, a: str, b: str) -> object:
+        diffs.append(1)
+        return real_from_texts(cls, a, b)
+
+    monkeypatch.setattr(review_lines.LineMap, "from_texts", classmethod(counted))
+    lines = [run(gh_repo.map_thread(cr, _thread(line=n))).line for n in range(10, 20)]
+    assert lines == [n + 2 for n in range(10, 20)]
+    assert len(shows) == 1 and len(diffs) == 1
+    _shift_worktree(gh_scenario)  # same text again: still the one diff
+    run(gh_repo.map_thread(cr, _thread(line=12)))
+    assert len(diffs) == 1
+
+
+def test_cached_files_asks_the_host_once_per_head(
+    gh_fake: FakeForgeCli, gh_repo: ForgeRepo, gh_scenario: Scenario
+) -> None:
+    cr = _cr(gh_scenario)
+    _files(gh_fake, gh_scenario)
+    a = run(gh_repo.cached_files(cr))
+    b = run(gh_repo.cached_files(cr))
+    assert a is b
+    assert len(gh_fake.calls("GET repos/acme/widgets/pulls/1/files")) == 1
+
+
 def test_outdated_thread_maps_from_its_original_commit(
     gh_fake: FakeForgeCli, gh_repo: ForgeRepo, gh_scenario: Scenario
 ) -> None:

@@ -75,11 +75,13 @@ class LanguageClient:
         *,
         settings: Mapping[str, Any] | None = None,
         init_timeout: float = INIT_TIMEOUT,
+        single_file: bool = False,
     ) -> None:
         self.spec = spec
         self.name = spec.name
         self.argv = argv
-        self.root = root
+        self.root = root  # the working directory; also the workspace unless single_file
+        self.single_file = single_file
         self.hooks = hooks
         self.settings: Mapping[str, Any] = settings if settings is not None else spec.settings
         self.init_timeout = init_timeout
@@ -151,7 +153,9 @@ class LanguageClient:
             asyncio.create_task(self._drain_stderr(), name=f"lsp-{self.name}-stderr"),
         ]
         params = caps_mod.initialize_params(
-            self.root, initialization_options=self.spec.initialization_options
+            self.root,
+            initialization_options=self.spec.initialization_options,
+            single_file=self.single_file,
         )
         try:
             result = await self._request("initialize", params, self.init_timeout)
@@ -377,7 +381,7 @@ class LanguageClient:
         if method == "window/workDoneProgress/create":
             return None
         if method == "workspace/workspaceFolders":
-            return caps_mod.workspace_folders(self.root)
+            return None if self.single_file else caps_mod.workspace_folders(self.root)
         return await self.hooks.on_request(self, method, params)
 
 

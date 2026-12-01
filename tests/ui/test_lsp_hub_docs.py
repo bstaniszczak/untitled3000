@@ -107,3 +107,58 @@ def test_servers_of_a_loose_file_outlive_its_tab_for_a_while(tmp_path: Path) -> 
     hub.doc_closed(proj, path_to_uri(tmp_path / "b.py"), view)  # type: ignore[arg-type]
     disp.advance(hub_mod.LOOSE_RELEASE_S + 1)
     assert manager.stopped and str(tmp_path).casefold() not in hub.projects
+
+
+def test_single_file_servers_are_kept_apart_from_a_project_in_that_folder(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """W-20: a loose file in the home folder gets servers without a workspace; a project
+    opened at that folder gets its own (with the workspace)."""
+    from untitled3000.services.lsp import manager as manager_mod
+
+    made: list[dict[str, Any]] = []
+
+    class _Recording(_Manager):
+        def __init__(self, *_args: Any, **kwargs: Any) -> None:
+            super().__init__()
+            made.append(kwargs)
+
+        def set_overlay(self, *_args: Any, **_kwargs: Any) -> None:
+            pass
+
+    monkeypatch.setattr(manager_mod, "LspManager", _Recording)
+
+    class _Trust:
+        def is_trusted(self, _root: Path) -> bool:
+            return False
+
+    hub = LspHub(_App(None))  # type: ignore[arg-type]
+    hub.app.trust = _Trust()  # type: ignore[attr-defined]
+    hub.app.runtime = hub.app.dispatcher = None  # type: ignore[attr-defined]
+    hub._specs_cache = []  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(LspHub, "_timing", lambda _self: (0.1, 10.0))
+    single = hub.project(tmp_path, loose=True, single_file=True)
+    assert single.single_file and made[-1]["single_file"] is True
+    assert hub.project(tmp_path, loose=True, single_file=True) is single
+    proj = hub.project(tmp_path)
+    assert proj is not single and not proj.single_file and made[-1]["single_file"] is False
+    assert hub.project_of(tmp_path) is proj
+    hub.release(single)
+    assert hub.project_of(tmp_path) is proj and single.key not in hub.projects
+
+
+def test_servers_root_of_outside_files(tmp_path: Path) -> None:
+    """W-20: an outside file in a project of its own talks to that project's servers."""
+    from untitled3000.ui.lsp.hub import servers_root
+
+    proj, other = tmp_path / "proj", tmp_path / "other"
+    # no project: the file's folder, loose
+    assert servers_root(other / "a.py", None, None) == (other, True)
+    # the window's project: its own files, outside files without a project of their own
+    assert servers_root(proj / "src" / "a.py", proj, None) == (proj, False)
+    assert servers_root(tmp_path / "notes" / "a.py", proj, None) == (proj, False)
+    # an outside file in another project: that project's servers, released a while later
+    assert servers_root(other / "src" / "a.py", proj, other) == (other, True)
+    # a folder holding the window's project (an outer repository) is not another project
+    assert servers_root(tmp_path / "b.py", proj, tmp_path) == (proj, False)
+    assert servers_root(proj / "a.py", proj, proj) == (proj, False)

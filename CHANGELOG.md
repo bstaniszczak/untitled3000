@@ -91,8 +91,73 @@ minor versions may still change settings, commands and the plugin API.
   versioned contract: one JSON line `{"v": 1, "cwd": …, "args": [absolute paths],
   "flags": {}}`, answered by `{"v": 1, "ok": …}`. The `u3k` launchers' comment now says
   "opens files and folders in the editor (the running one, if any)".
+- **Goto Anything no longer previews files above `files.large_file_threshold_mb`** (default
+  5 MB; behaviour change): moving the highlight over a huge log or data file read all of it
+  (gigabytes for a big file in the project). The status bar says the file is too large to
+  preview; **Enter** opens it as before. A file that looks binary is now recognised from its
+  first 8 kB instead of after reading it whole (opening or previewing a 500 MB binary file:
+  130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- **Plugin margin regions** are cut to the document when painted: a region such as
+  `check_region_marker(0, 10**12)` used to build a gutter cell for every line number up to
+  the end and hang the window; the cells now cover only existing lines.
+- A terminal whose output the window cannot paint fast enough (`yes`, `cat` of a huge
+  file) no longer piles the backlog up in memory: once about 4 million characters wait
+  for the page, the program is paused (its output blocks) and resumes below 1 million.
+- **Opening and saving big UTF-8 files** copies them less: a valid UTF-8 file is checked
+  in 1 MB steps and handed to the editor as the bytes that were read (no Python string and
+  no UTF-16 detour), and saving a UTF-8 tab writes the editor's bytes as they are instead
+  of building a string and encoding it again (a 109 MB file: 298 MB peak in the reading
+  thread, now 218 MB, and the window's thread no longer converts the text twice).
+- **Pull / merge requests**: a refresh no longer asks the host for the changed files again
+  while the head commit is the same, and the threads of one file read it from git and
+  compare it with the working copy once instead of once per thread (20 threads: 20 `git
+  show` + 20 whole-file diffs, now 1 + 1).
+- **Claude Code integration**: the diff Claude proposes (`openDiff`) is computed off the
+  window's thread (a 50 000-line file froze the window for 1.4 s), and `getDiagnostics`
+  looks the open tabs up once instead of once per file with diagnostics.
+- A terminal flooded with output (`yes`, `cat` of a big file) no longer slows the
+  window down more and more: each paint step copied all the output still waiting
+  (100 MB queued: 31 ms per step, now 0.3 ms).
+- **Convert to Upper / Lower Case** with thousands of selections no longer freezes the
+  window: placing the selections again was quadratic (5000 selections: 2.3 s, now 4 ms).
+- **Ctrl+D** (add the next occurrence) in a big file searches forward from the last
+  selection instead of listing every occurrence first (5 MB file: 170 ms per press, now
+  well under 1 ms for the search).
+- The Outline of a Markdown file no longer renders the whole document (with code
+  highlighting) after every pause in typing just to find its headings (400 code blocks:
+  125 ms, now 27 ms).
+- The Markdown preview renders one version at a time: typing during a slow render no
+  longer starts another render on every pause while the earlier ones still run.
+- Opening a big project no longer holds the window while the file watcher is set up: on
+  Linux that walks every folder of the project (`node_modules` included) to add one
+  inotify watch each; it now happens in the background.
+- A hidden Changes pane is no longer rebuilt on every git status change; it catches up
+  when shown.
+- The git status poll (`git.status_poll_seconds`, every 5 s while the window is active) no
+  longer re-reads the whole work tree of the project's repository when nothing happened:
+  where the project's files are watched natively, it first checks the `.git` files (index,
+  HEAD, refs) and runs `git status` only when they changed, or once a minute (this
+  repository: 48 ms of git per poll, now 0.14 ms; big work trees save seconds).
+- Deleting or checking out many folders in a big project no longer stalls the window: the
+  file watcher's events of a burst are handled together, the deleted folders are removed
+  from the Goto Anything index in one pass (300 folders out of 100 000 files: 0.47 s, now
+  20 ms) and new folders are scanned once after the burst (0.2 s) instead of one scan each.
+- A file opened without a project right in the home folder (or a folder above it, or a
+  drive root) no longer makes the language servers index the whole home folder or drive:
+  they start without a workspace and look at the open files only.
+- Changing a setting (or the theme) and zooming with many tabs open no longer pauses the
+  window for every tab: only the tabs on screen are restyled at once (20-80 ms each), the
+  others when they are shown.
+- A Goto Anything preview whose file was still being read when the highlight moved on (or
+  the panel closed) no longer opens a stray tab when the read ends.
+- A long run of small changes inside one undo step (a plugin or tool inserting text in many
+  pieces) no longer slows down more and more: the hot-exit undo history copied the whole
+  step on every piece (20 000 pieces of 200 B: 7.9 s, now 10 ms).
+- The editor no longer stalls while a language server reports the problems of a whole
+  workspace: the error / warning counts in the status bar added up every file after each
+  file's report (2000 files: 2.1 s, 5000 files: 15 s; now 0.1 s / 0.3 s in total).
 - Discarding a hunk or lines in the Changes pane no longer turns every line ending of a
   CRLF file into LF when git converts line endings (`core.autocrlf=input`): only the
   discarded lines change, the rest of the file keeps its bytes.
@@ -385,14 +450,23 @@ minor versions may still change settings, commands and the plugin API.
 - **Language servers and files from outside the project.** A file from outside the
   window's project (a search result, a file next to the project folder) started a whole
   set of servers for its folder and stopped them with its tab; it now uses the project's
-  servers. Without a project, a folder's servers stay 45 s after its last file closes.
+  servers — unless it lies in a project of its own (the nearest folder above it with a
+  `.venv`, `pyproject.toml`, `setup.py`, `setup.cfg`, `package.json`, `Cargo.toml`,
+  `go.mod`, `.git` or `.untitled/project.json`, below the home folder / a drive root and
+  not inside installed libraries): that folder gets its own servers, so the file is checked
+  against its own environment, not the window project's. Without a project, and for such
+  other projects, a folder's servers stay 45 s after its last file closes.
 - **Language server answers on very long lines convert fast.** A server counting
   positions in UTF-16 (the default) re-encoded the whole line for every position: 1000
   diagnostics on a 500 000-character minified line took 1.3 s, now 30 ms; closed files
   named in answers are no longer read again for every answer while unchanged.
 - **The git change bars of big files update faster** after a pause in typing: the unchanged
   start and end of the file are skipped before comparing (100 000 lines: 70 → 37 ms,
-  500 000 lines: 0.5 → 0.17 s). Reloading a file changed on disk benefits too.
+  500 000 lines: 0.5 → 0.17 s). Reloading a file changed on disk benefits too. Only the
+  bars that changed are repainted (before, every bar was removed and added again), and the
+  inline blame of a file longer than 400 lines asks git only for the lines around the caret
+  (50 000 lines: 0.44 → 0.29 s of git and ~55 ms → under 1 ms of the editor's time per
+  typing pause).
 - **Goto Anything in big projects**: every keystroke re-indexed the recently opened files
   against all project files (300 000 files: 10 ms per key); now only when that list changes.
 - **A git status with many entries no longer stalls the window.** The file tree's colours

@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.async_bridge import Cancellable, run_async
 from untitled3000.core.file_index import FileIndex, resolve_rg
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 REBUILD_DELAY = 0.3  # s: ignore files changed → one rebuild after the burst
+REFRESH_DELAY = 0.2  # s: new folders (or a watcher overflow) → one rescan per burst
+IGNORE_FILES = (".gitignore", ".ignore", ".rgignore")
 
 
 class ProjectIndex:
@@ -44,19 +47,52 @@ class ProjectIndex:
         self.index = FileIndex(root, self.rules)
         self.matcher = GotoMatcher(limit=60)
         self.building = False
-        self._tree = None
+        self._tree: Any = None  # core.watch.TreeWatch once started
         self._rebuild_timer: Cancellable | None = None
+        # tree events from the watcher thread, handled in one GUI turn per burst (W-11)
+        self._events: list[TreeEvent] = []
+        self._events_lock = threading.Lock()
+        # folders created (or to rescan) since the last refresh, and its timer
+        self._new_dirs: set[Path] = set()
+        self._refresh_timer: Cancellable | None = None
         # other consumers of the tree events (git status refresh), called on the GUI thread
         self.listeners: list[Callable[[TreeEvent], None]] = []
+        self._closed = False
+        self.watch_started = False  # the tree watch is set up (or failed)
         self.build()
-        try:
-            self._tree = app.watcher.watch_tree(
-                root,
-                lambda ev: app.dispatcher.post(lambda: self._on_tree_event(ev)),
-                ignore=self._ignored_abs,
+        self._start_watch()
+
+    def _start_watch(self) -> None:
+        """Set up the tree watch in the executor: a native recursive watch walks the whole
+        tree first (inotify on Linux: one watch per folder, ``node_modules`` included), which
+        held the GUI thread while a project opened (W-33)."""
+        app, root = self.app, self.root
+
+        async def start() -> Any:
+            loop = asyncio.get_running_loop()
+            return await loop.run_in_executor(
+                None,
+                lambda: app.watcher.watch_tree(root, self._queue_event, ignore=self._ignored_abs),
             )
-        except Exception:
-            log.exception("tree watch failed for %s", root)
+
+        def done(tree: Any) -> None:
+            self.watch_started = True
+            if self._closed:
+                tree.close()
+            else:
+                self._tree = tree
+
+        def failed(exc: BaseException) -> None:
+            self.watch_started = True
+            log.error("tree watch failed for %s: %s", root, exc)
+
+        run_async(app.runtime, app.dispatcher, start(), on_done=done, on_error=failed)
+
+    @property
+    def tree_watched(self) -> bool:
+        """Changes under the root arrive as tree events (a native watch; not on WSL /
+        network shares, where only the Refresh commands update it)."""
+        return self._tree is not None and getattr(self._tree, "backend", "none") == "native"
 
     # -- ignore rules (shared with the file tree) -------------------------------------------
     def is_ignored(self, path: Path, is_dir: bool) -> bool:
@@ -124,35 +160,83 @@ class ProjectIndex:
 
         def run() -> None:
             self._rebuild_timer = None
-            if self._tree is not None:  # not closed meanwhile
+            if not self._closed:
                 self.build()
 
         self._rebuild_timer = self.app.dispatcher.call_later(REBUILD_DELAY, run)
 
-    def _on_tree_event(self, ev: TreeEvent) -> None:
-        if isinstance(ev, Rescan):
-            self.build(ev.path)
-        elif isinstance(ev, Created):
-            if ev.is_dir:
-                self.build(ev.path)
+    def _refresh_soon(self, folder: Path) -> None:
+        """Rescan ``folder`` after the burst: a checkout creating 300 folders started 300
+        scans (one ``rg`` each), most of them inside another one (W-11)."""
+        self._new_dirs.add(folder)
+        if self._refresh_timer is None:
+            self._refresh_timer = self.app.dispatcher.call_later(
+                REFRESH_DELAY, self._refresh_new_dirs
+            )
+
+    def _refresh_new_dirs(self) -> None:
+        self._refresh_timer = None
+        dirs, self._new_dirs = self._new_dirs, set()
+        if self._closed or self._rebuild_timer is not None:
+            return  # closed, or a full rebuild follows anyway
+        keys = {path_key(d): d for d in dirs}
+        for _key, folder in sorted(keys.items()):
+            parent = folder.parent
+            inside = False
+            while parent != parent.parent:  # a folder inside another new one: scanned with it
+                if path_key(parent) in keys:
+                    inside = True
+                    break
+                parent = parent.parent
+            if not inside:
+                self.build(folder)
+
+    def _queue_event(self, ev: TreeEvent) -> None:
+        """The watcher's callback (its thread): one GUI turn handles everything queued."""
+        with self._events_lock:
+            first = not self._events
+            self._events.append(ev)
+        if first:
+            self.app.dispatcher.post(self._drain_events)
+
+    def _drain_events(self) -> None:
+        with self._events_lock:
+            events, self._events = self._events, []
+        self._on_tree_events(events)
+
+    def _on_tree_events(self, events: list[TreeEvent]) -> None:
+        unknown: list[Path] = []  # deleted, not a known file: maybe a folder
+        for ev in events:
+            if isinstance(ev, Deleted):
+                if not self.index.remove([ev.path]):
+                    unknown.append(ev.path)
             else:
-                self.index.add([ev.path])
-        elif isinstance(ev, Deleted) and not self.index.remove([ev.path]):
-            self.index.remove_prefix(ev.path)  # not a known file → a deleted directory
-        if ev.path.name in (".gitignore", ".ignore", ".rgignore"):
-            self.rules.invalidate()
-            self._rebuild_soon()
-        for fn in list(self.listeners):
-            try:
-                fn(ev)
-            except Exception:
-                log.exception("tree event listener failed")
-        lsp = getattr(self.app, "lsp", None)
-        if lsp is not None:  # the project's language servers watch files too
-            try:
-                lsp.tree_event(self.root, ev)
-            except Exception:
-                log.exception("forwarding a file change to the language servers failed")
+                if unknown:  # before anything is created again there
+                    self.index.remove_prefixes(unknown)
+                    unknown = []
+                if isinstance(ev, Rescan):
+                    self._refresh_soon(ev.path)
+                elif isinstance(ev, Created):
+                    if ev.is_dir:
+                        self._refresh_soon(ev.path)
+                    else:
+                        self.index.add([ev.path])
+            if ev.path.name in IGNORE_FILES:
+                self.rules.invalidate()
+                self._rebuild_soon()
+            for fn in list(self.listeners):
+                try:
+                    fn(ev)
+                except Exception:
+                    log.exception("tree event listener failed")
+            lsp = getattr(self.app, "lsp", None)
+            if lsp is not None:  # the project's language servers watch files too
+                try:
+                    lsp.tree_event(self.root, ev)
+                except Exception:
+                    log.exception("forwarding a file change to the language servers failed")
+        if unknown:
+            self.index.remove_prefixes(unknown)  # one pass for the whole burst
 
     # -- Goto Anything ----------------------------------------------------------------------
     def matcher_for(self, mru_abs: list[Path]) -> GotoMatcher:
@@ -163,9 +247,13 @@ class ProjectIndex:
         return self.matcher
 
     def close(self) -> None:
+        self._closed = True
         if self._rebuild_timer is not None:
             self._rebuild_timer.cancel()
             self._rebuild_timer = None
+        if self._refresh_timer is not None:
+            self._refresh_timer.cancel()
+            self._refresh_timer = None
         if self._tree is not None:
             self._tree.close()
             self._tree = None

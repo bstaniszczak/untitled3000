@@ -116,9 +116,18 @@ in the background (`projects.keep_warm`) does not restart its servers — the fi
 them running at once.
 
 A file from outside the project (a search result, a file next to the project folder) uses
-the project's servers. Without a project, a file's folder gets its own servers; they keep
-running for 45 s after the last such file closes, so going through files one by one does
-not start them again for every file.
+the project's servers — unless it belongs to another project: the nearest folder above it
+with a `.venv`, `pyproject.toml`, `setup.py`, `setup.cfg`, `package.json`, `Cargo.toml`,
+`go.mod`, `.git` or `.untitled/project.json` (looked for up to, not including, your home
+folder or a drive root; never inside installed libraries such as `site-packages` or
+`node_modules`) gets servers of its own, so the file is checked against that project's
+environment. Like any folder that is not trusted, it runs no programs of its own (servers
+from PATH or the bundled ones) unless it is a [trusted folder](settings.md#trusted-folders);
+opening such a file never asks about trust. Without a project, a file's folder gets its
+own servers. Both kinds keep running for 45 s after the last such file closes, so going
+through files one by one does not start them again for every file. A file right in your home folder, in a folder above
+it or at the top of a drive gets servers without a workspace (single-file mode): they look
+only at the open files instead of indexing the whole home folder or drive.
 
 **Click the LSP field** for a menu: **Language Servers…** (*LSP: Show Language Servers*)
 opens a read-only tab with every configured server of the project — state, process id,

@@ -926,9 +926,10 @@ def test_settings_hot_reload_on_save(u3k) -> None:
     view.SetText('{"editor.tab_size": 7}')
     assert u3k.save_view(view)
     assert pump(lambda: app.settings.get("editor.tab_size") == 7)
-    assert pump(lambda: plain.GetTabWidth() == 7)
     # the JSON view keeps the syntax-specific default (2): syntax defaults beat user settings
     assert view.GetTabWidth() == 2
+    u3k.focus_view(plain)  # a hidden tab is configured when it is shown (W-14)
+    assert pump(lambda: plain.GetTabWidth() == 7)
 
 
 def test_no_folder_hint_names_the_bound_keys_for_the_platform(u3k) -> None:

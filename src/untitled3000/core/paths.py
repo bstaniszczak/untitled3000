@@ -214,6 +214,73 @@ def path_key(path: str | os.PathLike[str], *, case_insensitive: bool = IS_WINDOW
     return s.casefold() if case_insensitive else s
 
 
+def is_broad_folder(
+    folder: str | os.PathLike[str], home: str | os.PathLike[str] | None = None
+) -> bool:
+    r"""The home folder, a folder above it, or a drive / file system / share root — too much
+    to give a language server as the workspace of one loose file: it would index all of it
+    (review W-20). In WSL: ``/``, ``/home``, ``/home/<user>`` and ``/root``."""
+    p = normalize_path(folder)
+    wsl = wsl_parts(p)
+    if wsl is not None:
+        parts = [s for s in wsl[1].split("/") if s]
+        return (
+            not parts or parts in (["home"], ["root"]) or (len(parts) == 2 and parts[0] == "home")
+        )
+    if p.parent == p:
+        return True  # C:\, /, \\server\share\
+    try:
+        h = normalize_path(home if home is not None else Path.home())
+    except RuntimeError:  # no home folder known
+        return False
+    key = path_key(p)
+    return key == path_key(h) or any(key == path_key(a) for a in h.parents)
+
+
+#: Names whose presence makes a folder the root of a project of its own: a file from outside
+#: the window's project below such a folder gets that folder's language servers (its own
+#: ``.venv``, ``pyproject.toml`` …) rather than the window project's.
+PROJECT_MARKERS: tuple[str, ...] = (
+    ".venv",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "package.json",
+    "Cargo.toml",
+    "go.mod",
+    ".git",
+    ".untitled/project.json",
+)
+#: Folders of installed dependencies and toolchains: a file below one of them (a definition
+#: in a library, the standard library's sources) is no project of its own even though its
+#: package has a marker (``node_modules/x/package.json``, the Rust sources' ``Cargo.toml``).
+LIBRARY_FOLDERS = frozenset(
+    {"site-packages", "dist-packages", "node_modules", "typeshed-fallback", ".rustup", ".cargo"}
+)
+
+
+def find_project_folder(
+    folder: str | os.PathLike[str],
+    *,
+    exists: Callable[[str], bool] = os.path.exists,
+    home: str | os.PathLike[str] | None = None,
+) -> Path | None:
+    """The nearest of ``folder`` and the folders above it holding one of
+    :data:`PROJECT_MARKERS`; the walk stops before the first :func:`is_broad_folder` (the
+    home folder, a drive root …, never returned). None below a :data:`LIBRARY_FOLDERS`
+    folder. Blocking (one ``stat`` per marker and folder): call it off the GUI thread."""
+    p = normalize_path(folder)
+    if any(part.casefold() in LIBRARY_FOLDERS for part in p.parts):
+        return None
+    while not is_broad_folder(p, home):
+        if any(exists(os.path.join(p, m)) for m in PROJECT_MARKERS):
+            return p
+        if p.parent == p:
+            break
+        p = p.parent
+    return None
+
+
 def classify_path(
     path: str | os.PathLike[str],
     *,

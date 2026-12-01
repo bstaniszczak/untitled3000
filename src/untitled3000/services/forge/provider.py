@@ -110,6 +110,10 @@ class ForgeRepo(ABC):
         self._viewer: str | None = None
         self._auth: AuthStatus | None = None
         self._files: dict[tuple[int, str], list[ChangedFile]] = {}
+        #: file text per (commit, path): a commit never changes (W-19)
+        self._texts: dict[tuple[str, str], str] = {}
+        #: line maps per (commit, path, hash of the current text); newest last
+        self._maps: dict[tuple[str, str, int], LineMap] = {}
         self._remote_urls: dict[str, tuple[str, ...]] = {}
         #: the editor's store of local "viewed" marks (:attr:`viewed_local` hosts)
         self.viewed_store: ViewedStore | None = None
@@ -194,9 +198,18 @@ class ForgeRepo(ABC):
                 return f
         return None
 
+    async def cached_files(self, cr: ChangeRequest) -> list[ChangedFile]:
+        """:meth:`files`, fetched once per head commit (a refresh that finds the same head
+        does not ask the host again, W-19)."""
+        return await self._cached_files(cr)
+
     async def _cached_files(self, cr: ChangeRequest) -> list[ChangedFile]:
+        if not cr.head_sha:
+            return await self.files(cr)
         key = (cr.number, cr.head_sha)
         if key not in self._files:
+            for old in [k for k in self._files if k[0] == cr.number]:
+                del self._files[old]  # the head moved: the old patches are dead weight
             self._files[key] = await self.files(cr)
         return self._files[key]
 
@@ -416,11 +429,32 @@ class ForgeRepo(ABC):
     async def _text_at(self, commit: str | None, path: str) -> str | None:
         if not commit:
             return None
+        cached = self._texts.get((commit, path))
+        if cached is not None:
+            return cached
         try:
             data = await self.git.show(commit, path)
         except GitException:
             return None
-        return data.decode("utf-8", "replace") if data is not None else None
+        if data is None:
+            return None
+        text = data.decode("utf-8", "replace")
+        if len(self._texts) >= 64:
+            del self._texts[next(iter(self._texts))]
+        self._texts[(commit, path)] = text
+        return text
+
+    def _line_map(self, commit: str, path: str, base: str, current: str) -> LineMap:
+        """The diff of ``base`` against ``current``, once per (commit, file, text): the
+        threads of one file share it instead of diffing the whole file each."""
+        key = (commit, path, hash(current))
+        lm = self._maps.get(key)
+        if lm is None:
+            lm = LineMap.from_texts(base, current)
+            if len(self._maps) >= 32:
+                del self._maps[next(iter(self._maps))]
+            self._maps[key] = lm
+        return lm
 
     async def _current_text(self, path: str, text: str | None) -> str | None:
         if text is not None:
@@ -474,7 +508,7 @@ class ForgeRepo(ABC):
                 reason="the commented commit is not available locally (fetch or check out "
                 "the branch)",
             )
-        lm = LineMap.from_texts(base, current)
+        lm = self._line_map(commit or "", path, base, current)
         m = lm.forward(line)
         s = lm.forward(start) if start is not None and start != line else None
         return ThreadLocation(
@@ -508,7 +542,7 @@ class ForgeRepo(ABC):
                 outdated=thread.outdated,
                 reason="the change request's head commit is not available locally",
             )
-        m2 = LineMap.from_texts(head, current).forward(head_line)
+        m2 = self._line_map(cr.head_sha, path, head, current).forward(head_line)
         return ThreadLocation(path, m2.line, None, exact and m2.exact, thread.outdated)
 
     async def position_for(

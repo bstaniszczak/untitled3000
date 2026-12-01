@@ -1004,6 +1004,12 @@ class TerminalManager:
         ]
         self.pane.popup(entries)
 
+    def page_hold(self, tid: str, held: bool) -> None:
+        """The page queue of ``tid`` is long: its process waits (W-22)."""
+        t = self.terminals.get(tid)
+        if t is not None and t.process is not None:
+            t.process.hold(held)
+
     def page_focus(self, tid: str, on: bool) -> None:
         if on:
             t = self.terminals.get(tid)

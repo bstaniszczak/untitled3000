@@ -33,10 +33,12 @@ from untitled3000.ui.git import dialogs
 from untitled3000.ui.git.model import (
     TreeMarks,
     blame_text,
+    blame_window,
     block_replacement,
     branch_text,
     decode_blob,
     encode_text,
+    git_lines,
     gutter_marks,
     hunk_at,
     next_change_line,
@@ -52,6 +54,7 @@ if TYPE_CHECKING:
     from untitled3000.services.git import BlameLine, Progress, StatusEntry
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.git.hub import RepoHub, RepoState
+    from untitled3000.ui.git.model import MarkerRuns
     from untitled3000.ui.git.pane import GitPane
     from untitled3000.ui.main_frame import MainFrame
 
@@ -93,11 +96,15 @@ class GitDoc:
         # "resolved" (a binary or modify/delete conflict never has markers)
         self.had_markers = False
         self.computed = -1  # view.change_counter the changes belong to
+        # the gutter marks painted now (git_decor.show_gutter); None after a line was added or
+        # removed (the marks moved with their lines): the next paint starts over
+        self.painted: MarkerRuns | None = None
         self.computing = False
         self.recompute = False
         self.edit_time = 0.0
         self.gutter_timer: Cancellable | None = None
         self.blame: dict[int, BlameLine] | None = None
+        self.blame_range: tuple[int, int] | None = None  # lines in blame (None: all of them)
         self.blame_counter = -1
         self.blame_head: str | None = None
         self.blame_timer: Cancellable | None = None
@@ -243,6 +250,7 @@ class GitBridge:
             if doc.handler is not None:
                 view.Unbind(stc.EVT_STC_MODIFIED, handler=doc.handler)
             git_decor.clear_gutter(view)
+            doc.painted = None
             git_decor.show_conflicts(view, ())
             self._set_blame(view, doc, None)
         if self._blame_view is view:
@@ -254,7 +262,7 @@ class GitBridge:
         if doc is None:
             return
         git_decor.define(view, self.app.theme)
-        git_decor.show_gutter(
+        doc.painted = git_decor.show_gutter(
             view, gutter_marks(doc.changes), visible=self._gutter_visible(view, doc)
         )
         git_decor.show_conflicts(view, doc.conflicts)
@@ -299,6 +307,8 @@ class GitBridge:
             return
         doc.edit_time = time.monotonic()
         self._schedule_gutter(view, doc, GUTTER_DELAY)
+        if evt.GetLinesAdded():
+            doc.painted = None  # the gutter marks moved with their lines
         shown = doc.blame_line
         if shown is not None:
             added = evt.GetLinesAdded()
@@ -353,6 +363,7 @@ class GitBridge:
         if view.is_large():
             doc.changes, doc.conflicts = [], []
             git_decor.clear_gutter(view)
+            doc.painted = None
             return
         text = view.GetText()
         counter = view.change_counter
@@ -370,8 +381,11 @@ class GitBridge:
             changes, conflicts = result
             doc.changes = changes
             doc.computed = counter
-            git_decor.show_gutter(
-                view, gutter_marks(changes), visible=self._gutter_visible(view, doc)
+            doc.painted = git_decor.show_gutter(
+                view,
+                gutter_marks(changes),
+                visible=self._gutter_visible(view, doc),
+                painted=doc.painted,
             )
             if conflicts != doc.conflicts:
                 doc.conflicts = conflicts
@@ -447,10 +461,18 @@ class GitBridge:
             return
         if doc.blame_line is not None:
             self._set_blame(view, doc, None)
-        if doc.blame is not None and doc.blame_counter == view.change_counter:
+        if self._has_blame(view, doc, line):
             self._show_blame(view, doc)
         else:
             self._schedule_blame(view, doc, BLAME_CARET_DELAY)
+
+    @staticmethod
+    def _has_blame(view: EditorView, doc: GitDoc, line: int) -> bool:
+        """The blame of ``line`` in the current text is known."""
+        if doc.blame is None or doc.blame_counter != view.change_counter:
+            return False
+        rng = doc.blame_range
+        return rng is None or rng[0] <= line <= rng[1]
 
     def _hide_blame(self, view: EditorView) -> None:
         doc: GitDoc | None = view.git_doc if view else None
@@ -473,7 +495,8 @@ class GitBridge:
             return
         if view is not self.frame.active_view() or view.is_large():
             return
-        if doc.blame is not None and doc.blame_counter == view.change_counter:
+        caret = view.GetCurrentLine()
+        if self._has_blame(view, doc, caret):
             self._show_blame(view, doc)
             return
         idle = time.monotonic() - doc.edit_time
@@ -484,12 +507,14 @@ class GitBridge:
             return  # its completion re-checks the version
         e = self.entry(doc.state, doc.rel)
         if e is not None and e.kind in ("untracked", "ignored"):
-            doc.blame, doc.blame_counter = {}, view.change_counter
+            doc.blame, doc.blame_range, doc.blame_counter = {}, None, view.change_counter
             return
         text = view.GetText()
         fmt = view.buffer.fmt
         contents = encode_text(("﻿" if fmt.bom else "") + text, fmt.encoding)
         counter = view.change_counter
+        # long files: only the lines around the caret (W-17); moving out of them asks again
+        window = blame_window(text, caret)
         doc.blame_running = True
         head = doc.state.status.branch.oid if doc.state.status is not None else None
 
@@ -498,22 +523,25 @@ class GitBridge:
             if not view or view.git_doc is not doc:
                 return
             doc.blame = {bl.line: bl for bl in lines}
+            doc.blame_range = window
             doc.blame_counter = counter
             doc.blame_head = head
-            if counter == view.change_counter:
+            if self._has_blame(view, doc, view.GetCurrentLine()):
                 self._show_blame(view, doc)
             else:
-                self._schedule_blame(view, doc, BLAME_IDLE)
+                delay = BLAME_IDLE if counter != view.change_counter else BLAME_CARET_DELAY
+                self._schedule_blame(view, doc, delay)
 
         def failed(exc: BaseException) -> None:
             doc.blame_running = False
-            doc.blame, doc.blame_counter = {}, counter  # don't retry until the text changes
+            # don't retry until the text changes
+            doc.blame, doc.blame_range, doc.blame_counter = {}, None, counter
             log.info("git blame failed: %s", exc)
 
         run_async(
             self.app.runtime,
             self.app.dispatcher,
-            doc.state.repo.blame(doc.rel, contents=contents),
+            doc.state.repo.blame(doc.rel, contents=contents, lines=git_lines(window, text)),
             on_done=done,
             on_error=failed,
         )
@@ -616,7 +644,23 @@ class GitBridge:
             return
         self._look_again()
         if interval > 0:
-            self.hub.poll(self.states(), interval)
+            self.hub.poll(self.states(), interval, self._tree_watched())
+
+    def _tree_watched(self) -> frozenset[str]:
+        """The project's repository when the project's native tree watch covers its whole
+        work tree (its changes refresh the status as tree events: the poll may skip it)."""
+        from untitled3000.core.fileops import is_inside
+
+        st, root = self.project_state, self.frame.project_root
+        pindex = self.frame.project_index
+        if (
+            st is None
+            or root is None
+            or not getattr(pindex, "tree_watched", False)
+            or not is_inside(st.root, root)
+        ):
+            return frozenset()
+        return frozenset({st.key})
 
     def activated(self, active: bool) -> None:
         if active and self.enabled():

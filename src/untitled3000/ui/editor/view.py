@@ -312,8 +312,17 @@ class EditorView(stc.StyledTextCtrl):
         self._reconfigure()
 
     def set_font_delta(self, delta: int) -> None:
+        """Zoom (View: Increase / Decrease Font Size); a hidden tab follows when shown."""
+        if delta == self._font_delta:
+            return
         self._font_delta = delta
-        self._reconfigure()
+        page = self.page
+        defer = getattr(page, "configure_when_shown", None)
+        if getattr(page, "view", None) is self and callable(defer) and self._settings is not None:
+            assert self._theme is not None
+            defer(self._settings, self._theme)
+        else:
+            self._reconfigure()
 
     def _update_number_margin(self) -> None:
         if not getattr(self, "_show_numbers", True):
@@ -358,7 +367,10 @@ class EditorView(stc.StyledTextCtrl):
         self.buffer.suggested_encodings = loaded.suggested
         self.SetEOLMode(_EOL_MODES[loaded.fmt.eol])
         with self._journal_off():  # no need to copy the whole text into the journal
-            self.SetText(loaded.text)
+            if loaded.raw is not None:  # UTF-8 as read: no str, no UTF-16 detour
+                self.SetTextRaw(loaded.raw)  # pyright: ignore[reportArgumentType]
+            else:
+                self.SetText(loaded.text)
         self.EmptyUndoBuffer()
         self.SetSavePoint()
         self.GotoPos(0)

@@ -357,3 +357,62 @@ def test_limited_keeps_newest_steps_within_replay_budget() -> None:
     assert len(tiny.steps) == 1 and tiny.cur == 1 and tiny.save_at == 1
     assert tiny.base_text(doc.text) == "x" * 7
     assert snap.limited(text_bytes=10, budget=0).steps == ()
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_growing_step_matches_plain_merging(seed: int) -> None:
+    """Typing / Delete / Backspace runs merged as parts give the same steps as merging op by
+    op, also when snapshots read the step half way (review W-29)."""
+    rng = random.Random(seed)
+    j = UndoJournal(limit_bytes=10**9)
+    expected: list[list[Op]] = []
+    pos = 0
+    for k in range(400):
+        r = rng.random()
+        if r < 0.4:
+            text = rng.choice(["a", "ż", "xy", "\n"])
+            op = Op.insert(pos, text)
+            pos += op.nbytes
+        elif r < 0.6:
+            op = Op.delete(pos, rng.choice(["a", "bc", "ł"]))  # Delete key
+        elif r < 0.8:
+            op = Op.delete(max(0, pos - 1), "q")  # Backspace
+            pos = op.pos
+        else:
+            pos = rng.randrange(0, 50)
+            op = Op.insert(pos, "j")
+            pos += 1
+        start = k == 0 or rng.random() < 0.05
+        j.record(op, start=start)
+        if start:
+            expected.append([op])
+        else:
+            append_op_plain(expected[-1], op)
+        if rng.random() < 0.05:
+            snap = j.snapshot()
+            assert [list(s) for s in snap.steps] == expected
+    assert j.steps == expected
+    assert j.size == sum(op.nbytes for s in expected for op in s)
+
+
+def append_op_plain(ops: list[Op], op: Op) -> None:
+    merged = merge(ops[-1], op) if ops else None
+    if merged is None:
+        ops.append(op)
+    else:
+        ops[-1] = merged
+
+
+def test_speed_long_run_of_inserts_in_one_step() -> None:
+    """20 000 inserts of 200 B joined into one step: 7.9 s when every merge copied the text,
+    ~10 ms with the parts kept (review W-29)."""
+    import time
+
+    j = UndoJournal(limit_bytes=10**9)
+    chunk = "x" * 200
+    t = time.perf_counter()
+    j.record(Op.insert(0, chunk), start=True)
+    for i in range(1, 20_000):
+        j.record(Op.insert(i * 200, chunk), start=False)
+    assert j.steps[0][0].nbytes == 4_000_000
+    assert time.perf_counter() - t < 1.0

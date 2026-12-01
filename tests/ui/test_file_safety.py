@@ -84,20 +84,20 @@ def test_typing_during_a_silent_reload_goes_to_the_conflict_bar(
 
 # -- D-19: overlapping saves of one tab ------------------------------------------------------
 def _gated_writes(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], threading.Event]:
-    """main_frame.write_text_file recording each text; the first write waits for the gate."""
+    """main_frame._write_payload recording each text; the first write waits for the gate."""
     from untitled3000.ui import main_frame
 
     started: list[str] = []
     gate = threading.Event()
-    real = main_frame.write_text_file
+    real = main_frame._write_payload
 
-    def slow(path: Path, text: str, fmt: Any, **kwargs: Any) -> Any:
-        started.append(text)
+    def slow(target: Path, payload: str | bytes, fmt: Any, **kwargs: Any) -> Any:
+        started.append(payload.decode("utf-8") if isinstance(payload, bytes) else payload)
         if len(started) == 1:
             gate.wait(10)
-        return real(path, text, fmt, **kwargs)
+        return real(target, payload, fmt, **kwargs)
 
-    monkeypatch.setattr(main_frame, "write_text_file", slow)
+    monkeypatch.setattr(main_frame, "_write_payload", slow)
     return started, gate
 
 
@@ -218,6 +218,84 @@ def test_enter_in_goto_anything_while_the_preview_loads(
     assert [v for v in u3k.views() if v.buffer.path == p] == [view]
 
 
+# -- W-13: previews that are stale or too large ------------------------------------------------
+def test_a_preview_read_that_finishes_after_moving_on_opens_no_tab(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.ui import main_frame
+
+    slow_p, fast_p = tmp_path / "slow.py", tmp_path / "fast.py"
+    slow_p.write_bytes(b"slow\n")
+    fast_p.write_bytes(b"fast\n")
+    reading, gate = threading.Event(), threading.Event()
+    real = main_frame.read_text_file
+
+    def slow(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == slow_p:
+            reading.set()
+            gate.wait(10)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(main_frame, "read_text_file", slow)
+    u3k.open_preview(slow_p)
+    assert pump(reading.is_set)
+    u3k.open_preview(fast_p)  # the highlight moved on
+    assert pump(lambda: u3k.find_view(fast_p) is not None)
+    gate.set()
+    assert pump(lambda: not u3k._loading._by_key)
+    assert u3k.find_view(slow_p) is None
+    fast = u3k.find_view(fast_p)
+    assert fast.is_preview and u3k._preview_view is fast
+    u3k.close_preview()
+    assert u3k.find_view(fast_p) is None
+
+
+def test_a_file_above_the_large_file_threshold_is_not_previewed(u3k: Any, tmp_path: Path) -> None:
+    from untitled3000.core.settings import parse_settings_object
+
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({"files": {"large_file_threshold_mb": 0.001}})
+    )
+    p = tmp_path / "big.txt"
+    p.write_bytes(b"x" * 5000 + b"\n")
+    u3k.open_preview(p)
+    assert pump(lambda: "too large to preview" in u3k.status.GetStatusText(0))
+    assert u3k.find_view(p) is None
+    landed: list[Any] = []
+    u3k.commit_preview(p, then=landed.append)  # Enter opens it in full
+    assert pump(lambda: bool(landed))
+    assert landed[0].GetLength() == 5001 and not landed[0].is_preview
+
+
+def test_committing_a_preview_refused_as_too_large_reads_it_in_full(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.core.settings import parse_settings_object
+    from untitled3000.ui import main_frame
+
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({"files": {"large_file_threshold_mb": 0.001}})
+    )
+    p = tmp_path / "big.txt"
+    p.write_bytes(b"y" * 5000 + b"\n")
+    reading, gate = threading.Event(), threading.Event()
+    real = main_frame.read_text_file
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        reading.set()
+        gate.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(main_frame, "read_text_file", slow)
+    u3k.open_preview(p)
+    assert pump(reading.is_set)
+    landed: list[Any] = []
+    u3k.commit_preview(p, then=landed.append)  # Enter while the refused read runs
+    gate.set()
+    assert pump(lambda: bool(landed))
+    assert landed[0].GetLength() == 5001 and not landed[0].is_preview
+
+
 # -- D-3: a file loaded with replaced bytes is never saved silently --------------------------
 def test_saving_a_lossy_buffer_asks_first(
     u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -252,3 +330,31 @@ def test_saving_a_lossy_buffer_asks_first(
     assert not view.buffer.lossy
     assert "(decoding errors)" not in u3k.notebook.GetPageText(u3k.page_index(view))
     assert "�".encode() in p.read_bytes()
+
+
+# -- W-31: open and save UTF-8 without the str round trip: the bytes must survive ------------
+_ROUND_TRIP = {
+    "bom.txt": b"\xef\xbb\xbfbom line\nsecond\n",
+    "polish.txt": "zażółć gęślą jaźń\nżółw\n".encode(),
+    "crlf.txt": b"one\r\ntwo\r\nthree\r\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_ROUND_TRIP))
+def test_utf8_files_round_trip_byte_for_byte(u3k: Any, tmp_path: Path, name: str) -> None:
+    original = _ROUND_TRIP[name]
+    p = tmp_path / name
+    p.write_bytes(original)
+    view = _open(u3k, p)
+    assert not view.dirty
+    # a buffer edited and edited back: saving it leaves the content as it was
+    view.InsertText(0, "X")
+    view.DeleteRange(0, 1)
+    assert view.dirty
+    assert u3k.save_view(view, sync=True)
+    assert p.read_bytes() == original
+    # an edit changes only the edit: BOM, other characters and line endings stay
+    view.InsertText(0, "X")
+    assert u3k.save_view(view, sync=True)
+    prefix = b"\xef\xbb\xbf" if original.startswith(b"\xef\xbb\xbf") else b""
+    assert p.read_bytes() == prefix + b"X" + original[len(prefix) :]

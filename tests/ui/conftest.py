@@ -234,8 +234,10 @@ def pump(until: Callable[[], bool], timeout: float = 3.0) -> bool:
 
 def wait_project(frame: Any, timeout: float = 5.0) -> None:
     """After ``workspace.load`` / ``switch`` / ``open_folder``: the project's settings, file
-    tree and index arrive asynchronously (ui/project_open.py) — wait for them."""
+    tree and index arrive asynchronously (ui/project_open.py) — wait for them, and for the
+    project's tree watch (set up in the executor: changes made before it would be missed)."""
     assert pump(lambda: not frame.opener.pending, timeout=timeout)
+    assert pump(lambda: getattr(frame.project_index, "watch_started", True), timeout=timeout)
 
 
 def wait_tabs(frame: Any, timeout: float = 5.0) -> None:

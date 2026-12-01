@@ -294,3 +294,56 @@ def test_only_text_conflicts_with_markers_count_as_resolvable_by_saving() -> Non
     assert not has_conflict_markers("a\nb\n")
     assert not has_conflict_markers("text mentioning <<<<<<< inline\n")
     assert {"both_modified", "both_added"} == TEXT_CONFLICTS
+
+
+def _lines(runs: m.MarkerRuns) -> set[tuple[str, int]]:
+    return {(k, ln) for k, spans in runs.items() for a, b in spans for ln in range(a, b)}
+
+
+def test_marker_runs_clamp_merge_and_mark_deletions() -> None:
+    runs = m.marker_runs(
+        [("added", 0, 2), ("added", 2, 1), ("modified", 8, 5), ("deleted", 20, 0)], 10
+    )
+    assert runs == {"added": [(0, 3)], "modified": [(8, 10)], "deleted": [(9, 10)]}
+    assert m.marker_runs([("modified", 3, 0)], 10) == {"modified": [(3, 4)]}  # at least one
+    assert m.marker_runs([], 0) == {}
+
+
+def test_marker_runs_diff_touches_only_changed_lines() -> None:
+    import random
+
+    rng = random.Random(7)
+    kinds = ["added", "modified", "deleted"]
+    for _ in range(300):
+        n = rng.randrange(1, 40)
+
+        def marks(n: int = n) -> list[tuple[str, int, int]]:
+            return [
+                (rng.choice(kinds), rng.randrange(n + 2), rng.randrange(4))
+                for _ in range(rng.randrange(6))
+            ]
+
+        old, new = m.marker_runs(marks(), n), m.marker_runs(marks(), n)
+        removed, added = m.marker_runs_diff(old, new)
+        rem = {(k, ln) for k, a, b in removed for ln in range(a, b)}
+        add = {(k, ln) for k, a, b in added for ln in range(a, b)}
+        assert rem == _lines(old) - _lines(new)
+        assert add == _lines(new) - _lines(old)
+    big = m.marker_runs([("added", 0, 100_000)], 100_001)
+    grown = m.marker_runs([("added", 0, 100_000), ("modified", 100_000, 1)], 100_001)
+    assert m.marker_runs_diff(big, grown) == ([], [("modified", 100_000, 100_001)])
+
+
+def test_blame_window_around_the_caret_in_long_files() -> None:
+    short = "x\n" * 401
+    assert m.blame_window(short, 200) is None  # whole file
+    text = "x\n" * 1000  # git: 1000 lines; the editor shows an empty line 1000 after them
+    assert m.blame_window(text, 500) == (300, 700)
+    assert m.blame_window(text, 10) == (0, 400)
+    end = m.blame_window(text, 1000)
+    assert end == (599, m.END_OF_FILE)
+    assert m.git_lines(end, text) == (599, 999)
+    assert m.git_lines((300, 700), text) == (300, 700)
+    assert m.git_lines(None, text) is None
+    no_eol = text + "last"  # 1001 lines for git
+    assert m.git_lines(m.blame_window(no_eol, 1000), no_eol) == (600, 1000)

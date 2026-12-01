@@ -86,7 +86,8 @@ are pure (`is_dir` is injected).
 - **Headings**: GitHub slugs — lower case, letters/marks/digits/`_`/`-` kept (Polish letters
   stay: `## Kodowanie i końce linii` → `kodowanie-i-końce-linii`), spaces → `-`, duplicates
   `-1`, `-2`. An empty `<a class="header-anchor" href="#slug">` is prepended (CSS draws `#` on
-  hover). `Rendered.headings` feeds an outline / "Go to heading".
+  hover). `Rendered.headings` feeds an outline / "Go to heading"; `render.headings(text)`
+  gives the same list from parsing alone (no HTML, no Pygments: the Outline pane uses it).
 - **Code**: `<pre class="highlight" data-lang="py"><code class="language-py">` with Pygments
   CSS classes (never inline styles). Unknown language → escaped plain text. Aliases: `jsonc` →
   JSON5, `cmd` → batch, `shell`/`zsh` → bash. Colours: `data/preview/pygments.css`, generated
@@ -116,7 +117,8 @@ are pure (`is_dir` is injected).
 
 Speed (this machine, Python 3.12): a 50 KB README-like file ~27 ms, the whole `docs/` folder
 (17 files, ~100 KB) ~70 ms, a 1 MB file ~600 ms (linear). The UI renders debounced in the
-executor and drops stale results.
+executor, one render at a time (`MarkdownPreview._rendering`: an edit during a render asks
+for one more when it ends), and drops stale results.
 
 ## The page (`data/preview/`)
 

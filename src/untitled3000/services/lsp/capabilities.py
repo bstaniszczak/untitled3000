@@ -206,14 +206,18 @@ def initialize_params(
     *,
     initialization_options: Any = None,
     process_id: int | None = None,
+    single_file: bool = False,
 ) -> T.InitializeParams:
+    """``single_file``: no workspace (``rootUri`` / ``workspaceFolders`` null, the spec's
+    "no folder open"): the server works on the open documents only — for loose files in a
+    folder too broad to index, such as the home folder (``core.paths.is_broad_folder``)."""
     params: T.InitializeParams = {
         "processId": os.getpid() if process_id is None else process_id,
         "clientInfo": {"name": "Untitled 3000", "version": __version__},
-        "rootUri": path_to_uri(root),
+        "rootUri": None if single_file else path_to_uri(root),
         "capabilities": client_capabilities(),
         "trace": "off",
-        "workspaceFolders": workspace_folders(root),
+        "workspaceFolders": None if single_file else workspace_folders(root),
     }
     if initialization_options is not None:
         params["initializationOptions"] = initialization_options

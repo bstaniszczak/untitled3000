@@ -35,7 +35,12 @@ class _WriteDuringRead:
     def fileno(self) -> int:
         return self._f.fileno()
 
-    def read(self) -> bytes:
+    def seek(self, pos: int) -> int:
+        return self._f.seek(pos)
+
+    def read(self, n: int = -1) -> bytes:
+        if n >= 0:  # the binary probe of the first bytes
+            return self._f.read(n)
         data = self._f.read()
         self._path.write_bytes(b"rewritten by another program\n")
         os.utime(self._path, ns=(OLD_NS + 10**9, OLD_NS + 10**9))

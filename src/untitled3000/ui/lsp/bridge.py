@@ -31,13 +31,17 @@ Positions to and from the manager are UTF-8 ``(line, byte column)`` (docs/dev/ls
 
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from untitled3000.core.async_bridge import run_async
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.fileops import is_inside
+from untitled3000.core.paths import find_project_folder, is_broad_folder, path_key
 from untitled3000.core.textpos import Pos
 from untitled3000.services.lsp.uris import path_to_uri, uri_key, uri_to_path
 from untitled3000.ui.editor import decorations, tips
@@ -51,7 +55,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-REPAINT_DELAY = 0.12  # s — coalesce diagnostics bursts per view
 UNTITLED = "untitled:"  # URI of an untitled tab in the extra stores: untitled:<buffer id>
 
 
@@ -92,6 +95,13 @@ class LspBridge:
         self._status_timer: Any = None  # re-render of the status field (dots, "ready")
         self._tick = 0
         self._starting: dict[int, bool] = {}  # id(project) → had servers starting
+        # outside files: folder key → the project folder it lies in (None: none of its own),
+        # and the views waiting while a folder is looked at (``root_for``)
+        self._own_roots: dict[str, Path | None] = {}
+        self._finding: dict[str, list[EditorView]] = {}
+        #: its own threads: a marker look-up on a slow share must not queue behind (or
+        #: starve with) the editor's other background jobs in the default pool
+        self._lookups = concurrent.futures.ThreadPoolExecutor(2, thread_name_prefix="u3k-own-root")
         frame.symbols.lsp = self.document_symbols  # Outline pane + Goto "@"
         from untitled3000.ui.lsp.hub import warm_up
 
@@ -141,12 +151,61 @@ class LspBridge:
             self._features.hide_hover()
 
     # -- documents --------------------------------------------------------------------------
-    def root_for(self, path: Path) -> Path:
-        """The servers a file talks to: the window's project's — also for a file from
-        outside it (a search result, a file next to the project), instead of a set of
-        servers per folder — and without a project the file's own folder."""
-        root = self.frame.project_root
-        return root if root is not None else path.parent
+    def root_for(self, path: Path) -> tuple[Path, bool] | None:
+        """``(root, loose)`` of the servers a file talks to (``hub.servers_root``): the
+        window's project's — also for a file from outside it (a search result, a file next
+        to the project) unless that file lies in a project of its own (its own ``.venv``,
+        ``pyproject.toml`` …: that folder's servers) — and without a project the file's own
+        folder. None while the outside file's folder is still being looked at (off the GUI
+        thread, once per folder): :meth:`attach` runs again when that is known."""
+        from untitled3000.ui.lsp.hub import servers_root
+
+        project = self.frame.project_root
+        own: Path | None = None
+        if project is not None and not is_inside(path, project):
+            key = path_key(path.parent)
+            if key not in self._own_roots:
+                return None
+            own = self._own_roots[key]
+        return servers_root(path, project, own)
+
+    def _find_own_root(self, view: EditorView, folder: Path) -> None:
+        """Look for the project folder of ``folder`` in the background (marker files: one
+        ``stat`` each, slow on WSL / network shares), then attach ``view`` (and every other
+        view that waited for the same folder)."""
+        key = path_key(folder)
+        waiting = self._finding.get(key)
+        if waiting is not None:
+            if view not in waiting:
+                waiting.append(view)
+            return
+        self._finding[key] = [view]
+        app = self.frame.app
+
+        async def work() -> Path | None:
+            loop = asyncio.get_running_loop()
+            return await loop.run_in_executor(self._lookups, find_project_folder, folder)
+
+        def finish(own: Path | None) -> None:
+            self._own_roots[key] = own
+            views = self._finding.pop(key, [])
+            if not self.frame:
+                return
+            for v in views:
+                if v and v.lsp_doc is None:
+                    self.attach(v)
+
+        def failed(exc: BaseException) -> None:
+            log.warning("looking for the project of %s failed: %s", folder, exc)
+            finish(None)
+
+        run_async(app.runtime, app.dispatcher, work(), on_done=finish, on_error=failed)
+
+    def single_file(self, path: Path) -> bool:
+        """A file without a project whose folder is too broad to be a workspace (the home
+        folder, a drive root …): its servers start without one (review W-20: they indexed
+        the whole home folder)."""
+        return self.frame.project_root is None and is_broad_folder(path.parent)
 
     def wants(self, view: EditorView) -> bool:
         path = view.buffer.path
@@ -171,7 +230,14 @@ class LspBridge:
                 self.sync_plugin_hover(view)
             return
         assert path is not None
-        proj = self.hub.project(self.root_for(path), loose=self.frame.project_root is None)
+        where = self.root_for(path)
+        if where is None:  # an outside file: its folder's project is looked for first
+            self._find_own_root(view, path.parent)
+            self.repaint(view)
+            self.sync_plugin_hover(view)
+            return
+        root, loose = where
+        proj = self.hub.project(root, loose=loose, single_file=self.single_file(path))
         uri = path_to_uri(path)
         doc = ViewDoc(proj, uri, view.buffer.syntax, path)
         view.lsp_doc = doc
@@ -307,7 +373,12 @@ class LspBridge:
                 self.frame.app.dispatcher.post_latest(
                     ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
                 )
-        self.update_status()
+        self._status_soon()
+
+    def _status_soon(self) -> None:
+        """Update the status field once per GUI turn: a server publishes the diagnostics of
+        a whole workspace file by file (review W-10)."""
+        self.frame.app.dispatcher.post_latest(("lsp-status", id(self)), self.update_status)
 
     # -- extra stores (settings problems) ---------------------------------------------------
     def watch_store(self, store: DiagnosticStore, *, counted: bool = False) -> None:
@@ -351,7 +422,7 @@ class LspBridge:
                     ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
                 )
         if self.counted_stores:
-            self.update_status()
+            self._status_soon()
 
     def repaint(self, view: EditorView) -> None:
         if not view:
@@ -557,6 +628,7 @@ class LspBridge:
         self.update_status()
 
     def close(self) -> None:
+        self._lookups.shutdown(wait=False, cancel_futures=True)
         if self._status_timer is not None:
             self._status_timer.cancel()
             self._status_timer = None

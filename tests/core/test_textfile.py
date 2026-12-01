@@ -77,6 +77,52 @@ def test_binary_detection(tmp_path: Path) -> None:
     assert read_text_file(p, allow_binary=True).text.startswith("abc")
 
 
+class _CountingFile:
+    """A binary file that counts the bytes read from it."""
+
+    def __init__(self, path: Path, counter: list[int]) -> None:
+        self._f = open(path, "rb")  # noqa: SIM115 - closed in __exit__
+        self._counter = counter
+
+    def __enter__(self) -> _CountingFile:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._f.close()
+
+    def fileno(self) -> int:
+        return self._f.fileno()
+
+    def seek(self, pos: int) -> int:
+        return self._f.seek(pos)
+
+    def read(self, n: int = -1) -> bytes:
+        data = self._f.read(n)
+        self._counter[0] += len(data)
+        return data
+
+
+def test_binary_and_too_large_files_are_refused_before_reading_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review W-13: a Goto Anything preview read whole (multi-GB) files before checking."""
+    read = [0]
+    monkeypatch.setattr(textfile, "open", lambda p, _m: _CountingFile(p, read), raising=False)
+    binary = tmp_path / "b.bin"
+    binary.write_bytes(b"\x00" + b"z" * 1_000_000)
+    with pytest.raises(BinaryFileError):
+        read_text_file(binary)
+    assert read[0] <= 8192
+    read[0] = 0
+    big = tmp_path / "big.txt"
+    big.write_bytes(b"a" * 1_000_000)
+    with pytest.raises(textfile.FileTooLargeError) as err:
+        read_text_file(big, max_size=999_999)
+    assert err.value.size == 1_000_000 and read[0] == 0
+    assert len(read_text_file(big, max_size=1_000_000).text) == 1_000_000
+    assert read[0] == 1_000_000 + 8192  # the probe, then the whole file once
+
+
 def test_atomic_write_leaves_no_temp_files(tmp_path: Path) -> None:
     p = tmp_path / "x.py"
     p.write_text("old", encoding="utf-8")
@@ -256,3 +302,63 @@ def test_encoding_titles() -> None:
     assert encoding_title("cp1250") == "Windows-1250 (Central European)"
     assert encoding_title("latin-1") == "ISO-8859-1 (Latin-1)"
     assert encoding_title("utf-16-le") == "UTF-16 LE"
+
+
+# -- defer_text: UTF-8 stays bytes for SetTextRaw (review W-31) ---------------------------------
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"plain\nascii\n",
+        "zażółć gęślą\r\njaźń\r\n".encode(),
+        codecs.BOM_UTF8 + b"bom\nline\r\n",
+        b"",
+        b"no eol",
+        b"mixed\r\nand\nlf\rcr",
+    ],
+)
+def test_defer_text_matches_the_decoded_read(tmp_path: Path, data: bytes) -> None:
+    p = tmp_path / "f.txt"
+    p.write_bytes(data)
+    full = textfile.read_text_file(p)
+    lazy = textfile.read_text_file(p, defer_text=True)
+    assert lazy.raw is not None and lazy.text == ""
+    assert lazy.raw.decode() == full.text
+    assert (lazy.fmt, lazy.mixed_eol, lazy.lossy, lazy.size) == (
+        full.fmt,
+        full.mixed_eol,
+        full.lossy,
+        full.size,
+    )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "zażółć".encode("cp1250"),  # not UTF-8: decoded the usual way
+        "x".encode("utf-16"),  # BOM of another encoding
+        b"ok \xff\xfe broken",  # lossy
+        b"before\x00after\n",  # SetTextRaw would stop at the NUL
+        codecs.BOM_UTF8 + b"bom\x00\n",
+    ],
+)
+def test_defer_text_falls_back_to_decoding(tmp_path: Path, data: bytes) -> None:
+    p = tmp_path / "f.txt"
+    p.write_bytes(data)
+    full = textfile.read_text_file(p, fallback_encoding="cp1250", allow_binary=True)
+    lazy = textfile.read_text_file(
+        p, fallback_encoding="cp1250", allow_binary=True, defer_text=True
+    )
+    assert lazy.raw is None
+    assert lazy == full
+
+
+def test_detect_eol_on_bytes_agrees_with_str() -> None:
+    for s in ("a\r\nb\r\n", "a\nb\r\nc\n", "a\rb", "none", "", "\r\n\r\n\n"):
+        assert textfile.detect_eol(s.encode(), "\n") == textfile.detect_eol(s, "\n")
+
+
+def test_with_bom_prefixes_only_for_a_bom_format() -> None:
+    assert textfile.with_bom(b"x", textfile.TextFormat("utf-8", True, "\n")) == b"\xef\xbb\xbfx"
+    assert textfile.with_bom(b"x", textfile.TextFormat("utf-8", False, "\n")) == b"x"
+    fmt = textfile.TextFormat("utf-8", True, "\n")
+    assert textfile.with_bom("é".encode(), fmt) == textfile.encode_text("é", fmt)

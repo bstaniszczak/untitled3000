@@ -247,7 +247,7 @@ class ForgeHub:
                 threads = await repo.threads(cr)
                 if cr.is_open:
                     pending = await repo.pending_review(cr)
-                for f in await repo.files(cr):
+                for f in await repo.cached_files(cr):
                     files.add(f.path)
                     if f.old_path:
                         files.add(f.old_path)

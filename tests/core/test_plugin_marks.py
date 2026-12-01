@@ -62,3 +62,8 @@ def test_cells_default_order_and_tooltip() -> None:
     assert cells[0].text == "1 2"  # owners sorted when no order is given
     assert cells[0].tooltip == "two\nCell"
     assert cells[0].band == ""
+
+
+def test_cells_cut_regions_to_the_document() -> None:
+    cells = pm.margin_cells({}, {("a", "r"): [pm.RegionMark(-5, 10**12, "band")]}, last_line=3)
+    assert sorted(cells) == [0, 1, 2, 3]

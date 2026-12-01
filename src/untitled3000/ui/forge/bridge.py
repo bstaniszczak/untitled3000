@@ -1408,7 +1408,7 @@ class ForgeBridge:
 
         async def work() -> tuple[ChangeRequest, list[ChangedFile]]:
             fresh = await repo.get(number)
-            return fresh, list(await repo.files(fresh))
+            return fresh, list(await repo.cached_files(fresh))
 
         def done(result: tuple[ChangeRequest, list[ChangedFile]]) -> None:
             fresh, files = result

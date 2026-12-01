@@ -83,6 +83,8 @@ class MarkdownPreview(wx.Panel):
         self._pending: dict[str, str] = {}  # JS function → latest JSON argument (until ready)
         self._timer: Cancellable | None = None
         self._render_seq = 0
+        self._rendering = False  # a render is running in the executor
+        self._render_again = False  # asked for meanwhile: run once more when it ends
         self._version = -1
         self._ignore_scroll_until = 0.0
         self._last_line = -1
@@ -237,6 +239,9 @@ class MarkdownPreview(wx.Panel):
         view = self.view
         if not self:
             return
+        if self._rendering:  # one render at a time: the next starts when it ends (W-32)
+            self._render_again = True
+            return
         from untitled3000.core import markdown
 
         options = self._options()
@@ -264,19 +269,31 @@ class MarkdownPreview(wx.Panel):
 
         render = job
 
+        def finished() -> None:
+            self._rendering = False
+            if self._render_again and self:
+                self._render_again = False
+                self._schedule(0.0)  # what changed meanwhile
+
         def done(r: Any) -> None:
+            finished()
             if seq != self._render_seq or not self:
                 return
             self._call("setDocument", r.payload(key=key))
             if self._fragment and self._ready:
                 self.scroll_to_fragment(self._fragment)
 
+        def failed(e: BaseException) -> None:
+            finished()
+            log.warning("preview render failed: %s", e)
+
+        self._rendering = True
         run_async(
             self.frame.app.runtime,
             self.frame.app.dispatcher,
             _in_executor(render),
             on_done=done,
-            on_error=lambda e: log.warning("preview render failed: %s", e),
+            on_error=failed,
         )
 
     # -- scroll sync ------------------------------------------------------------------------

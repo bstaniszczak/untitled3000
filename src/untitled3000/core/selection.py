@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import itertools
 from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 Sel = tuple[int, int]  # (anchor, caret)
@@ -100,16 +101,45 @@ def _region(sel: Sel) -> Sel:
 def _find_next(
     text: bytes, needle: bytes, after: int, whole_word: bool, taken: set[Sel]
 ) -> Sel | None:
-    """Next occurrence starting at/after ``after`` (wrapping) not already in ``taken``."""
-    occurrences = find_all(text, needle, whole_word=whole_word)
-    if not occurrences:
+    """Next occurrence starting at/after ``after`` (wrapping) not already in ``taken``.
+    Searches forward from ``after`` and stops at the first hit (listing every occurrence of
+    a 5 MB file first cost Ctrl+D 170 ms per press, W-28)."""
+    if not needle:
         return None
-    later = [r for r in occurrences if r[0] >= after]
-    earlier = [r for r in occurrences if r[0] < after]
-    for r in (*later, *earlier):
-        if r not in taken:
-            return r
+    n = len(needle)
+    for lo, hi in ((after, len(text)), (0, after)):
+        i = text.find(needle, lo)
+        while 0 <= i < hi:
+            end = i + n
+            if whole_word and not _is_whole_word(text, i, end):
+                i = text.find(needle, i + 1)
+            elif (i, end) in taken:
+                i = text.find(needle, end)
+            else:
+                return i, end
     return None
+
+
+def shift_after_edits(ranges: Sequence[Sel], deltas: Sequence[int]) -> list[Sel]:
+    """Where ``ranges`` (``(start, end)``, any order, may share starts) are after each was
+    replaced by text ``deltas[i]`` bytes longer: a range moves by the deltas of the ranges
+    starting before it, its end also by its own. One sorted pass (summing the earlier
+    deltas per range was O(k²): 5000 selections converted to upper case took 2 s, W-28)."""
+    order = sorted(range(len(ranges)), key=lambda i: ranges[i][0])
+    out: list[Sel] = [(0, 0)] * len(ranges)
+    shift = 0
+    j = 0
+    while j < len(order):
+        start = ranges[order[j]][0]
+        group_end = j
+        while group_end < len(order) and ranges[order[group_end]][0] == start:
+            group_end += 1
+        for i in order[j:group_end]:
+            s, e = ranges[i]
+            out[i] = (s + shift, e + shift + deltas[i])
+        shift += sum(deltas[i] for i in order[j:group_end])
+        j = group_end
+    return out
 
 
 def find_all_under(text: bytes, state: SelectionState) -> SelectionState:

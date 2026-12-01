@@ -283,6 +283,101 @@ def gutter_marks(changes: Sequence[LineChange]) -> list[tuple[str, int, int]]:
     return [(c.kind, c.start, c.end - c.start) for c in changes]
 
 
+type MarkerRuns = dict[str, list[tuple[int, int]]]  # kind → sorted, disjoint [start, end)
+
+
+def marker_runs(marks: Iterable[tuple[str, int, int]], line_count: int) -> MarkerRuns:
+    """The lines ``git_decor.show_gutter`` marks for ``marks`` (``gutter_marks`` tuples) in a
+    document of ``line_count`` lines: per kind, merged half-open line ranges. A deletion
+    marks one line (the one after it, clamped to the last line)."""
+    last = max(0, line_count - 1)
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for kind, line, count in marks:
+        if kind == "deleted":
+            first = max(0, min(line, last))
+            end = first + 1
+        else:
+            first, end = max(0, line), min(last, line + max(count, 1) - 1) + 1
+        if first < end:
+            spans.setdefault(kind, []).append((first, end))
+    out: MarkerRuns = {}
+    for kind, ranges in spans.items():
+        merged: list[tuple[int, int]] = []
+        for a, b in sorted(ranges):
+            if merged and a <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+            else:
+                merged.append((a, b))
+        out[kind] = merged
+    return out
+
+
+def _subtract(a: list[tuple[int, int]], b: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Ranges of ``a`` not covered by ``b`` (both sorted and disjoint)."""
+    out: list[tuple[int, int]] = []
+    j = 0
+    for start, end in a:
+        while j < len(b) and b[j][1] <= start:
+            j += 1
+        k = j
+        cur = start
+        while k < len(b) and b[k][0] < end:
+            if b[k][0] > cur:
+                out.append((cur, b[k][0]))
+            cur = max(cur, b[k][1])
+            k += 1
+        if cur < end:
+            out.append((cur, end))
+    return out
+
+
+def marker_runs_diff(
+    old: MarkerRuns, new: MarkerRuns
+) -> tuple[list[tuple[str, int, int]], list[tuple[str, int, int]]]:
+    """``(removed, added)`` ``(kind, start, end)`` line ranges turning ``old`` into ``new``:
+    repainting the gutter touches only the lines whose marks changed (review W-17)."""
+    removed: list[tuple[str, int, int]] = []
+    added: list[tuple[str, int, int]] = []
+    for kind in sorted(old.keys() | new.keys()):
+        o, n = old.get(kind, []), new.get(kind, [])
+        removed += [(kind, a, b) for a, b in _subtract(o, n)]
+        added += [(kind, a, b) for a, b in _subtract(n, o)]
+    return removed, added
+
+
+BLAME_WINDOW = 200  # lines blamed on each side of the caret in long files
+
+
+END_OF_FILE = 1 << 62  # "every line after it" in a blame window
+
+
+def _git_line_count(text: str) -> int:
+    return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+
+
+def blame_window(text: str, line: int, pad: int = BLAME_WINDOW) -> tuple[int, int] | None:
+    """The 0-based lines (first, last) to blame around the caret ``line`` of ``text``, or
+    None for the whole file when it is short. Blaming a long file whole after every typing
+    pause cost git ~0.4 s and the event loop ~55 ms of parsing at 50 000 lines (W-17).
+    A window reaching the file's last line ends at :data:`END_OF_FILE` (the editor's empty
+    line after a final line break is no line for git); :func:`git_lines` gives git's range.
+    """
+    n = _git_line_count(text)
+    if n <= 2 * pad + 1:
+        return None
+    hi = min(n - 1, max(0, min(line, n - 1)) + pad)
+    lo = max(0, hi - 2 * pad)
+    hi = min(n - 1, lo + 2 * pad)
+    return lo, END_OF_FILE if hi == n - 1 else hi
+
+
+def git_lines(window: tuple[int, int] | None, text: str) -> tuple[int, int] | None:
+    """A :func:`blame_window` as the line range to pass to git (``-L``)."""
+    if window is None or window[1] != END_OF_FILE:
+        return window
+    return window[0], _git_line_count(text) - 1
+
+
 def next_change_line(changes: Sequence[LineChange], line: int, forward: bool) -> int | None:
     """First line of the next / previous change relative to the caret ``line`` (0-based),
     wrapping around; None without changes."""

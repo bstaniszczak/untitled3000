@@ -173,6 +173,7 @@ AppImage is not timed: on the runner it unpacks itself on every start.
 | Find panel search as you type (2 MB file); Enter on a runaway regex; Find in Files parsing of a minified line | `bench/find_search.py` | < 150 ms; < 1.5 s |
 | `python_outline` of 5000 lines; Symbol Matcher cold match over 5000 symbols | `bench/lsp_models.py` | < 50 ms; < 10 ms |
 | Reload line map (1 MB / 5 MB, many repeated lines); LSP conversion of 1000 positions on a 500 000-character line; Python outline (printed only) | `bench/big_files.py` | < 100 ms / < 500 ms; < 100 ms |
+| Small hot paths without a window: undo journal step of 20 000 inserts; diagnostics counts during a 2000-file publish; 300 deleted folders out of a 100 000-file index | `bench/hot_paths.py [name ...]` | per case (printed) |
 
 Every script prints its own lines (above) and, when `U3K_BENCH_RESULTS` names a file,
 appends one JSON line per measured value to it (`bench/_results.py`: label, metric, value,
