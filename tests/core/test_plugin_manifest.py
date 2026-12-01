@@ -103,6 +103,28 @@ def test_every_problem_is_reported_at_once() -> None:
         assert fragment in text, fragment
 
 
+@pytest.mark.parametrize("order", [("a", "a.b"), ("a.b", "a")])
+def test_a_setting_cannot_also_be_a_group(order: tuple[str, str]) -> None:
+    obj = good()
+    obj["contributes"]["settings"] = {k: {"default": 1} for k in order}
+    with pytest.raises(ManifestError) as e:
+        parse_manifest(obj)
+    assert 'settings["a"]: is also the group of "a.b"' in " | ".join(e.value.problems)
+
+
+@pytest.mark.parametrize("order", [("a", "a.b"), ("a.b", "a")])
+def test_setting_defaults_never_raises_on_a_value_and_group_clash(
+    order: tuple[str, str],
+) -> None:
+    import dataclasses
+
+    from untitled3000.core.plugin_manifest import SettingContribution
+
+    m = parse_manifest(good())
+    m = dataclasses.replace(m, settings=tuple(SettingContribution(k, 1, "") for k in order))
+    assert m.setting_defaults() == {"demo": {"a": {"b": 1}}}  # the group is kept
+
+
 def test_duplicate_commands_and_bad_when() -> None:
     obj = good()
     obj["contributes"]["commands"].append({"id": "demo.go"})

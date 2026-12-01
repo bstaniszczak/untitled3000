@@ -172,6 +172,10 @@ minor versions may still change settings, commands and the plugin API.
   `Task.cancel()`) no longer leaves an open dialog that cannot be closed while every editor
   window ignores input; the dialog stays answerable and closes normally. A plugin dialog
   destroyed together with its window no longer leaves the editor's windows disabled.
+- A plugin whose `plugin.json` declares a setting that is also the group of another (`a`
+  and `a.b`) no longer keeps the editor from starting: such a manifest is refused with a
+  clear message, and one plugin's broken key bindings or settings never stop the others
+  from loading.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
