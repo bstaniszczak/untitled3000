@@ -92,6 +92,8 @@
 - [Web views](dev/webviews.md) — what the preview, the terminal and plugin pages share;
   serving a plugin's `web/` folder, the `u3k.js` bridge, CSP, keys, plugin panes and dialogs
 - [Git service and UI](dev/git.md)
+- [The diff view](dev/diffview.md) — the `DiffDocument` model (rows, split pairing, gaps,
+  word spans), the page protocol, the diff tab
 - [Debugger (DAP client and UI)](dev/debugger.md) — incl. C / C++ (lldb-dap, gdb, `build`)
 - [Docker support](dev/docker.md) — debugging in a container: the `"docker"` launch block,
   the override, waiting for debugpy (`/proc/net/tcp`), `clientOS`, the bridge hooks, the
