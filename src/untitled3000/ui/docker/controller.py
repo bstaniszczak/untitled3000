@@ -170,6 +170,7 @@ class ProjectDockerState:
     waiting: list[Callable[[], None]] = field(default_factory=list)  # run once ready
     refreshing: concurrent.futures.Future[Any] | None = None
     refresh_again: bool = False
+    refresh_config: bool = True  # the next refresh re-reads ``compose config`` (not after events)
     refresh_timer: Cancellable | None = None
     events: concurrent.futures.Future[Any] | None = None
     events_timer: Cancellable | None = None
@@ -382,6 +383,7 @@ class DockerController:
             st.detecting.cancel()
             st.detecting = None
         st.gen += 1
+        st.refresh_config = True
         st.state = "checking"
         st.backoff.reset()
         self.detect(st)
@@ -400,6 +402,7 @@ class DockerController:
             # a known problem: check again (the user may have fixed it), then decide
             st.state = "checking"
             st.gen += 1
+            st.refresh_config = True
         st.waiting.append(lambda: then(st) if st.ready else self._not_ready(st))
         if st.detecting is None:
             self.detect(st)
@@ -483,24 +486,38 @@ class DockerController:
             self._start_events(st)
 
     # == refresh (ps) ======================================================================
-    def schedule_refresh(self, st: ProjectDockerState, delay: float = REFRESH_DEBOUNCE) -> None:
+    def schedule_refresh(
+        self, st: ProjectDockerState, delay: float = REFRESH_DEBOUNCE, *, config: bool = True
+    ) -> None:
+        if config:
+            st.refresh_config = True
         if st.refresh_timer is not None:
             st.refresh_timer.cancel()
-        st.refresh_timer = self.dispatcher.call_later(delay, lambda: self.refresh(st))
+        st.refresh_timer = self.dispatcher.call_later(
+            delay, lambda: self.refresh(st, config=False)  # the flag above carries the request
+        )
 
-    def refresh(self, st: ProjectDockerState | None = None) -> None:
-        """Re-read the compose config and the containers (coalesced while one runs)."""
+    def refresh(self, st: ProjectDockerState | None = None, *, config: bool = True) -> None:
+        """Re-read the compose config and the containers (coalesced while one runs).
+        ``config=False`` (a container event: the files did not change) reuses the config
+        read before, unless some earlier request asked for a new one."""
         st = st or self.current()
         if st is None or self.closed or not st.ready or st.cli is None:
             return
         st.refresh_timer = None
+        if config:
+            st.refresh_config = True
         if st.refreshing is not None and not st.refreshing.done():
             st.refresh_again = True
             return
         cli, gen = st.cli, st.gen
+        known = st.project
+        reread = st.refresh_config or known is None
+        st.refresh_config = False
 
         async def job() -> tuple[ComposeProject, list[ContainerState]]:
-            return await cli.config(), await cli.ps()
+            project = await cli.config() if reread or known is None else known
+            return project, await cli.ps()
 
         def done(r: tuple[ComposeProject, list[ContainerState]]) -> None:
             if self.closed or gen != st.gen:
@@ -516,6 +533,7 @@ class DockerController:
             if self.closed or gen != st.gen:
                 return
             st.refreshing = None
+            st.refresh_config = st.refresh_config or reread
             log.info("docker: refresh failed: %s", e)
             if self._is_current(st) and self.pane.built:
                 self.pane.set_note(f"Refresh failed: {e}")
@@ -581,7 +599,7 @@ class DockerController:
 
     def _event(self, st: ProjectDockerState, gen: int) -> None:
         if not self.closed and gen == st.gen:
-            self.schedule_refresh(st)
+            self.schedule_refresh(st, config=False)
 
     def _stop_events(self, st: ProjectDockerState) -> None:
         if st.events_timer is not None:

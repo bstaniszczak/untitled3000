@@ -318,6 +318,7 @@ class DockerDebugRunner:
         ``port`` (``None`` when unknown)."""
         emit(f"Waiting for debugpy in {container or service} (port {port})…\n")
         deadline = time.monotonic() + timeout
+        delay = POLL
         while True:
             text = await self._probe(dcli, service, container)
             if text is not None and listening(text, port):
@@ -342,7 +343,8 @@ class DockerDebugRunner:
                     f"debugpy did not start listening on port {port} in {container or service} "
                     f"within {timeout:.0f} s"
                 )
-            await asyncio.sleep(POLL)
+            await asyncio.sleep(delay)
+            delay = min(delay * 1.5, POLL * 4)  # each check spawns 2-3 docker processes
 
     # -- after ------------------------------------------------------------------------------
     async def restart_service(self, service: str, *, emit: Emit = _quiet) -> None:
