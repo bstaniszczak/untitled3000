@@ -186,7 +186,11 @@ def test_the_editors_own_saves_are_not_reported(u3k: Any, tmp_path: Path, plugin
     pump(lambda: False, timeout=0.6)
     assert got_glob.events == [] and got_file.events == []
     _write(path, "changed elsewhere\n")  # another program
-    got_glob.wait(("modified", "body.py", None))
+    # macOS (FSEvents): a file created a moment ago may be "created" again
+    want = {("modified", "body.py", None)}
+    if not watch_mod.ORDERED_KINDS:
+        want.add(("created", "body.py", None))
+    assert pump(lambda: bool(want & set(got_glob.events)), timeout=TIMEOUT), got_glob.events
     got_file.wait(("modified", "body.py", None))
 
 
