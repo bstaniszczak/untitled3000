@@ -199,3 +199,9 @@ def test_special_characters_in_query() -> None:
     assert top(m, "d^e") == ["c/d^e.txt"]
     assert top(m, "g-h") == ["f/g-h.md"]
     assert top(m, "j.k") == ["i/j.k"]
+
+
+def test_goto_survives_length_changing_lowercase() -> None:
+    m = GotoMatcher(["src/İstanbul.py", "src/main.py", "İ/İİ.txt"])
+    assert [it.path for it in m.match("ist")] == ["src/İstanbul.py"]
+    assert m.match("İİ")[0].path == "İ/İİ.txt"

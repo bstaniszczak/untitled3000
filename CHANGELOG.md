@@ -195,6 +195,11 @@ minor versions may still change settings, commands and the plugin API.
 - **The find panel's option buttons and match counter scale with the display** (they had
   fixed pixel widths and were too narrow on a display scaled to 150 % or more).
 
+### Fixed
+- **A file name with `İ` (Turkish dotted capital I) no longer breaks fuzzy matching.**
+  One such file in the project made Goto Anything, the command palette, the completion
+  filter and symbol search fail with an error.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added

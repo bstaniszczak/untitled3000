@@ -33,7 +33,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from untitled3000.core.fuzzy import Prepared, match_prepared, prepare
+from untitled3000.core.fuzzy import Prepared, fold_case, match_prepared, prepare
 
 # -- query parsing ---------------------------------------------------------------------------
 
@@ -138,7 +138,7 @@ class GotoMatcher:
             return
         self._version = version
         self._paths = paths
-        self._lows = [p.lower() for p in paths]
+        self._lows = [fold_case(p) for p in paths]
         self._bases = [lw[lw.rfind("/") + 1 :] for lw in self._lows]
         self._prepared = {}
         self._last_q = ""
@@ -178,7 +178,7 @@ class GotoMatcher:
         if not q:
             self._last_q, self._last_survivors = "", None
             return self._mru_items(limit)
-        ql = q.lower()
+        ql = fold_case(q)
         survivors = self._filter(ql)
         self._last_q, self._last_survivors = ql, survivors
         cands = self._cut(ql, survivors)
