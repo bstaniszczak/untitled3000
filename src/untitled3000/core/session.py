@@ -664,6 +664,42 @@ class SessionStore:
             )
 
 
+class NullSessionStore(SessionStore):
+    """The store of a *separate* editor (``--new-instance``, or the running editor did not
+    answer): it never reads, writes or deletes anything in the sessions folder — that
+    belongs to the editor owning the instance (``services/single_instance.py``)."""
+
+    def save(
+        self,
+        session: Session,
+        dirty_buffers: DirtyBuffers | None = None,
+        histories: Histories | None = None,
+    ) -> None:
+        return None
+
+    def load(
+        self, project_root: str | os.PathLike[str] | None
+    ) -> tuple[Session, dict[str, tuple[str, TextFormat]]]:
+        root = normalize_path(project_root) if project_root is not None else None
+        return Session(project_root=root), {}
+
+    def load_history(
+        self, project_root: str | os.PathLike[str] | None, buffer_id: str, text: str
+    ) -> JournalSnapshot | None:
+        return None
+
+    def adopt_legacy_keys(self, roots: Iterable[str | os.PathLike[str]]) -> list[str]:
+        return []
+
+    def forget_buffers(
+        self, project_root: str | os.PathLike[str] | None, buffer_ids: Iterable[str]
+    ) -> None:
+        return None
+
+    def delete(self, project_root: str | os.PathLike[str] | None) -> None:
+        return None
+
+
 # --- global state -----------------------------------------------------------------------------
 
 

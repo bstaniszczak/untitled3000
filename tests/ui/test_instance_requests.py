@@ -85,3 +85,29 @@ def test_closing_window_asks_the_sender_to_retry(tmp_path: Path, opened: list[An
     handler = InstanceRequests(FakeDispatcher(), lambda: None)  # type: ignore[arg-type]
     reply = decode_reply(handler.handle(_request(tmp_path, tmp_path / "a.py")))
     assert reply == Reply(False, "closing") and opened == []
+
+
+def test_request_opens_folder_and_files_in_the_window(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the real window, the real dispatcher; the request comes from another thread
+    from tests.ui.conftest import pump, wait_project
+    from untitled3000.core.paths import normalize_path
+
+    monkeypatch.setattr(instance_requests, "bring_forward", lambda f: None)  # quiet tests
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    f = tmp_path / "handed.txt"
+    f.write_bytes(b"from another start\n")
+    handler = InstanceRequests(u3k.app.dispatcher, lambda: u3k)
+    replies: list[bytes] = []
+    worker = threading.Thread(
+        target=lambda: replies.append(handler.handle(_request(tmp_path, proj, f)))
+    )
+    worker.start()
+    assert pump(lambda: bool(replies), timeout=6)
+    worker.join()
+    assert decode_reply(replies[0]).ok
+    wait_project(u3k)
+    assert u3k.project_root == normalize_path(proj)
+    assert pump(lambda: u3k.find_view(normalize_path(f)) is not None)

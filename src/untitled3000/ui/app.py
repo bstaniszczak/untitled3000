@@ -18,7 +18,12 @@ from untitled3000.core.events import EventBus, ProjectConfigChanged, SettingsCha
 from untitled3000.core.keymap import Keymap, KeymapError
 from untitled3000.core.paths import AppPaths, package_data_dir, path_key
 from untitled3000.core.project import RecentProjects
-from untitled3000.core.session import GlobalState, SessionStore, WindowGeometry
+from untitled3000.core.session import (
+    GlobalState,
+    NullSessionStore,
+    SessionStore,
+    WindowGeometry,
+)
 from untitled3000.core.settings import Settings, SettingsLoader
 from untitled3000.core.theme import (
     DEFAULT_THEME,
@@ -146,8 +151,11 @@ class WxDispatcher:
 
 
 class Application:
-    def __init__(self, paths: AppPaths) -> None:
+    def __init__(self, paths: AppPaths, *, separate: bool = False) -> None:
         self.paths = paths.ensure()
+        # a separate editor (--new-instance, or the running one did not answer): no session,
+        # no hot exit, the app-wide state (last project, window) is left to the other one
+        self.separate_instance = separate
         self.data_dir = package_data_dir()
         self.dispatcher = WxDispatcher()
         self.runtime = AsyncRuntime().start()
@@ -202,7 +210,8 @@ class Application:
         from untitled3000.ui.updates import UpdateNotifier
 
         self.updates = UpdateNotifier(self)  # update check + What's new (after startup)
-        self.sessions = SessionStore(self.paths.sessions_dir)
+        store = NullSessionStore if separate else SessionStore
+        self.sessions = store(self.paths.sessions_dir)
         self.state = GlobalState.load(self.paths.state_file)
         self.recent_projects = RecentProjects(self.paths.data_dir / "recent_projects.json").load()
         # sessions saved under a \\wsl$ spelling are now keyed by \\wsl.localhost (core.paths)
@@ -441,6 +450,8 @@ class Application:
             st.window = WindowGeometry(rect.x, rect.y, rect.width, rect.height, frame.IsMaximized())
         st.palette_mru["commands"] = list(self.recent_commands)
         st.recently_closed = list(reversed(frame.closed_paths))[:50]
+        if self.separate_instance:
+            return  # the editor owning the instance keeps the app-wide state
         try:
             st.save(self.paths.state_file)
             self.recent_projects.save()

@@ -539,3 +539,22 @@ def test_forget_buffers_drops_only_the_discarded_text(tmp_path: Path) -> None:
     assert [t.buffer_id for t in loaded.groups[1].tabs] == ["keep"]  # untitled u1 is gone
     names = sorted(p.name for p in (store.dir_for(root) / "buffers").iterdir())
     assert names == ["keep.json", "keep.txt"]
+
+
+def test_separate_editor_never_touches_the_sessions(tmp_path: Path) -> None:
+    from untitled3000.core.session import NullSessionStore
+
+    real = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    real.save(sample_session(root), {"b2": ("a", TextFormat()), "u1": ("b", TextFormat())})
+    before = {p: p.read_bytes() for p in (tmp_path / "sessions").rglob("*") if p.is_file()}
+    null = NullSessionStore(tmp_path / "sessions")
+    s, buffers = null.load(root)
+    assert s.views() == [] and buffers == {}
+    null.save(Session(root), {"x": ("y", TextFormat())})
+    null.forget_buffers(root, ["b2"])
+    null.delete(root)
+    assert null.load_history(root, "b2", "a") is None
+    assert null.adopt_legacy_keys([root]) == []
+    after = {p: p.read_bytes() for p in (tmp_path / "sessions").rglob("*") if p.is_file()}
+    assert after == before

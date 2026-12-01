@@ -1,8 +1,10 @@
 r"""The ``u3k`` shell command: launcher scripts and user-``PATH`` edits.
 
-``u3k .`` / ``u3k file.py`` in a terminal starts a new editor window with those arguments
-(like VS Code's ``code .``). Each call is a new editor process; the launcher returns to the
-shell at once and the editor resolves relative paths against the terminal's folder.
+``u3k .`` / ``u3k file.py`` in a terminal opens those arguments in the editor (like VS
+Code's ``code .``). Each call starts an editor process; when an editor is already running,
+that process hands the arguments over to it (single instance,
+``services/single_instance.py``) and exits — the running window opens them. The launcher
+returns to the shell at once and relative paths are resolved against the terminal's folder.
 
 Where the launcher comes from:
 
@@ -102,7 +104,7 @@ def windows_script(target: LaunchTarget, *, program_expr: str | None = None) -> 
     args = "".join(" " + _batch_quote(a) for a in target.args)
     lines = [
         "@echo off",
-        f"rem {MARKER}: opens files and folders in a new editor window.",
+        f"rem {MARKER}: opens files and folders in the editor (the running one, if any).",
         f'start "" {program}{args} %*',
     ]
     return "\r\n".join(lines) + "\r\n"
@@ -118,7 +120,7 @@ def posix_script(target: LaunchTarget) -> str:
     command = " ".join(shlex.quote(p) for p in (target.program, *target.args))
     lines = [
         "#!/bin/sh",
-        f"# {MARKER}: opens files and folders in a new editor window.",
+        f"# {MARKER}: opens files and folders in the editor (the running one, if any).",
         f'nohup {command} "$@" >/dev/null 2>&1 &',
     ]
     return "\n".join(lines) + "\n"

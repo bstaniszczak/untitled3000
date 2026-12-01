@@ -31,6 +31,30 @@ and `\\?\UNC\…` map to it), case-folded on Windows. When a spelling's key chan
 the old folder at startup (`ui/app.py`, fed with the recent-projects file and the global
 state as stored) — never over an existing session, so hot-exit buffers are not lost.
 
+## Single instance
+
+Two processes on the same session would restore the same tabs and overwrite each other's
+hot-exit buffers, so one process per user and data folder owns the session:
+
+- `__main__.main` → `services.single_instance.start()` right after logging is set up and
+  **before `wx` is imported**: claim the instance (`platform.claim_instance`), or send the
+  command line (absolute paths, `core/instance.py`) to the owner and exit 0 (the hand-over
+  costs a few milliseconds). `--bench-startup` / `--self-test` never hand over.
+- The owner serves requests once its window is up (`__main__._serve_instance` →
+  `ui/instance_requests.py`): paths are classified off the GUI thread, the work is posted
+  through the `Dispatcher`, a folder goes through `open_folder` (the current project is
+  parked, as with Open Folder), files through `open_files`, then the window is raised. A
+  window that is closing answers `closing` (the sender retries and becomes the owner once
+  that process ends); the server is closed right after the main loop.
+- **Separate editors** (`--new-instance`, or the owner did not answer in time / refused):
+  `Application(separate=True)` uses a `NullSessionStore` — it never reads, writes or deletes
+  anything under `sessions/` — `WorkspaceManager.hot_exit()` is False (modified tabs are
+  asked about on closing), the last project is not restored and `remember_window` does not
+  write the app-wide state. A status bar message says why it runs separately.
+- Backstop: even two owners of the same session (another logon session of the same user, a
+  platform without an endpoint) no longer lose text — buffer ids are random and a store
+  deletes only its own files (below).
+
 ## Leaving a project, closing the window
 
 - `WorkspaceManager.switch` saves the workspace it leaves in the background and **parks**
