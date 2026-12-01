@@ -12,6 +12,13 @@ form off the GUI thread; then the syntax runs are computed (:meth:`DiffHost.styl
 the GUI thread in slices). When they are ready within :data:`STYLE_WAIT` the ``init``
 carries them, otherwise ``init`` goes without runs and a ``styles`` message follows.
 
+The shown state is one unit: the document, the :class:`~.sources.Loaded` it was built
+from (``loaded.fd`` for staging, the texts, a change request's review data) and ``caps``
+switch together when ``init`` is sent; a newer load waits in :class:`Built` until then.
+Every ``init`` carries a ``version``; the page echoes it in the messages that name rows
+(:data:`VERSIONED_OPS`) and the host refuses one for a document it no longer shows
+("The diff changed — try again") instead of applying old rows to a new document.
+
 Every request of the page (a message with ``req``) gets exactly one ``result``. Extra ops
 go to :attr:`DiffController.ops` (the review ops of ``review.py``; an extra op replaces a
 built-in one of the same name, e.g. ``link``); unknown ones are ignored (logged once; a
@@ -41,6 +48,12 @@ STYLE_WAIT = 0.15  # s: send init without syntax runs when styling takes longer
 REFRESH_DELAY = 0.3  # s: debounce of repository / save notifications
 LAYOUTS = ("unified", "split")
 NAV_WHAT = ("change", "comment", "hunk")
+#: page messages that name rows / lines of the shown document: they carry the ``version``
+#: of the ``init`` they refer to and are refused for another one
+VERSIONED_OPS = frozenset(
+    {"stage", "unstage", "discard", "comment", "cursor", "selection", "menu", "open"}
+)
+STALE = "The diff changed — try again"
 
 type MenuItem = tuple[str, Callable[[], None] | None]  # label (None callback: disabled)
 
@@ -111,9 +124,13 @@ class DiffHost(Protocol):
 
 @dataclass(slots=True)
 class Built:
+    """A document, its wire form and caps — and the load they were built from (shown
+    together: staging uses ``loaded.fd`` with ``doc``'s hunk / line indexes)."""
+
     doc: DiffDocument
     wire: dict[str, Any]
     caps: dict[str, bool]
+    loaded: Loaded
 
 
 def build(
@@ -143,7 +160,7 @@ def build(
         )
         if not caps.get("lines"):
             doc = rules.without_staging(doc)
-    return Built(doc, doc.to_wire(word_diff=word_diff), caps)
+    return Built(doc, doc.to_wire(word_diff=word_diff), caps, loaded)
 
 
 async def _build_async(loaded: Loaded, **kw: Any) -> Built:
@@ -182,9 +199,12 @@ class DiffController:
             ignore_whitespace = bool(host.setting("diff.ignore_whitespace", False))
         self.ignore_whitespace = ignore_whitespace
         self.syntax = host.syntax_of(source.path)
-        self.loaded: Loaded | None = None
+        # the shown state (switched together in _send_init)
+        self.loaded: Loaded | None = None  # what ``doc`` was built from
         self.doc: DiffDocument | None = None  # the document the page shows
         self.caps: dict[str, bool] = {}
+        self.version = 0  # of the shown document: the page echoes it (VERSIONED_OPS)
+        self.latest: Loaded | None = None  # the newest load (shown or not yet)
         self.cursor: int | None = None  # the page's cursor row
         self.selection: list[int] | None = None  # the page's selected rows
         self.ready = False  # the page can take messages
@@ -266,6 +286,11 @@ class DiffController:
         if not isinstance(op, str):
             return
         handler = self.ops.get(op) or self._handlers.get(op)  # extra ops win (W4: link)
+        if handler is not None and op in VERSIONED_OPS and not self._is_shown(msg):
+            log.debug("diff view: %s for version %r, showing %d", op, msg["version"], self.version)
+            if op not in ("cursor", "selection"):  # those come again for the new version
+                self._fail(msg.get("req"), STALE)
+            return
         if handler is None:
             if op not in self._unknown:
                 self._unknown.add(op)
@@ -274,6 +299,11 @@ class DiffController:
                 self._result(msg.get("req"), False, f"{op} is not supported here")
             return
         handler(msg)
+
+    def _is_shown(self, msg: dict[str, Any]) -> bool:
+        """``msg`` refers to the shown document (no ``version``: taken as the shown one)."""
+        v = msg.get("version")
+        return v is None or (isinstance(v, int) and not isinstance(v, bool) and v == self.version)
 
     def _result(
         self, req: Any, ok: bool, error: str | None = None, *, cancelled: bool = False
@@ -318,23 +348,23 @@ class DiffController:
             "word_diff": bool(self.host.setting("diff.word_diff", True)),
         }
 
-        async def work() -> tuple[Loaded, Built]:
-            loaded = self.loaded
+        base = self.latest
+
+        async def work() -> Built:
+            loaded = base
             if reload or loaded is None:
                 fallback = str(self.host.setting("files.fallback_encoding", "system") or "system")
                 path = self.source.worktree_path()
                 loaded = await self.source.load(
                     encoding=self.host.encoding_of(path), fallback=fallback
                 )
-            built = await _build_async(loaded, **opts)
-            return loaded, built
+            return await _build_async(loaded, **opts)
 
-        def done(result: tuple[Loaded, Built]) -> None:
+        def done(built: Built) -> None:
             self._loading = False
             if self.closed or gen != self._gen:
                 return
-            loaded, built = result
-            self.loaded = loaded
+            self.latest = built.loaded  # shown with its document in _send_init
             self.loads += 1
             self.host.title_changed()
             if self._again is not None:  # asked again while loading: the newer state wins
@@ -367,10 +397,9 @@ class DiffController:
                     c.cancel()
         p = _Pending(built, keep, gen)
         self._pending = p
-        loaded = self.loaded
+        loaded = built.loaded
         if (
-            loaded is None
-            or not built.doc.rows
+            not built.doc.rows
             or max(_lines(loaded.old_text), _lines(loaded.new_text)) > self._max_lines()
         ):
             self._finish_init(p, None)
@@ -412,10 +441,13 @@ class DiffController:
 
     def _send_init(self, p: _Pending, styles: list[dict[str, Any]]) -> None:
         p.sent = True
-        loaded = self.loaded
-        assert loaded is not None
-        self.doc = p.built.doc
-        self.caps = dict(p.built.caps)
+        loaded = p.built.loaded
+        # the shown state switches as one: rows / hunks of the page's messages from now on
+        # index this document and its load
+        self.doc, self.loaded, self.caps = p.built.doc, loaded, dict(p.built.caps)
+        self.version += 1
+        self.cursor = None  # the page reports both again for this version
+        self.selection = None
         file = dict(loaded.file)
         file["tabSize"] = _int(self.host.setting("editor.tab_size", 4, syntax=self.syntax), 4)
         file["language"] = self.syntax
@@ -439,6 +471,7 @@ class DiffController:
             "review": None,
             "viewed": None,
             "keepPosition": p.keep and self.inits > 0,
+            "version": self.version,
         }
         for extra in self.init_extras:
             fields = extra()
@@ -447,8 +480,6 @@ class DiffController:
             if isinstance(caps, dict):
                 self.caps.update(caps)
         msg["caps"] = self.caps
-        if self.selection is not None and not p.keep:
-            self.selection = None
         self._init_msg = msg
         self.inits += 1
         self.last_init = msg

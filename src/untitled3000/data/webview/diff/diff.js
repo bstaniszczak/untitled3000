@@ -82,6 +82,7 @@
     widths: [0, 0], // content width of the code column(s), px
     sx: [0, 0],
     sent: { cursor: undefined, selection: undefined },
+    version: null, // the shown init's version: every message carries it (rows refer to it)
     submit: null, // the review submit panel {verdict, body, req, err}
     stats: { initMs: 0, paintMs: 0, inits: 0 },
   };
@@ -100,6 +101,7 @@
 
   // -- messages -----------------------------------------------------------------------------
   function post(msg) {
+    if (S.version != null) msg.version = S.version; // the host refuses rows of an older doc
     if (window.u3k) window.u3k.post(msg);
   }
 
@@ -227,6 +229,8 @@
     var pos = keep ? savePosition() : null;
     var drafts = keep ? saveDrafts() : null;
     var doc = msg.doc || {};
+    S.version = typeof msg.version === "number" ? msg.version : null;
+    S.sent = { cursor: undefined, selection: undefined }; // the host forgot them: send again
     S.title = msg.title || "";
     S.source = msg.source || {};
     S.file = msg.file || {};

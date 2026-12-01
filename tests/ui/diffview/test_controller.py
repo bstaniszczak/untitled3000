@@ -451,3 +451,63 @@ def test_binary_and_encoding(tmp_path: Path, runtime: AsyncRuntime) -> None:
     assert ti["doc"]["complete"]  # hunks decoded with the texts' encoding: whole file
     assert ti["doc"]["rows"][0][5] == "zażółć"
     assert t.ctl.loaded is not None and t.ctl.loaded.encoding == "cp1250"
+
+
+def test_stage_while_a_newer_diff_waits_uses_the_shown_one(
+    tmp_path: Path, runtime: AsyncRuntime
+) -> None:
+    """The page shows hunks [h1, h2, h3]; h1 is staged and the new diff [h2, h3] is loaded
+    but not shown yet (styling): Discard on the shown h2 (hunk 1) must discard h2 — not
+    hunk 1 of the newer diff (h3). Once the new init is out, the old rows are refused."""
+    root, repo = make_repo(tmp_path)
+    changed = TEXT.replace("line 2\n", "two\n").replace("line 10\n", "ten\n")
+    write(root / "a.txt", changed.replace("line 18\n", "eighteen\n"))
+    h = Harness(runtime, sources.WorkingChanges(repo, "a.txt"))
+    h.ctl.refresh(keep=False)
+    first = h.init()
+    assert first["version"] == 1 and len(first["doc"]["hunks"]) == 3
+    h.host.style_mode = "late"  # the next init waits for its syntax runs
+    h.page({"op": "stage", "req": 1, "hunk": 0, "version": 1})
+    assert h.result(1)["ok"] is True
+    h.pump(lambda: h.ctl.loads == 2 and bool(h.host.style_calls))  # loaded, not shown
+    assert h.ctl.version == 1 and len(h.ops("init")) == 1
+    assert h.ctl.latest is not None and h.ctl.latest is not h.ctl.loaded
+    h.page({"op": "discard", "req": 2, "hunk": 1, "version": 1})
+    assert h.result(2)["ok"] is True
+    text = (root / "a.txt").read_text()
+    assert "line 10\n" in text and "eighteen\n" in text  # h2 discarded, h3 kept
+    assert "two\n" in staged_text(root, "a.txt")
+    # the newer document goes out: messages about the old rows are refused
+    h.host.dispatcher.advance(0.2)
+    h.pump(lambda: h.ctl.version >= 2)
+    assert h.ops("init")[-1]["version"] == h.ctl.version
+    shown = h.ctl.version
+    writes = h.host.writes
+    h.page({"op": "stage", "req": 3, "hunk": 0, "version": shown - 1})
+    assert h.result(3) == {
+        "op": "result",
+        "req": 3,
+        "ok": False,
+        "error": "The diff changed — try again",
+    }
+    assert h.host.writes == writes
+    h.page({"op": "cursor", "row": 1, "version": shown - 1})
+    assert h.ctl.cursor is None  # ignored: the page sends it again for the new version
+    h.page({"op": "cursor", "row": 1, "version": shown})
+    assert h.ctl.cursor == 1
+
+
+def test_init_forgets_the_cursor_and_selection_of_the_old_document(
+    tmp_path: Path, runtime: AsyncRuntime
+) -> None:
+    root, repo = make_repo(tmp_path)
+    write(root / "a.txt", TEXT.replace("line 3\n", "three\n"))
+    h = Harness(runtime, sources.WorkingChanges(repo, "a.txt"))
+    h.ctl.refresh(keep=False)
+    h.init()
+    h.page({"op": "cursor", "row": 2, "version": 1})
+    h.page({"op": "selection", "rows": [1, 3], "version": 1})
+    assert h.ctl.cursor == 2 and h.ctl.selection == [1, 2, 3]
+    h.ctl.refresh(keep=True)
+    h.init(2)
+    assert h.ctl.cursor is None and h.ctl.selection is None

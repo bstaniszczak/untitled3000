@@ -233,7 +233,7 @@ Page -> host: `u3k.post(msg)`. Requests from the page that change something carr
 
 | op | Fields | Meaning |
 |---|---|---|
-| `init` | `title`, `source` `{kind, label, detail}`, `file` `{path, oldPath, status, binary, mode?, similarity?, oldSize?, newSize?, tabSize, language}`, `layout` (`"unified"`/`"split"`), `ignoreWhitespace`, `wordDiff`, `caps`, `doc` (wire form), `styles`, `threads`, `orphans`, `review`, `viewed`, `keepPosition` | Everything the page shows. Sent after `ready` and on every refresh; `keepPosition: true` keeps the scroll anchor (top row's old/new number) and the cursor row (also the selection and the open composers whose lines are still there; a draft whose lines are gone is dropped with a notice). `oldSize` / `newSize` (bytes, optional): shown for a binary file. |
+| `init` | `title`, `source` `{kind, label, detail}`, `file` `{path, oldPath, status, binary, mode?, similarity?, oldSize?, newSize?, tabSize, language}`, `layout` (`"unified"`/`"split"`), `ignoreWhitespace`, `wordDiff`, `caps`, `doc` (wire form), `styles`, `threads`, `orphans`, `review`, `viewed`, `keepPosition`, `version` | Everything the page shows. Sent after `ready` and on every refresh; `version` (int, grows with every new document) is echoed in the page's messages (below); `keepPosition: true` keeps the scroll anchor (top row's old/new number) and the cursor row (also the selection and the open composers whose lines are still there; a draft whose lines are gone is dropped with a notice). `oldSize` / `newSize` (bytes, optional): shown for a binary file. |
 | `styles` | `styles`, `runs` (`[[row, styleRuns], ...]`) | Syntax runs that arrived after `init`. |
 | `threads` | `threads`, `orphans` | Review threads again (after a reply / resolve / reload) — rows unchanged. |
 | `review` | `review` | Pending review state changed. |
@@ -247,7 +247,7 @@ Page -> host: `u3k.post(msg)`. Requests from the page that change something carr
 | `compose` | — | (W4) Open the comment composer on the selection, else the cursor line — the page's `c` key; from `diff.comment_selection`. |
 
 The host sends `init` only after the bridge's `ready`; when the page loads again (`ready`
-once more) it gets the last `init` again with `keepPosition: false`. Requests the host does
+once more) it gets the last `init` again with `keepPosition: false` (same `version`). Requests the host does
 not know are answered with `ok: false` (`"<op> is not supported here"`); other unknown ops
 are logged once and ignored.
 
@@ -290,6 +290,17 @@ sends the request `{"op": "action", "req", "id"}` (missing commits: `id: "fetch"
 "local": bool}` (`changed` = GitHub's DISMISSED: viewed, then changed).
 
 ### Page -> host
+
+**Document version.** The page adds the shown `init`'s `version` to every message it posts.
+Rows, hunks and lines in a message index *that* document; a refresh may already have
+replaced it (the host switches its document, the load it was built from and `caps` together
+when it sends `init`). The host checks `version` on the messages that name rows / lines —
+`stage` / `unstage` / `discard`, `comment`, `cursor`, `selection`, `menu`, `open`
+(`controller.VERSIONED_OPS`) — and refuses one for another version: a request gets
+`result` `ok: false`, `error: "The diff changed — try again"`, `open` / `menu` that text in
+the status bar, `cursor` / `selection` are dropped (after every `init` the host forgets the
+cursor and the selection and the page sends both again, with the new version). A message
+without `version` is taken as one for the shown document.
 
 | op | Fields | Host does |
 |---|---|---|
@@ -469,8 +480,16 @@ when `caps.lines` is false — then `to_wire(word_diff=diff.word_diff)`; syntax 
 `orphans` `[]`, `review` / `viewed` null for git sources). `keepPosition` is true for every
 `init` after the first.
 
+**The shown state.** `build()` returns `Built(doc, wire, caps, loaded)`; the controller's
+`doc`, `loaded` and `caps` are what the page shows and switch together in `_send_init`
+(`version` + 1; `cursor` / `selection` forgotten until the page reports them for it).
+`latest` is the newest load (the base of `refresh(reload=False)`), which may wait for
+styling or be overtaken by a newer refresh before it is shown. Staging, *Open in Editor*,
+the menu and the review ops read only the shown state.
+
 **Sources** (`sources.py`; each `load()` returns `Loaded(old_text, new_text, fd, encoding,
-file, caps, computed, detail)`; `patch_text()` = the unified diff text; `apply(op, selection |
+file, caps, computed, detail, extra)`; `extra`: the source's own state of that load (W4:
+its `ReviewData`); `patch_text()` = the unified diff text; `apply(op, selection |
 None, fd)` stages; `worktree_path()` = the file to open / follow; `live` = follows the
 repository and saves). git diffs use `--no-color --no-ext-diff --no-textconv --no-relative
 --src-prefix=a/ --dst-prefix=b/ -U3 --no-renames` and `:(literal)` pathspecs.
@@ -497,7 +516,10 @@ the text (U+FEFF) because git's hunk lines carry it too. **Binary**, **rename / 
 `doc.lines_in(rows)` (needs `caps.lines`) — then `build_patch(fd, selection, reverse=op !=
 "stage")` and `repo.apply(patch, cached=op != "discard")`, the semantics of
 `GitBridge.apply_selection`. Refused when the op is not in `caps`, nothing stageable is
-selected, or another operation runs (`result` with the reason). `discard` asks first
+selected, another operation runs, or the request names an older document's rows
+(`version`, see the protocol: "The diff changed — try again") — `result` with the reason.
+The patch is always built from the `fd` of the load the shown document was built from
+(`Built.loaded`), never from a newer load that has no `init` yet. `discard` asks first
 (`core.diffview.discard_question`; No → `result` `cancelled`). While it runs: `busy`
 `"Staging…"` / null. Then `result` ok, the status message ("Staged lines in a.txt") and a
 refresh with `keepPosition`. The commands act on the page's last `selection`
@@ -571,7 +593,10 @@ the working-tree file, `patch_text()` = `services.forge.patch.patch_text([file])
 4. the review state: the file's threads (`path` or `old_path`), `pending_review` (open
    ones), `viewed_files(cr)[path]` (None when the host fails / has none → no checkbox),
    `commented_lines` (GitLab threads of other versions), `checked_out(cr)`, every comment
-   body rendered (`comment_html`, worker thread) → `source.data: ReviewData`.
+   body rendered (`comment_html`, worker thread) → `source.data: ReviewData` (the newest)
+   and `Loaded.extra`. `ReviewController.data` is the **shown** load's `extra`: its rows,
+   `file.hunks()` and head belong together (a comment during a refresh is placed — and
+   checked against the head — on the diff the user sees).
 
 `caps`: `comment` (open and a host diff), `commentOutsideHunks` (`repo.comments_outside_diff`
 — GitLab), `rangeAcrossHunks` false, `suggest` / `review` / `applySuggestion` (open),

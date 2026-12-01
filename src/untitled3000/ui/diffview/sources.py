@@ -85,6 +85,8 @@ class Loaded:
     caps: dict[str, bool] = field(default_factory=caps)
     computed: bool = False  # no git hunks: build the document with from_texts
     detail: str = ""  # replaces the source's detail line (e.g. the commit subject)
+    #: the source's own state of this load, shown with its document (W4: ``ReviewData``)
+    extra: Any = None
 
 
 class DiffSource(Protocol):

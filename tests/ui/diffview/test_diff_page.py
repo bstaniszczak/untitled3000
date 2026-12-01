@@ -290,6 +290,20 @@ def test_gutter_selection_messages_and_stage_keys(diff: DiffPage) -> None:
     diff.until("document.documentElement.classList.contains('busy')", lambda v: v is False)
 
 
+def test_messages_carry_the_shown_init_version(diff: DiffPage) -> None:
+    msg = docs.small_init()
+    diff.init(dict(msg, version=7))
+    diff.js(MOUSE + "__key(null, 'ArrowDown'); __key(null, 'ArrowDown');")
+    assert diff.wait_op("cursor", lambda m: m["row"] == 1 and m.get("version") == 7)
+    # a new init (same rows, position kept): cursor / selection come again with its version
+    diff.init(dict(msg, version=8, keepPosition=True))
+    assert diff.wait_op("cursor", lambda m: m["row"] == 1 and m.get("version") == 8)
+    assert diff.wait_op("selection", lambda m: m.get("version") == 8)
+    diff.js(MOUSE + "__key(null, 'x');")
+    discard = diff.wait_op("discard")
+    assert discard["version"] == 8 and discard["hunk"] == 0
+
+
 def test_keyboard_cursor_open_and_context_menu(diff: DiffPage) -> None:
     msg = docs.small_init()
     rows = msg["doc"]["rows"]

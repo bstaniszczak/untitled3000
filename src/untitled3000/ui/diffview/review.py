@@ -244,6 +244,7 @@ class ChangeRequestFile:
             ),
             computed=computed,
             detail=detail,
+            extra=self.data,
         )
 
 
@@ -435,7 +436,11 @@ class ReviewController:
     # -- state ---------------------------------------------------------------------------------
     @property
     def data(self) -> ReviewData | None:
-        return self.source.data
+        """The review data of the *shown* document (its rows, ``file.hunks()`` and head
+        belong together; a newer load is used once its ``init`` is sent)."""
+        shown = self.ctl.loaded
+        extra = shown.extra if shown is not None else None
+        return extra if isinstance(extra, ReviewData) else None
 
     @property
     def repo(self) -> ForgeRepo:

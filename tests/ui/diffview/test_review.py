@@ -49,7 +49,7 @@ from untitled3000.services.forge.fake import (
 from untitled3000.services.forge.github import parse_pull_request, parse_rest_file
 from untitled3000.services.forge.gitlab import parse_diff_entry, parse_merge_request
 from untitled3000.services.forge.suggestions import apply_line_edit
-from untitled3000.ui.diffview.controller import DiffController, StyleResult
+from untitled3000.ui.diffview.controller import STALE, DiffController, StyleResult
 from untitled3000.ui.diffview.review import ChangeRequestFile, ReviewController, attach
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not found on PATH")
@@ -381,6 +381,35 @@ def test_github_comment_refused_when_the_head_moved(
     fake.graphql("ForgePullRequest", {"repository": {"pullRequest": moved}})
     res = h.request({"op": "comment", "startRow": r3, "endRow": r3, "body": "x"})
     assert not res["ok"] and "new commits" in res["error"]
+    assert not fake.calls(f"POST {REST}/pulls/1/comments")
+
+
+def test_comment_uses_the_shown_diff_until_the_newer_one_is_shown(
+    gh: tuple[FakeForgeCli, Scenario, H],
+) -> None:
+    """A refresh loaded a newer head, its init still waits for styling: a comment on the
+    shown rows is checked against the shown head (not the newer load's), and once the newer
+    diff is shown a comment naming the old rows is refused."""
+    fake, s, h = gh
+    init = h.init()
+    shown = h.review.data
+    assert shown is not None and shown.cr.head_sha == s.head
+    held: list[Callable[[StyleResult | None], None]] = []
+    h.host.style = lambda _syn, _o, _n, done: held.append(done)  # type: ignore[method-assign]
+    moved = pr_node(1, head_sha="c" * 40, base_sha=s.base)
+    fake.graphql("ForgePullRequest", {"repository": {"pullRequest": moved}})
+    h.ctl.refresh(keep=True)
+    h.pump(lambda: h.ctl.loads == 2 and bool(held))  # loaded, init not sent yet
+    assert h.source.data is not None and h.source.data.cr.head_sha == "c" * 40
+    assert h.review.data is shown and h.ctl.version == 1
+    r3 = h.row(init, "+", "line three")
+    res = h.request({"op": "comment", "startRow": r3, "endRow": r3, "body": "x", "version": 1})
+    assert not res["ok"] and "new commits" in res["error"]
+    h.host.dispatcher.advance(0.2)  # styling took too long: the newer init goes out
+    h.pump(lambda: h.ctl.version >= 2)
+    assert h.review.data is h.source.data
+    res = h.request({"op": "comment", "startRow": r3, "endRow": r3, "body": "x", "version": 1})
+    assert res == {"op": "result", "req": res["req"], "ok": False, "error": STALE}
     assert not fake.calls(f"POST {REST}/pulls/1/comments")
 
 
