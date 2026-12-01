@@ -508,6 +508,34 @@ def test_composer_comment_keeps_text_on_failure(diff: DiffPage) -> None:
     diff.until("diffview.stats().composers.length", lambda n: n == 0)
 
 
+def test_focused_composer_stays_rendered_when_scrolled_away(diff: DiffPage) -> None:
+    msg = docs.pr_init()
+    diff.init(msg)
+    first = docs.row_of(msg["doc"], "new", 10)
+    diff.js(
+        f"document.querySelector('.ln[data-l=\"{first}\"]').scrollIntoView({{block: 'center'}});"
+    )
+    diff.until(f"!!document.querySelector('.ln[data-l=\"{first}\"] .plus')", lambda v: v is True)
+    diff.js(
+        MOUSE + f"var p = document.querySelector('.ln[data-l=\"{first}\"] .plus');"
+        " __mouse(p, 'mousedown'); __mouse(p, 'mouseup');"
+    )
+    diff.until("diffview.stats().composers.length", lambda n: n == 1)
+    diff.js(
+        "var t = document.querySelector('.composer textarea'); t.focus(); t.value = 'draft';"
+        " t.dispatchEvent(new Event('input', {bubbles: true}));"
+        " document.getElementById('scroller').scrollTop = 1e9;"
+    )
+    diff.probe("1")
+    pump(lambda: False, timeout=0.3)
+    # the focused box is still there: typing goes into it, the shortcuts stay quiet
+    got = diff.probe(
+        "{kept: document.activeElement.className === 'cp-text', text: document.activeElement.value}"
+    )
+    assert got == {"kept": True, "text": "draft"}
+    assert diff.ops("stage") == [] and diff.ops("discard") == []
+
+
 def test_reply_with_a_suggestion_and_edit(diff: DiffPage) -> None:
     msg = docs.pr_init()
     diff.init(msg)

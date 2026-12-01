@@ -543,11 +543,13 @@
       var vh = scroller.clientHeight || 600;
       var a = S.heights.find(Math.max(0, vt - vh));
       var b = S.heights.find(Math.max(0, vt + 2 * vh));
+      var pin = pinnedChunk();
       Object.keys(S.rendered).forEach(function (k) {
-        if (+k < a || +k > b) removeChunk(+k);
+        if ((+k < a || +k > b) && +k !== pin) removeChunk(+k);
       });
       var anchor = topAnchor();
       var changed = false;
+      if (pin >= 0 && (pin < a || pin > b) && measure(pin)) changed = true;
       for (var ci = a; ci <= b; ci++) {
         if (!S.rendered[ci]) renderChunk(ci);
         if (measure(ci)) changed = true;
@@ -557,6 +559,23 @@
       keepAnchor(anchor);
     }
     placeSelbar();
+  }
+
+  /** The rendered chunk that holds the focused comment box (kept while it has the focus:
+   *  removing it would drop the focus onto the page, and typing would hit the shortcuts). */
+  function pinnedChunk() {
+    var active = document.activeElement;
+    if (!active || !active.classList || !active.classList.contains("cp-text")) return -1;
+    var el = active.closest(".chunk");
+    var ci = el ? +el.getAttribute("data-c") : -1;
+    return S.rendered[ci] === el ? ci : -1;
+  }
+
+  /** A comment box wants the focus back (its chunk is not rendered at the moment). */
+  function composing() {
+    return Object.keys(S.composers).some(function (k) {
+      return S.composers[k].focus;
+    });
   }
 
   function renderChunk(ci) {
@@ -964,7 +983,7 @@
         } catch (err) {
           /* not focusable yet */
         }
-      }
+      } else c.focus = false; // preview tab: nothing to focus
     }
   }
 
@@ -2212,7 +2231,7 @@
         openAt(S.cursor, S.side, 0);
         break;
       default:
-        if (control) return;
+        if (control || composing()) return;
         handled = !mod && !e.shiftKey ? letter(e.key) : false;
         if (!handled && !mod && e.key === "]") handled = letter("]");
         if (!handled && !mod && e.key === "[") handled = letter("[");
