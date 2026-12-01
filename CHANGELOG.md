@@ -219,6 +219,9 @@ minor versions may still change settings, commands and the plugin API.
   Files still listed newly excluded folders). Files created or deleted while the index is
   being rebuilt no longer go missing from it, and the index of a project closed in every
   window is released (with its folder watch).
+- **Git: a partial clone's remote works.** `git remote -v` of a clone made with
+  `--filter=blob:none` adds `[blob:none]` after the URL, which became part of the URL: the
+  GitHub / GitLab features looked for a repository that does not exist.
 
 ## [0.5.0] - 2026-12-01
 
