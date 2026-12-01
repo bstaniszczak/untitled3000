@@ -142,6 +142,17 @@ of every value, key and comma; same syntax as `core/jsonc`), and:
   file), `add_member(text, key, source)` adds a multi-line member with its comments (the
   project.json `"docker"` section) in place of a whole-line `// "key": …` comment, else at
   the end, re-indented to the file's indentation step.
+- `remove_member(text, path)` removes every member that sets the path (nested or dotted),
+  with its comma and trailing comment — whole lines when it has them to itself;
+- `within=("settings",)` (both): the path is looked up in that object as if it were the top
+  level — a project.json's `"settings"`, whose dotted keys count (`set_member` creates the
+  object); `pretty=True`: a long object / list value is written over several lines.
+
+Plugins write their own settings this way (`ctx.settings.set` / `unset`, plugin API 1.3.0):
+`core/plugin_host.edit_setting` (the user file, or project.json's `"settings"`),
+`services/settings_writer.SettingsWriter` (in the background, in order per file, bytes kept:
+CRLF / BOM), then `ui/plugins/host_services.write_setting` applies the layer it read back
+(`SettingsLoader.read_user_layer` / `set_user_layer`, or `project_config_changed`).
 
 Inserted lines copy the siblings' indentation, CRLF files stay CRLF, the file's
 trailing-comma style is kept. App-owned files keep using `jsonstore` / `jsonc.dumps`.

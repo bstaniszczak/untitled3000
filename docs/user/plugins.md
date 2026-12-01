@@ -324,4 +324,9 @@ uses the Python of its distribution.
 A plugin's own settings live under its name, e.g. `"line_tools": {"case_sensitive": false}`
 in your user settings; the defaults are listed in the
 [settings reference](reference/settings.md#built-in-plugins) (built-in plugins) or in the
-plugin's documentation.
+plugin's documentation. A plugin may also **write its own settings** — only
+those under its name — into your user settings or the project's `.untitled/project.json`
+(e.g. a database plugin remembering the connections you add in its dialog). It edits the
+file in place: your comments, order and other settings stay; if the file has a syntax
+error at that moment, nothing is written. If you have the file open with unsaved changes,
+the editor tells you it changed on disk, as for any other program.

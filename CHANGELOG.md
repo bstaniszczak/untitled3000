@@ -13,6 +13,26 @@ minor versions may still change settings, commands and the plugin API.
   `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
   with `args`, e.g. `{"direction": "left"}` or `{"group": 0}`.
+- **Plugins may write their own settings**: a plugin may write the settings under
+  its own name into your user settings or the project's `project.json`; your
+  comments and layout stay
+  ([Plugins](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#settings)).
+- **Plugin API 1.3.0 — host services** (additive; new module `api/host.py`, re-exported;
+  `api.VERSION` is bumped with the release):
+  - `Settings.set(key: str, value: Any, *, scope: SettingScope = "user") -> Pending[None]`
+    and `Settings.unset(key: str, *, scope: SettingScope = "user") -> Pending[None]` —
+    the plugin's own keys only (`"<plugin>.<name>"`, letters, digits, `_`, `-`), written
+    into the user settings file or the active project's `.untitled/project.json`
+    (`"settings"`, created when missing) in place, keeping comments and layout (every
+    spelling of the key replaced / removed; long objects / lists over several lines); in
+    the background, in order per file; the `Pending` is done once `get` sees the value
+    (`settings_changed` fires). At once: `ValueError` (another namespace, bad key,
+    `scope="project"` without a project, a value over 256 KB), `TypeError` (not JSON data);
+    later: the `Pending` fails (`JsoncError`: the file is broken; `OSError`).
+    `SettingScope = Literal["user", "project"]`.
+  - `Pending[T]` (abstract): `done`, `result()`, `then(fn, on_error=None)` (GUI thread;
+    never after the plugin stopped), `future() -> concurrent.futures.Future[T]`,
+    awaitable.
 
 ### Fixed
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was

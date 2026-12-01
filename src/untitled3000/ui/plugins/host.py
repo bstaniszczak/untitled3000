@@ -71,6 +71,7 @@ if TYPE_CHECKING:
     from untitled3000.api import SaveReason
     from untitled3000.core.save_participants import SaveLimits
     from untitled3000.services.secrets import SecretService
+    from untitled3000.services.settings_writer import SettingsWriter
     from untitled3000.ui.app import Application
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
@@ -158,6 +159,7 @@ class PluginHost:
         self._secrets: SecretService | None = None
         self._resume: set[str] = set()  # were running before their environment went missing
         self._providers: ProviderRegistry | None = None  # hover / definition (API 1.2.0)
+        self._settings_writer: SettingsWriter | None = None  # ctx.settings.set (API 1.3.0)
         from untitled3000.ui.plugins.plugin_ui import PluginUI
 
         self.ui = PluginUI(self)  # context keys etc. in every window (API 1.1.0)
@@ -198,6 +200,16 @@ class PluginHost:
 
             self._secrets = make_service(self)
         return self._secrets
+
+    @property
+    def settings_writer(self) -> SettingsWriter:
+        """Writes plugins' settings into the settings files (``ctx.settings.set``, API
+        1.3.0; created on first use)."""
+        if self._settings_writer is None:
+            from untitled3000.services.settings_writer import SettingsWriter
+
+            self._settings_writer = SettingsWriter(self.app.runtime)
+        return self._settings_writer
 
     # == startup =================================================================================
     def start(self, *, defer: bool = True) -> None:

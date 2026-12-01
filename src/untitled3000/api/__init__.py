@@ -69,6 +69,9 @@ from untitled3000.core.disposable import Disposable
 # -- API 1.2: groups
 from .groups import GroupDirection, TabGroup
 
+# -- API 1.3: host services
+from .host import Pending, SettingScope
+
 # -- API 1.2: previews
 from .previews import (
     PreviewFactory,
@@ -117,6 +120,7 @@ __all__ = [
     "Location",
     "Logger",
     "PanePlacement",
+    "Pending",
     "PluginContext",
     "PreviewFactory",
     "PreviewMode",
@@ -129,6 +133,7 @@ __all__ = [
     "ScrollAt",
     "Secrets",
     "SecretsError",
+    "SettingScope",
     "Settings",
     "StatusField",
     "Subscriptions",
@@ -659,6 +664,39 @@ class Settings(abc.ABC):
     def get_own(self, key: str, default: Any = None) -> Any:
         """One of your plugin's settings (``"<plugin name>.<key>"``); defaults come from
         ``contributes.settings`` in the manifest."""
+
+    # -- API 1.3: writing your own settings
+    @abc.abstractmethod
+    def set(self, key: str, value: Any, *, scope: SettingScope = "user") -> Pending[None]:
+        """Write one of **your plugin's settings** (``key`` = ``"<plugin name>.<name>"``, the
+        full key as :meth:`get` takes it) into the user settings file (``scope="user"``)
+        or into the active project's ``.untitled/project.json`` (``"project"``, its
+        ``"settings"`` object — created when missing). Added in API 1.3.0.
+
+        * The file is edited in place: its comments, layout and every other setting stay as
+          they are; an existing value of the key is replaced (also a dotted spelling such
+          as ``"sql_client.last": …``), a new one goes into your namespace's object. Long
+          objects / lists are written over several lines.
+        * It is written in the background; the change then takes effect like a save of the
+          file by the user: ``settings_changed`` fires, :meth:`get` returns the new value
+          (when no layer above hides it — a project value hides a user one). The returned
+          :class:`Pending` is done then (``None``), or failed: the file is not valid JSONC
+          (the user is editing it — fix it first), it cannot be written (``OSError``).
+          Writes to one file happen in the order they were made.
+        * ``key`` outside your namespace (``"editor.font_size"``, another plugin's) or with
+          other characters than letters, digits, ``_`` and ``-`` between the dots raises
+          ``ValueError``; a value that is not JSON data (or over 256 KB as JSON)
+          ``TypeError`` / ``ValueError``; ``scope="project"`` without a project
+          ``ValueError`` — all at once, before anything is written.
+        * For what the user chooses and edits; keep other data in :attr:`PluginContext.storage`
+          and secrets in :attr:`PluginContext.secrets`."""
+
+    @abc.abstractmethod
+    def unset(self, key: str, *, scope: SettingScope = "user") -> Pending[None]:
+        """Remove one of your plugin's settings from the user settings file or the project's
+        ``project.json`` (every spelling of the key there, with its trailing comment), like
+        :meth:`set`; the default (``contributes.settings``) applies again. Nothing there:
+        the file is left alone. Added in API 1.3.0."""
 
 
 class Events(abc.ABC):

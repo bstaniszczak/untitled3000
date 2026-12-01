@@ -484,6 +484,17 @@ class _Settings(api.Settings):
     def get_own(self, key: str, default: Any = None) -> Any:
         return self._rt.host.app.settings.get(f"{self._rt.name}.{key}", default)
 
+    # -- API 1.3: writing
+    def set(self, key: str, value: Any, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        from untitled3000.ui.plugins.host_services import write_setting
+
+        return write_setting(self._rt, key, value, scope=scope, remove=False)
+
+    def unset(self, key: str, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        from untitled3000.ui.plugins.host_services import write_setting
+
+        return write_setting(self._rt, key, None, scope=scope, remove=True)
+
 
 class _Logger(api.Logger):
     def __init__(self, rt: PluginRuntime) -> None:

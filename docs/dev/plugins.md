@@ -170,7 +170,10 @@ unknown args are reported as a configuration error.
 | `caret_moved` (1.2.0) | `view`, `path`, `pos` (the main caret's character offset; throttled) |
 
 **`Settings`** — `get(key, default=None, *, syntax=None)` (any setting, as the user sees
-it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest).
+it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest);
+`set(key, value, *, scope="user") -> Pending[None]`, `unset(key, *, scope="user") ->
+Pending[None]` (1.3.0, your own settings only — [writing your own
+settings](#writing-your-own-settings)).
 
 **`Window`** — `project_root`, `active_view()`, `views()`,
 `open_file(path, *, line=None, column=0, then=None)` (asynchronous: `then(view)` once it is
@@ -960,6 +963,52 @@ errors, transports — is in **[Plugin backends](plugin-backends.md)**.
 backend = ctx.backend("main")
 ctx.run_async(backend.request("query", {"sql": sql}, timeout=60), on_done=show_rows)
 ```
+
+### Host services (API 1.3.0)
+
+Services plugins used to build themselves. A plugin that also runs on older editors
+checks `api.VERSION` (or `hasattr`) first.
+
+**`api.Pending[T]`** — what the calls that finish later return (settings writes, file
+dialogs). The call itself never waits; take the result on the GUI thread with
+`pending.then(fn, on_error=None)` (failure without `on_error`: the Plugins log), await it in
+a coroutine (`path = await pending`), or ignore it. Also `done`, `result()` (`RuntimeError`
+before it is there) and `future()` (a `concurrent.futures.Future`). Callbacks never run
+after your plugin stopped.
+
+#### Writing your own settings
+
+`ctx.settings.set(key, value, *, scope="user")` and `ctx.settings.unset(key, *,
+scope="user")` write **your plugin's settings** — `key` is the full key
+(`"sql_client.connections"`), only `<your name>.<name>…` is allowed — into the user settings
+file or, with `scope="project"`, into the active project's `.untitled/project.json`
+(`"settings"`, created when missing):
+
+```python
+def remember(conn: dict) -> None:
+    conns = ctx.settings.get_own("connections", []) + [conn]
+    ctx.settings.set("sql_client.connections", conns).then(
+        lambda _: ctx.window and ctx.window.status_message("Connection saved"),
+        on_error=lambda e: ctx.window and ctx.window.show_error(f"Not saved: {e}"),
+    )
+```
+
+- The file is **edited in place** (`core/jsonc_edit`): comments, layout and every other
+  key stay; an existing value is replaced in every spelling (`"sql_client": {"x": …}` and
+  `"sql_client.x": …`), a new one goes into your namespace's object; long objects / lists
+  are written over several lines in the file's indentation. `unset` removes the member
+  with its trailing comment; your manifest's default applies again.
+- Written **in the background**, in order per file; then it takes effect like a save by
+  the user (`settings_changed` fires). When the `Pending` is done, `get` returns the new
+  value — unless a higher layer hides it (a project value hides a user one).
+- **At once** (nothing written): `ValueError` for a key outside your namespace or with
+  other characters than letters, digits, `_` and `-` between the dots, for
+  `scope="project"` without a project, for a value over 256 KB as JSON; `TypeError` for a
+  value that is not JSON data. **Later** (the `Pending` fails): a file that is not valid
+  JSONC right now (`JsoncError`; the file is left alone) or cannot be written (`OSError`).
+- Settings are for what the user chooses and may edit by hand; keep other data in
+  [storage](#storage), passwords in [secrets](#secrets-api-120). Declare your keys in
+  `contributes.settings` so the settings check knows them.
 
 ## Imports (v1)
 
