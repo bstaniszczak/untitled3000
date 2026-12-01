@@ -163,27 +163,59 @@ class FindResults(stc.StyledTextCtrl):
         self.SetReadOnly(True)
 
     def _add_batch(self, batch: list[LineMatch]) -> None:
+        """Append a batch as one text (a call per line and match was 15-25 ms a batch)."""
+        parts: list[str] = []
+        styles: list[tuple[int, int]] = []  # (bytes, style) runs from the batch's start
+        marks: list[tuple[int, int]] = []  # (byte offset in the batch, bytes)
+        targets: list[tuple[int, Target]] = []  # (byte offset of the results line, target)
+        at = 0
         for lm in batch:
             path = lm.path
             if path != self._last_file:
                 self._last_file = path
-                self._append(f"\n{path}:\n", _FILE_STYLE)
+                header = f"\n{path}:\n"
+                parts.append(header)
+                n = len(header.encode("utf-8"))
+                styles.append((n, _FILE_STYLE))
+                at += n
             prefix = f"  {lm.line:>6}{' ' if lm.is_context else ':'} "
-            text = lm.text
+            body = lm.text + "\n"
             pre_b = len(prefix.encode("utf-8"))
-            line_no = self.GetLineCount() - 1
-            marks = [
-                (pre_b + sm.byte_start - _byte_offset(lm), sm.byte_end - sm.byte_start)
-                for sm in lm.submatches
-            ]
-            self._append(prefix + text + "\n", 0, marks)
-            self.StartStyling(self.PositionFromLine(line_no))
-            self.SetStyling(pre_b, _LINENO_STYLE)
+            body_b = len(body.encode("utf-8"))
+            parts += (prefix, body)
+            styles += ((pre_b, _LINENO_STYLE), (body_b, 0))
+            shown = body_b - 1
+            skip = _byte_offset(lm)
+            for sm in lm.submatches:
+                s = sm.byte_start - skip
+                e = min(sm.byte_end - skip, shown)
+                if 0 <= s < e:  # a long line shows a window of itself
+                    marks.append((at + pre_b + s, e - s))
             if lm.submatches:
                 first = lm.submatches[0]
-                self.targets[line_no] = Target(
-                    Path(path), lm.line, first.byte_start, first.byte_end - first.byte_start
+                targets.append(
+                    (
+                        at,
+                        Target(
+                            Path(path), lm.line, first.byte_start, first.byte_end - first.byte_start
+                        ),
+                    )
                 )
+            at += pre_b + body_b
+        if not parts:
+            return
+        self.SetReadOnly(False)
+        start = self.GetLength()
+        self.AppendText("".join(parts))
+        self.StartStyling(start)
+        for n, style in styles:
+            self.SetStyling(n, style)
+        self.SetIndicatorCurrent(MATCH_INDICATOR)
+        for s, n in marks:
+            self.IndicatorFillRange(start + s, n)
+        self.SetReadOnly(True)
+        for offset, target in targets:
+            self.targets[self.LineFromPosition(start + offset)] = target
 
     def _finished(self, summary: SearchSummary) -> None:
         if not self:

@@ -90,6 +90,9 @@ minor versions may still change settings, commands and the plugin API.
 - **A new Find in Files search shows only its own results.** Results of the search it
   replaced that were already on their way could be appended to the new list (and its
   summary line too).
+- **Find in Files results appear faster**: a batch of 1000 result lines took 50-90 ms of
+  the window's time (a few calls per line and match), now about 8 ms; a match outside the
+  shown part of a very long line no longer highlights text on the following lines.
 
 ## [0.5.0] - 2026-12-01
 
