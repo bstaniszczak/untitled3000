@@ -157,6 +157,25 @@ def test_outline_pane_shows_python_symbols_and_follows_caret(u3k, tmp_path: Path
     assert not u3k.panes.is_shown("outline")
 
 
+def test_outline_keeps_its_items_when_only_positions_move(u3k, tmp_path: Path) -> None:
+    # W-4: a blank line above everything moves every range; the tree is not rebuilt, its
+    # items get the new symbols
+    view = _view(u3k, tmp_path, _PY)
+    outline = u3k.outline
+    assert pump(lambda: outline.view is view and bool(outline.symbols))
+    count = len(outline._items)
+    assert count
+    item_of_foo = outline._items[id(outline.symbols[0])]
+    view.InsertText(0, "\n")
+    outline.on_caret(view)
+    assert pump(lambda: outline.symbols and outline.symbols[0].range.start.line == 1, timeout=3)
+    foo = outline.symbols[0]
+    assert outline._items[id(foo)] == item_of_foo
+    assert outline.tree.GetItemData(item_of_foo) is foo
+    assert len(outline._items) == count
+    view.SetSavePoint()
+
+
 def test_goto_anything_at_lists_current_file_symbols(u3k, tmp_path: Path) -> None:
     from untitled3000.ui.goto_anything import GotoAnything
 

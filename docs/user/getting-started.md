@@ -405,6 +405,10 @@ skip:
   `.claude/` or `.idea/`);
 - the project's `"exclude"` list in `.untitled/project.json`.
 
+A line git cannot use (a lone `!`, `bin\` with a backslash, a reversed range `[z-a]`) is
+skipped, as git does, and named in the log (*Help: Open Log File*); the other lines still
+apply.
+
 In the Files pane the setting **`files.tree_ignored`** says what happens to them:
 
 | Value | In the tree |

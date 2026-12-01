@@ -237,7 +237,23 @@ repo.is_state_path(path) -> bool              # filter for tree-watcher events i
 | `pull(*, rebase=None, ff_only=False, progress=None) -> str` | `rebase=None` = git config; `--no-edit` |
 | `push(remote=None, branch=None, *, set_upstream=False, force_with_lease=False, progress=None) -> PushResult` | `--porcelain` parsed; rejected → GitError |
 | `merge_state() -> MergeState` | merge / rebase (head name, onto, step/total) / am / cherry-pick / revert / bisect + conflicted paths (`ls-files -u`) |
+| `current_selection(fd, selection, *, staged=False) -> (FileDiff, selection) \| None` | moves a hunk / line selection of `fd` (shown earlier) onto the current `diff()` of its file; None when a selected hunk changed. The pane applies the patch built from that, never from a stale diff. `diff_is_current(fd)`: the whole diff is unchanged |
 | `git(*args, input=None, write=False, timeout=…, ok=(0,), progress=None) -> GitOutput` | escape hatch |
+
+**Option-like values.** Revisions, branch, start point and remote names go after
+`--end-of-options` (`EOO`, git 2.24+), so a value starting with `-` (a remote's branch name,
+a typed name) is never read as an option. `blame` reads everything after it as revisions
+(the path too), so it refuses a revision starting with `-` instead.
+
+**Long path lists.** `stage` / `unstage` / `discard` pass pathspecs on the command line up to
+`ARGV_BUDGET` (8000 characters); beyond that `add` / `restore` / `reset` read them
+NUL-separated from stdin (`--pathspec-from-file=- --pathspec-file-nul`, git 2.25+), and
+`ls-files` / `clean`, which cannot, run in batches (`_chunks`). Windows limits a whole
+command line to 32 767 characters.
+
+`parse_remotes` accepts the partial clone filter git prints after the kind
+(`url (fetch) [blob:none]`). `parse_diff` skips combined diffs (`diff --cc` of an unmerged
+path) instead of reading them as header lines of the previous file.
 
 Result types (all frozen dataclasses): `Status(branch: BranchStatus, entries, stash_count)`
 with `get(path)`, `staged`, `unstaged`, `conflicted`, `untracked`, `clean`;
@@ -291,7 +307,9 @@ or `show("HEAD", path)`. Lines split like Scintilla (`\r\n`, `\r`, `\n`) and are
 without terminators: a CRLF buffer against an LF blob (autocrlf) is not "all modified";
 decode the blob with the buffer's encoding first. Algorithm: unique-line anchors (patience)
 + `difflib` in the gaps — ~4 ms for 5k lines with a few edits (plain `SequenceMatcher`:
-~75 ms). `LineChange(kind, start, end, base_start, base_end)`; `deleted` has `start == end`
+~75 ms). `diff_blocks` compares the common start and end as strings before interning the
+rest (100 000 lines, one edit: 37 ms); the reload line map (`core.reload.LineMap`) uses it
+too. `LineChange(kind, start, end, base_start, base_end)`; `deleted` has `start == end`
 = the line before which lines were removed.
 
 ## Conflicts
@@ -307,7 +325,9 @@ theirs versions for a 3-way view; `stage(p)` marks the file resolved.
 `repo.watch()` lists files / directories under `.git` whose changes mean "refresh status /
 branches / merge state"; `repo.is_state_path(p)` filters a tree watcher's events (ignores
 `*.lock`, objects, reflogs, other worktrees). Worktree file changes also call for a status
-refresh, debounced by `git.status_debounce_ms`.
+refresh, debounced by `git.status_debounce_ms`. `RepoHub` computes the file tree's
+`TreeMarks` in the refresh worker, only for a status that changed (100 000 entries: ~0.45 s,
+never on the GUI thread).
 
 ## Performance (Windows 11, git 2.55, measured with `bench/git_service.py`)
 
@@ -351,7 +371,7 @@ GitHub checkout through git. Deselect with `-m "not wsl_integration"`.
 
 | Module | Role |
 |---|---|
-| `ui/git/hub.py` | `RepoHub` (`Application.git`, app level): one `RepoState` per repository (`GitRepo` + cached `Status` / `MergeState` / file-tree marks, `version`), one shared `GitRunner`; discovery cache per folder; debounced status refresh; `run()` for operations (busy label, error report, refresh afterwards, cancellation); optional periodic fetch |
+| `ui/git/hub.py` | `RepoHub` (`Application.git`, app level): one `RepoState` per repository (`GitRepo` + cached `Status` / `MergeState` / file-tree marks, `version`), one shared `GitRunner`; discovery cache per folder ("no repository" for `NEGATIVE_TTL` = 10 s, then a cheap look for a `.git` above the folder, from the bridge's poll / window activation: a later `git init` is noticed); debounced status refresh; `run()` for operations (each running one is a `RunningOp` in `RepoState.ops`: `busy` = the newest label, `op_future` = the newest cancellable one; an operation clears only its own entry), error report, refresh afterwards, cancellation; optional periodic fetch |
 | `ui/git/bridge.py` | `GitBridge` (`MainFrame.git`, per window): `GitDoc` per attached view (`view.git_doc`), gutter + conflict blocks, inline blame, file tree colours, status bar branch field, and the operations behind the commands and the pane |
 | `ui/git/pane.py` | `GitPane` — the dockable `git` pane ("Changes"), built on first show |
 | `ui/git/model.py` | pure helpers, no wx (unit-tested in `tests/ui/test_git_model.py`): relative dates, blame text, status → tree marks (folders: most important child), sections, hunk at a line, worktree → index line mapping, change navigation, conflict block replacement |
@@ -411,7 +431,10 @@ hub runs the clean-up itself.
 
 **Decisions.** Untracked files: no gutter (VS Code's choice; the tree shows them). Diff tabs
 and hunk commands use the *saved* file (git's view); the gutter and blame use the *buffer*.
-Saving a conflicted file without markers stages it (`git.stage_resolved_on_save`). The pane
+Saving a conflicted file stages it (`git.stage_resolved_on_save`) only for a text conflict
+(`both_modified` / `both_added`) whose tab had conflict markers (`GitDoc.had_markers`) and has
+none left: binary and modify/delete conflicts never have markers. Commit is allowed with
+nothing staged while a merge without conflicts is in progress (concluding it). The pane
 docks left below Outline, hidden by default; key bindings avoid Ctrl+M (never delivered on
 Windows) and Ctrl+Alt+letter (AltGr on Polish keyboards).
 

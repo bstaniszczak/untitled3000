@@ -273,13 +273,23 @@ def parse_settings_object(obj: Any, *, source: str = "<settings>") -> LayerData:
         return LayerData()
     if not isinstance(obj, dict):
         raise jsonc.JsoncError("settings file must contain an object", 1, 1, source)
-    general = normalize_tree({k: v for k, v in obj.items() if k != "syntax"})
+    general = _normalize({k: v for k, v in obj.items() if k != "syntax"}, source)
     syntax_obj = obj.get("syntax", {})
     if not isinstance(syntax_obj, dict) or not all(
         isinstance(v, dict) for v in syntax_obj.values()
     ):
         raise jsonc.JsoncError('"syntax" must map syntax names to objects', 1, 1, source)
-    return LayerData(general=general, syntax={k: normalize_tree(v) for k, v in syntax_obj.items()})
+    return LayerData(
+        general=general, syntax={k: _normalize(v, source) for k, v in syntax_obj.items()}
+    )
+
+
+def _normalize(obj: Tree, source: str) -> Tree:
+    """:func:`normalize_tree`, reporting a too deeply nested file as a settings error."""
+    try:
+        return normalize_tree(obj)
+    except RecursionError:
+        raise jsonc.JsoncError("settings nested too deeply", 1, 1, source) from None
 
 
 @dataclass
@@ -445,7 +455,7 @@ class SettingsLoader:
                         if not isinstance(obj, dict):
                             errors.append(SettingsError(f, "must contain an object"))
                             raise _LoadFailed
-                        deep_merge(data.syntax.setdefault(f.stem, {}), normalize_tree(obj))
+                        deep_merge(data.syntax.setdefault(f.stem, {}), _normalize(obj, str(f)))
                 return data
             # project
             if self.project_file is None:
@@ -491,10 +501,13 @@ def read_project_layer(project_file: Path) -> ProjectLayer:
         return ProjectLayer(
             project_file, None, [SettingsError(project_file, "must contain an object")], obj
         )
+    settings = obj.get("settings", {})
+    if not isinstance(settings, dict):
+        msg = f'"settings" must be an object, not {jsonc.quote(settings)}'
+        return ProjectLayer(project_file, None, [SettingsError(project_file, msg)], obj)
     try:
         data = parse_settings_object(
-            {**obj.get("settings", {}), "syntax": obj.get("syntax", {})},
-            source=str(project_file),
+            {**settings, "syntax": obj.get("syntax", {})}, source=str(project_file)
         )
     except jsonc.JsoncError as e:
         path = Path(e.source) if e.source else Path("?")

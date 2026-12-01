@@ -13,16 +13,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from untitled3000.core.async_bridge import run_async
+from untitled3000.core.async_bridge import Cancellable, run_async
 from untitled3000.core.file_index import FileIndex, resolve_rg
 from untitled3000.core.goto import GotoMatcher
 from untitled3000.core.ignore import IgnoreRules
+from untitled3000.core.paths import path_key
 from untitled3000.core.watch import Created, Deleted, Rescan, TreeEvent
 
 if TYPE_CHECKING:
     from untitled3000.ui.app import Application
 
 log = logging.getLogger(__name__)
+
+REBUILD_DELAY = 0.3  # s: ignore files changed → one rebuild after the burst
 
 
 class ProjectIndex:
@@ -42,6 +45,7 @@ class ProjectIndex:
         self.matcher = GotoMatcher(limit=60)
         self.building = False
         self._tree = None
+        self._rebuild_timer: Cancellable | None = None
         # other consumers of the tree events (git status refresh), called on the GUI thread
         self.listeners: list[Callable[[TreeEvent], None]] = []
         self.build()
@@ -64,6 +68,21 @@ class ProjectIndex:
     def _ignored_abs(self, path: Path) -> bool:
         rel = self.index.relpath(path)
         return rel is not None and rel != "" and self.rules.is_ignored(rel, False)
+
+    def set_rules(self, rules: IgnoreRules) -> None:
+        """New ignore rules (the project's ``exclude`` list changed): rebuild the index and
+        re-list the project's file trees (greyed out / hidden entries)."""
+        self.rules = rules
+        self.index.rules = rules
+        self.build()
+        key = path_key(self.root)
+        for w in list(self.app.windows):
+            if not w:
+                continue
+            trees = [w.sidebar, *(ws.sidebar for ws in w.workspace.warm.values())]
+            for sb in trees:
+                if sb is not None and path_key(sb.root) == key:
+                    sb.refresh_all()
 
     # -- building ---------------------------------------------------------------------------
     def rg(self) -> str | None:
@@ -97,6 +116,19 @@ class ProjectIndex:
 
         run_async(self.app.runtime, self.app.dispatcher, coro(), on_done=done, on_error=failed)
 
+    def _rebuild_soon(self) -> None:
+        """One full rebuild for a burst of ignore-file events (a checkout touching many
+        .gitignore files rebuilt the whole index once per event)."""
+        if self._rebuild_timer is not None:
+            self._rebuild_timer.cancel()
+
+        def run() -> None:
+            self._rebuild_timer = None
+            if self._tree is not None:  # not closed meanwhile
+                self.build()
+
+        self._rebuild_timer = self.app.dispatcher.call_later(REBUILD_DELAY, run)
+
     def _on_tree_event(self, ev: TreeEvent) -> None:
         if isinstance(ev, Rescan):
             self.build(ev.path)
@@ -109,7 +141,7 @@ class ProjectIndex:
             self.index.remove_prefix(ev.path)  # not a known file → a deleted directory
         if ev.path.name in (".gitignore", ".ignore", ".rgignore"):
             self.rules.invalidate()
-            self.build()
+            self._rebuild_soon()
         for fn in list(self.listeners):
             try:
                 fn(ev)
@@ -131,6 +163,9 @@ class ProjectIndex:
         return self.matcher
 
     def close(self) -> None:
+        if self._rebuild_timer is not None:
+            self._rebuild_timer.cancel()
+            self._rebuild_timer = None
         if self._tree is not None:
             self._tree.close()
             self._tree = None

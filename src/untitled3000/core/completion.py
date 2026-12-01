@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any, Literal
 
-from untitled3000.core.fuzzy import Prepared, match_prepared, prepare
+from untitled3000.core.fuzzy import Prepared, fold_case, match_prepared, prepare
 from untitled3000.core.markup import to_plain_text
 from untitled3000.core.text_edits import TextEdit, text_edits_from_lsp
 from untitled3000.core.textpos import Pos, Span, span_from_lsp
@@ -274,7 +274,7 @@ class CompletionFilter:
         else:
             self.items, self.is_incomplete = tuple(clist), False
         self.score_limit = score_limit
-        self._lows = [it.filter_text.lower() for it in self.items]
+        self._lows = [fold_case(it.filter_text) for it in self.items]
         self._prep: dict[int, Prepared] = {}
 
     def __len__(self) -> int:
@@ -337,7 +337,7 @@ class CompletionFilter:
                     (0, items[i].sort_text, items[i].label, items[i].index, i, "") for i in idxs
                 ]
                 continue
-            wl = word.lower()
+            wl = fold_case(word)
             if len(wl) == 1:
                 survivors = [i for i in idxs if wl in lows[i]]
             else:
@@ -358,7 +358,7 @@ class CompletionFilter:
         if not word:
             return CompletionMatch(it, 0, ())
         if it.filter_text == it.label:
-            m = match_prepared(word, self._p(i), word.lower())
+            m = match_prepared(word, self._p(i), fold_case(word))
         else:  # highlight positions refer to the label
             label = prepare(it.label)
             m = match_prepared(word, label) or match_prepared(_lstrip_punct(word), label)

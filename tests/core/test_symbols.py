@@ -424,3 +424,21 @@ def test_matcher_speed_5k_symbols(query: str, five_k_symbols: list[FlatSymbol]) 
     m.match(query)  # warm prepared cache like repeated keystrokes would
     best = min(_timed(lambda: SymbolMatcher(syms).match(query)) for _ in range(3))
     assert best < 0.05, f"{query!r}: {best * 1000:.1f} ms"  # budget 10 ms, CI slack
+
+
+def test_outline_shape_ignores_positions_only() -> None:
+    from untitled3000.core.symbols import outline_shape, python_outline
+
+    a = python_outline("class A:\n    def f(self): pass\n\ndef g(): pass\n")
+    b = python_outline("\n\nclass A:\n\n    def f(self): pass\n\n\ndef g(): pass\n")
+    assert a != b and outline_shape(a) == outline_shape(b)
+    c = python_outline("class A:\n    def f2(self): pass\n\ndef g(): pass\n")
+    assert outline_shape(c) != outline_shape(a)
+
+
+def test_outline_of_too_deeply_nested_source_falls_back_to_the_scan() -> None:
+    from untitled3000.core.symbols import python_outline
+
+    text = "def f():\n    x = " + "(" * 5000 + ")" * 5000 + "\n"
+    names = [s.name for s in python_outline(text)]
+    assert names == ["f"]

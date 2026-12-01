@@ -175,3 +175,64 @@ def test_large_file_small_edit_is_fast(n: int) -> None:
     m = LineMap(old, new)
     assert m(n - 1) == n
     assert time.perf_counter() - t < 0.5
+
+
+def test_line_map_matches_difflib_on_unambiguous_edits() -> None:
+    # W-3: LineMap uses the gutter's diff instead of difflib; for edits whose alignment is
+    # unambiguous (unique lines) both agree on every line
+    import difflib
+    import random
+
+    from untitled3000.core.reload import line_map_for
+
+    rnd = random.Random(3)
+    for _ in range(30):
+        old = [f"line {i}" for i in range(rnd.randrange(1, 80))]
+        new = list(old)
+        for _ in range(rnd.randrange(0, 6)):
+            k = rnd.randrange(len(new) + 1)
+            r = rnd.random()
+            if r < 0.4 and new:
+                del new[min(k, len(new) - 1)]
+            elif r < 0.7:
+                new.insert(k, f"new {rnd.random()}")
+            elif new:
+                new[min(k, len(new) - 1)] += " edited"
+        m = line_map_for("\n".join(old), "\n".join(new))
+
+        def ref(line: int, old: list[str] = old, new: list[str] = new) -> int:
+            sm = difflib.SequenceMatcher(None, old, new, autojunk=False)
+            for tag, i1, i2, j1, j2 in sm.get_opcodes():
+                if i1 <= line < i2:
+                    if tag == "equal":
+                        return j1 + line - i1
+                    if tag == "replace":
+                        return min(j1 + min(line - i1, j2 - j1 - 1), max(len(new) - 1, 0))
+                    return min(j1, max(len(new) - 1, 0))
+            return 0
+
+        for line in range(len(old)):
+            if new:
+                assert m(line) == ref(line), (old, new, line)
+
+
+def test_line_map_of_a_big_file_with_repeated_lines_is_fast() -> None:
+    import random
+    import time
+
+    from untitled3000.core.reload import line_map_for
+
+    rnd = random.Random(1)
+    pool = ["", "    return result", "        pass", "    }", "        self.x = x"]
+    old = [
+        pool[i % 5] if i % 3 == 0 else f"    v_{i % 5000} = f(x_{i % 97})" for i in range(36_000)
+    ]
+    new = list(old)
+    for _ in range(600):
+        k = rnd.randrange(len(new))
+        new.insert(k, f"    inserted = {rnd.random()}")
+    t = time.perf_counter()
+    m = line_map_for("\n".join(old), "\n".join(new))
+    took = time.perf_counter() - t
+    assert m(len(old) - 1) == len(new) - 1
+    assert took < 0.5  # difflib: ~1 s here (36 000 lines, 1 MB)

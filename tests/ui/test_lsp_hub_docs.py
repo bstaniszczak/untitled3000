@@ -84,3 +84,26 @@ def test_no_window_left_refuses_the_edit(tmp_path: Path) -> None:
     ev = ApplyEditRequest("fake", {}, _reply=lambda *a: replies.append(a))
     hub._on_event(proj, ev)  # pyright: ignore[reportPrivateUsage]
     assert replies == [(False, "no window to apply the edit")]
+
+
+def test_servers_of_a_loose_file_outlive_its_tab_for_a_while(tmp_path: Path) -> None:
+    # browsing files without a project started and killed a set of servers per file (W-20)
+    from untitled3000.core.async_bridge import ManualDispatcher
+    from untitled3000.ui.lsp import hub as hub_mod
+
+    hub, proj, manager = _hub(tmp_path)
+    disp = ManualDispatcher()
+    hub.app.dispatcher = disp  # type: ignore[attr-defined]
+    proj.loose = True
+    uri = path_to_uri(tmp_path / "a.py")
+    view = _View(_Frame("w"))
+    hub.doc_opened(proj, uri, view)  # type: ignore[arg-type]
+    hub.doc_closed(proj, uri, view)  # type: ignore[arg-type]
+    assert manager.closed == [uri] and not manager.stopped
+    disp.advance(hub_mod.LOOSE_RELEASE_S / 2)
+    hub.doc_opened(proj, path_to_uri(tmp_path / "b.py"), view)  # type: ignore[arg-type]
+    disp.advance(hub_mod.LOOSE_RELEASE_S)  # the timer was cancelled by the new document
+    assert not manager.stopped
+    hub.doc_closed(proj, path_to_uri(tmp_path / "b.py"), view)  # type: ignore[arg-type]
+    disp.advance(hub_mod.LOOSE_RELEASE_S + 1)
+    assert manager.stopped and str(tmp_path).casefold() not in hub.projects

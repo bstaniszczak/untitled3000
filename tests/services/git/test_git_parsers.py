@@ -218,6 +218,18 @@ def test_remotes() -> None:
     assert local.fetch_url == "D:/repos/with space.git"
 
 
+def test_remotes_of_a_partial_clone() -> None:
+    # git prints the partial clone filter after the fetch kind
+    text = (
+        "origin\thttps://github.com/o/r.git (fetch) [blob:none]\n"
+        "origin\thttps://github.com/o/r.git (push)\n"
+        "tree\tD:/r (x).git (fetch) [tree:0]\n"
+    )
+    origin, tree = parse_remotes(text)
+    assert origin.fetch_url == origin.push_url == "https://github.com/o/r.git"
+    assert tree.fetch_url == tree.push_url == "D:/r (x).git"
+
+
 def test_log() -> None:
     def rec(oid: str, parents: str, subject: str) -> bytes:
         return "\0".join([oid, parents, "Ann", "a@x", "100", "Cid", "c@x", "200", subject]).encode()
