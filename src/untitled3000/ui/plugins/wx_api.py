@@ -906,17 +906,38 @@ class PluginRuntime(api.PluginContext):
     ) -> Disposable:
         return self._add_provider("definition", fn, syntaxes, globs, timeout)
 
+    # -- API 1.3: completion
+    def completion_provider(
+        self,
+        fn: api.CompletionProvider,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        trigger_characters: Sequence[str] = (),
+        timeout: float = 1.0,
+    ) -> Disposable:
+        return self._add_provider("completion", fn, syntaxes, globs, timeout, trigger_characters)
+
     def _add_provider(
         self,
-        kind: Literal["hover", "definition"],
+        kind: Literal["hover", "definition", "completion"],
         fn: Any,
         syntaxes: Any,
         globs: Any,
         timeout: Any,
+        trigger_characters: Any = (),
     ) -> Disposable:
         if self.stopped:
             raise RuntimeError("the plugin has stopped")
-        d = self.host.add_provider(self, kind, fn, syntaxes=syntaxes, globs=globs, timeout=timeout)
+        d = self.host.add_provider(
+            self,
+            kind,
+            fn,
+            syntaxes=syntaxes,
+            globs=globs,
+            timeout=timeout,
+            trigger_characters=trigger_characters,
+        )
         return self.subscriptions.add(d)
 
     # -- API 1.2: web

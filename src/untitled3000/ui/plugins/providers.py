@@ -1,5 +1,6 @@
 """Hover and definition providers of plugins (``ctx.hover_provider`` /
-``ctx.definition_provider``, API 1.2.0): the registry and one run of the providers.
+``ctx.definition_provider``, API 1.2.0) and completion providers
+(``ctx.completion_provider``, API 1.3.0): the registry and one run of the providers.
 
 * :class:`ProviderRegistry` (``host.providers``) — the registered providers; which apply to
   a file (``core/providers.py``: syntaxes / globs), in plugin-name order. Cheap when there
@@ -11,7 +12,8 @@
   its timeout. An exception, a timeout or a wrong result skips that provider (``on_skip``).
   ``on_done(answers)`` runs once, when every provider answered or was skipped, unless the
   run was :meth:`~ProviderRun.cancel`-led — the providers run side by side, the GUI never
-  waits.
+  waits. ``on_answer(answer)`` (optional) gets each answer as it arrives (completion: the
+  list takes a fast provider's items without waiting for a slow one).
 
 No wx here: ``ui/lsp/features.py`` merges the answers with the language server's and shows
 them; tests drive a run with a ``ManualDispatcher``.
@@ -22,12 +24,13 @@ from __future__ import annotations
 import inspect
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from untitled3000.core.async_bridge import AsyncRuntime, Cancellable, Dispatcher, run_async
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.plugin_completion import MAX_COMPLETION_ITEMS, check_trigger_characters
 from untitled3000.core.providers import (
     SLOW_SYNC_MS,
     Selector,
@@ -41,8 +44,8 @@ if TYPE_CHECKING:
 
     from untitled3000.ui.plugins.wx_api import PluginRuntime
 
-type Kind = Literal["hover", "definition"]
-KINDS: tuple[Kind, ...] = ("hover", "definition")
+type Kind = Literal["hover", "definition", "completion"]
+KINDS: tuple[Kind, ...] = ("hover", "definition", "completion")
 
 
 @dataclass(eq=False)
@@ -55,7 +58,9 @@ class ProviderEntry:
     selector: Selector
     timeout_s: float
     seq: int
-    label: str = ""  # the plugin's title (hover headers)
+    label: str = ""  # the plugin's title (hover headers, completion's source)
+    trigger_characters: tuple[str, ...] = ()  # completion: typed characters that ask it
+    logged: set[str] = field(default_factory=set)  # completion: skip reasons logged once
 
     @property
     def plugin(self) -> str:
@@ -82,6 +87,7 @@ class ProviderRegistry:
         globs: Any = None,
         timeout: Any,
         label: str = "",
+        trigger_characters: Any = (),
     ) -> Disposable:
         """Validate and register a provider (``TypeError`` / ``ValueError`` for bad
         arguments); disposing of the result removes it."""
@@ -90,8 +96,11 @@ class ProviderRegistry:
         if not callable(fn):
             raise TypeError(f"a {kind} provider must be a function")
         selector = make_selector(syntaxes, globs)
+        triggers = check_trigger_characters(trigger_characters)
         self._seq += 1
-        entry = ProviderEntry(rt, kind, fn, selector, check_timeout(timeout), self._seq, label)
+        entry = ProviderEntry(
+            rt, kind, fn, selector, check_timeout(timeout), self._seq, label, triggers
+        )
         self.entries.append(entry)
         self._changed(kind)
 
@@ -138,8 +147,9 @@ class ProviderRegistry:
 # -- answers -------------------------------------------------------------------------------------
 @dataclass(frozen=True, slots=True)
 class Answer:
-    """A provider's checked result: an ``api.Hover`` (hover) or a tuple of
-    ``api.Location`` (definition, never empty)."""
+    """A provider's checked result: an ``api.Hover`` (hover), a tuple of
+    ``api.Location`` (definition) or of ``api.CompletionItem`` (completion; never
+    empty)."""
 
     entry: ProviderEntry
     value: Any
@@ -193,7 +203,47 @@ def check_definitions(value: Any) -> tuple[Any, ...] | None:
     return out or None
 
 
-CHECKS: dict[Kind, Callable[[Any], Any]] = {"hover": check_hover, "definition": check_definitions}
+def _completion_item(item: Any) -> Any:
+    from untitled3000 import api
+
+    if not isinstance(item, api.CompletionItem):
+        raise TypeError(f"returned a {type(item).__name__} in the list, not an api.CompletionItem")
+    if not isinstance(item.label, str) or not item.label:
+        raise TypeError(f"CompletionItem.label must be a non-empty str, not {item.label!r}")
+    if item.kind not in api.COMPLETION_KINDS:
+        raise TypeError(f"CompletionItem.kind {item.kind!r} is not one of api.COMPLETION_KINDS")
+    for what in ("detail", "documentation", "insert_text", "sort_text", "filter_text"):
+        v = getattr(item, what)
+        if v is not None and not isinstance(v, str):
+            raise TypeError(f"CompletionItem.{what} is {type(v).__name__}, not a str")
+    r = item.replace
+    if r is not None and not (
+        isinstance(r, api.Region)
+        and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in (r.a, r.b))
+    ):
+        raise TypeError(f"CompletionItem.replace must be an api.Region or None, not {r!r}")
+    return item
+
+
+def check_completions(value: Any) -> tuple[Any, ...] | None:
+    """A tuple of ``api.CompletionItem`` (None when empty; at most
+    ``MAX_COMPLETION_ITEMS``, the rest dropped). ``TypeError`` (the reason) for anything
+    else — one bad item skips the whole answer."""
+    if value is None:
+        return None
+    if isinstance(value, str | bytes) or not isinstance(value, Sequence):
+        raise TypeError(
+            f"returned {type(value).__name__}, not a list of api.CompletionItem or None"
+        )
+    out = tuple(_completion_item(item) for item in value[:MAX_COMPLETION_ITEMS])
+    return out or None
+
+
+CHECKS: dict[Kind, Callable[[Any], Any]] = {
+    "hover": check_hover,
+    "definition": check_definitions,
+    "completion": check_completions,
+}
 
 
 def _message(exc: BaseException) -> str:
@@ -217,6 +267,7 @@ class ProviderRun:
         on_done: Callable[[list[Answer]], None],
         on_skip: Callable[[ProviderEntry, str, BaseException | None], None] | None = None,
         on_slow: Callable[[ProviderEntry, float], None] | None = None,
+        on_answer: Callable[[Answer], None] | None = None,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self.entries = list(entries)
@@ -226,6 +277,7 @@ class ProviderRun:
         self.on_done = on_done
         self.on_skip = on_skip
         self.on_slow = on_slow
+        self.on_answer = on_answer
         self.clock = clock
         self.done = False
         self.started = False
@@ -331,7 +383,9 @@ class ProviderRun:
             self._skip(entry, _message(e))
             return
         if value is not None:
-            self._answers[i] = Answer(entry, value)
+            answer = self._answers[i] = Answer(entry, value)
+            if self.on_answer is not None:
+                self.on_answer(answer)
 
     def _skip(self, entry: ProviderEntry, why: str, exc: BaseException | None = None) -> None:
         if self.on_skip is not None:
