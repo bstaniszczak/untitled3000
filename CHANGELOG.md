@@ -72,6 +72,11 @@ minor versions may still change settings, commands and the plugin API.
   list form `["cc", "${file}"]`).
 
 ### Fixed
+- **Regular expressions work on files with Windows line ends (CRLF).** `foo  $`,
+  `[ \t]+$` and `^$` found nothing there, `(.*)` took the `\r`, and Replace All of `\s+$`
+  with nothing turned CRLF line ends into LF without a word. Regex search now reads every
+  CRLF as one line break, so patterns behave as on LF files; a `\n` in the replacement
+  becomes the file's line end, and line ends a group copies keep their kind.
 - **Replace All replaces every match.** It stopped silently after 100 000 matches and
   reported "Replaced 100000" with the rest of the file untouched; only the highlighting of
   matches keeps a limit.

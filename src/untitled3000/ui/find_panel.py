@@ -35,6 +35,11 @@ def define_find_indicator(ed: stc.StyledTextCtrl, theme: Theme, *, minimap: bool
     ed.IndicatorSetUnder(FIND_INDICATOR, True)
 
 
+def _eol(view: EditorView) -> str:
+    """The buffer's line end: what a line break in a replacement becomes."""
+    return {stc.STC_EOL_CRLF: "\r\n", stc.STC_EOL_CR: "\r"}.get(view.GetEOLMode(), "\n")
+
+
 class FindPanel(wx.Panel):
     def __init__(
         self, parent: wx.Window, get_view: Callable[[], EditorView | None], theme: Theme
@@ -297,7 +302,9 @@ class FindPanel(wx.Panel):
             from untitled3000.core.find import expand_replacement
 
             try:
-                rep = expand_replacement(self.query, hit, self.replace_text.GetValue())
+                rep = expand_replacement(
+                    self.query, hit, self.replace_text.GetValue(), eol=_eol(view)
+                )
             except FindError as e:
                 self._set_info(str(e), error=True)
                 return
@@ -316,7 +323,12 @@ class FindPanel(wx.Panel):
         start, end = self._scope if (self._scope and self.in_sel.GetValue()) else (0, None)
         try:
             pairs = replace_all(
-                view.GetText(), q, self.replace_text.GetValue(), start=start, end=end
+                view.GetText(),
+                q,
+                self.replace_text.GetValue(),
+                start=start,
+                end=end,
+                eol=_eol(view),
             )
         except FindError as e:
             self._set_info(str(e), error=True)
