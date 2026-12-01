@@ -872,10 +872,15 @@ class GitBridge:
 
         async def op() -> bool:
             # the diff shown may be older than the file (the tree is rebuilt only when the
-            # status changes): never stage / discard hunks that are not there any more
-            if not await repo.diff_is_current(fd, staged=action == "unstage"):
+            # status changes): never stage / discard hunks that are not there any more;
+            # the patch is built from the current diff (other hunks may have moved)
+            fresh = await repo.current_selection(fd, selection, staged=action == "unstage")
+            if fresh is None:
                 return False
-            await repo.apply(patch, cached=action != "discard")
+            now_fd, now_sel = fresh
+            now_patch = build_patch(now_fd, now_sel, reverse=reverse)
+            if now_patch is not None:
+                await repo.apply(now_patch, cached=action != "discard")
             return True
 
         def done(applied: bool) -> None:

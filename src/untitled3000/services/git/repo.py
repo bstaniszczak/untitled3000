@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import os
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -314,9 +314,30 @@ class GitRepo:
         out = await self.git(*args)
         return parse_diff(out.stdout)
 
+    async def current_selection[S](
+        self, fd: FileDiff, selection: Mapping[int, S], *, staged: bool = False
+    ) -> tuple[FileDiff, dict[int, S]] | None:
+        """``selection`` (hunk index → lines) of ``fd``, a diff of one file shown earlier,
+        moved onto what :meth:`diff` gives for that file now: every selected hunk must
+        still be there unchanged (other hunks may have changed — a hunk staged meanwhile).
+        None when one is not: the file changed since it was shown."""
+        now = await self.diff(fd.path, staged=staged)
+        if not now:
+            return None
+        current = now[0]
+        out: dict[int, S] = {}
+        for i, lines in selection.items():
+            if not 0 <= i < len(fd.hunks):
+                return None
+            try:
+                out[current.hunks.index(fd.hunks[i])] = lines
+            except ValueError:
+                return None
+        return current, out
+
     async def diff_is_current(self, fd: FileDiff, *, staged: bool = False) -> bool:
-        """``fd`` (a diff of one file shown earlier) is still what :meth:`diff` gives for
-        that file: its hunks can be staged / unstaged / discarded as shown."""
+        """``fd`` (a diff of one file shown earlier) is still exactly what :meth:`diff`
+        gives for that file."""
         now = await self.diff(fd.path, staged=staged)
         return bool(now) and now[0].hunks == fd.hunks
 

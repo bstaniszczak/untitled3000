@@ -596,3 +596,19 @@ def test_diff_is_current_detects_a_changed_file(repo: GitRepo, repo_path: Path) 
     (staged,) = run(repo.diff("a.txt", staged=True))
     assert run(repo.diff_is_current(staged, staged=True))
     assert not run(repo.diff_is_current(staged))  # nothing unstaged left
+
+
+def test_current_selection_follows_unchanged_hunks(repo: GitRepo, repo_path: Path) -> None:
+    lines = TEXT_V1.replace("line 5\n", "line five\n").splitlines(keepends=True)
+    two = list(lines)
+    two[1] = "line TWO\n"
+    two[-2] = "line END\n"
+    write(repo_path / "a.txt", "".join(two))
+    (fd,) = run(repo.diff("a.txt"))
+    assert len(fd.hunks) == 2
+    run(repo.stage_hunk(fd, 1))  # the shown diff is now stale: its hunk 1 is staged
+    moved = run(repo.current_selection(fd, {0: None}))
+    assert moved is not None and moved[1] == {0: None}
+    assert run(repo.current_selection(fd, {1: None})) is None  # not unstaged any more
+    write(repo_path / "a.txt", "".join(two).replace("line TWO", "line 2!"))
+    assert run(repo.current_selection(fd, {0: None})) is None  # edited since shown

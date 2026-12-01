@@ -237,7 +237,7 @@ repo.is_state_path(path) -> bool              # filter for tree-watcher events i
 | `pull(*, rebase=None, ff_only=False, progress=None) -> str` | `rebase=None` = git config; `--no-edit` |
 | `push(remote=None, branch=None, *, set_upstream=False, force_with_lease=False, progress=None) -> PushResult` | `--porcelain` parsed; rejected → GitError |
 | `merge_state() -> MergeState` | merge / rebase (head name, onto, step/total) / am / cherry-pick / revert / bisect + conflicted paths (`ls-files -u`) |
-| `diff_is_current(fd, *, staged=False) -> bool` | `fd` (shown earlier) still equals `diff()` of its file: the pane checks this before applying a hunk / line patch |
+| `current_selection(fd, selection, *, staged=False) -> (FileDiff, selection) \| None` | moves a hunk / line selection of `fd` (shown earlier) onto the current `diff()` of its file; None when a selected hunk changed. The pane applies the patch built from that, never from a stale diff. `diff_is_current(fd)`: the whole diff is unchanged |
 | `git(*args, input=None, write=False, timeout=…, ok=(0,), progress=None) -> GitOutput` | escape hatch |
 
 **Option-like values.** Revisions, branch, start point and remote names go after
