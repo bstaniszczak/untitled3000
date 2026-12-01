@@ -189,10 +189,13 @@ def test_probe(board: FakeBoard) -> None:
     assert info.platform == "rp2" and info.port_name == "rp2"
     assert info.machine == "Raspberry Pi Pico with RP2040"
     assert info.has_hashlib
+    assert info.unique_id == "deadbeef0001"  # machine.unique_id()
     assert info.summary == "MicroPython 1.24.0 — Raspberry Pi Pico with RP2040"
     with FakeBoard(has_hashlib=False, platform="pyboard", machine="PYBv1.1 with STM32F405RG") as b:
         info = ops.probe(_repl(b))
         assert not info.has_hashlib and info.port_name == "stm32"
+    with FakeBoard(unique_id=b"\x01\x02") as b:
+        assert ops.probe(_repl(b)).unique_id == "0102"
 
 
 class _Chatty:

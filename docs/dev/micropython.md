@@ -317,9 +317,12 @@ loop). State events of failed attempts are not echoed into the REPL. Manual conn
 disconnect stops the loop.
 
 **Edit on device.** `model.cache_path(root, port, device_path)` = `<data>/micropython/
-device-files/<port_slug>/<path…>` (board names Windows cannot store are refused);
-`BufferSaved` of a path under that root → `cache_device_path` → upload if connected to the
-same port slug. Stateless: works for tabs restored after a restart.
+device-files/<board key>/<path…>` (board names Windows cannot store — device names like
+`con.py` too — are refused); `board_key(port, unique_id)` = the port slug plus
+`machine.unique_id()` in hex (the probe reads it; `DeviceInfo.unique_id`). `BufferSaved` of
+a path under that root → `cache_device_path` → upload only if `same_board` (same port and
+the same board id): after a restart another board on that port does not get the tab.
+Stateless: works for tabs restored after a restart.
 
 **Tests.** `tests/ui/test_micropython_model.py` (terminal, keys, paste, status, cache,
 port memory, plan filter, import guard; < 1 s) and `tests/ui/test_micropython_ui.py`

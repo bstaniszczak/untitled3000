@@ -193,6 +193,22 @@ def port_slug(port: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", port).strip("_.") or "board"
 
 
+def board_key(port: str, unique_id: str = "") -> str:
+    """The edit-on-device cache folder of a board: the port, plus the board's
+    ``machine.unique_id()`` when it has one — another board on the same port after a
+    restart must not receive a tab saved for the first one."""
+    slug = port_slug(port)
+    uid = re.sub(r"[^0-9a-f]+", "", unique_id.lower())[:32]
+    return f"{slug}-{uid}" if uid else slug
+
+
+def same_board(key: str, port: str, unique_id: str = "") -> bool:
+    """An edit-on-device copy under ``key`` belongs to the board connected on ``port``
+    (with ``unique_id``). A copy made without an id matches by port only when the
+    connected board has no id either."""
+    return key == board_key(port, unique_id)
+
+
 def cache_path(root: Path, port: str, device_path: str) -> Path:
     r"""Local copy of board file ``device_path`` for editing: ``<root>/<port>/<path>``.
     Raises ValueError for board names Windows cannot store (on every system, so a copy
@@ -210,7 +226,7 @@ def cache_path(root: Path, port: str, device_path: str) -> Path:
 
 
 def cache_device_path(root: Path, local: str | os.PathLike[str]) -> tuple[str, str] | None:
-    """``(port_slug, device_path)`` when ``local`` is an edit-on-device copy, else None."""
+    """``(board key, device_path)`` when ``local`` is an edit-on-device copy, else None."""
     try:
         rel = os.path.relpath(os.path.abspath(local), os.path.abspath(root))
     except ValueError:  # another drive

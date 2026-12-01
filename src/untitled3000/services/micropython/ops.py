@@ -48,18 +48,25 @@ except Exception:
   _u3k_h=1
  except Exception:
   _u3k_h=0
+try:
+ import machine as _u3k_m
+ _u3k_id=''.join('%02x'%_u3k_b for _u3k_b in _u3k_m.unique_id())
+except Exception:
+ _u3k_id=''
 _u3k_i=_u3k_sys.implementation
-print(repr((_u3k_i.name,tuple(_u3k_i.version),getattr(_u3k_i,'_machine',''),_u3k_sys.platform,_u3k_sys.version,_u3k_u,_u3k_h,getattr(_u3k_i,'_mpy',None))))
+print(repr((_u3k_i.name,tuple(_u3k_i.version),getattr(_u3k_i,'_machine',''),_u3k_sys.platform,_u3k_sys.version,_u3k_u,_u3k_h,getattr(_u3k_i,'_mpy',None),_u3k_id)))
 """
 )
 
 
 def probe(repl: RawRepl) -> DeviceInfo:
-    """``sys.implementation``, ``os.uname()`` and whether ``hashlib.sha256`` exists."""
+    """``sys.implementation``, ``os.uname()``, whether ``hashlib.sha256`` exists and
+    ``machine.unique_id()`` (hex; "" without one)."""
     out = repl.exec(PROBE, context="probe")
-    name, version, machine, platform, sys_version, uname, has_hash, mpy = ast.literal_eval(
+    name, version, machine, platform, sys_version, uname, has_hash, mpy, *rest = ast.literal_eval(
         out.decode("utf-8", "replace").strip()
     )
+    uid = rest[0] if rest and isinstance(rest[0], str) else ""
     v = tuple(int(x) for x in list(version)[:3] if isinstance(x, int))
     v3 = (*v, 0, 0, 0)[:3]
     un = tuple(uname) if uname else ("", "", "", "", "")
@@ -75,6 +82,7 @@ def probe(repl: RawRepl) -> DeviceInfo:
         uname_version=str(un[3]),
         has_hashlib=bool(has_hash),
         mpy=mpy if isinstance(mpy, int) else None,
+        unique_id=uid,
     )
 
 

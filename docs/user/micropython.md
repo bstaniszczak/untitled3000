@@ -127,10 +127,11 @@ root asks for the board path.
 first, with sizes; folders are listed when you expand them.
 
 - **Open** (double-click / Enter) = **edit on the board**: the file is downloaded to the
-  editor's cache (`<user data>/micropython/device-files/<port>/<path>`, the tab's tooltip
+  editor's cache (`<user data>/micropython/device-files/<port>-<board id>/<path>`, the tab's tooltip
   shows it) and opened; **saving the tab uploads it back** to the board. This also works
   after a restart (the cache path says which board file it is). Saving while disconnected,
-  or while another port is connected, keeps the local copy and says so — connect and save
+  or while another port or another board (its `machine.unique_id()`) is connected, keeps
+  the local copy and says so — connect and save
   again. Opening a file again downloads the current version (a tab with unsaved edits is
   only shown, never overwritten).
 - Context menu / buttons: **Upload Files Here…** (file dialog), **Upload “x” from the Files

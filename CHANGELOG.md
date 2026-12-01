@@ -260,6 +260,9 @@ minor versions may still change settings, commands and the plugin API.
 - **MicroPython: an interrupted upload or sync no longer leaves half a file on the board.**
   A file is written under a temporary name and replaces the old one only when complete; a
   cancelled transfer leaves the old file as it was.
+- **MicroPython: a file opened for editing on the board is saved back only to that board.**
+  After a restart, saving such a tab uploaded it to whatever board was on the same port;
+  the board's `machine.unique_id()` is now checked as well.
 
 ## [0.5.0] - 2026-12-01
 
