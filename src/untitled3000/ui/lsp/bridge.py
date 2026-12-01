@@ -16,9 +16,11 @@
 * The status bar field ``SB_LSP`` shows the active project's servers through their start
   (starting → initializing → ``$/progress`` → ready, ``ui/lsp/status.py``); clicking it
   offers the server details (``show_details``), Problems and a restart.
-* Plugins' hover / definition providers (API 1.2.0, ``ui/plugins/providers.py``) are asked
-  next to the servers (``features.py`` merges); a tab without a server watches the mouse
-  only while a hover provider applies to it (:meth:`LspBridge.sync_plugin_hover`).
+* Plugins' hover / definition providers (API 1.2.0, ``ui/plugins/providers.py``) and
+  completion providers (API 1.3.0) are asked next to the servers (``features.py``
+  merges); a tab without a server watches the mouse only while a hover provider applies
+  to it (:meth:`LspBridge.sync_plugin_hover`). Every tab reports its typed characters
+  (:meth:`LspBridge.char_typed`), so a completion provider works without a server too.
 * Servers start when the first document of their language is attached — after the first
   paint, never blocking: requests wait for a starting server inside the manager, the
   Outline uses the editor's own parser until the server is ready.
@@ -120,6 +122,17 @@ class LspBridge:
     def caret_moved(self, view: EditorView) -> None:
         if self._features is not None:
             self._features.caret_moved(view)
+
+    def char_typed(self, view: EditorView, key: int) -> None:
+        """A character typed in any tab (``EditorView.on_char_typed``): the triggers of its
+        language server and of the plugins' completion providers (``features.py``)."""
+        if (
+            self._features is None
+            and view.lsp_doc is None
+            and not self.plugin_providers("completion", view)
+        ):
+            return  # nothing completes here: keep the features unloaded
+        self.features.char_typed(view, key)
 
     def hide_popups(self) -> None:
         """Completion list, signature and hover tips (project switch, window deactivated)."""

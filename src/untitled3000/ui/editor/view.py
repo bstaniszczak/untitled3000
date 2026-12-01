@@ -113,7 +113,7 @@ class EditorView(stc.StyledTextCtrl):
         # menu (ui/editor_menu.py) instead of Scintilla's
         self.on_context_menu: Callable[[EditorView, wx.Point | None], None] | None = None
         self.on_text_changed: TextChangeListener | None = None  # LSP document sync
-        self.on_char_typed: Callable[[EditorView, int], None] | None = None  # LSP triggers
+        self.on_char_typed: Callable[[EditorView, int], None] | None = None  # completion triggers
         # a character about to be typed (EVT_CHAR, no key binding took the key): True = the
         # plugins consumed it, nothing is inserted (Plugin API on_text_input)
         self.on_text_input: Callable[[EditorView, str], bool] | None = None

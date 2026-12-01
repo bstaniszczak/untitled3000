@@ -514,6 +514,7 @@ class MainFrame(wx.Frame):
         view.on_files_dropped = lambda names: self.open_files([Path(n) for n in names])
         view.on_context_menu = self._on_editor_menu
         view.on_text_input = lambda v, text: self.app.plugins.ui.text_input(self, v, text)
+        view.on_char_typed = self.lsp.char_typed  # completion triggers (server or plugins)
         plugins = getattr(self.app, "plugins", None)
         if plugins is not None:  # text_changed / caret_moved, only while a plugin listens
             plugins.ui.view_added(view)
