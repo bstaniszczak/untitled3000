@@ -26,7 +26,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import wx
 
@@ -317,7 +317,16 @@ class MarkdownPreview(wx.Panel):
         from untitled3000.core import markdown
 
         current = self.view.buffer.path if self.view else self.doc_path
-        self._follow(markdown.classify_link(href or raw, current), current, raw or href)
+        target = markdown.classify_link(href or raw, current)
+        # another computer: ask before anything (a stat, a read) touches it
+        what = markdown.network_prompt(target, current)
+        if (
+            what is not None
+            and target.path is not None
+            and not confirm_network_target(self, target.path, what)
+        ):
+            return
+        self._follow(target, current, raw or href)
 
     def _follow(
         self, target: LinkTarget, current: Path | None, label: str, *, settled: bool = False
@@ -355,14 +364,12 @@ class MarkdownPreview(wx.Panel):
 
     def _settle_directory(self, target: LinkTarget, current: Path | None, label: str) -> None:
         """Stat the claimed folder off the GUI thread, then follow the link as what it really
-        is (a folder → the file manager; anything else → the editor). A network folder asks
-        first: even the stat contacts that server."""
+        is (a folder → the file manager; anything else → the editor). A network target was
+        confirmed by ``_link`` already."""
         from untitled3000.core import markdown
 
         path = target.path
         if path is None:
-            return
-        if markdown.is_network_path(path) and not confirm_network_folder(self, path):
             return
 
         def done(settled: LinkTarget) -> None:
@@ -411,15 +418,16 @@ def open_folder(path: Path) -> None:
     wx.LaunchDefaultApplication(str(path))
 
 
-def confirm_network_folder(parent: wx.Window, path: Path) -> bool:
-    """Ask before a preview link opens a folder on another computer (tests replace this)."""
+def confirm_network_target(parent: wx.Window, path: Path, what: Literal["folder", "file"]) -> bool:
+    """Ask before a preview link touches a folder / file on another computer (tests replace
+    this). Nothing has contacted that server yet."""
     from untitled3000.ui import dialogs
 
+    where = "in the file manager" if what == "folder" else "in the editor"
     return dialogs.confirm(
         parent,
-        f"This link points to a folder on another computer:\n\n{path}\n\n"
-        "Open it in the file manager?",
-        action="Open Folder",
+        f"This link points to a {what} on another computer:\n\n{path}\n\nOpen it {where}?",
+        action=f"Open {what.capitalize()}",
     )
 
 

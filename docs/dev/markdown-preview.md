@@ -67,8 +67,11 @@ a file named `setup.exe/` comes out as `directory` too. Never hand such a path t
 (`wx.LaunchDefaultApplication` = ShellExecute / `open` would run it) before
 `settle_directory(target, is_dir)` — a stat, run off the GUI thread — has confirmed it; a
 target that is not a folder comes back as `file` / `markdown` (open it in the editor).
-`is_network_path(path)` tells UNC / `//server` paths: `MarkdownPreview` asks before it
-touches one (even the stat contacts the server). Both are pure (`is_dir` is injected).
+`is_network_path(path)` tells UNC / `//server` paths; `network_prompt(target, current_file)`
+says whether a `file` / `markdown` / `directory` target must be confirmed first (`"file"` /
+`"folder"`, None = no): it is on another computer than the current document. Ask before
+any stat or read — on Windows touching `\\server` can send it NTLM credentials. All three
+are pure (`is_dir` is injected).
 
 ### What `render` produces
 
@@ -303,8 +306,9 @@ terminal and plugin pages; `ui/preview.py` re-exports those names. The preview k
 - Links to other `.md` files → `MainFrame.open_markdown(path, preview=True, fragment)`
   (a tab on Preview); Help → Documentation uses the same. Other files → `open_file`;
   folders → `settle_directory` in the executor, then `preview.open_folder` (the file
-  manager; macOS: `open -R`, since `open` launches an `.app` bundle) only for a real folder; a network folder → `confirm_network_folder` first
-  (both module-level, tests replace them).
+  manager; macOS: `open -R`, since `open` launches an `.app` bundle) only for a real
+  folder. Before any of these, a network target (`network_prompt`) →
+  `confirm_network_target` (both module-level, tests replace them).
 - WebView2's profile lives in `<data>/webview2` (`WEBVIEW2_USER_DATA_FOLDER`, set before the
   first WebView) instead of `%LOCALAPPDATA%\<exe name>`.
 - Headings feed the Outline pane / Goto `@` (`core/markdown/outline.py`).

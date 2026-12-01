@@ -15,6 +15,7 @@ from untitled3000.core.markdown import (
     classify_link,
     filter_raw_html,
     is_network_path,
+    network_prompt,
     preview_dir,
     render,
     script_call,
@@ -492,6 +493,37 @@ def test_is_network_path() -> None:
     assert is_network_path(classify_link("file://evil/share/x.hta/").path or Path())
     assert not is_network_path(Path("/usr/share"))
     assert not is_network_path(Path("C:/repo/docs"))
+
+
+def test_network_prompt_for_every_local_kind_on_another_computer(tmp_path: Path) -> None:
+    readme = tmp_path / "README.md"
+    for href, want in (
+        ("//evil/share/x.txt", "file"),
+        ("\\\\evil\\share\\x.txt", "file"),
+        ("file://evil/share/x.txt", "file"),
+        ("file://evil/share/guide.md#top", "file"),  # markdown: still a file to read
+        ("//evil/share/run.bat/", "folder"),
+        ("file://evil/share/x.hta/", "folder"),
+    ):
+        t = classify_link(href, readme)
+        assert network_prompt(t, readme) == want, href
+        assert network_prompt(t, None) == want, href
+
+
+def test_network_prompt_not_for_local_or_web_links(tmp_path: Path) -> None:
+    readme = tmp_path / "README.md"
+    for href in ("notes.txt", "sub/", "..", "#top", "https://x.org/a", "mailto:a@b.c"):
+        assert network_prompt(classify_link(href, readme), readme) is None, href
+    assert network_prompt(classify_link("file://localhost/C:/x/y.txt"), readme) is None
+
+
+def test_network_prompt_same_server_as_the_document_does_not_ask() -> None:
+    # a README opened from \\nas\docs: its relative links stay on the server it came from
+    current = Path("//nas/docs/README.md")
+    t = classify_link("//NAS/docs/other.txt", current)
+    assert network_prompt(t, current) is None
+    t = classify_link("file://evil/share/x.txt", current)
+    assert network_prompt(t, current) == "file"
 
 
 def _launched(target: LinkTarget, is_dir) -> bool:

@@ -127,8 +127,9 @@ loads anything from the internet (remote images show as a link).
 - Links: another Markdown file opens in its own tab, on Preview; other files open in the
   editor; web links open in your browser. A link to a folder opens it in the file manager —
   only when it really is a folder (anything else opens in the editor, nothing is ever run;
-  on macOS the folder is shown selected in Finder, so an `.app` is never started); a folder
-  on another computer (`\\server\share\…`) asks first.
+  on macOS the folder is shown selected in Finder, so an `.app` is never started). A link to
+  a folder or file on another computer (`\\server\share\…`) asks first, before the editor
+  contacts it — unless the Markdown file itself is on that same computer.
 - The Outline pane and **Ctrl+R** list the headings.
 - **Help → Documentation** opens these docs the same way (rendered, links between pages
   work).

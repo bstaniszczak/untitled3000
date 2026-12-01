@@ -21,6 +21,7 @@ from untitled3000.core.markdown.links import (
     LinkTarget,
     classify_link,
     is_network_path,
+    network_prompt,
     settle_directory,
 )
 from untitled3000.core.markdown.render import (
@@ -44,6 +45,7 @@ __all__ = [
     "classify_link",
     "filter_raw_html",
     "is_network_path",
+    "network_prompt",
     "preview_dir",
     "render",
     "script_call",

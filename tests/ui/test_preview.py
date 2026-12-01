@@ -195,7 +195,7 @@ def test_directory_links_open_only_real_folders(
     u3k, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A trailing slash only claims a folder: a file behind it is never handed to the system
-    (it opens in the editor), a network folder asks first."""
+    (it opens in the editor); a folder or file on another computer asks first."""
     from untitled3000.ui import preview as preview_mod
 
     repo = tmp_path / "repo"
@@ -210,23 +210,46 @@ def test_directory_links_open_only_real_folders(
     assert pump(lambda: page.preview is not None)
     preview = page.preview
     launched: list[Path] = []
-    asked: list[Path] = []
+    asked: list[tuple[str, str]] = []
     errors: list[str] = []
+    touched: list[Path] = []  # what reached the editor (open_file / open_markdown)
+    open_file, open_markdown = u3k.open_file, u3k.open_markdown
+
+    def spy_file(path: Path, *a, **kw) -> None:
+        touched.append(path)
+        open_file(path, *a, **kw)
+
+    def spy_markdown(path: Path, *a, **kw) -> None:
+        touched.append(path)
+        open_markdown(path, *a, **kw)
+
     monkeypatch.setattr(preview_mod, "open_folder", launched.append)
     monkeypatch.setattr(
-        preview_mod, "confirm_network_folder", lambda _parent, p: asked.append(p) or False
+        preview_mod,
+        "confirm_network_target",
+        lambda _parent, p, what: asked.append((str(p).replace("\\", "/"), what)) or False,
     )
     monkeypatch.setattr(u3k, "show_error", errors.append)
+    monkeypatch.setattr(u3k, "open_file", spy_file)
+    monkeypatch.setattr(u3k, "open_markdown", spy_markdown)
 
     preview._link((repo / "docs" / "setup.exe").as_uri() + "/", "docs/setup.exe/")
     assert pump(lambda: bool(errors))  # the editor refuses the binary; nothing runs
     assert "binary" in errors[0]
+    touched.clear()
     preview._link("file://evil/share/x.hta/", "file://evil/share/x.hta/")
     preview._link("file://evil/share/run.bat/", "//evil/share/run.bat/")
-    assert [str(p).replace("\\", "/") for p in asked] == [
-        "//evil/share/x.hta",
-        "//evil/share/run.bat",
+    # files on another computer ask too, before anything reads (or stats) them
+    preview._link("file://evil/share/notes.txt", "//evil/share/notes.txt")
+    preview._link("file://evil/share/guide.md", "file://evil/share/guide.md")
+    assert asked == [
+        ("//evil/share/x.hta", "folder"),
+        ("//evil/share/run.bat", "folder"),
+        ("//evil/share/notes.txt", "file"),
+        ("//evil/share/guide.md", "file"),
     ]
+    pump(lambda: False, timeout=0.3)  # nothing may follow a refusal
+    assert touched == [] and launched == []
     preview._link((repo / "notes.txt").as_uri() + "/", "notes.txt/")
     assert pump(lambda: u3k.find_view((repo / "notes.txt").resolve()) is not None)
     preview._link((repo / "docs" / "sub").as_uri() + "/", "docs/sub/")
