@@ -494,7 +494,8 @@ class DockerController:
         if st.refresh_timer is not None:
             st.refresh_timer.cancel()
         st.refresh_timer = self.dispatcher.call_later(
-            delay, lambda: self.refresh(st, config=False)  # the flag above carries the request
+            delay,
+            lambda: self.refresh(st, config=False),  # the flag above carries the request
         )
 
     def refresh(self, st: ProjectDockerState | None = None, *, config: bool = True) -> None:
