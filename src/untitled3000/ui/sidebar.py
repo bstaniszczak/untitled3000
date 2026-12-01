@@ -37,6 +37,7 @@ from untitled3000 import platform
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.paths import display_name
 from untitled3000.core.theme import Theme
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor.styling import colour
 
 if TYPE_CHECKING:
@@ -562,9 +563,9 @@ class Sidebar(wx.Panel):
         if edit is None or edit.busy:
             return
         if evt.IsEditCancelled():
-            wx.CallAfter(self.cancel_edit)
+            post_alive(self.app.dispatcher, self, self.cancel_edit)
         else:
-            wx.CallAfter(self.commit_edit, evt.GetLabel())
+            post_alive(self.app.dispatcher, self, self.commit_edit, evt.GetLabel())
 
     def commit_edit(self, text: str) -> str:
         """Validate ``text`` and hand it to the edit's ``on_commit``. Returns the error (the
@@ -595,7 +596,7 @@ class Sidebar(wx.Panel):
             return
         edit.busy = False
         self.app.show_error(error)
-        wx.CallAfter(self._open_editor, text)
+        post_alive(self.app.dispatcher, self, self._open_editor, text)
 
     def finish_edit(self) -> None:
         """The operation succeeded: forget the edit (the caller re-lists the folder)."""
@@ -695,7 +696,9 @@ class Sidebar(wx.Panel):
                 # after the menu closed: commands start inline edits or open dialogs
                 menu.Bind(
                     wx.EVT_MENU,
-                    lambda e, a=action: wx.CallAfter(self.run_menu_action, a, path),
+                    lambda e, a=action: post_alive(
+                        self.app.dispatcher, self, self.run_menu_action, a, path
+                    ),
                     mi,
                 )
         self.PopupMenu(menu)

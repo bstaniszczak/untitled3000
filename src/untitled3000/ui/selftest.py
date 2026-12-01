@@ -56,8 +56,6 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import wx
-
 from untitled3000.core import programs
 from untitled3000.core.paths import normalize_path
 from untitled3000.services.process import popen_kwargs
@@ -101,8 +99,11 @@ class SelfTest:
         self._message = ""
 
     # -- driver ---------------------------------------------------------------------------
+    def _later(self, ms: int, fn: Callable[..., None], *args: object) -> None:
+        self.frame.app.dispatcher.call_later(ms / 1000, lambda: fn(*args))
+
     def start(self) -> None:
-        wx.CallLater(500, self._next_step)
+        self._later(500, self._next_step)
 
     def _next_step(self) -> None:
         if not self._steps:
@@ -122,23 +123,23 @@ class SelfTest:
                 if time.monotonic() - started > limit:
                     waiting = f" ({self._message})" if self._message else ""
                     raise TimeoutError(f"timed out after {limit:g} s{waiting}")
-                wx.CallLater(POLL_MS, self._advance, wait)
+                self._later(POLL_MS, self._advance, wait)
                 return
             nxt = next(it)
         except StopIteration as done:
             self._report(name, "ok", str(done.value or ""))
-            wx.CallLater(POLL_MS, self._next_step)
+            self._later(POLL_MS, self._next_step)
             return
         except _Skip as e:
             self._report(name, "skipped", str(e))
-            wx.CallLater(POLL_MS, self._next_step)
+            self._later(POLL_MS, self._next_step)
             return
         except Exception as e:
             self.failed = True
             self._report(name, "FAIL", f"{type(e).__name__}: {e}")
-            wx.CallLater(POLL_MS, self._next_step)
+            self._later(POLL_MS, self._next_step)
             return
-        wx.CallLater(POLL_MS, self._advance, nxt)
+        self._later(POLL_MS, self._advance, nxt)
 
     def _report(self, name: str, status: str, detail: str) -> None:
         _say(f"SELFTEST {name} {status}" + (f" — {detail}" if detail else ""))

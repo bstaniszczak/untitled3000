@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Literal
 import wx
 
 from untitled3000.core.async_bridge import run_async
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor.page import EditorPage
 from untitled3000.ui.lazy_tabs import TabPlaceholder
 
@@ -251,8 +252,13 @@ def show_tab_menu(frame: MainFrame, index: int) -> None:
                 item.Enable(bool(candidates(frame, kind, index)))
             menu.Bind(
                 wx.EVT_MENU,
-                lambda e, c=cid: wx.CallAfter(
-                    frame.run_command, c, {"index": index}, "context_menu"
+                lambda e, c=cid: post_alive(
+                    frame.app.dispatcher,
+                    frame,
+                    frame.run_command,
+                    c,
+                    {"index": index},
+                    "context_menu",
                 ),
                 item,
             )

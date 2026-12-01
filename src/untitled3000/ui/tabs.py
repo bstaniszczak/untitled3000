@@ -32,7 +32,9 @@ from typing import Any, Literal, cast
 import wx
 
 from untitled3000.core import tab_layout
+from untitled3000.core.async_bridge import Dispatcher
 from untitled3000.core.tab_layout import Node, Sash, Side
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.fonts import ui_face
 
 DIRECTIONS: dict[int, Side] = {
@@ -572,8 +574,9 @@ class _DropHint(wx.Frame):
 class EditorTabs(wx.Panel):
     """The editor area of one workspace: tab groups + their bars (see the module doc)."""
 
-    def __init__(self, parent: wx.Window) -> None:
+    def __init__(self, parent: wx.Window, dispatcher: Dispatcher) -> None:
         super().__init__(parent, style=wx.BORDER_NONE | wx.TAB_TRAVERSAL)
+        self._dispatcher = dispatcher
         self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
         self.colours = TabColours.default()
         self.tab_font = wx.Font(wx.FontInfo(9).FaceName(ui_face()))
@@ -975,7 +978,7 @@ class EditorTabs(wx.Panel):
         bar = g.bar
         bar.Hide()
         # the bar may be handling the mouse event that emptied its group (drag, close)
-        wx.CallAfter(lambda: bar.Destroy() if bar else None)
+        post_alive(self._dispatcher, bar, bar.Destroy)
 
     def _drop_group(self, g: _Group) -> None:
         """Remove an empty group from the layout (never the last one)."""
@@ -1072,7 +1075,7 @@ class EditorTabs(wx.Panel):
         if self.on_page_close is not None:
             self.on_page_close(page)
         else:
-            wx.CallAfter(self._delete_page, page)
+            post_alive(self._dispatcher, self, self._delete_page, page)
 
     def _delete_page(self, page: wx.Window) -> None:
         idx = self.GetPageIndex(page) if self else -1
@@ -1118,7 +1121,7 @@ class EditorTabs(wx.Panel):
         self._bar_h = 0
         for g in self._groups.values():
             g.bar.forget_metrics()
-        wx.CallAfter(self._relayout)
+        post_alive(self._dispatcher, self, self._relayout)
 
     def _on_destroy(self, evt: wx.WindowDestroyEvent) -> None:
         evt.Skip()

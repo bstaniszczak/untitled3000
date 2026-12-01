@@ -310,7 +310,7 @@ class MainFrame(wx.Frame):
 
     def _create_notebook(self) -> EditorTabs:
         """The editor area of a workspace: tab groups with our own tab bar (ui/tabs.py)."""
-        nb = EditorTabs(self.center)
+        nb = EditorTabs(self.center, self.app.dispatcher)
         nb.on_page_close = self._on_page_close
         nb.on_page_changed = self._on_page_changed
         nb.on_tab_menu = self._on_tab_menu
