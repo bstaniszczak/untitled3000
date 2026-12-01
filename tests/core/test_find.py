@@ -269,3 +269,14 @@ def test_chunk_restart_keeps_empty_match_semantics(monkeypatch: pytest.MonkeyPat
     full = spans(find_all(text, q, limit=None))
     monkeypatch.setattr(find_mod, "_CHUNK", 3)
     assert spans(find_all(text, q, limit=None)) == full
+
+
+def test_speed_replace_all_plan_100k_on_crlf() -> None:
+    # the non-GUI part of Replace All (search + replacements) for 100 000 matches, CRLF text
+    text = "".join(f"row {i}: alpha = beta;\r\n" for i in range(100_000))
+    t0 = time.perf_counter()
+    pairs = replace_all(text, rx(r"alpha = (\w+);$"), r"gamma = \1;", eol="\r\n")
+    elapsed = time.perf_counter() - t0
+    assert len(pairs) == 100_000
+    assert pairs[-1][1] == "gamma = beta;"
+    assert elapsed < 10.0, f"{elapsed:.2f} s"

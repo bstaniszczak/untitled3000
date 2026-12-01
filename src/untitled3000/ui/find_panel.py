@@ -336,13 +336,12 @@ class FindPanel(wx.Panel):
         if not pairs:
             self._set_info("No results", error=True)
             return
-        view.BeginUndoAction()
-        try:
+        # one undo step; the language servers get all the changes in one message
+        with view.undo_group(), view.batched_text_changes():
             for m, rep in reversed(pairs):
-                view.SetTargetRange(m.start, m.end)
-                view.ReplaceTarget(rep)
-        finally:
-            view.EndUndoAction()
+                if rep != m.text:  # replacing a match with itself would only add undo work
+                    view.SetTargetRange(m.start, m.end)
+                    view.ReplaceTarget(rep)
         self._clear_highlights()
         self.matches = []
         self._set_info(f"Replaced {len(pairs)}")

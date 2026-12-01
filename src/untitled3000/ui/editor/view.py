@@ -40,8 +40,10 @@ _CLEAR_KEYS: tuple[tuple[int, int], ...] = (
 )
 
 ChangeListener = Callable[["EditorView"], None]
-# (view, line, UTF-8 byte column, deleted text, inserted text) — one Scintilla modification
-TextChangeListener = Callable[["EditorView", int, int, str, str], None]
+# (line, UTF-8 byte column, deleted text, inserted text) — one Scintilla modification
+TextEdit = tuple[int, int, str, str]
+# (view, modifications in the order they happened): one, or a batch (undo groups, Undo/Redo)
+TextChangeListener = Callable[["EditorView", list[TextEdit]], None]
 
 _UNDO_REDO = stc.STC_PERFORMED_UNDO | stc.STC_PERFORMED_REDO
 # Undo / Redo of an edit at more places than this (Replace All in a large file) leaves
@@ -116,6 +118,8 @@ class EditorView(stc.StyledTextCtrl):
         # menu (ui/editor_menu.py) instead of Scintilla's
         self.on_context_menu: Callable[[EditorView, wx.Point | None], None] | None = None
         self.on_text_changed: TextChangeListener | None = None  # LSP document sync
+        self._text_batch: list[TextEdit] | None = None  # see batched_text_changes
+        self._batch_depth = 0
         self.on_char_typed: Callable[[EditorView, int], None] | None = None  # completion triggers
         # a character about to be typed (EVT_CHAR, no key binding took the key): True = the
         # plugins consumed it, nothing is inserted (Plugin API on_text_input)
@@ -476,6 +480,26 @@ class EditorView(stc.StyledTextCtrl):
         finally:
             self.EndUndoAction()
 
+    @contextmanager
+    def batched_text_changes(self) -> Iterator[None]:
+        """Collect the modifications made inside and hand them to ``on_text_changed`` as one
+        list at the end (in order), instead of one call (and one thread hop to the language
+        servers) per modification. Nests; delivered when the outermost block ends.
+
+        Only around edits that nothing reads back before the block ends (no language server
+        request from inside: it would reach the server before the edits)."""
+        self._batch_depth += 1
+        if self._batch_depth == 1:
+            self._text_batch = []
+        try:
+            yield
+        finally:
+            self._batch_depth -= 1
+            if self._batch_depth == 0:
+                edits, self._text_batch = self._text_batch, None
+                if edits and self.on_text_changed is not None:
+                    self.on_text_changed(self, edits)
+
     def replace_all_text(self, new: str, *, minimal: bool = True) -> bool:
         """Make the text ``new`` in one undo step (save participants, ``View.set_text``).
 
@@ -493,7 +517,7 @@ class EditorView(stc.StyledTextCtrl):
         else:
             replacements = [(0, self.GetLength(), new)]
         x_offset = self.GetXOffset()
-        with self.undo_group():
+        with self.undo_group(), self.batched_text_changes():
             for start, end, text in reversed(replacements):
                 self.SetTargetRange(start, end)
                 self.ReplaceTarget(text)
@@ -512,9 +536,13 @@ class EditorView(stc.StyledTextCtrl):
             col = pos - self.PositionFromLine(line)
             text = evt.GetString()
             if evt.GetModificationType() & stc.STC_MOD_INSERTTEXT:
-                self.on_text_changed(self, line, col, "", text)
+                edit = (line, col, "", text)
             else:
-                self.on_text_changed(self, line, col, text, "")
+                edit = (line, col, text, "")
+            if self._text_batch is not None:
+                self._text_batch.append(edit)
+            else:
+                self.on_text_changed(self, [edit])
         if self._collect_changes is not None:
             mt = evt.GetModificationType()
             kind = "insert" if mt & stc.STC_MOD_INSERTTEXT else "delete"
@@ -552,13 +580,16 @@ class EditorView(stc.StyledTextCtrl):
 
         self._collect_changes = []
         try:
-            if redo:
-                self.Redo()
-            else:
-                self.Undo()
+            with self.batched_text_changes():
+                if redo:
+                    self.Redo()
+                else:
+                    self.Undo()
             changes = self._collect_changes
         finally:
             self._collect_changes = None
+        if len(changes) > 20 * MAX_RESTORED_SELECTIONS:
+            return  # far more places than would be restored: skip the work
         sels = selections_from_changes(changes)
         if 1 < len(sels) <= MAX_RESTORED_SELECTIONS:
             self.set_selections(sels, len(sels) - 1)

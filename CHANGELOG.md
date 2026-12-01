@@ -84,6 +84,9 @@ minor versions may still change settings, commands and the plugin API.
   undoing Replace All took seconds for a few thousand replacements (10 000: about 10 s,
   100 000: minutes with a frozen window); this part now takes milliseconds. An edit at
   more than 1000 places undoes to a single caret instead of a selection at every place.
+- **Replace All is about ten times faster in files a language server has open**
+  (10 000 replacements: 2.7 s → 0.2-0.5 s): every single change went to the language
+  servers in a message of its own; Replace All, Undo and Redo now send one batch.
 - **Find in Files on minified files.** A long line with many matches and one non-ASCII
   character (a minified script) took seconds to minutes to process (400 kB with 133 000
   matches: 45 s), and meanwhile language servers, git and the other background work

@@ -2,7 +2,8 @@
 
 * ``attach(view)`` opens the document on the project's servers when a server handles its
   syntax (not for untitled tabs, large files or with ``lsp.enabled`` off) and forwards every
-  modification (``EditorView.on_text_changed`` → ``manager.change``); ``detach`` closes it.
+  modification (``EditorView.on_text_changed`` → ``manager.change``; a batch from Undo /
+  Redo or Replace All → one ``manager.change_many``); ``detach`` closes it.
   The frame calls these on open / restore / save / syntax change / close / workspace free.
 * Diagnostics from the project's ``DiagnosticStore`` become squiggles + gutter markers
   (``ui/editor/decorations.py``), repainted per view shortly after a change. *Extra* stores
@@ -43,7 +44,7 @@ from untitled3000.ui.editor import decorations, tips
 
 if TYPE_CHECKING:
     from untitled3000.core.diagnostics import Diagnostic, DiagnosticStore
-    from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.editor.view import EditorView, TextEdit
     from untitled3000.ui.lsp.features import LspFeatures
     from untitled3000.ui.lsp.hub import LspHub, ProjectLsp
     from untitled3000.ui.main_frame import MainFrame
@@ -258,16 +259,20 @@ class LspBridge:
             else:
                 self.attach(view)
 
-    def _on_text_changed(self, view: EditorView, line: int, col: int, d: str, i: str) -> None:
+    def _on_text_changed(self, view: EditorView, edits: list[TextEdit]) -> None:
         doc: ViewDoc | None = view.lsp_doc
         if doc is not None:
-            doc.manager.change(doc.uri, line, col, d, i)
+            if len(edits) == 1:
+                doc.manager.change(doc.uri, *edits[0])
+            else:  # Undo / Redo, Replace All: one thread hop for all of them
+                doc.manager.change_many(doc.uri, edits)
             self.features.text_changed(view)
         uri = self._extra_uri(view)
         if uri is not None:
             for store in self.extra_stores:
                 if store.get(uri):
-                    store.shift(uri, Pos(line, col), d, i)  # squiggles stay on their keys
+                    for line, col, d, i in edits:  # squiggles stay on their keys
+                        store.shift(uri, Pos(line, col), d, i)
 
     def document_symbols(self, view: EditorView) -> concurrent.futures.Future[Any] | None:
         """Future of ``core.symbols.Symbol`` objects from the server, or None (no server)."""

@@ -417,6 +417,45 @@ def test_find_panel_incremental_next_all_and_replace(u3k) -> None:
     panel.close()
 
 
+def test_speed_replace_all_10k_is_one_quick_undo_step(u3k) -> None:
+    import time
+
+    import wx.stc as stc
+
+    view = u3k.new_file()
+    view.SetEOLMode(stc.STC_EOL_CRLF)
+    original = "".join(f"row {i}: alpha = beta;  \r\n" for i in range(10_000))
+    view.SetText(original)
+    view.EmptyUndoBuffer()
+    batches: list[int] = []
+    view.on_text_changed = lambda v, edits: batches.append(len(edits))  # LSP stand-in
+    panel = u3k.find_panel
+    u3k.run_command("find.show_replace")
+    panel.regex.SetValue(True)
+    panel.find_text.ChangeValue(r"alpha = (\w+);\s+$")  # trailing blanks, CRLF kept
+    panel.replace_text.ChangeValue(r"gamma = \1;")
+    t0 = time.perf_counter()
+    panel.replace_everything()
+    t_replace = time.perf_counter() - t0
+    expected = original.replace("alpha = beta;  ", "gamma = beta;")
+    assert view.GetText() == expected
+    assert batches == [20_000]  # one batch: delete + insert per match
+    t0 = time.perf_counter()
+    u3k.run_command("editor.undo")
+    t_undo = time.perf_counter() - t0
+    assert view.GetText() == original  # one undo step
+    assert view.GetSelections() == 1  # more places than are worth restoring
+    t0 = time.perf_counter()
+    u3k.run_command("editor.redo")
+    t_redo = time.perf_counter() - t0
+    assert view.GetText() == expected
+    view.on_text_changed = None
+    view.SetSavePoint()
+    panel.close()
+    # generous bounds (CI machines): measured ~0.2-0.3 s each on a desktop
+    assert max(t_replace, t_undo, t_redo) < 5.0, (t_replace, t_undo, t_redo)
+
+
 def test_find_under_caret(u3k) -> None:
     view = u3k.new_file()
     view.SetText("abc abcd abc\n")

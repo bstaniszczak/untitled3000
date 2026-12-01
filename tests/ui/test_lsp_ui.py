@@ -23,19 +23,26 @@ def _view(frame, tmp_path: Path, text: str, name: str = "a.py"):
 
 def test_text_change_hook_reports_line_byte_col_and_texts(u3k, tmp_path: Path) -> None:
     view = _view(u3k, tmp_path, "zażółć\nb = 2\n")
-    seen: list[tuple[int, int, str, str]] = []
-    view.on_text_changed = lambda v, line, col, deleted, inserted: seen.append(
-        (line, col, deleted, inserted)
-    )
+    calls: list[list[tuple[int, int, str, str]]] = []
+    view.on_text_changed = lambda v, edits: calls.append(list(edits))
     end_of_first = view.GetLineEndPosition(0)
     view.InsertText(end_of_first, "ę")
     view.DeleteRange(view.PositionFromLine(1), 1)
     view.Undo()
-    assert seen == [
-        (0, len("zażółć".encode()), "", "ę"),
-        (1, 0, "b", ""),
-        (1, 0, "", "b"),
+    assert calls == [
+        [(0, len("zażółć".encode()), "", "ę")],
+        [(1, 0, "b", "")],
+        [(1, 0, "", "b")],
     ]
+    # a batch (Replace All, replacing the whole text) and Undo / Redo: one call, in order
+    calls.clear()
+    with view.undo_group(), view.batched_text_changes():
+        view.InsertText(0, "x")
+        view.InsertText(view.PositionFromLine(1), "y")
+    assert calls == [[(0, 0, "", "x"), (1, 0, "", "y")]]
+    calls.clear()
+    view.undo_keeping_selections()
+    assert calls == [[(1, 0, "y", ""), (0, 0, "x", "")]]  # undone last to first
 
 
 def test_decorations_mark_ranges_and_gutter(u3k, tmp_path: Path) -> None:
