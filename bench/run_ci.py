@@ -48,6 +48,7 @@ SUITE: tuple[Bench, ...] = (
     Bench("startup", ("startup.py", "5"), 300),
     Bench("startup-session", ("startup.py", "3", "--session", "30"), 900),
     Bench("lsp-models", ("lsp_models.py",), 180),
+    Bench("big-files", ("big_files.py",), 300),
     Bench("goto-anything", ("goto_anything.py",), 300),
     Bench("keystroke-1mb", ("keystroke.py", "1"), 300),
     Bench("keystroke-5mb", ("keystroke.py", "5"), 600),
