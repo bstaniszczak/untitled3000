@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextlib
 import difflib
 import functools
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import wx
 import wx.aui as aui
@@ -28,9 +31,10 @@ from untitled3000.core.events import (
     SettingsChanged,
 )
 from untitled3000.core.keymap import Keymap, KeyResolver, format_keys, shortcut
-from untitled3000.core.paths import display_name, normalize_path
+from untitled3000.core.paths import display_name, normalize_path, path_key
+from untitled3000.core.pending_opens import OpenRequest, PendingOpens, merge
 from untitled3000.core.plugin_manifest import order_menus
-from untitled3000.core.reload import LineMap, ReloadAction, decide
+from untitled3000.core.reload import COARSE_MTIME_NS, LineMap, ReloadAction, decide, file_hash
 from untitled3000.core.session import ViewState
 from untitled3000.core.status_layout import fit_bar
 from untitled3000.core.syntax import detect_syntax
@@ -38,13 +42,14 @@ from untitled3000.core.textfile import (
     BinaryFileError,
     LoadedText,
     TextFormat,
+    encoding_title,
     read_text_file,
     read_text_file_as,
     write_text_file,
 )
 from untitled3000.core.textpos import Pos
 from untitled3000.core.undo_journal import JournalSnapshot
-from untitled3000.core.watch import Deleted, WatchEvent
+from untitled3000.core.watch import Changed, Created, Deleted, WatchEvent
 from untitled3000.ui import diffview
 from untitled3000.ui.app import Application
 from untitled3000.ui.editor.page import EditorPage
@@ -92,6 +97,20 @@ REVIEW_SEPARATOR = "  ·  "  # between the git branch and the pull / merge reque
 
 # a polite status notice waits this long after another message before replacing it
 POLITE_WAIT_S = 3.0
+# a save while closing waits at most this long for a background save of the same tab
+WRITE_WAIT_S = 30.0
+
+
+@dataclass(eq=False, slots=True)
+class _WriteSlot:
+    """A background write of one buffer (D-19: one at a time per buffer). A save asked for
+    meanwhile is ``queued`` (the newest one wins) and runs with the text of that moment
+    when this one ends; ``stale``: a sync save (closing) wrote after it, its result is
+    not applied."""
+
+    future: concurrent.futures.Future[Any] | None = None
+    queued: tuple[Path, str] | None = None  # (target, note)
+    stale: bool = False
 
 
 def _stat_only(path: Path) -> LoadedText:
@@ -107,13 +126,14 @@ class MainFrame(wx.Frame):
         self.resolver = KeyResolver(app.keymap)
         self.palette: Any = None
         self.closed_paths: list[Path] = []
-        self._loading: set[Path] = set()
+        self._loading = PendingOpens()  # path key -> open requests while it is read
         self._menu_ids: dict[int, str] = {}
         self._status_timer: wx.CallLater | None = None
         self._status_set_at = 0.0  # time.monotonic() of the last status message
         self._status_action: tuple[str, Callable[[], object]] | None = None  # clickable message
         self._closing = False
         self._save_runs: dict[int, SaveRun] = {}  # buffer id -> save participants running
+        self._writes: dict[int, _WriteSlot] = {}  # buffer id -> its background write
         self._close_deadline: float | None = None  # time.monotonic(): saves while closing
         self._bulk = False  # True while adding/removing many tabs at once
         self._preview_view: EditorView | None = None  # Goto Anything preview tab
@@ -132,7 +152,7 @@ class MainFrame(wx.Frame):
         # Each workspace (project) owns its own notebook; switching projects swaps notebooks
         # (O(1), keeps tab groups/splits per project) instead of moving pages around.
         self.notebook = self._create_notebook()
-        self.find_panel = FindPanel(self.center, self.active_view, app.theme)
+        self.find_panel = FindPanel(self.center, self.active_view, app.theme, app.dispatcher)
         self.find_panel.Hide()
         self._csizer = csizer = wx.BoxSizer(wx.VERTICAL)
         csizer.Add(self.notebook, 1, wx.EXPAND)
@@ -599,16 +619,17 @@ class MainFrame(wx.Frame):
         if placeholder is not None:  # a restored tab not built yet
             self.lazy.open(placeholder, focus=focus, select=select, then=then)
             return
-        if path in self._loading:
-            return
-        self._loading.add(path)
+        key = path_key(path)
+        request = OpenRequest(focus=focus, select=select, preview=preview, then=then)
+        if not self._loading.add(key, request):
+            return  # being read: that read opens it for this request too (D-24)
         self.set_status_message(f"Opening {path.name}…", timeout=0)
         # a plugin's preview-only file (API 1.3.0): never read into the editor
         previews = getattr(self.app, "previews", None)
         only = previews.preview_only_for(path, self.project_root) if previews else None
 
         def done(loaded: LoadedText | None) -> None:
-            self._loading.discard(path)
+            merged = self._loading.pop(key) or merge([request])
             if not self:
                 return
             self.set_status_message("")
@@ -618,15 +639,15 @@ class MainFrame(wx.Frame):
             self._finish_open(
                 path,
                 loaded,
-                focus=focus,
-                select=select,
-                then=then,
-                preview=preview,
+                focus=merged.focus,
+                select=merged.select,
+                then=merged.then,
+                preview=merged.preview,
                 preview_only=only,
             )
 
         def failed(exc: BaseException) -> None:
-            self._loading.discard(path)
+            self._loading.pop(key)
             if isinstance(exc, BinaryFileError):
                 self.show_error(f"{path.name} looks like a binary file — not opened")
             elif isinstance(exc, FileNotFoundError):
@@ -699,8 +720,11 @@ class MainFrame(wx.Frame):
             self.set_status_message(
                 f"{path.name}: mixed line endings (new lines use {loaded.fmt.eol_name})"
             )
+        if loaded.lossy:
+            self._tell_lossy(view)
         self.app.watcher.watch_file(path, mtime_ns=loaded.mtime_ns, size=loaded.size)
         buffer.disk_mtime_ns, buffer.disk_size = loaded.mtime_ns, loaded.size
+        self._recheck_fresh_load(view, loaded)
         if preview_only is not None:
             view.SetReadOnly(True)
             self.app.bus.emit(BufferOpened(view.buffer.id, str(path)))
@@ -897,11 +921,7 @@ class MainFrame(wx.Frame):
         self.notebook.Freeze()
         try:
             for view in self.views():
-                if view.buffer.path is not None:
-                    self.app.watcher.unwatch_file(view.buffer.path)
-                self.lsp.detach(view)
-                self.git.detach(view)
-                self.debug.detach(view)
+                self._teardown_view(view)
                 view.SetSavePoint()
             self.notebook.DeleteAllPages()
         finally:
@@ -963,6 +983,8 @@ class MainFrame(wx.Frame):
             empty.Destroy()
         else:  # pragma: no cover - callers park before resuming
             self.workspace.adopt_orphan_notebook(empty)
+        if ws.stale_keys:  # settings / theme changed while it was parked
+            self._catch_up(ws)
         for page in self.pages():  # tab titles may have changed (reload, conflict) while parked
             self._update_tab(page.view)
         if ws.layout != self.panes.save():
@@ -982,15 +1004,23 @@ class MainFrame(wx.Frame):
             view.SetFocus()
         self.app.watcher.poll_all_now()
 
+    def _catch_up(self, ws: Any) -> None:
+        """Apply the settings and theme changes a parked workspace missed (its pages,
+        tab bar and file tree) — cheaper than configuring hidden tabs at every change."""
+        keys, ws.stale_keys = ws.stale_keys, set()
+        for page in self.pages():
+            page.configure(self.app.settings, self.app.theme)
+        if ws.sidebar is not None:
+            if "theme" in keys:
+                ws.sidebar.apply_theme(self.app.theme)
+            if keys & {"files.tree_ignored", "files.show_hidden"}:
+                ws.sidebar.refresh_all()
+
     def discard_workspace(self, ws: Any) -> None:
         """Free a parked workspace that fell out of the warm set (its session is on disk)."""
         self.opener.unwatch_config(ws.root)
         for page in ws.pages:
-            if page.view.buffer.path is not None:
-                self.app.watcher.unwatch_file(page.view.buffer.path)
-            self.lsp.detach(page.view)  # its project's servers stop with the last document
-            self.git.detach(page.view)
-            self.debug.detach(page.view)
+            self._teardown_view(page.view)  # its project's servers stop with the last document
             page.view.SetSavePoint()
         ws.notebook.Destroy()  # destroys its pages
         if ws.sidebar is not None:
@@ -1255,6 +1285,13 @@ class MainFrame(wx.Frame):
                 return False
             path = chosen
         target = normalize_path(path)
+        if view.buffer.lossy and not self._confirm_lossy_save(view):
+            return False
+        replaces = None
+        if target != view.buffer.path:  # Save As onto a file open in another tab (D-22)
+            replaces = self._tab_of_path(target, besides=view)
+            if replaces is not None and not self._confirm_replace_tab(replaces, target):
+                return False
         if view.buffer.conflict and target == view.buffer.path:
             answer = wx.MessageBox(
                 f"{target.name} was changed on disk after you started editing.\n\n"
@@ -1277,7 +1314,7 @@ class MainFrame(wx.Frame):
             skipped = run.skipped if run is not None else []
             notes.append(self._apply_participants(view, before, counter, text, skipped))
             if not sync:
-                self._write_view(view, target, note=notes[0])
+                self._write_view(view, target, note=notes[0], replaces=replaces)
 
         syntax = view.buffer.syntax
         if syntax == "plain" and target != view.buffer.path:  # first save as .py …
@@ -1292,13 +1329,14 @@ class MainFrame(wx.Frame):
             syntax=syntax,
         )
         if run is None:  # no participant applies: the plain save, no extra work
-            return self._write_view(view, target, sync=sync)
+            return self._write_view(view, target, sync=sync, replaces=replaces)
         before = view.get_text()  # the snapshot the participants work on
         if sync:
             self._run_participants_blocking(run, before)
             if not view:
                 return False
-            return self._write_view(view, target, sync=True, note=notes[0] if notes else "")
+            note = notes[0] if notes else ""
+            return self._write_view(view, target, sync=True, note=note, replaces=replaces)
         self._save_runs[bid] = run
         run.start(before)
         if not run.done:
@@ -1347,10 +1385,99 @@ class MainFrame(wx.Frame):
             view.replace_all_text(match_line_endings(before, text))
         return "; ".join(parts)
 
+    def _tell_lossy(self, view: EditorView) -> None:
+        """The status bar note of a file loaded with replaced bytes (click: Reopen with
+        Encoding…)."""
+        b = view.buffer
+        hint = ""
+        if b.suggested_encodings:
+            hint = f" ({encoding_title(b.suggested_encodings[0])} reads it without errors)"
+        self.set_status_action(
+            f"⚠ {b.display_name}: bytes not valid {b.fmt.encoding_label} show as \ufffd; "
+            f"click to reopen with another encoding{hint}",
+            lambda: self._reopen_with_encoding(view),
+            timeout=30,
+        )
+
+    def _reopen_with_encoding(self, view: EditorView) -> None:
+        if view and self.page_index(view) >= 0:
+            self.focus_view(view)
+            self.run_command("file.reopen_with_encoding")
+
+    def _confirm_lossy_save(self, view: EditorView) -> bool:
+        """Saving would write U+FFFD for bytes the load could not decode: ask (D-3)."""
+        from untitled3000.ui import dialogs
+
+        b = view.buffer
+        hint = encoding_title(b.suggested_encodings[0]) if b.suggested_encodings else ""
+        answer = dialogs.ask_save_lossy(self, b.display_name, b.fmt.encoding_label, hint)
+        if answer == "reopen":
+            self._reopen_with_encoding(view)
+        return answer == "save"
+
+    def _tab_of_path(
+        self, path: Path, *, besides: EditorView
+    ) -> EditorView | TabPlaceholder | None:
+        """Another tab of ``path`` in this window: a view, or a restored tab not built yet
+        (one holding unsaved hot-exit text is built first, so it can be asked about)."""
+        ph = self.lazy.find(path)
+        if ph is not None:
+            page = self.lazy.realize_if_dirty(ph)
+            if isinstance(page, TabPlaceholder):
+                return page
+        other = self.find_view(path)
+        return other if other is not None and other is not besides else None
+
+    def _confirm_replace_tab(self, other: EditorView | TabPlaceholder, target: Path) -> bool:
+        from untitled3000.ui import dialogs
+
+        dirty = isinstance(other, EditorView) and other.dirty
+        loss = ", discarding its unsaved changes" if dirty else ""
+        return dialogs.confirm(
+            self,
+            f"{target.name} is already open in another tab.\n\n"
+            f"Saving here replaces the file and closes that tab{loss}.\n\n{target}",
+            action="Replace",
+        )
+
+    def _close_replaced(self, other: EditorView | TabPlaceholder) -> None:
+        """Close the other tab of a file that a Save As has just replaced (no questions:
+        the user agreed to replace it)."""
+        if isinstance(other, TabPlaceholder):
+            if other:
+                self.lazy.close(other)
+            return
+        if other and self.page_index(other) >= 0:
+            other.SetSavePoint()  # its edits were given up when the user chose Replace
+            self.close_view(other)
+
     def _write_view(
-        self, view: EditorView, target: Path, *, sync: bool = False, note: str = ""
+        self,
+        view: EditorView,
+        target: Path,
+        *,
+        sync: bool = False,
+        note: str = "",
+        replaces: EditorView | TabPlaceholder | None = None,
     ) -> bool:
-        """Write the view's current text to ``target`` (the second half of :meth:`save_view`)."""
+        """Write the view's current text to ``target`` (the second half of :meth:`save_view`).
+
+        One write per buffer at a time: a save while one is in flight is queued and written
+        (with the text of that moment) when it ends, so writes land in order and a slower
+        older write never replaces newer text on disk. A ``sync`` save waits for it first.
+        ``replaces``: another tab of ``target`` (Save As onto it), closed once written."""
+        bid = view.buffer.id
+        busy = self._writes.get(bid)
+        if busy is not None:
+            if not sync:
+                busy.queued = (target, note)
+                self.set_status_message(f"Saving {target.name}…", timeout=0)
+                return True
+            if busy.future is not None:  # closing: the GUI waits for this save anyway
+                with contextlib.suppress(Exception):
+                    busy.future.result(timeout=WRITE_WAIT_S)
+            busy.stale, busy.queued = True, None
+            del self._writes[bid]
         text = view.get_text()
         snapshot = view.change_counter
         fmt = view.buffer.fmt
@@ -1358,11 +1485,24 @@ class MainFrame(wx.Frame):
         watcher = self.app.watcher
         old_path = view.buffer.path
         watcher.begin_write(target)  # our own write must not look like an external change
+        slot = _WriteSlot()
+
+        def end_slot() -> tuple[Path, str] | None:
+            """This write is over: free the buffer's slot; the save queued meanwhile."""
+            if self._writes.get(bid) is slot:
+                del self._writes[bid]
+            return slot.queued
 
         def finished(st: Any) -> None:
+            queued = end_slot()
+            if slot.stale:  # a sync save wrote after this one: its state is the newer one
+                watcher.cancel_write(target)
+                return
             watcher.expect_write(target, st.st_mtime_ns, st.st_size)
             if not view:
                 return
+            if replaces is not None:  # before the watch / language server move to target
+                self._close_replaced(replaces)
             old_syntax = view.buffer.syntax
             view.buffer.mark_saved(target, st.st_mtime_ns, st.st_size)
             view.buffer.conflict = False
@@ -1394,9 +1534,14 @@ class MainFrame(wx.Frame):
             diffview.file_saved(self, target)
             self.debug.saved(view, old_path)
             self.app.on_file_saved(target)
+            if queued is not None:  # saved again while this write ran: the newest text
+                self._write_view(view, queued[0], note=queued[1])
 
         def failed(exc: BaseException) -> None:
+            queued = end_slot()
             watcher.cancel_write(target)
+            if slot.stale:
+                return
             if isinstance(exc, UnicodeEncodeError):
                 self.show_error(
                     f"Cannot save {target.name} as {fmt.encoding_label}: "
@@ -1404,6 +1549,8 @@ class MainFrame(wx.Frame):
                 )
             else:
                 self.show_error(f"Cannot save {target}: {exc}")
+            if queued is not None and view:
+                self._write_view(view, queued[0], note=queued[1])
 
         if sync:
             try:
@@ -1419,7 +1566,10 @@ class MainFrame(wx.Frame):
                 None, functools.partial(write_text_file, target, text, fmt, atomic=atomic)
             )
 
-        run_async(self.app.runtime, self.app.dispatcher, write(), on_done=finished, on_error=failed)
+        self._writes[bid] = slot
+        slot.future = run_async(
+            self.app.runtime, self.app.dispatcher, write(), on_done=finished, on_error=failed
+        )
         return True
 
     def _apply_save_edits(self, view: EditorView) -> None:
@@ -1456,18 +1606,25 @@ class MainFrame(wx.Frame):
             return False
         idx = self.page_index(view)
         if view.buffer.path is not None:
-            self.app.watcher.unwatch_file(view.buffer.path)
             self.closed_paths.append(view.buffer.path)
             del self.closed_paths[:-50]
+        self._teardown_view(view)
+        if idx >= 0:
+            self.notebook.DeletePage(idx)
+        self._update_status()
+        return True
+
+    def _teardown_view(self, view: EditorView) -> None:
+        """What every tab goes through before its page is destroyed — closed by the user,
+        dropped by a project switch (``close_all_silently``) or freed with a parked
+        workspace (``discard_workspace``): plugins see ``BufferClosed`` each time."""
+        if view.buffer.path is not None:
+            self.app.watcher.unwatch_file(view.buffer.path)
         self.app.bus.emit(BufferClosed(view.buffer.id, str(view.buffer.path or "")))
         self.symbols.forget(view)
         self.lsp.detach(view)
         self.git.detach(view)
         self.debug.detach(view)
-        if idx >= 0:
-            self.notebook.DeletePage(idx)
-        self._update_status()
-        return True
 
     def close_all(self) -> bool:
         self.lazy.realize_dirty()
@@ -1491,19 +1648,82 @@ class MainFrame(wx.Frame):
     def _confirm_discard(self, views: list[EditorView], *, verb: str = "Save changes to") -> bool:
         """Ask Save / Don't save / Cancel once for all ``views``. True = proceed (all saved,
         or the user chose not to save); a cancelled Save As stops at that file."""
+        return self._resolve_unsaved(views, verb=verb) != "cancel"
+
+    def _resolve_unsaved(
+        self, views: list[EditorView], *, verb: str = "Save changes to"
+    ) -> Literal["saved", "discarded", "cancel"]:
+        """:meth:`_confirm_discard`, telling apart what the user chose."""
         from untitled3000.ui import dialogs
 
         answer = dialogs.ask_save_changes(self, [v.buffer.display_name for v in views], verb=verb)
         if answer == "cancel":
-            return False
+            return "cancel"
         if answer == "save":
             # one deadline for the save participants of all these files
             budget = self.app.plugins.save_limits().close_budget_s
             self._close_deadline = time.monotonic() + budget
             try:
-                return all(self.save_view(v, sync=True, reason="close") for v in views)
+                ok = all(self.save_view(v, sync=True, reason="close") for v in views)
             finally:
                 self._close_deadline = None
+            return "saved" if ok else "cancel"
+        return "discarded"
+
+    @property
+    def closing(self) -> bool:
+        """The window is closing (its close was confirmed)."""
+        return self._closing
+
+    def _keep_unsaved_for_close(self, evt: wx.CloseEvent) -> bool:
+        """Before the window closes: make sure no unsaved change is lost silently. False =
+        the user cancelled (the close is vetoed).
+
+        Hot exit: the shown project is saved in the session; if that fails, or a parked
+        project's session could not be saved, their modified tabs are asked about (D-21).
+        No hot exit (``session.hot_exit`` off, ``--new-instance``): every modified tab is
+        asked about — the parked projects' too — and "Don't Save" drops the changes from
+        the sessions as well, so they do not come back on the next start (D-20)."""
+        ws = self.workspace
+        ws.finish_saves()  # a project switched away from just before: its save is done
+        if ws.hot_exit():
+            error = ws.try_save_sync()
+            at_risk = ws.unsaved_parked(all_dirty=False)
+            shown: list[EditorView] = []
+            if error is not None:
+                self.lazy.realize_dirty()
+                shown = [
+                    v
+                    for v in self.views()
+                    if v.dirty or (v.buffer.is_untitled and v.GetLength() > 0)
+                ]
+            views = shown + [v for _w, v in at_risk]
+            if not views or not evt.CanVeto():
+                return True
+            reason = (
+                f"The session could not be saved ({error})"
+                if error
+                else ("The session of a project in the background could not be saved")
+            )
+            return (
+                self._resolve_unsaved(
+                    views, verb=f"{reason}: unsaved changes would be lost.\n\nSave changes to"
+                )
+                != "cancel"
+            )
+        self.lazy.realize_dirty()
+        shown = [v for v in self.views() if v.dirty]
+        parked = ws.unsaved_parked(all_dirty=True)
+        dirty = shown + [v for _w, v in parked]
+        discard: frozenset[str] = frozenset()
+        if dirty and evt.CanVeto():
+            answer = self._resolve_unsaved(dirty)
+            if answer == "cancel":
+                return False
+            if answer == "discarded":
+                discard = frozenset(v.buffer.session_id for v in shown)
+                ws.forget_parked(parked)
+        ws.save_sync(discard)  # remember tabs/carets even without hot exit
         return True
 
     def _on_page_close(self, page: wx.Window) -> None:
@@ -1540,19 +1760,9 @@ class MainFrame(wx.Frame):
             if not dialogs.confirm(self, text, action="Close"):
                 evt.Veto()
                 return
-        hot_exit = bool(self.app.settings.get("session.hot_exit", True))
-        if hot_exit:
-            # hot exit: unsaved tabs survive in the session, no prompt
-            if not self.workspace.save_sync() and evt.CanVeto():
-                evt.Veto()
-                return
-        else:
-            self.lazy.realize_dirty()
-            dirty = [v for v in self.views() if v.dirty]
-            if dirty and evt.CanVeto() and not self._confirm_discard(dirty):
-                evt.Veto()
-                return
-            self.workspace.save_sync()  # remember tabs/carets even without hot exit
+        if not self._keep_unsaved_for_close(evt):
+            evt.Veto()
+            return
         self.layout_keeper.save_now()
         self.layout_keeper.stop()
         self.app.remember_window(self)
@@ -1593,6 +1803,8 @@ class MainFrame(wx.Frame):
             title += " (deleted)"
         elif b.conflict:
             title += " (changed on disk)"
+        if b.lossy:
+            title += " (decoding errors)"
         if self.notebook.GetPageText(idx) != title:  # SetPageText re-lays out the tab bar
             self.notebook.SetPageText(idx, title)
         tip = str(view.buffer.path) if view.buffer.path else view.buffer.display_name
@@ -1718,10 +1930,17 @@ class MainFrame(wx.Frame):
         menu.Destroy()
 
     def reload_view(
-        self, view: EditorView, *, encoding: str | None = None, confirm: bool = True
+        self,
+        view: EditorView,
+        *,
+        encoding: str | None = None,
+        confirm: bool = True,
+        silent: bool = False,
     ) -> None:
         """Re-read the file from disk (optionally with a forced encoding), keeping the caret
-        line/column and scroll position."""
+        line/column and scroll position. ``silent``: the watcher's reload of a clean buffer —
+        text typed while the file was being read is never replaced; the read goes to the
+        conflict bar instead (D-4)."""
         path = view.buffer.path
         if path is None:
             return
@@ -1754,8 +1973,13 @@ class MainFrame(wx.Frame):
         async def read() -> LoadedText:
             return await asyncio.get_running_loop().run_in_executor(None, reader)
 
+        counter = view.change_counter
+
         def done(loaded: LoadedText) -> None:
             if not view:
+                return
+            if silent and view.change_counter != counter and view.dirty:
+                self._show_conflict(view, loaded.mtime_ns, loaded.size)
                 return
             # Map every caret/anchor and the scroll position through a line diff so they stay
             # on the "same" lines even when lines were inserted/removed above them.
@@ -1776,10 +2000,13 @@ class MainFrame(wx.Frame):
             view.buffer.deleted_on_disk = False
             self._page_of(view).hide_conflict()
             self.app.watcher.acknowledge(path, loaded.mtime_ns, loaded.size)
+            self._recheck_fresh_load(view, loaded)
             self.configure_view(view)
             self._update_tab(view)
             self._update_status()
             self.set_status_message(f"Reloaded {path.name} ({loaded.fmt.encoding_label})")
+            if loaded.lossy:
+                self._tell_lossy(view)
 
         def failed(exc: BaseException) -> None:
             self.show_error(f"Cannot reload {path}: {exc}")
@@ -1824,6 +2051,12 @@ class MainFrame(wx.Frame):
                 )
             return
         action = decide(view.dirty, b.disk_mtime_ns, b.disk_size, ev)
+        self._apply_disk_action(view, ev, action)
+
+    def _apply_disk_action(
+        self, view: EditorView, ev: Changed | Created, action: ReloadAction
+    ) -> None:
+        b = view.buffer
         if action == ReloadAction.NONE:
             if b.deleted_on_disk:
                 b.deleted_on_disk = False
@@ -1831,18 +2064,55 @@ class MainFrame(wx.Frame):
             return
         if action == ReloadAction.RELOAD:
             # keep the buffer's encoding (it may have been chosen with Reopen with Encoding)
-            self.reload_view(view, encoding=b.fmt.encoding, confirm=False)
+            self.reload_view(view, encoding=b.fmt.encoding, confirm=False, silent=True)
             return
         # CONFLICT: unsaved edits + the file changed → let the user decide, never overwrite
+        self._show_conflict(view, ev.mtime_ns, ev.size)
+
+    def _show_conflict(self, view: EditorView, mtime_ns: int, size: int) -> None:
+        """The file changed on disk while the buffer has unsaved edits: the conflict bar."""
+        b = view.buffer
         b.conflict = True
-        b.disk_mtime_ns, b.disk_size = ev.mtime_ns, ev.size  # don't re-prompt for this state
+        b.disk_mtime_ns, b.disk_size = mtime_ns, size  # don't re-prompt for this state
+        b.disk_digest = None
         page = self._page_of(view)
         bar = page.conflict_bar
         bar.on_reload = lambda: self.reload_view(view, encoding=b.fmt.encoding, confirm=False)
         bar.on_keep = lambda: self._keep_mine(view)
         bar.on_diff = lambda: self.show_disk_diff(view)
-        page.show_conflict(f"{ev.path.name} changed on disk, and you have unsaved changes.")
+        name = b.path.name if b.path is not None else b.display_name
+        page.show_conflict(f"{name} changed on disk, and you have unsaved changes.")
         self._update_tab(view)
+
+    def _recheck_fresh_load(self, view: EditorView, loaded: LoadedText) -> None:
+        """A file read within one coarse mtime tick of its last change (FAT/exFAT: 2 s) may
+        be rewritten with the same size and mtime, unseen by the watcher: once the tick is
+        over, compare the content hash of the disk file with the loaded bytes (D-34)."""
+        path, digest = view.buffer.path, loaded.digest
+        if path is None or digest is None:
+            return
+
+        async def check() -> bytes:
+            await asyncio.sleep(COARSE_MTIME_NS / 1e9 + 0.1)
+            return await asyncio.get_running_loop().run_in_executor(None, file_hash, path)
+
+        def done(disk_hash: bytes) -> None:
+            if not self or not view:
+                return
+            b = view.buffer
+            if b.path != path or b.disk_digest is not digest:
+                return  # saved, reloaded or in conflict meanwhile: that state is newer
+            ev = Changed(path, loaded.mtime_ns, loaded.size)
+            action = decide(
+                view.dirty, b.disk_mtime_ns, b.disk_size, ev, known_hash=digest, disk_hash=disk_hash
+            )
+            b.disk_digest = None  # checked: from now on (mtime, size) tells changes apart
+            self._apply_disk_action(view, ev, action)
+
+        def failed(_exc: BaseException) -> None:
+            pass  # gone or unreadable: the watcher reports that on its own
+
+        run_async(self.app.runtime, self.app.dispatcher, check(), on_done=done, on_error=failed)
 
     def _keep_mine(self, view: EditorView) -> None:
         view.buffer.conflict = False  # saving now overwrites the disk version on purpose
@@ -1915,7 +2185,7 @@ class MainFrame(wx.Frame):
             SB_POSITION: f"Line {line}, Column {col}",
             SB_SELECTION: sel,
             SB_INDENT: indent,
-            SB_ENCODING: b.fmt.encoding_label,
+            SB_ENCODING: b.fmt.encoding_label + (" ⚠" if b.lossy else ""),
             SB_EOL: b.fmt.eol_name,
             SB_SYNTAX: _syntax_name(b.syntax) + (" (large file)" if view.is_large() else ""),
         }
@@ -2014,6 +2284,8 @@ class MainFrame(wx.Frame):
     def _on_settings_changed(self, evt: SettingsChanged) -> None:
         for page in self.pages():
             page.configure(self.app.settings, self.app.theme)
+        for ws in self.workspace.warm.values():  # parked: configured when shown again
+            ws.stale_keys |= evt.keys
         if "theme" in evt.keys:
             self.apply_chrome_theme()
         if self.sidebar is not None and evt.keys & {"files.tree_ignored", "files.show_hidden"}:

@@ -253,7 +253,7 @@ def _run_shell_command_job(ctx: CommandContext, *, install: bool) -> None:
 @commands.command("app.install_shell_command", title="Application: Install 'u3k' Command in PATH")
 def install_shell_command(ctx: CommandContext) -> None:
     """Make ``u3k`` available in terminals (PowerShell, cmd, bash, zsh): ``u3k .`` opens the
-    current folder, ``u3k file.py`` a file, in a new editor window. Windows: writes
+    current folder, ``u3k file.py`` a file, in the running editor (or a new one). Windows: writes
     ``u3k.cmd`` into ``%LOCALAPPDATA%\\Untitled3000\\bin`` and adds that folder to your user
     PATH (nothing to do when Setup's task *Add the u3k command to PATH* already did).
     Linux / macOS: writes ``~/.local/bin/u3k`` (the AppImage, the app's program, or this

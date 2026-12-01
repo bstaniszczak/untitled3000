@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 from dataclasses import replace
 from pathlib import Path
 
@@ -146,10 +147,16 @@ def save_with_encoding(
     is_enabled=lambda c: c.view is not None and c.view.buffer.path is not None,
 )
 def reopen_with_encoding(ctx: CommandContext, encoding: str | None = None) -> None:
-    """Reload the file from disk decoded with a chosen encoding."""
+    """Reload the file from disk decoded with a chosen encoding. After a load with
+    decoding errors, the encodings that read the file without errors are marked."""
     view = ctx.view
     if encoding is None:
-        items = [QuickItem(label, "", codec) for label, codec, b in ENCODINGS if not b]
+        clean = set(view.buffer.suggested_encodings)
+
+        def hint(codec: str) -> str:
+            return "reads without errors" if codecs.lookup(codec).name in clean else ""
+
+        items = [QuickItem(label, hint(codec), codec) for label, codec, b in ENCODINGS if not b]
         items.insert(1, QuickItem("UTF-16 LE", "", "utf-16-le"))
 
         def picked(item: QuickItem) -> None:

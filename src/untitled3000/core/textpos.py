@@ -111,6 +111,15 @@ def to_offset(lines: LineLookup, pos: Pos) -> int:
     return min(lines.line_start(pos.line) + pos.col, end)
 
 
+def char_offset(lines: LineLookup, pos: Pos) -> int:
+    """:func:`to_offset`, moved back to the first byte of a multi-byte character the column
+    falls inside — when ``lines`` can tell (a ``char_start(offset)`` method: :class:`LineIndex`,
+    the editor view). A server's column must never split a character."""
+    off = to_offset(lines, pos)
+    snap = getattr(lines, "char_start", None)
+    return snap(off) if snap is not None else off
+
+
 class LineIndex:
     """Line starts of a text in UTF-8 bytes; implements :class:`LineLookup`.
 
@@ -155,12 +164,14 @@ class LineIndex:
     def offset(self, pos: Pos) -> int:
         """Like :func:`to_offset`, and a column inside a multi-byte character is moved back to
         that character's first byte."""
-        off = to_offset(self, pos)
+        return self.char_start(to_offset(self, pos))
+
+    def char_start(self, offset: int) -> int:
+        """``offset``, moved back to the first byte of the character it falls inside."""
         data = self._data
-        start = self._starts[min(pos.line, len(self._starts) - 1)]
-        while off > start and off < len(data) and (data[off] & 0xC0) == 0x80:
-            off -= 1
-        return off
+        while 0 < offset < len(data) and (data[offset] & 0xC0) == 0x80:
+            offset -= 1
+        return offset
 
     def position(self, offset: int) -> Pos:
         """Inverse of :meth:`offset` (offsets are clamped into the text)."""

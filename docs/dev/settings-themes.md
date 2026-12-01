@@ -212,6 +212,11 @@ CRLF / BOM), then `ui/plugins/host_services.write_setting` applies the layer it 
 
 Inserted lines copy the siblings' indentation, CRLF files stay CRLF, the file's
 trailing-comma style is kept. App-owned files keep using `jsonstore` / `jsonc.dumps`.
+Files the user owns (`settings.jsonc`, the importer's targets) are written with
+`jsonstore.atomic_write_bytes(..., user_file=True)`: a symlinked file (a dotfiles repo) stays
+a link to the rewritten target and keeps its permission bits. App state without
+`user_file` is private (`0o600`) and replaces whatever is at the path
+(`core/safe_write.py`: unique temp file created with `O_EXCL`, removed on every failure).
 
 ## Importing settings from other editors (`core/importers/`)
 

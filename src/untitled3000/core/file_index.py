@@ -35,7 +35,7 @@ from pathlib import Path
 
 from untitled3000.core import bundled, programs
 from untitled3000.core.ignore import IgnoreRules
-from untitled3000.services.process import iter_lines, running
+from untitled3000.services.process import iter_lines, read_capped, running
 
 log = logging.getLogger(__name__)
 
@@ -162,7 +162,7 @@ async def list_files_rg(
     out: list[str] = []
     async with running(rg_files_argv(rg, rules, subdir), cwd=root) as proc:
         assert proc.stdout is not None and proc.stderr is not None
-        err_task = asyncio.ensure_future(proc.stderr.read(1 << 16))
+        err_task = asyncio.ensure_future(read_capped(proc.stderr, 1 << 16))
         try:
             async for raw in iter_lines(proc.stdout):
                 batch = [_norm_rel(decode_path(b)) for b in raw if b]

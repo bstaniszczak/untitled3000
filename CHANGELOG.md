@@ -41,6 +41,156 @@ minor versions may still change settings, commands and the plugin API.
   in PATH**) and `app.uninstall_shell_command` (**Application: Uninstall 'u3k' Command from
   PATH**) write / remove the launcher (`%LOCALAPPDATA%\Untitled3000\bin` on the user PATH,
   or `~/.local/bin/u3k`). The Python package also installs a `u3k` script.
+- **`--new-instance`** command-line flag: start a separate editor even when one is running.
+  It opens only what it is given and does not use the session (no restore of the last
+  project, no hot exit: modified tabs are asked about on closing).
+
+### Changed
+- **One editor at a time** (behaviour change): starting the editor while it is already
+  running (`u3k .`, double-clicking a file, the Start menu) no longer opens a second window —
+  the files and folders open in the running editor (a folder becomes its project, the
+  current one is parked) and its window comes to the front. If the running editor does not
+  answer within a few seconds, a separate editor without the session opens instead. Per
+  user and data folder (`U3K_HOME`): Windows uses a named pipe only the current user can
+  open, Linux / macOS a Unix socket in a private folder. The hand-over message is a
+  versioned contract: one JSON line `{"v": 1, "cwd": …, "args": [absolute paths],
+  "flags": {}}`, answered by `{"v": 1, "ok": …}`. The `u3k` launchers' comment now says
+  "opens files and folders in the editor (the running one, if any)".
+
+### Fixed
+- Two running editors no longer destroy each other's unsaved (hot-exit) text: buffer files
+  are named by a random id and the session deletes only files it wrote or loaded.
+- A hot-exit buffer that is not valid UTF-8 no longer keeps the project from opening at every
+  start: it is restored (undecodable bytes replaced) and the original kept as `<id>.txt.bak`.
+- Changing only the encoding, BOM or line endings of a modified tab survives a restart.
+- Without hot exit, *Don't Save* really discards the changes (they came back on the next
+  start), and the modified tabs of projects in the background are asked about too.
+- A session that cannot be saved (disk full) no longer makes the window impossible to close:
+  you are asked about the unsaved tabs. A project switched away from whose session could not
+  be saved stays open in the background instead of losing its unsaved text.
+- Plugins are told about tabs closed with a project freed from the background
+  (`BufferClosed` / `file_closed`).
+- Projects parked in the background pick up settings and theme changes when shown again.
+- The editor process ends when its window closes even if background work hangs (e.g. on an
+  unreachable network share); before, it stayed alive and the installer saw it running.
+- Language servers / debug adapters that print a stray line before their first message no
+  longer break the connection for good (every later message was lost); a message claiming
+  to be larger than 512 MiB is refused instead of filling memory.
+- Closing the last file of a language (or changing the server settings) while its language
+  server is still starting no longer leaves the server process running until the editor
+  exits; a server whose output cannot be read is ended before it is restarted.
+- The completion list of a language server that sends incomplete lists (clangd,
+  rust-analyzer, gopls) no longer asks the server again and again while it is open without
+  typing — it asks again only after you type.
+- Accepting a completion after Backspace (or after typing on) no longer replaces the wrong
+  text: `print(foo)` → Backspace → *foobar* gave `print(foobar` (the closing parenthesis
+  was eaten).
+- Language servers now hear about files changed outside the editor (`git checkout`, a new
+  module, an edited `pyproject.toml`) — before, they kept stale problems and completions
+  until *LSP: Restart Language Servers*.
+- **Rename, code actions and a language server's own edits no longer damage your text.**
+  They were applied even when you had typed since they were computed (the new name landed
+  in the wrong place) and with no way back when a later file failed. Now an edit is
+  applied only to the text it was made for (else the status bar says *"… the file changed
+  — run it again"*; the document versions a server names are checked too), and as a whole
+  or not at all: files that are not open are read and written in the background (no
+  freeze), the ones already written are restored when another fails, and a file whose
+  encoding would not survive the round trip is not touched. An open file is found under
+  any spelling of its path, so it is edited in its tab rather than on disk.
+- Problems of a language server you removed from `lsp.servers` no longer stay in the
+  editor and the Problems pane until a restart.
+- A file open in two tabs (after *Save As* onto an open file) no longer closes on the
+  language servers — and stops them when it was the project's last file — as soon as one of
+  the tabs closes. A server's edit request reaches a window that is still open, also after
+  the window that opened last was closed (before: never answered).
+- *LSP: Format Document* (and the other language server commands) say in the status bar
+  when the answer cannot be applied instead of doing nothing at all; a late signature
+  help answer no longer replaces a newer one.
+- A language server position that points inside a multi-byte character (a server bug, or
+  one counting differently) no longer splits the character when an edit is applied there
+  (it showed up as broken bytes in the file); it means the character's start.
+- A save that failed because the disk was full (or another write error) emptied the file:
+  the editor then retried by writing the file directly, which truncated it first. Now only
+  permission and "file in use" errors are retried that way; any other failure shows the
+  error and the file on disk stays as it was.
+- Changing a setting from the editor or a plugin, or importing Sublime Text settings,
+  replaced a symlinked `settings.jsonc` (e.g. one kept in a dotfiles repository) with a
+  plain file readable only by you. The link now stays a link to the rewritten file, and the
+  file keeps its permissions.
+- Deleting a file or folder on a USB stick or memory card asked "Move to the Recycle Bin?"
+  but Windows deleted it permanently (removable drives have no Recycle Bin). These drives
+  now get the same second question as network locations: *"This location has no Recycle
+  Bin — delete permanently?"*.
+- An open file could stay stale after another program changed it: a write that landed while
+  the editor was reading the file, or (on USB sticks and memory cards, whose file times
+  have a 2-second resolution) a same-size rewrite right after the file was opened, went
+  unnoticed. Such changes now reload the tab, or show the "changed on disk" bar when it
+  has unsaved changes.
+- Text typed right after switching back to the editor (e.g. after a `git pull`) could be
+  lost: the automatic reload of an unmodified tab replaced it when the file read finished.
+  Now the typed text stays and the "changed on disk" bar offers the new version.
+- Saving a tab again while its previous save was still running (a slow network share, a
+  large file) could leave the older text on disk while the tab showed as saved. Saves of
+  one tab now run one after another and the newest text is written last.
+- **Save As** onto a file already open in another tab left two tabs of one file; saving the
+  older one later overwrote the newer content without a warning. Now the editor asks
+  (*Replace*) and closes the other tab once the file is written.
+- Pressing Enter in Goto Anything before the preview of a large or remote file had loaded
+  left it as a preview tab and dropped the jump to the line or symbol. A request to open a
+  file that is still loading is now merged with the first one: a normal tab, at the chosen
+  place.
+- A file with bytes that are not valid in the encoding it was read with (e.g. a cp1250 file
+  on Linux / macOS, where the fallback encoding is UTF-8, or after *Reopen with Encoding →
+  UTF-8*) showed them as � without any warning, and saving wrote � for good. Such
+  tabs are now marked *(decoding errors)* (and **⚠** next to the encoding in the status
+  bar), the status bar names an encoding that reads the file without errors, *Reopen with
+  Encoding…* marks those encodings, and saving asks first: **Save Anyway** / **Reopen with
+  Encoding…** / **Cancel**.
+- **Regular expressions work on files with Windows line ends (CRLF).** `foo  $`,
+  `[ \t]+$` and `^$` found nothing there, `(.*)` took the `\r`, and Replace All of `\s+$`
+  with nothing turned CRLF line ends into LF without a word. Regex search now reads every
+  CRLF as one line break, so patterns behave as on LF files; a `\n` in the replacement
+  becomes the file's line end, and line ends a group copies keep their kind.
+- **Replace All replaces every match.** It stopped silently after 100 000 matches and
+  reported "Replaced 100000" with the rest of the file untouched; only the highlighting of
+  matches keeps a limit.
+- **Undo and Redo of an edit at many places are fast.** Bringing back the carets after
+  undoing Replace All took seconds for a few thousand replacements (10 000: about 10 s,
+  100 000: minutes with a frozen window); this part now takes milliseconds. An edit at
+  more than 1000 places undoes to a single caret instead of a selection at every place.
+- **Replace All is about ten times faster in files a language server has open**
+  (10 000 replacements: 2.7 s → 0.2-0.5 s): every single change went to the language
+  servers in a message of its own; Replace All, Undo and Redo now send one batch.
+- **Find in Files on minified files.** A long line with many matches and one non-ASCII
+  character (a minified script) took seconds to minutes to process (400 kB with 133 000
+  matches: 45 s), and meanwhile language servers, git and the other background work
+  stood still; now about a second.
+- **Find in Files and opening a folder no longer hang when ripgrep reports many errors**
+  (for example thousands of unreadable folders): only the first 64 kB of its error output
+  were read, so ripgrep stopped once the pipe was full and the search, or the file index
+  of the folder, never finished.
+- **A new Find in Files search shows only its own results.** Results of the search it
+  replaced that were already on their way could be appended to the new list (and its
+  summary line too).
+- **Find in Files results appear faster**: a batch of 1000 result lines took 50-90 ms of
+  the window's time (a few calls per line and match), now about 8 ms; a match outside the
+  shown part of a very long line no longer highlights text on the following lines.
+- **A runaway regular expression no longer freezes the editor.** The find panel ran
+  patterns in Python's `re`, which cannot be interrupted: `(a+)+$` on a line of 26 `a`s
+  froze the window for 6 s, a few more characters for good, with unsaved work at risk.
+  Patterns now run in the `regex` engine (same syntax and behaviour) with a time limit per
+  search step and stop with *Regex too slow*. New dependency: `regex`
+  (Apache-2.0 AND CNRI-Python).
+- **Typing in the find panel stays smooth in large files.** Every keystroke searched the
+  whole buffer at once (2 MB: 150-280 ms per key). The search now runs when typing pauses
+  (120 ms), stops at 20 000 matches and after 100 ms (~40 ms for 2 MB); **Enter** / **F3**
+  still search everything.
+- **F3 finds the right text after an edit or in another tab.** It reused the matches of
+  the last search, so after typing (or in another tab) it selected shifted ranges,
+  sometimes half a character; it now searches again when the text, the tab or the query
+  changed.
+- **The find panel's option buttons and match counter scale with the display** (they had
+  fixed pixel widths and were too narrow on a display scaled to 150 % or more).
 
 ### Changed
 - **Git: Diff File** (`git.diff_file`) and **Git: Diff File (Staged)**
@@ -53,6 +203,13 @@ minor versions may still change settings, commands and the plugin API.
 - *File: Close* (**Ctrl+W**) also closes a diff tab or the documentation viewer.
 
 ### Security
+- **Language servers can no longer write files anywhere on disk.** An edit a server sends
+  by itself (`workspace/applyEdit`) could change any file the `file:` URI named, also closed
+  files outside the project, without asking. Now files that are not open in a tab are
+  changed only inside the project folder (for any edit: rename and code actions too), a
+  server's own edit writes on disk only in a **trusted** folder, and a server's edit of
+  several files — or one the server marks as needing confirmation — asks first and lists
+  the files. Refused edits are logged.
 - **Trusted folders.** A folder's `.untitled/project.json` could name a program (for
   example `search.rg_path` or `git.path`) that the editor ran as soon as the folder was
   opened, and a `.venv` shipped inside a folder could provide the language server or the

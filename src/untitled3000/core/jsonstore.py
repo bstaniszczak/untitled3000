@@ -2,9 +2,12 @@
 
 * :func:`atomic_write_bytes` writes a unique temp file in the target directory, fsyncs it and
   ``os.replace``-s it over the target, so readers see either the old or the new file, never a
-  torn one. On Windows ``os.replace`` fails with ``PermissionError`` while another process
-  (indexer, antivirus, a second editor instance) has the target open without
-  ``FILE_SHARE_DELETE`` — it is retried briefly before giving up.
+  torn one (:mod:`~untitled3000.core.safe_write`). On Windows ``os.replace`` fails with
+  ``PermissionError`` while another process (indexer, antivirus, a second editor instance)
+  has the target open without ``FILE_SHARE_DELETE`` — it is retried briefly before giving
+  up. App state is private (new files ``0o600``); ``user_file=True`` is for files the user
+  owns (``settings.jsonc`` kept in a dotfiles repo): a symlink stays a link to the written
+  file and the file keeps its permission bits.
 * :func:`load_json` never raises for unreadable/corrupt files: a corrupt file is moved aside to
   ``<name>.bak`` (so the next save does not destroy the evidence) and ``None`` is returned.
 """
@@ -15,49 +18,49 @@ import contextlib
 import json
 import logging
 import os
-import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
+from untitled3000.core.safe_write import TMP_SUFFIX, atomic_write
+
 log = logging.getLogger(__name__)
 
-TMP_SUFFIX = ".u3k-tmp"
-_REPLACE_RETRIES = 5
-_REPLACE_DELAY = 0.02
+__all__ = [
+    "TMP_SUFFIX",
+    "atomic_write_bytes",
+    "atomic_write_json",
+    "atomic_write_text",
+    "load_json",
+    "quarantine",
+    "remove_stale_temp_files",
+]
 
 
-def atomic_write_bytes(path: Path, data: bytes, *, fsync: bool = True) -> None:
-    """Replace ``path`` with ``data`` atomically (parent directories are created)."""
+def atomic_write_bytes(
+    path: Path, data: bytes, *, fsync: bool = True, user_file: bool = False
+) -> None:
+    """Replace ``path`` with ``data`` atomically (parent directories are created).
+
+    ``user_file``: a symlink at ``path`` is followed (the link stays a link), an existing
+    file keeps its permission bits and a new one gets the usual umask mode. Otherwise (app
+    state) the file is private (``0o600``) and replaces whatever is at ``path``."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=TMP_SUFFIX, dir=path.parent)
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            if fsync:
-                os.fsync(f.fileno())
-        _replace_with_retry(tmp, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            tmp.unlink()
-        raise
+    atomic_write(
+        path,
+        data,
+        fsync=fsync,
+        private=not user_file,
+        follow_links=user_file,
+        keep_mode=user_file,
+    )
 
 
-def _replace_with_retry(src: Path, dst: Path) -> None:
-    for attempt in range(_REPLACE_RETRIES):
-        try:
-            os.replace(src, dst)
-            return
-        except PermissionError:
-            if attempt == _REPLACE_RETRIES - 1:
-                raise
-            time.sleep(_REPLACE_DELAY * (attempt + 1))
-
-
-def atomic_write_text(path: Path, text: str, *, fsync: bool = True) -> None:
-    atomic_write_bytes(path, text.encode("utf-8", errors="surrogatepass"), fsync=fsync)
+def atomic_write_text(
+    path: Path, text: str, *, fsync: bool = True, user_file: bool = False
+) -> None:
+    data = text.encode("utf-8", errors="surrogatepass")
+    atomic_write_bytes(path, data, fsync=fsync, user_file=user_file)
 
 
 def atomic_write_json(path: Path, value: Any, *, fsync: bool = True) -> None:
@@ -93,16 +96,22 @@ def quarantine(path: Path, reason: str) -> Path | None:
     return bak
 
 
-def remove_stale_temp_files(directory: Path) -> int:
-    """Delete leftover ``*.u3k-tmp`` files (from a crash mid-write). Returns how many."""
+def remove_stale_temp_files(directory: Path, *, min_age_s: float = 0.0) -> int:
+    """Delete leftover ``*.u3k-tmp`` files (from a crash mid-write). Returns how many.
+
+    ``min_age_s``: only files not modified for that long — in a folder another process
+    may write to, a younger temp file can be that process's write in progress."""
     n = 0
     try:
         entries = list(directory.iterdir())
     except OSError:
         return 0
+    cutoff = time.time() - min_age_s
     for p in entries:
         if p.name.endswith(TMP_SUFFIX):
             with contextlib.suppress(OSError):
+                if min_age_s > 0 and p.stat().st_mtime > cutoff:
+                    continue
                 p.unlink()
                 n += 1
     return n

@@ -67,7 +67,7 @@ the active group's selected tab), lines = `popup_border`, font = `ui_face()` 9 p
   is reserved on all tabs, so widths don't jump); hovering the × gives it a rounded
   background.
 - Titles come from the frame (`_update_tab`: `●`, `· name ·` for the preview tab,
-  `(deleted)`, `(changed on disk)`); `SetPageText` repaints only that bar and only when the
+  `(deleted)`, `(changed on disk)`, `(decoding errors)`); `SetPageText` repaints only that bar and only when the
   text changed — typing never repaints a bar (test). Text widths are cached per title.
 - **Overflow**: when the tabs don't fit, `‹ ›` appear (scroll by one tab; the mouse wheel
   too) next to the always-present `⌄` (a menu of the group's tabs — AUI's window-list

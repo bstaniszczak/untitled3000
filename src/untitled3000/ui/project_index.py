@@ -115,6 +115,12 @@ class ProjectIndex:
                 fn(ev)
             except Exception:
                 log.exception("tree event listener failed")
+        lsp = getattr(self.app, "lsp", None)
+        if lsp is not None:  # the project's language servers watch files too
+            try:
+                lsp.tree_event(self.root, ev)
+            except Exception:
+                log.exception("forwarding a file change to the language servers failed")
 
     # -- Goto Anything ----------------------------------------------------------------------
     def matcher_for(self, mru_abs: list[Path]) -> GotoMatcher:

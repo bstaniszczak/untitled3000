@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,7 @@ from untitled3000.core.session import (
     ViewState,
     WindowGeometry,
     _legacy_session_key,  # pyright: ignore[reportPrivateUsage]
+    is_valid_buffer_id,
     session_key,
 )
 from untitled3000.core.textfile import TextFormat
@@ -131,6 +134,17 @@ def test_unchanged_buffer_is_not_rewritten(tmp_path: Path) -> None:
     assert marker >= before
 
 
+def test_format_change_of_unchanged_text_is_saved(tmp_path: Path) -> None:
+    # D-32: only a text change rewrote the buffer; a new encoding / BOM / EOL was lost
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    s = sample_session(root)
+    store.save(s, {"b2": ("same", TextFormat()), "u1": ("u", TextFormat())})
+    crlf = TextFormat("cp1250", True, "\r\n")
+    store.save(s, {"b2": ("same", crlf), "u1": ("u", TextFormat())})
+    assert SessionStore(tmp_path / "sessions").load(root)[1]["b2"] == ("same", crlf)
+
+
 def test_missing_buffer_file_degrades_to_clean_view(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "sessions")
     root = tmp_path / "proj"
@@ -158,6 +172,18 @@ def test_corrupt_session_is_backed_up_and_buffers_recovered(tmp_path: Path) -> N
     recovered = s.views()
     assert [v.buffer_id for v in recovered] == ["b2", "u1"]
     assert all(v.dirty and v.path is None for v in recovered)
+
+
+def test_buffer_that_is_not_utf8_is_restored_and_backed_up(tmp_path: Path) -> None:
+    # D-30: a byte that UTF-8 cannot decode made load() raise and the project never opened
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    store.save(sample_session(root), {"b2": ("a", TextFormat()), "u1": ("b", TextFormat())})
+    (store.dir_for(root) / "buffers" / "b2.txt").write_bytes(b"caf\xe9 \xff ok")
+    s, buffers = SessionStore(tmp_path / "sessions").load(root)
+    assert buffers["b2"][0] == "caf� � ok"
+    assert s.views()[1].dirty and buffers["u1"][0] == "b"
+    assert (store.dir_for(root) / "b2.txt.bak").read_bytes() == b"caf\xe9 \xff ok"
 
 
 @pytest.mark.parametrize(
@@ -438,3 +464,97 @@ def test_view_state_preview_only_round_trips_and_is_optional() -> None:
     assert ViewState.from_json(plain).preview_only is None
     for bad in (3, "", "Bad Key", "x" * 300):
         assert ViewState.from_json({**raw, "preview_only": bad}).preview_only is None
+
+
+def test_two_processes_never_delete_each_others_buffers(tmp_path: Path) -> None:
+    # D-1: a second editor on the same session deleted every buffer file it did not know
+    root = tmp_path / "proj"
+    a, b = SessionStore(tmp_path / "sessions"), SessionStore(tmp_path / "sessions")
+    va = ViewState(untitled_id="1", dirty=True, buffer_id="ba")
+    vb = ViewState(untitled_id="1", dirty=True, buffer_id="bb")
+    a.save(Session(root, [GroupState([va])]), {"ba": ("text of A", TextFormat())})
+    b.save(Session(root, [GroupState([vb])]), {"bb": ("text of B", TextFormat())})
+    a.save(Session(root, [GroupState([va])]), {"ba": ("text of A, later", TextFormat())})
+    bdir = a.dir_for(root) / "buffers"
+    assert sorted(p.name for p in bdir.glob("*.txt")) == ["ba.txt", "bb.txt"]
+    # the last session written (A's) does not name B's buffer: it comes back as a tab
+    _s, buffers = SessionStore(tmp_path / "sessions").load(root)
+    assert {k: t for k, (t, _f) in buffers.items()} == {
+        "ba": "text of A, later",
+        "bb": "text of B",
+    }
+
+
+def test_loaded_buffers_are_collected_once_saved_or_closed(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    store.save(sample_session(root), {"b2": ("a", TextFormat()), "u1": ("b", TextFormat())})
+    later = SessionStore(tmp_path / "sessions")  # the next start
+    s, _buffers = later.load(root)
+    s.groups[1].tabs.clear()
+    later.save(s, {"b2": ("a", TextFormat())})  # u1 was closed: it was loaded, so it goes
+    bdir = later.dir_for(root) / "buffers"
+    assert sorted(p.name for p in bdir.iterdir()) == ["b2.json", "b2.txt"]
+
+
+def test_young_temp_files_of_another_writer_are_kept(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    bdir = store.dir_for(root) / "buffers"
+    bdir.mkdir(parents=True)
+    young, old = bdir / ".x.txt.1.u3k-tmp", bdir / ".x.txt.2.u3k-tmp"
+    young.write_bytes(b"writing")
+    old.write_bytes(b"crashed")
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    store.save(sample_session(root), {"b2": ("a", TextFormat()), "u1": ("b", TextFormat())})
+    assert young.exists() and not old.exists()
+
+
+def test_buffer_session_ids_are_unique_and_valid() -> None:
+    from untitled3000.core.buffer import Buffer
+
+    ids = {Buffer().session_id for _ in range(1000)}
+    assert len(ids) == 1000
+    assert all(is_valid_buffer_id(i) for i in ids)
+
+
+def test_forget_buffers_drops_only_the_discarded_text(tmp_path: Path) -> None:
+    # D-20: "Don't Save" for a parked project's tabs must not bring them back on restart
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    s = sample_session(root)
+    s.groups[1].tabs.append(ViewState(untitled_id="2", dirty=True, buffer_id="keep"))
+    store.save(
+        s,
+        {"b2": ("a", TextFormat()), "u1": ("b", TextFormat()), "keep": ("c", TextFormat())},
+    )
+    store.forget_buffers(root, ["b2", "u1", "../evil"])
+    loaded, buffers = SessionStore(tmp_path / "sessions").load(root)
+    assert set(buffers) == {"keep"}
+    file_tab = loaded.groups[0].tabs[1]
+    assert file_tab.path == root / "notes ąę.md" and (file_tab.dirty, file_tab.buffer_id) == (
+        False,
+        None,
+    )
+    assert [t.buffer_id for t in loaded.groups[1].tabs] == ["keep"]  # untitled u1 is gone
+    names = sorted(p.name for p in (store.dir_for(root) / "buffers").iterdir())
+    assert names == ["keep.json", "keep.txt"]
+
+
+def test_separate_editor_never_touches_the_sessions(tmp_path: Path) -> None:
+    from untitled3000.core.session import NullSessionStore
+
+    real = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    real.save(sample_session(root), {"b2": ("a", TextFormat()), "u1": ("b", TextFormat())})
+    before = {p: p.read_bytes() for p in (tmp_path / "sessions").rglob("*") if p.is_file()}
+    null = NullSessionStore(tmp_path / "sessions")
+    s, buffers = null.load(root)
+    assert s.views() == [] and buffers == {}
+    null.save(Session(root), {"x": ("y", TextFormat())})
+    null.forget_buffers(root, ["b2"])
+    null.delete(root)
+    assert null.load_history(root, "b2", "a") is None
+    assert null.adopt_legacy_keys([root]) == []
+    after = {p: p.read_bytes() for p in (tmp_path / "sessions").rglob("*") if p.is_file()}
+    assert after == before

@@ -33,7 +33,9 @@ u3k ~/projects/site       # a folder
 u3k                       # just the editor (with the last project)
 ```
 
-Each call starts a new editor window and returns to the prompt at once.
+It returns to the prompt at once. When the editor is already running, the files and folders
+open in its window (see [One editor at a time](#one-editor-at-a-time)); otherwise the editor
+starts with them.
 
 - **Windows installer**: the setup's task *Add the "u3k" command to PATH* (on by default)
   puts `u3k.cmd` into `%LOCALAPPDATA%\Programs\Untitled 3000\bin` and that folder on your
@@ -49,12 +51,44 @@ Each call starts a new editor window and returns to the prompt at once.
   - **Application: Uninstall 'u3k' Command from PATH** removes what it added, nothing else.
   - From source there is also the project's own script: `uv tool install .` installs `u3k`
     (and `untitled3000`). On Windows `u3k` gives the prompt back at once; on Linux / macOS
-    it keeps the terminal busy until the editor closes (append `&`).
+    it keeps the terminal busy until the editor closes (append `&`) — unless an editor is
+    already running: then it hands over and returns at once.
 
 Open a **new** terminal afterwards: running ones keep their old PATH. The editor never
 replaces a `u3k` that something else put there. On Windows, `u3k .` cannot open the current
 folder when it is a network share or a WSL folder (`\\wsl.localhost\…`): `u3k.cmd` runs in
 cmd.exe, which has no such current folder — give the full path instead.
+
+### One editor at a time
+
+The editor runs **once** per user: starting it again — `u3k .`, double-clicking a file,
+the Start menu, `untitled3000 file.py` — does not open a second window. The new start
+hands its files and folders to the running editor and ends:
+
+- a **folder** becomes the project in the running window (the current project is parked in
+  the background, like **Ctrl+Alt+P**; only the first folder is used);
+- **files** open in tabs;
+- the window comes to the front (restored if minimised). If Windows does not allow that
+  (the start did not come from you, e.g. from a scheduled task), its taskbar button
+  flashes instead.
+
+This keeps the session in one place: two editors restoring the same session would
+overwrite each other's unsaved text.
+
+If the running editor **does not answer** within a few seconds (it hangs, or is busy in a
+long operation), the new start opens its own window as a *separate* editor (below) and says
+so in the status bar and the log.
+
+**`--new-instance`** starts a separate editor on purpose:
+`untitled3000 --new-instance [files…]` (or `"Untitled 3000.exe" --new-instance` on
+Windows). A separate editor opens only what you give it and does **not** use the session:
+it does not restore the last project, does not keep unsaved tabs on closing (no hot exit —
+it asks *Save / Don't Save / Cancel* about modified tabs, including those of projects you
+switched away from) and leaves the window position and the recent projects to the main
+editor. Later starts still go to the main editor, not to a separate one.
+
+Editors with a different data folder (`U3K_HOME`, e.g. a portable copy) are independent of
+each other.
 
 ## The window
 
@@ -104,7 +138,16 @@ Every pane can be docked elsewhere, floated or hidden (see *Panes* below).
 - Encodings are detected on open (UTF-8, BOM, UTF-16; otherwise the fallback encoding, by
   default the Windows code page, e.g. cp1250). Line endings are kept as they are. See
   [Editing → encodings](editing.md#encodings-and-line-endings).
-- Saving is atomic (temporary file + rename) unless `files.atomic_save` is off.
+- Saving is atomic (temporary file + rename) unless `files.atomic_save` is off. Only when
+  the folder or a locked file refuses the rename is the file written directly. A save that
+  fails for any other reason (disk full, I/O error) shows the error and leaves the file on
+  disk as it was.
+- Saving a tab again while its previous save is still running (a slow share, a large file)
+  waits for it, then writes the newest text, so the file always ends up with your latest
+  version.
+- **Save As** onto a file that is open in another tab asks first (*Replace*); the other tab
+  is closed once the file is written, so a file never has two tabs that could overwrite
+  each other.
 - A tab with unsaved changes shows **●**. Closing it (or the window) asks to save.
 - Plugins can format a file as it is saved (e.g. black, isort) — in one undo step, and the
   file is saved even when a formatter fails or is slow
@@ -185,7 +228,12 @@ after big changes made outside the editor.
   unsaved files — they are kept in the session and restored, still marked ●, next time.
   The disk files are not touched. Untitled tabs come back with their text and their name
   (a git diff tab stays *a.py (diff)*). With hot exit off you get the usual *Save / Don't
-  Save* question.
+  Save* question — for the tabs of the projects switched away from too, and *Don't Save*
+  really drops the changes (they do not come back on the next start).
+- If the session **cannot be saved** (disk full, no permission), closing asks *Save / Don't
+  Save / Cancel* about the unsaved tabs instead of losing them. A project you switched away
+  from whose session could not be saved stays open in the background (status bar message)
+  until the window closes, where its unsaved tabs are asked about the same way.
 - Restored tabs keep their **undo history**: Ctrl+Z after a restart takes back the edits made
   before it (and Ctrl+Y redoes what you had undone); undo back to the saved state and the ●
   disappears. Up to `session.undo_history_mb` (4 MB) of edits per tab are kept, oldest
@@ -246,11 +294,16 @@ editor window).
 
 - **No unsaved changes** → the tab reloads silently; carets, selections and scroll stay on
   the same lines even if lines were added or removed above them.
+  If you start typing while the file is being re-read (a large file, WSL, a network share),
+  your text is kept and the bar below appears instead.
 - **Unsaved changes** → a bar appears: *"…changed on disk, and you have unsaved changes"*
   with **Reload** (take the disk version), **Keep mine** (your next save overwrites the disk
   file) and **Show diff** (a new tab with the differences). The tab title says
   *(changed on disk)*. Saving before deciding asks for confirmation — the editor never
   overwrites either version silently.
+- On USB sticks and memory cards (FAT/exFAT keep modification times only to 2 seconds) a
+  file read right after it changed is compared by content once more 2 seconds later, so a
+  quick same-size rewrite is not missed.
 - **File deleted** → the tab shows *(deleted)*; the text stays, saving recreates the file.
   **Close Tabs With Deleted Files** (tab menu) closes such tabs in one go.
 - If a tool changes files in a way the watcher misses, use **Refresh Folder** in the side
@@ -330,8 +383,8 @@ The project root itself can't be renamed or deleted here.
   moves the item to the **Windows Recycle Bin** — restore it from there. Open tabs of deleted
   files close; tabs with unsaved changes ask: **Save As…**, **Close Without Saving** or
   **Keep Open** (marked *(deleted)*; saving recreates the file).
-- **WSL, network shares and mapped network drives have no Recycle Bin** (Windows would delete
-  such files permanently, without asking). There a second warning — *"This location has no
+- **WSL, network shares, mapped network drives and removable drives (USB sticks, memory
+  cards) have no Recycle Bin** (Windows would delete such files permanently, without asking). There a second warning — *"This location has no
   Recycle Bin — delete permanently?"*, default **Cancel** — must be confirmed, and the item
   is then deleted for good.
 - From the palette (*Sidebar: …*) the commands act on the selected tree item when the tree

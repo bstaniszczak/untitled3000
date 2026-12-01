@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import os
 import sys
@@ -19,6 +20,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="untitled3000", description="Untitled 3000 editor")
     p.add_argument("files", nargs="*", help="files to open")
     p.add_argument("--debug", action="store_true", help="log to stderr at DEBUG level")
+    p.add_argument(
+        "--new-instance",
+        action="store_true",
+        help="start a separate editor even when one is running (otherwise the files and "
+        "folders are opened in the running one); it neither restores nor keeps the session: "
+        "no hot exit, unsaved tabs are asked about when it closes",
+    )
     p.add_argument(
         "--bench-startup",
         action="store_true",
@@ -137,8 +145,6 @@ def main(argv: list[str] | None = None) -> int:
     trace.start(T0, enabled=True if args.bench_startup else None)
     trace.mark("args")
 
-    import wx
-
     from untitled3000.core.log import setup_logging
     from untitled3000.core.paths import default_paths
 
@@ -158,6 +164,12 @@ def main(argv: list[str] | None = None) -> int:
             "debugger fails ('No Python at', 'uv trampoline failed to spawn Python child "
             "process'). Start the editor from the Start menu instead."
         )
+    started = _single_instance(args, paths.data_dir)
+    if started.kind == "handed_over":
+        return 0
+    trace.mark("instance")
+
+    import wx
 
     wx_app = _create_wx_app()
     wx_app.SetAppName("Untitled 3000")
@@ -169,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
     from untitled3000.ui.commands import register_builtin_commands
 
     trace.mark("wx_app")
-    app = Application(paths)
+    app = Application(paths, separate=started.kind == "separate")
     register_builtin_commands(app.registry)
     app.plugins.start()  # manifests only: no plugin code runs before the window is up
     trace.mark("app_ready")
@@ -229,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     # a folder was given on the command line; files given are opened on top of it.
     paths = command_line_paths(args.files)
     folders = [p for p in paths if p.is_dir()]
-    last = app.state.last_active_project
+    last = None if app.separate_instance else app.state.last_active_project
     from untitled3000.core.paths import classify_path
 
     if folders:
@@ -249,6 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     files = [p for p in paths if not p.is_dir()]
     if files:
         frame.open_files(files)
+    _serve_instance(started, app, frame)
 
     def ensure_a_tab() -> None:
         # restored tabs are placeholders until shown (ui/lazy_tabs.py): count pages
@@ -289,13 +302,81 @@ def main(argv: list[str] | None = None) -> int:
 
     log.info("started in %.0f ms", (time.perf_counter() - T0) * 1000)
     wx_app.MainLoop()
+    if started.server is not None:  # the window is gone: the next start owns the instance
+        started.server.close()
     app.shutdown()
     if temp_home is not None:
         import shutil
 
         logging.shutdown()  # closes the log file inside it
         shutil.rmtree(temp_home, ignore_errors=True)
-    return self_test.exit_code if self_test is not None else 0
+    code = self_test.exit_code if self_test is not None else 0
+    _end_if_stuck(code)
+    return code
+
+
+def _single_instance(args: argparse.Namespace, data_dir: Path) -> Any:
+    """Own the instance, or hand the command line to the editor that does
+    (``services/single_instance.py``; before ``wx`` is imported, so a hand-over is quick)."""
+    from untitled3000.services import single_instance
+
+    log = logging.getLogger("untitled3000")
+    started = single_instance.start(
+        data_dir,
+        [str(p) for p in command_line_paths(args.files)],
+        new_instance=args.new_instance,
+        hand_over=not (args.bench_startup or args.self_test),
+    )
+    if started.kind == "handed_over":
+        log.info("handed %d path(s) over to the running editor", len(args.files))
+    elif started.kind == "separate":
+        log.warning("running as a separate editor without the session: %s", started.reason)
+    return started
+
+
+def _serve_instance(started: Any, app: Any, frame: Any) -> None:
+    """The window is up: later starts hand their command line to it from now on."""
+    if started.server is not None:
+        from untitled3000.ui.instance_requests import InstanceRequests
+
+        requests = InstanceRequests(
+            app.dispatcher, lambda: frame if frame and not frame.closing else None
+        )
+        started.server.serve(requests.handle)
+    elif started.kind == "separate":
+        frame.set_status_message(
+            f"Separate editor ({started.reason}): this window neither restores nor keeps "
+            "the session — unsaved tabs are asked about when it closes",
+            timeout=20,
+        )
+
+
+def _end_if_stuck(code: int, grace: float = 3.0) -> None:
+    """The window is gone and the services are stopped; a non-daemon thread still blocked
+    (a library's, a plugin's — e.g. on a hung network share) would keep the windowless
+    process alive, holding the installer's mutex. Give such threads ``grace`` seconds,
+    then end the process at once (logs flushed)."""
+    import threading
+
+    def stuck() -> list[threading.Thread]:
+        main = threading.main_thread()
+        return [t for t in threading.enumerate() if t is not main and not t.daemon]
+
+    deadline = time.monotonic() + grace
+    while stuck() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    left = stuck()
+    if not left:
+        return
+    logging.getLogger("untitled3000").warning(
+        "exiting although threads still run: %s", ", ".join(t.name for t in left)
+    )
+    logging.shutdown()
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None:
+            with contextlib.suppress(Exception):
+                stream.flush()
+    os._exit(code)
 
 
 def _on_some_display(x: int, y: int, w: int, h: int) -> bool:

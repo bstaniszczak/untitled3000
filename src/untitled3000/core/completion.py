@@ -17,8 +17,10 @@ Positions are UTF-8 ``(line, byte col)``; ``line_text`` arguments are the caret 
   the server again on the next keystroke instead of only filtering). Cut to ``limit``
   (default 50).
 * :func:`completion_edit` — the edit to perform for an item: range (``textEdit`` /
-  ``InsertReplaceEdit`` in insert or replace mode / the word prefix; a range ending before
-  the caret on the caret line is extended to it — the user typed on), plain text (snippets
+  ``InsertReplaceEdit`` in insert or replace mode / the word prefix; given the caret line's
+  length when the list was asked for, the range's end moves by what was typed or deleted
+  since — else a range ending before the caret on the caret line is extended to it), plain
+  text (snippets
   expanded), caret and first-placeholder selection as UTF-8 byte offsets into the text, and
   ``additionalTextEdits`` (apply with :mod:`core.text_edits`).
 * :func:`expand_snippet` — LSP/TextMate snippet → :class:`Snippet`: ``$1``, ``${1}``,
@@ -617,8 +619,13 @@ def completion_edit(
     *,
     mode: Literal["insert", "replace"] = "insert",
     variables: Mapping[str, str] | None = None,
+    asked_line_len: int | None = None,
 ) -> CompletionEdit:
-    """The edit for accepting ``item`` with the caret at ``caret`` on ``line_text``."""
+    """The edit for accepting ``item`` with the caret at ``caret`` on ``line_text``.
+
+    ``asked_line_len``: the UTF-8 length of the caret's line when the list was asked for.
+    The item's range refers to that text; typing (or Backspace) at the caret since then
+    moved the range's end by the difference."""
     rng = item.replace_range if mode == "replace" and item.replace_range else item.insert_range
     if rng is None:
         if mode == "replace":
@@ -626,6 +633,8 @@ def completion_edit(
         else:
             start, end = word_prefix(line_text, caret.col)[0], caret.col
         rng = Span(Pos(caret.line, start), Pos(caret.line, end))
+    elif asked_line_len is not None:
+        rng = _follow_typing(rng, caret, line_text, asked_line_len)
     elif rng.end.line == caret.line and rng.end < caret and rng.start <= caret:
         rng = Span(rng.start, caret)  # the user kept typing after the request
     if item.is_snippet:
@@ -634,3 +643,18 @@ def completion_edit(
     else:
         text, cpos, sel = item.insert_text, len(item.insert_text.encode("utf-8")), None
     return CompletionEdit(rng, text, cpos, sel, item.additional_edits)
+
+
+def _follow_typing(rng: Span, caret: Pos, line_text: str, asked_line_len: int) -> Span:
+    """``rng`` (computed for the caret line ``asked_line_len`` bytes long) on the line as
+    it is now: what was typed or deleted at the caret moved its end (never before its
+    start, never past the line's end)."""
+    if rng.end.line != caret.line:
+        return rng
+    now = len(line_text.encode("utf-8"))
+    delta = now - asked_line_len
+    if delta == 0:
+        return rng
+    lo = rng.start.col if rng.start.line == caret.line else 0
+    end = min(max(lo, rng.end.col + delta), now)
+    return Span(rng.start, Pos(caret.line, end))

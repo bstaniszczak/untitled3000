@@ -172,6 +172,19 @@ async def iter_lines(
         yield [tail[:-1] if tail.endswith(b"\r") else tail]
 
 
+async def read_capped(stream: asyncio.StreamReader, limit: int) -> bytes:
+    """Read ``stream`` to its end and return the first ``limit`` bytes.
+
+    For a pipe the process may write more to than we want to keep (stderr): reading only
+    ``limit`` bytes and stopping leaves the pipe full, and the process blocks on its next
+    write forever."""
+    kept = bytearray()
+    while chunk := await stream.read(CHUNK_SIZE):
+        if len(kept) < limit:
+            kept += chunk[: limit - len(kept)]
+    return bytes(kept)
+
+
 async def kill_tree(proc: Process, *, tree: bool = True) -> None:
     """Kill ``proc`` (and, with ``tree``, its descendants) and reap it. Never raises."""
     if proc.returncode is not None:

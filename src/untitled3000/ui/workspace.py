@@ -14,8 +14,12 @@ carets/scroll/folds, unsaved buffers (hot exit) and side bar state.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextlib
 import logging
-from dataclasses import dataclass
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -50,10 +54,13 @@ Histories = dict[str, JournalSnapshot]
 
 
 def _buffer_id(view: EditorView) -> str:
-    return f"b{view.buffer.id}"
+    return view.buffer.session_id
 
 
-def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | None]:
+def _view_state(
+    view: EditorView, *, discard: bool = False
+) -> tuple[ViewState, tuple[str, TextFormat] | None]:
+    """``discard``: the user chose not to save this tab's changes — no text is kept."""
     b = view.buffer
     folded = (
         [
@@ -65,9 +72,9 @@ def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | N
         if view.GetLineCount() < 200_000
         else []
     )
-    unsaved = view.dirty or (b.is_untitled and view.GetLength() > 0)
+    unsaved = not discard and (view.dirty or (b.is_untitled and view.GetLength() > 0))
     # an empty untitled tab is kept too while a plugin keeps state for it (a SQL console)
-    keep_text = unsaved or (b.is_untitled and bool(b.plugin_state))
+    keep_text = unsaved or (not discard and b.is_untitled and bool(b.plugin_state))
     page = getattr(view, "page", None)
     state = ViewState(
         path=b.path,
@@ -91,7 +98,11 @@ def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | N
     return state, ((view.GetText(), b.fmt) if keep_text else None)
 
 
-def capture(frame: MainFrame) -> tuple[Session, DirtyBuffers, Histories]:
+def capture(
+    frame: MainFrame, discard: frozenset[str] = frozenset()
+) -> tuple[Session, DirtyBuffers, Histories]:
+    """The shown workspace as a session. ``discard``: ``Buffer.session_id`` of tabs whose
+    changes the user chose not to save (file tabs are kept clean, untitled ones dropped)."""
     from untitled3000.ui.editor.page import EditorPage
     from untitled3000.ui.lazy_tabs import TabPlaceholder
 
@@ -118,7 +129,10 @@ def capture(frame: MainFrame) -> tuple[Session, DirtyBuffers, Histories]:
             if not isinstance(page, EditorPage):
                 continue  # documentation viewer
             view = page.view
-            state, text = _view_state(view)
+            dropped = view.buffer.session_id in discard
+            if dropped and view.buffer.is_untitled:
+                continue
+            state, text = _view_state(view, discard=dropped)
             tabs.append(state)
             if text is not None and state.buffer_id:
                 buffers[state.buffer_id] = text
@@ -263,6 +277,7 @@ class WorkspaceManager:
         self.frame = frame
         self.store = store
         self._saving = False
+        self._pending: list[concurrent.futures.Future[None]] = []  # background saves
         self._timer = wx.Timer(frame)
         frame.Bind(wx.EVT_TIMER, self._on_timer, self._timer)
 
@@ -276,9 +291,19 @@ class WorkspaceManager:
         self.save_async()
 
     # -- saving -------------------------------------------------------------------------------
-    def save_async(self) -> None:
+    def hot_exit(self) -> bool:
+        """Whether unsaved tabs survive closing in the session (``session.hot_exit``; never
+        in an editor started separately — ``--new-instance``)."""
+        app = self.frame.app
+        if getattr(app, "separate_instance", False):
+            return False
+        return bool(app.settings.get("session.hot_exit", True))
+
+    def save_async(self, then: Callable[[BaseException | None], None] | None = None) -> bool:
+        """Save the shown workspace in the background; ``then(error | None)`` runs on the
+        GUI thread when done. False (and no ``then``) when a save is still running."""
         if self._saving:
-            return
+            return False
         session, buffers, histories = capture(self.frame)
         self._saving = True
         store = self.store
@@ -290,22 +315,75 @@ class WorkspaceManager:
 
         def done(_: None) -> None:
             self._saving = False
+            if then is not None:
+                then(None)
 
         def failed(exc: BaseException) -> None:
             self._saving = False
             log.warning("session autosave failed: %s", exc)
+            if then is not None:
+                then(exc)
 
         app = self.frame.app
-        run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=failed)
+        fut = run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=failed)
+        self._pending = [f for f in self._pending if not f.done()] + [fut]
+        return True
 
-    def save_sync(self) -> bool:
-        session, buffers, histories = capture(self.frame)
+    def save_sync(self, discard: frozenset[str] = frozenset()) -> bool:
+        """Save the shown workspace now; shows the error and returns False on failure."""
+        error = self.try_save_sync(discard)
+        if error is not None:
+            self.frame.show_error(f"Could not save the session: {error}")
+        return error is None
+
+    def try_save_sync(self, discard: frozenset[str] = frozenset()) -> Exception | None:
+        """Save the shown workspace now (``discard``: see :func:`capture`); the error."""
+        session, buffers, histories = capture(self.frame, discard)
         try:
             self.store.save(session, buffers, histories)
         except (OSError, ValueError) as e:
-            self.frame.show_error(f"Could not save the session: {e}")
-            return False
-        return True
+            return e
+        return None
+
+    def finish_saves(self, timeout: float = 5.0) -> None:
+        """Closing: wait for the background saves still running (a project switched away
+        from just before) and run their completions, so :meth:`unsaved_parked` knows."""
+        deadline = time.monotonic() + timeout
+        for fut in self._pending:
+            with contextlib.suppress(Exception):
+                fut.result(max(0.0, deadline - time.monotonic()))
+        self._pending.clear()
+        self.frame.app.dispatcher.run_pending()
+
+    def unsaved_parked(self, *, all_dirty: bool) -> list[tuple[WarmWorkspace, EditorView]]:
+        """Tabs of parked projects whose changes are not safe on disk: with
+        ``all_dirty`` every modified tab (no hot exit), otherwise the modified tabs of
+        projects whose session could not be saved."""
+        out: list[tuple[WarmWorkspace, EditorView]] = []
+        for ws in self.warm.values():
+            if not all_dirty and ws.session_saved:
+                continue
+            nb = ws.notebook
+            if nb is None:
+                continue
+            for i in range(nb.GetPageCount()):
+                view = getattr(nb.GetPage(i), "view", None)
+                if view is not None and view.dirty:
+                    out.append((ws, view))
+        return out
+
+    def forget_parked(self, views: list[tuple[WarmWorkspace, EditorView]]) -> None:
+        """The user chose not to save these parked tabs: drop their text from the
+        projects' saved sessions too (else it would come back on the next start)."""
+        by_root: dict[str, tuple[Path | None, list[str]]] = {}
+        for ws, view in views:
+            view.SetSavePoint()
+            by_root.setdefault(_wkey(ws.root), (ws.root, []))[1].append(view.buffer.session_id)
+        for root, ids in by_root.values():
+            try:
+                self.store.forget_buffers(root, ids)
+            except OSError as e:
+                log.warning("could not drop discarded buffers from the session: %s", e)
 
     # -- loading / switching ------------------------------------------------------------------
     def load(self, root: Path | None) -> None:
@@ -339,19 +417,22 @@ class WorkspaceManager:
             return
         # on disk for crash safety (state is captured synchronously, written in the
         # background); if an autosave is still running, write synchronously so the
-        # workspace we leave is never skipped
+        # workspace we leave is never skipped. The workspace is parked either way and
+        # freed (keep_warm) only once its session is on disk: a failed save never loses
+        # its unsaved tabs (they stay open in the background).
+        result: dict[str, Any] = {}
         if self._saving:
             if not self.save_sync():
                 return
+            result["error"] = None
         else:
-            self.save_async()
-        keep = int(frame.app.settings.get("projects.keep_warm", 3))
-        leaving = frame.project_root
-        if keep > 0 or frame.ext.keeps_alive(leaving):
-            self._park_current()
+            self.save_async(lambda error: self._left_saved(result, error))
+        parked = self._park_current()
+        if "error" in result:
+            parked.session_saved = result["error"] is None
         else:
-            frame.close_all_silently()
-            frame.ext.workspace_discarded(leaving)
+            parked.session_saved = None  # until the background save is done
+        result["ws"] = parked
         warm = self.warm.pop(_wkey(target), None)
         if warm is not None:
             frame.resume_workspace(target, warm)
@@ -360,7 +441,23 @@ class WorkspaceManager:
             if target is None:
                 frame.close_folder()
             self.load(target)
-        self._evict(keep)
+        self._evict()
+
+    def _left_saved(self, result: dict[str, Any], error: BaseException | None) -> None:
+        """The background save of a workspace we switched away from is done."""
+        result["error"] = error
+        ws: WarmWorkspace | None = result.get("ws")
+        if ws is None:
+            return
+        ws.session_saved = error is None
+        if error is None:
+            self._evict()
+        elif self.frame:
+            name = ws.root.name if ws.root is not None else "the no-project window"
+            self.frame.show_error(
+                f"Could not save the session of {name}: {error}. Its tabs stay open in the "
+                "background; you will be asked about their changes when the window closes."
+            )
 
     # -- warm workspaces ----------------------------------------------------------------------
     @property
@@ -369,19 +466,34 @@ class WorkspaceManager:
             self._warm: dict[str, WarmWorkspace] = {}
         return self._warm
 
-    def _park_current(self) -> None:
+    def _park_current(self) -> WarmWorkspace:
         frame = self.frame
         parked = frame.park_workspace()  # (resets frame.project_root → key from parked.root)
         key = _wkey(parked.root)
         self.warm.pop(key, None)
         self.warm[key] = parked  # most recently used last → eviction pops from the front
         frame.ext.workspace_parked(parked.root)
+        return parked
 
-    def _evict(self, keep: int) -> None:
-        """Free the least recently used parked workspaces beyond ``keep``; pinned ones
-        (kept alive by a subsystem) neither count nor go."""
+    def _may_free(self, ws: WarmWorkspace) -> bool:
+        """A parked workspace can be freed once its session is on disk — and, without hot
+        exit, only when no tab has unsaved changes (they are asked about on closing)."""
+        if not ws.session_saved:
+            return False
+        if self.hot_exit():
+            return True
+        return not any(getattr(p, "view", None) is not None and p.view.dirty for p in ws.pages)
+
+    def _evict(self, keep: int | None = None) -> None:
+        """Free the least recently used parked workspaces beyond ``keep`` (default:
+        ``projects.keep_warm``); pinned ones (kept alive by a subsystem) and ones not safe
+        to free yet (:meth:`_may_free`) neither count nor go."""
+        if keep is None:
+            keep = int(self.frame.app.settings.get("projects.keep_warm", 3))
         ext = self.frame.ext
-        free = [k for k, ws in self.warm.items() if not ext.keeps_alive(ws.root)]
+        free = [
+            k for k, ws in self.warm.items() if not ext.keeps_alive(ws.root) and self._may_free(ws)
+        ]
         while len(free) > max(0, keep):
             ws = self.warm.pop(free.pop(0))
             self.frame.discard_workspace(ws)
@@ -413,6 +525,10 @@ class WarmWorkspace:
     sidebar: Any  # Sidebar | None
     layout: str
     notebook: Any = None  # the workspace's own AuiNotebook (hidden while parked)
+    # its session is on disk: True / False (the save failed) / None (still saving)
+    session_saved: bool | None = True
+    # settings keys changed while parked: its pages are configured when shown again
+    stale_keys: set[str] = field(default_factory=set)
 
 
 def _wkey(root: Path | None) -> str:

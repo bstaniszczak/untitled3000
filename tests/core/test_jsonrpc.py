@@ -90,6 +90,52 @@ def test_missing_content_length_and_junk_before_headers() -> None:
     assert events == [J.Notification("n")]
 
 
+def test_stray_lf_line_before_header_does_not_desync() -> None:
+    # A server printing "hello\n" (bare LF) right before its header: every frame still
+    # arrives (before: the first was lost and every later one became a protocol error).
+    c = J.Connection()
+    frames = [frame({"jsonrpc": "2.0", "method": f"n{i}"}) for i in range(3)]
+    events = c.receive(b"hello\n" + b"".join(frames))
+    assert events == [J.Notification("n0"), J.Notification("n1"), J.Notification("n2")]
+
+
+def test_resyncs_after_a_header_without_length() -> None:
+    c = J.Connection()
+    data = b"X: 1\r\n\r\njunk " + frame({"jsonrpc": "2.0", "method": "n"})
+    events = c.receive(data)
+    assert isinstance(events[0], J.ProtocolError)
+    assert events[1:] == [J.Notification("n")]
+
+
+def test_too_large_content_length_is_refused() -> None:
+    c = J.Connection()
+    big = J.MAX_CONTENT_LENGTH + 1
+    events = c.receive(
+        b"Content-Length: %d\r\n\r\n" % big + frame({"jsonrpc": "2.0", "method": "n"})
+    )
+    assert isinstance(events[0], J.ProtocolError) and "too large" in events[0].message
+    assert events[1:] == [J.Notification("n")]
+    events = c.receive(b"Content-Length: " + b"9" * 5000 + b"\r\n\r\n")
+    assert len(events) == 1 and isinstance(events[0], J.ProtocolError)
+
+
+def test_deeply_nested_json_is_one_protocol_error() -> None:
+    c = J.Connection()
+    deep = b"[" * 100_000 + b"]" * 100_000
+    before = frame({"jsonrpc": "2.0", "method": "a"})
+    after = frame({"jsonrpc": "2.0", "method": "b"})
+    data = before + b"Content-Length: %d\r\n\r\n%s" % (len(deep), deep) + after
+    events = c.receive(data)  # never raises: the events before the bad frame survive
+    assert events[0] == J.Notification("a")
+    # json refuses it (Windows) or decodes it and repr() cannot print it (Linux): either way
+    # one protocol error, never an exception
+    assert isinstance(events[1], J.ProtocolError)
+    assert events[2] == J.Notification("b")
+    deep_dict = b'{"a":' * 100_000 + b"1" + b"}" * 100_000
+    events = c.receive(b"Content-Length: %d\r\n\r\n%s" % (len(deep_dict), deep_dict) + after)
+    assert isinstance(events[0], J.ProtocolError) and events[1] == J.Notification("b")
+
+
 def test_oversized_header_block_is_dropped() -> None:
     c = J.Connection()
     events = c.receive(b"x" * (J.MAX_HEADER_BYTES + 1))

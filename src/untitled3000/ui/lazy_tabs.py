@@ -168,10 +168,9 @@ class LazyTabs:
             from untitled3000.ui.workspace import restored_buffer
 
             buffer = restored_buffer(state, text[1])
-            # a fresh id: the saved one came from another process and may name a buffer
-            # of this process too (session capture writes buffers by id)
+            # the buffer's own id from now on (session capture writes buffers by id)
             unsaved = state.dirty or bool(text[0])
-            state = dataclasses.replace(state, buffer_id=f"b{buffer.id}", dirty=unsaved)
+            state = dataclasses.replace(state, buffer_id=buffer.session_id, dirty=unsaved)
         nb = frame.notebook
         ph = TabPlaceholder(nb, state, text=text, history=history, buffer=buffer)
         bg = frame.app.theme.color("background")
