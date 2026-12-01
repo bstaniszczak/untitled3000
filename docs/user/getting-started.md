@@ -251,6 +251,9 @@ editor window).
   file) and **Show diff** (a new tab with the differences). The tab title says
   *(changed on disk)*. Saving before deciding asks for confirmation — the editor never
   overwrites either version silently.
+- On USB sticks and memory cards (FAT/exFAT keep modification times only to 2 seconds) a
+  file read right after it changed is compared by content once more 2 seconds later, so a
+  quick same-size rewrite is not missed.
 - **File deleted** → the tab shows *(deleted)*; the text stays, saving recreates the file.
   **Close Tabs With Deleted Files** (tab menu) closes such tabs in one go.
 - If a tool changes files in a way the watcher misses, use **Refresh Folder** in the side

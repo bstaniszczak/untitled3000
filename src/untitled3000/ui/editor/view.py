@@ -346,6 +346,7 @@ class EditorView(stc.StyledTextCtrl):
         self.buffer.mixed_eol = loaded.mixed_eol
         self.buffer.disk_mtime_ns = loaded.mtime_ns
         self.buffer.disk_size = loaded.size
+        self.buffer.disk_digest = loaded.digest
         self.SetEOLMode(_EOL_MODES[loaded.fmt.eol])
         with self._journal_off():  # no need to copy the whole text into the journal
             self.SetText(loaded.text)

@@ -326,7 +326,11 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   - file deleted → mark buffer as "deleted on disk" (keep contents, dirty), never close the tab.
   - our own saves are ignored (record mtime/size/hash after write).
 - Change detection compares content hash when mtime/size match is ambiguous (coarse mtime
-  resolution on some shares).
+  resolution on some shares): `core/textfile.read_snapshot` takes the stat from the open
+  handle *before* reading (a write during the read leaves a newer state than the recorded
+  one), and for a snapshot within one coarse tick of the file's mtime (`mtime_ambiguous`,
+  2 s) keeps `LoadedText.digest`; `MainFrame._recheck_fresh_load` hashes the disk file once
+  the tick is over and feeds both hashes to `reload.decide` (same reload / conflict policy).
 
 ## 9b. Claude Code integration (terminal + IDE bridge — planned; their seam is built)
 

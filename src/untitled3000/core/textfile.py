@@ -3,14 +3,23 @@
 Decoding order: BOM (UTF-8, UTF-16 LE/BE) → strict UTF-8 → fallback encoding (default: the
 system ANSI code page, e.g. cp1250 on Polish Windows). EOLs are *not* converted on load —
 the editor keeps the text as-is and only uses the detected EOL for new lines.
+
+The stat of a loaded file is taken from the open handle *before* reading it: a write that
+lands during the read then leaves a newer ``(mtime, size)`` than the one recorded, and the
+file watcher reports it. On file systems with a coarse mtime (FAT/exFAT: 2 s) a same-size
+rewrite within the same tick stays invisible to ``(mtime, size)``; for a snapshot that
+fresh (:func:`mtime_ambiguous`) the loaded text carries a :func:`content_hash` of its bytes
+so the editor can compare the disk content once the tick is over.
 """
 
 from __future__ import annotations
 
 import codecs
+import hashlib
 import locale
 import logging
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +31,8 @@ from untitled3000.core.safe_write import (
 )
 
 log = logging.getLogger(__name__)
+
+COARSE_MTIME_NS = 2_000_000_000  # FAT/exFAT write-time resolution
 
 EOLS = ("\r\n", "\n", "\r")
 _BOMS: tuple[tuple[bytes, str], ...] = (
@@ -56,6 +67,8 @@ class LoadedText:
     mixed_eol: bool
     mtime_ns: int
     size: int
+    # content_hash of the bytes when (mtime_ns, size) is too fresh to trust (mtime_ambiguous)
+    digest: bytes | None = None
 
 
 class BinaryFileError(ValueError):
@@ -115,13 +128,40 @@ def decode_with(data: bytes, encoding: str) -> tuple[str, bool]:
     return data.decode(enc, errors="replace"), False
 
 
+def mtime_ambiguous(
+    mtime_ns: int, observed_at_ns: int, *, granularity_ns: int = COARSE_MTIME_NS
+) -> bool:
+    """True if a snapshot taken at ``observed_at_ns`` (``time.time_ns()``) of a file with
+    ``mtime_ns`` could miss a later same-size write that keeps the same mtime tick.
+
+    That is the case when the file was modified within ``granularity_ns`` before the snapshot
+    (or the clocks disagree and the mtime lies in the future).
+    """
+    return observed_at_ns - mtime_ns < granularity_ns
+
+
+def content_hash(data: bytes) -> bytes:
+    return hashlib.blake2b(data, digest_size=16).digest()
+
+
+def read_snapshot(path: Path) -> tuple[bytes, os.stat_result, bytes | None]:
+    """``(data, stat, digest)`` of one open file: the stat is taken from the handle before
+    reading (never newer than the bytes); ``digest`` is the :func:`content_hash` when the
+    stat is too fresh to tell later same-size writes apart (:func:`mtime_ambiguous`)."""
+    with open(path, "rb") as f:
+        st = os.fstat(f.fileno())
+        data = f.read()
+    digest = content_hash(data) if mtime_ambiguous(st.st_mtime_ns, time.time_ns()) else None
+    return data, st, digest
+
+
 def read_text_file_as(path: Path, encoding: str, *, default_eol: str = "\n") -> LoadedText:
-    data = path.read_bytes()
-    st = path.stat()
+    data, st, digest = read_snapshot(path)
     text, bom = decode_with(data, encoding)
     eol, mixed = detect_eol(text, default_eol)
     enc = codecs.lookup(resolve_encoding(encoding)).name
-    return LoadedText(text, TextFormat(enc, bom, eol), mixed, st.st_mtime_ns, st.st_size)
+    fmt = TextFormat(enc, bom, eol)
+    return LoadedText(text, fmt, mixed, st.st_mtime_ns, st.st_size, digest=digest)
 
 
 def read_text_file(
@@ -131,13 +171,13 @@ def read_text_file(
     default_eol: str = "\n",
     allow_binary: bool = False,
 ) -> LoadedText:
-    data = path.read_bytes()
-    st = path.stat()
+    data, st, digest = read_snapshot(path)
     if not allow_binary and looks_binary(data):
         raise BinaryFileError(str(path))
     text, enc, bom = decode_bytes(data, fallback_encoding)
     eol, mixed = detect_eol(text, default_eol)
-    return LoadedText(text, TextFormat(enc, bom, eol), mixed, st.st_mtime_ns, st.st_size)
+    fmt = TextFormat(enc, bom, eol)
+    return LoadedText(text, fmt, mixed, st.st_mtime_ns, st.st_size, digest=digest)
 
 
 def encode_text(text: str, fmt: TextFormat) -> bytes:

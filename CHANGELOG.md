@@ -32,6 +32,11 @@ minor versions may still change settings, commands and the plugin API.
   but Windows deleted it permanently (removable drives have no Recycle Bin). These drives
   now get the same second question as network locations: *"This location has no Recycle
   Bin — delete permanently?"*.
+- An open file could stay stale after another program changed it: a write that landed while
+  the editor was reading the file, or (on USB sticks and memory cards, whose file times
+  have a 2-second resolution) a same-size rewrite right after the file was opened, went
+  unnoticed. Such changes now reload the tab, or show the "changed on disk" bar when it
+  has unsaved changes.
 
 ## [0.5.0] - 2026-12-01
 

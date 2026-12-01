@@ -29,6 +29,9 @@ class Buffer:
     mixed_eol: bool = False
     disk_mtime_ns: int | None = None
     disk_size: int | None = None
+    # content hash of the loaded bytes while (disk_mtime_ns, disk_size) was too fresh to trust
+    # (LoadedText.digest; coarse-mtime file systems), else None
+    disk_digest: bytes | None = None
     id: int = field(default_factory=lambda: next(_ids))
     untitled_index: int | None = None
     deleted_on_disk: bool = False  # the file vanished while open (text kept, save recreates it)
@@ -59,3 +62,4 @@ class Buffer:
         self.path = path
         self.disk_mtime_ns = mtime_ns
         self.disk_size = size
+        self.disk_digest = None

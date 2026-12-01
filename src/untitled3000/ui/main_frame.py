@@ -30,7 +30,7 @@ from untitled3000.core.events import (
 from untitled3000.core.keymap import Keymap, KeyResolver, format_keys, shortcut
 from untitled3000.core.paths import display_name, normalize_path
 from untitled3000.core.plugin_manifest import order_menus
-from untitled3000.core.reload import LineMap, ReloadAction, decide
+from untitled3000.core.reload import COARSE_MTIME_NS, LineMap, ReloadAction, decide, file_hash
 from untitled3000.core.session import ViewState
 from untitled3000.core.status_layout import fit_bar
 from untitled3000.core.syntax import detect_syntax
@@ -44,7 +44,7 @@ from untitled3000.core.textfile import (
 )
 from untitled3000.core.textpos import Pos
 from untitled3000.core.undo_journal import JournalSnapshot
-from untitled3000.core.watch import Deleted, WatchEvent
+from untitled3000.core.watch import Changed, Created, Deleted, WatchEvent
 from untitled3000.ui.app import Application
 from untitled3000.ui.editor.page import EditorPage
 from untitled3000.ui.editor.styling import colour
@@ -699,6 +699,7 @@ class MainFrame(wx.Frame):
             )
         self.app.watcher.watch_file(path, mtime_ns=loaded.mtime_ns, size=loaded.size)
         buffer.disk_mtime_ns, buffer.disk_size = loaded.mtime_ns, loaded.size
+        self._recheck_fresh_load(view, loaded)
         if preview_only is not None:
             view.SetReadOnly(True)
             self.app.bus.emit(BufferOpened(view.buffer.id, str(path)))
@@ -1773,6 +1774,7 @@ class MainFrame(wx.Frame):
             view.buffer.deleted_on_disk = False
             self._page_of(view).hide_conflict()
             self.app.watcher.acknowledge(path, loaded.mtime_ns, loaded.size)
+            self._recheck_fresh_load(view, loaded)
             self.configure_view(view)
             self._update_tab(view)
             self._update_status()
@@ -1821,6 +1823,12 @@ class MainFrame(wx.Frame):
                 )
             return
         action = decide(view.dirty, b.disk_mtime_ns, b.disk_size, ev)
+        self._apply_disk_action(view, ev, action)
+
+    def _apply_disk_action(
+        self, view: EditorView, ev: Changed | Created, action: ReloadAction
+    ) -> None:
+        b = view.buffer
         if action == ReloadAction.NONE:
             if b.deleted_on_disk:
                 b.deleted_on_disk = False
@@ -1831,15 +1839,52 @@ class MainFrame(wx.Frame):
             self.reload_view(view, encoding=b.fmt.encoding, confirm=False)
             return
         # CONFLICT: unsaved edits + the file changed → let the user decide, never overwrite
+        self._show_conflict(view, ev.mtime_ns, ev.size)
+
+    def _show_conflict(self, view: EditorView, mtime_ns: int, size: int) -> None:
+        """The file changed on disk while the buffer has unsaved edits: the conflict bar."""
+        b = view.buffer
         b.conflict = True
-        b.disk_mtime_ns, b.disk_size = ev.mtime_ns, ev.size  # don't re-prompt for this state
+        b.disk_mtime_ns, b.disk_size = mtime_ns, size  # don't re-prompt for this state
+        b.disk_digest = None
         page = self._page_of(view)
         bar = page.conflict_bar
         bar.on_reload = lambda: self.reload_view(view, encoding=b.fmt.encoding, confirm=False)
         bar.on_keep = lambda: self._keep_mine(view)
         bar.on_diff = lambda: self.show_disk_diff(view)
-        page.show_conflict(f"{ev.path.name} changed on disk, and you have unsaved changes.")
+        name = b.path.name if b.path is not None else b.display_name
+        page.show_conflict(f"{name} changed on disk, and you have unsaved changes.")
         self._update_tab(view)
+
+    def _recheck_fresh_load(self, view: EditorView, loaded: LoadedText) -> None:
+        """A file read within one coarse mtime tick of its last change (FAT/exFAT: 2 s) may
+        be rewritten with the same size and mtime, unseen by the watcher: once the tick is
+        over, compare the content hash of the disk file with the loaded bytes (D-34)."""
+        path, digest = view.buffer.path, loaded.digest
+        if path is None or digest is None:
+            return
+
+        async def check() -> bytes:
+            await asyncio.sleep(COARSE_MTIME_NS / 1e9 + 0.1)
+            return await asyncio.get_running_loop().run_in_executor(None, file_hash, path)
+
+        def done(disk_hash: bytes) -> None:
+            if not self or not view:
+                return
+            b = view.buffer
+            if b.path != path or b.disk_digest is not digest:
+                return  # saved, reloaded or in conflict meanwhile: that state is newer
+            ev = Changed(path, loaded.mtime_ns, loaded.size)
+            action = decide(
+                view.dirty, b.disk_mtime_ns, b.disk_size, ev, known_hash=digest, disk_hash=disk_hash
+            )
+            b.disk_digest = None  # checked: from now on (mtime, size) tells changes apart
+            self._apply_disk_action(view, ev, action)
+
+        def failed(_exc: BaseException) -> None:
+            pass  # gone or unreadable: the watcher reports that on its own
+
+        run_async(self.app.runtime, self.app.dispatcher, check(), on_done=done, on_error=failed)
 
     def _keep_mine(self, view: EditorView) -> None:
         view.buffer.conflict = False  # saving now overwrites the disk version on purpose
