@@ -121,7 +121,7 @@ run only after a maintainer approves the workflow run in the Actions tab.
 | Budget | Script | Target |
 |---|---|---|
 | Cold start → first idle | `bench/startup.py` | < 1.5 s |
-| Keystroke → paint (1 MB / 5 MB file) | `bench/keystroke.py [MB]` | p95 < 16 ms |
+| Keystroke → paint (1 MB / 5 MB file): lines typed through the editor's real key path (`EVT_CHAR_HOOK` key bindings → `EVT_KEY_DOWN` → `EVT_CHAR`) with the main loop and its timers running, a pause after each line; also prints the longest GUI stall (`gui_stall_ms`, typing and pauses) | `bench/keystroke.py [MB]` | p95 < 16 ms; stall < 100 ms (reported, not in the exit code) |
 | Goto Anything per keystroke (50k files) | `bench/goto_anything.py` | < 50 ms |
 | Project switch (warm) | `bench/project_switch.py` | < 200 ms |
 | Replace All / Undo / Redo of 10 000 replacements (also prints 100 000) | `bench/replace_all.py [N ...]` | < 1 s each |
