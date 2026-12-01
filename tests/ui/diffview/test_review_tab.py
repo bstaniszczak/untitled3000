@@ -83,7 +83,10 @@ def test_pane_diff_opens_the_review_diff(u3k: Any, tmp_path: Path) -> None:
     )
     (call,) = wait_calls(fake, f"POST {GH}/pulls/7/comments")
     assert call["body"]["line"] == 3 and call["body"]["commit_id"] == r.head
-    # the Comment command opens the page's composer
+    # the Comment command opens the page's composer at the cursor line (put there first:
+    # without a cursor or a selection the page only says what to do)
+    tab.controller.reveal("new", 3)
+    probe.until("diffview.stats().cursorRow", lambda r: r == row)
     u3k.run_command("diff.comment_selection")
     probe.until("diffview.stats().composers.length", lambda n: n >= 1)
     # Viewed through the command: GitHub's mutation

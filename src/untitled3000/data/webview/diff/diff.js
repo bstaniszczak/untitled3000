@@ -1585,7 +1585,10 @@
     var side = S.L.mode === "split" ? (S.sel ? S.sel.side : S.side) || "new" : null;
     var a = S.sel ? S.sel.a : S.cursor;
     var b = S.sel ? S.sel.b : S.cursor;
-    if (a < 0) return;
+    if (a < 0) {
+      status("Select lines (or click a line) to comment on");
+      return;
+    }
     var lo = Math.min(a, b);
     var hi = Math.max(a, b);
     var range = M.commentRange(S.L, S.caps, lo, hi, side);
