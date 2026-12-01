@@ -308,6 +308,12 @@ Besides commands, panes and previews, a plugin can mark up the text of a tab:
 All of it follows your typing (lines inserted above move it down) and disappears when the
 plugin is disabled.
 
+A plugin may also **follow files on disk** — e.g. rebuild a model when you edit its script
+(or a module it imports) in another program; your own saves in the editor reach it as
+saves. Files in WSL or on network shares are checked every few seconds; whole folders there
+are not followed. And a plugin may **run a program under the debugger**: that is an
+ordinary debug session ([Debugging](debugging.md#sessions-started-by-plugins)).
+
 ## When a plugin misbehaves
 
 Errors in a plugin never break the editor: the failing command / plugin is stopped, the

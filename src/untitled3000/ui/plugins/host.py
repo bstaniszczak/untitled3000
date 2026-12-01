@@ -70,6 +70,7 @@ if TYPE_CHECKING:
     from untitled3000 import api
     from untitled3000.api import SaveReason
     from untitled3000.core.save_participants import SaveLimits
+    from untitled3000.core.watch import WatchEvent
     from untitled3000.services.plugin_storage import PluginStorages
     from untitled3000.services.secrets import SecretService
     from untitled3000.services.settings_writer import SettingsWriter
@@ -77,6 +78,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.backends import PluginBackendsUI
+    from untitled3000.ui.plugins.debug import PluginDebug
     from untitled3000.ui.plugins.diagnostics import PluginDiagnostics
     from untitled3000.ui.plugins.envs import PluginEnvsUI
     from untitled3000.ui.plugins.manager import PluginManagerUI
@@ -88,6 +90,7 @@ if TYPE_CHECKING:
         ProviderRun,
     )
     from untitled3000.ui.plugins.save_run import SaveRun, Skipped, WillSaveEntry
+    from untitled3000.ui.plugins.watch import PluginWatches
     from untitled3000.ui.plugins.wx_api import PluginRuntime
 
 log = logging.getLogger(__name__)
@@ -164,6 +167,8 @@ class PluginHost:
         self._storages: PluginStorages | None = None  # ctx.storage (API 1.3.0)
         self._settings_writer: SettingsWriter | None = None  # ctx.settings.set (API 1.3.0)
         self._diagnostics: PluginDiagnostics | None = None  # ctx.diagnostics (API 1.3.0)
+        self._watches: PluginWatches | None = None  # ctx.watch (API 1.3.0)
+        self._debug: PluginDebug | None = None  # ctx.debug (API 1.3.0)
         from untitled3000.ui.plugins.plugin_ui import PluginUI
 
         self.ui = PluginUI(self)  # context keys etc. in every window (API 1.1.0)
@@ -205,10 +210,36 @@ class PluginHost:
             self._diagnostics = PluginDiagnostics(self)
         return self._diagnostics
 
+    @property
+    def watches(self) -> PluginWatches:
+        """The plugins' file watches (API 1.3.0; created with the first watch)."""
+        if self._watches is None:
+            from untitled3000.ui.plugins.watch import PluginWatches
+
+            self._watches = PluginWatches(self)
+        return self._watches
+
+    @property
+    def debug(self) -> PluginDebug:
+        """The plugins' view of the debug sessions in every window (API 1.3.0; created
+        when a plugin first touches ``ctx.debug``)."""
+        if self._debug is None:
+            from untitled3000.ui.plugins.debug import PluginDebug
+
+            self._debug = PluginDebug(self)
+        return self._debug
+
+    def disk_event(self, ev: WatchEvent) -> None:
+        """The app's file watcher reported a change (GUI thread): the plugins' file watches."""
+        if self._watches is not None:
+            self._watches.disk_event(ev)
+
     def attach_window(self, frame: MainFrame) -> None:
         """A new window shows what the plugins made app-wide (``ui/plugins/subsystem.py``)."""
         if self._diagnostics is not None:
             self._diagnostics.attach_window(frame)
+        if self._debug is not None:
+            self._debug.attach_window(frame)  # its debug sessions (API 1.3.0)
 
     @property
     def secrets(self) -> SecretService:
@@ -304,6 +335,10 @@ class PluginHost:
                 self.deactivate(rec.name)
         if self._backends is not None:
             self._backends.shutdown()  # their processes are gone before the loop stops
+        if self._watches is not None:
+            self._watches.close()
+        if self._debug is not None:
+            self._debug.close()
         if self._storages is not None:
             self._storages.flush()  # the last changes reach the disk before the loop stops
         for d in self._bus:

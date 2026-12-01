@@ -152,7 +152,10 @@ placement="side", mode="toggle", factory, debounce_ms=300) -> PreviewProvider` (
 `diagnostics(name) -> DiagnosticCollection` (1.3.0,
 [diagnostics](#diagnostics-api-130)),
 `storage -> Storage`, `project_storage -> Storage | None`,
-`project_storage_for(project_root) -> Storage` (1.3.0, [storage](#storage)).
+`project_storage_for(project_root) -> Storage` (1.3.0, [storage](#storage)),
+`watch(paths_or_globs, fn, *, root=None, debounce_ms=200, recursive=True) -> Disposable`
+(1.3.0, [file watching](#file-watching-api-130)), `debug -> Debug` (1.3.0,
+[debug sessions](#debug-sessions-api-130)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -235,7 +238,10 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 (`"band"` / `"box"` / `"separator"`), `Pending`, `Storage`, `MAX_STORAGE_BYTES`,
 `SettingScope` (`"user"` / `"project"`), `FileFilter`, `MAX_BLOB_BYTES`,
 `WebSurface.on_blob`, `Backend.local_path` / `remote_path`
-([host services](#host-services-api-130)).
+([host services](#host-services-api-130)), `FileEvent`, `FileEventKind`, `MAX_WATCHES`
+([file watching](#file-watching-api-130)), `Debug`, `DebugSession`, `DebugSessionState`,
+`StoppedEvent`, `StackFrame`, `EvalResult`, `EvalContext`, `Scope`, `Variable`,
+`DebugError` ([debug sessions](#debug-sessions-api-130)).
 
 ### Rules worth knowing
 
@@ -1405,6 +1411,171 @@ if ctx.project_storage is not None:
   the CSP stays). See [web views](#web-views-api-120) and
   [webviews.md](webviews.md#the-bridge-datawebviewu3kjs).
 
+### File watching (API 1.3.0)
+
+`ctx.watch(paths_or_globs, fn, *, root=None, debounce_ms=200, recursive=True) ->
+Disposable` calls `fn(events)` on the GUI thread with what changed on disk — a list of
+`api.FileEvent(path, kind, dest)`, `kind` one of `"created"`, `"modified"`, `"deleted"`,
+`"moved"` (`dest`: the new path). A plugin that also runs on older editors checks
+`hasattr(ctx, "watch")` first.
+
+```python
+from pathlib import Path
+from untitled3000 import api
+
+
+def activate(ctx: api.PluginContext) -> None:
+    script: Path | None = None
+    watch: api.Disposable | None = None
+
+    def rebuild(events: list[api.FileEvent]) -> None:
+        ctx.log.info(f"{len(events)} change(s): {[e.path.name for e in events]}")
+        ...  # run the script again (off the GUI thread: ctx.run_async / a backend)
+
+    @ctx.command("cad.follow", title="CAD: Rebuild on Change")
+    def follow(c: api.CommandContext) -> None:
+        nonlocal script, watch
+        if c.view is None or c.view.path is None:
+            return
+        script = c.view.path
+        if watch is not None:
+            watch.dispose()
+        # the script itself + every module of the project (edited in another program)
+        watch = ctx.watch([script, "**/*.py"], rebuild, debounce_ms=300)
+```
+
+- **What is watched**: a `Path` (or a string without `* ? [ {`) is a file or a folder — a
+  file need not exist yet, a folder reports everything inside it (`recursive=False`: only
+  its direct entries). Other strings are globs (`*`, `**`, `?`, `[a-z]`, `{a,b}`): without
+  `/` they match file names in every folder below the root (`recursive=False`: only
+  directly in it), with `/` the path relative to the root (`src/*.py`: only `src`'s own
+  files, `src/**/*.py`: everything below). Relative paths and globs are relative to `root`
+  — default: the active window's project (`ValueError` when there is none); an absolute
+  glob is relative to its leading folders without glob characters.
+- **Batches**: changes are collected until none came for `debounce_ms` (0..10000; at the
+  latest `max(1 s, 4 * debounce_ms)` after the first) and **coalesced per path**: a file
+  created and deleted meanwhile is not reported, one deleted and created again (another
+  program's atomic save) is `"modified"`, a rename nothing else touched is one `"moved"`.
+  Never an empty call; at most 10 000 events per batch (the rest of a flood is dropped and
+  noted in the Plugins log). When the OS loses events you get `"modified"` for the folder
+  concerned: read it again.
+- **Not reported**: the editor's own saves of a tab (listen to `file_saved` for those);
+  under the project root, what a glob matches in the project's excludes (`"exclude"` in
+  `project.json`, `.git`, `__pycache__`, tool caches — `.gitignore` does not count); the
+  editor's temporary files of an atomic save. Everything else is: other programs, your own
+  writes, the editor's file operations (new file, rename, delete in the Files pane).
+- **Cost**: the editor's file watcher does the work — files you name are watched like open
+  tabs, folders and globs share one OS watch per folder with the editor's own (the project
+  index). Watching starts a moment after the call (the paths are looked at off the GUI
+  thread). **Network shares and WSL** (`\\wsl.localhost\…`): files you name are polled
+  (`files.watch.poll_background_ms`, 5 s by default; the active tab's file every second);
+  folders and globs there are not watched at all (noted once in the Plugins log) — name the
+  files you need.
+- **Limits**: `api.MAX_WATCHES` (64) watches per plugin, 256 paths / globs per watch
+  (`ValueError`). `dispose()` stops a watch; all of them stop with the plugin. An exception
+  in `fn` goes to the Plugins log, the watch goes on.
+
+### Debug sessions (API 1.3.0)
+
+`ctx.debug` (`api.Debug`) runs a program under the editor's debugger and lets you look
+into it when it stops. A session you start is an **ordinary session** of the window: the
+Debug UI shows it (breakpoints in the gutter, stepping, Variables, Call Stack, the Debug
+Console), *Debug: Stop* ends it, `debug.save_before_start` saves modified tabs first. You
+see the user's sessions too. A plugin that also runs on older editors checks
+`hasattr(ctx, "debug")`.
+
+```python
+from untitled3000 import api
+
+
+def activate(ctx: api.PluginContext) -> None:
+    runtime = ctx.path / "runtime"  # cad_runner.py: defines show_object(), runs argv[1]
+
+    def shapes_at_stop(session: api.DebugSession, stop: api.StoppedEvent) -> None:
+        # evaluate in the stopped frame: the shapes shown so far, the frame's locals
+        session.evaluate(
+            "show_object.__globals__['shapes']", frame_id=stop.frame_id, context="clipboard"
+        ).then(lambda r: ctx.log.info(f"shapes: {r.value}"))
+        session.scopes(stop.frame_id).then(
+            lambda scopes: session.variables(scopes[0].variables_reference).then(
+                lambda vs: ctx.log.info(", ".join(f"{v.name}={v.value}" for v in vs))
+            )
+        )
+
+    @ctx.command("cad.debug", title="CAD: Debug Model")
+    def debug_model(c: api.CommandContext) -> None:
+        if c.view is None or c.view.path is None:
+            return
+        script = c.view.path
+
+        def started(session: api.DebugSession) -> None:
+            session.on_stopped(lambda stop: shapes_at_stop(session, stop))
+            session.on_ended(lambda: ctx.log.info(f"exit code {session.exit_code}"))
+
+        ctx.debug.start(
+            {"type": "python", "module": "cad_runner", "args": [str(script)],
+             "cwd": str(script.parent)},
+            name=f"CAD: {script.name}",
+            python_path=[runtime],
+        ).then(started, on_error=lambda e: c.window and c.window.show_error(str(e)))
+```
+
+- **`start(config, *, name=None, project_root=None, python_path=None) ->
+  Pending[DebugSession]`**: `config` is a `launch.json` configuration as a mapping (keys:
+  [debugger.md](debugger.md#launchjson) — `type` (default `"python"`), `program` |
+  `module`, `args`, `cwd`, `env` (`None` unsets), `python` (default: the project's
+  interpreter), `justMyCode`, `stopOnEntry`, debugpy's own keys such as `rules`, a
+  `"docker"` block …). `${workspaceFolder}`, `${file}` (the active tab's file) … work;
+  `${input:…}` raises `ValueError` — put the value in. `name`: the session's name
+  (default: the configuration's `"name"`, else `"<plugin>: debug"`). `project_root`: the
+  window showing that project (default: the active window).
+- **Your own code in the program** (`show_object()` for a CAD script, a test harness):
+  `python_path` puts absolute folders in front of the program's `PYTHONPATH` (the
+  configuration's `env` value, else the editor's). Run a runner module from there with
+  `"module"` and the script as an argument; the runner injects what the script expects
+  (e.g. into `builtins`) and runs it with `runpy.run_path(script, run_name="__main__")`.
+  The user's breakpoints in the script bind as usual; the runner's frames show in the
+  call stack (hide them with debugpy's `"rules": [{"path": "<runner folder>", "include":
+  false}]` if you like). The program does not need debugpy installed (the editor's copy is
+  used).
+- **The result** arrives once the session runs (or stopped on entry). It fails with
+  `api.DebugError` when a session already runs in that window (one per window — `stop()`
+  it, start the next from its `on_ended`), the interpreter is missing, the debugger could
+  not start. A configuration that is not JSON data or fails the debugger's checks raises
+  `TypeError` / `ValueError` at once.
+- **Following sessions**: `ctx.debug.sessions` (not ended, every window, oldest first),
+  `on_session_started(fn(session))` — called before the session can stop: register
+  `on_stopped` there to see its first stop — and `on_session_ended(fn(session))`.
+  `session.started_by` is the plugin that started it (None: the user), `session.config`
+  its configuration (the user's as written in `launch.json`).
+- **`DebugSession`**: `id`, `name`, `config`, `started_by`, `project_root`, `state`
+  (`"running"` — also while starting and in the moment between the program's exit and the
+  session's end —, `"stopped"`, `"ended"`), `exit_code`, `last_stop`. Callbacks on the GUI
+  thread, added to your subscriptions: `on_stopped(fn(StoppedEvent))` (also called for
+  the current stop when you register while stopped), `on_continued(fn())`,
+  `on_ended(fn())`. `stop()` ends it like *Debug: Stop*.
+- **`StoppedEvent(reason, thread_id, frame_id, frames)`**: `frames` are the top 20
+  `StackFrame(id, name, path, line)` (0-based `line`; `path` / `line` None when unknown),
+  `frame_id` the frame the stop is at — the top one with a source file, the one the editor
+  shows.
+- **Requests** return a `Pending` (`then` on the GUI thread, or `await` in a coroutine —
+  they may be called from there too): `stack_trace(thread_id=None) -> [StackFrame]` (all
+  frames), `evaluate(expression, *, frame_id=None, context="repl") -> EvalResult(value,
+  type, variables_reference)` (`frame_id=None`: the current stop's frame; `"repl"` runs
+  statements like the Debug Console, debugpy shortens long values except with
+  `"clipboard"`), `scopes(frame_id=None) -> [Scope(name, variables_reference)]` (Locals
+  first with debugpy), `variables(reference) -> [Variable(name, value, type,
+  variables_reference)]` (`variables_reference > 0`: it has children). Frame ids and
+  references are valid while the program stays stopped there. Failures — the
+  expression's error (`"name 'x' is not defined"`), a session that ended — are
+  `api.DebugError`.
+- **WSL and Docker**: the debugger runs the program with a Windows / local interpreter; a
+  project in WSL cannot be debugged in place (no WSL debug transport — the same as for
+  the user's sessions). A configuration with a `"docker"` block starts the container
+  under debugpy and attaches, as for the user ([docker](docker.md#debugging-in-a-container));
+  `python_path` is for local launches only (`ValueError` with `"docker"` or an `attach`)
+  — mount your runner into the container and set its `PYTHONPATH` in the compose file.
+
 ## Imports (v1)
 
 Only the standard library (of Python 3.15: `sys.stdlib_module_names` is the allow-list) and
@@ -1650,6 +1821,26 @@ untitled3000-plugins/
   kept by `PluginBackend.paths` (env `"plugin"`: set when the handle is made). Blobs:
   `ui/plugins/web._Base.on_blob` / `_blob_event` over `core/webview.BlobAssembler` (one per
   page).
+- File watching (API 1.3.0): `api/watching.py`; the pure rules (targets, base folders,
+  matching, coalescing, debounce) in `core/plugin_watch.py`. `ui/plugins/watch.py`:
+  `PluginHost.watches` (`PluginWatches`, made with the first watch) on top of
+  `app.watcher` — named files through `watch_file` (their events arrive through
+  `Application._on_disk_event` → `PluginHost.disk_event`), folders / globs through
+  `watch_tree(base, …, moves=True)` with the `Matcher` as the `ignore` predicate (runs on
+  watchdog's thread); `moves=True` also makes the tree report renames (`Moved`) and
+  replacements precisely. Setup (`stat`, `watch_tree`) runs in the executor. Each watch
+  coalesces into an `EventBatch` and drops the editor's own saves with
+  `FileWatcher.is_own_write` when the batch goes out.
+- Debug sessions (API 1.3.0): `api/debug.py`; the pure rules (configuration, `python_path`,
+  states, the stop's frame) in `core/plugin_debug.py`. `ui/plugins/debug.py`:
+  `PluginHost.debug` (`PluginDebug`, made on the first `ctx.debug`) is one of every
+  window's `DebugBridge.listeners` (called after the bridge handled a manager event;
+  `None` when the window closes) and keeps a `_Record` per session (id `"<window>:<session
+  id>"`) with a `_Session` handle per plugin; a stop fetches 20 frames once when some
+  plugin holds a handle. `start` checks the configuration, then
+  `DebugBridge.start_config` runs it like a picked one; the bridge's next `initializing`
+  session is the plugin's. Requests go to the window's `DebugManager` with the session id
+  (`PendingResult` from `host_services.py`).
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.

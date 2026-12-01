@@ -792,6 +792,7 @@ class PluginRuntime(api.PluginContext):
         self._carets: list[tuple[EditorView, int, bool]] = []  # (view, style, overtype) before
         self._undo_groups: list[Disposable] = []  # View.begin_undo_group handles still open
         self._secrets: api.Secrets | None = None  # ctx.secrets (API 1.2)
+        self._debug: api.Debug | None = None  # ctx.debug (API 1.3)
 
     # -- PluginContext ---------------------------------------------------------------------
     @property
@@ -1066,6 +1067,29 @@ class PluginRuntime(api.PluginContext):
         if self.stopped:
             raise RuntimeError("the plugin has stopped")
         return self.host.diagnostics.collection(self, name)
+
+    # -- API 1.3: debugging
+    @property
+    def debug(self) -> api.Debug:
+        if self._debug is None:
+            self._debug = self.host.debug.api_for(self)
+        return self._debug
+
+    # -- API 1.3: file watching
+    def watch(
+        self,
+        paths_or_globs: str | Path | Sequence[str | Path],
+        fn: Callable[[Sequence[api.FileEvent]], None],
+        *,
+        root: str | Path | None = None,
+        debounce_ms: int = 200,
+        recursive: bool = True,
+    ) -> Disposable:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        return self.host.watches.watch(
+            self, paths_or_globs, fn, root=root, debounce_ms=debounce_ms, recursive=recursive
+        )
 
     # -- API 1.2: backends
     def backend(

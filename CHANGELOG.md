@@ -144,6 +144,66 @@ minor versions may still change settings, commands and the plugin API.
     `u3k.postBlob(name, blob) -> Promise` in the page (a `Blob`, `ArrayBuffer` or typed
     array up to `MAX_BLOB_BYTES` = 64 MiB, sent in 1 MiB chunks over the bridge; the page
     message type `blob`); the CSP is unchanged.
+- **Plugins can watch files and use the debugger**: a plugin can rebuild when a file it
+  depends on changes on disk (edited in another program), and run a program under the
+  editor's debugger — such a session is an ordinary one in the Debug UI (breakpoints,
+  stepping, the panes; *Debug: Stop* ends it), and a plugin may show what it finds while
+  the program is stopped.
+- **Plugin API 1.3.0 — file watching** (additive; new module `api/watching.py`,
+  re-exported):
+  - `PluginContext.watch(paths_or_globs: str | Path | Sequence[str | Path], fn:
+    Callable[[Sequence[FileEvent]], None], *, root: str | Path | None = None,
+    debounce_ms: int = 200, recursive: bool = True) -> Disposable` — `fn(events)` on the
+    GUI thread once per debounce window (at the latest `max(1 s, 4 * debounce_ms)` after
+    the first change), the events coalesced per path (created + deleted = nothing,
+    deleted + created = modified, a lone rename = `moved`), never an empty batch, at most
+    10 000 events (the rest dropped, noted in the Plugins log). A `Path` or a string
+    without `* ? [ {` is a file (need not exist) or a folder (everything in it;
+    `recursive=False`: its direct entries); other strings are globs (`core/globs.py`
+    syntax; without `/` matched against file names — anywhere below the root, or only
+    directly in it with `recursive=False` —, with `/` against the path relative to the
+    root; an absolute glob is relative to its leading literal folders). Relative paths
+    and globs: relative to `root` (default: the active window's project; `ValueError`
+    without one). Globs skip the project's excludes (`"exclude"` and `.git`,
+    `__pycache__`, tool caches; not `.gitignore`). The editor's own saves of a tab are not
+    reported. Named files on network shares / in WSL are polled; folders and globs there
+    are not watched (noted in the Plugins log). `ValueError` beyond `MAX_WATCHES` (64)
+    watches per plugin or 256 targets per watch, bad `debounce_ms` (0..10000) / `root`;
+    `TypeError` for bad types.
+  - `FileEvent(path: Path, kind: FileEventKind, dest: Path | None = None)` (frozen);
+    `FileEventKind = Literal["created", "modified", "deleted", "moved"]`; a folder whose
+    events the OS lost arrives as `"modified"`; `MAX_WATCHES = 64`.
+- **Plugin API 1.3.0 — debug sessions** (additive; new module `api/debug.py`,
+  re-exported):
+  - `PluginContext.debug -> Debug`; `Debug.sessions -> list[DebugSession]` (not ended,
+    every window), `Debug.start(config: Mapping[str, Any], *, name: str | None = None,
+    project_root: str | Path | None = None, python_path: Sequence[str | Path] | None =
+    None) -> Pending[DebugSession]` — a `launch.json` configuration started in the window
+    showing `project_root` (default: the active one) like a picked one, without the picker
+    or input prompts; `python_path` (absolute folders, local launches only) goes in front
+    of `PYTHONPATH`; `TypeError` / `ValueError` at once for a configuration that is not
+    JSON data, uses `${input:…}` or fails the debugger's checks; the `Pending` fails with
+    `DebugError` when a session already runs in that window or the start fails.
+    `Debug.on_session_started(fn: Callable[[DebugSession], None]) -> Disposable` (before
+    the session can stop) and `Debug.on_session_ended(fn) -> Disposable` — the user's
+    sessions too.
+  - `DebugSession`: `id: str`, `name: str`, `config: dict[str, Any]`, `started_by: str |
+    None`, `project_root: Path | None`, `state: DebugSessionState` (`Literal["running",
+    "stopped", "ended"]`), `exit_code: int | None`, `last_stop: StoppedEvent | None`;
+    `on_stopped(fn: Callable[[StoppedEvent], None]) -> Disposable` (also the current stop
+    when registered while stopped), `on_continued(fn: Callable[[], None]) -> Disposable`,
+    `on_ended(fn: Callable[[], None]) -> Disposable`; `stack_trace(thread_id: int | None =
+    None) -> Pending[list[StackFrame]]`, `evaluate(expression: str, *, frame_id: int |
+    None = None, context: EvalContext = "repl") -> Pending[EvalResult]`, `scopes(frame_id:
+    int | None = None) -> Pending[list[Scope]]`, `variables(reference: int) ->
+    Pending[list[Variable]]`, `stop() -> None`.
+  - `StoppedEvent(reason: str, thread_id: int | None, frame_id: int | None, frames:
+    list[StackFrame])`, `StackFrame(id: int, name: str, path: Path | None = None, line:
+    int | None = None)` (0-based line), `EvalResult(value: str, type: str | None = None,
+    variables_reference: int = 0)`, `Variable(name: str, value: str, type: str | None =
+    None, variables_reference: int = 0)`, `Scope(name: str, variables_reference: int)`
+    (all frozen), `EvalContext = Literal["repl", "watch", "hover", "clipboard",
+    "variables"]`, `DebugError(RuntimeError)`.
 
 ### Changed
 - Plugin API: `WebSurface.visible` is now false for a pane whose window is minimised or
