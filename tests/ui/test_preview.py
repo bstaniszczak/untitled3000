@@ -300,11 +300,15 @@ def test_page_policy_keeps_network_resources_out_and_catches_every_link(
     assert "data:image/gif" in text and "color: red" in text
     # an area of an image map and an SVG link: the host decides, the shell never navigates
     preview.run_script("document.getElementById('ar').click();")
-    assert pump(lambda: len(links) == 1, timeout=5.0)
+    assert pump(lambda: len(links) >= 1, timeout=5.0)
+    svg = _js(preview, "document.querySelector('#u3k-content svg').outerHTML")
     preview.run_script(
-        "document.getElementById('sa').dispatchEvent(new MouseEvent('click', {bubbles: true}));"
+        "(function () { var a = document.getElementById('sa');"
+        " var t = a.querySelector('text') || a;"
+        " t.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));"
+        " })();"
     )
-    assert pump(lambda: len(links) == 2, timeout=5.0)
+    assert pump(lambda: len(links) >= 2, timeout=5.0), (links, svg)
     assert [raw for _href, raw in links] == [
         "https://example.com/area",
         "https://example.com/svg",

@@ -304,14 +304,43 @@ def test_script_cannot_open_windows_or_navigate_away(
     assert pump(lambda: bool(_loaded(webdemo)), timeout=20)
     page = _page(u3k)
     loads = page.loads
+    # navigation away from script: refused, nothing reaches the browser
     shared.run_script(
         page.web,
-        'window.open("https://example.com/popup");'
-        ' setTimeout(function () { location.href = "https://example.com/away"; }, 50);',
+        'setTimeout(function () { location.href = "https://example.com/away"; }, 50);',
     )
     pump(lambda: False, timeout=2.0)
-    assert opened == []  # no click: nothing reaches the browser
+    assert opened == []
     assert page.loads == loads and page.ready  # and the page stayed where it was
+    # new windows: only with the user's gesture, and only http(s) / mailto. The gesture
+    # comes from the engine (a script the host runs counts as one in WebView2), so the
+    # events are made here.
+    import wx.html2 as html2
+
+    class NewWindow:
+        def __init__(self, url: str, action: int) -> None:
+            self.url, self.action, self.vetoed = url, action, False
+
+        def GetURL(self) -> str:
+            return self.url
+
+        def GetNavigationAction(self) -> int:
+            return self.action
+
+        def Veto(self) -> None:
+            self.vetoed = True
+
+    other, user = html2.WEBVIEW_NAV_ACTION_OTHER, html2.WEBVIEW_NAV_ACTION_USER
+    for url, action in (
+        ("https://example.com/popup", other),
+        ("file:///C:/Windows/System32/calc.exe", user),
+        ("ms-msdt:/id", user),
+        ("https://example.com/clicked", user),
+    ):
+        evt = NewWindow(url, action)
+        page._on_new_window(evt)
+        assert evt.vetoed
+    assert opened == ["https://example.com/clicked"]
 
 
 def test_page_keeps_typing_keys_on_linux_and_macos(u3k: Any, webdemo: Any) -> None:
