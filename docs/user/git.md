@@ -73,6 +73,10 @@ changes (a stage, a commit, a checkout). When nothing is changed any more it say
 changes* — the tab stays until you close it (**Ctrl+W** or the tab's ×). Diff tabs are not
 reopened with the session.
 
+A pull / merge request's file (the Code Review pane's *Files changed* → *diff*) opens
+here too, as **DIFF: a.py (#12)** with its review threads, new comments, suggestions, the
+review bar and *Viewed* — see [Code review → Comments in the diff](code-review.md#comments-in-the-diff).
+
 - **Unified / Split**: one column (removed above added) or side by side (old file left, new
   file right) — the switch in the tab's top bar or *Diff: Toggle Layout*; `diff.layout` is
   where new tabs start. Shift + mouse wheel scrolls a long line sideways.

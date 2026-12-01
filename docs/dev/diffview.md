@@ -1,8 +1,7 @@
 # The diff view (0.6.0)
 
-> **Status:** the model (W1), the page (W2) and the host (W3) are built as described here;
-> the review parts (threads, comments, suggestions, pending review, viewed — W4) are the
-> spec they build against. Changes to a fixed shape (wire form, protocol, command ids,
+> **Status:** the model (W1), the page (W2), the host (W3) and the review part (threads,
+> comments, suggestions, pending review, viewed — W4) are built as described here. Changes to a fixed shape (wire form, protocol, command ids,
 > settings, theme keys, context keys) go through the architect first.
 
 One component shows every diff of the editor the way GitHub / GitLab do: the working
@@ -18,7 +17,7 @@ text form stays as **Diff as Text** and as the fallback without a web view engin
 | `core/intraline.py` (W1) | any | Word / character changes inside a pair of changed lines. Pure. |
 | `data/webview/diff/` (W2) | page | `index.html`, `diff.js`, `diff.css`: virtualised rendering (unified / split), selection, gutter `+`, comment blocks, composer, review bar. Plain JS, no build step, no network, CSP of `core.webview.build_csp`. |
 | `ui/diffview/` (W3) | GUI | `DiffTab` (a page of `frame.notebook`, like `DocsPage`), sources, syntax style runs, stage / unstage / discard, commands, keys, refresh. |
-| `ui/diffview/review.py` + `services/forge/*` (W4) | GUI / async | Threads, replies, resolve, suggestions + apply, new comments, pending review, viewed. |
+| `ui/diffview/review.py`, `review_host.py` + `services/forge/*` (W4) | GUI / async | Threads, replies, resolve, suggestions + apply, new comments, pending review, viewed. |
 
 The page is served like a plugin page: `ui.webview.page.WebPage` with
 `root = package_data_dir() / "webview" / "diff"`, `entry = "index.html"`, label `diff`
@@ -243,6 +242,7 @@ Page -> host: `u3k.post(msg)`. Requests from the page that change something carr
 | `rendered` | `req`, `html` | Answer to `render` (composer preview). |
 | `result` | `req`, `ok`, `error`, `cancelled`? | Answer to a request. `cancelled: true` (W3): the user said no to a question (discard) — `ok` is false and the page shows no error. |
 | `busy` | `text` / null | A long operation (stage, submit) — the page dims the affected actions. |
+| `compose` | — | (W4) Open the comment composer on the selection, else the cursor line — the page's `c` key; from `diff.comment_selection`. |
 
 The host sends `init` only after the bridge's `ready`; when the page loads again (`ready`
 once more) it gets the last `init` again with `keepPosition: false`. Requests the host does
@@ -277,6 +277,10 @@ staging; false with Ignore whitespace / computed hunks), `"comment"`, `"commentO
 shown in a block above the first row with their original excerpt (`excerpt`: diff text) and
 *Open in Review Pane*.
 
+`notice` (W4, optional `init` field): `{"text", "action"?: {"id", "label"}}` — a line in the
+head (below the binary / no changes / hunks-only notices) with an optional button that
+sends the request `{"op": "action", "req", "id"}` (missing commits: `id: "fetch"`).
+
 `review`: `null` (no review possible) or `{"pending": bool, "count": int, "verdicts":
 ["comment", "approve", "request_changes"], "provider": "github"|"gitlab"}`.
 
@@ -303,9 +307,10 @@ shown in a block above the first row with their original excerpt (`excerpt`: dif
 | `selection` | `rows` (`[first, last]` or null) | For `diff.stage_selection` & co. from the keyboard / menu. |
 | `menu` | `row`, `x`, `y` | Right click: the host shows a native context menu (stage / discard / comment / copy / open). A row outside the selection becomes the cursor first (`cursor` / `selection` are sent before `menu`). `x`, `y`: CSS pixels from the page's top left corner. |
 | `copy` | `text` | Copy (the page builds the text without the gutter / markers). The page also puts the text on the clipboard event itself; the host writes it to the clipboard (the same text — harmless when both happen). The selection bar's *Copy* sends only this message. |
-| `link` | `url` | A link in a comment (the WebPage navigation rules apply anyway). |
+| `link` | `url` | A link in a comment (the page prevents the navigation): the review part opens it with `ui.external.open_external` (http / https / mailto only); git diffs have no comment links. |
 | `status` | `text` | The answer to `nav` / a failed `reveal`, and the page's own `[` `]` `n` `p` keys ("Change 3 of 7", "No more comments", "No changes"): the status bar. |
 | `openThread` | `thread` | *Open in Review Pane* of an orphan thread: the review pane shows that thread. |
+| `action` | `req`, `id` | (W4) The `notice` button (`id: "fetch"`: fetch the change request's commits, then refresh). |
 
 ## The page (W2)
 
@@ -445,8 +450,10 @@ through `DiffHost`: `run(coro, on_done, on_error, write=)` (reads: `run_async` o
 (extra page ops — `comment`, `reply`, `resolve`, `edit`, `delete`, `applySuggestion`,
 `review`, `viewed`, `render`, `openThread`), `controller.init_extras` (callables returning
 extra `init` fields: `threads`, `orphans`, `review`, `viewed`, and `caps` overrides merged into
-`caps`), `controller.menu_extras` (context menu entries for the selected rows). A
-`ChangeRequestFile` source implements `DiffSource`.
+`caps`), `controller.menu_extras` (context menu entries for the selected rows),
+`controller.text_view` (*Diff as Text* of the source); an extra op replaces a built-in one
+of the same name (`link`). A `ChangeRequestFile` source implements `DiffSource` (see
+"Review").
 
 **Loading.** `refresh(keep, reload)` (one in flight; a second call while loading re-runs
 once with the newer state): `source.load(encoding=, fallback=files.fallback_encoding)` and
@@ -524,6 +531,113 @@ commit's line). The review pane's file list is W4's. Without the diff view
 text form instead: `GitBridge.open_text_diff` for working / staged / untracked,
 `source.patch_text()` in a `diff`-syntax text tab for the others.
 
+## Review (W4, `ui/diffview/review.py`, `review_host.py`)
+
+```
+ui/diffview/review.py       ChangeRequestFile (DiffSource), ReviewController, ReviewHost,
+                            comment_html, place / excerpt / comment_range (pure) — no wx
+ui/diffview/review_host.py  TabReviewHost (the window side), attach_review, viewed_store
+```
+
+**Entry points.** The review pane's *Files changed* → *diff* calls `ForgeBridge.show_diff(cr,
+f)` → `diffview.open_change_request(frame, fs, cr, f)` → `open_source` with a
+`ChangeRequestFile` (one tab per `key = ("pr", root, provider, host, project, number,
+path)`; opening it again refreshes it to the newest head). Without the diff view
+(`diffview.enabled` false) `show_diff` falls back to `show_patch` (the text tab with
+`PatchTab`). `DiffTab.__init__` attaches the review side for `source.kind == "pr"`
+(`review_host.attach_review` → `review.attach(controller, TabReviewHost(tab, fs))`, `fs` =
+`app.forge.state_for(tab.state)`) and listens to `app.forge.listeners`. *Diff as Text*
+(`controller.text_view`) → `ForgeBridge.show_patch(cr, file, threads=…)`: today's text
+tab with its comments. **Code Review: Refresh** (`ForgeBridge.refresh`) also refreshes the
+window's pull / merge request diff tabs (to the newest head).
+
+**`ChangeRequestFile`** (`kind = "pr"`, `live = False`): `suffix()` = `cr.ref` (title
+`DIFF: app.py (#12)` / `(!12)`), `label()` = `Pull request #12: title`, `worktree_path()` =
+the working-tree file, `patch_text()` = `services.forge.patch.patch_text([file])`,
+`apply()` raises (read-only). `load()` — one coroutine:
+
+1. after the first load: `repo.get(number)` + `repo.files(cr)` again (the newest head; the
+   file by path or old path; gone → an error in the status bar); `fetch_first` (the
+   *Fetch* action) runs `repo.fetch_change_request(cr)` first;
+2. `repo.merge_base(cr)` — GitHub: `git merge-base base_sha head_sha` (`cr.base_sha` is the
+   base branch tip); GitLab: `diff_refs.base_sha`; None when a commit is not local → both
+   texts None → `from_hunks` falls back to **hunks only** (`data.missing`); added files get
+   `""` as the old text, deleted ones as the new text;
+3. texts: old = `show(merge_base, old_path or path)`, new = `show(head_sha, path)`, decoded
+   with `decode_pair`; `fd = file.diff()` (the host's hunks); no patch (too large) and not
+   binary → `computed` (`from_texts`), detail says so;
+4. the review state: the file's threads (`path` or `old_path`), `pending_review` (open
+   ones), `viewed_files(cr)[path]` (None when the host fails / has none → no checkbox),
+   `commented_lines` (GitLab threads of other versions), `checked_out(cr)`, every comment
+   body rendered (`comment_html`, worker thread) → `source.data: ReviewData`.
+
+`caps`: `comment` (open and a host diff), `commentOutsideHunks` (`repo.comments_outside_diff`
+— GitLab), `rangeAcrossHunks` false, `suggest` / `review` / `applySuggestion` (open),
+`resolve`, `viewed` (a state was read), `openInEditor` (the file exists here); no staging.
+
+**`init` fields** (`ReviewController.init_fields`, an `init_extras` entry):
+
+- `threads` / `orphans` — `place(doc, thread, head_sha, texts)`: `line` (else
+  `original_line`, the start likewise) → `diffdoc.anchor(doc, side, line, start_side,
+  start_line)`; kept only when the row still shows the commented line, the rules of
+  `services.forge.patch.place_threads`: GitHub — the last line of `diff_hunk` equals the
+  row's text; GitLab — `texts[id]` (another version) equals it, or the position's
+  `head_sha` is the shown head; a missing commit / another version without text /
+  outdated without a position → orphan. Orphans carry `excerpt` (the last 6 lines of
+  `diff_hunk`, or GitLab's commented line with a `+` / `-`). Thread items as in the
+  protocol: `canReply` = `viewer_can_reply` and open; `canResolve` = `resolvable` and
+  `viewer_can_resolve`; `collapsed` = resolved. Comments: `html` from `comment_html`
+  (`RenderOptions(untrusted=True)`: raw HTML escaped, links only http / https / mailto, no
+  images — **every** comment and preview HTML goes through it), `body`, `time` (ISO, `Z`),
+  `pending`, `canEdit` / `canDelete`; suggestions: `old` = the new text's lines of
+  `suggestion_range` (placed new-side threads), `new` = `suggestion_lines`, `canApply` =
+  open, placed, new side, not outdated, not GitLab-`applied`.
+- `review`: null unless open; `verdicts` without `request_changes` where the API has none
+  (`repo.can_request_changes`: GitLab).
+- `viewed`: `{value, local: repo.viewed_local}` or null.
+- `notice` (missing commits): `{"text", "action": {"id": "fetch", "label": "Fetch Commits"}}`.
+
+**Ops** (`controller.ops`; every `req` gets one `result`; failures as readable text via
+`ui.forge.model.classify_error`; after each change the threads are read again —
+`reload_threads` → `threads` + `review` — and `ReviewHost.forge_changed(cr)` reloads the
+window's forge state when it is the checked-out change request, for the editor's
+annotations):
+
+| op | What |
+|---|---|
+| `comment` | `comment_range(doc, file.hunks(), startRow, endRow, outside=…)`: each row → the host's diff line (`find_diff_line` on its side; GitLab: an unchanged line outside the hunks → a context line with both numbers); none → `RangeError("not_in_diff")`, rows of two hunks → `crosses_hunks` ("Cannot comment here: …"); a suggestion on an old-side end is refused; `position_from_diff(cr, file, end, start)`; then on the loop `get(number)` — a moved head → nothing posted, an error, and a refresh with `keepPosition`; `mode: "review"` → `pending_review or start_review`; `add_comment` |
+| `reply` / `resolve` / `edit` / `delete` | `reply(…, review=…)`, `set_resolved`, `edit_comment`, `delete_comment` (asks first: No → `cancelled`); own comments only |
+| `applySuggestion` | on the loop `checked_out(cr)` (HEAD = head, or the source branch containing it). **Checked out**: `suggestion_edit(cr, thread, comment, index, text=buffer)` → `LineEdit` (not exact → asked), `ReviewHost.apply_local` (opens the file, checks the buffer did not change, `ForgeBridge.apply_edit` = one undo step, `remap`). **Not checked out**: a confirmation naming the branch (`fork:branch`) and the commit message `Apply suggestion from <author>` → `repo.commit_suggestion(…)` → status `Committed the suggestion to <branch> (abc1234)` and a refresh to the new head |
+| `review` | `start` (`start_review`), `submit` (verdict in `review.verdicts`; without pending comments a text is needed except for approve; warnings in the status), `discard` (asks first) |
+| `viewed` | `repo.set_viewed(cr, path, value)` → `viewed` message; the command `diff.toggle_viewed` sends the new state first and reverts it on failure |
+| `render` | `comment_html` in a worker → `rendered` + `result` |
+| `openThread` | `ReviewHost.open_thread`: the review pane shows the change request (status: the thread's label) |
+| `link` | `ReviewHost.open_link` → `ui.external.open_external` (http / https / mailto only). An extra op replaces the controller's built-in `link` (which ignored it) |
+| `action` | `id: "fetch"` → `source.fetch_first`, refresh with `keepPosition` |
+
+Context menu (`menu_extras`): *Comment…*, *Mark as Viewed* / *Unmark Viewed*, *Fetch
+Commits* (missing commits), *Revoke My Approval* (GitLab, open).
+
+**Refresh.** The tab listens to `app.forge.listeners`: when the repository's forge state
+finished a load after the threads were last read (`fs.last_load > synced_at`), the threads
+are read again (`get` + `threads` + `pending_review`); a newer head than the shown one is
+mentioned once: `#12 has new commits: this diff is older (Diff: Refresh updates it)`. The
+diff itself moves to a new head on *Diff: Refresh*, *Code Review: Refresh*, opening it
+again from the pane, after *Fetch* and after committing a suggestion.
+
+**`ReviewHost`** (`TabReviewHost`): `forge_run` = `ForgeHub.run(fs, coro, reload=False)`,
+`forge_changed`, `open_thread` (`ForgeBridge.show_pane(select=cr)`), `open_link`,
+`buffer_text` (the open tab's text), `apply_local`, `show_text` (`ForgeBridge.show_patch`).
+GitLab's viewed marks: `repo.viewed_store` = the per-project store
+`app.plugins.storages.project_store("u3k-forge", repository root)` (with the project's
+session data, outside the folder; `-` is not allowed in plugin names, so no plugin shares
+it), key `viewed:gitlab:<host>:<project>:<iid>` → `{path: patch hash}`.
+
+**Commands** (`diff_cmds.py`, no default keys — the page's `c` / `v` exist):
+`diff.comment_selection` (enabled with a review diff whose `caps.comment`; sends `compose`)
+and `diff.toggle_viewed` (enabled with a viewed state; checked when viewed).
+`diff.next_comment` / `diff.prev_comment` work on the threads as for any diff (`nav`).
+
 ## Commands, keys, settings, context, theme
 
 Commands (`ui/commands/diff_cmds.py`, `area.verb_object`, titles under **Diff:**, enabled while
@@ -533,9 +647,9 @@ a diff tab is active unless noted): `diff.toggle_layout` (`layout` arg; checked 
 `diff.unstage_selection`, `diff.discard_selection` (enabled by `caps`), `diff.open_in_editor`,
 `diff.as_text` (the current diff as a text tab — today's view), `diff.refresh`,
 `diff.compare_with_branch` (an editor tab or a diff tab; `branch` arg skips the picker),
-`diff.show_commit_file` (an editor tab of a repository file). `git.diff_file`,
-`git.diff_file_staged` keep their ids and open a DiffTab. W4 adds `diff.comment_selection`
-and `diff.toggle_viewed`.
+`diff.show_commit_file` (an editor tab of a repository file), `diff.comment_selection`
+and `diff.toggle_viewed` (W4: a pull / merge request diff). `git.diff_file`,
+`git.diff_file_staged` keep their ids and open a DiffTab.
 
 Keys (`default_keymap.jsonc`, `when: "diff_focus"`, after the git keys so they win): Alt+F5 /
 Alt+Shift+F5 next / prev change, Ctrl+K Ctrl+S / Ctrl+K Ctrl+Shift+S / Ctrl+K Ctrl+Z stage /
@@ -625,5 +739,16 @@ without `color-mix()`, uses fixed translucent rgba values.
   (`-m gui`, CI): `test_diff_tab.py` — `git.diff_file` → a DiffTab, staging a line from the
   page, the same tab reused, layout / nav / ignore whitespace / as text commands, keys,
   refresh after a save and `file.close`, the Changes pane's double-click, the text fallback.
-- W4: fake forge (`services/forge/fake.py`) end to end: threads placed, reply / resolve /
-  suggestion apply (local + API path), review submit, viewed (GitHub GraphQL, GitLab local).
+- W4: `tests/services/forge/test_forge_diffview.py` (provider methods against the fake
+  `gh` / `glab`: viewed — GitHub GraphQL with paging, GitLab local incl. "changed" —,
+  `commit_suggestion` on both hosts incl. the fork refusal, `apply_to_text`, GitLab
+  suggestion ids, merge base, `checked_out`, fetching from a local bare remote);
+  `tests/ui/diffview/test_review.py` (no window: the controller + `ReviewController` with a
+  fake page / host against real repositories and the fake CLIs — threads placed / orphans,
+  comments single and in a review on both hosts' positions, RangeError messages, a moved
+  head, reply / resolve / edit / delete, suggestions local and through the API, review
+  submit / discard, viewed, missing commits → hunks only → *Fetch*, render, link,
+  `openThread`, *Diff as Text*, thread reloads with the newer-head note, a merged pull
+  request read-only). GUI (`-m gui`, CI): `test_review_tab.py` — the pane's *diff* → a
+  review DiffTab, a comment from the page, `diff.comment_selection`, `diff.toggle_viewed`,
+  `diff.as_text`; the text tab with `diff.web_view` off.
