@@ -46,6 +46,9 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- A file opened without a project right in the home folder (or a folder above it, or a
+  drive root) no longer makes the language servers index the whole home folder or drive:
+  they start without a workspace and look at the open files only.
 - Changing a setting (or the theme) and zooming with many tabs open no longer pauses the
   window for every tab: only the tabs on screen are restyled at once (20-80 ms each), the
   others when they are shown.

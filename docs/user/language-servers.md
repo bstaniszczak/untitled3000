@@ -118,7 +118,9 @@ them running at once.
 A file from outside the project (a search result, a file next to the project folder) uses
 the project's servers. Without a project, a file's folder gets its own servers; they keep
 running for 45 s after the last such file closes, so going through files one by one does
-not start them again for every file.
+not start them again for every file. A file right in your home folder, in a folder above
+it or at the top of a drive gets servers without a workspace (single-file mode): they look
+only at the open files instead of indexing the whole home folder or drive.
 
 **Click the LSP field** for a menu: **Language Servers…** (*LSP: Show Language Servers*)
 opens a read-only tab with every configured server of the project — state, process id,

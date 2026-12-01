@@ -106,3 +106,25 @@ def test_reader_failure_kills_the_process(
     assert hooks.exits, "the failure is reported like an exit"
     assert hooks.alive_at_exit == [False]  # killed before the manager restarts it
     assert proc.returncode is not None
+
+
+def test_single_file_mode_sends_no_workspace(
+    runtime: AsyncRuntime, fake_spec: Callable[..., ServerSpec], tmp_path: Path
+) -> None:
+    """W-20: servers of a loose file in a broad folder (home) get no workspace to index."""
+    from untitled3000.services.lsp.capabilities import initialize_params
+    from untitled3000.services.lsp.uris import path_to_uri
+
+    params = initialize_params(tmp_path, single_file=True)
+    assert params.get("rootUri", "") is None and params.get("workspaceFolders", "") is None
+    params = initialize_params(tmp_path)
+    assert params.get("rootUri") == path_to_uri(tmp_path)
+    spec = fake_spec()
+    single = LanguageClient(spec, list(spec.command), tmp_path, Hooks(), single_file=True)
+    normal = LanguageClient(spec, list(spec.command), tmp_path, Hooks())
+
+    async def folders(c: LanguageClient) -> Any:
+        return await c._handle_request("workspace/workspaceFolders", None)  # pyright: ignore[reportPrivateUsage]
+
+    assert runtime.submit(folders(single)).result(TIMEOUT) is None
+    assert runtime.submit(folders(normal)).result(TIMEOUT)[0]["uri"] == path_to_uri(tmp_path)

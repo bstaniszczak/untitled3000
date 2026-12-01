@@ -199,3 +199,31 @@ def test_shell_command_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
         assert d.parts[-2:] == ("Untitled3000", "bin") and "Roaming" not in d.parts
     else:
         assert d == Path.home() / ".local" / "bin"
+
+
+def test_broad_folders_are_home_its_parents_and_roots(tmp_path: Path) -> None:
+    """W-20: a loose file there gets language servers without a workspace."""
+    from untitled3000.core.paths import is_broad_folder
+
+    home = tmp_path / "users" / "me"
+    (home / "code" / "proj").mkdir(parents=True)
+    assert is_broad_folder(home, home=home)
+    assert is_broad_folder(tmp_path / "users", home=home)
+    assert is_broad_folder(tmp_path, home=home)
+    assert is_broad_folder(Path(tmp_path.anchor), home=home)
+    assert not is_broad_folder(home / "code", home=home)
+    assert not is_broad_folder(home / "code" / "proj", home=home)
+    assert not is_broad_folder(tmp_path / "other", home=home)
+    if IS_WINDOWS:
+        assert is_broad_folder(str(home).upper(), home=home)  # case-insensitive
+    assert is_broad_folder(Path.home())
+
+
+@windows_only
+def test_broad_folders_in_wsl() -> None:
+    from untitled3000.core.paths import is_broad_folder
+
+    for p in ("/", "/home", "/home/me", "/root"):
+        assert is_broad_folder(wsl_path("Ubuntu", p)), p
+    for p in ("/home/me/proj", "/srv", "/tmp/x"):
+        assert not is_broad_folder(wsl_path("Ubuntu", p)), p

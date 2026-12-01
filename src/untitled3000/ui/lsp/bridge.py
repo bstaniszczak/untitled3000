@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.paths import is_broad_folder
 from untitled3000.core.textpos import Pos
 from untitled3000.services.lsp.uris import path_to_uri, uri_key, uri_to_path
 from untitled3000.ui.editor import decorations, tips
@@ -147,6 +148,12 @@ class LspBridge:
         root = self.frame.project_root
         return root if root is not None else path.parent
 
+    def single_file(self, path: Path) -> bool:
+        """A file without a project whose folder is too broad to be a workspace (the home
+        folder, a drive root …): its servers start without one (review W-20: they indexed
+        the whole home folder)."""
+        return self.frame.project_root is None and is_broad_folder(path.parent)
+
     def wants(self, view: EditorView) -> bool:
         path = view.buffer.path
         return (
@@ -170,7 +177,11 @@ class LspBridge:
                 self.sync_plugin_hover(view)
             return
         assert path is not None
-        proj = self.hub.project(self.root_for(path), loose=self.frame.project_root is None)
+        proj = self.hub.project(
+            self.root_for(path),
+            loose=self.frame.project_root is None,
+            single_file=self.single_file(path),
+        )
         uri = path_to_uri(path)
         doc = ViewDoc(proj, uri, view.buffer.syntax, path)
         view.lsp_doc = doc

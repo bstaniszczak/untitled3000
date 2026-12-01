@@ -207,6 +207,29 @@ def path_key(path: str | os.PathLike[str], *, case_insensitive: bool = IS_WINDOW
     return s.casefold() if case_insensitive else s
 
 
+def is_broad_folder(
+    folder: str | os.PathLike[str], home: str | os.PathLike[str] | None = None
+) -> bool:
+    r"""The home folder, a folder above it, or a drive / file system / share root — too much
+    to give a language server as the workspace of one loose file: it would index all of it
+    (review W-20). In WSL: ``/``, ``/home``, ``/home/<user>`` and ``/root``."""
+    p = normalize_path(folder)
+    wsl = wsl_parts(p)
+    if wsl is not None:
+        parts = [s for s in wsl[1].split("/") if s]
+        return (
+            not parts or parts in (["home"], ["root"]) or (len(parts) == 2 and parts[0] == "home")
+        )
+    if p.parent == p:
+        return True  # C:\, /, \\server\share\
+    try:
+        h = normalize_path(home if home is not None else Path.home())
+    except RuntimeError:  # no home folder known
+        return False
+    key = path_key(p)
+    return key == path_key(h) or any(key == path_key(a) for a in h.parents)
+
+
 def classify_path(
     path: str | os.PathLike[str],
     *,
