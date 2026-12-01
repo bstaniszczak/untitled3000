@@ -194,6 +194,22 @@ class GitRepo:
         dirs = [c / "refs", g / "rebase-merge", g / "rebase-apply", g / "sequencer"]
         return RepoWatch(tuple(files), tuple(dirs))
 
+    def fingerprint(self) -> tuple[tuple[int, int] | None, ...]:
+        """``(mtime_ns, size)`` of every :meth:`watch` path and ``refs/heads`` (None: missing).
+        Equal fingerprints: no git command changed the index, HEAD, the refs or a running
+        merge / rebase meanwhile — a status poll can be skipped when the work tree's own
+        changes arrive as tree events (``ui/git/hub.py``). Blocking: one ``stat`` per path."""
+        w = self.watch()
+        out: list[tuple[int, int] | None] = []
+        for p in (*w.files, *w.dirs, self.common_dir / "refs" / "heads"):
+            try:
+                st = os.stat(p)
+            except OSError:
+                out.append(None)
+            else:
+                out.append((st.st_mtime_ns, st.st_size))
+        return tuple(out)
+
     def is_state_path(self, path: PathArg) -> bool:
         """True if a change of ``path`` (an event from a tree watcher) can change the
         repository state. Lock files, objects and reflogs are not; worktree files are not

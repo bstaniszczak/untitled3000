@@ -394,6 +394,16 @@ window is active. Listeners are told only about real changes (`Status` / `MergeS
 compare by value; index blob ids are part of the entries, so staging a hunk of an already
 staged file is a change too).
 
+The project's repository, when the project's native tree watch covers its whole work tree
+(`ProjectIndex.tree_watched`, `GitBridge._tree_watched`), gets its work-tree changes as
+tree events, so its poll first compares `GitRepo.fingerprint()` — `(mtime_ns, size)` of
+`index`, `HEAD`, the other `*_HEAD` files, `packed-refs`, `config`, `refs`, `refs/heads`
+and the rebase / sequencer folders, taken before each status — and runs the status only
+when it changed (a commit or `git add` in a terminal) or `WATCHED_FULL_POLL` (60 s) passed
+(ignored and excluded paths send no tree events). Other repositories (WSL, network shares,
+a tab's repository outside the project) are polled in full as before. The Changes pane
+rebuilds its tree only while shown; a hidden one catches up when shown (`GitPane.sync`).
+
 **Gutter.** `GitDoc.base` = `show("", rel)` decoded with the buffer's encoding (BOM
 stripped). It is reloaded only when the file's status fingerprint changes (entry kind,
 `XY`, index / HEAD blob ids; HEAD oid for clean files). Edits restart a 300 ms timer (one

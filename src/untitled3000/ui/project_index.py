@@ -63,6 +63,12 @@ class ProjectIndex:
         except Exception:
             log.exception("tree watch failed for %s", root)
 
+    @property
+    def tree_watched(self) -> bool:
+        """Changes under the root arrive as tree events (a native watch; not on WSL /
+        network shares, where only the Refresh commands update it)."""
+        return self._tree is not None and getattr(self._tree, "backend", "none") == "native"
+
     # -- ignore rules (shared with the file tree) -------------------------------------------
     def is_ignored(self, path: Path, is_dir: bool) -> bool:
         rel = self.index.relpath(path)

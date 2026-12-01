@@ -52,6 +52,11 @@ minor versions may still change settings, commands and the plugin API.
 ### Fixed
 - A hidden Changes pane is no longer rebuilt on every git status change; it catches up
   when shown.
+- The git status poll (`git.status_poll_seconds`, every 5 s while the window is active) no
+  longer re-reads the whole work tree of the project's repository when nothing happened:
+  where the project's files are watched natively, it first checks the `.git` files (index,
+  HEAD, refs) and runs `git status` only when they changed, or once a minute (this
+  repository: 48 ms of git per poll, now 0.14 ms; big work trees save seconds).
 - Deleting or checking out many folders in a big project no longer stalls the window: the
   file watcher's events of a burst are handled together, the deleted folders are removed
   from the Goto Anything index in one pass (300 folders out of 100 000 files: 0.47 s, now

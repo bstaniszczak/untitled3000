@@ -73,3 +73,63 @@ def test_parallel_operations_keep_their_own_busy_label_and_cancel(
     hub.cancel(st)
     assert st.busy is None and st.op_future is None and not st.ops
     assert fetch_future.cancelled()
+
+
+class _PollRepo:
+    """Counts status runs; ``fp`` is what fingerprint() answers."""
+
+    def __init__(self) -> None:
+        self.root = Path.cwd()
+        self.fp: tuple[Any, ...] = ((1, 1),)
+        self.statuses = 0
+        self.fingerprints = 0
+
+    def fingerprint(self) -> tuple[Any, ...]:
+        self.fingerprints += 1
+        return self.fp
+
+    async def status(self, *, ignored: bool = False) -> Any:
+        self.statuses += 1
+        return ("status", self.statuses)
+
+    async def merge_state(self) -> Any:
+        return None
+
+
+def test_poll_of_a_tree_watched_repository_checks_the_git_files_first(
+    runtime: AsyncRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # W-16: a full status (every untracked and ignored file) every 5 s even when nothing
+    # happened; a tree-watched work tree reports its own changes
+    from untitled3000.ui.git import hub as hub_mod
+
+    monkeypatch.setattr(hub_mod, "tree_marks", lambda status, root: hub_mod.TreeMarks())
+    hub, _st, disp = make_hub(runtime)
+    repo = _PollRepo()
+    st = RepoState(hub, cast(Any, repo))
+    hub.refresh(st, delay=0)
+    disp.advance(0.01)
+    settle(disp, lambda: st.status is not None)
+    assert repo.statuses == 1 and st.fingerprint == repo.fp
+
+    def poll(watched: bool) -> None:
+        st.last_refresh = 0.0  # due
+        hub.poll([st], 5.0, frozenset({st.key}) if watched else frozenset())
+
+        def idle() -> bool:
+            disp.advance(0.01)  # fires the refresh a changed fingerprint schedules
+            return not st._checking and not st._inflight and st._timer is None
+
+        settle(disp, idle)
+
+    poll(watched=True)
+    assert repo.statuses == 1 and repo.fingerprints == 2  # unchanged: no status
+    assert st.last_refresh > 0
+    repo.fp = ((2, 1),)  # a commit / checkout / git add changed the index or HEAD
+    poll(watched=True)
+    assert repo.statuses == 2 and st.fingerprint == repo.fp
+    poll(watched=False)  # not tree-watched (WSL, a tab's other repository): always
+    assert repo.statuses == 3
+    st.last_status -= hub_mod.WATCHED_FULL_POLL  # ignored files send no events: now and then
+    poll(watched=True)
+    assert repo.statuses == 4

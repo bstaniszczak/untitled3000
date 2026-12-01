@@ -44,6 +44,9 @@ Listener = Callable[["RepoState"], None]
 #: s a "no repository here" answer is trusted; after that the folder is looked at again
 #: (``git init`` in a terminal, a clone into the project folder)
 NEGATIVE_TTL = 10.0
+#: s between full status polls of a repository whose work tree is tree-watched (in between,
+#: a poll only compares the git files' fingerprint; ignored files send no tree events)
+WATCHED_FULL_POLL = 60.0
 
 
 class RepoState:
@@ -63,6 +66,11 @@ class RepoState:
         self.ops: list[RunningOp] = []
         self.progress: str = ""  # last progress line of a network operation
         self.last_refresh = 0.0  # time.monotonic() of the last finished refresh
+        self.last_status = 0.0  # time.monotonic() of the last status that really ran
+        # GitRepo.fingerprint() taken before the last status (None: none yet), and a poll's
+        # check of it running
+        self.fingerprint: tuple[Any, ...] | None = None
+        self._checking = False
         self._timer: Cancellable | None = None
         self._inflight = False
         self._again = False
@@ -340,7 +348,11 @@ class RepoHub:
         async def work() -> tuple[Status, MergeState, TreeMarks | None]:
             import asyncio
 
+            # before the status: a change made while it runs shows in the next fingerprint
+            fingerprint = await asyncio.to_thread(repo.fingerprint)
             status = await repo.status(ignored=True)
+            state.fingerprint = fingerprint
+            state.last_status = time.monotonic()
             merge = await repo.merge_state()
             # the file tree's marks walk every entry (100 000 entries: ~0.8 s): in a
             # worker, and only for a status that changed (the poll mostly finds none)
@@ -376,12 +388,52 @@ class RepoHub:
 
         run_async(self.app.runtime, self.app.dispatcher, work(), on_done=done, on_error=failed)
 
-    def poll(self, states: list[RepoState], interval: float) -> None:
-        """Light polling: refresh the repositories not refreshed for ``interval`` s."""
+    def poll(
+        self, states: list[RepoState], interval: float, watched: frozenset[str] = frozenset()
+    ) -> None:
+        """Light polling: refresh the repositories not refreshed for ``interval`` s.
+        ``watched``: keys of repositories whose work tree changes arrive as tree events
+        (the project's native tree watch): for them a full status (``--ignored``, every
+        untracked file: seconds in a big work tree) runs only when the git files changed
+        (:meth:`GitRepo.fingerprint`) or ``WATCHED_FULL_POLL`` s passed (W-16)."""
         now = time.monotonic()
         for st in states:
-            if now - st.last_refresh >= interval and st._timer is None and not st._inflight:
+            if (
+                now - st.last_refresh < interval
+                or st._timer is not None
+                or st._inflight
+                or st._checking
+            ):
+                continue
+            if (
+                st.key in watched
+                and st.fingerprint is not None
+                and now - st.last_status < max(WATCHED_FULL_POLL, interval)
+            ):
+                self._check_fingerprint(st)
+            else:
                 self.refresh(st, delay=0)
+
+    def _check_fingerprint(self, state: RepoState) -> None:
+        state._checking = True
+
+        async def work() -> tuple[Any, ...]:
+            import asyncio
+
+            return await asyncio.to_thread(state.repo.fingerprint)
+
+        def done(fingerprint: tuple[Any, ...]) -> None:
+            state._checking = False
+            if fingerprint != state.fingerprint:
+                self.refresh(state, delay=0)
+            else:
+                state.last_refresh = time.monotonic()
+
+        def failed(exc: BaseException) -> None:
+            state._checking = False
+            self.refresh(state, delay=0)
+
+        run_async(self.app.runtime, self.app.dispatcher, work(), on_done=done, on_error=failed)
 
     def _notify(self, state: RepoState) -> None:
         for cb in list(self.listeners):

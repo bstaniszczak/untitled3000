@@ -634,7 +634,23 @@ class GitBridge:
             return
         self._look_again()
         if interval > 0:
-            self.hub.poll(self.states(), interval)
+            self.hub.poll(self.states(), interval, self._tree_watched())
+
+    def _tree_watched(self) -> frozenset[str]:
+        """The project's repository when the project's native tree watch covers its whole
+        work tree (its changes refresh the status as tree events: the poll may skip it)."""
+        from untitled3000.core.fileops import is_inside
+
+        st, root = self.project_state, self.frame.project_root
+        pindex = self.frame.project_index
+        if (
+            st is None
+            or root is None
+            or not getattr(pindex, "tree_watched", False)
+            or not is_inside(st.root, root)
+        ):
+            return frozenset()
+        return frozenset({st.key})
 
     def activated(self, active: bool) -> None:
         if active and self.enabled():
