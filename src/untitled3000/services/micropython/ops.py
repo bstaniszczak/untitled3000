@@ -27,6 +27,7 @@ HASH_BATCH = 32  # files hashed per exec
 type Progress = Callable[[int, int], None]  # (done bytes, total bytes)
 
 _OS = "try:\n import os as _u3k_os\nexcept ImportError:\n import uos as _u3k_os\n"
+PART_SUFFIX = ".u3k-part"  # an upload in progress (renamed over the target when complete)
 
 PROBE = (
     "import sys as _u3k_sys\n"
@@ -216,11 +217,13 @@ def write_file(
     progress: Progress | None = None,
     cancel_check: Callable[[], None] | None = None,
 ) -> None:
-    """Upload ``data`` to ``path`` (overwrites). Cancellation closes the file (it stays
-    partially written)."""
+    """Upload ``data`` to ``path`` (overwrites). The data goes to ``<path>`` +
+    :data:`PART_SUFFIX` first and replaces ``path`` only when complete: a cancelled or
+    broken upload leaves the old file as it was (the partial copy is removed)."""
     p = mpy_paths.normpath(path)
+    part = p + PART_SUFFIX
     total = len(data)
-    repl.exec(f"_u3k_fh=open({p!r},'wb')\n_u3k_w=_u3k_fh.write", context=f"write {p}")
+    repl.exec(f"_u3k_fh=open({part!r},'wb')\n_u3k_w=_u3k_fh.write", context=f"write {p}")
     try:
         done = 0
         if progress is not None:
@@ -234,17 +237,27 @@ def write_file(
             if progress is not None:
                 progress(done, total)
     except Exception:
-        _close_quietly(repl)
+        _close_quietly(repl, part)
         raise
-    repl.exec("_u3k_fh.close()\ndel _u3k_fh,_u3k_w", context=f"write {p}")
+    # FAT's rename does not replace an existing file; littlefs' does
+    repl.exec(
+        f"_u3k_fh.close()\ndel _u3k_fh,_u3k_w\n{_OS}"
+        f"try:\n _u3k_os.rename({part!r},{p!r})\nexcept OSError:\n"
+        f" _u3k_os.remove({p!r})\n _u3k_os.rename({part!r},{p!r})",
+        context=f"write {p}",
+    )
 
 
-def _close_quietly(repl: RawRepl) -> None:
-    """After a failed / cancelled upload: interrupt, re-enter the raw REPL, close the file."""
+def _close_quietly(repl: RawRepl, part: str) -> None:
+    """After a failed / cancelled upload: interrupt, re-enter the raw REPL, close and remove
+    the partial copy (the target file is untouched)."""
     saved, repl.cancel = repl.cancel, None
     try:
         repl.enter()
-        repl.exec("try:\n _u3k_fh.close()\nexcept Exception:\n pass")
+        repl.exec(
+            f"try:\n _u3k_fh.close()\nexcept Exception:\n pass\n{_OS}"
+            f"try:\n _u3k_os.remove({part!r})\nexcept OSError:\n pass"
+        )
     except Exception:
         pass
     finally:

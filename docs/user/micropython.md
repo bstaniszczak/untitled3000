@@ -107,7 +107,9 @@ and board files to delete, each with a checkbox, plus what stays unchanged and w
 only on the board. Files are compared by size and by a SHA-256 the board computes itself, so
 unchanged files are not uploaded again (boards without `hashlib` are compared by size only;
 the plan says so). **Sync** uploads the ticked files with progress (status bar and the
-Device Files pane); Ctrl+C / Stop cancels after the current chunk.
+Device Files pane); Ctrl+C / Stop cancels after the current chunk. A file replaces the one on
+the board only once it arrived completely: a cancelled or broken transfer leaves the old
+`main.py` as it was.
 
 Not copied: files ignored by the project (`exclude`, `.gitignore`) and
 `micropython.sync_exclude` (by default `.venv/`, `.vscode/`, `typings/`, `*.pyc` …). Board

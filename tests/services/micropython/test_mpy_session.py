@@ -405,15 +405,20 @@ def test_cancel_upload_keeps_board_usable(board: FakeBoard) -> None:
     async def main() -> None:
         s = make_session(board)
         await s.connect()
+        board.fs.put("/big.bin", b"old")
         task = asyncio.create_task(s.write_file("/big.bin", b"x" * 400_000))
         await asyncio.sleep(0.1)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        # the next operation queues behind the clean-up (interrupt, close the file)
+        # the next operation queues behind the clean-up (interrupt, close and remove the
+        # partial copy): the old file is untouched (it used to be cut to the part sent)
         assert [e.name for e in await s.listdir("/")] == ["lib", "big.bin", "main.py"]
-        size = len(board.fs.get("/big.bin") or b"")
-        assert 0 < size < 400_000  # stopped part-way, file closed
+        assert board.fs.get("/big.bin") == b"old"
+        # a complete upload replaces it
+        await s.write_file("/big.bin", b"new" * 1000)
+        assert board.fs.get("/big.bin") == b"new" * 1000
+        assert [e.name for e in await s.listdir("/")] == ["lib", "big.bin", "main.py"]
         await s.disconnect()
 
     run(main())

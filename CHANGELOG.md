@@ -257,6 +257,9 @@ minor versions may still change settings, commands and the plugin API.
   connected again right after).
 - **MicroPython: connecting to a port given as a Windows device path** (`\\.\COM10`) no
   longer gets stuck in "connecting".
+- **MicroPython: an interrupted upload or sync no longer leaves half a file on the board.**
+  A file is written under a temporary name and replaces the old one only when complete; a
+  cancelled transfer leaves the old file as it was.
 
 ## [0.5.0] - 2026-12-01
 

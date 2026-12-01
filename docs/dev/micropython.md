@@ -105,7 +105,10 @@ client is tested against the same fake. mpremote is also handy on the command li
   the user's REPL), `os` falls back to `uos`, `hashlib` objects only have `update`/`digest`,
   `ilistdir` tuples may lack the size (stat fallback). Downloads print `repr(chunk)` per line
   in one exec (≤ 4× expansion for binary, ~1× for text); uploads are one exec of
-  `_u3k_w(b'…')` per 512 bytes (raw-paste makes that cheap).
+  `_u3k_w(b'…')` per 512 bytes (raw-paste makes that cheap). An upload writes
+  `<path>.u3k-part` (`ops.PART_SUFFIX`) and renames it over the target when complete (FAT's
+  rename does not replace a file: remove + rename there); a cancelled / failed upload
+  removes the part file and leaves the target as it was.
 - Errors: board output `OSError: [Errno 2] ENOENT` or `OSError: 2` → `RemoteOSError` with
   `errno_name` / `errno` (MicroPython numbers are Linux numbers); other exceptions →
   `RemoteError(exc_type, message, traceback)`.
