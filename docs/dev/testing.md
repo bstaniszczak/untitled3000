@@ -127,4 +127,4 @@ run only after a maintainer approves the workflow run in the Actions tab.
 | Replace All / Undo / Redo of 10 000 replacements (also prints 100 000) | `bench/replace_all.py [N ...]` | < 1 s each |
 | Find panel search as you type (2 MB file); Enter on a runaway regex; Find in Files parsing of a minified line | `bench/find_search.py` | < 150 ms; < 1.5 s |
 | Reload line map (1 MB / 5 MB, many repeated lines); LSP conversion of 1000 positions on a 500 000-character line; Python outline (printed only) | `bench/big_files.py` | < 100 ms / < 500 ms; < 100 ms |
-| Small hot paths without a window: undo journal step of 20 000 inserts | `bench/hot_paths.py [name ...]` | per case (printed) |
+| Small hot paths without a window: undo journal step of 20 000 inserts; diagnostics counts during a 2000-file publish | `bench/hot_paths.py [name ...]` | per case (printed) |

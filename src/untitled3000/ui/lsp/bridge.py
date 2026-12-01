@@ -51,7 +51,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-REPAINT_DELAY = 0.12  # s — coalesce diagnostics bursts per view
 UNTITLED = "untitled:"  # URI of an untitled tab in the extra stores: untitled:<buffer id>
 
 
@@ -307,7 +306,12 @@ class LspBridge:
                 self.frame.app.dispatcher.post_latest(
                     ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
                 )
-        self.update_status()
+        self._status_soon()
+
+    def _status_soon(self) -> None:
+        """Update the status field once per GUI turn: a server publishes the diagnostics of
+        a whole workspace file by file (review W-10)."""
+        self.frame.app.dispatcher.post_latest(("lsp-status", id(self)), self.update_status)
 
     # -- extra stores (settings problems) ---------------------------------------------------
     def watch_store(self, store: DiagnosticStore, *, counted: bool = False) -> None:
@@ -351,7 +355,7 @@ class LspBridge:
                     ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
                 )
         if self.counted_stores:
-            self.update_status()
+            self._status_soon()
 
     def repaint(self, view: EditorView) -> None:
         if not view:

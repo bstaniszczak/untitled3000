@@ -3,6 +3,8 @@
 Each case prints its time against a budget; exit code 2 when any is over budget.
 
 * Undo journal (W-29): 20 000 inserts of 200 B joined into one undo step.
+* Diagnostics (W-10): a server publishing 2000 files x 20 diagnostics, the status field's
+  workspace counts asked after every file.
 
 Run: uv run python bench/hot_paths.py
 """
@@ -47,6 +49,29 @@ def undo_journal() -> Callable[[], object]:
         for i in range(1, 20_000):
             j.record(Op.insert(i * 200, chunk), start=False)
         j.snapshot()
+
+    return run
+
+
+@case("diagnostics: publish 2000 files x 20, status counts after each", 0.5)
+def diagnostics_counts() -> Callable[[], object]:
+    from untitled3000.core.diagnostics import DiagnosticStore
+
+    diags = [
+        {
+            "range": {"start": {"line": i, "character": 0}, "end": {"line": i, "character": 3}},
+            "severity": 1 + i % 4,
+            "message": "m",
+        }
+        for i in range(20)
+    ]
+
+    def run() -> None:
+        store = DiagnosticStore()
+        store.subscribe(lambda _uris: None)
+        for f in range(2000):
+            store.set(f"file:///c:/p/f{f}.py", "pyright", diags)
+            store.counts()
 
     return run
 

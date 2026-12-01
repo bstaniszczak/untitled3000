@@ -170,6 +170,12 @@ class ProblemRow:
     diagnostic: Diagnostic
 
 
+def _minus(a: SeverityCounts, b: SeverityCounts) -> SeverityCounts:
+    return SeverityCounts(
+        a.errors - b.errors, a.warnings - b.warnings, a.infos - b.infos, a.hints - b.hints
+    )
+
+
 def _sort_key(d: Diagnostic) -> tuple[Pos, int, Pos]:
     return (d.range.start, d.severity, d.range.end)
 
@@ -187,7 +193,7 @@ type ChangeListener = Callable[[frozenset[str]], None]
 
 
 class _Entry:
-    __slots__ = ("by_server", "merged", "path", "starts", "uri", "versions")
+    __slots__ = ("by_server", "counts", "merged", "path", "starts", "uri", "versions")
 
     def __init__(self, uri: str) -> None:
         self.uri = uri
@@ -196,11 +202,13 @@ class _Entry:
         self.versions: dict[str, int | None] = {}
         self.merged: tuple[Diagnostic, ...] = ()
         self.starts: list[Pos] = []
+        self.counts = SeverityCounts()
 
     def rebuild(self) -> None:
         merged = sorted((d for ds in self.by_server.values() for d in ds), key=_sort_key)
         self.merged = tuple(merged)
         self.starts = [d.range.start for d in merged]
+        self.counts = SeverityCounts.of(merged)
 
 
 class DiagnosticStore:
@@ -208,6 +216,9 @@ class DiagnosticStore:
         self._key = key
         self._entries: dict[str, _Entry] = {}
         self._listeners: list[ChangeListener] = []
+        # workspace totals kept up to date (review W-10: the status field asks after every
+        # publishDiagnostics; summing every file each time was O(files) per notification)
+        self._total = SeverityCounts()
 
     # -- notification ----------------------------------------------------------------------
 
@@ -251,7 +262,7 @@ class DiagnosticStore:
             e.versions.pop(server, None)
         if old == diags:
             return frozenset()
-        e.rebuild()
+        self._rebuild(e)
         if not e.by_server:
             del self._entries[k]
         return self._emit({e.uri})
@@ -263,7 +274,7 @@ class DiagnosticStore:
             if e.by_server.pop(server, None) is not None:
                 e.versions.pop(server, None)
                 changed.add(e.uri)
-                e.rebuild()
+                self._rebuild(e)
                 if not e.by_server:
                     del self._entries[k]
         return self._emit(changed)
@@ -271,12 +282,21 @@ class DiagnosticStore:
     def clear_uri(self, uri: str) -> frozenset[str]:
         """Drop every server's diagnostics for ``uri``."""
         e = self._entries.pop(self._key(uri), None)
+        if e is not None:
+            self._total = _minus(self._total, e.counts)
         return self._emit({e.uri} if e else set())
 
     def clear(self) -> frozenset[str]:
         changed = {e.uri for e in self._entries.values()}
         self._entries.clear()
+        self._total = SeverityCounts()
         return self._emit(changed)
+
+    def _rebuild(self, e: _Entry) -> None:
+        old = e.counts
+        e.rebuild()
+        if e.counts != old:
+            self._total = _minus(self._total, old) + e.counts
 
     def shift(self, uri: str, start: Pos, deleted_text: str, inserted_text: str) -> frozenset[str]:
         """Move ranges after the local edit "``deleted_text`` at ``start`` replaced by
@@ -303,7 +323,7 @@ class DiagnosticStore:
             e.by_server[server] = tuple(out)
         if not changed:
             return frozenset()
-        e.rebuild()
+        self._rebuild(e)
         return self._emit({e.uri})
 
     # -- queries ---------------------------------------------------------------------------
@@ -331,11 +351,9 @@ class DiagnosticStore:
     def counts(self, uri: str | None = None) -> SeverityCounts:
         """Counts for one URI, or for the whole workspace when ``uri`` is None."""
         if uri is not None:
-            return SeverityCounts.of(self.get(uri))
-        total = SeverityCounts()
-        for e in self._entries.values():
-            total = total + SeverityCounts.of(e.merged)
-        return total
+            e = self._entries.get(self._key(uri))
+            return e.counts if e else SeverityCounts()
+        return self._total
 
     def problems(self, severities: Container[int] | None = None) -> list[ProblemRow]:
         """Rows for the Problems pane: by path, then position; optional severity filter."""

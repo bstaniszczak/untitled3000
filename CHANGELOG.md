@@ -43,6 +43,9 @@ minor versions may still change settings, commands and the plugin API.
 - A long run of small changes inside one undo step (a plugin or tool inserting text in many
   pieces) no longer slows down more and more: the hot-exit undo history copied the whole
   step on every piece (20 000 pieces of 200 B: 7.9 s, now 10 ms).
+- The editor no longer stalls while a language server reports the problems of a whole
+  workspace: the error / warning counts in the status bar added up every file after each
+  file's report (2000 files: 2.1 s, 5000 files: 15 s; now 0.1 s / 0.3 s in total).
 - A terminal profile whose `platforms` list only misspelled names (`["linx"]`) is no longer
   offered on every system; unknown names are reported in the log, and names are accepted in
   any case (`"Linux"`).
