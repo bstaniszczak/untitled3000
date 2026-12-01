@@ -769,6 +769,9 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   the close button or your plugin stopping give `None`. Get the result with
   `dialog.then(fn)` (GUI thread) or `result = await dialog` in a coroutine you run with
   `ctx.run_async(...)`. `dialog.done`, `dialog.result()`, `dialog.close(result)`.
+  Cancelling the coroutine that awaits it (`asyncio.wait_for`, `Task.cancel()`) does not
+  close the dialog — the user still answers it; call `dialog.close()` yourself if you give
+  up. Cancelling `dialog.future()` closes it with `None`.
 - **`WebSurface`** (panes and dialogs): `id`, `post(message)` (any JSON value; waits until
   the page has loaded — the newest 1000; a pane's goes to its page in every window),
   `on_message(fn) -> Disposable`, `state` / `set_state(obj)` (JSON, ≤ 512 KB; a pane's is saved in the

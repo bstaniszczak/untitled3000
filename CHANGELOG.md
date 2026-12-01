@@ -168,6 +168,10 @@ minor versions may still change settings, commands and the plugin API.
   changed.
 - **The find panel's option buttons and match counter scale with the display** (they had
   fixed pixel widths and were too narrow on a display scaled to 150 % or more).
+- A plugin dialog whose waiting task was cancelled (a timeout, the plugin's own
+  `Task.cancel()`) no longer leaves an open dialog that cannot be closed while every editor
+  window ignores input; the dialog stays answerable and closes normally. A plugin dialog
+  destroyed together with its window no longer leaves the editor's windows disabled.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

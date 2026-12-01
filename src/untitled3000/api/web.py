@@ -132,7 +132,9 @@ class WebDialog(WebSurface):
     Await it in a coroutine (``result = await dialog``, e.g. inside
     :meth:`PluginContext.run_async`), or get the result on the GUI thread with
     :meth:`then`. The result is what the page passed to ``u3k.close(result)``; ``None``
-    when the user pressed Escape or closed the dialog, or the plugin stopped."""
+    when the user pressed Escape or closed the dialog, or the plugin stopped. Cancelling
+    the awaiting task (a timeout, ``Task.cancel()``) leaves the dialog open for the user
+    to close; cancelling :meth:`future` itself closes it with ``None``."""
 
     @property
     @abc.abstractmethod
@@ -159,4 +161,5 @@ class WebDialog(WebSurface):
     def __await__(self) -> Generator[Any, None, Any]:
         import asyncio
 
-        return asyncio.wrap_future(self.future()).__await__()
+        # shield: cancelling the awaiting task must not cancel the dialog's own future
+        return asyncio.shield(asyncio.wrap_future(self.future())).__await__()
