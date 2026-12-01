@@ -9,6 +9,11 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Plugin API 1.3.0** (`api.VERSION` `"1.2.0"` → `"1.3.0"`, additive; plugins for 1.0–1.2
+  run unchanged): diagnostics, margin / region markers, preview layout / content conditions /
+  preview-only tabs, page visibility, completion providers, native tree views, file
+  watching, debug sessions and host services (settings writer, file dialogs, a view's
+  window / project, storage, backend paths, large page data) — each listed below.
 - **`view.focus_group`**: focus another tab group from the keyboard. `direction` is
   `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
@@ -168,7 +173,7 @@ minor versions may still change settings, commands and the plugin API.
   your comments and layout stay
   ([Plugins](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#settings)).
 - **Plugin API 1.3.0 — host services** (additive; new module `api/host.py`, re-exported;
-  `api.VERSION` is bumped with the release):
+  `api.VERSION` 1.3.0):
   - `Settings.set(key: str, value: Any, *, scope: SettingScope = "user") -> Pending[None]`
     and `Settings.unset(key: str, *, scope: SettingScope = "user") -> Pending[None]` —
     the plugin's own keys only (`"<plugin>.<name>"`, or short without a dot as for

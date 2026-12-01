@@ -45,7 +45,16 @@ the events ``text_changed`` / ``caret_moved`` (:attr:`Event.pos`) and tab groups
 that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
 :data:`VERSION`) before using them.
 
-1.3.0 host services: writing your own settings (:meth:`Settings.set`,
+1.3.0 added diagnostics (:meth:`PluginContext.diagnostics`, :class:`Diagnostic`), margin and
+region markers (:meth:`View.set_margin_markers`, :meth:`View.set_region_markers`), the
+layout of a tab's preview, content conditions and preview-only tabs
+(:class:`PreviewProvider`, :class:`PreviewLayoutState`), page visibility
+(:meth:`WebSurface.on_visible`), completion providers
+(:meth:`PluginContext.completion_provider`, :class:`CompletionItem`), native tree views
+(:meth:`PluginContext.tree_view`, :class:`TreeItem`, :class:`TreeView`), file watching
+(:meth:`PluginContext.watch`, :class:`FileEvent`), debug sessions
+(:attr:`PluginContext.debug`, :class:`DebugSession`) and these host services: writing your
+own settings (:meth:`Settings.set`,
 :meth:`Settings.unset`), native file dialogs (:meth:`Window.save_file_dialog`,
 :meth:`Window.open_file_dialog`, :class:`Pending`), a view's window and project
 (:attr:`View.window`, :attr:`View.project_root`), persistent storage
@@ -243,7 +252,7 @@ __all__ = [
     "command",
 ]
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 """API version (semver): a new major number = a breaking change for plugins."""
 
 type CommandKind = Literal["application", "window", "text"]
