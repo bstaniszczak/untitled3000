@@ -9,6 +9,12 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **A file that does not exist yet opens as an empty tab** when it is given on the command
+  line (`u3k new.py`, `untitled3000 --new-instance new.py`), by a second start handing its
+  files over, or by "Open with" on macOS: the tab has that name and path, is clean, and the
+  first Save creates the file (no Save As dialog). Nothing is written before. A missing
+  folder still reports "File not found". Goto Anything, the file tree and drops are
+  unchanged.
 - **Plugin API 1.4.0: trust for plugins** (`api.VERSION` `"1.3.0"` -> `"1.4.0"`, additive;
   plugins for 1.0-1.3 run unchanged). A setting a plugin contributes can be marked
   `"scope": "machine"` in `plugin.json` (`contributes.settings.<key>.scope`, `"machine"` or

@@ -219,7 +219,9 @@ def main(argv: list[str] | None = None) -> int:
         frame.notebook.Bind(wx.EVT_PAINT, first_paint)
     _set_window_icons(frame)
     platform.announce_running()  # lets the Windows installer see a running editor
-    wx_app.open_files = lambda names: frame.open_files([Path(n) for n in names])
+    wx_app.open_files = lambda names: frame.open_files(
+        [Path(n) for n in names], create_missing=True
+    )
 
     def excepthook(etype: type[BaseException], value: BaseException, tb: object) -> None:
         log.error("unhandled exception:\n%s", "".join(traceback.format_exception(etype, value, tb)))  # type: ignore[arg-type]
@@ -262,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     trace.mark("workspace_load_returned")
     files = [p for p in paths if not p.is_dir()]
     if files:
-        frame.open_files(files)
+        frame.open_files(files, create_missing=True)
     _serve_instance(started, app, frame)
 
     def ensure_a_tab() -> None:

@@ -33,7 +33,7 @@ from untitled3000.core.events import (
 )
 from untitled3000.core.keymap import Keymap, KeyResolver, format_keys, shortcut
 from untitled3000.core.paths import display_name, normalize_path, path_key
-from untitled3000.core.pending_opens import OpenRequest, PendingOpens, merge
+from untitled3000.core.pending_opens import MergedOpen, OpenRequest, PendingOpens, merge
 from untitled3000.core.plugin_manifest import order_menus
 from untitled3000.core.project import window_title
 from untitled3000.core.reload import (
@@ -614,9 +614,10 @@ class MainFrame(wx.Frame):
 
         self.open_file(Path(path), focus=focus, select=True, then=arrived)
 
-    def open_files(self, paths: list[Path]) -> None:
+    def open_files(self, paths: list[Path], *, create_missing: bool = False) -> None:
+        """Open several files; ``create_missing``: see :meth:`open_file`."""
         for p in paths:
-            self.open_file(p)
+            self.open_file(p, create_missing=create_missing)
 
     def open_file(
         self,
@@ -626,10 +627,14 @@ class MainFrame(wx.Frame):
         then: Callable[[EditorView], None] | None = None,
         select: bool | None = None,
         preview: bool = False,
+        create_missing: bool = False,
     ) -> None:
         """Open ``path`` in a tab (async read). ``then(view)`` runs after it is loaded (or at
         once if already open). ``select`` (default = ``focus``) shows the tab without taking
-        keyboard focus; ``preview`` marks it as the transient Goto Anything preview tab."""
+        keyboard focus; ``preview`` marks it as the transient Goto Anything preview tab.
+        ``create_missing`` (paths from the command line / another start / Finder): a file
+        that does not exist yet opens as an empty tab with that path, written on the first
+        save (its folder must exist, else the usual error)."""
         path = normalize_path(path)
         select = focus if select is None else select
         existing = self.find_view(path)
@@ -694,7 +699,10 @@ class MainFrame(wx.Frame):
             elif isinstance(exc, BinaryFileError):
                 self.show_error(f"{path.name} looks like a binary file — not opened")
             elif isinstance(exc, FileNotFoundError):
-                self.show_error(f"File not found: {path}")
+                if create_missing and path.parent.is_dir() and self.find_view(path) is None:
+                    self._open_new_path(path, merged)
+                else:
+                    self.show_error(f"File not found: {path}")
             else:
                 self.show_error(f"Cannot open {path}: {exc}")
 
@@ -704,6 +712,25 @@ class MainFrame(wx.Frame):
             mb = float(self.app.settings.get("files.large_file_threshold_mb", 5))
             limit = int(max(mb, 0.0) * 1024 * 1024)
         self.read_file_async(path, done, failed, text=only is None, max_size=limit)
+
+    def _open_new_path(self, path: Path, request: MergedOpen | None) -> None:
+        """A tab for ``path``, which does not exist yet: empty, clean, not watched; the first
+        save creates the file (like Sublime). Nothing is written before that."""
+        s = self.app.settings
+        fmt = TextFormat(
+            encoding=str(s.get("files.default_encoding", "utf-8")),
+            eol=str(s.get("files.default_eol", "\n")),
+        )
+        loaded = LoadedText("", fmt, False, 0, 0, raw=b"")
+        request = request or merge([OpenRequest(focus=True, select=True, preview=False, then=None)])
+        self._finish_open(
+            path,
+            loaded,
+            focus=request.focus,
+            select=request.select,
+            then=request.then,
+            missing=True,
+        )
 
     def read_file_async(
         self,
@@ -749,8 +776,10 @@ class MainFrame(wx.Frame):
         preview: bool = False,
         place: Callable[[Callable[[int, bool], EditorView]], EditorView] | None = None,
         preview_only: str | None = None,
+        missing: bool = False,
     ) -> EditorView:
-        """A file was read: its tab, then watcher / LSP / git / debug / forge. ``place``
+        """A file was read: its tab, then watcher / LSP / git / debug / forge. ``missing``:
+        the file does not exist (yet): no disk state until the first save. ``place``
         (lazy tabs) puts the page where a placeholder is: ``place(build)`` calls
         ``build(index, select)``. ``preview_only``: the provider key of a preview-only tab
         (its text was not read; read-only, no LSP / git / debug / forge)."""
@@ -774,9 +803,13 @@ class MainFrame(wx.Frame):
             )
         if loaded.lossy:
             self._tell_lossy(view)
-        self.app.watcher.watch_file(path, mtime_ns=loaded.mtime_ns, size=loaded.size)
-        buffer.disk_mtime_ns, buffer.disk_size = loaded.mtime_ns, loaded.size
-        self._recheck_fresh_load(view, loaded)
+        if missing:  # no disk state: the watcher reports a Created event when the file appears
+            self.app.watcher.watch_file(path)
+            buffer.disk_mtime_ns = buffer.disk_size = None
+        else:
+            self.app.watcher.watch_file(path, mtime_ns=loaded.mtime_ns, size=loaded.size)
+            buffer.disk_mtime_ns, buffer.disk_size = loaded.mtime_ns, loaded.size
+            self._recheck_fresh_load(view, loaded)
         if preview_only is not None:
             view.SetReadOnly(True)
             self.app.bus.emit(BufferOpened(view.buffer.id, str(path)))
