@@ -252,8 +252,9 @@ def test_destroying_the_dialog_window_releases_the_other_windows(u3k: Any, webde
     window = frame.app.plugins.records["webdemo"].runtime.window
     dialog = window.web_dialog("web/dialog.html", title="Gone", data={"question": "?"})
     assert not frame.IsEnabled()
-    dialog._dialog.Destroy()  # e.g. destroyed together with its parent
-    assert dialog.done and dialog.result() is None
+    dialog._dialog.Destroy()  # e.g. destroyed together with its parent (at the next idle)
+    assert pump(lambda: dialog.done, timeout=10)
+    assert dialog.result() is None
     assert pump(lambda: frame.IsEnabled())
 
 
