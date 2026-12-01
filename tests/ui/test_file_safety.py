@@ -84,20 +84,20 @@ def test_typing_during_a_silent_reload_goes_to_the_conflict_bar(
 
 # -- D-19: overlapping saves of one tab ------------------------------------------------------
 def _gated_writes(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], threading.Event]:
-    """main_frame.write_text_file recording each text; the first write waits for the gate."""
+    """main_frame._write_payload recording each text; the first write waits for the gate."""
     from untitled3000.ui import main_frame
 
     started: list[str] = []
     gate = threading.Event()
-    real = main_frame.write_text_file
+    real = main_frame._write_payload
 
-    def slow(path: Path, text: str, fmt: Any, **kwargs: Any) -> Any:
-        started.append(text)
+    def slow(target: Path, payload: str | bytes, fmt: Any, **kwargs: Any) -> Any:
+        started.append(payload.decode("utf-8") if isinstance(payload, bytes) else payload)
         if len(started) == 1:
             gate.wait(10)
-        return real(path, text, fmt, **kwargs)
+        return real(target, payload, fmt, **kwargs)
 
-    monkeypatch.setattr(main_frame, "write_text_file", slow)
+    monkeypatch.setattr(main_frame, "_write_payload", slow)
     return started, gate
 
 
