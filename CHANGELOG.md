@@ -75,8 +75,8 @@ minor versions may still change settings, commands and the plugin API.
     Awaitable[Sequence[TreeItem]]`; optional `on_select(item: TreeItem)`,
     `on_activate(item: TreeItem)`, `on_expand(item: TreeItem)`.
   - `TreeView`: `id: str`, `title: str` (settable), `refresh(item: TreeItem | str | None =
-    None)`, `reveal(item: TreeItem | str | Sequence[str], *, select: bool = True, expand:
-    bool = True)`, `selection: TreeItem | None`, `set_message(text: str | None)`,
+    None) -> Pending[None]`, `reveal(item: TreeItem | str | Sequence[str], *, select: bool
+    = True, expand: bool = True) -> Pending[TreeItem | None]`, `selection: TreeItem | None`, `set_message(text: str | None)`,
     `focus()`, `visible: bool`, `on_visible(handler: Callable[[bool], None]) ->
     Disposable`, `dispose()`.
   - Manifest: `contributes.tree_views` (`[{id, title, placement}]`) and

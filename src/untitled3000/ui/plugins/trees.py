@@ -39,6 +39,7 @@ from untitled3000.core.async_bridge import run_async
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
+from untitled3000.ui.plugins.host_services import PendingResult
 from untitled3000.ui.plugins.web import PANE_SIZES, Visibility, pane_name
 
 if TYPE_CHECKING:
@@ -90,7 +91,10 @@ class TreePanel(wx.Panel):
         self._internal = 0  # > 0: the editor changes the tree (no plugin hooks, no state)
         self.closing = False  # being destroyed: the tree's late events are ignored
         self._query = ""
-        self._reveal: tuple[list[str], bool, bool] | None = None
+        # a reveal under way: (path, select, expand, done(node or None))
+        self._reveal: tuple[list[str], bool, bool, Callable[[rules.Node | None], None]] | None = (
+            None
+        )
         self._restore_top = state.top
         self._restore_selected = state.selected
         self._dim = wx.Colour(128, 128, 128)
@@ -454,20 +458,33 @@ class TreePanel(wx.Panel):
         return self.state.to_json()
 
     # -- reveal --------------------------------------------------------------------------------
-    def reveal(self, path: list[str], *, select: bool, expand: bool) -> None:
+    def reveal(
+        self,
+        path: list[str],
+        *,
+        select: bool,
+        expand: bool,
+        done: Callable[[rules.Node | None], None],
+    ) -> None:
         if self.filter is not None and self._query:
             self.filter.SetValue("")  # → _filter_changed: the whole tree
             self._filter_changed()
-        self._reveal = (path, select, expand)
+        self._end_reveal(None)  # a newer reveal wins
+        self._reveal = (path, select, expand, done)
         if not self.started:
             self.start()
         else:
             self._continue_reveal()
 
+    def _end_reveal(self, node: rules.Node | None) -> None:
+        reveal, self._reveal = self._reveal, None
+        if reveal is not None:
+            reveal[3](node)
+
     def _continue_reveal(self) -> None:
         if self._reveal is None or self._query:
             return
-        path, select, expand = self._reveal
+        path, select, expand, _done = self._reveal
         tree = self.tree
         for i, item_id in enumerate(path):
             row = self._items.get(item_id)
@@ -475,7 +492,7 @@ class TreePanel(wx.Panel):
                 parent = path[i - 1] if i else None
                 lv = self.view.model.level(parent)
                 if lv is None or (not lv.pending and lv.state != "loading"):
-                    self._reveal = None  # loaded, and it is not there
+                    self._end_reveal(None)  # loaded, and it is not there
                 return  # waits for the parent's level
             if i < len(path) - 1:
                 if not tree.IsExpanded(row):
@@ -488,7 +505,6 @@ class TreePanel(wx.Panel):
                     if node is not None:
                         self.state.expanded_now(node, True)
                 continue
-            self._reveal = None
             node = self.view.model.node(item_id)
             if expand and node is not None and node.collapsible and not tree.IsExpanded(row):
                 self._internal += 1
@@ -503,6 +519,7 @@ class TreePanel(wx.Panel):
                     self.view.selected(node)
                 else:
                     tree.SelectItem(row)  # → on_select
+            self._end_reveal(node)
             return
 
     # -- events --------------------------------------------------------------------------------
@@ -647,6 +664,7 @@ class PluginTreeView(Visibility, api.TreeView):
         self._futures: set[concurrent.futures.Future[Any]] = set()
         self._warned: set[str] = set()
         self.forget: Callable[[], None] | None = None  # out of the registry (TreeViews)
+        self._refreshing: dict[str | None, list[PendingResult[None]]] = {}  # refresh() results
 
     # -- windows -------------------------------------------------------------------------------
     def attach(self, frame: MainFrame) -> None:
@@ -772,6 +790,8 @@ class PluginTreeView(Visibility, api.TreeView):
                 return
             for _f, panel, _d in self._live():
                 panel.level_changed(parent)
+            for pending in self._refreshing.pop(parent, []):
+                pending.set_result(None)
 
         self.rt.host.app.dispatcher.post_latest(("u3k-tree", id(self), parent), tell)
 
@@ -808,17 +828,22 @@ class PluginTreeView(Visibility, api.TreeView):
                 info.Caption(self._title)
                 frame.panes.update()
 
-    def refresh(self, item: api.TreeItem | str | None = None) -> None:
+    def refresh(self, item: api.TreeItem | str | None = None) -> api.Pending[None]:
         item_id = _item_id(item)
-        if self.disposed:
-            return
-        if item_id is not None and self.model.node(item_id) is None:
-            return
-        self.model.refresh(item_id)
+        pending: PendingResult[None] = PendingResult(self.rt, f"tree view {self.key} refresh")
+        loaded = item_id is None or self.model.node(item_id) is not None
+        if self.disposed or not loaded or not self.model.refresh(item_id):
+            pending.set_result(None)  # nothing loaded: nothing to wait for
+        else:
+            self._refreshing.setdefault(item_id, []).append(pending)
+        return pending
 
     def reveal(
         self, item: api.TreeItem | str | Sequence[str], *, select: bool = True, expand: bool = True
-    ) -> None:
+    ) -> api.Pending[api.TreeItem | None]:
+        pending: PendingResult[api.TreeItem | None] = PendingResult(
+            self.rt, f"tree view {self.key} reveal"
+        )
         if isinstance(item, list | tuple):
             path = list(item)
             if not path or not all(isinstance(p, str) and p for p in path):
@@ -826,18 +851,20 @@ class PluginTreeView(Visibility, api.TreeView):
         else:
             item_id = _item_id(item)
             assert item_id is not None
-            found = self.model.path_to(item_id)
-            if found is None:
-                return
-            path = found
+            path = self.model.path_to(item_id) or []
         frame = self.rt.host.app.active_window()
-        if frame is None or self.disposed:
-            return
+        panel = self.panel_in(frame) if frame is not None and path else None
+        if frame is None or panel is None or self.disposed:
+            pending.set_result(None)
+            return pending
         if not frame.panes.is_shown(self.name):
             self.show(frame, True)
-        panel = self.panel_in(frame)
-        if panel is not None:
-            panel.reveal(path, select=bool(select), expand=bool(expand))
+
+        def done(node: rules.Node | None) -> None:
+            pending.set_result(node.item if node is not None else None)
+
+        panel.reveal(path, select=bool(select), expand=bool(expand), done=done)
+        return pending
 
     @property
     def selection(self) -> api.TreeItem | None:
@@ -885,6 +912,10 @@ class PluginTreeView(Visibility, api.TreeView):
         for fut in list(self._futures):
             fut.cancel()
         self._futures.clear()
+        for waiting in self._refreshing.values():
+            for pending in waiting:
+                pending.set_result(None)
+        self._refreshing.clear()
         panels, self._panels = self._panels, []
         for frame, panel, group in panels:
             if frame:

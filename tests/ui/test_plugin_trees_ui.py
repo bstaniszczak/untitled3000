@@ -173,7 +173,9 @@ def test_refresh_keeps_expansion_and_selection(u3k: Any, plugin: Any) -> None:
     panel.tree.SelectItem(panel.item_of("db1/users/name"))
     provider.tables["db1"] = ["audit", "users"]  # orders went, audit came
     provider.calls.clear()
-    view.refresh()
+    pending = view.refresh()
+    assert not pending.done
+    assert pump(lambda: pending.done)  # the top level is there; db1 (expanded) follows
     assert pump(lambda: panel.shown_ids("db1") == ["db1/audit", "db1/users"])
     assert panel.item_of("db1/users") == users  # the same row, still expanded
     assert panel.tree.IsExpanded(users)
@@ -184,7 +186,7 @@ def test_refresh_keeps_expansion_and_selection(u3k: Any, plugin: Any) -> None:
     # refresh of one item, by id; an unknown id does nothing
     view.refresh("db1/users")
     assert provider.calls[-1] == "db1/users"
-    view.refresh("nope")
+    assert view.refresh("nope").done  # not loaded: nothing to wait for
     with pytest.raises(TypeError):
         view.refresh(3)  # type: ignore[arg-type]
 
@@ -240,19 +242,24 @@ def test_reveal_loads_the_path(u3k: Any, plugin: Any) -> None:
     provider = Databases()
     view = plugin.tree_view("databases", provider=provider)
     assert not u3k.panes.is_shown(PANE)
-    view.reveal(["db2", "db2/x", "db2/x/name"])  # nothing loaded yet: shows the pane too
+    got: list[Any] = []
+    pending = view.reveal(["db2", "db2/x", "db2/x/name"])  # nothing loaded: shows the pane
+    pending.then(got.append)
     assert u3k.panes.is_shown(PANE)
     panel = view.panel_in(u3k)
-    assert pump(lambda: panel.selected() is not None and panel.selected().id == "db2/x/name")
+    assert pump(lambda: bool(got))
+    assert got[0].id == "db2/x/name" and pending.result() is got[0]
+    assert panel.selected() is not None and panel.selected().id == "db2/x/name"
     assert provider.selected[-1] == "db2/x/name"
     assert panel.tree.IsExpanded(panel.item_of("db2/x"))
     assert provider.expanded == []  # not the user's expansions
     # a loaded id
     view.reveal("db2", expand=False)
     assert panel.selected().id == "db2"
-    view.reveal(["db2", "ghost"])  # not there: nothing
-    pump(lambda: False, timeout=0.2)
+    ghost = view.reveal(["db2", "ghost"])  # not there: nothing
+    assert pump(lambda: ghost.done) and ghost.result() is None
     assert panel.selected().id == "db2"
+    assert view.reveal("unknown").result() is None
 
 
 def test_filter_shows_matches_and_their_ancestors(u3k: Any, plugin: Any) -> None:

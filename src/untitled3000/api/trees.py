@@ -23,6 +23,8 @@ from typing import Any, Literal
 
 from untitled3000.core.disposable import Disposable
 
+from .host import Pending
+
 __all__ = ["TREE_ICONS", "TreeDataProvider", "TreeIcon", "TreeItem", "TreeView"]
 
 type TreeIcon = Literal[
@@ -170,23 +172,27 @@ class TreeView(abc.ABC):
     def title(self, value: str) -> None: ...
 
     @abc.abstractmethod
-    def refresh(self, item: TreeItem | str | None = None) -> None:
+    def refresh(self, item: TreeItem | str | None = None) -> Pending[None]:
         """Ask the provider again for the children of ``item`` (a :class:`TreeItem` or its
         id; None: the whole tree). The rows stay while the answer comes; then rows with the
         same id keep their place, expanded state, selection and scroll, the expanded ones
         are asked for their children again, collapsed ones when next expanded. Nothing
-        happens for an item that is not loaded (or before the tree was ever shown)."""
+        happens for an item that is not loaded (or before the tree was ever shown). The
+        :class:`Pending` is done once the new children are shown (or their error row; at
+        once when nothing was loaded) — e.g. ``tree.refresh(conn).then(lambda _:
+        tree.reveal(new_table_path))``."""
 
     @abc.abstractmethod
     def reveal(
         self, item: TreeItem | str | Sequence[str], *, select: bool = True, expand: bool = True
-    ) -> None:
+    ) -> Pending[TreeItem | None]:
         """Show the item in the active window: the pane is shown, its ancestors expanded,
         the row scrolled into view (``select``: and selected, ``expand``: and expanded
         when it is collapsible). ``item``: a :class:`TreeItem` or an id that is loaded, or
         the **path of ids** from a top-level item down to it (``["db1", "db1/public",
-        "db1/public/users"]``) — the levels not loaded yet are asked for on the way. An id
-        that is not found does nothing."""
+        "db1/public/users"]``) — the levels not loaded yet are asked for on the way. The
+        :class:`Pending` gives the item once it is shown, or None (not found, no window, a
+        newer reveal came first)."""
 
     @property
     @abc.abstractmethod

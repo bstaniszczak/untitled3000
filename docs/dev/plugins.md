@@ -833,10 +833,14 @@ def activate(ctx: api.PluginContext) -> None:
   (`item`: a `TreeItem` or its id; None: everything) asks again for the children of
   `item` — the rows stay until the answer is there, rows with the same id keep their
   place, expansion and selection; expanded rows below are asked again too, collapsed ones
-  when next expanded; to change an item's own label, refresh its parent. `reveal(item, *,
-  select=True, expand=True)` shows the pane in the active window, expands the ancestors and
-  scrolls to the item — `item` is a loaded `TreeItem` / id, or the **path of ids** from the
-  top (`["db1", "db1/public", "db1/public/users"]`), whose levels are asked for on the way.
+  when next expanded; to change an item's own label, refresh its parent. It returns a
+  [`Pending[None]`](#host-services-api-130), done once `item`'s new children are shown
+  (at once when nothing was loaded). `reveal(item, *, select=True, expand=True)` shows the
+  pane in the active window, expands the ancestors and scrolls to the item — `item` is a
+  loaded `TreeItem` / id, or the **path of ids** from the top (`["db1", "db1/public",
+  "db1/public/users"]`), whose levels are asked for on the way; it returns a
+  `Pending[TreeItem | None]`: the item once it is shown, None when it is not there (or a
+  newer reveal came first) — `tree.refresh(conn).then(lambda _: tree.reveal(path))`.
   `selection` (the active window's selected `TreeItem` or None), `set_message(text |
   None)` (a line above the tree: an empty state, "Not connected"), `focus()`, `visible` /
   `on_visible(fn)` (like a [web pane](#visibility-of-a-page-api-130)), `dispose()`.
