@@ -134,7 +134,8 @@ the Start menu; setups from the next release no longer do this. The editor's log
 All under `lsp` (see the [settings reference](reference/settings.md)):
 
 - `lsp.enabled` — turn language servers off completely.
-- `lsp.auto_complete` — `false`: completion only with Ctrl+Space.
+- `lsp.auto_complete` — `false`: no list while you type an identifier; a trigger character
+  (such as `.`) still opens it, and Ctrl+Space always does.
 - `lsp.hover_delay_ms` — mouse hover delay; `0` turns mouse hover off.
 - `lsp.clangd` — clangd's options ([C and C++](cpp.md#clangd-settings)).
 - `lsp.servers` — the servers and their command lines, languages, own settings and the
