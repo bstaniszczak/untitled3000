@@ -8,7 +8,8 @@
   saved with the window's session (``misc.web_panes``, ``PluginUI.web_states``).
 * :class:`DialogSurface` — a ``wx.Dialog`` with a ``WebPage``, shown without a nested event
   loop: the other windows are disabled (``wx.WindowDisabler``) while it is open, the result
-  is a ``concurrent.futures.Future`` (await it, or ``then``).
+  is a ``concurrent.futures.Future`` (await it, or ``then``). On macOS its modal session
+  belongs to the app's main loop (:func:`modal_disabler`).
 
 Registered in :class:`~untitled3000.ui.plugins.plugin_ui.PluginUI` (``host.ui.web``), so
 windows opened later get the panes too; everything goes when the plugin stops.
@@ -297,6 +298,28 @@ class PaneSurface(_Base, api.WebSurface):
 
 
 # == dialogs =================================================================================
+def modal_disabler(dlg: wx.Dialog) -> wx.WindowDisabler:
+    """Disable every window but ``dlg`` while it is open: modal without a nested event loop.
+
+    macOS: wx also begins a modal session for ``dlg`` on the event loop that is active at this
+    moment and ends it on that same loop when the disabler goes. A dialog opened while a
+    short-lived nested loop runs (a synchronous script call while a web view is built, a
+    native modal dialog, a test's ``pump``) and closed after that loop ended crashed the
+    editor (SIGSEGV in ``wxGUIEventLoop::EndModalSession``). So the session goes to the app's
+    main loop, which outlives every dialog. Outside ``MainLoop`` (tests) there is none: no
+    session, the other windows are still disabled. Windows / GTK: no session at all."""
+    if wx.Platform != "__WXMAC__":
+        return wx.WindowDisabler(dlg)
+    app = wx.GetApp()
+    previous = wx.EventLoopBase.GetActive()
+    main = app.GetMainLoop() if app else None
+    wx.EventLoopBase.SetActive(main)  # pyright: ignore[reportArgumentType] - None: no active loop
+    try:
+        return wx.WindowDisabler(dlg)
+    finally:
+        wx.EventLoopBase.SetActive(previous)
+
+
 class DialogSurface(_Base, api.WebDialog):
     def __init__(
         self,
@@ -345,7 +368,7 @@ class DialogSurface(_Base, api.WebDialog):
         dlg.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         self._dialog = dlg
         self._page = page
-        self._disabler = wx.WindowDisabler(dlg)  # modal without a nested event loop
+        self._disabler = modal_disabler(dlg)  # modal without a nested event loop
         dlg.Show()
         page.ensure_built()
         page.focus_page()

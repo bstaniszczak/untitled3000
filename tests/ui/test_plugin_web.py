@@ -9,6 +9,7 @@ Without windows: ``test_plugin_web_model.py``; the asset server alone:
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -168,6 +169,42 @@ def test_dialog_can_be_awaited_from_a_coroutine(u3k: Any, webdemo: Any) -> None:
     assert pump(lambda: dialog._page is not None and dialog._page.ready, timeout=20)
     dialog.close({"answer": "x"})
     assert pump(lambda: results == [{"answer": "x"}], timeout=10)
+
+
+def test_dialog_opened_in_a_nested_loop_closes_after_that_loop_ended(
+    u3k: Any, webdemo: Any
+) -> None:
+    """A dialog opened from a dispatcher callback while a short-lived nested event loop runs,
+    closed after that loop is gone. macOS: wx bound the dialog's modal session to that loop
+    and ended it there on close — a crash (SIGSEGV) before ``modal_disabler``."""
+    frame = u3k
+    app = wx.GetApp()
+    window = frame.app.plugins.records["webdemo"].runtime.window
+    opened: list[Any] = []
+
+    def open_it() -> None:
+        opened.append(window.web_dialog("web/dialog.html", title="Nested", data={"question": "?"}))
+
+    nested = wx.GUIEventLoop()
+    previous = wx.EventLoopBase.GetActive()
+    wx.EventLoopBase.SetActive(nested)
+    try:
+        frame.app.dispatcher.post(open_it)
+        deadline = time.monotonic() + 10
+        while not opened and time.monotonic() < deadline:
+            app.ProcessPendingEvents()
+            nested.ProcessIdle()
+            time.sleep(0.005)
+    finally:
+        wx.EventLoopBase.SetActive(previous)
+    del nested  # the loop is gone; the dialog stays open
+    assert opened
+    dialog = opened[0]
+    assert not frame.IsEnabled()  # still modal
+    assert pump(lambda: dialog._page is not None and dialog._page.ready, timeout=20)
+    dialog.close({"answer": "x"})
+    assert dialog.result() == {"answer": "x"}
+    assert pump(lambda: frame.IsEnabled())
 
 
 def test_plugin_stop_closes_its_dialog_with_none(u3k: Any, webdemo: Any) -> None:
