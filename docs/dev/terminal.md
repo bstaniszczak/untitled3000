@@ -9,7 +9,7 @@ core/claude_target.py         the seam: make_target, launch_spec, TargetRegistry
 services/terminal/pty.py      PtyBackend: ConPTY (pywinpty) + job object / openpty + process group
 services/terminal/session.py  TerminalProcess: reader / writer threads, batched output, exit code
 services/terminal/prompt.py   IdleTracker (idle at Claude Code's prompt), ModeTracker, paste_payload
-services/terminal/links.py    file links in the output: find_links, host_paths (pure)
+services/terminal/links.py    file links in the output: find_links, host_paths, may_probe (pure)
 services/terminal/keys.py     which keys the terminal keeps (terminal_owns_key, editor_keys)
 services/terminal/theme.py    editor theme → xterm.js theme
 platform/winjob.py            job object (kill_on_close for terminals)
@@ -135,7 +135,10 @@ URLs, `path:line[:col]`, `path(line,col)`, `path#L12`, bare paths with an extens
 `http(s)` never), maps each candidate with `links.host_paths` — the terminal's
 `PathMapper` (WSL: Linux → UNC) with its start folder and the project root as the cwds,
 or for a compose terminal the `ComposeLaunch.paths` `ContainerMapper` against
-`container_cwd` — checks the unknown paths with **one** `os.path.isfile` batch in a worker
+`container_cwd`; network and device paths are dropped (`links.may_probe`, Windows: an
+`os.path.isfile` on `\\host\share\…` opens an SMB connection and offers the user's NTLM
+credentials — only WSL's `\\wsl.localhost` / `\\wsl$` and the shares of the project root
+and the terminal folder pass) — checks the unknown paths with **one** `os.path.isfile` batch in a worker
 thread (`run_async`; cache `LINK_CACHE_S` = 10 s, at most 2000 entries) and answers
 `U3KT.links(id, req, [{start, end, path, line, col}])`; the page turns them into ranges
 of that row (a request unanswered after 3 s yields none). `activate` with Ctrl / Cmd posts

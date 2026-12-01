@@ -1025,6 +1025,10 @@ class TerminalManager:
         compose = t.compose
         container = compose.paths if compose is not None else None
         container_cwd = compose.container_cwd if compose is not None else ""
+        # a network share is only looked at when the terminal works on it itself
+        trusted = [p for p in (t.root, t.folder) if p is not None]
+        if target is not None:
+            trusted += [target.project_root, target.cwd]
         cands = [
             (
                 m,
@@ -1034,6 +1038,7 @@ class TerminalManager:
                     cwds=cwds,
                     container=container,
                     container_cwd=container_cwd,
+                    trusted=trusted,
                 ),
             )
             for m in matches

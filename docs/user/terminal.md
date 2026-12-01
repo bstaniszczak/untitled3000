@@ -163,6 +163,11 @@ container (`/app/x.py` opens the project file the service's bind mount puts ther
 only in the image, such as installed packages, are not links). Web addresses are not
 opened from the terminal.
 
+On Windows, paths on a network share (`\\server\share\x.py`, `file://server/…`) are not
+links: checking whether such a file exists would connect to that server (and offer it your
+Windows login) just because the mouse passed over a line. WSL paths stay links, and so do
+paths on the share your project or the terminal's folder is on.
+
 ## Terminals keep running when you switch projects
 
 Switching projects (Ctrl+Alt+P) **never stops a terminal**: the project you leave is only

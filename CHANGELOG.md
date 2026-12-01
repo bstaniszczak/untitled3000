@@ -227,6 +227,11 @@ minor versions may still change settings, commands and the plugin API.
   lands; `"cc ${file}"` and `"cc \"${file}\""` both still work; a value cmd.exe cannot
   carry, one with a double quote or a line break, stops the start with a message — use the
   list form `["cc", "${file}"]`).
+- **Terminal links no longer contact network shares.** On Windows, moving the mouse over
+  terminal output that mentioned a path on a network share (`\\server\share\x.py`,
+  `file://server/…`) made the editor check that file, which connects to the server and
+  offers it your Windows login. Such paths are no longer links; WSL paths and paths on the
+  share your project or the terminal's folder is on still are.
 
 ## [0.5.0] - 2026-12-01
 
