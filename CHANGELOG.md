@@ -74,6 +74,9 @@ minor versions may still change settings, commands and the plugin API.
   `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
+- **Plugin activation (performance).** The check for imports outside the v1 API (read + parse
+  every `*.py` of a user plugin, list its environment) runs in the background; its warnings reach
+  the plugin log a moment after the plugin started instead of delaying it on the GUI thread.
 - **Plugin API positions (performance).** Character / byte conversion of several positions at
   once (`highlight` with many regions, `selections`, `set_selections`, `substr`, `replace`,
   `line_region`) is one pass over the text instead of one scan from the start per position;
