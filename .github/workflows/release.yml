@@ -90,6 +90,9 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
       INNO_SETUP_VERSION: "6.7.1"  # only installed when the runner image has none
+      # SHA-256 of Chocolatey's innosetup.<version>.nupkg, which embeds the installer: a new
+      # version needs this too (download the package, `sha256sum` it)
+      INNO_SETUP_NUPKG_SHA256: "a0dad33db33099d9cd2b89ac2d08b5d70c589b15118ced3b95f469f044f99950"
     steps:
       - name: Check out with LF line endings (like the local checkouts)
         run: git config --global core.autocrlf false
@@ -107,8 +110,17 @@ jobs:
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
-              Write-Host "Inno Setup is not on the runner image: installing $env:INNO_SETUP_VERSION (Chocolatey)"
-              choco install innosetup --version $env:INNO_SETUP_VERSION --no-progress -y
+              Write-Host "Inno Setup is not on the runner image: installing $env:INNO_SETUP_VERSION (Chocolatey package, SHA-256 checked)"
+              # the package is fetched and checked first, then installed from that folder only
+              $feed = Join-Path $env:RUNNER_TEMP "innosetup-feed"
+              New-Item -ItemType Directory -Force $feed | Out-Null
+              $nupkg = Join-Path $feed "innosetup.$env:INNO_SETUP_VERSION.nupkg"
+              Invoke-WebRequest -Uri "https://community.chocolatey.org/api/v2/package/innosetup/$env:INNO_SETUP_VERSION" -OutFile $nupkg
+              $sha = (Get-FileHash -Algorithm SHA256 $nupkg).Hash.ToLowerInvariant()
+              if ($sha -ne $env:INNO_SETUP_NUPKG_SHA256) {
+                  throw "innosetup.$env:INNO_SETUP_VERSION.nupkg has SHA-256 $sha, expected $env:INNO_SETUP_NUPKG_SHA256"
+              }
+              choco install innosetup --version $env:INNO_SETUP_VERSION --source $feed --no-progress -y
               if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed ($LASTEXITCODE)" }
           }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
