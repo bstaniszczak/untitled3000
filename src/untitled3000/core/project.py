@@ -24,7 +24,7 @@ from typing import Any
 
 from untitled3000.core import jsonc
 from untitled3000.core.jsonstore import atomic_write_json, load_json
-from untitled3000.core.paths import normalize_path, path_key
+from untitled3000.core.paths import display_name, normalize_path, path_key
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +119,26 @@ class Project:
     def reload_config(self) -> None:
         """(Re)read ``project.json``. Missing file → defaults; broken file → defaults + error."""
         self.config, self.config_error = load_project_config(self.config_path)
+
+
+APP_NAME = "Untitled 3000"
+
+
+def window_title(
+    project_root: Path | None, where: str | None = None, *, dirty: bool = False
+) -> str:
+    """The main window's title: ``"<project>: <file> ● — Untitled 3000"``.
+
+    ``project_root`` contributes only its folder name (:func:`display_name`), so windows of
+    different projects can be told apart in the taskbar; ``where`` is the active tab's path
+    (or its name when unsaved), ``dirty`` adds the unsaved-changes dot.
+    """
+    head = display_name(project_root) if project_root is not None else ""
+    if where:
+        head = f"{head}: {where}" if head else where
+        if dirty:
+            head += " ●"
+    return f"{head} — {APP_NAME}" if head else APP_NAME
 
 
 def load_project_config(path: Path) -> tuple[ProjectConfig, str | None]:

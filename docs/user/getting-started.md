@@ -180,6 +180,9 @@ Right-click a tab for:
 | **Close Unmodified Tabs** (**Ctrl+K, U**) | tabs without unsaved changes — modified ones stay, no questions |
 | **Close Tabs With Deleted Files** | tabs marked *(deleted)*: each file is checked on disk once more first, so a file that came back keeps its tab |
 
+Below them, **Copy File Name** (just `main.py`) and **Copy Full Path** put the tab's file on
+the clipboard (greyed out for an untitled tab).
+
 ![The tab menu opened on a tab: Close Tab, Close Other Tabs, Close Tabs to the Right, Close Unmodified Tabs, Close Tabs With Deleted Files](images/tab-menu.png)
 
 From the menu the commands act on the **tab you right-clicked**; from the palette (*Tab: …*),
@@ -225,6 +228,10 @@ after big changes made outside the editor.
 - **Ctrl+Alt+P** — switch project: pick one of the recent projects. The current project's
   tabs (incl. unsaved text), carets, scroll, folds and side-bar state are saved and come back
   when you switch back. **Project: Close Folder** returns to the scratch workspace (no project).
+  The list shows the *other* projects — the one open in this window is not in it.
+- The **window title** starts with the project's folder name, then the active tab's file:
+  `tutor: D:\projects\tutor\app\main.py — Untitled 3000` — so a file from outside the
+  project still tells you which project the window has open.
 - **Hot exit** (`session.hot_exit`, on by default): closing the window doesn't ask about
   unsaved files — they are kept in the session and restored, still marked ●, next time.
   The disk files are not touched. Untitled tabs come back with their text and their name

@@ -1,5 +1,5 @@
 """Tab commands behind the tab context menu: close this / others / to the right / unmodified /
-with deleted files.
+with deleted files; copy the tab's file name / full path.
 
 A *group* is one tab bar of the editor area (splits make several, ``ui/tabs.py``), so
 "others" and "to the right" stay inside the group of the target tab. The target is the
@@ -30,15 +30,19 @@ if TYPE_CHECKING:
     from untitled3000.ui.tabs import EditorTabs
 
 type CloseKind = Literal["close", "others", "right", "unmodified", "deleted"]
+type CopyKind = Literal["name", "path"]
 
 # (command id, kind) in menu order; None = separator
-MENU: tuple[tuple[str, CloseKind] | None, ...] = (
+MENU: tuple[tuple[str, CloseKind | CopyKind] | None, ...] = (
     ("tab.close", "close"),
     ("tab.close_others", "others"),
     None,
     ("tab.close_right", "right"),
     ("tab.close_unmodified", "unmodified"),
     ("tab.close_with_deleted_files", "deleted"),
+    None,
+    ("tab.copy_file_name", "name"),
+    ("tab.copy_path", "path"),
 )
 
 
@@ -188,6 +192,38 @@ def close_deleted(frame: MainFrame, index: int | None = None) -> None:
     )
 
 
+# -- copying the file name / path ---------------------------------------------------------------
+def page_path(page: wx.Window | None) -> Path | None:
+    """The file of a tab (editor tab or a restored tab not shown yet); None when unsaved."""
+    if isinstance(page, EditorPage):
+        return page.view.buffer.path
+    if isinstance(page, TabPlaceholder):
+        return page.path
+    return None
+
+
+def copy_text(kind: CopyKind, path: Path) -> str:
+    """What *Copy File Name* / *Copy Full Path* put on the clipboard (pure)."""
+    return path.name if kind == "name" else str(path)
+
+
+def copy(frame: MainFrame, kind: CopyKind, index: int | None = None) -> None:
+    """Put the tab's file name or full path on the clipboard."""
+    path = page_path(target_page(frame, index))
+    if path is None:
+        frame.set_status_message("This tab has no file yet")
+        return
+    text = copy_text(kind, path)
+    if not wx.TheClipboard.Open():
+        frame.set_status_message("The clipboard is not available")
+        return
+    try:
+        wx.TheClipboard.SetData(wx.TextDataObject(text))
+    finally:
+        wx.TheClipboard.Close()
+    frame.set_status_message(f"Copied: {text}")
+
+
 # -- context menu -------------------------------------------------------------------------------
 def show_tab_menu(frame: MainFrame, index: int) -> None:
     from untitled3000.core.keymap import format_keys
@@ -209,7 +245,9 @@ def show_tab_menu(frame: MainFrame, index: int) -> None:
             if keys:
                 label = f"{label}\t{format_keys(keys)}{SHORTCUT_GUARD}"
             item = menu.Append(wx.ID_ANY, label, info.description or "")
-            if kind != "close":
+            if kind == "name" or kind == "path":
+                item.Enable(page_path(target_page(frame, index)) is not None)
+            elif kind != "close":
                 item.Enable(bool(candidates(frame, kind, index)))
             menu.Bind(
                 wx.EVT_MENU,
