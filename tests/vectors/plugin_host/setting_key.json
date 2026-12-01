@@ -1,5 +1,5 @@
 {
-  "description": "setting_path(plugin, key): the key path of a setting a plugin writes (ctx.settings.set / unset) — only its own namespace '<plugin>.<name>[.<name>…]', names of letters, digits, _ and -. Result {path: [...]} or {error: foreign_key | bad_key | not_a_string}.",
+  "description": "setting_path(plugin, key): the key path of a setting a plugin writes (ctx.settings.set / unset) — only its own namespace '<plugin>.<name>[.<name>…]', names of letters, digits, _ and -; a key without a dot is short for '<plugin>.<key>' (as get_own reads it). Result {path: [...]} or {error: foreign_key | bad_key | not_a_string}.",
   "cases": [
     {
       "id": "own",
@@ -55,8 +55,12 @@
         "key": "sql_client"
       },
       "expected": {
-        "error": "foreign_key"
-      }
+        "path": [
+          "sql_client",
+          "sql_client"
+        ]
+      },
+      "description": "no dot: a short key, even when it is the plugin's name"
     },
     {
       "id": "namespace_dot",
@@ -116,6 +120,39 @@
       },
       "expected": {
         "error": "not_a_string"
+      }
+    },
+    {
+      "id": "short",
+      "input": {
+        "plugin": "sql_client",
+        "key": "connections"
+      },
+      "expected": {
+        "path": [
+          "sql_client",
+          "connections"
+        ]
+      }
+    },
+    {
+      "id": "short_bad",
+      "input": {
+        "plugin": "sql_client",
+        "key": "my key"
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    },
+    {
+      "id": "empty",
+      "input": {
+        "plugin": "sql_client",
+        "key": ""
+      },
+      "expected": {
+        "error": "bad_key"
       }
     }
   ]

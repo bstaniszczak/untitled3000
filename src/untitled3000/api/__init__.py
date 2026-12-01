@@ -812,7 +812,9 @@ class Settings(abc.ABC):
     @abc.abstractmethod
     def set(self, key: str, value: Any, *, scope: SettingScope = "user") -> Pending[None]:
         """Write one of **your plugin's settings** (``key`` = ``"<plugin name>.<name>"``, the
-        full key as :meth:`get` takes it) into the user settings file (``scope="user"``)
+        full key as :meth:`get` takes it, or — without a dot — the short one as
+        :meth:`get_own` takes it: ``"connections"`` = ``"<plugin name>.connections"``)
+        into the user settings file (``scope="user"``)
         or into the active project's ``.untitled/project.json`` (``"project"``, its
         ``"settings"`` object — created when missing). Added in API 1.3.0.
 
@@ -825,7 +827,8 @@ class Settings(abc.ABC):
           (when no layer above hides it — a project value hides a user one). The returned
           :class:`Pending` is done then (``None``), or failed: the file is not valid JSONC
           (the user is editing it — fix it first), it cannot be written (``OSError``).
-          Writes to one file happen in the order they were made.
+          Writes to one file happen in the order they were made. A tab with the file and
+          unsaved changes gets the editor's usual "changed on disk" question.
         * ``key`` outside your namespace (``"editor.font_size"``, another plugin's) or with
           other characters than letters, digits, ``_`` and ``-`` between the dots raises
           ``ValueError``; a value that is not JSON data (or over 256 KB as JSON)

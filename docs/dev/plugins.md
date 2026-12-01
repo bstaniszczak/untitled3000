@@ -1303,7 +1303,8 @@ after your plugin stopped.
 
 `ctx.settings.set(key, value, *, scope="user")` and `ctx.settings.unset(key, *,
 scope="user")` write **your plugin's settings** — `key` is the full key
-(`"sql_client.connections"`), only `<your name>.<name>…` is allowed — into the user settings
+(`"sql_client.connections"`, only `<your name>.<name>…` is allowed) or, without a dot, the
+short one as `get_own` takes it (`"connections"`) — into the user settings
 file or, with `scope="project"`, into the active project's `.untitled/project.json`
 (`"settings"`, created when missing):
 
@@ -1323,7 +1324,8 @@ def remember(conn: dict) -> None:
   with its trailing comment; your manifest's default applies again.
 - Written **in the background**, in order per file; then it takes effect like a save by
   the user (`settings_changed` fires). When the `Pending` is done, `get` returns the new
-  value — unless a higher layer hides it (a project value hides a user one).
+  value — unless a higher layer hides it (a project value hides a user one). A tab with
+  the file and unsaved changes gets the usual "changed on disk" question.
 - **At once** (nothing written): `ValueError` for a key outside your namespace or with
   other characters than letters, digits, `_` and `-` between the dots, for
   `scope="project"` without a project, for a value over 256 KB as JSON; `TypeError` for a

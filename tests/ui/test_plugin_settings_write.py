@@ -58,8 +58,8 @@ def test_set_writes_the_user_file_keeping_it_and_the_value_takes_effect(u3k: Any
     assert rt.settings.get_own("connections") == long  # visible when the Pending is done
     assert app.settings.get("editor.tab_size") == 3
     assert pump(lambda: any(f"{PLUGIN}.connections" in e.keys for e in events))
-    # again: replaced in place; then unset
-    assert _done(rt.settings.set(f"{PLUGIN}.connections", [])) is None
+    # again (a short key, as get_own takes it): replaced in place; then unset
+    assert _done(rt.settings.set("connections", [])) is None
     assert rt.settings.get_own("connections") == []
     assert _done(rt.settings.unset(f"{PLUGIN}.connections")) is None
     assert rt.settings.get_own("connections", "gone") == "gone"

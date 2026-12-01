@@ -49,10 +49,15 @@ class SettingKeyError(ValueError):
 def setting_path(plugin: str, key: object) -> list[str]:
     """The key path of setting ``key`` (``"sql_client.connections"`` →
     ``["sql_client", "connections"]``) when plugin ``plugin`` may write it: its own
-    namespace, ``<plugin>.<name>[.<name>…]``. ``TypeError`` for a non-str key,
-    :class:`SettingKeyError` otherwise."""
+    namespace, ``<plugin>.<name>[.<name>…]``. A key without a dot is short for one of the
+    plugin's own (``"connections"`` → ``sql_client.connections``, as ``get_own`` reads
+    it). ``TypeError`` for a non-str key, :class:`SettingKeyError` otherwise."""
     if not isinstance(key, str):
         raise TypeError(f"a setting key is a str, not {type(key).__name__}")
+    if not key:
+        raise SettingKeyError("bad_key", "an empty setting key")
+    if "." not in key:
+        key = f"{plugin}.{key}"
     if not key.startswith(f"{plugin}.") or key == f"{plugin}.":
         raise SettingKeyError(
             "foreign_key", f"{key!r}: a plugin writes only its own settings ({plugin}.<name>)"

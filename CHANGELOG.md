@@ -104,7 +104,8 @@ minor versions may still change settings, commands and the plugin API.
   `api.VERSION` is bumped with the release):
   - `Settings.set(key: str, value: Any, *, scope: SettingScope = "user") -> Pending[None]`
     and `Settings.unset(key: str, *, scope: SettingScope = "user") -> Pending[None]` —
-    the plugin's own keys only (`"<plugin>.<name>"`, letters, digits, `_`, `-`), written
+    the plugin's own keys only (`"<plugin>.<name>"`, or short without a dot as for
+    `get_own`; letters, digits, `_`, `-`), written
     into the user settings file or the active project's `.untitled/project.json`
     (`"settings"`, created when missing) in place, keeping comments and layout (every
     spelling of the key replaced / removed; long objects / lists over several lines); in
