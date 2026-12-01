@@ -331,6 +331,9 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   one), and for a snapshot within one coarse tick of the file's mtime (`mtime_ambiguous`,
   2 s) keeps `LoadedText.digest`; `MainFrame._recheck_fresh_load` hashes the disk file once
   the tick is over and feeds both hashes to `reload.decide` (same reload / conflict policy).
+- A silent reload (`reload_view(silent=True)`) remembers the buffer's `change_counter`
+  before the background read; if the user typed meanwhile, the read goes to the conflict
+  bar instead of replacing the text.
 
 ## 9b. Claude Code integration (terminal + IDE bridge — planned; their seam is built)
 

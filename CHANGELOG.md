@@ -37,6 +37,9 @@ minor versions may still change settings, commands and the plugin API.
   have a 2-second resolution) a same-size rewrite right after the file was opened, went
   unnoticed. Such changes now reload the tab, or show the "changed on disk" bar when it
   has unsaved changes.
+- Text typed right after switching back to the editor (e.g. after a `git pull`) could be
+  lost: the automatic reload of an unmodified tab replaced it when the file read finished.
+  Now the typed text stays and the "changed on disk" bar offers the new version.
 
 ## [0.5.0] - 2026-12-01
 

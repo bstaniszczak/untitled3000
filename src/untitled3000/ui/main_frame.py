@@ -1716,10 +1716,17 @@ class MainFrame(wx.Frame):
         menu.Destroy()
 
     def reload_view(
-        self, view: EditorView, *, encoding: str | None = None, confirm: bool = True
+        self,
+        view: EditorView,
+        *,
+        encoding: str | None = None,
+        confirm: bool = True,
+        silent: bool = False,
     ) -> None:
         """Re-read the file from disk (optionally with a forced encoding), keeping the caret
-        line/column and scroll position."""
+        line/column and scroll position. ``silent``: the watcher's reload of a clean buffer —
+        text typed while the file was being read is never replaced; the read goes to the
+        conflict bar instead (D-4)."""
         path = view.buffer.path
         if path is None:
             return
@@ -1752,8 +1759,13 @@ class MainFrame(wx.Frame):
         async def read() -> LoadedText:
             return await asyncio.get_running_loop().run_in_executor(None, reader)
 
+        counter = view.change_counter
+
         def done(loaded: LoadedText) -> None:
             if not view:
+                return
+            if silent and view.change_counter != counter and view.dirty:
+                self._show_conflict(view, loaded.mtime_ns, loaded.size)
                 return
             # Map every caret/anchor and the scroll position through a line diff so they stay
             # on the "same" lines even when lines were inserted/removed above them.
@@ -1836,7 +1848,7 @@ class MainFrame(wx.Frame):
             return
         if action == ReloadAction.RELOAD:
             # keep the buffer's encoding (it may have been chosen with Reopen with Encoding)
-            self.reload_view(view, encoding=b.fmt.encoding, confirm=False)
+            self.reload_view(view, encoding=b.fmt.encoding, confirm=False, silent=True)
             return
         # CONFLICT: unsaved edits + the file changed → let the user decide, never overwrite
         self._show_conflict(view, ev.mtime_ns, ev.size)

@@ -246,6 +246,8 @@ editor window).
 
 - **No unsaved changes** → the tab reloads silently; carets, selections and scroll stay on
   the same lines even if lines were added or removed above them.
+  If you start typing while the file is being re-read (a large file, WSL, a network share),
+  your text is kept and the bar below appears instead.
 - **Unsaved changes** → a bar appears: *"…changed on disk, and you have unsaved changes"*
   with **Reload** (take the disk version), **Keep mine** (your next save overwrites the disk
   file) and **Show diff** (a new tab with the differences). The tab title says
