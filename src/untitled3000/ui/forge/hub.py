@@ -123,7 +123,26 @@ class ForgeHub:
                 glab_argv=self.glab_argv,
                 on_notice=lambda msg: self.app.dispatcher.post(lambda: self.app.show_error(msg)),
             )
+            self._apply_trust(self._service)
         return self._service
+
+    def _apply_trust(self, service: ForgeService) -> None:
+        """gh / glab in a folder that is not trusted: the git they start gets the safe
+        overrides (``services/forge/runner.py``); the configuration comes from the git
+        runner's listing."""
+        git = self.app.git
+        if getattr(getattr(self.app, "trust", None), "store", None) is None:
+            return  # tests' stand-ins: everything trusted
+
+        async def config_of(cwd: str) -> Any:
+            return await git.runner.config_of(cwd)
+
+        for cli in (service.gh, service.glab):
+            cli.set_trust(git.trusted_root, config_of)
+
+    def trust_changed(self) -> None:
+        """A folder was trusted or no longer is (nothing cached here depends on it; the
+        git runner forgets its configuration listings in ``RepoHub.trust_changed``)."""
 
     @property
     def inbox(self) -> InboxController:
