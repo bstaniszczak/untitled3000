@@ -48,6 +48,10 @@ minor versions may still change settings, commands and the plugin API.
   commands `diff.comment_selection` (**Diff: Comment on Selection**) and
   `diff.toggle_viewed` (**Diff: Toggle Viewed**), no default keys. Links in comments open
   in the browser (web and e-mail links only).
+- **Build provenance for release downloads**: every file of a release (the installers,
+  the portable zip, the AppImage, the dmg) now carries a signed provenance attestation;
+  `gh attestation verify <file> --repo mstaniszczak/untitled3000` checks that it was built
+  by the project's release workflow from the tagged source (see the install guide).
 - **`u3k` terminal command**: `u3k .`, `u3k file.py`, `u3k some/folder` open files and
   folders in a new editor window from PowerShell, cmd, bash or zsh (relative paths from the
   terminal's folder; the prompt returns at once). The Windows installer has a new task
@@ -60,6 +64,11 @@ minor versions may still change settings, commands and the plugin API.
 - **`--new-instance`** command-line flag: start a separate editor even when one is running.
   It opens only what it is given and does not use the session (no restore of the last
   project, no hot exit: modified tabs are asked about on closing).
+- **Terminal: pasting several lines asks first** when the program in the terminal did not
+  ask for bracketed paste (for example cmd.exe or Windows PowerShell), where every line
+  would run as a command at once. The question shows the first lines; the new setting
+  `terminal.confirm_multiline_paste` (default `true`; a project can change it only in a
+  trusted folder) turns it off.
 
 ### Changed
 - **Code Review pane → *diff*** (behaviour change): opens the diff view instead of the
@@ -78,6 +87,15 @@ minor versions may still change settings, commands and the plugin API.
   "opens files and folders in the editor (the running one, if any)".
 
 ### Fixed
+- Windows: **Reveal in File Explorer** selects the right file when its path has a comma
+  (Explorer split the path at the comma).
+- Debugging a Python project from an installed editor no longer writes bytecode into the
+  application: on macOS that could make the app "damaged" at its next start; from the
+  AppImage debugpy was compiled again on every start. It now goes to the editor's cache
+  folder (`PYTHONPYCACHEPREFIX`, unless you set your own).
+- A terminal profile whose `platforms` list only misspelled names (`["linx"]`) is no longer
+  offered on every system; unknown names are reported in the log, and names are accepted in
+  any case (`"Linux"`).
 - Two running editors no longer destroy each other's unsaved (hot-exit) text: buffer files
   are named by a random id and the session deletes only files it wrote or loaded.
 - A hot-exit buffer that is not valid UTF-8 no longer keeps the project from opening at every
@@ -211,6 +229,90 @@ minor versions may still change settings, commands and the plugin API.
   changed.
 - **The find panel's option buttons and match counter scale with the display** (they had
   fixed pixel widths and were too narrow on a display scaled to 150 % or more).
+- **A file name with `İ` (Turkish dotted capital I) no longer breaks fuzzy matching.**
+  One such file in the project made Goto Anything, the command palette, the completion
+  filter and symbol search fail with an error.
+- **One bad line in a `.gitignore` no longer empties the Files pane and Goto Anything.**
+  A line git cannot use (a lone `!`, a Windows-style `bin\`, a reversed range `[z-a]`) in a
+  `.gitignore`, `.ignore`, `.rgignore`, `.git/info/exclude` or the project's `"exclude"`
+  made every file listing of the project fail; such a line is now skipped (as git does)
+  and named once in the log.
+- **Open files keep noticing outside changes when a folder watch next to them closes.**
+  A file's folder watch and a watch of that same folder's entries (used by plugins) shared
+  one system watch, and closing either silenced the other: an open file stopped being
+  reloaded, or a plugin's folder watch went quiet 10 s after the last file there closed.
+- **A `keymap.jsonc` that is not UTF-8 or cannot be read no longer stops the editor from
+  starting.** It is reported as a keymap error, like a syntax error in the file, and the
+  default key bindings stay.
+- **`"settings": []` (or `null`, a string, a number) in `.untitled/project.json`, or a
+  settings file nested hundreds of levels deep, is reported as a settings problem**
+  instead of failing with an internal error while the project opens.
+- **Changing the project's `"exclude"` list takes effect at once.** The file index kept
+  the rules it was first built with until the editor restarted (Goto Anything and Find in
+  Files still listed newly excluded folders). Files created or deleted while the index is
+  being rebuilt no longer go missing from it, and the index of a project closed in every
+  window is released (with its folder watch).
+- **Git: a partial clone's remote works.** `git remote -v` of a clone made with
+  `--filter=blob:none` adds `[blob:none]` after the URL, which became part of the URL: the
+  GitHub / GitLab features looked for a repository that does not exist.
+- **Git: staging, unstaging or discarding a whole section of thousands of files works.**
+  All paths went on one command line, which is limited to 32 767 characters on Windows:
+  nothing happened. Long path lists now reach git through its standard input.
+- **Git: a folder that became a repository is noticed.** After `git init` (or a clone)
+  in a project or a file's folder, the Changes pane, the file tree colours and the gutter
+  stayed empty for the rest of the session; the folder is looked at again (a quick check
+  for a `.git` folder, at most every 10 s while the window is active).
+- **Git: hunks and lines shown in the Changes pane are staged only if they are still
+  current.** An expanded file kept its diff until the file's status changed, so after a
+  further edit of a modified file *Stage Hunk* could stage text that was no longer in the
+  file. Now the diff is compared first; a changed one is not applied, and the file's diff
+  is reloaded.
+- **Git: saving no longer marks conflicts as resolved that it cannot see.** A conflicted
+  file was staged on save whenever it had no conflict markers — also a binary file or a
+  "modified on one side, deleted on the other" conflict, which never have markers. Saving
+  now stages only files whose markers you removed in the tab. **Commit** now concludes a
+  merge whose result has no changes (it refused with "Nothing is staged").
+- **Git: operations running side by side keep their own progress.** When a commit
+  finished during a fetch, the fetch's "Fetching…" label disappeared and *Cancel* could hit
+  the wrong operation; a second click on Commit while committing no longer starts another
+  commit.
+- **Git: a revision, branch or remote name starting with `-` is never read as an option**
+  (`--end-of-options` before such values; a blame revision like that is refused).
+- **Remote URLs with credentials** (`https://user:token@host/…`) are no longer written to
+  the log or shown in code review messages; the secret part is replaced by `***`.
+- **Reloading a big file changed on disk no longer freezes the window.** Keeping the
+  carets and the scroll position on their lines compared the old and new text on the
+  window's thread with a slow line diff: about 1 s for a 1 MB file, 38 s for 5 MB (every
+  open big tab after a branch switch). It now runs in the background with the faster diff
+  of the change gutter (1 MB: 25 ms, 5 MB: 0.12 s).
+- **The Outline pane disturbs typing less in big Python files.** Its own outline holds
+  Python's interpreter lock while it parses (about 0.4 s per MB), and the tree was rebuilt
+  after every pause in typing. The pause it waits for now grows with the file (0.4 s for
+  small files, up to 3 s from 2 MB), the same text is not parsed twice, and when only
+  positions moved (a line inserted above) the tree keeps its items.
+- **The session autosave does less every 15 s.** It went through every line of every
+  tab for folds, copied the text of every modified tab out of the editor and rewrote the
+  session file even when nothing had changed. Folds are now read fold by fold, an
+  unchanged tab's text is not copied (or hashed) again, and nothing is written while the
+  session is unchanged.
+- **Language servers and files from outside the project.** A file from outside the
+  window's project (a search result, a file next to the project folder) started a whole
+  set of servers for its folder and stopped them with its tab; it now uses the project's
+  servers. Without a project, a folder's servers stay 45 s after its last file closes.
+- **Language server answers on very long lines convert fast.** A server counting
+  positions in UTF-16 (the default) re-encoded the whole line for every position: 1000
+  diagnostics on a 500 000-character minified line took 1.3 s, now 30 ms; closed files
+  named in answers are no longer read again for every answer while unchanged.
+- **The git change bars of big files update faster** after a pause in typing: the unchanged
+  start and end of the file are skipped before comparing (100 000 lines: 70 → 37 ms,
+  500 000 lines: 0.5 → 0.17 s). Reloading a file changed on disk benefits too.
+- **Goto Anything in big projects**: every keystroke re-indexed the recently opened files
+  against all project files (300 000 files: 10 ms per key); now only when that list changes.
+- **A git status with many entries no longer stalls the window.** The file tree's colours
+  were worked out from the whole status on the window's thread whenever it changed
+  (100 000 untracked or ignored entries: about 0.45 s); this now happens in the background.
+- **Switching branches that change many `.gitignore` files rebuilds the file index once**
+  (after the burst of changes), not once per changed ignore file.
 
 ### Changed
 - **Git: Diff File** (`git.diff_file`) and **Git: Diff File (Staged)**
@@ -307,6 +409,28 @@ minor versions may still change settings, commands and the plugin API.
   longer press editor shortcuts, a page cannot open the browser by script without your click
   (links you click still open), its security settings always land in the right place, and
   two plugins with similar names (`abc` and `abc_`) no longer share stored page data.
+- **Terminal links no longer contact network shares.** On Windows, moving the mouse over
+  terminal output that mentioned a path on a network share (`\\server\share\x.py`,
+  `file://server/…`) made the editor check that file, which connects to the server and
+  offers it your Windows login. Such paths are no longer links; WSL paths and paths on the
+  share your project or the terminal's folder is on still are.
+- **Pasting into the terminal removes control characters.** Copied text could hold escape
+  sequences that end the terminal's protected (bracketed) paste early, so the rest ran as if
+  typed. Now every paste — keyboard, menu, middle click — and every prompt the editor types
+  into Claude Code keeps only text, tabs and line breaks.
+- **Terminal profiles that start a `.cmd` / `.bat` program pass its arguments safely.**
+  For such programs (on Windows, e.g. npm's `claude.cmd`) cmd.exe read the arguments of the
+  profile as part of its own command line: `&` or `|` in an argument could start another
+  program and `%NAME%` was replaced by an environment variable. Every argument now reaches
+  the program exactly as written (an argument with a line break stops the start with a
+  message).
+- **Windows paths with `..` no longer leave their drive inside WSL.** Translating a path
+  such as `C:\..\..\etc\passwd` for Claude Code, a plugin backend or a container in WSL
+  gave the distribution's own `/etc/passwd`; a drive path whose `..` climbs above the drive
+  is now refused.
+- **The terminal stays on its own page.** Like the Markdown preview, the terminal no longer
+  shows another `terminal.html` (for example one dropped onto it from a cloned repository)
+  in its place.
 
 ## [0.5.0] - 2026-12-01
 

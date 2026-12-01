@@ -34,6 +34,23 @@ run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=failed)
 (cancellation is silent — no callback). For "only the newest result matters" situations
 (e.g. re-listing the same folder), keep a generation counter like `Sidebar._pending`.
 
+**Whole-document work stays off the GUI thread and is not repeated without a change**:
+
+- *Reload* (`MainFrame.reload_view`): the line map that keeps carets and the scroll
+  position on their lines (`core.reload.line_map_for`, the gutter's `diff_blocks`) is built
+  in the worker together with the read; only a tab edited during the read maps again on
+  the GUI thread.
+- *Outline* (`ui/outline.py`, `ui/symbol_source.py`): Python's own outline runs in a worker,
+  but `ast.parse` holds the GIL (~0.4 s for 1 MB), so the refresh waits
+  `refresh_delay(length)` after the last edit (0.4 s + 1.5 s per MB, at most 3 s); the same
+  text is not parsed twice (hash per view); a result with the same shape (names, kinds,
+  nesting; `core.symbols.outline_shape`) re-links the tree items instead of rebuilding.
+- *Session autosave* (`WorkspaceManager`, every `session.autosave_seconds`): the capture
+  reads collapsed folds with `ContractedFoldNext` (one call per fold) and reuses the text
+  and undo history of a tab whose `change_counter` did not move (`TextCache`); when the
+  session document and every kept text object are the ones last written (`Saved`), nothing
+  is written. `SessionStore.save` skips encoding and hashing a text object it wrote before.
+
 ## Dispatcher
 
 `app.dispatcher` (`WxDispatcher`) moves callbacks to the GUI thread:
@@ -79,7 +96,8 @@ Every GUI-thread step is one dispatcher callback; `DispatchQueue` time-slices th
 window repaints and takes input between steps instead of freezing for the whole restore.
 
 **Measuring:** `uv run python bench/startup.py [runs] [--project P --tabs N --expand DIRS
---with FILES --linger MS --stacks]` prints the trace of `core/startup_trace.py` per run:
+--with FILES --linger MS --stacks]` (or `--session N`: a generated project restored with N
+tabs, no project of your own needed) prints the trace of `core/startup_trace.py` per run:
 marks (`first_paint`, `active_tab_editable`, `project_ready`, `tree_root_listed`,
 `index_built`, `git_first_status`, `lsp_<state>_<server>`, `first_idle`), accumulated spans
 and the longest GUI stalls (gaps of a 10 ms heartbeat timer). `--stacks`

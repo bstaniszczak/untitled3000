@@ -12,7 +12,7 @@
  *   U3KT.links(id, req, [{start, end, path, line, col}])   (answer to a "links" request)
  * Page → host (window.wx.postMessage(JSON)):
  *   ready, created {id, cols, rows}, data {id, d}, resize {id, cols, rows}, title {id, title},
- *   key {key}, copy {text}, paste {id}, menu {id, sel}, focus {id, on},
+ *   key {key}, copy {text}, paste {id[, text]}, menu {id, sel}, focus {id, on},
  *   screen {id, lines, solid, cursor, seen}, links {id, req, text}, open {path, line, col},
  *   error {message}
  *
@@ -228,6 +228,18 @@
     term.attachCustomKeyEventHandler(function (e) {
       return onKey(id, e);
     });
+    // a paste the browser starts itself (middle click, a menu) goes through the host too:
+    // xterm.js would write it unfiltered (only wrapped in ESC[200~ … ESC[201~)
+    el.addEventListener(
+      "paste",
+      function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+        if (text) post({ type: "paste", id: id, text: text });
+      },
+      true
+    );
     if (term.textarea) {
       term.textarea.addEventListener("focus", function () {
         post({ type: "focus", id: id, on: true });

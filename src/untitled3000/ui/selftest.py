@@ -31,8 +31,9 @@ Checks (each with a timeout; never blocks the GUI thread — polled with timers)
   from the process that started it, e.g. an Inno Setup installer; see
   :func:`untitled3000.platform.redirection_guard`) — ``packaging/smoke_windows.ps1`` also
   runs the self-test *from the installer* to check that;
-* **lsp_venv** — a project whose own ``.venv`` (made by ``uv``; on Windows its base Python
-  reached through a junction, like uv's own Pythons) holds the Python language server
+* **lsp_venv** — a trusted project (the self-test trusts its own temporary folder; a project's
+  programs run only in trusted folders) whose own ``.venv`` (made by ``uv``; on Windows its
+  base Python reached through a junction, like uv's own Pythons) holds the Python language server
   (:mod:`untitled3000.services.selftest_venv`): uv's launcher ``.exe`` starts and the server
   answers ``initialize`` (skipped without ``uv`` on PATH);
 * **child_env** — installed Linux builds only: programs we start do not inherit the
@@ -393,6 +394,9 @@ class SelfTest:
         except subprocess.CalledProcessError as e:
             err = (e.stderr or b"").decode(errors="replace").strip()
             raise RuntimeError(f"uv failed: {' '.join(map(str, e.cmd))}: {err}") from None
+        # a project's own programs (its .venv) run only in a trusted folder; this throw-away
+        # folder lives in the self-test's temporary home, so trusting it changes nothing else
+        self.frame.app.trust.trust(folder)
         p = folder / "self_test.py"
         p.write_text("x = 1\n", encoding="utf-8")
         yield from self._open(p)

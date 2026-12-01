@@ -491,3 +491,18 @@ def test_bare_venv_folder_name_in_project_json(tmp_path: Path) -> None:
     named = make_venv(root, "venv-3.12")
     q = resolve_interpreter(root, project_python="venv-3.12", search_path=str(tmp_path / "nothing"))
     assert Path(q.path) == named
+
+
+def test_installed_build_keeps_bytecode_out_of_the_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.services.dap.adapters import bundle_pycache_env
+
+    monkeypatch.setenv("U3K_HOME", str(tmp_path / "home"))
+    assert bundle_pycache_env({"A": "1"}, frozen=False) is None  # a source run: the editor's
+    env = bundle_pycache_env({"A": "1"}, frozen=True)
+    assert env == {"A": "1", "PYTHONPYCACHEPREFIX": str(tmp_path / "home" / "cache" / "pycache")}
+    mine = bundle_pycache_env({"PYTHONPYCACHEPREFIX": "/mine"}, frozen=True)
+    assert mine == {"PYTHONPYCACHEPREFIX": "/mine"}  # the user's own prefix wins
+    # a source run (these tests): the adapter gets the editor's environment unchanged
+    assert PythonAdapter().command().env is None

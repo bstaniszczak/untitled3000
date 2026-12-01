@@ -21,6 +21,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from _results import record
+
 BUDGET_10K_S = 1.0
 
 
@@ -91,6 +93,11 @@ def main() -> int:
                 view.on_text_changed = None
                 view.SetSavePoint()
                 verdict = ""
+                budget = BUDGET_10K_S * 1000 if n == 10_000 else None
+                record(f"find_{n}_ms", t_find * 1000)
+                record(f"replace_all_{n}_ms", t_replace * 1000, budget=budget)
+                record(f"undo_{n}_ms", t_undo * 1000, budget=budget)
+                record(f"redo_{n}_ms", t_redo * 1000, budget=budget)
                 if n == 10_000:
                     ok = max(t_replace, t_undo, t_redo) <= BUDGET_10K_S
                     over = over or not ok

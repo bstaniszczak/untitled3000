@@ -249,6 +249,30 @@ def test_file_tree_colours(u3k, repo: Path) -> None:
     assert sb.colour_of(repo / "src") == sb._fg
 
 
+def test_git_init_after_opening_is_picked_up(
+    u3k, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "no repository here" was cached for the whole session
+    from untitled3000.ui.git import hub as hub_mod
+
+    folder = (tmp_path / "plain").resolve()
+    write(folder / "a.txt", TEXT)
+    git = started(u3k)
+    u3k.open_folder(folder, restore=False)
+    wait_project(u3k)
+    u3k.open_file(folder / "a.txt")
+    assert pump(lambda: u3k.find_view(folder / "a.txt") is not None, timeout=5)
+    view = u3k.find_view(folder / "a.txt")
+    key = hub_mod.path_key(folder)
+    assert pump(lambda: key in git.hub._dirs and git.hub._dirs[key] is None, timeout=10)
+    assert git.project_state is None and view.git_doc is None
+    sh(folder, "init", "-q", "-b", "main")
+    monkeypatch.setattr(hub_mod, "NEGATIVE_TTL", 0.0)
+    git.activated(True)  # back in the window after "git init" in a terminal
+    assert pump(lambda: git.project_state is not None, timeout=10)
+    assert pump(lambda: view.git_doc is not None, timeout=10)
+
+
 # ------------------------------------------------------------------------------- pane
 
 
@@ -477,6 +501,29 @@ def test_conflict_highlight_accept_and_stage_on_save(u3k, repo: Path) -> None:
     assert u3k.save_view(view, sync=True)
     assert pump(lambda: st.status is not None and not st.status.conflicted, timeout=10)
     assert pump(lambda: pane.files("staged") == ["a.txt"] and not pane.files("conflicts"))
+
+
+def test_saving_a_conflict_without_markers_does_not_stage_it(u3k, repo: Path) -> None:
+    # modified on our side, deleted on theirs: git leaves our file without markers; saving it
+    # must not mark the conflict as resolved
+    sh(repo, "checkout", "-q", "-b", "other")
+    sh(repo, "rm", "-q", "a.txt")
+    sh(repo, "commit", "-q", "-m", "delete")
+    sh(repo, "checkout", "-q", "main")
+    write(repo / "a.txt", TEXT + "ours\n")
+    sh(repo, "commit", "-q", "-am", "ours")
+    sh(repo, "merge", "other", check=False)
+    started(u3k)
+    path = repo / "a.txt"
+    u3k.open_file(path)
+    assert pump(lambda: u3k.find_view(path) is not None and u3k.find_view(path).git_doc)
+    view = u3k.find_view(path)
+    st = wait_status(u3k, repo, lambda s: bool(s.conflicted))
+    view.AppendText("more\n")
+    assert u3k.save_view(view, sync=True)
+    u3k.app.git.refresh(st, delay=0)
+    pump(lambda: False, timeout=1.0)
+    assert st.status is not None and [e.path for e in st.status.conflicted] == ["a.txt"]
 
 
 def test_command_log_lists_what_ran(u3k, repo: Path) -> None:

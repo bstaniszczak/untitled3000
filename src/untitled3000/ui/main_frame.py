@@ -34,7 +34,14 @@ from untitled3000.core.keymap import Keymap, KeyResolver, format_keys, shortcut
 from untitled3000.core.paths import display_name, normalize_path, path_key
 from untitled3000.core.pending_opens import OpenRequest, PendingOpens, merge
 from untitled3000.core.plugin_manifest import order_menus
-from untitled3000.core.reload import COARSE_MTIME_NS, LineMap, ReloadAction, decide, file_hash
+from untitled3000.core.reload import (
+    COARSE_MTIME_NS,
+    LineMap,
+    ReloadAction,
+    decide,
+    file_hash,
+    line_map_for,
+)
 from untitled3000.core.session import ViewState
 from untitled3000.core.status_layout import fit_bar
 from untitled3000.core.syntax import detect_syntax
@@ -824,9 +831,7 @@ class MainFrame(wx.Frame):
     @property
     def project_index(self) -> Any:
         """ProjectIndex of the shown project (None without a project)."""
-        if self.project_root is None:
-            return None
-        return self.app.indexes.get(str(self.project_root).casefold())
+        return self.app.index_of(self.project_root)
 
     def open_preview(self, path: Path, then: Callable[[EditorView], None] | None = None) -> None:
         """Show ``path`` in the single transient preview tab (keyboard focus stays where it
@@ -913,6 +918,7 @@ class MainFrame(wx.Frame):
         self.SetTitle("Untitled 3000")
         self.git.project_changed()
         self.debug.project_changed()
+        self.app.prune_indexes()  # unless the project stays parked or open elsewhere
 
     def close_all_silently(self) -> None:
         """Close every tab without prompting (the caller saved them in the session)."""
@@ -1025,6 +1031,7 @@ class MainFrame(wx.Frame):
         ws.notebook.Destroy()  # destroys its pages
         if ws.sidebar is not None:
             ws.sidebar.Destroy()
+        self.app.prune_indexes()  # its file index and tree watch, unless another window has it
 
     def all_views(self) -> list[EditorView]:
         """Views of the shown workspace and of parked (warm) ones."""
@@ -1778,6 +1785,7 @@ class MainFrame(wx.Frame):
         self.opener.unwatch_all()
         if self in self.app.windows:
             self.app.windows.remove(self)
+            self.app.prune_indexes()
         if self.palette:
             self.palette.Destroy()
         self.minimap.detach()
@@ -1970,24 +1978,33 @@ class MainFrame(wx.Frame):
                 default_eol=eol,
             )
 
-        async def read() -> LoadedText:
-            return await asyncio.get_running_loop().run_in_executor(None, reader)
+        # The line map (carets, selections, scroll through a line diff) is computed in the
+        # worker with the read: on the GUI thread it froze the window for a second or more
+        # per big tab after a branch switch.
+        old_text = view.GetText()
+
+        async def read() -> tuple[LoadedText, LineMap]:
+            loop = asyncio.get_running_loop()
+            loaded = await loop.run_in_executor(None, reader)
+            lmap = await loop.run_in_executor(None, line_map_for, old_text, loaded.text)
+            return loaded, lmap
 
         counter = view.change_counter
 
-        def done(loaded: LoadedText) -> None:
+        def done(result: tuple[LoadedText, LineMap]) -> None:
+            loaded, lmap = result
             if not view:
                 return
             if silent and view.change_counter != counter and view.dirty:
                 self._show_conflict(view, loaded.mtime_ns, loaded.size)
                 return
+            if view.change_counter != counter:  # edited while reading: map from the text now
+                lmap = line_map_for(view.GetText(), loaded.text)
             # Map every caret/anchor and the scroll position through a line diff so they stay
             # on the "same" lines even when lines were inserted/removed above them.
-            old_lines = view.GetText().split("\n")
             sels = [(_line_col(view, a), _line_col(view, c)) for a, c in view.selections()]
             top_doc = view.DocLineFromVisible(view.GetFirstVisibleLine())
             view.load(loaded)
-            lmap = LineMap(old_lines, loaded.text.split("\n"))
 
             def pos(lc: tuple[int, int]) -> int:
                 line = min(lmap(lc[0]), view.GetLineCount() - 1)

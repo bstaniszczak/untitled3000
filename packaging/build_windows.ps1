@@ -27,6 +27,9 @@
 
 .PARAMETER SkipSelfTest
   Do not start the built exe (it is started hidden with a temporary U3K_HOME otherwise).
+  The self-test fails the build when the exe's --bench-startup reports a first idle later
+  than U3K_STARTUP_LIMIT_MS (default 4500 ms: three times the 1.5 s budget, for a cold,
+  freshly built app on a CI runner).
 
 .PARAMETER NoTools
   Leave the bundled tools out (a quick test build: the editor then needs ruff, basedpyright,
@@ -42,6 +45,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
+$StartupLimitMs = if ($env:U3K_STARTUP_LIMIT_MS) { [int]$env:U3K_STARTUP_LIMIT_MS } else { 4500 }
 Set-Location $Root
 
 function Write-Step([string]$Text) {
@@ -125,7 +129,11 @@ if (-not $SkipSelfTest) {
         $env:U3K_HOME = $home3k
         $out = & $Exe --bench-startup | Out-String
         if ($out -notmatch "startup_to_idle_ms (\d+)") { throw "the built exe did not start: $out" }
-        Write-Host "started in $($Matches[1]) ms"
+        $ms = [int]$Matches[1]
+        if ($ms -gt $StartupLimitMs) {
+            throw "the built exe took $ms ms to its first idle (limit $StartupLimitMs ms, U3K_STARTUP_LIMIT_MS)"
+        }
+        Write-Host "started in $ms ms (limit $StartupLimitMs ms)"
     } finally {
         $env:U3K_HOME = $saved
         Remove-Item -Recurse -Force $home3k -ErrorAction SilentlyContinue

@@ -23,7 +23,12 @@ value is the highest layer's, as is (don't mutate a list you got). Chain:
 default → user → default[syntax] → user[syntax] → project → project[syntax]
 (+ view overrides in `EditorView.overrides`). `SettingsLoader` knows the files and reloads the
 right layer when one of them is saved (`Application.on_file_saved`). A parse error keeps the
-previous layer and is reported.
+previous layer and is reported. Every malformed input is a `SettingsError` (never an
+exception out of the loader): unreadable or non-UTF-8 files, a project's `"settings"` that is
+not an object, and nesting too deep for Python's recursion limit (`jsonc.loads` and
+`parse_settings_object` turn `RecursionError` into `JsoncError`). `keymap.load_bindings`
+likewise turns `OSError` / `UnicodeDecodeError` into `KeymapError`, so a broken
+`keymap.jsonc` never stops the start.
 
 ## Settings validation
 
@@ -102,7 +107,8 @@ an interpreter from settings or from the project folder goes through the scope c
 
 A shell command line built from a template (launch.json `"build"` as a string) substitutes
 variables with `core.launch.substitute_shell`, which quotes each value for where it lands
-(cmd.exe or POSIX sh; unquoted, inside `"…"` or `'…'`).
+(cmd.exe or POSIX sh; unquoted, inside `"…"` or `'…'`). The cmd.exe rules live in
+`core/cmd_quote.py` (`cmd_arg`, `cmd_segment`).
 
 ## Themes
 

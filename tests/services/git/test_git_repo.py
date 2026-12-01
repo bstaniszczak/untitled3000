@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -538,3 +539,76 @@ def test_rebase_state(repo: GitRepo, repo_path: Path) -> None:
     assert ms.step == 1 and ms.total == 1
     sh(repo_path, "rebase", "--abort")
     assert run(repo.merge_state()).operation is None
+
+
+def test_whole_sections_of_thousands_of_paths(repo: GitRepo, repo_path: Path) -> None:
+    # One command line for every path exceeded Windows' 32 767 characters: nothing happened.
+    from untitled3000.services.git import repo as repo_mod
+
+    names = [f"many/{'long-name-' * 4}{i:04d}.txt" for i in range(900)]
+    assert sum(len(n) + 12 for n in names) > 3 * repo_mod.ARGV_BUDGET
+    for n in names:
+        write(repo_path / n, "x\n")
+    run(repo.stage(names))
+    assert len(run(repo.status()).staged) == len(names)
+    run(repo.unstage(names))
+    assert not run(repo.status()).staged
+    run(repo.stage(names[:450]))
+    run(repo.git("commit", "-q", "-m", "half", write=True))
+    for n in names[:450]:
+        write(repo_path / n, "changed\n")
+    run(repo.discard(names, untracked=True))  # 450 tracked (restored) + 450 untracked (deleted)
+    st = run(repo.status())
+    assert st.clean
+    assert all((repo_path / n).read_text() == "x\n" for n in names[:450])
+    assert not any((repo_path / n).exists() for n in names[450:])
+
+
+def test_option_like_revisions_are_not_options(repo: GitRepo, repo_path: Path) -> None:
+    # a revision / branch value starting with "-" must never reach git's option parser
+    evil = "--output=" + str(repo_path / "pwned.txt")
+    with contextlib.suppress(GitError):  # "must come before non-option arguments"
+        assert run(repo.log(rev=evil)) == []
+    with pytest.raises(GitError):
+        run(repo.diff(rev=evil))
+    with pytest.raises(GitError):
+        run(repo.create_branch("x", evil))
+    with pytest.raises(GitError):
+        run(repo.checkout(evil))
+    with pytest.raises(GitError):
+        run(repo.delete_branch("--all"))
+    assert run(repo.show(evil, "a.txt")) is None
+    with pytest.raises(GitError):
+        run(repo.blame("a.txt", rev=evil))
+    assert not (repo_path / "pwned.txt").exists()
+    assert {b.name for b in run(repo.branches())} == {"main"}
+
+
+def test_diff_is_current_detects_a_changed_file(repo: GitRepo, repo_path: Path) -> None:
+    # the Changes pane keeps expanded diffs until the status changes; a hunk shown before
+    # a further edit of the (still modified) file must not be staged
+    write(repo_path / "a.txt", "changed once\n" + TEXT_V1)
+    (fd,) = run(repo.diff("a.txt"))
+    assert run(repo.diff_is_current(fd))
+    write(repo_path / "a.txt", "changed twice\n" + TEXT_V1)
+    assert not run(repo.diff_is_current(fd))
+    run(repo.stage(["a.txt"]))
+    (staged,) = run(repo.diff("a.txt", staged=True))
+    assert run(repo.diff_is_current(staged, staged=True))
+    assert not run(repo.diff_is_current(staged))  # nothing unstaged left
+
+
+def test_current_selection_follows_unchanged_hunks(repo: GitRepo, repo_path: Path) -> None:
+    lines = TEXT_V1.replace("line 5\n", "line five\n").splitlines(keepends=True)
+    two = list(lines)
+    two[1] = "line TWO\n"
+    two[-2] = "line END\n"
+    write(repo_path / "a.txt", "".join(two))
+    (fd,) = run(repo.diff("a.txt"))
+    assert len(fd.hunks) == 2
+    run(repo.stage_hunk(fd, 1))  # the shown diff is now stale: its hunk 1 is staged
+    moved = run(repo.current_selection(fd, {0: None}))
+    assert moved is not None and moved[1] == {0: None}
+    assert run(repo.current_selection(fd, {1: None})) is None  # not unstaged any more
+    write(repo_path / "a.txt", "".join(two).replace("line TWO", "line 2!"))
+    assert run(repo.current_selection(fd, {0: None})) is None  # edited since shown

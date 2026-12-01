@@ -17,6 +17,8 @@ import ast
 import time
 from collections.abc import Callable
 
+from _results import record
+
 from untitled3000.core.completion import completion_item_from_lsp, filter_completions
 from untitled3000.core.symbols import SymbolMatcher, flatten, python_outline
 from untitled3000.core.textpos import Pos
@@ -72,13 +74,18 @@ def main() -> None:
     text = synthetic(args.lines)
     print(f"python_outline, {text.count(chr(10))} lines:")
     print(f"  ast.parse        {best_ms(lambda: ast.parse(text)):6.1f} ms")
-    print(f"  python_outline   {best_ms(lambda: python_outline(text)):6.1f} ms  (budget 50)")
+    outline = best_ms(lambda: python_outline(text))
+    print(f"  python_outline   {outline:6.1f} ms  (budget 50)")
+    record(f"python_outline_{args.lines}_lines_ms", outline, budget=50.0)
 
     syms = flatten(python_outline(synthetic(args.symbols * 23 // 5 + 23)))[: args.symbols]
     print(f"SymbolMatcher, {len(syms)} symbols (budget 10 ms):")
+    worst_cold = 0.0
     for q in ("m", "met", "method_1", "k.v", "Klasa99", "zzz"):
         cold = best_ms(lambda q=q: SymbolMatcher(syms).match(q))
+        worst_cold = max(worst_cold, cold)
         print(f"  cold {q!r:12} {cold:6.2f} ms")
+    record("symbol_match_cold_max_ms", worst_cold, budget=10.0)
     for q in ("method_12", "kvalue"):
         m = SymbolMatcher(syms)
         worst = 0.0

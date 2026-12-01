@@ -29,6 +29,8 @@ from untitled3000.services.lsp import types as T
 
 type LineSource = Callable[[str, int], str | None]  # (uri, line) → line text or None
 
+_UNSEEN: Any = object()
+
 
 class PositionMapper:
     """Converts ``Position``\\ s of one server: ``to_utf8`` (results) or from UTF-8 (params)."""
@@ -48,6 +50,9 @@ class PositionMapper:
         self.to_utf8 = to_utf8
         self._lines = lines
         self._uris = uris
+        # (uri, line) → None (missing / ASCII: nothing to convert), the line text (used
+        # once so far) or its LineColumns (used again: many positions on one long line)
+        self._cols: dict[tuple[str, int], str | P.LineColumns | None] = {}
 
     def uri(self, uri: str) -> str:
         return self._uris(uri) if self._uris is not None else uri
@@ -59,14 +64,24 @@ class PositionMapper:
     def pos(self, uri: str, p: T.Position) -> T.Position:
         if self.identity:
             return p
-        line = self._lines(uri, p["line"])
-        if line is None or line.isascii():
+        key = (uri, p["line"])
+        src, dst = (self.encoding, "utf-8") if self.to_utf8 else ("utf-8", self.encoding)
+        seen = self._cols.get(key, _UNSEEN)
+        if seen is _UNSEEN:
+            line = self._lines(uri, p["line"])
+            if line is None or line.isascii():
+                self._cols[key] = None
+                return p
+            self._cols[key] = line  # first position on it: convert directly
+            return {"line": p["line"], "character": P.convert(line, p["character"], src, dst)}
+        if seen is None:
             return p
-        if self.to_utf8:
-            col = P.to_utf8(line, p["character"], self.encoding)
-        else:
-            col = P.from_utf8(line, p["character"], self.encoding)
-        return {"line": p["line"], "character": col}
+        if isinstance(seen, str):
+            if len(seen) < 256:  # a short line: converting directly is as cheap
+                return {"line": p["line"], "character": P.convert(seen, p["character"], src, dst)}
+            seen = self._cols[key] = P.LineColumns(seen)
+        assert isinstance(seen, P.LineColumns)
+        return {"line": p["line"], "character": seen.convert(p["character"], src, dst)}
 
     def offset_in(self, text: str, units: int) -> int:
         """A string offset into ``text`` (e.g. a signature label) → UTF-8 bytes / back."""

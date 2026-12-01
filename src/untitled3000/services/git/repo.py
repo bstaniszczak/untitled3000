@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import os
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -56,6 +56,10 @@ from untitled3000.services.git.runner import (
 type PathArg = str | os.PathLike[str]
 type Paths = PathArg | Sequence[PathArg] | None
 
+#: placed before revision / branch / remote values: a value starting with ``-`` (from a
+#: remote's branch name, a forge, a typed name) is then never read as an option (git 2.24+)
+EOO = "--end-of-options"
+
 _STATE_NAMES = frozenset(
     {
         "index",
@@ -86,11 +90,9 @@ class RepoLocation(NamedTuple):
 async def discover(path: PathArg, runner: GitRunner) -> RepoLocation | None:
     """Where the repository containing ``path`` (a file or directory, need not exist) lives;
     None outside a repository or in a bare one / inside ``.git``."""
-    p = Path(os.path.abspath(os.fspath(path)))
-    while not p.is_dir():
-        if p.parent == p:
-            return None
-        p = p.parent
+    p = await asyncio.to_thread(_existing_dir, path)  # a dead share must not block the loop
+    if p is None:
+        return None
     try:
         out = await runner.run(
             [
@@ -109,6 +111,16 @@ async def discover(path: PathArg, runner: GitRunner) -> RepoLocation | None:
         return None
     root, git_dir, common = (_output_path(out, line) for line in lines[:3])
     return RepoLocation(root, git_dir, common)
+
+
+def _existing_dir(path: PathArg) -> Path | None:
+    """``path`` or its nearest existing parent folder (blocking)."""
+    p = Path(os.path.abspath(os.fspath(path)))
+    while not p.is_dir():
+        if p.parent == p:
+            return None
+        p = p.parent
+    return p
 
 
 def _output_path(out: GitOutput, path: str) -> Path:
@@ -263,7 +275,8 @@ class GitRepo:
         there. ``filters=True`` applies the checkout conversions (``core.autocrlf``, eol /
         smudge attributes) so the bytes look like the worktree file."""
         spec = f"{rev}:{self.relpath(path)}" if rev else f":{self.relpath(path)}"
-        args = ["cat-file", "--filters", spec] if filters else ["cat-file", "blob", spec]
+        args = ["cat-file", "--filters"] if filters else ["cat-file", "blob"]
+        args += [EOO, spec]
         out = await self.git(*args, ok=(0, 128))
         if out.returncode != 0:
             return None
@@ -295,26 +308,54 @@ class GitRepo:
         if staged:
             args.append("--cached")
         if rev:
-            args.append(rev)
+            args += [EOO, rev]
         specs = self._specs(paths)
         args += ["--", *specs]
         out = await self.git(*args)
         return parse_diff(out.stdout)
 
+    async def current_selection[S](
+        self, fd: FileDiff, selection: Mapping[int, S], *, staged: bool = False
+    ) -> tuple[FileDiff, dict[int, S]] | None:
+        """``selection`` (hunk index → lines) of ``fd``, a diff of one file shown earlier,
+        moved onto what :meth:`diff` gives for that file now: every selected hunk must
+        still be there unchanged (other hunks may have changed — a hunk staged meanwhile).
+        None when one is not: the file changed since it was shown."""
+        now = await self.diff(fd.path, staged=staged)
+        if not now:
+            return None
+        current = now[0]
+        out: dict[int, S] = {}
+        for i, lines in selection.items():
+            if not 0 <= i < len(fd.hunks):
+                return None
+            try:
+                out[current.hunks.index(fd.hunks[i])] = lines
+            except ValueError:
+                return None
+        return current, out
+
+    async def diff_is_current(self, fd: FileDiff, *, staged: bool = False) -> bool:
+        """``fd`` (a diff of one file shown earlier) is still exactly what :meth:`diff`
+        gives for that file."""
+        now = await self.diff(fd.path, staged=staged)
+        return bool(now) and now[0].hunks == fd.hunks
+
     # ------------------------------------------------------------------ staging
 
     async def stage(self, paths: Paths = None) -> None:
         """``git add -A`` (new, modified and deleted files; marks conflicts resolved)."""
-        await self.git("add", "-A", "--", *(self._specs(paths) or [":/"]), write=True)
+        tail, stdin = _pathspec_args(self._specs(paths) or [":/"])
+        await self.git("add", "-A", *tail, input=stdin, write=True)
 
     async def unstage(self, paths: Paths = None) -> None:
         """Back to the HEAD version in the index (``restore --staged``; before the first
         commit: removed from the index). The worktree is not touched."""
-        specs = self._specs(paths) or [":/"]
+        tail, stdin = _pathspec_args(self._specs(paths) or [":/"])
         if await self._unborn():
-            await self.git("reset", "-q", "--", *specs, write=True)
+            await self.git("reset", "-q", *tail, input=stdin, write=True)
         else:
-            await self.git("restore", "--staged", "--", *specs, write=True)
+            await self.git("restore", "--staged", *tail, input=stdin, write=True)
 
     async def discard(self, paths: Paths = None, *, untracked: bool = False) -> None:
         """Throw away worktree changes (``restore --worktree``: back to the index version).
@@ -328,19 +369,22 @@ class GitRepo:
             if untracked:
                 await self.git("clean", "-f", "-d", "-q", "--", ":/", write=True)
             return
-        out = await self.git("ls-files", "-z", "--", *specs)
-        tracked = {p for p in out.stdout.decode("utf-8", "surrogateescape").split("\0") if p}
+        tracked: set[str] = set()
+        for chunk in _chunks(specs):  # ls-files has no --pathspec-from-file
+            out = await self.git("ls-files", "-z", "--", *chunk)
+            tracked.update(out.stdout.decode("utf-8", "surrogateescape").split("\0"))
+        tracked.discard("")
         rels = [s.removeprefix(":(literal)") for s in specs]
         loose = [r for r in rels if r not in tracked and not _has_tracked_below(r, tracked)]
         if loose and not untracked:
             raise ValueError("untracked files would be deleted: " + ", ".join(loose))
-        keep = [":(literal)" + r for r in rels if r not in loose]
+        gone = set(loose)
+        keep = [":(literal)" + r for r in rels if r not in gone]
         if keep:
-            await self.git("restore", "--worktree", "--", *keep, write=True)
-        if loose:
-            await self.git(
-                "clean", "-f", "-d", "-q", "--", *(":(literal)" + r for r in loose), write=True
-            )
+            tail, stdin = _pathspec_args(keep)
+            await self.git("restore", "--worktree", *tail, input=stdin, write=True)
+        for chunk in _chunks([":(literal)" + r for r in loose]):  # nor has clean
+            await self.git("clean", "-f", "-d", "-q", "--", *chunk, write=True)
 
     async def apply(
         self, patch: bytes, *, cached: bool = False, reverse: bool = False, check: bool = False
@@ -453,6 +497,9 @@ class GitRepo:
         if contents is not None:
             args += ["--contents", "-"]
         if rev:
+            # blame reads everything after --end-of-options as revisions, the path too
+            if rev.startswith("-"):
+                raise GitError(["git", "blame", rev], 128, b"", b"invalid revision")
             args.append(rev)
         args += ["--", self.relpath(path)]
         try:
@@ -476,7 +523,7 @@ class GitRepo:
         args = ["log", "-z", f"--format={LOG_FORMAT}", f"--max-count={limit}", f"--skip={skip}"]
         if follow and path is not None:
             args.append("--follow")
-        args.append(rev)
+        args += [EOO, rev]
         if path is not None:
             args += ["--", self.relpath(path)]
         try:
@@ -511,22 +558,24 @@ class GitRepo:
             args.append("--detach")
         elif track:
             args.append("--track")
-        args.append(name)
+        args += [EOO, name]
         await self.git(*args, write=True)
 
     async def create_branch(
         self, name: str, start: str | None = None, *, checkout: bool = True
     ) -> None:
-        args = ["switch", "-c", name] if checkout else ["branch", name]
+        # ``-c`` takes the next word as its value; ``--end-of-options`` keeps a start point
+        # (or a branch name) that begins with ``-`` from being read as an option
+        args = ["switch", "-c", name, EOO] if checkout else ["branch", EOO, name]
         if start:
             args.append(start)
         await self.git(*args, write=True)
 
     async def delete_branch(self, name: str, *, force: bool = False) -> None:
-        await self.git("branch", "-D" if force else "-d", name, write=True)
+        await self.git("branch", "-D" if force else "-d", EOO, name, write=True)
 
     async def rename_branch(self, old: str, new: str, *, force: bool = False) -> None:
-        await self.git("branch", "-M" if force else "-m", old, new, write=True)
+        await self.git("branch", "-M" if force else "-m", EOO, old, new, write=True)
 
     # ------------------------------------------------------------------ remotes
 
@@ -561,7 +610,7 @@ class GitRepo:
         if all_remotes:
             args.append("--all")
         elif remote:
-            args.append(remote)
+            args += [EOO, remote]
         out = await self.git(*args, write=True, timeout=timeout, progress=progress or _ignore)
         return out.stderr.decode("utf-8", "replace")
 
@@ -606,7 +655,7 @@ class GitRepo:
         if branch and not remote:
             remote = await self._default_remote(branch)
         if remote:
-            args.append(remote)
+            args += [EOO, remote]
             if branch:
                 args.append(branch)
         out = await self.git(*args, write=True, timeout=timeout, progress=progress or _ignore)
@@ -629,6 +678,35 @@ class GitRepo:
 
 def _ignore(_p: object) -> None:
     return None
+
+
+#: pathspecs on one command line, in characters: Windows limits the whole command line to
+#: 32 767, and staging a whole section of thousands of files exceeded it (nothing happened)
+ARGV_BUDGET = 8000
+
+
+def _pathspec_args(specs: Sequence[str]) -> tuple[list[str], bytes | None]:
+    """``["--", *specs]``, or past :data:`ARGV_BUDGET` the arguments that make git read
+    them NUL-separated from stdin (``--pathspec-from-file``, git 2.25+) and that stdin."""
+    if sum(len(s) + 3 for s in specs) <= ARGV_BUDGET:
+        return ["--", *specs], None
+    data = b"\0".join(s.encode("utf-8", "surrogateescape") for s in specs)
+    return ["--pathspec-from-file=-", "--pathspec-file-nul"], data
+
+
+def _chunks(specs: Sequence[str]) -> Iterator[list[str]]:
+    """``specs`` in batches that fit :data:`ARGV_BUDGET` (for commands that cannot read
+    pathspecs from stdin)."""
+    chunk: list[str] = []
+    size = 0
+    for s in specs:
+        if chunk and size + len(s) + 3 > ARGV_BUDGET:
+            yield chunk
+            chunk, size = [], 0
+        chunk.append(s)
+        size += len(s) + 3
+    if chunk:
+        yield chunk
 
 
 def _relative_to(path: str, base: str) -> str | None:

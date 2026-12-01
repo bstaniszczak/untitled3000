@@ -412,6 +412,20 @@ class GitPane(wx.Panel):
                 return item
         return None
 
+    def reload_file(self, rel: str) -> None:
+        """Load the diffs of ``rel``'s file items again (expanded ones now, the others
+        when expanded): they were older than the file."""
+        root = self.tree.GetRootItem()
+        if not root.IsOk():
+            return
+        for item in list(self._walk(root)):
+            d = self._data(item)
+            if d is None or d.kind != "file" or d.rel != rel:
+                continue
+            d.loaded = False
+            if self.tree.IsExpanded(item):
+                self.load_hunks(item)
+
     # -- public helpers (commands, tests) ---------------------------------------------------
     def file_item(self, section: SectionId, rel: str) -> wx.TreeItemId | None:
         return self._find(lambda d: d.kind == "file" and d.section == section and d.rel == rel)

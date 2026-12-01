@@ -6,7 +6,8 @@ r"""Pseudo-terminals for the integrated terminal (no wx).
 * **Windows** — ConPTY through pywinpty (:class:`WindowsPty`). The child is put into a job
   object with ``KILL_ON_JOB_CLOSE`` (``platform/winjob.py``), so :meth:`~PtyBackend.kill`
   ends the whole tree at once, and so does closing the editor — even a crash. A ``.cmd`` /
-  ``.bat`` program (an npm shim) runs through ``cmd.exe /d /s /c``.
+  ``.bat`` program (an npm shim) runs through ``cmd.exe /d /v:off /s /c`` with every
+  argument quoted for ``cmd.exe`` (:func:`windows_command`).
 * **Linux / macOS** — ``os.openpty`` + a child in its own session with the slave as its
   controlling terminal (:class:`PosixPty`); kill = ``SIGHUP`` to the process group and the
   rest of its session (background jobs; Linux), then ``SIGKILL`` after a grace period.
@@ -33,6 +34,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
 from untitled3000.core import programs
+from untitled3000.core.cmd_quote import cmd_line
 from untitled3000.platform import IS_WINDOWS
 
 log = logging.getLogger(__name__)
@@ -101,11 +103,17 @@ def spawn_pty(
 def windows_command(exe: str, args: Sequence[str], env: Mapping[str, str]) -> tuple[str, str]:
     """``(application, arguments)`` for ``CreateProcess``: batch files (npm shims such as
     ``claude.cmd``) need ``cmd.exe``, everything else starts directly. ``arguments`` follow
-    the program name (pywinpty prepends it)."""
+    the program name (pywinpty prepends it).
+
+    A batch file's command line is parsed by ``cmd.exe`` (and its ``%*`` once more), so the
+    program and every argument are quoted for it (``core/cmd_quote.py``): ``&``, ``|``,
+    ``%PATH%``, ``^``, ``"`` reach the program unchanged and never start a second command;
+    a line break or NUL in an argument raises ``ValueError``."""
     if exe.lower().endswith((".cmd", ".bat")):
         comspec = env.get("COMSPEC") or os.environ.get("COMSPEC") or r"C:\Windows\System32\cmd.exe"
-        # /s: strip exactly the outer quotes, so a quoted path *and* quoted arguments survive
-        return comspec, ' /d /s /c "' + subprocess.list2cmdline([exe, *args]) + '"'
+        # /d: no AutoRun commands; /v:off: "!" is text even when delayed expansion is on by
+        # default; /s: strip exactly the outer quotes, the line inside stays as it is
+        return comspec, ' /d /v:off /s /c "' + cmd_line([exe, *args]) + '"'
     return exe, (" " + subprocess.list2cmdline(list(args))) if args else ""
 
 

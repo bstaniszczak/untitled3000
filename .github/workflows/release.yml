@@ -32,6 +32,10 @@ concurrency:
 env:
   UV_VERSION: "0.13.10"
   UV_PYTHON: "3.15"  # the editor's own Python (= .python-version)
+  # Only a tag build saves a cache. A dry run may build any branch (inputs.ref) in the
+  # scope of the branch it starts from, often main, whose caches every tag build restores:
+  # it restores, never writes. The other writer is tests.yml on a push to main.
+  U3K_SAVE_CACHE: ${{ github.event_name == 'push' }}
 
 defaults:
   run:
@@ -48,6 +52,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
+          # the whole history and the tags: the tag's commit must be on main (below)
+          fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -59,9 +65,11 @@ jobs:
           version="$(uv run --no-project python packaging/versions.py semver)"
           echo "version $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Release check (tag = version, dated CHANGELOG section)
+      - name: Release check (tag = version, dated CHANGELOG section, commit on main)
         if: github.event_name == 'push'
-        run: uv run --no-project python tools/release_check.py "$GITHUB_REF_NAME"
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: uv run --no-project python tools/release_check.py "$GITHUB_REF_NAME" --require-on "origin/$DEFAULT_BRANCH"
       - name: Release check (dry run, informational)
         if: github.event_name != 'push'
         env:
@@ -86,6 +94,9 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
       INNO_SETUP_VERSION: "6.7.1"  # only installed when the runner image has none
+      # SHA-256 of Chocolatey's innosetup.<version>.nupkg, which embeds the installer: a new
+      # version needs this too (download the package, `sha256sum` it)
+      INNO_SETUP_NUPKG_SHA256: "a0dad33db33099d9cd2b89ac2d08b5d70c589b15118ced3b95f469f044f99950"
     steps:
       - name: Check out with LF line endings (like the local checkouts)
         run: git config --global core.autocrlf false
@@ -98,12 +109,22 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - name: Inno Setup
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
-              Write-Host "Inno Setup is not on the runner image: installing $env:INNO_SETUP_VERSION (Chocolatey)"
-              choco install innosetup --version $env:INNO_SETUP_VERSION --no-progress -y
+              Write-Host "Inno Setup is not on the runner image: installing $env:INNO_SETUP_VERSION (Chocolatey package, SHA-256 checked)"
+              # the package is fetched and checked first, then installed from that folder only
+              $feed = Join-Path $env:RUNNER_TEMP "innosetup-feed"
+              New-Item -ItemType Directory -Force $feed | Out-Null
+              $nupkg = Join-Path $feed "innosetup.$env:INNO_SETUP_VERSION.nupkg"
+              Invoke-WebRequest -Uri "https://community.chocolatey.org/api/v2/package/innosetup/$env:INNO_SETUP_VERSION" -OutFile $nupkg
+              $sha = (Get-FileHash -Algorithm SHA256 $nupkg).Hash.ToLowerInvariant()
+              if ($sha -ne $env:INNO_SETUP_NUPKG_SHA256) {
+                  throw "innosetup.$env:INNO_SETUP_VERSION.nupkg has SHA-256 $sha, expected $env:INNO_SETUP_NUPKG_SHA256"
+              }
+              choco install innosetup --version $env:INNO_SETUP_VERSION --source $feed --no-progress -y
               if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed ($LASTEXITCODE)" }
           }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
@@ -183,10 +204,24 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.UV_VERSION }}
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-          # keeps only wheels built from source: the wxPython wheel (~6 min on 32 cores)
-          prune-cache: true
+          # the uv cache is the wxPython build of tests.yml (below), not setup-uv's
+          enable-cache: false
+      # The wxPython wheel built from its sdist (tens of minutes on the runner) comes from the
+      # cache the Linux tests job of tests.yml saves on a push to main: the same key (wxPython
+      # + Python + uv versions, Ubuntu 22.04), restored only, never written here. A miss
+      # (a new wxPython not built on main yet) builds it in build_linux.sh's uv sync.
+      - name: wxPython version and uv cache folder
+        id: wx
+        run: |
+          version="$(uv run --no-project python -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("uv.lock", "rb"))["package"] if p["name"] == "wxpython"))')"
+          echo "wxPython $version, uv cache $(uv cache dir)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-dir=$(uv cache dir)" >> "$GITHUB_OUTPUT"
+      - name: Restore the wxPython build (tests.yml, main)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wx.outputs.cache-dir }}
+          key: wxpython-${{ steps.wx.outputs.version }}-py${{ env.UV_PYTHON }}-uv${{ env.UV_VERSION }}-ubuntu-22.04
       - name: Build (uv sync, PyInstaller, bundled tools, AppImage, self-tests)
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" bash packaging/build_linux.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -217,6 +252,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - name: Build (uv sync, PyInstaller, bundled tools, ad-hoc signature, self-tests, dmg)
         run: bash packaging/build_macos.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -235,6 +271,10 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      # build provenance: a Sigstore certificate for this workflow run (OIDC token) and the
+      # attestation stored with the repository
+      id-token: write
+      attestations: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
       TAG: ${{ github.ref_name }}
@@ -271,13 +311,41 @@ jobs:
           sha256sum "${assets[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
           ls -l
+      # SLSA build provenance for every asset, signed with this run's identity (Sigstore) and
+      # stored with the repository: `gh attestation verify <file> --repo <owner>/<repo>`
+      # (docs/dev/packaging.md, "Verifying a download")
+      - name: Build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS.txt
       - name: Publish
         working-directory: dist
         run: |
           assets=(untitled3000-"$VERSION"-* SHA256SUMS.txt)
           if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "release $TAG exists (a re-run): replacing its assets"
-            gh release upload "$TAG" "${assets[@]}" --clobber
+            # A re-run. A published file is never replaced: people may have downloaded it
+            # and checked it against SHA256SUMS.txt. The same file again (a re-run of this
+            # job reuses the run's build artifacts) is fine, a different one is an error.
+            echo "release $TAG exists (a re-run): uploading only what is missing"
+            published="$(gh api "repos/$GH_REPO/releases/tags/$TAG" \
+              --jq '.assets[] | "\(.name)\t\(.digest // "")"')"
+            missing=()
+            clash=0
+            for f in "${assets[@]}"; do
+              digest="$(awk -F '\t' -v n="$f" '$1 == n { print $2 }' <<< "$published")"
+              if ! grep -qxF "$f" <<< "$(cut -f1 <<< "$published")"; then
+                missing+=("$f")
+              elif [ "$digest" = "sha256:$(sha256sum "$f" | cut -d' ' -f1)" ]; then
+                echo "already published, identical: $f"
+              else
+                echo "::error::release $TAG already has a different $f (${digest:-no digest}): not replacing it; delete that asset by hand if it really has to go"
+                clash=1
+              fi
+            done
+            [ "$clash" -eq 0 ] || exit 1
+            if [ "${#missing[@]}" -gt 0 ]; then
+              gh release upload "$TAG" "${missing[@]}"
+            fi
           else
             prerelease=()
             case "${VERSION%%+*}" in *-*) prerelease=(--prerelease) ;; esac
