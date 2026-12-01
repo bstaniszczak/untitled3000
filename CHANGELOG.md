@@ -53,6 +53,9 @@ minor versions may still change settings, commands and the plugin API.
 - *LSP: Format Document* (and the other language server commands) say in the status bar
   when the answer cannot be applied instead of doing nothing at all; a late signature
   help answer no longer replaces a newer one.
+- A language server position that points inside a multi-byte character (a server bug, or
+  one counting differently) no longer splits the character when an edit is applied there
+  (it showed up as broken bytes in the file); it means the character's start.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

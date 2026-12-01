@@ -374,3 +374,14 @@ def test_hover_tip_never_outlives_a_switch_or_a_late_answer(u3k, tmp_path: Path)
     dwell = feats._dwell
     feats._on_leave(__import__("wx").MouseEvent())
     assert feats._dwell != dwell
+
+
+def test_offset_of_never_splits_a_character(u3k, tmp_path: Path) -> None:
+    from untitled3000.core.textpos import Pos
+
+    view = _view(u3k, tmp_path, "żółw = 1\n")  # ż ó ł: 2 bytes each
+    assert view.offset_of(Pos(0, 1)) == 0  # inside "ż": its first byte
+    assert view.offset_of(Pos(0, 2)) == 2
+    assert view.offset_of(Pos(0, 3)) == 2  # inside "ó"
+    assert view.offset_of(Pos(0, 99)) == view.GetLineEndPosition(0)
+    assert view.offset_of(Pos(9, 0)) == view.GetLength()

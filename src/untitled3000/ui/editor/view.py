@@ -372,8 +372,23 @@ class EditorView(stc.StyledTextCtrl):
         return self.GetLineEndPosition(line)
 
     def offset_of(self, pos: Pos) -> int:
-        """Absolute byte position of a :class:`Pos` (LSP clamping rules)."""
-        return to_offset(self, pos)
+        """Absolute byte position of a :class:`Pos` (LSP clamping rules; a column inside a
+        multi-byte character means that character's first byte)."""
+        return self.char_start(to_offset(self, pos))
+
+    def char_start(self, offset: int) -> int:
+        """``offset`` moved back to the first byte of the character it falls inside (a
+        server's column must never split a UTF-8 character)."""
+        n = self.GetLength()
+        offset = max(0, min(offset, n))
+        for _ in range(3):  # at most 3 continuation bytes
+            if offset <= 0 or offset >= n:
+                break
+            b = self.GetTextRangeRaw(offset, offset + 1)
+            if not b or (b[0] & 0xC0) != 0x80:
+                break
+            offset -= 1
+        return offset
 
     def pos_of(self, offset: int) -> Pos:
         line = self.LineFromPosition(offset)
