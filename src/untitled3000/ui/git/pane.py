@@ -198,6 +198,8 @@ class GitPane(wx.Panel):
             self.state = st
             self._shown_version = -1
             self.refresh()
+        elif (st.version if st is not None else -2) != self._shown_version:
+            self.refresh()  # changed while the pane was hidden
 
     def repo_changed(self, st: RepoState) -> None:
         if not self._built:
@@ -229,7 +231,9 @@ class GitPane(wx.Panel):
             self.buttons[name].Enable(st is not None and not running)
         self.Layout()
         version = st.version if st is not None else -2
-        if version != self._shown_version:
+        # a hidden pane's tree is rebuilt when it is shown again (``sync`` from
+        # ``MainFrame.after_layout_change``), not on every status change (W-16)
+        if version != self._shown_version and self.frame.panes.is_shown("git"):
             self._shown_version = version
             self._rebuild()
 

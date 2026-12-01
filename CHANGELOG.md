@@ -50,6 +50,8 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- A hidden Changes pane is no longer rebuilt on every git status change; it catches up
+  when shown.
 - Deleting or checking out many folders in a big project no longer stalls the window: the
   file watcher's events of a burst are handled together, the deleted folders are removed
   from the Goto Anything index in one pass (300 folders out of 100 000 files: 0.47 s, now
