@@ -153,6 +153,11 @@ through it and **Escape** goes back to the text. The old command ids
 `markdown.toggle_preview` and `markdown.toggle_side_by_side` still work in your key
 bindings.
 
+A plugin may show some files **only** as its preview — a waveform, a 3D model, a binary
+file: the tab has no text, just the plugin's view (it is never modified or saved, however
+big the file is). **File: Reopen as Text** opens such a file in the editor instead. If the
+plugin is not running (yet), the tab says so and offers **Open as Text**.
+
 ## View
 
 - **Minimap** pane (right by default; dock or float it like any pane): shows the active tab;

@@ -144,16 +144,19 @@ menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-11
 `web_pane(pane_id, *, title=None, entry=None, placement=None) -> WebSurface`
 (1.2.0, [web views](#web-views-api-120)),
 `preview_provider(provider_id, *, title, entry="web/index.html", syntaxes=None, globs=None,
-placement="side", mode="toggle", factory, debounce_ms=300) -> Disposable` and
+placement="side", mode="toggle", factory, debounce_ms=300) -> PreviewProvider` (a
+`Disposable` before 1.3.0; [1.3.0 additions](#preview-providers-layout-content-preview-only-tabs-api-130)) and
 `tab_toolbar(toolbar_id, *, syntaxes=None, globs=None, items) -> TabToolbar` (1.2.0,
 [preview providers and tab toolbars](#preview-providers-and-tab-toolbars-api-120)),
 `secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)),
+`diagnostics(name) -> DiagnosticCollection` (1.3.0,
+[diagnostics](#diagnostics-api-130)),
 `storage -> Storage`, `project_storage -> Storage | None`,
 `project_storage_for(project_root) -> Storage` (1.3.0, [storage](#storage)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
-`"menu"`, `"toolbar"` (1.2.0), `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
+`"menu"`, `"toolbar"` (1.2.0), `"gutter"` (1.3.0: a click on a margin marker), `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
 unknown args are reported as a configuration error.
 
 **`Commands`** — `execute(id, args=None) -> bool` (any command, in the active window),
@@ -206,8 +209,12 @@ scrolling (1.1.0, [below](#scrolling-by-lines-api-110)): `visible_lines() -> (fi
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
 `clear_decorations(key=None)`; `get_state() -> dict`, `set_state(state)` (1.2.0,
-[per-tab state](#per-tab-state-api-120)); `window -> Window | None`, `project_root ->
-Path | None` (1.3.0, [the view's window and project](#a-views-window-and-project)).
+[per-tab state](#per-tab-state-api-120)); `set_margin_markers(key, markers)`,
+`clear_margin_markers(key=None)`, `set_region_markers(key, regions)`,
+`clear_region_markers(key=None)` (1.3.0,
+[margin and region markers](#margin-markers-and-region-markers-api-130)); `window ->
+Window | None`, `project_root -> Path | None` (1.3.0, [the view's window and
+project](#a-views-window-and-project)).
 
 **Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
@@ -222,9 +229,12 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `PreviewMode` (`"toggle"` / `"always"`), `TabToolbar`, `ToolbarButton`, `ToolbarChoice`,
 `ToolbarLabel`, `ToolbarToggle`, `ToolbarItem`,
 `TabGroup(index, views, active_view, rect)`, `GroupDirection` (`"left"` / `"right"` /
-`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`; 1.3.0: `Pending`, `Storage`,
-`MAX_STORAGE_BYTES`, `SettingScope` (`"user"` / `"project"`), `FileFilter`,
-`MAX_BLOB_BYTES`, `WebSurface.on_blob`, `Backend.local_path` / `remote_path`
+`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`; 1.3.0: `Diagnostic`,
+`DiagnosticCollection`, `DiagnosticSeverity` (`"error"` / `"warning"` / `"info"` /
+`"hint"`), `MarginMarker`, `MarginIcon`, `MARGIN_ICONS`, `RegionMarker`, `RegionStyle`
+(`"band"` / `"box"` / `"separator"`), `Pending`, `Storage`, `MAX_STORAGE_BYTES`,
+`SettingScope` (`"user"` / `"project"`), `FileFilter`, `MAX_BLOB_BYTES`,
+`WebSurface.on_blob`, `Backend.local_path` / `remote_path`
 ([host services](#host-services-api-130)).
 
 ### Rules worth knowing
@@ -250,15 +260,18 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
   the same key replaces the old ranges. They vanish when the plugin stops. Highlights and
   line marks share a pool of 8 indicator numbers among *all* plugins (each key takes one);
   Scintilla's 32 gutter markers are all used by the editor, so a "line mark" is a box over
-  the line, not a gutter icon. Annotations (text below a line) give way to pull-request
-  review threads on the same line and stay on their line number (re-set them after edits).
+  the line, not a gutter icon — for the gutter use margin markers (1.3.0, a column of its
+  own). Annotations (text below a line) give way to pull-request review threads on the
+  same line; since 1.3.0 they follow edits like margin markers (lines inserted above move
+  them, joining their line with the next one removes them).
 - **Errors never break the editor**: an exception from your code (activate, a command, a
   handler, a callback) is written with its traceback to the **Plugins log**
   (`Plugins: Show Log`) and shown once in the status bar. If `activate` raises, the plugin
   is marked *failed* until it is reloaded.
 - **Disposal**: everything registered through `ctx` (commands, handlers, `on_dispose`
   callbacks, tasks, decorations; 1.1.0: context keys, status fields, text input hooks;
-  1.2.0: web panes, open web dialogs) is
+  1.2.0: web panes, open web dialogs; 1.3.0: diagnostic collections, margin and region
+  markers) is
   undone on disable / reload / uninstall / exit — carets you changed are restored, undo
   groups you left open are ended. Module
   globals survive only until then — the modules are removed from `sys.modules`.
@@ -653,7 +666,8 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   the page has loaded — the newest 1000; a pane's goes to its page in every window),
   `on_message(fn) -> Disposable`, `state` / `set_state(obj)` (JSON, ≤ 512 KB; a pane's is saved in the
   window's session — the page reads it as `u3k.state`), `reload()`, `focus()` (show the pane
-  and put the keyboard into the page), `visible`. Messages from a page are limited to 4 MB
+  and put the keyboard into the page), `visible`, `on_visible(fn) -> Disposable` (1.3.0,
+  [below](#visibility-of-a-page-api-130)). Messages from a page are limited to 4 MB
   (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged — binary data up to 64 MB
   goes with `u3k.postBlob(name, blob)` → `on_blob(fn(name, data: bytes)) -> Disposable`
   (1.3.0: a screenshot of a big 3D view, an exported file; sent in chunks over the bridge).
@@ -686,6 +700,40 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   dialog says what is missing; your calls still work, messages are dropped (logged once).
 - Everything goes when your plugin stops: panes are removed (their place is kept), open
   dialogs close with `None`.
+
+### Visibility of a page (API 1.3.0)
+
+A page nobody sees does not need fresh data: `surface.visible` is true while the page is on
+screen, and `surface.on_visible(fn)` calls `fn(visible: bool)` each time that changes —
+on the GUI thread, once things settled (one call per event-loop turn), only for real
+changes. Added to your subscriptions; `dispose()` removes the handler.
+
+- **A pane**: shown, not hidden behind another tab of its dock, its window not minimised
+  (in any window).
+- **A tab's preview** (its surface): the preview is shown in its tab (not collapsed, not on
+  *Edit*), the tab is the selected one of its group, the window is not minimised.
+- **A dialog**: until it closes (then `False`).
+
+```python
+pane = ctx.web_pane("monitor", title="Serial Monitor", placement="bottom")
+pending: list[str] = []
+
+def got_line(line: str) -> None:              # from your backend, many per second
+    if pane.visible:
+        pane.post({"lines": [line]})
+    else:
+        pending.append(line)                  # keep it (bounded) for later
+
+def visible(now: bool) -> None:
+    if now and pending:
+        pane.post({"lines": pending[-5000:]})
+        pending.clear()
+
+pane.on_visible(visible)
+```
+
+Before 1.3.0 `visible` was true for a pane shown in a minimised window, and for a preview
+whose tab was in the background.
 
 ### Preview providers and tab toolbars (API 1.2.0)
 
@@ -799,6 +847,148 @@ def activate(ctx: api.PluginContext) -> None:
   toolbar action and when you call `ctx.set_context`). `dispose()` removes the bar.
 - Themed with the editor's chrome colours; Tab moves through the controls, Escape returns
   to the editor. Built one moment after the tab (never slowing down opening a file).
+
+### Preview providers: layout, content, preview-only tabs (API 1.3.0)
+
+**The layout of a tab's preview, read and changed by the plugin.** `ctx.preview_provider`
+returns a `PreviewProvider` (still a `Disposable`: `dispose()` removes the provider as
+before). Its methods take the tab's `View` and act only where the tab shows *this*
+provider's preview (not where it does not apply or the user chose another one: None /
+False):
+
+- `state(view) -> PreviewLayoutState | None` — readable before the preview was ever shown;
+- `show(view, *, layout=None) -> bool` — `toggle` mode: the preview side of the tabs layout,
+  or both when the tab is split (`layout="split"` / `"tabs"` also picks the layout);
+  `always` mode: expand a collapsed preview. Never takes the keyboard focus
+  (`surface.focus()` does);
+- `hide(view) -> bool` — back to the editor alone (`always`: collapsed; a split goes back
+  to the tabs layout on *Edit*).
+
+`PreviewLayoutState` (frozen): `provider` (your key), `mode`, `layout` (`"tabs"` /
+`"split"`, the one in effect — always `"split"` for `always`), `shown` (`"edit"` /
+`"preview"`: the side of the tabs layout), `collapsed`, `editor_visible`,
+`preview_visible` (what the tab shows when it is selected — a background tab keeps its
+layout; `surface.visible` says whether the page is on screen) and `preview_only`.
+
+The session hears every change — the user's keys, menu and bar, and your own
+`show` / `hide` (not a drag of the divider) — in **`layout_changed(state)`**, after
+`shown()` / `hidden()`. The change that shows the preview for the first time comes right
+after the factory, so the session hears it too.
+
+A SQL client with an `always` results panel below the query, a *Results* toggle in its tab
+toolbar that shows whether the panel is open, and the panel opening when a query runs:
+
+```python
+class Results(api.PreviewSession):
+    def __init__(self, view: api.View, surface: api.WebSurface) -> None:
+        self.view = view
+
+    def layout_changed(self, state: api.PreviewLayoutState) -> None:
+        bar.update(self.view)                  # the toggle reads `checked` again
+
+
+def activate(ctx: api.PluginContext) -> None:
+    global bar
+    results = ctx.preview_provider("results", title="Results", globs=["*.sql"],
+                                   placement="bottom", mode="always", factory=Results)
+
+    def is_open(view: api.View) -> bool:
+        state = results.state(view)
+        return state is not None and state.preview_visible
+
+    bar = ctx.tab_toolbar("sql", globs=["*.sql"], items=[
+        api.ToolbarButton("run", "Run", command="sql_client.run"),
+        api.ToolbarToggle("results", "Results", command="sql_client.toggle_results",
+                          checked=is_open),
+    ])
+
+    @ctx.command("sql_client.toggle_results", title="SQL: Toggle Results", kind="text")
+    def toggle_results(c: api.CommandContext) -> None:
+        """Show / hide the results panel of this tab."""
+        view = c.view
+        if is_open(view):
+            results.hide(view)
+        else:
+            results.show(view)
+
+    @ctx.command("sql_client.run", title="SQL: Run", kind="text")
+    def run(c: api.CommandContext) -> None:
+        """Run the query and show the results."""
+        results.show(c.view)                   # expands a collapsed panel; keeps the focus
+        ...
+```
+
+**Content conditions** — a provider for some files of a syntax only: a CAD preview for the
+Python files that import `cadquery` or `build123d`, a diagram for the YAML files that are
+CI pipelines. On top of `syntaxes` / `globs`:
+
+```python
+def mentions_parts(view: api.View) -> bool:      # cheap: the first 4 KB only
+    head = view.substr(api.Region(0, min(view.length(), 4096)))
+    return "show_object(" in head or "export_" in head
+
+ctx.preview_provider(
+    "model", title="Model", syntaxes=["python"], placement="side", mode="always",
+    content=r"^\s*(import|from)\s+(cadquery|build123d)\b",   # searched in the first 64 KB
+    applies=mentions_parts,                                    # optional, after `content`
+    factory=ModelView,
+)
+```
+
+- `content`: a regular expression (`str`, ≤ 1000 characters, compiled with
+  `re.MULTILINE`) searched in the first 64 KB of the text; `applies(view) -> bool`: your
+  own check. Both given: both must hold (`applies` is asked only when `content` matched).
+- **Cost rule**: both run on the GUI thread, for every tab the selectors match — keep
+  `applies` well under a millisecond (the start of the text, never a parse of the whole
+  file); a call slower than 50 ms is logged once. An exception counts as "does not apply"
+  (logged once).
+- **When**: on opening the tab (and when a provider is added or the tab's syntax changes),
+  after every save, and 500 ms after the last edit. The answer is kept in between, so
+  typing costs nothing. When it flips, the bar and the preview come or go (the session is
+  disposed of; the tab keeps its layout for when it comes back); *View: Toggle Preview*
+  in a tab where nothing applies says *No preview for this tab*, as before.
+
+**Preview-only tabs** — files your preview *is* the tab of: a waveform dump, a binary
+model, a database file. Such a file is never read into the editor (any size, binary
+too):
+
+```python
+class Waves(api.PreviewSession):
+    def __init__(self, view: api.View, surface: api.WebSurface) -> None:
+        self.surface = surface
+        self.load(view)
+
+    def load(self, view: api.View) -> None:
+        path = view.path                               # view.text() is "" here
+        ctx.run_async(lambda: parse_vcd(path),         # read it off the GUI thread
+                      on_done=lambda model: self.surface.post({"model": model}))
+
+    def file_changed(self, view: api.View) -> None:    # rewritten by the simulator
+        self.load(view)
+
+
+ctx.preview_provider("waves", title="Waves", preview_only=["*.vcd", "*.fst"],
+                     factory=Waves)
+```
+
+- `preview_only`: globs, as `globs`. Opening a matching file (*File: Open*, the sidebar,
+  Goto Anything, `window.open_file`) gives a tab with your preview alone — no editor, no
+  bar; it has the file's title and path, its place in the session, *Reveal in Sidebar*,
+  closes as usual, is never dirty and never saved (*Save* does nothing). The layout
+  commands do nothing there; `PreviewProvider.state(view).preview_only` is true and
+  `hide` returns False.
+- `PreviewSession.file_changed(view)` — the file changed on disk (or *File: Reload* ran):
+  read it again. A preview-only tab gets no `text_changed`, `saved` or `caret_moved`.
+- *File: Reopen as Text* (`file.reopen_as_text`) puts the file into the editor instead,
+  in the same place; your provider then applies to it as to any tab its selectors match
+  (the `preview_only` files included). With `preview_only` and neither `syntaxes` nor
+  `globs` your provider applies only to those files. Content conditions are not checked
+  for them.
+- The session remembers a preview-only tab (`"preview_only": "<plugin>.<id>"`): restored
+  while your plugin is not running yet (or after it was uninstalled), the tab says which
+  plugin shows it, offers *Open as Text*, and shows the preview as soon as your provider
+  is registered. A file opened *before* your plugin runs is opened as text — activate on
+  `on_startup` when files may be opened right at startup.
 
 ### Per-tab state (API 1.2.0)
 
@@ -976,6 +1166,124 @@ errors, transports — is in **[Plugin backends](plugin-backends.md)**.
 backend = ctx.backend("main")
 ctx.run_async(backend.request("query", {"sql": sql}, timeout=60), on_done=show_rows)
 ```
+
+### Diagnostics (API 1.3.0)
+
+Problems your plugin finds (a linter, a database rejecting a query, a
+test run) shown **exactly like a language server's**: squiggles (red errors, yellow
+warnings, dotted info / hints), the dot in the gutter, the hover tip (the mouse, *LSP: Show
+Hover Info*), F8 / Shift+F8 (*Go to Next / Previous Problem*), the **Problems** pane and the
+`✕ 1  ⚠ 2` counts in the status bar — merged with the language server's for the same file,
+and in files without a server too (plain text, untitled tabs).
+
+```python
+import re
+
+from untitled3000 import api
+
+def activate(ctx: api.PluginContext) -> None:
+    lint = ctx.diagnostics("sqlcheck")  # one collection per name; in ctx.subscriptions
+
+    def check(event: api.Event) -> None:
+        view = event.view
+        text = view.text()
+        problems = []
+        for m in re.finditer(r"\bSELEC\b", text):
+            problems.append(api.Diagnostic(
+                "unknown keyword SELEC", region=api.Region(m.start(), m.end()), code="S001"))
+        if "WHERE" not in text:
+            problems.append(api.Diagnostic("no WHERE clause", "warning", line=0))
+        lint.set(view, problems)  # replaces what this collection showed in the tab
+
+    ctx.events.on("text_changed", check)
+```
+
+- `ctx.diagnostics(name) -> DiagnosticCollection` — `name`: letters, digits, `_`, `.`, `-`;
+  it is the default `source` (shown as `source(code)` in the Problems pane and the hover).
+  Asking for the same name again gives the same collection. Collections never touch each
+  other's diagnostics, nor the language server's.
+- `collection.set(target, items)` — `target` is a `View` (untitled tabs too) or an
+  **absolute path** (`Path` / `str`) of a file, open or not: a file opened later shows them
+  then. `items`: `[api.Diagnostic(message, severity="error", region=None, line=None,
+  source=None, code=None)]` with a `region` (character offsets, like the rest of the API)
+  or a whole `line` (0-based; squiggled from its first non-blank character) — one of them.
+  `[]` clears the target. Regions are offsets into the target's text **as it is now**: the
+  tab's text, or — for a path that is not open — the file on disk, read in the background
+  (the squiggles appear a moment later; a newer `set` / `clear` wins over a read still on
+  its way). After that the squiggles **follow the user's edits** until you set them again,
+  the same way a language server's do.
+- `collection.clear(target=None)` (None: every file), `collection.dispose()` (removes all;
+  also when your plugin stops). An untitled tab's diagnostics go when it is closed or saved
+  under a name.
+- Bad items raise `TypeError` / `ValueError` before anything changes (unknown severity,
+  both or neither of region / line, a negative line, a relative path …).
+- Call it on the GUI thread; for slow checks compute in `ctx.run_async(…)` (or a
+  [backend](#backends-api-120)) and call `set` in `on_done` — take the view's text first,
+  and ignore a result when the text changed meanwhile (`text_changed`), or your offsets
+  point at old text.
+
+### Margin markers and region markers (API 1.3.0)
+
+**Margin markers** — a **plugin gutter column** between the line numbers and the
+diagnostics' dots: per line a short text (1 to 3 characters — an execution counter
+`"12"`, `"*"` while running) or an icon (`MARGIN_ICONS`: `dot`, `circle`, `square`,
+`diamond`, `play`, `check`, `cross`, `warning`, `info`, `star`, `arrow`, `refresh`), in a
+colour, with a tooltip and a command run on a click.
+
+```python
+@ctx.command("cells.run_cell", title="Cells: Run Cell")
+def run_cell(c: api.CommandContext, line: int = 0) -> None:
+    ...  # c.source == "gutter" for a click; line = the marker's line now
+
+view.set_margin_markers("exec", {
+    4: api.MarginMarker("12", tooltip="Ran in 0.3 s", command="cells.run_cell"),
+    9: api.MarginMarker(icon="refresh", color="#e5c07b", tooltip="Running…"),
+})
+view.clear_margin_markers("exec")  # or set_margin_markers("exec", {})
+```
+
+- `view.set_margin_markers(key, {line: MarginMarker(text=None, icon=None, color=None,
+  tooltip=None, command=None, args=None)})` replaces your markers of `key` in that tab.
+  `color`: `"#rrggbb"` / `"#rgb"` (default: the line numbers' colour). A click runs
+  `command` with `args` plus `line` — the tab becomes the active one first, `c.source` is
+  `"gutter"`.
+- The column appears while any plugin has a marker (or a region bar) in the tab and is as
+  wide as its widest line. Several keys / plugins on one line show side by side (plugins
+  by name, your keys in the order you first set them), in the colour of the first one;
+  the tooltip lists every marker's tooltip.
+- Markers **stay on their lines while the user edits**: lines inserted above move them
+  down (also text inserted at the very start of their line); when a line break is deleted
+  (lines joined, lines deleted) the marker of that line goes and the next line's moves up.
+  Re-set them when you know better (e.g. after re-parsing the cells).
+
+**Region markers** — ranges of whole lines, e.g. the cells of a `# %%` script:
+
+```python
+# parse(view) -> [(first line, last line, title)] of the cells: yours
+cells = [api.RegionMarker(a, b, "separator", label=title) for a, b, title in parse(view)]
+cells[current] = dataclasses.replace(cells[current], style="box", color="#4fa6ff")
+view.set_region_markers("cells", cells)
+```
+
+- `view.set_region_markers(key, [RegionMarker(start_line, end_line, style="band",
+  color=None, label=None)])` (0-based, inclusive lines) replaces your regions of `key`.
+  Styles: `"band"` — a bar in `color` along the lines in the plugin gutter column (like
+  a notebook's current-cell bar; `label` is its tooltip); `"separator"` — a full-width
+  rule above the first line: a thin tinted row with `label` in it (none above line 0);
+  `"box"` — the rule above (with the label), one below the last line and the bar. Default
+  colour: the theme's accent.
+- A rule is a row of its own between two lines — nothing can be typed there; on a line
+  with a pull-request review thread it is not shown. Rules between the same two lines (a
+  box's bottom and the next region's top) are drawn in the first one's colour. A rule
+  shares the rows below its line with your `annotate` notes (notes first).
+- Regions **follow edits**: lines inserted inside a region or at the end of its last line
+  join it; a region whose lines were all deleted goes.
+
+Both kinds of markers are removed by `clear_decorations(key)` too and when your plugin
+stops; a bad key, line or marker raises `TypeError` / `ValueError` (nothing changes). Why
+a column of its own and annotation rows: Scintilla's 32 gutter markers (and so full-width
+line backgrounds) are all in use by the editor — breakpoints, diagnostics, git, merge
+conflicts, review threads, folding.
 
 ### Host services (API 1.3.0)
 

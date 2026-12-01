@@ -49,6 +49,13 @@ editor's context menu). A plugin that fails or is slow is skipped quietly — se
 *Plugins: Show Log*. Answers that arrive after you moved the caret or the mouse, or
 typed, are not shown.
 
+**Plugins report problems too** — a linter, a database that rejected a query: their
+problems look and behave like the language server's (squiggles, the gutter dot, the hover
+tip, F8 / Shift+F8, the Problems pane with the plugin's name as the source, the counts in
+the status bar), in the same file, and also in files without a language server and in
+untitled tabs. They follow your edits until the plugin checks again and go when the
+plugin is turned off. See [Plugins](plugins.md#what-plugins-show-in-the-editor).
+
 ![A misspelt name underlined in the editor with an error dot in the gutter; the Problems pane below lists the error from ruff and from basedpyright with file and line](images/problems-pane.png)
 
 ### Getting the servers

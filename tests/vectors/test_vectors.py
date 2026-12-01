@@ -1140,7 +1140,14 @@ def previews_arguments(inp: dict[str, Any]) -> Any:
     from untitled3000.core import previews
 
     check = inp["check"]
-    if check not in ("valid_provider_id", "check_debounce", "check_placement", "check_mode"):
+    if check not in (
+        "valid_provider_id",
+        "check_debounce",
+        "check_placement",
+        "check_mode",
+        "check_layout",
+        "valid_provider_key",
+    ):
         raise AssertionError(f"unknown check {check}")
     try:
         return getattr(previews, check)(inp["value"])
@@ -1148,6 +1155,33 @@ def previews_arguments(inp: dict[str, Any]) -> Any:
         return {"error": "type"}
     except ValueError:
         return {"error": "value"}
+
+
+def previews_layout_info(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.previews import layout_info
+
+    state = _preview_state(inp["state"])
+    return layout_info(state, inp["mode"], inp["default"], only=inp["only"])
+
+
+def previews_content(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import previews
+
+    op = inp["op"]
+    if op == "check":
+        try:
+            previews.check_content(inp["value"])
+        except TypeError:
+            return {"error": "type"}
+        except ValueError:
+            return {"error": "value"}
+        return True
+    limit = inp["limit"] if inp["limit"] is not None else previews.CONTENT_SCAN_BYTES
+    head = previews.head_text(inp["text"].encode("utf-8"), limit)
+    if op == "head":
+        return head
+    pattern = previews.check_content(inp["pattern"])
+    return previews.content_matches(pattern, head)
 
 
 # ------------------------------------------------------------------------------ webview
@@ -1567,6 +1601,102 @@ def webview_blob(inp: dict[str, Any]) -> Any:
     return out
 
 
+# ------------------------------------------------------------------------------ plugin_marks
+
+
+def _pm_error(e: Exception) -> dict[str, str]:
+    return {"error": "type" if isinstance(e, TypeError) else "value"}
+
+
+def plugin_marks_check(inp: dict[str, Any]) -> Any:
+    import dataclasses
+
+    from untitled3000.core import plugin_marks as pm
+
+    kind, a = inp["kind"], inp["args"]
+    try:
+        if kind == "name":
+            return pm.check_collection_name(a["name"])
+        if kind == "color":
+            return pm.check_color(a["color"])
+        if kind == "diagnostic":
+            region = tuple(a["region"]) if a.get("region") is not None else None
+            out = pm.check_diagnostic(
+                a["message"],
+                a.get("severity", "error"),
+                region,  # pyright: ignore[reportArgumentType]
+                a.get("line"),
+                a.get("source"),
+                a.get("code"),
+            )
+        elif kind == "margin":
+            out = pm.check_margin_marker(
+                a.get("text"),
+                a.get("icon"),
+                a.get("color"),
+                a.get("tooltip"),
+                a.get("command"),
+                a.get("args"),
+            )
+        else:
+            out = pm.check_region_marker(
+                a["start_line"],
+                a["end_line"],
+                a.get("style", "band"),
+                a.get("color"),
+                a.get("label"),
+            )
+    except (TypeError, ValueError) as e:
+        return _pm_error(e)
+    d = dataclasses.asdict(out)
+    return {k: list(v) if isinstance(v, tuple) else v for k, v in d.items()}
+
+
+def plugin_marks_spans(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import DiagItem, diagnostic_spans
+
+    items = [
+        DiagItem(
+            "m", 1, tuple(it["region"]) if it.get("region") is not None else None, it.get("line")
+        )
+        for it in inp["items"]
+    ]
+    try:
+        return [list(s) for s in diagnostic_spans(inp["text"], items)]
+    except ValueError as e:
+        return _pm_error(e)
+
+
+def _pm_edit(e: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import LineEdit
+
+    return LineEdit(e["kind"], e["line"], e["col"], e["lines"])
+
+
+def plugin_marks_shift_line(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import shift_line
+
+    return [shift_line(m, _pm_edit(inp["edit"])) for m in inp["lines"]]
+
+
+def plugin_marks_shift_region(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import shift_region
+
+    out = shift_region(inp["start"], inp["end"], _pm_edit(inp["edit"]))
+    return list(out) if out is not None else None
+
+
+def _pm_regions(rows: list[dict[str, Any]]) -> dict[str, list[Any]]:
+    from untitled3000.core.plugin_marks import RegionMark
+
+    out: dict[str, list[Any]] = {}
+    for r in rows:
+        out.setdefault(r["owner"], []).append(
+            RegionMark(r["start"], r["end"], r["style"], r.get("color"), r.get("label"))
+        )
+    return out
+
+
 def plugin_backend_paths(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_backend import BackendPaths
 
@@ -1581,6 +1711,34 @@ def plugin_backend_paths(inp: dict[str, Any]) -> Any:
     if inp["direction"] == "to_local":
         return paths.to_local(inp["path"])
     return paths.to_remote(inp["path"])
+
+
+def plugin_marks_cells(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import MarginMark, margin_cells
+
+    marks: dict[str, dict[int, MarginMark]] = {}
+    for m in inp["marks"]:
+        marks.setdefault(m["owner"], {})[m["line"]] = MarginMark(
+            m["text"], m.get("color"), m.get("tooltip")
+        )
+    cells = margin_cells(marks, _pm_regions(inp["regions"]), order=inp["order"])
+    return [
+        {
+            "line": line,
+            "text": c.text,
+            "color": c.marks[0].color if c.marks else None,
+            "band": c.band,
+            "tooltip": c.tooltip,
+        }
+        for line, c in cells.items()
+    ]
+
+
+def plugin_marks_rules(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import separator_rows
+
+    rows = separator_rows(_pm_regions(inp["regions"]), order=inp["order"])
+    return [[line, r.label, r.color] for line, rs in rows.items() for r in rs]
 
 
 ADAPTERS: dict[str, Adapter] = {
@@ -1685,6 +1843,8 @@ ADAPTERS: dict[str, Adapter] = {
     "previews/sash": previews_sash,
     "previews/choose": previews_choose,
     "previews/arguments": previews_arguments,
+    "previews/layout_info": previews_layout_info,
+    "previews/content": previews_content,
     "webview/asset_path": _webview_call("asset_path"),
     "webview/entry_path": _webview_call("entry_path"),
     "webview/uri_path": _webview_call("uri_path"),
@@ -1709,6 +1869,12 @@ ADAPTERS: dict[str, Adapter] = {
     "secrets/naming": secrets_naming,
     "secrets/value": secrets_value,
     "secrets/index": secrets_index,
+    "plugin_marks/check": plugin_marks_check,
+    "plugin_marks/spans": plugin_marks_spans,
+    "plugin_marks/shift_line": plugin_marks_shift_line,
+    "plugin_marks/shift_region": plugin_marks_shift_region,
+    "plugin_marks/cells": plugin_marks_cells,
+    "plugin_marks/rules": plugin_marks_rules,
 }
 
 

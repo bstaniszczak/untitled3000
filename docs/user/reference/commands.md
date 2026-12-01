@@ -155,6 +155,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `file.close_all` | File: Close All |  |  | window | Close all tabs (asks once about modified files). |
 | `file.new` | File: New File | `Ctrl+N` |  | window | Open a new untitled tab. |
 | `file.open` | File: Open… | `Ctrl+O` | `path`: str | None = `None` | window | Open a file (dialog if no path is given). |
+| `file.reopen_as_text` | File: Reopen as Text |  |  | window | Open a file that a plugin shows as a preview only (a waveform, a model …) in the text editor instead, in the same tab position. Opening the file again later shows the preview again. |
 | `file.reopen_closed` | File: Reopen Closed File | `Ctrl+Shift+T` |  | window | Reopen the most recently closed file. |
 | `file.reopen_with_encoding` | File: Reopen with Encoding… |  | `encoding`: str | None = `None` | window | Reload the file from disk decoded with a chosen encoding. |
 | `file.save` | File: Save | `Ctrl+S` |  | window | Save the active file (Save As for untitled files). |

@@ -77,6 +77,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.backends import PluginBackendsUI
+    from untitled3000.ui.plugins.diagnostics import PluginDiagnostics
     from untitled3000.ui.plugins.envs import PluginEnvsUI
     from untitled3000.ui.plugins.manager import PluginManagerUI
     from untitled3000.ui.plugins.providers import (
@@ -162,6 +163,7 @@ class PluginHost:
         self._providers: ProviderRegistry | None = None  # hover / definition (API 1.2.0)
         self._storages: PluginStorages | None = None  # ctx.storage (API 1.3.0)
         self._settings_writer: SettingsWriter | None = None  # ctx.settings.set (API 1.3.0)
+        self._diagnostics: PluginDiagnostics | None = None  # ctx.diagnostics (API 1.3.0)
         from untitled3000.ui.plugins.plugin_ui import PluginUI
 
         self.ui = PluginUI(self)  # context keys etc. in every window (API 1.1.0)
@@ -192,6 +194,21 @@ class PluginHost:
 
             self._backends = PluginBackendsUI(self)
         return self._backends
+
+    @property
+    def diagnostics(self) -> PluginDiagnostics:
+        """The plugins' diagnostics, one store shown in every window (API 1.3.0; created
+        with the first collection)."""
+        if self._diagnostics is None:
+            from untitled3000.ui.plugins.diagnostics import PluginDiagnostics
+
+            self._diagnostics = PluginDiagnostics(self)
+        return self._diagnostics
+
+    def attach_window(self, frame: MainFrame) -> None:
+        """A new window shows what the plugins made app-wide (``ui/plugins/subsystem.py``)."""
+        if self._diagnostics is not None:
+            self._diagnostics.attach_window(frame)
 
     @property
     def secrets(self) -> SecretService:
@@ -292,6 +309,8 @@ class PluginHost:
         for d in self._bus:
             d.dispose()
         self._bus = []
+        if self._diagnostics is not None:
+            self._diagnostics.close()
 
     # == discovery ===============================================================================
     def _discover(self) -> list[PluginRecord]:

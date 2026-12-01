@@ -13,6 +13,87 @@ minor versions may still change settings, commands and the plugin API.
   `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
   with `args`, e.g. `{"direction": "left"}` or `{"group": 0}`.
+- **Plugin API 1.3.0 — the layout of a tab's preview** (additive; `api/previews.py`,
+  re-exported):
+  - `PluginContext.preview_provider(...)` now returns `PreviewProvider` (a `Disposable`
+    subclass, so `dispose()` works as before) with `id: str`,
+    `state(view: View) -> PreviewLayoutState | None`, `show(view: View, *, layout:
+    PreviewLayout | None = None) -> bool` (expands an `always` preview; never takes the
+    focus; a bad `layout` raises `ValueError`) and `hide(view: View) -> bool`; None /
+    False for a tab whose preview is not this provider's.
+  - `PreviewLayoutState(provider: str, mode: PreviewMode, layout: PreviewLayout, shown:
+    PreviewShown, collapsed: bool, editor_visible: bool, preview_visible: bool,
+    preview_only: bool = False)` (frozen); `PreviewLayout = Literal["tabs", "split"]`,
+    `PreviewShown = Literal["edit", "preview"]`.
+  - `PreviewSession.layout_changed(state: PreviewLayoutState)` — the tab's layout changed
+    (the user's keys, menu or bar, or the plugin's `show` / `hide`; not a drag of the
+    divider), after `shown()` / `hidden()`.
+- **Plugin API 1.3.0 — content conditions for preview providers** (additive):
+  `PluginContext.preview_provider(..., content: str | None = None, applies:
+  PreviewCondition | None = None)` — `content` is a regular expression (`re.MULTILINE`,
+  ≤ 1000 characters) searched in the first 64 KB of the tab's text; `applies(view: View)
+  -> bool` is called on the GUI thread (keep it under a millisecond; an exception counts
+  as False, logged once). Both must hold, on top of `syntaxes` / `globs`; checked when the
+  tab opens, after each save and 500 ms after the last edit. `PreviewCondition =
+  Callable[[View], bool]`. *View: Choose Preview…* lists only the previews whose
+  conditions hold.
+- **Preview-only tabs**: a plugin can show some files only as its preview (a waveform, a
+  model, a binary file) — the file is never loaded into the editor, however big; the tab
+  keeps its title, path, place in the session and *Reveal in Sidebar*, is never modified
+  or saved. **File: Reopen as Text** (`file.reopen_as_text`) opens such a file in the
+  editor instead; a tab whose plugin is not running says so and offers *Open as Text*.
+- **Plugin API 1.3.0 — preview-only tabs** (additive):
+  `PluginContext.preview_provider(..., preview_only: Sequence[str] | None = None)` —
+  globs (as `globs`) of files opened as this provider's preview alone (`view.text()` is
+  `""`, `view.path` the file; the layout commands do nothing; `PreviewProvider.hide`
+  returns False); with neither `syntaxes` nor `globs` the provider applies to those files
+  only. `PreviewSession.file_changed(view: View)` — a preview-only tab's file changed on
+  disk or was reloaded. `PreviewLayoutState.preview_only` is true for such tabs.
+- **Plugin API 1.3.0 — visibility of plugin pages** (additive): `WebSurface.on_visible(
+  handler: Callable[[bool], None]) -> Disposable` — called on the GUI thread when the page
+  becomes visible or hidden (a pane shown / hidden, behind another dock tab or its window
+  minimised; a preview's tab switched, the preview collapsed or on *Edit*; a dialog
+  closed), once the change has settled; added to `ctx.subscriptions`.
+
+- **Plugins report problems like a language server**: squiggles, the gutter dot, the hover
+  tip, F8 / Shift+F8, the Problems pane (the plugin's check as the source) and the counts
+  in the status bar — merged with the language server's in the same file, and also in files
+  without one and in untitled tabs. They follow your edits until the plugin checks again
+  ([Plugins](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#what-plugins-show-in-the-editor)).
+- **A gutter column for plugins** (between the line numbers and the problem dots, shown
+  only while a plugin uses it): a short text or an icon per line with a tooltip — a click
+  runs the plugin's action for that line — and coloured bars along regions of lines;
+  plugins can also draw full-width rules with a title between blocks of lines (e.g. the
+  `# %%` cells of a script). All of it follows your edits.
+- **Plugin API 1.3.0 — diagnostics, margin markers and region markers** (additive; new
+  modules `api/diagnostics.py` and `api/markers.py`, re-exported):
+  - `PluginContext.diagnostics(name: str) -> DiagnosticCollection` — one collection per
+    name (letters, digits, `_`, `.`, `-`; asking again returns it), added to
+    `ctx.subscriptions`. `DiagnosticCollection`: `name`, `set(target: View | Path | str,
+    items: Sequence[Diagnostic]) -> None` (a view — untitled too — or an absolute path,
+    open or not; regions are offsets into the tab's text, else the file read in the
+    background; `[]` clears), `clear(target: View | Path | str | None = None) -> None`,
+    `dispose() -> None`.
+  - `Diagnostic(message: str, severity: DiagnosticSeverity = "error", region: Region |
+    None = None, line: int | None = None, source: str | None = None, code: str | int |
+    None = None)` — frozen dataclass, a `region` (character offsets) or a whole `line`
+    (0-based); `source` defaults to the collection's name. `DiagnosticSeverity =
+    Literal["error", "warning", "info", "hint"]`.
+  - `View.set_margin_markers(key: str, markers: Mapping[int, MarginMarker]) -> None`,
+    `View.clear_margin_markers(key: str | None = None) -> None`; `MarginMarker(text: str |
+    None = None, icon: MarginIcon | None = None, color: str | None = None, tooltip: str |
+    None = None, command: str | None = None, args: Mapping[str, Any] | None = None)` —
+    1 to 3 characters or an icon of `MARGIN_ICONS` (`MarginIcon`: `"dot"`, `"circle"`,
+    `"square"`, `"diamond"`, `"play"`, `"check"`, `"cross"`, `"warning"`, `"info"`,
+    `"star"`, `"arrow"`, `"refresh"`); a click runs `command` with `args` plus `line`
+    (`CommandContext.source == "gutter"`).
+  - `View.set_region_markers(key: str, regions: Sequence[RegionMarker]) -> None`,
+    `View.clear_region_markers(key: str | None = None) -> None`; `RegionMarker(start_line:
+    int, end_line: int, style: RegionStyle = "band", color: str | None = None, label: str |
+    None = None)`, `RegionStyle = Literal["band", "box", "separator"]` (a gutter bar, a rule
+    above / below, a rule above).
+  - Markers and regions follow edits; `View.clear_decorations(key)` removes them too.
+    Invalid arguments raise `TypeError` / `ValueError`.
 - **Plugins keep their own data and may write their own settings**: what a plugin remembers
   (recent items, choices) survives restarts and updates and is deleted when you uninstall
   it — kept in the editor's data folder, never in your projects. A plugin may write the
@@ -62,7 +143,21 @@ minor versions may still change settings, commands and the plugin API.
     array up to `MAX_BLOB_BYTES` = 64 MiB, sent in 1 MiB chunks over the bridge; the page
     message type `blob`); the CSP is unchanged.
 
+### Changed
+- Plugin API: `WebSurface.visible` is now false for a pane whose window is minimised or
+  that is hidden behind another tab of its dock, and for a preview whose tab is in the
+  background (it was true there).
+- Session format: a tab in `session.json` may carry `"preview_only": "<plugin>.<provider
+  id>"` (a preview-only tab; written only for those, older sessions read as before, older
+  editors open the file as text).
+- **F8 / Shift+F8 also walk the problems of settings files and plugins**, and work in files
+  without a language server; resting the mouse on such a problem in a file without a
+  language server shows it (before: only *Ctrl+K, Ctrl+I*).
+
 ### Fixed
+- A plugin's note below a line (`View.annotate`) now stays with its line when lines are
+  inserted or deleted above it; before, it could show twice after the next change of the
+  plugin's notes or of review threads.
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was
   opened while the editor was briefly busy in a nested event loop (e.g. while another web
   view was being set up). The dialog stays modal as before.

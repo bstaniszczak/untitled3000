@@ -85,6 +85,7 @@ def _view_state(view: EditorView) -> tuple[ViewState, tuple[str, TextFormat] | N
         disk_mtime_ns=b.disk_mtime_ns,
         disk_size=b.disk_size,
         preview=page.previews.session_state() if page is not None else None,
+        preview_only=b.preview_only,
         plugin_state=dict(b.plugin_state),
     )
     return state, ((view.GetText(), b.fmt) if keep_text else None)

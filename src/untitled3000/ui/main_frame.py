@@ -93,6 +93,12 @@ REVIEW_SEPARATOR = "  ·  "  # between the git branch and the pull / merge reque
 POLITE_WAIT_S = 3.0
 
 
+def _stat_only(path: Path) -> LoadedText:
+    """A preview-only file (Plugin API 1.3.0): its disk state, no text (worker thread)."""
+    st = path.stat()
+    return LoadedText("", TextFormat(), False, st.st_mtime_ns, st.st_size)
+
+
 class MainFrame(wx.Frame):
     def __init__(self, app: Application) -> None:
         super().__init__(None, title="Untitled 3000", size=(1280, 860))
@@ -594,6 +600,9 @@ class MainFrame(wx.Frame):
             return
         self._loading.add(path)
         self.set_status_message(f"Opening {path.name}…", timeout=0)
+        # a plugin's preview-only file (API 1.3.0): never read into the editor
+        previews = getattr(self.app, "previews", None)
+        only = previews.preview_only_for(path, self.project_root) if previews else None
 
         def done(loaded: LoadedText | None) -> None:
             self._loading.discard(path)
@@ -603,7 +612,15 @@ class MainFrame(wx.Frame):
             if loaded is None:  # a folder (checked off the GUI thread)
                 self.open_folder(path)
                 return
-            self._finish_open(path, loaded, focus=focus, select=select, then=then, preview=preview)
+            self._finish_open(
+                path,
+                loaded,
+                focus=focus,
+                select=select,
+                then=then,
+                preview=preview,
+                preview_only=only,
+            )
 
         def failed(exc: BaseException) -> None:
             self._loading.discard(path)
@@ -614,23 +631,28 @@ class MainFrame(wx.Frame):
             else:
                 self.show_error(f"Cannot open {path}: {exc}")
 
-        self.read_file_async(path, done, failed)
+        self.read_file_async(path, done, failed, text=only is None)
 
     def read_file_async(
         self,
         path: Path,
         on_done: Callable[[LoadedText | None], None],
         on_error: Callable[[BaseException], None],
+        *,
+        text: bool = True,
     ) -> None:
         """Read ``path`` in the executor (encoding detection, EOL); ``on_done(None)`` when it
-        is a folder — the stat runs off the GUI thread too (slow on WSL / network shares)."""
+        is a folder — the stat runs off the GUI thread too (slow on WSL / network shares).
+        ``text=False``: a stat only (a preview-only tab: empty text, any size, binary too)."""
         settings = self.app.settings
-        reader = functools.partial(
+        reader: Callable[[], LoadedText] = functools.partial(
             read_text_file,
             path,
             fallback_encoding=str(settings.get("files.fallback_encoding", "system")),
             default_eol=str(settings.get("files.default_eol", "\n")),
         )
+        if not text:
+            reader = functools.partial(_stat_only, path)
 
         def work() -> LoadedText | None:
             return None if path.is_dir() else reader()
@@ -650,15 +672,17 @@ class MainFrame(wx.Frame):
         then: Callable[[EditorView], None] | None = None,
         preview: bool = False,
         place: Callable[[Callable[[int, bool], EditorView]], EditorView] | None = None,
+        preview_only: str | None = None,
     ) -> EditorView:
         """A file was read: its tab, then watcher / LSP / git / debug / forge. ``place``
         (lazy tabs) puts the page where a placeholder is: ``place(build)`` calls
-        ``build(index, select)``."""
+        ``build(index, select)``. ``preview_only``: the provider key of a preview-only tab
+        (its text was not read; read-only, no LSP / git / debug / forge)."""
         from untitled3000.core import startup_trace as trace
 
         settings = self.app.settings
         syntax = detect_syntax(path, settings.get("files.associations") or {})
-        buffer = Buffer(path=path, syntax=syntax)
+        buffer = Buffer(path=path, syntax=syntax, preview_only=preview_only)
         with trace.span("tab_add_view"):
             if place is None:
                 view = self._add_view(buffer, loaded, select=select)
@@ -673,6 +697,11 @@ class MainFrame(wx.Frame):
                 f"{path.name}: mixed line endings (new lines use {loaded.fmt.eol_name})"
             )
         self.app.watcher.watch_file(path, mtime_ns=loaded.mtime_ns, size=loaded.size)
+        buffer.disk_mtime_ns, buffer.disk_size = loaded.mtime_ns, loaded.size
+        if preview_only is not None:
+            view.SetReadOnly(True)
+            self.app.bus.emit(BufferOpened(view.buffer.id, str(path)))
+            return self._opened(view, then=then, focus=focus)
         self.app.bus.emit(BufferOpened(view.buffer.id, str(path)))
         if place is None:
             with trace.span("tab_lsp_attach"):
@@ -684,6 +713,13 @@ class MainFrame(wx.Frame):
         with trace.span("tab_debug_forge_attach"):
             self.debug.attach(view)
             self.forge.update_view(view)
+        return self._opened(view, then=then, focus=focus)
+
+    def _opened(
+        self, view: EditorView, *, then: Callable[[EditorView], None] | None, focus: bool
+    ) -> EditorView:
+        from untitled3000.core import startup_trace as trace
+
         if then is not None:
             try:
                 then(view)
@@ -696,6 +732,38 @@ class MainFrame(wx.Frame):
         if view is self.active_view():
             trace.mark("active_tab_editable")
         return view
+
+    def reopen_as_text(self, view: EditorView) -> None:
+        """A preview-only tab → the file in the editor, in the same place (Plugin API
+        1.3.0; ``file.reopen_as_text``)."""
+        path = view.buffer.path
+        page = view.page
+        if path is None or view.buffer.preview_only is None or page is None:
+            return
+
+        def done(loaded: LoadedText | None) -> None:
+            if not self or loaded is None or not page:
+                return
+            idx = self.notebook.GetPageIndex(page)
+            if idx < 0:
+                return  # closed meanwhile
+
+            def place(build: Callable[[int, bool], EditorView]) -> EditorView:
+                new = build(idx, self.notebook.GetSelection() == idx)
+                self.close_view(view)
+                if self.closed_paths and self.closed_paths[-1] == path:
+                    self.closed_paths.pop()  # replaced, not closed
+                return new
+
+            self._finish_open(path, loaded, focus=True, select=True, place=place)
+
+        def failed(exc: BaseException) -> None:
+            if isinstance(exc, BinaryFileError):
+                self.show_error(f"{path.name} looks like a binary file — not opened as text")
+            else:
+                self.show_error(f"Cannot open {path}: {exc}")
+
+        self.read_file_async(path, done, failed)
 
     # -- find in files ------------------------------------------------------------------------
     def run_find_in_files(self, q: Any, where: str) -> None:
@@ -994,6 +1062,10 @@ class MainFrame(wx.Frame):
         self.git.reconfigured(view)
         self.debug.reconfigured(view)
         self.forge.reconfigured(view)
+        if getattr(view, "_u3k_plugin_margins", None) is not None:
+            from untitled3000.ui.plugins.margins import reconfigured
+
+            reconfigured(view)  # plugins' margin markers / regions / notes (API 1.3.0)
 
     def set_lsp_status(self, text: str) -> None:
         if self.status.GetStatusText(SB_LSP) != text:
@@ -1162,6 +1234,9 @@ class MainFrame(wx.Frame):
 
         Returns False if the user cancelled the Save As dialog or a sync save failed.
         """
+        if view.buffer.preview_only is not None:  # never written: the editor is empty
+            self.set_status_message(f"{view.buffer.display_name} is a preview — nothing to save")
+            return not save_as
         bid = view.buffer.id
         pending = self._save_runs.get(bid)
         if pending is not None:  # a save of this view is waiting for its participants
@@ -1646,6 +1721,11 @@ class MainFrame(wx.Frame):
         path = view.buffer.path
         if path is None:
             return
+        if view.buffer.preview_only is not None:  # its preview reads the file itself
+            page = view.page
+            if page is not None:
+                page.previews.file_changed()
+            return
         if confirm and view.dirty:
             answer = wx.MessageBox(
                 f"Discard unsaved changes in {path.name} and reload?",
@@ -1718,6 +1798,18 @@ class MainFrame(wx.Frame):
         if view is None:
             return
         b = view.buffer
+        if b.preview_only is not None and not isinstance(ev, Deleted):
+            # a preview-only tab: no text to reload — its preview reads the file again
+            if (ev.mtime_ns, ev.size) != (b.disk_mtime_ns, b.disk_size):
+                b.disk_mtime_ns, b.disk_size = ev.mtime_ns, ev.size
+                self.app.watcher.acknowledge(ev.path, ev.mtime_ns, ev.size)
+                page = view.page
+                if page is not None:
+                    page.previews.file_changed()
+            if b.deleted_on_disk:
+                b.deleted_on_disk = False
+                self._update_tab(view)
+            return
         if isinstance(ev, Deleted):
             if not b.deleted_on_disk:
                 b.deleted_on_disk = True

@@ -1113,24 +1113,21 @@ class LspFeatures:
     # -- problems ---------------------------------------------------------------------------
     def next_problem(self, view: EditorView | None, *, forward: bool = True) -> None:
         frame = self.frame
-        proj = self.bridge.active_project()
-        if proj is None:
+        # the language servers' problems and the extra stores' (settings, plugins), merged
+        store = self.bridge.problem_store()
+        if store is None:
             frame.set_status_message("No problems")
             return
-        store = proj.store
-        doc = self._doc(view)
-        if view is not None and doc is not None:
+        uri = self.bridge.problem_uri(view) if view is not None else None
+        if view is not None and uri is not None:
             pos = view.pos_of(view.GetCurrentPos())
-            if store.get(doc.uri):
-                d = store.next_after(doc.uri, pos) if forward else store.prev_before(doc.uri, pos)
-                if d is not None and (d.start != pos or len(store.get(doc.uri)) == 1):
+            if store.get(uri):
+                d = store.next_after(uri, pos) if forward else store.prev_before(uri, pos)
+                if d is not None and (d.start != pos or len(store.get(uri)) == 1):
                     self._select_diagnostic(view, d)
                     return
-            hit = (
-                store.next_in_workspace(doc.uri, pos)
-                if forward
-                else store.prev_in_workspace(doc.uri, pos)
-            )
+            step = store.next_in_workspace if forward else store.prev_in_workspace
+            hit = step(uri, pos)
         else:
             rows = store.problems()
             hit = (rows[0].uri, rows[0].diagnostic) if rows else None
@@ -1138,10 +1135,7 @@ class LspFeatures:
             frame.set_status_message("No problems")
             return
         uri, d = hit
-        path = uri_to_path(uri)
-        if path is None:
-            return
-        frame.open_at(path, d.range.start, d.range.end)
+        self.bridge.open_uri(uri, d.range.start, d.range.end)
 
     def _select_diagnostic(self, view: EditorView, d: Any) -> None:
         a, b = view.offset_of(d.range.start), view.offset_of(d.range.end)

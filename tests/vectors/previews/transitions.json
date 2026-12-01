@@ -1,5 +1,5 @@
 {
-  "description": "Preview state transitions (core/previews.py). op: toggle_preview | toggle_layout | toggle_panel | show | parts; state: a tab's PreviewState (every field); mode: the provider's mode (toggle | always); default: the provider's default layout (tabs | split); show also takes shown (edit | preview) and layout (null: keep). expected: the new state (null: not applicable), or for parts {editor, preview, layout} — what is visible and the layout in effect.",
+  "description": "Preview state transitions (core/previews.py). op: toggle_preview | toggle_layout | toggle_panel | hide | show | parts; state: a tab's PreviewState (every field); mode: the provider's mode (toggle | always); default: the provider's default layout (tabs | split); show also takes shown (edit | preview) and layout (null: keep). expected: the new state (null: not applicable), or for parts {editor, preview, layout} — what is visible and the layout in effect.",
   "cases": [
     {
       "id": "tabs_edit_to_preview",
@@ -510,6 +510,154 @@
         "editor": true,
         "preview": false,
         "layout": "split"
+      }
+    },
+    {
+      "id": "hide_tabs_preview",
+      "input": {
+        "op": "hide",
+        "state": {
+          "provider": null,
+          "layout": "tabs",
+          "shown": "preview",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "tabs",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "hide_tabs_edit_unchanged",
+      "input": {
+        "op": "hide",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "hide_split",
+      "input": {
+        "op": "hide",
+        "state": {
+          "provider": null,
+          "layout": "split",
+          "shown": "preview",
+          "sash": 0.3,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "tabs",
+        "shown": "edit",
+        "sash": 0.3,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "hide_default_split",
+      "input": {
+        "op": "hide",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "preview",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "split"
+      },
+      "expected": {
+        "provider": null,
+        "layout": "tabs",
+        "shown": "edit",
+        "sash": null,
+        "collapsed": false,
+        "state": null
+      }
+    },
+    {
+      "id": "hide_always_collapses",
+      "input": {
+        "op": "hide",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": {
+            "x": 1
+          }
+        },
+        "mode": "always",
+        "default": "split"
+      },
+      "expected": {
+        "provider": null,
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": true,
+        "state": {
+          "x": 1
+        }
+      }
+    },
+    {
+      "id": "hide_always_collapsed_unchanged",
+      "input": {
+        "op": "hide",
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": true,
+          "state": null
+        },
+        "mode": "always",
+        "default": "split"
+      },
+      "expected": {
+        "provider": null,
+        "layout": null,
+        "shown": "edit",
+        "sash": null,
+        "collapsed": true,
+        "state": null
       }
     }
   ]

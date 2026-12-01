@@ -10,7 +10,10 @@
   plugin's ``PreviewSession`` (from the factory, called on the first show).
 * :class:`SessionDriver` — when the session hears what (no wx): ``text_changed`` debounced
   and only while shown (once on showing again after edits), ``caret_moved`` throttled,
-  ``shown`` / ``hidden`` on changes only, ``dispose`` once.
+  ``shown`` / ``hidden`` on changes only, ``layout_changed`` (API 1.3.0) after them,
+  ``dispose`` once.
+* :class:`ProviderHandle` — what ``ctx.preview_provider`` returns (``api.PreviewProvider``,
+  API 1.3.0): a tab's layout state, ``show`` / ``hide``; ``dispose()`` removes the provider.
 
 The layouts, the bar, the commands and the memory are the editor's
 (``ui/editor/previews.py``), the same for every provider.
@@ -18,8 +21,12 @@ The layouts, the bar, the commands and the memory are the editor's
 
 from __future__ import annotations
 
+import re
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
+
+import wx
 
 from untitled3000 import api
 from untitled3000.core import webview as rules
@@ -27,13 +34,18 @@ from untitled3000.core.async_bridge import Cancellable, Dispatcher
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.previews import (
     CARET_THROTTLE_MS,
+    CONTENT_SCAN_BYTES,
     Layout,
+    check_content,
     check_debounce,
+    check_layout,
     check_mode,
     check_placement,
+    content_matches,
+    head_text,
     valid_provider_id,
 )
-from untitled3000.core.providers import make_selector
+from untitled3000.core.providers import SLOW_SYNC_MS, Selector, make_selector
 from untitled3000.ui.editor.preview_registry import PreviewContent, PreviewProvider
 from untitled3000.ui.plugins.web import _Base, check_entry, theme_payload
 
@@ -43,18 +55,27 @@ if TYPE_CHECKING:
     from untitled3000.ui.plugins.wx_api import PluginRuntime
     from untitled3000.ui.webview.page import WebPage
 
-SESSION_METHODS = ("text_changed", "saved", "caret_moved", "shown", "hidden", "dispose")
+SESSION_METHODS = (
+    "text_changed",
+    "saved",
+    "caret_moved",
+    "shown",
+    "hidden",
+    "layout_changed",  # API 1.3.0
+    "file_changed",  # API 1.3.0
+    "dispose",
+)
 
 
 # == when the session hears what ================================================================
 class SessionDriver:
-    """Calls ``call(name)`` for the session methods (module doc)."""
+    """Calls ``call(name, *args)`` for the session methods (module doc)."""
 
     def __init__(
         self,
         *,
         dispatcher: Dispatcher,
-        call: Callable[[str], None],
+        call: Callable[..., None],
         debounce_s: float,
         throttle_s: float = CARET_THROTTLE_MS / 1000,
     ) -> None:
@@ -123,6 +144,14 @@ class SessionDriver:
         if self.started and not self.disposed:
             self.call("saved")
 
+    def layout_changed(self, info: dict[str, Any]) -> None:
+        if self.started and not self.disposed:
+            self.call("layout_changed", info)
+
+    def file_changed(self) -> None:
+        if self.started and not self.disposed:
+            self.call("file_changed")
+
     def dispose(self) -> None:
         if self.disposed:
             return
@@ -151,6 +180,9 @@ class PluginPreviewProvider(PreviewProvider):
         mode: Any,
         factory: Callable[..., Any],
         debounce_ms: int,
+        content: re.Pattern[str] | None = None,
+        applies: Callable[..., Any] | None = None,
+        preview_only: Any = None,
     ) -> None:
         super().__init__(
             f"{rt.name}.{provider_id}",
@@ -159,21 +191,67 @@ class PluginPreviewProvider(PreviewProvider):
             placement=check_placement(placement),
             mode=check_mode(mode),
             plugin=rt.name,
+            only=_only_selector(preview_only),
         )
         self.rt = rt
         self.entry = entry
         self.factory = factory
         self.debounce_ms = debounce_ms
+        self.content = content
+        self.applies = applies
+        self._applies_noted = False  # a failing / slow `applies` is logged once
 
     @property
     def alive(self) -> bool:
         return not self.rt.stopped
+
+    @property
+    def conditional(self) -> bool:
+        return self.content is not None or self.applies is not None
+
+    def accepts(self, page: Any) -> bool:
+        view = page.view
+        if self.content is not None:
+            n = min(view.GetLength(), CONTENT_SCAN_BYTES)
+            head = head_text(bytes(view.GetTextRangeRaw(0, n)) if n > 0 else b"")
+            if not content_matches(self.content, head):
+                return False
+        if self.applies is None or self.rt.stopped:
+            return not self.rt.stopped
+        started = time.perf_counter()
+        try:
+            ok = bool(self.applies(self.rt.view(view)))
+        except Exception as e:
+            if not self._applies_noted:
+                self._applies_noted = True
+                self.rt.host.report(self.rt.record, f"{self.key} preview applies() failed", e)
+            return False
+        ms = (time.perf_counter() - started) * 1000
+        if ms > SLOW_SYNC_MS and not self._applies_noted:
+            self._applies_noted = True
+            self.rt.host.log.write(
+                self.rt.name,
+                "warning",
+                f"{self.key} preview applies() took {ms:.0f} ms on the GUI thread — keep it "
+                "under a millisecond (look at the start of the text only)",
+            )
+        return ok
 
     def default_layout(self, settings: Any) -> Layout:
         return "split" if self.mode == "always" else "tabs"
 
     def create(self, page: Any) -> PreviewContent:
         return PluginPreviewContent(self, page)
+
+
+def _only_selector(globs: Any) -> Selector | None:
+    """``preview_only=``: None, or globs as for ``globs``."""
+    if globs is None:
+        return None
+    try:
+        return make_selector(None, globs)
+    except (TypeError, ValueError) as e:
+        raise type(e)(f"preview_only: {e}") from None
 
 
 def make_provider(
@@ -188,6 +266,9 @@ def make_provider(
     mode: Any,
     factory: Any,
     debounce_ms: Any,
+    content: Any = None,
+    applies: Any = None,
+    preview_only: Any = None,
 ) -> PluginPreviewProvider:
     """``ctx.preview_provider``'s arguments, checked (``TypeError`` / ``ValueError``)."""
     if not valid_provider_id(provider_id):
@@ -196,6 +277,9 @@ def make_provider(
         raise ValueError("a preview provider needs a title")
     if not callable(factory):
         raise TypeError("factory must be a function: factory(view, surface) -> session")
+    if applies is not None and not callable(applies):
+        raise TypeError("applies must be a function: applies(view) -> bool")
+    pattern = check_content(content)
     rel = check_entry(rt.path, entry)
     return PluginPreviewProvider(
         rt,
@@ -208,7 +292,50 @@ def make_provider(
         mode=mode,
         factory=factory,
         debounce_ms=check_debounce(debounce_ms),
+        content=pattern,
+        applies=applies,
+        preview_only=preview_only,
     )
+
+
+# == the plugin's handle ========================================================================
+class ProviderHandle(api.PreviewProvider):
+    """``api.PreviewProvider`` for one registered :class:`PluginPreviewProvider`."""
+
+    def __init__(self, provider: PluginPreviewProvider, registration: Disposable) -> None:
+        super().__init__(registration.dispose)
+        self.provider = provider
+
+    @property
+    def id(self) -> str:
+        return self.provider.key
+
+    def _previews(self, view: api.View) -> Any:  # PagePreview | None
+        from untitled3000.ui.plugins.toolbars import _editor
+
+        page = getattr(_editor(view), "page", None)
+        previews = getattr(page, "previews", None) if page else None
+        if previews is None or previews.provider is not self.provider:
+            return None
+        return previews
+
+    def state(self, view: api.View) -> api.PreviewLayoutState | None:
+        previews = self._previews(view)
+        info = previews.info() if previews is not None else None
+        return api.PreviewLayoutState(**info) if info is not None else None
+
+    def show(self, view: api.View, *, layout: api.PreviewLayout | None = None) -> bool:
+        layout = check_layout(layout)
+        previews = self._previews(view)
+        if previews is None:
+            return False
+        return previews.plugin_show(layout)
+
+    def hide(self, view: api.View) -> bool:
+        previews = self._previews(view)
+        if previews is None:
+            return False
+        return previews.plugin_hide()
 
 
 # == one tab's preview ==========================================================================
@@ -235,6 +362,12 @@ class PluginPreviewContent(PreviewContent):
         )
         self.web.Hide()
         self.window = self.web
+        # visibility (API 1.3.0): the tab switched, the preview shown / hidden, minimised
+        page.Bind(wx.EVT_SHOW, self.surface._on_show_event)
+        self.web.Bind(wx.EVT_SHOW, self.surface._on_show_event)
+        self._frame = frame
+        if frame is not None:
+            frame.Bind(wx.EVT_ICONIZE, self.surface._on_iconize)
         self.session: Any = None
         self.driver = SessionDriver(
             dispatcher=rt.host.app.dispatcher,
@@ -266,7 +399,7 @@ class PluginPreviewContent(PreviewContent):
             self.surface,
         )
 
-    def _call(self, name: str) -> None:
+    def _call(self, name: str, *extra: Any) -> None:
         session = self.session
         fn = getattr(session, name, None) if session is not None else None
         if not callable(fn):
@@ -274,7 +407,9 @@ class PluginPreviewContent(PreviewContent):
         rt = self.provider.rt
         args: tuple[Any, ...] = ()
         ed = self.view
-        if name in ("text_changed", "saved", "caret_moved"):
+        if name == "layout_changed":
+            args = (api.PreviewLayoutState(**extra[0]),)
+        elif name in ("text_changed", "saved", "caret_moved", "file_changed"):
             if not ed:
                 return
             args = (rt.view(ed),)
@@ -299,9 +434,11 @@ class PluginPreviewContent(PreviewContent):
         if not self.driver.started:
             self._start()
         self.driver.show()
+        self.surface._visibility_changed()
 
     def hidden(self) -> None:
         self.driver.hide()
+        self.surface._visibility_changed()
 
     def text_changed(self) -> None:
         self.driver.text_changed()
@@ -311,6 +448,12 @@ class PluginPreviewContent(PreviewContent):
 
     def saved(self) -> None:
         self.driver.saved()
+
+    def layout_changed(self, info: dict[str, Any]) -> None:
+        self.driver.layout_changed(info)
+
+    def file_changed(self) -> None:
+        self.driver.file_changed()
 
     def apply_theme(self, theme: Theme) -> None:
         if self.web and self.web.built:
@@ -326,6 +469,11 @@ class PluginPreviewContent(PreviewContent):
     def dispose(self, *, destroy: bool = True) -> None:
         self.surface.disposed = True  # posts from the session's dispose go nowhere
         self.surface._handlers.clear()
+        self.surface._visible_handlers.clear()
+        if self.page:
+            self.page.Unbind(wx.EVT_SHOW, handler=self.surface._on_show_event)
+        if self._frame:
+            self._frame.Unbind(wx.EVT_ICONIZE, handler=self.surface._on_iconize)
         self.driver.dispose()
         if destroy and self.web:
             self.web.Destroy()
@@ -387,5 +535,13 @@ class PreviewSurface(_Base, api.WebSurface):
 
     @property
     def visible(self) -> bool:
+        """The preview is shown in its tab, the tab is the selected one of its group and
+        the window is not minimised."""
         web = self.content.web
-        return not self.disposed and self.content.driver.visible and bool(web) and web.IsShown()
+        page = self.content.page
+        if self.disposed or not self.content.driver.visible or not web or not web.IsShown():
+            return False
+        if not page or not page.previews.tab_shown():
+            return False
+        frame = page.frame
+        return not (frame and frame.IsIconized())

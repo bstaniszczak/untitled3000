@@ -57,7 +57,7 @@ binary data from a page (``u3k.postBlob`` → :meth:`WebSurface.on_blob`).
 from __future__ import annotations
 
 import abc
-from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -74,18 +74,29 @@ from untitled3000.api.backend import (
 from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
 
+# -- API 1.3: diagnostics
+from .diagnostics import Diagnostic, DiagnosticCollection, DiagnosticSeverity
+
 # -- API 1.2: groups
 from .groups import GroupDirection, TabGroup
 
 # -- API 1.3: host services
 from .host import MAX_STORAGE_BYTES, FileFilter, Pending, SettingScope, Storage
 
-# -- API 1.2: previews
+# -- API 1.3: margin and region markers
+from .markers import MARGIN_ICONS, MarginIcon, MarginMarker, RegionMarker, RegionStyle
+
+# -- API 1.2: previews (1.3: layout state, content conditions, preview-only tabs)
 from .previews import (
+    PreviewCondition,
     PreviewFactory,
+    PreviewLayout,
+    PreviewLayoutState,
     PreviewMode,
     PreviewPlacement,
+    PreviewProvider,
     PreviewSession,
+    PreviewShown,
     TabToolbar,
     ToolbarButton,
     ToolbarChoice,
@@ -109,6 +120,7 @@ from .web import (
 
 __all__ = [
     "EVENTS",
+    "MARGIN_ICONS",
     "MAX_BLOB_BYTES",
     "MAX_MESSAGE_BYTES",
     "MAX_STATE_BYTES",
@@ -125,6 +137,9 @@ __all__ = [
     "Commands",
     "ContextValue",
     "DefinitionProvider",
+    "Diagnostic",
+    "DiagnosticCollection",
+    "DiagnosticSeverity",
     "Disposable",
     "Environment",
     "Event",
@@ -137,15 +152,24 @@ __all__ = [
     "HoverProvider",
     "Location",
     "Logger",
+    "MarginIcon",
+    "MarginMarker",
     "PanePlacement",
     "Pending",
     "PluginContext",
+    "PreviewCondition",
     "PreviewFactory",
+    "PreviewLayout",
+    "PreviewLayoutState",
     "PreviewMode",
     "PreviewPlacement",
+    "PreviewProvider",
     "PreviewSession",
+    "PreviewShown",
     "QuickItem",
     "Region",
+    "RegionMarker",
+    "RegionStyle",
     "SaveParticipant",
     "SaveReason",
     "ScrollAt",
@@ -320,7 +344,8 @@ class CommandContext:
     """First argument of every plugin command. ``view`` is the active editor (always set
     for ``kind="text"`` commands), ``window`` the editor window (None only for
     ``kind="application"`` commands run without one). ``source``: ``"palette"``, ``"key"``,
-    ``"menu"``, ``"context_menu"``, ``"toolbar"`` (a tab toolbar, API 1.2.0) or ``"api"``."""
+    ``"menu"``, ``"context_menu"``, ``"toolbar"`` (a tab toolbar, API 1.2.0), ``"gutter"`` (a
+    margin marker, API 1.3.0) or ``"api"``."""
 
     window: Window | None
     view: View | None
@@ -511,7 +536,8 @@ class View(abc.ABC):
 
     @abc.abstractmethod
     def clear_decorations(self, key: str | None = None) -> None:
-        """Remove your highlights, line marks and annotations of ``key`` (None: all)."""
+        """Remove your highlights, line marks and annotations of ``key`` (None: all) — and,
+        since API 1.3.0, your margin and region markers of ``key``."""
 
     # -- API 1.2: view state
     @abc.abstractmethod
@@ -548,6 +574,50 @@ class View(abc.ABC):
         — where tools look for their configuration. A tab of a project that is not shown
         right now (the window switched to another project and keeps this one ready) has
         its own project's folder, not the window's current one. Added in API 1.3.0."""
+
+    # -- API 1.3: margin and region markers
+    @abc.abstractmethod
+    def set_margin_markers(self, key: str, markers: Mapping[int, MarginMarker]) -> None:
+        """Show ``markers`` (line → :class:`MarginMarker`, 0-based lines) in the **plugin
+        gutter column** of this tab, replacing the earlier ones of ``key`` (``{}`` removes
+        them). Added in API 1.3.0.
+
+        * The column (between the line numbers and the diagnostics' dots) is shown while
+          any plugin has a marker or a region bar in the tab, as wide as its widest line.
+          Several keys / plugins on one line are shown side by side in the first one's
+          colour (plugins by name, keys in the order you first set them).
+        * Markers stay on their lines while the user edits: inserting lines above moves
+          them down; when a line break is deleted (lines joined) the marker of that line
+          goes and the next line's moves up. Set them again when you know better.
+        * A bad key / line / marker raises ``TypeError`` / ``ValueError`` (nothing
+          changes). Lines past the end of the text are kept but not shown.
+        * Your markers are removed when your plugin stops; :meth:`clear_decorations`
+          removes them too."""
+
+    @abc.abstractmethod
+    def clear_margin_markers(self, key: str | None = None) -> None:
+        """Remove your margin markers of ``key`` (None: all of them) from this tab. Added in
+        API 1.3.0."""
+
+    @abc.abstractmethod
+    def set_region_markers(self, key: str, regions: Sequence[RegionMarker]) -> None:
+        """Mark ranges of lines of this tab (:class:`RegionMarker`: a bar in the plugin
+        gutter column, full-width rules above / below), replacing the earlier ones of
+        ``key`` (``[]`` removes them) — e.g. the cells of a ``# %%`` script. Added in API
+        1.3.0.
+
+        * Regions follow the user's edits: lines inserted inside a region or at the end of
+          its last line join it, a region whose lines were all deleted goes.
+        * A rule is a row of its own between two lines (no text can be typed there); on a
+          line that shows a review thread of a pull request the rule is not shown.
+        * A bad key / region raises ``TypeError`` / ``ValueError`` (nothing changes).
+        * Your regions are removed when your plugin stops; :meth:`clear_decorations`
+          removes them too."""
+
+    @abc.abstractmethod
+    def clear_region_markers(self, key: str | None = None) -> None:
+        """Remove your region markers of ``key`` (None: all of them) from this tab. Added in
+        API 1.3.0."""
 
 
 class Window(abc.ABC):
@@ -1184,12 +1254,16 @@ class PluginContext(abc.ABC):
         mode: PreviewMode = "toggle",
         factory: PreviewFactory,
         debounce_ms: int = 300,
-    ) -> Disposable:
+        content: str | None = None,
+        applies: PreviewCondition | None = None,
+        preview_only: Sequence[str] | None = None,
+    ) -> PreviewProvider:
         """A **preview** of the tabs it applies to, shown next to the editor (``placement``
         ``"side"``) or below it (``"bottom"``) — like the editor's Markdown preview: a page
         of your plugin (``entry``, inside ``web/``) in each tab. Added to the plugin's
         subscriptions (the previews go when the plugin stops; each tab keeps its layout for
-        when it comes back). Added in API 1.2.0.
+        when it comes back). Added in API 1.2.0; returns a :class:`PreviewProvider` since
+        1.3.0 (a :class:`Disposable` before — ``dispose()`` works as it did).
 
         * ``provider_id``: lower case letters, digits and ``_``, unique among your
           providers; its key is ``<plugin name>.<provider_id>``. ``title``: the bar's tab
@@ -1209,6 +1283,28 @@ class PluginContext(abc.ABC):
           ``caret_moved``, ``shown``, ``hidden``, ``dispose``.
         * When several providers apply to a tab it shows the one the user chose
           (*View: Choose Preview…*), else the editor's own first, then by plugin name.
+        * **Content conditions** (API 1.3.0) — only tabs whose text qualifies, on top of
+          ``syntaxes`` / ``globs``: ``content``, a regular expression (``re.MULTILINE``)
+          searched in the first 64 KB of the text, and / or ``applies(view) -> bool``
+          (called on the GUI thread: keep it well under a millisecond, look at the start
+          of the text only). Both given: both must hold; an exception counts as False
+          (logged once). They are checked when a tab is opened (or the provider is
+          added), after each save and 500 ms after the last edit — never for a tab the
+          selectors already rule out; the bar comes and goes with the answer.
+        * **Preview-only tabs** (API 1.3.0) — ``preview_only``: globs (as ``globs``) of
+          the files your preview *is* the tab of (a waveform, a binary model). Opening one
+          never reads it into the editor — any size, binary too: the tab shows your preview
+          alone, ``view.text()`` is ``""`` and ``view.path`` the file (read it yourself,
+          off the GUI thread with :meth:`run_async`); it keeps its title, path, session
+          entry, *Reveal in Sidebar* and closes as usual, is never dirty and never saved;
+          the layout commands do nothing there. :meth:`PreviewSession.file_changed` tells
+          you when the file changes on disk. *File: Reopen as Text* opens it in the editor
+          instead (your provider then applies to it as to any tab its selectors match —
+          the ``preview_only`` files included). With ``preview_only`` and neither
+          ``syntaxes`` nor ``globs`` the provider applies to those files only. Content
+          conditions are not checked for them. The session remembers such a tab: restored
+          while your plugin is not running yet, it waits for it; a file opened before your
+          plugin runs opens as text (activate ``on_startup`` to have it from the start).
         * Bad arguments raise ``TypeError`` / ``ValueError``.
         """
 
@@ -1257,6 +1353,25 @@ class PluginContext(abc.ABC):
         """Your plugin's storage for the project at ``project_root`` (e.g.
         :attr:`View.project_root`, :attr:`WillSave.project_root`) — the same object for
         every spelling of the folder. Added in API 1.3.0."""
+
+    # -- API 1.3: diagnostics
+    @abc.abstractmethod
+    def diagnostics(self, name: str) -> DiagnosticCollection:
+        """A **collection of diagnostics** (:class:`DiagnosticCollection`): problems your
+        plugin finds — a linter's, a database's — shown **like a language server's**:
+        squiggles, the dots in the gutter, the hover tip (and *LSP: Show Hover Info*),
+        F8 / Shift+F8 (*Go to Next / Previous Problem*), the Problems pane and the error /
+        warning counts in the status bar — merged with the language server's for the same
+        file, in files without one too. Added to the plugin's subscriptions (its
+        diagnostics go when the plugin stops); added in API 1.3.0.
+
+        * ``name``: letters, digits, ``_``, ``.``, ``-`` (``"pylint"``); the default
+          ``source`` of its diagnostics. Asking again for a name returns the same
+          collection (a new one after it was disposed). A bad name raises ``TypeError`` /
+          ``ValueError``.
+        * Diagnostics of different collections (and plugins) for one file are shown
+          together; each collection replaces only its own.
+        """
 
 
 # -- module-level command decorator ---------------------------------------------------------

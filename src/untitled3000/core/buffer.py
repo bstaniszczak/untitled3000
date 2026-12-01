@@ -37,6 +37,9 @@ class Buffer:
     # plugin name -> its JSON object for this tab (View.set_state, core/view_state.py); the
     # session keeps it, untitled tabs included
     plugin_state: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # a preview-only tab (Plugin API 1.3.0): the key of the preview provider that shows the
+    # file; its text is never read into the editor and the tab is never saved
+    preview_only: str | None = None
 
     def __post_init__(self) -> None:
         if self.path is None and self.untitled_index is None:

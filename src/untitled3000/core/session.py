@@ -113,6 +113,13 @@ def _preview(v: Any) -> dict[str, Any] | None:
     return state_to_json(state) if state is not None else None
 
 
+def _preview_only(v: Any) -> str | None:
+    """A preview-only tab's provider key (``core/previews.py``), or None."""
+    from untitled3000.core.previews import valid_provider_key
+
+    return v if valid_provider_key(v) else None
+
+
 def is_valid_buffer_id(buffer_id: str) -> bool:
     return bool(_BUFFER_ID.match(buffer_id))
 
@@ -146,6 +153,9 @@ class ViewState:
     # the tab's preview (core/previews.py: provider, layout, shown, sash, collapsed, state);
     # None: nothing to remember
     preview: dict[str, Any] | None = None
+    # a preview-only tab (Plugin API 1.3.0): the key of the provider that shows the file;
+    # its text is never read (None: an ordinary tab)
+    preview_only: str | None = None
     # plugin name -> its JSON object for this tab (Plugin API 1.2.0, core/view_state.py)
     plugin_state: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -172,6 +182,8 @@ class ViewState:
         }
         if self.preview is not None:
             d["preview"] = self.preview
+        if self.preview_only is not None:  # only then: older files stay as they were
+            d["preview_only"] = self.preview_only
         if self.plugin_state:  # only when a plugin keeps something: older files stay as they were
             d["plugin_state"] = self.plugin_state
         return d
@@ -205,6 +217,7 @@ class ViewState:
             disk_mtime_ns=_opt_int(d.get("disk_mtime_ns")),
             disk_size=_opt_int(d.get("disk_size")),
             preview=_preview(d.get("preview")),
+            preview_only=_preview_only(d.get("preview_only")),
             plugin_state=parse_states(d.get("plugin_state")),
         )
 

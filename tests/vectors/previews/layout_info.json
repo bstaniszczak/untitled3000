@@ -1,0 +1,230 @@
+{
+  "description": "What a plugin reads about a tab's preview (core/previews.layout_info → api.PreviewLayoutState without the provider key). input: state (a tab's PreviewState, every field), mode (toggle | always), default (the provider's default layout), only (a preview-only tab). expected: {mode, layout (in effect), shown, collapsed, editor_visible, preview_visible, preview_only}.",
+  "cases": [
+    {
+      "id": "toggle_tabs_edit",
+      "input": {
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs",
+        "only": false
+      },
+      "expected": {
+        "mode": "toggle",
+        "layout": "tabs",
+        "shown": "edit",
+        "collapsed": false,
+        "editor_visible": true,
+        "preview_visible": false,
+        "preview_only": false
+      }
+    },
+    {
+      "id": "toggle_tabs_preview",
+      "input": {
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "preview",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs",
+        "only": false
+      },
+      "expected": {
+        "mode": "toggle",
+        "layout": "tabs",
+        "shown": "preview",
+        "collapsed": false,
+        "editor_visible": false,
+        "preview_visible": true,
+        "preview_only": false
+      }
+    },
+    {
+      "id": "toggle_default_split",
+      "input": {
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "split",
+        "only": false
+      },
+      "expected": {
+        "mode": "toggle",
+        "layout": "split",
+        "shown": "edit",
+        "collapsed": false,
+        "editor_visible": true,
+        "preview_visible": true,
+        "preview_only": false
+      }
+    },
+    {
+      "id": "toggle_chosen_split",
+      "input": {
+        "state": {
+          "provider": null,
+          "layout": "split",
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs",
+        "only": false
+      },
+      "expected": {
+        "mode": "toggle",
+        "layout": "split",
+        "shown": "edit",
+        "collapsed": false,
+        "editor_visible": true,
+        "preview_visible": true,
+        "preview_only": false
+      }
+    },
+    {
+      "id": "always_expanded",
+      "input": {
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "always",
+        "default": "split",
+        "only": false
+      },
+      "expected": {
+        "mode": "always",
+        "layout": "split",
+        "shown": "edit",
+        "collapsed": false,
+        "editor_visible": true,
+        "preview_visible": true,
+        "preview_only": false
+      }
+    },
+    {
+      "id": "always_collapsed",
+      "input": {
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": true,
+          "state": null
+        },
+        "mode": "always",
+        "default": "split",
+        "only": false
+      },
+      "expected": {
+        "mode": "always",
+        "layout": "split",
+        "shown": "edit",
+        "collapsed": true,
+        "editor_visible": true,
+        "preview_visible": false,
+        "preview_only": false
+      }
+    },
+    {
+      "id": "always_ignores_tabs_layout",
+      "input": {
+        "state": {
+          "provider": null,
+          "layout": "tabs",
+          "shown": "preview",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "always",
+        "default": "tabs",
+        "only": false
+      },
+      "expected": {
+        "mode": "always",
+        "layout": "split",
+        "shown": "preview",
+        "collapsed": false,
+        "editor_visible": true,
+        "preview_visible": true,
+        "preview_only": false
+      }
+    },
+    {
+      "id": "preview_only",
+      "input": {
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": false,
+          "state": null
+        },
+        "mode": "toggle",
+        "default": "tabs",
+        "only": true
+      },
+      "expected": {
+        "mode": "toggle",
+        "layout": "tabs",
+        "shown": "edit",
+        "collapsed": false,
+        "editor_visible": false,
+        "preview_visible": true,
+        "preview_only": true
+      }
+    },
+    {
+      "id": "preview_only_collapsed_state_ignored",
+      "input": {
+        "state": {
+          "provider": null,
+          "layout": null,
+          "shown": "edit",
+          "sash": null,
+          "collapsed": true,
+          "state": null
+        },
+        "mode": "always",
+        "default": "split",
+        "only": true
+      },
+      "expected": {
+        "mode": "always",
+        "layout": "split",
+        "shown": "edit",
+        "collapsed": true,
+        "editor_visible": false,
+        "preview_visible": true,
+        "preview_only": true
+      }
+    }
+  ]
+}
