@@ -17,9 +17,9 @@ typing is never slowed down by it. `git.enabled: false` turns all of it off.
 | **Inline blame** | after the end of the caret line: `Marcin, 3 days ago · Fix things` (author, when, commit subject); lines you changed but did not commit show `You · not committed yet`. It appears when you stop typing and only in the active tab. *Git: Toggle Inline Blame* switches it for the window; `git.blame_inline` is the default |
 | Stage / unstage / discard the change at the caret | **Ctrl+K, Ctrl+S** stage hunk, **Ctrl+K, Ctrl+Shift+S** unstage hunk, **Ctrl+K, Ctrl+Z** discard hunk (asks first). Hunks come from the *saved* file — save first |
 | Whole file | *Git: Stage File*, *Unstage File*, *Discard File Changes…* (Git menu / palette) |
-| Diff | *Git: Diff File* opens the unified diff of the saved file (index → file) in a read-only tab; *Git: Diff File (Staged)* shows what is staged (last commit → index) |
-
-![A diff tab opened by Git: Diff File: added lines in green, removed lines in red, hunk headers with the enclosing class](images/git-diff.png)
+| Diff | *Git: Diff File* opens the [diff view](#diff-view) of the saved file (index → file) with the cursor on the caret's line; *Git: Diff File (Staged)* shows what is staged (last commit → index) |
+| A line's commit | *Diff: Show Commit Diff of This Line* — what the commit of the caret line (blame) changed in this file |
+| Compare with a branch | *Diff: Compare File with Branch…* — pick a branch: what the current branch changed in this file since it left that branch (like a pull request: from the merge base) |
 
 ## File tree
 
@@ -49,7 +49,9 @@ stacked as a tab.
   are in the right-click menu; **Space** stages (unstages in *Staged Changes*), **Delete**
   discards. Discarding always asks; deleting an untracked file needs an explicit
   confirmation.
-- **Enter** / double-click opens the file at that hunk / line; *Diff* opens the diff tab.
+- **Enter** / double-click on a **file** opens its [diff view](#diff-view); on a hunk or a
+  line it opens the file there (*Open File* in the right-click menu opens any file). *Diff*
+  opens the diff view too.
 - **Commit box**: type the message (several lines are fine) and press **Ctrl+Enter** or
   *Commit*. **Amend** replaces the last commit and fills in its message. If a hook (for
   example `pre-commit`) rejects the commit, its full output appears under the button.
@@ -58,6 +60,65 @@ The status refreshes by itself after saves, after every git command the editor r
 files change in the project, when you come back to the window, and every few seconds while
 the window is active (`git.status_poll_seconds`) — so a commit made in a terminal shows up
 too.
+
+## Diff view
+
+A diff opens in its own tab, **DIFF: a.py** (`(staged)`, `(abc1234)` for a commit,
+`(main…feature)` for a branch compare; the tab's tooltip says what is compared). It shows
+the **whole file** like GitHub / GitLab do: unchanged lines with both line numbers, removed
+lines in red, added lines in green, the changed **words** inside a changed line highlighted,
+and the file's **syntax colours** (the editor's own, with your theme). Opening the same diff
+again selects its tab; it refreshes by itself when the file is saved or the repository
+changes (a stage, a commit, a checkout). When nothing is changed any more it says *No
+changes* — the tab stays until you close it (**Ctrl+W** or the tab's ×). Diff tabs are not
+reopened with the session.
+
+- **Unified / Split**: one column (removed above added) or side by side (old file left, new
+  file right) — the switch in the tab's top bar or *Diff: Toggle Layout*; `diff.layout` is
+  where new tabs start. Shift + mouse wheel scrolls a long line sideways.
+- **Ignore whitespace**: the checkbox in the top bar or *Diff: Toggle Ignore Whitespace*
+  hides changes that only touch spaces, tabs or line endings (`diff.ignore_whitespace` for
+  new tabs). Single lines and hunks cannot be staged while it is on (whole files can).
+- **Staging lines and hunks**: click a line number to select it, Shift+click or drag in the
+  number gutter for more lines; a small bar offers *Stage / Unstage / Discard lines* and
+  *Copy*. Every hunk has its own *Stage hunk* / *Discard hunk* buttons (*Unstage hunk* in a
+  staged diff) and the top bar has *Stage / Unstage / Discard file*. Right-click a line for
+  the same actions, *Open in Editor* and *Copy*. Discarding always asks first; an untracked
+  file is staged or deleted as a whole. Binary files, renamed files and mode changes are
+  staged as a whole too.
+- **Open in Editor**: double-click a line, **Enter** or **F12** — the file opens at that line
+  (a removed line goes to the nearest line of the new version; a deleted file's old version
+  opens read-only).
+- **Diff as Text**: *Diff: Show as Text* opens the classic unified diff in a read-only text
+  tab (to copy or save it as a patch).
+- Very large files (more than `diff.max_lines` lines on a side) show only the changed parts,
+  without syntax colours.
+
+**Keys** while the diff has the keyboard focus:
+
+| Key | |
+|---|---|
+| ↑ ↓ PgUp PgDn Home End | move the cursor line; with **Shift** select lines |
+| **Alt+F5** / **Alt+Shift+F5**, or `]` / `[` | next / previous change (the status bar says *Change 3 of 7*) |
+| **Ctrl+K, Ctrl+S** or `s` | stage the selected lines, else the hunk at the cursor |
+| **Ctrl+K, Ctrl+Shift+S** or `u` | unstage them (a staged diff) |
+| **Ctrl+K, Ctrl+Z** or `x` | discard them (asks first) |
+| **F12** or **Enter** | open the file in the editor at the cursor line |
+| **Escape** | clear the selection |
+| **Ctrl+C** | copy the selected text, else the selected lines (without line numbers) |
+
+Every other editor shortcut (Ctrl+Shift+P, Ctrl+Tab, Ctrl+W …) works in the diff too.
+
+**Without the diff view** — `diff.web_view: false`, or no web view engine (WebView2 on
+Windows, WebKitGTK on Linux) — diffs open as unified diff text in a read-only tab, like
+before 0.6.0.
+
+![A diff tab opened by Git: Diff File as text: added lines in green, removed lines in red, hunk headers with the enclosing class](images/git-diff.png)
+
+Colours: the theme keys `diff_added_background`, `diff_removed_background`,
+`diff_added_word`, `diff_removed_word`, `diff_filler` (the empty side of a split line) and
+`diff_hunk_background`; a theme without them gets colours made from `git_added` /
+`git_deleted`.
 
 ## Branches and remotes
 
@@ -160,8 +221,10 @@ All under `git` (see the [settings reference](reference/settings.md)): `enabled`
 `gutter`, `blame_inline`, `fetch_interval_minutes`, `status_debounce_ms`,
 `status_poll_seconds`, `stage_resolved_on_save`, `command_log_size`,
 `trust_wsl_repositories`, `wsl_mode`.
+The diff view: `diff.web_view`, `diff.layout`, `diff.ignore_whitespace`, `diff.word_diff`,
+`diff.max_lines`.
 
 ## Not yet (later milestones)
 
-History / log view, stash, tags, rebase / cherry-pick, a 3-way merge view and per-word diffs
+History / log view, stash, tags, rebase / cherry-pick and a 3-way merge view
 are not part of the editor yet. Submodules are shown but not managed.

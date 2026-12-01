@@ -9,6 +9,29 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Diff view.** Diffs open in a tab of their own, **DIFF: a.py**, that shows the whole
+  file the way GitHub / GitLab do: unified or side by side (*Diff: Toggle Layout*,
+  `diff.toggle_layout`), the changed words inside changed lines, the file's syntax colours
+  (the editor's own lexers and theme), *Ignore whitespace* (`diff.toggle_ignore_whitespace`).
+  Select lines in the number gutter and **stage, unstage or discard just those lines** —
+  or a hunk, or the whole file; double-click a line (or **F12**) to open the file there.
+  While a diff has the focus: **Alt+F5** / **Alt+Shift+F5** next / previous change,
+  **Ctrl+K Ctrl+S** / **Ctrl+K Ctrl+Shift+S** / **Ctrl+K Ctrl+Z** stage / unstage /
+  discard the selection (the hunk at the cursor without one). The tab follows the
+  repository and saves of the file. New commands `diff.toggle_layout`,
+  `diff.toggle_ignore_whitespace`, `diff.next_change`, `diff.prev_change`,
+  `diff.next_comment`, `diff.prev_comment`, `diff.stage_selection`,
+  `diff.unstage_selection`, `diff.discard_selection`, `diff.open_in_editor`, `diff.as_text`
+  (**Diff: Show as Text** — the unified text form), `diff.refresh`,
+  `diff.compare_with_branch` (**Diff: Compare File with Branch…** — what the current branch
+  changed in the file since it left a branch) and `diff.show_commit_file` (**Diff: Show
+  Commit Diff of This Line** — the commit of the blame line at the caret). New settings
+  `diff.web_view`, `diff.layout`, `diff.ignore_whitespace`, `diff.word_diff`,
+  `diff.max_lines`; new context key `diff_focus`; new theme keys
+  `diff_added_background`, `diff_removed_background`, `diff_added_word`,
+  `diff_removed_word`, `diff_filler`, `diff_hunk_background` (optional
+  `diff_added_gutter`, `diff_removed_gutter`, `diff_selection`; derived from `git_added` /
+  `git_deleted` when a theme lacks them).
 - **`u3k` terminal command**: `u3k .`, `u3k file.py`, `u3k some/folder` open files and
   folders in a new editor window from PowerShell, cmd, bash or zsh (relative paths from the
   terminal's folder; the prompt returns at once). The Windows installer has a new task
@@ -18,6 +41,16 @@ minor versions may still change settings, commands and the plugin API.
   in PATH**) and `app.uninstall_shell_command` (**Application: Uninstall 'u3k' Command from
   PATH**) write / remove the launcher (`%LOCALAPPDATA%\Untitled3000\bin` on the user PATH,
   or `~/.local/bin/u3k`). The Python package also installs a `u3k` script.
+
+### Changed
+- **Git: Diff File** (`git.diff_file`) and **Git: Diff File (Staged)**
+  (`git.diff_file_staged`) keep their ids but open the new diff view instead of a text tab
+  with the unified diff; *Diff File* puts the cursor on the caret's line. Enter /
+  double-click on a file in the Changes pane opens its diff now (on a hunk or line: the file,
+  as before; *Open File* in its menu). With `diff.web_view: false`, or without a web view
+  engine, the text tabs open as before; *Diff: Show as Text* gives the text form of any
+  diff.
+- *File: Close* (**Ctrl+W**) also closes a diff tab or the documentation viewer.
 
 ### Security
 - **Trusted folders.** A folder's `.untitled/project.json` could name a program (for

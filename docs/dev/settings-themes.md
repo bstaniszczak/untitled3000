@@ -128,7 +128,12 @@ both themes. Keys whose code fallbacks are tuned for dark backgrounds (`review_*
 - `ui` keys used today: background, foreground, caret, selection, selection_inactive,
   selection_foreground (optional), additional_selection, line_highlight, gutter_*, fold_*, indent_guide, whitespace, brace_*, ruler, chrome_*,
   tab_*, palette_*, status_*, minimap_viewport, find_highlight, tree_ignored (ignored entries
-  in the Files tree), sidebar_* (optional). Missing
+  in the Files tree), sidebar_* (optional), diff_* (the diff view: `diff_added_background`,
+  `diff_removed_background`, `diff_added_word`, `diff_removed_word`, `diff_filler`,
+  `diff_hunk_background`; optional `diff_added_gutter`, `diff_removed_gutter`,
+  `diff_selection` — sent to the page as `--diff-*` CSS variables, derived from `git_added` /
+  `git_deleted` over `background` when missing: `core/diffview.diff_theme_vars`,
+  [diffview](diffview.md#commands-keys-settings-context-theme)). Missing
   keys fall back to `background`/`foreground` where sensible (`Theme.color(key, fallback)`).
 - Selections (`ui/editor/styling.apply_selection_colours`): `selection` /
   `additional_selection` while the editor has the focus, `selection_inactive` for all of them

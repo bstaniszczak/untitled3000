@@ -1,7 +1,9 @@
 # Web views
 
-The editor shows HTML in three places: the Markdown preview ([markdown-preview](markdown-preview.md)),
-the terminal ([terminal](terminal.md)) and **plugin pages** — a plugin's own HTML / JS UI in a
+The editor shows HTML in four places: the Markdown preview ([markdown-preview](markdown-preview.md)),
+the terminal ([terminal](terminal.md)), the **diff view** ([diffview](diffview.md): the editor's
+own page `data/webview/diff/` served like a plugin page by a `WebPage` in a `DiffTab`, host label
+`diff`) and **plugin pages** — a plugin's own HTML / JS UI in a
 dockable pane or a modal dialog (Plugin API 1.2.0, [plugins → Web views](plugins.md#web-views-api-120))
 or as the preview of a tab ([plugins → Preview providers](plugins.md#preview-providers-and-tab-toolbars-api-120)).
 All of them host a `wx.html2.WebView`: WebView2 (Edge) on Windows, WebKitGTK on Linux,
@@ -16,6 +18,7 @@ ui/webview/assets.py     AssetSite / make_handler: a plugin's web/ folder over a
 ui/webview/page.py       WebPage: one plugin page + the u3k.js bridge (panes, dialogs, tabs)
 ui/plugins/web.py        PaneSurface, DialogSurface, WebPanes: the plugin API on top
 ui/plugins/previews.py   a tab's preview page (preview providers), PreviewSurface
+ui/diffview/tab.py       DiffTab: the diff page (data/webview/diff) in a notebook tab
 core/webview.py          the pure rules: paths, MIME, origins, CSP, envelope, theme, keys
 data/webview/u3k.js      the page side of the bridge (window.u3k)
 platform/webview.py      native calls: scripts without eval(), WebKitGTK scheme security
