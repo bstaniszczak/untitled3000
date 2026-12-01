@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import itertools
 import json
 import sys
 import threading
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -19,7 +21,12 @@ from untitled3000.services.search import (
     SearchSummary,
     find_in_files,
 )
-from untitled3000.services.search.model import MAX_PREVIEW_CHARS, normalize_globs
+from untitled3000.services.search.model import (
+    MAX_PREVIEW_CHARS,
+    char_offsets,
+    make_line,
+    normalize_globs,
+)
 from untitled3000.services.search.rg import RgJsonParser, rg_search_argv
 
 
@@ -350,3 +357,58 @@ def test_rg_argv_order_and_flags(tmp_path: Path) -> None:
 
 def test_normalize_globs() -> None:
     assert normalize_globs([" src/ ", "", "a\\b", "*.py"]) == ("src/**", "a/b", "*.py")
+
+
+# -- byte ↔ char offsets (one pass) ----------------------------------------------------------
+
+
+def test_char_offsets_match_decoding_each_prefix() -> None:
+    import random
+
+    rnd = random.Random(3)
+    pieces = ["a", " ", "ż", "€", "𝄞", "\t"]
+    for _ in range(200):
+        text = "".join(rnd.choice(pieces) for _ in range(rnd.randint(0, 30)))
+        raw = text.encode()
+        offsets = [rnd.randint(0, len(raw) + 2) for _ in range(rnd.randint(0, 8))]
+        want = {b: len(raw[:b].decode("utf-8", "replace")) for b in offsets}
+        assert char_offsets(raw, offsets) == want, (text, offsets)  # mid-character included
+        chars = [rnd.randint(0, len(text)) for _ in range(6)]
+        spans = sorted((min(a, b), max(a, b)) for a, b in itertools.pairwise(chars))
+        lm = make_line("r", "f", 1, text, spans)
+        assert [(s.byte_start, s.byte_end) for s in lm.submatches] == [
+            (len(text[:s].encode()), len(text[:e].encode())) for s, e in spans
+        ]
+    raw = "zó ąy".encode("cp1250")
+    assert char_offsets(raw, [3, 5], "cp1250") == {3: 3, 5: 5}
+
+
+def _minified(chars: int) -> bytes:
+    text = "ż" + "ab," * (chars // 3)
+    start = len("ż".encode())
+    subs = [
+        {"match": {"text": "b"}, "start": p + 1, "end": p + 2}
+        for p in range(start, len(text.encode()) - 2, 3)
+    ]
+    return _msg(
+        "match",
+        {
+            "path": {"text": "min.js"},
+            "lines": {"text": text + "\n"},
+            "line_number": 1,
+            "submatches": subs,
+        },
+    )
+
+
+def test_speed_long_line_with_many_matches(tmp_path: Path) -> None:
+    # a minified file: one 400 kB line, one non-ASCII character, 133 333 matches (took 45 s)
+    p = RgJsonParser(SearchScope.for_root(tmp_path), SearchQuery("b"))
+    line = _minified(400_000)
+    t0 = time.perf_counter()
+    lm = p.feed(line)
+    elapsed = time.perf_counter() - t0
+    assert lm is not None and len(lm.submatches) == 133_333
+    last = lm.submatches[-1]
+    assert (last.start, last.byte_start) == (1 + 3 * 133_332 + 1, 2 + 3 * 133_332 + 1)
+    assert elapsed < 3.0, f"{elapsed:.2f} s"

@@ -79,6 +79,10 @@ minor versions may still change settings, commands and the plugin API.
   undoing Replace All took seconds for a few thousand replacements (10 000: about 10 s,
   100 000: minutes with a frozen window); this part now takes milliseconds. An edit at more than 1000
   places undoes to a single caret instead of a selection at every place.
+- **Find in Files on minified files.** A long line with many matches and one non-ASCII
+  character (a minified script) took seconds to minutes to process (400 kB with 133 000
+  matches: 45 s), and meanwhile language servers, git and the other background work
+  stood still; now about a second.
 
 ## [0.5.0] - 2026-12-01
 
