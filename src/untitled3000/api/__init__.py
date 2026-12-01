@@ -74,6 +74,20 @@ from untitled3000.api.backend import (
 from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
 
+# -- API 1.3: debugging
+from .debug import (
+    Debug,
+    DebugError,
+    DebugSession,
+    DebugSessionState,
+    EvalContext,
+    EvalResult,
+    Scope,
+    StackFrame,
+    StoppedEvent,
+    Variable,
+)
+
 # -- API 1.3: diagnostics
 from .diagnostics import Diagnostic, DiagnosticCollection, DiagnosticSeverity
 
@@ -140,12 +154,18 @@ __all__ = [
     "CommandKind",
     "Commands",
     "ContextValue",
+    "Debug",
+    "DebugError",
+    "DebugSession",
+    "DebugSessionState",
     "DefinitionProvider",
     "Diagnostic",
     "DiagnosticCollection",
     "DiagnosticSeverity",
     "Disposable",
     "Environment",
+    "EvalContext",
+    "EvalResult",
     "Event",
     "EventName",
     "Events",
@@ -178,12 +198,15 @@ __all__ = [
     "RegionStyle",
     "SaveParticipant",
     "SaveReason",
+    "Scope",
     "ScrollAt",
     "Secrets",
     "SecretsError",
     "SettingScope",
     "Settings",
+    "StackFrame",
     "StatusField",
+    "StoppedEvent",
     "Storage",
     "Subscriptions",
     "TabGroup",
@@ -196,6 +219,7 @@ __all__ = [
     "ToolbarItem",
     "ToolbarLabel",
     "ToolbarToggle",
+    "Variable",
     "View",
     "WebDialog",
     "WebSurface",
@@ -1381,6 +1405,16 @@ class PluginContext(abc.ABC):
         * Diagnostics of different collections (and plugins) for one file are shown
           together; each collection replaces only its own.
         """
+
+    # -- API 1.3: debugging
+    @property
+    @abc.abstractmethod
+    def debug(self) -> Debug:
+        """The editor's **debugger**: start a program under it (:meth:`Debug.start`, shown
+        in the Debug UI like the user's sessions), follow any session (:attr:`Debug.sessions`,
+        :meth:`Debug.on_session_started`) and look into a stopped one
+        (:meth:`DebugSession.on_stopped`, :meth:`DebugSession.evaluate`). See
+        :class:`Debug`; added in API 1.3.0."""
 
     # -- API 1.3: file watching
     @abc.abstractmethod
