@@ -147,6 +147,10 @@ minor versions may still change settings, commands and the plugin API.
   lands; `"cc ${file}"` and `"cc \"${file}\""` both still work; a value cmd.exe cannot
   carry, one with a double quote or a line break, stops the start with a message — use the
   list form `["cc", "${file}"]`).
+- **The plugin list shows a repository's real host.** A plugin URL such as
+  `https://github.com:@evil.example/a/b` (the host is `evil.example`) was shown as a GitHub
+  repository; it is now shown as `evil.example/a/b`, and user names / passwords in a URL are
+  no longer shown.
 
 ### Fixed
 - **Regular expressions work on files with Windows line ends (CRLF).** `foo  $`,

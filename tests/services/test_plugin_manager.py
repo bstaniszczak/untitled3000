@@ -286,6 +286,24 @@ def test_url_helpers() -> None:
     assert pm.hosted_repo("https://github.com/me/repo.git") == ("github.com", "me/repo")
     assert pm.hosted_repo("git@gitlab.com:group/sub/proj.git") == ("gitlab.com", "group/sub/proj")
     assert pm.hosted_repo("https://example.com/me/repo") is None
+    assert pm.hosted_repo("ssh://git@github.com/me/repo.js.git") == ("github.com", "me/repo.js")
+
+
+def test_url_with_user_info_is_not_taken_for_github() -> None:
+    from untitled3000.core.plugin_source import repo_label
+
+    # the host is evil.example: "github.com:" is the user name
+    for url in (
+        "https://github.com:@evil.example/a/b",
+        "https://github.com@evil.example/a/b",
+        "https://github.com/../b",
+        "https://github.com/a/.git",
+    ):
+        assert pm.hosted_repo(url) is None, url
+        assert pm.archive_url(url, "v1.0.0", "tag") is None
+    assert repo_label("https://github.com:@evil.example/a/b") == "evil.example/a/b"
+    assert repo_label("https://user:pw@example.com:8080/x/y.git") == "example.com:8080/x/y"
+    assert repo_label("https://github.com/me/repo.git") == "github.com/me/repo"
     assert (
         pm.archive_url("https://github.com/me/repo", "v1.0.0", "tag")
         == "https://github.com/me/repo/archive/refs/tags/v1.0.0.zip"
