@@ -890,6 +890,7 @@ class PluginRuntime(api.PluginContext):
         debounce_ms: int = 300,
         content: str | None = None,
         applies: api.PreviewCondition | None = None,
+        preview_only: Sequence[str] | None = None,
     ) -> api.PreviewProvider:
         from untitled3000.ui.plugins.previews import ProviderHandle, make_provider
 
@@ -908,6 +909,7 @@ class PluginRuntime(api.PluginContext):
             debounce_ms=debounce_ms,
             content=content,
             applies=applies,
+            preview_only=preview_only,
         )
         handle = ProviderHandle(provider, self.host.app.previews.add(provider))
         self.subscriptions.add(handle)

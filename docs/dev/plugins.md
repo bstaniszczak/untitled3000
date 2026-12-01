@@ -885,6 +885,48 @@ ctx.preview_provider(
   disposed of; the tab keeps its layout for when it comes back); *View: Toggle Preview*
   in a tab where nothing applies says *No preview for this tab*, as before.
 
+**Preview-only tabs** — files your preview *is* the tab of: a waveform dump, a binary
+model, a database file. Such a file is never read into the editor (any size, binary
+too):
+
+```python
+class Waves(api.PreviewSession):
+    def __init__(self, view: api.View, surface: api.WebSurface) -> None:
+        self.surface = surface
+        self.load(view)
+
+    def load(self, view: api.View) -> None:
+        path = view.path                               # view.text() is "" here
+        ctx.run_async(lambda: parse_vcd(path),         # read it off the GUI thread
+                      on_done=lambda model: self.surface.post({"model": model}))
+
+    def file_changed(self, view: api.View) -> None:    # rewritten by the simulator
+        self.load(view)
+
+
+ctx.preview_provider("waves", title="Waves", preview_only=["*.vcd", "*.fst"],
+                     factory=Waves)
+```
+
+- `preview_only`: globs, as `globs`. Opening a matching file (*File: Open*, the sidebar,
+  Goto Anything, `window.open_file`) gives a tab with your preview alone — no editor, no
+  bar; it has the file's title and path, its place in the session, *Reveal in Sidebar*,
+  closes as usual, is never dirty and never saved (*Save* does nothing). The layout
+  commands do nothing there; `PreviewProvider.state(view).preview_only` is true and
+  `hide` returns False.
+- `PreviewSession.file_changed(view)` — the file changed on disk (or *File: Reload* ran):
+  read it again. A preview-only tab gets no `text_changed`, `saved` or `caret_moved`.
+- *File: Reopen as Text* (`file.reopen_as_text`) puts the file into the editor instead,
+  in the same place; your provider then applies to it as to any tab its selectors match
+  (the `preview_only` files included). With `preview_only` and neither `syntaxes` nor
+  `globs` your provider applies only to those files. Content conditions are not checked
+  for them.
+- The session remembers a preview-only tab (`"preview_only": "<plugin>.<id>"`): restored
+  while your plugin is not running yet (or after it was uninstalled), the tab says which
+  plugin shows it, offers *Open as Text*, and shows the preview as soon as your provider
+  is registered. A file opened *before* your plugin runs is opened as text — activate on
+  `on_startup` when files may be opened right at startup.
+
 ### Per-tab state (API 1.2.0)
 
 Remember something **per tab** — the connection a SQL console runs against, a Vim mark —

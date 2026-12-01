@@ -37,6 +37,23 @@ minor versions may still change settings, commands and the plugin API.
   tab opens, after each save and 500 ms after the last edit. `PreviewCondition =
   Callable[[View], bool]`. *View: Choose Preview…* lists only the previews whose
   conditions hold.
+- **Preview-only tabs**: a plugin can show some files only as its preview (a waveform, a
+  model, a binary file) — the file is never loaded into the editor, however big; the tab
+  keeps its title, path, place in the session and *Reveal in Sidebar*, is never modified
+  or saved. **File: Reopen as Text** (`file.reopen_as_text`) opens such a file in the
+  editor instead; a tab whose plugin is not running says so and offers *Open as Text*.
+- **Plugin API 1.3.0 — preview-only tabs** (additive):
+  `PluginContext.preview_provider(..., preview_only: Sequence[str] | None = None)` —
+  globs (as `globs`) of files opened as this provider's preview alone (`view.text()` is
+  `""`, `view.path` the file; the layout commands do nothing; `PreviewProvider.hide`
+  returns False); with neither `syntaxes` nor `globs` the provider applies to those files
+  only. `PreviewSession.file_changed(view: View)` — a preview-only tab's file changed on
+  disk or was reloaded. `PreviewLayoutState.preview_only` is true for such tabs.
+
+### Changed
+- Session format: a tab in `session.json` may carry `"preview_only": "<plugin>.<provider
+  id>"` (a preview-only tab; written only for those, older sessions read as before, older
+  editors open the file as text).
 
 ### Fixed
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was

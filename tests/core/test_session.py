@@ -426,3 +426,15 @@ def test_unchanged_history_is_not_rewritten(tmp_path: Path) -> None:
     undo.write_bytes(b"marker")
     store.save(s, {"b2": (text, TextFormat())}, {"b2": snap})
     assert undo.read_bytes() == b"marker"
+
+
+def test_view_state_preview_only_round_trips_and_is_optional() -> None:
+    state = ViewState(path=Path("/w/dump.vcd"), preview_only="vcdview.wave")
+    raw = state.to_json()
+    assert raw["preview_only"] == "vcdview.wave"
+    assert ViewState.from_json(raw).preview_only == "vcdview.wave"
+    plain = ViewState(path=Path("/w/a.py")).to_json()
+    assert "preview_only" not in plain  # older files stay as they were
+    assert ViewState.from_json(plain).preview_only is None
+    for bad in (3, "", "Bad Key", "x" * 300):
+        assert ViewState.from_json({**raw, "preview_only": bad}).preview_only is None

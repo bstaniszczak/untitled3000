@@ -128,6 +128,11 @@ class PreviewSession:
         :meth:`PreviewProvider.hide`; not for a drag of the divider. Called after
         ``shown`` / ``hidden``. Added in API 1.3.0."""
 
+    def file_changed(self, view: View) -> None:
+        """A preview-only tab's file changed on disk (or *File: Reload* ran in it): read
+        it again. Ordinary tabs reload their text and get :meth:`text_changed`. Added in
+        API 1.3.0."""
+
     def dispose(self) -> None:
         """The tab closed, the user chose another preview, or your plugin stopped."""
 

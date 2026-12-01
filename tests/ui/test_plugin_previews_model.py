@@ -234,6 +234,31 @@ def test_content_condition_reads_the_start_of_the_text(plugin: Path) -> None:
         assert len(failed) == 1  # logged once
 
 
+def test_preview_only_files_and_what_the_provider_applies_to(plugin: Path) -> None:
+    host = FakeHost()
+    reg: PreviewRegistry = host.app.previews
+    rt = runtime(host, plugin)
+    with pytest.raises(TypeError, match="preview_only"):
+        rt.preview_provider("w", title="W", preview_only="*.vcd", **_OK)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="preview_only"):
+        rt.preview_provider("w", title="W", preview_only=[], **_OK)
+    rt.preview_provider("wave", title="Waves", preview_only=["*.vcd", "*.fst"], **_OK)
+    rt.preview_provider("both", title="Both", globs=["*.txt"], preview_only=["*.bin"], **_OK)
+    vcd = Path("/p/dump.vcd")
+    assert reg.preview_only_for(vcd, None) == "previewdemo.wave"
+    assert reg.preview_only_for(Path("/p/x.bin"), None) == "previewdemo.both"
+    assert reg.preview_only_for(Path("/p/a.txt"), None) is None  # an ordinary match
+    assert reg.preview_only_for(Path("/p/a.py"), None) is None
+    # no selectors of its own: only its preview-only files (opened as text too)
+    found = reg.matching(syntax="plain", path=vcd, root=None)
+    assert [p.key for p in found] == ["previewdemo.wave"]
+    assert reg.matching(syntax="plain", path=Path("/p/a.py"), root=None) == []
+    keys = [p.key for p in reg.matching(syntax="plain", path=Path("/p/a.txt"), root=None)]
+    assert keys == ["previewdemo.both"]
+    rt.dispose()  # its plugin stops: the files open as text again
+    assert reg.preview_only_for(vcd, None) is None
+
+
 def test_saves_reach_the_tabs_once_a_plugin_provides(plugin: Path) -> None:
     host = FakeHost()
     controller = FakeController()
@@ -276,11 +301,13 @@ class FakePreviews:
             "preview_only": False,
         }
 
-    def plugin_show(self, layout: Any) -> None:
+    def plugin_show(self, layout: Any) -> bool:
         self.calls.append(("show", layout))
+        return True
 
-    def plugin_hide(self) -> None:
+    def plugin_hide(self) -> bool:
         self.calls.append(("hide", None))
+        return True
 
 
 def test_provider_handle_reads_and_changes_its_tabs_only(plugin: Path) -> None:

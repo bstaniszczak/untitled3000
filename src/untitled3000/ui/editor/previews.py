@@ -18,7 +18,11 @@ or below the editor, implemented once for every provider:
 * **content conditions** (API 1.3.0): a provider that also looks at the text
   (``PreviewProvider.conditional``) is asked once and the answer kept, then asked again
   ``CONTENT_DELAY_MS`` after the last edit and after each save — only while its selectors
-  match the tab; the bar comes and goes with the answer.
+  match the tab; the bar comes and goes with the answer;
+* **preview-only tabs** (API 1.3.0, ``buffer.preview_only``): the file was never read into
+  the (hidden, read-only) editor; the splitter shows the provider's content alone, no bar,
+  and the layout commands do nothing. While the provider is not there (its plugin not
+  running yet, or gone) the tab says so and offers *Open as Text*.
 
 The transitions themselves are pure (``core/previews.py``).
 """
@@ -41,6 +45,7 @@ from untitled3000.core.previews import (
     effective_layout,
     hide,
     layout_info,
+    only_parts,
     parse_state,
     parts,
     sash_position,
@@ -235,6 +240,42 @@ class PreviewBar(wx.Panel):
 MarkdownBar = PreviewBar  # the old name
 
 
+class _NoPreview(wx.Panel):
+    """A preview-only tab whose provider is not there: what to do instead."""
+
+    def __init__(self, page: EditorPage) -> None:
+        super().__init__(page.splitter)
+        self.page = page
+        self.text = wx.StaticText(self, label="", style=wx.ALIGN_CENTRE_HORIZONTAL)
+        self.button = wx.Button(self, label="Open as Text")
+        self.button.Bind(wx.EVT_BUTTON, self._on_open)
+        s = wx.BoxSizer(wx.VERTICAL)
+        s.AddStretchSpacer()
+        s.Add(self.text, 0, wx.ALIGN_CENTER | wx.ALL, 12)
+        s.Add(self.button, 0, wx.ALIGN_CENTER)
+        s.AddStretchSpacer(2)
+        self.SetSizer(s)
+
+    def set_key(self, key: str) -> None:
+        path = self.page.view.buffer.path
+        name = path.name if path is not None else "This file"
+        plugin = key.partition(".")[0]
+        self.text.SetLabel(
+            f"{name} is shown by a preview of the plugin {plugin!r} ({key}),\nwhich is not running."
+        )
+        self.Layout()
+
+    def apply_theme(self, theme: Theme) -> None:
+        self.SetBackgroundColour(colour(theme.color("background")))
+        self.text.SetForegroundColour(colour(theme.color("foreground")))
+        self.Refresh()
+
+    def _on_open(self, _evt: wx.CommandEvent) -> None:
+        frame = self.page.frame
+        if frame is not None:
+            frame.reopen_as_text(self.page.view)
+
+
 class PagePreview:
     """The preview of one tab (module doc)."""
 
@@ -257,6 +298,7 @@ class PagePreview:
         self._conditional = False
         self._cond_version = page.view.change_counter
         self._recheck_timer: Cancellable | None = None
+        self._missing: _NoPreview | None = None  # a preview-only tab without its provider
         page.splitter.Bind(wx.EVT_SPLITTER_SASH_POS_CHANGED, self._on_sash)
 
     # -- the registry -----------------------------------------------------------------------
@@ -268,6 +310,11 @@ class PagePreview:
     def alive(self) -> bool:
         return not self._disposed and bool(self.page)
 
+    @property
+    def only(self) -> bool:
+        """A preview-only tab (API 1.3.0)."""
+        return self.page.view.buffer.preview_only is not None
+
     def _settings(self) -> Any:
         frame = self.page.frame
         return frame.app.settings if frame is not None else None
@@ -278,6 +325,9 @@ class PagePreview:
         if reg is None or not self.page:
             return []
         view = self.page.view
+        if self.only:
+            own = reg.get(view.buffer.preview_only)
+            return [own] if own is not None else []
         return reg.matching(
             syntax=view.buffer.syntax,
             path=view.buffer.path,
@@ -325,6 +375,11 @@ class PagePreview:
             self._detach = reg.attach(self)
         view = self.page.view
         frame = self.page.frame
+        if self.only:  # its own provider, whatever else applies
+            own = reg.get(view.buffer.preview_only)
+            if own is not self.provider or (own is None and self._missing is None):
+                self._set_provider(own)
+            return
         self._conditional = False  # set again by _accept when a provider asks
         provider = reg.choose(
             syntax=view.buffer.syntax,
@@ -347,8 +402,12 @@ class PagePreview:
             if bar is not None and bar.IsShown():
                 bar.Hide()
                 self.page.Layout()
+            if self.only:
+                self._show_missing()
             return
         if bar is None:
+            if self.only:  # never show its empty editor, not even until the bar is there
+                self.page.view.Hide()
             if not self._bar_queued and self.page.frame is not None:
                 self._bar_queued = True
                 self.page.frame.app.dispatcher.post(self.ensure_bar)
@@ -423,7 +482,8 @@ class PagePreview:
         p = self.provider
         if p is None:
             return None
-        return {"provider": p.key, **layout_info(self.current(), p.mode, self._default())}
+        info = layout_info(self.current(), p.mode, self._default(), only=self.only)
+        return {"provider": p.key, **info}
 
     def _note_layout(self) -> None:
         """After a change: tell the content (the plugin's ``layout_changed``) when what
@@ -444,7 +504,7 @@ class PagePreview:
         """Show the editor or the preview (tabs layout), or both (split); ``always``
         providers: ``preview`` expands a collapsed one."""
         p = self.provider
-        if p is None:
+        if p is None or self.only:
             return
         self._set(show_state(self.current(), shown, layout=layout, mode=p.mode))
         self.ensure_bar()
@@ -454,6 +514,8 @@ class PagePreview:
         p = self.provider
         if p is None:
             return False
+        if self.only:  # the preview is the tab
+            return True
         self._set(toggle_preview(self.current(), p.mode, self._default()))
         self.ensure_bar()
         self.apply()
@@ -464,6 +526,8 @@ class PagePreview:
         p = self.provider
         if p is None:
             return False
+        if self.only:
+            return True
         new = toggle_layout(self.current(), p.mode, self._default())
         if new is None:
             return False
@@ -476,6 +540,8 @@ class PagePreview:
         p = self.provider
         if p is None:
             return False
+        if self.only:
+            return True
         self._set(toggle_panel(self.current(), p.mode, self._default()))
         self.ensure_bar()
         self.apply()
@@ -492,35 +558,42 @@ class PagePreview:
         self.show("preview")
         return True
 
-    def plugin_show(self, layout: Layout | None = None) -> None:
+    def plugin_show(self, layout: Layout | None = None) -> bool:
         """A plugin's ``PreviewProvider.show``: the preview shown (expanded), never the
         keyboard focus."""
         p = self.provider
         if p is None:
-            return
+            return False
+        if self.only:  # shown already: it is the tab
+            return True
         self._set(show_state(self.current(), "preview", layout=layout, mode=p.mode))
         self.ensure_bar()
         self.apply(focus=False)
+        return True
 
-    def plugin_hide(self) -> None:
-        """A plugin's ``PreviewProvider.hide``: back to the editor alone (collapsed)."""
+    def plugin_hide(self) -> bool:
+        """A plugin's ``PreviewProvider.hide``: back to the editor alone (collapsed);
+        False for a preview-only tab (no editor to go back to)."""
         p = self.provider
-        if p is None:
-            return
+        if p is None or self.only:
+            return False
         self._set(hide(self.current(), p.mode, self._default()))
         self.ensure_bar()
         self.apply(focus=False)
+        return True
 
     def focus_preview(self) -> None:
         """Show the preview (expanded) and put the keyboard focus into it."""
         p = self.provider
         if p is None:
+            if self._missing is not None and self._missing.IsShown():
+                self._missing.button.SetFocus()
             return
-        if not parts(self.current(), p.mode, self._default())[1]:
+        if not self.only and not parts(self.current(), p.mode, self._default())[1]:
             self.show("preview")
         if self.content is not None and not self.content.focus():
             bar = self.bar
-            if bar is not None:
+            if bar is not None and bar.IsShown():
                 bar.focus_target.SetFocus()
 
     # -- realising the state ------------------------------------------------------------------
@@ -540,8 +613,13 @@ class PagePreview:
             return
         state = self.current()
         layout = self.layout()
-        editor_on, preview_on = parts(state, p.mode, self._default())
+        if self.only:
+            editor_on, preview_on = only_parts()
+        else:
+            editor_on, preview_on = parts(state, p.mode, self._default())
         self.bar.update(p, state, layout)
+        if self.only and self.bar.IsShown():
+            self.bar.Hide()
         sp = page.splitter
         view = page.view
         if preview_on and self.content is None and not self._seen():
@@ -575,7 +653,7 @@ class PagePreview:
             if preview_on:
                 want = self._ensure_content().window
             if sp.IsSplit():
-                sp.Unsplit(view if want is not view else sp.GetWindow2())
+                sp.Unsplit(sp.GetWindow1() if want is sp.GetWindow2() else sp.GetWindow2())
             current = sp.GetWindow1()
             if current is not want:
                 sp.ReplaceWindow(current, want)
@@ -656,11 +734,35 @@ class PagePreview:
             current = sp.GetWindow1()
             sp.ReplaceWindow(current, view)
             current.Hide()
-        view.Show()
+        if self.only:
+            view.Hide()  # never shown: what goes there next replaces it
+        else:
+            view.Show()
         if content is not None:
             content.hidden()
             content.dispose()
         sp.UpdateSize()
+
+    def _show_missing(self) -> None:
+        """A preview-only tab without its provider: say so (and offer the text)."""
+        page = self.page
+        if not page:
+            return
+        if self._missing is None:
+            self._missing = _NoPreview(page)
+            if page._theme is not None:
+                self._missing.apply_theme(page._theme)
+        self._missing.set_key(page.view.buffer.preview_only or "")
+        sp = page.splitter
+        if sp.IsSplit():
+            sp.Unsplit(sp.GetWindow2())
+        current = sp.GetWindow1()
+        if current is not self._missing:
+            sp.ReplaceWindow(current, self._missing)
+            current.Hide()
+        self._missing.Show()
+        sp.UpdateSize()
+        page.Layout()
 
     def _on_sash(self, evt: wx.SplitterEvent) -> None:
         evt.Skip()
@@ -705,7 +807,14 @@ class PagePreview:
         if self._conditional:  # the text on disk is what the conditions are about now
             self._recheck()
 
+    def file_changed(self) -> None:
+        """A preview-only tab's file changed on disk (or was reloaded)."""
+        if self.content is not None:
+            self.content.file_changed()
+
     def apply_theme(self, theme: Theme) -> None:
+        if self._missing is not None:
+            self._missing.apply_theme(theme)
         if self.bar is not None:
             self.bar.apply_theme(theme)
         if self.content is not None:
@@ -717,9 +826,12 @@ class PagePreview:
         if self.provider is provider:
             self._drop_content()
             self.provider = None
+            self._last_info = None
             if self.bar is not None and self.page:
                 self.bar.Hide()
                 self.page.Layout()
+            if self.only:
+                self._show_missing()
 
     def dispose(self) -> None:
         """The tab is being destroyed."""

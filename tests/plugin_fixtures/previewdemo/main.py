@@ -9,6 +9,8 @@ only.
 * ``previewdemo.cad`` (API 1.3.0 content conditions) — ``*.py`` files that import
   ``democad`` near the top (``content``) and do not say ``nocad`` in their first line
   (``applies``).
+* ``previewdemo.wave`` (API 1.3.0 preview-only tabs) — ``*.wave`` files open as its
+  preview alone; the session reads the file itself and hears ``file_changed``.
 * the tab toolbar ``previewdemo.bar`` on both: a label, a choice, a Run button (enabled while
   the context key ``previewdemo.ready`` is true) and a toggle.
 
@@ -63,6 +65,10 @@ class Session(api.PreviewSession):
     def layout_changed(self, state: api.PreviewLayoutState) -> None:
         CALLS.append((f"{self.name}.layout_changed", state))
 
+    def file_changed(self, view: api.View) -> None:
+        path = view.path
+        CALLS.append((f"{self.name}.file_changed", path.read_text() if path else None))
+
     def dispose(self) -> None:
         CALLS.append((f"{self.name}.dispose", None))
 
@@ -97,6 +103,16 @@ def activate(ctx: api.PluginContext) -> None:
         content=r"^\s*(import|from)\s+democad\b",
         applies=not_opted_out,
         factory=lambda view, surface: Session("cad", view, surface),
+    )
+
+    def wave(view: api.View, surface: api.WebSurface) -> Session:
+        session = Session("wave", view, surface)
+        path = view.path
+        CALLS.append(("wave.read", path.read_text() if path else None))
+        return session
+
+    PROVIDERS["wave"] = ctx.preview_provider(
+        "wave", title="Waves", preview_only=["*.wave"], factory=wave
     )
 
     def connections(view: api.View) -> list[str]:

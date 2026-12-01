@@ -43,7 +43,7 @@ from untitled3000.core.previews import (
     head_text,
     valid_provider_id,
 )
-from untitled3000.core.providers import SLOW_SYNC_MS, make_selector
+from untitled3000.core.providers import SLOW_SYNC_MS, Selector, make_selector
 from untitled3000.ui.editor.preview_registry import PreviewContent, PreviewProvider
 from untitled3000.ui.plugins.web import _Base, check_entry, theme_payload
 
@@ -60,6 +60,7 @@ SESSION_METHODS = (
     "shown",
     "hidden",
     "layout_changed",  # API 1.3.0
+    "file_changed",  # API 1.3.0
     "dispose",
 )
 
@@ -145,6 +146,10 @@ class SessionDriver:
         if self.started and not self.disposed:
             self.call("layout_changed", info)
 
+    def file_changed(self) -> None:
+        if self.started and not self.disposed:
+            self.call("file_changed")
+
     def dispose(self) -> None:
         if self.disposed:
             return
@@ -175,6 +180,7 @@ class PluginPreviewProvider(PreviewProvider):
         debounce_ms: int,
         content: re.Pattern[str] | None = None,
         applies: Callable[..., Any] | None = None,
+        preview_only: Any = None,
     ) -> None:
         super().__init__(
             f"{rt.name}.{provider_id}",
@@ -183,6 +189,7 @@ class PluginPreviewProvider(PreviewProvider):
             placement=check_placement(placement),
             mode=check_mode(mode),
             plugin=rt.name,
+            only=_only_selector(preview_only),
         )
         self.rt = rt
         self.entry = entry
@@ -235,6 +242,16 @@ class PluginPreviewProvider(PreviewProvider):
         return PluginPreviewContent(self, page)
 
 
+def _only_selector(globs: Any) -> Selector | None:
+    """``preview_only=``: None, or globs as for ``globs``."""
+    if globs is None:
+        return None
+    try:
+        return make_selector(None, globs)
+    except (TypeError, ValueError) as e:
+        raise type(e)(f"preview_only: {e}") from None
+
+
 def make_provider(
     rt: PluginRuntime,
     provider_id: Any,
@@ -249,6 +266,7 @@ def make_provider(
     debounce_ms: Any,
     content: Any = None,
     applies: Any = None,
+    preview_only: Any = None,
 ) -> PluginPreviewProvider:
     """``ctx.preview_provider``'s arguments, checked (``TypeError`` / ``ValueError``)."""
     if not valid_provider_id(provider_id):
@@ -274,6 +292,7 @@ def make_provider(
         debounce_ms=check_debounce(debounce_ms),
         content=pattern,
         applies=applies,
+        preview_only=preview_only,
     )
 
 
@@ -308,15 +327,13 @@ class ProviderHandle(api.PreviewProvider):
         previews = self._previews(view)
         if previews is None:
             return False
-        previews.plugin_show(layout)
-        return True
+        return previews.plugin_show(layout)
 
     def hide(self, view: api.View) -> bool:
         previews = self._previews(view)
         if previews is None:
             return False
-        previews.plugin_hide()
-        return True
+        return previews.plugin_hide()
 
 
 # == one tab's preview ==========================================================================
@@ -384,7 +401,7 @@ class PluginPreviewContent(PreviewContent):
         ed = self.view
         if name == "layout_changed":
             args = (api.PreviewLayoutState(**extra[0]),)
-        elif name in ("text_changed", "saved", "caret_moved"):
+        elif name in ("text_changed", "saved", "caret_moved", "file_changed"):
             if not ed:
                 return
             args = (rt.view(ed),)
@@ -424,6 +441,9 @@ class PluginPreviewContent(PreviewContent):
 
     def layout_changed(self, info: dict[str, Any]) -> None:
         self.driver.layout_changed(info)
+
+    def file_changed(self) -> None:
+        self.driver.file_changed()
 
     def apply_theme(self, theme: Theme) -> None:
         if self.web and self.web.built:

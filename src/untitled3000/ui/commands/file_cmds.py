@@ -144,6 +144,22 @@ def reopen_with_encoding(ctx: CommandContext, encoding: str | None = None) -> No
     ctx.window.reload_view(view, encoding=encoding)
 
 
+@commands.command(
+    "file.reopen_as_text",
+    title="File: Reopen as Text",
+    is_enabled=lambda c: c.view is not None and c.view.buffer.preview_only is not None,
+)
+def reopen_as_text(ctx: CommandContext) -> None:
+    """Open a file that a plugin shows as a preview only (a waveform, a model …) in the
+    text editor instead, in the same tab position. Opening the file again later shows the
+    preview again."""
+    view = ctx.view
+    if view is None or view.buffer.preview_only is None:
+        ctx.window.set_status_message("This tab is not a preview-only tab")
+        return
+    ctx.window.reopen_as_text(view)
+
+
 @commands.command("file.set_line_endings", title="File: Set Line Endings…", kind="text")
 def set_line_endings(ctx: CommandContext, eol: str | None = None) -> None:
     """Convert all line endings in the buffer (marks it modified)."""

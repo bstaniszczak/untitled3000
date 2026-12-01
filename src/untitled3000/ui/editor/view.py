@@ -246,6 +246,10 @@ class EditorView(stc.StyledTextCtrl):
     def _on_set_focus(self, evt: wx.FocusEvent) -> None:
         evt.Skip()
         self.show_selection_active(True)
+        page = self.page
+        if self.buffer.preview_only is not None and page is not None:
+            # a preview-only tab (API 1.3.0): the hidden editor never keeps the keyboard
+            wx.CallAfter(lambda: page.previews.focus_preview() if page else None)
 
     def _on_kill_focus(self, evt: wx.FocusEvent) -> None:
         evt.Skip()

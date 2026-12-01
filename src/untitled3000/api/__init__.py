@@ -1085,6 +1085,7 @@ class PluginContext(abc.ABC):
         debounce_ms: int = 300,
         content: str | None = None,
         applies: PreviewCondition | None = None,
+        preview_only: Sequence[str] | None = None,
     ) -> PreviewProvider:
         """A **preview** of the tabs it applies to, shown next to the editor (``placement``
         ``"side"``) or below it (``"bottom"``) — like the editor's Markdown preview: a page
@@ -1119,6 +1120,20 @@ class PluginContext(abc.ABC):
           (logged once). They are checked when a tab is opened (or the provider is
           added), after each save and 500 ms after the last edit — never for a tab the
           selectors already rule out; the bar comes and goes with the answer.
+        * **Preview-only tabs** (API 1.3.0) — ``preview_only``: globs (as ``globs``) of
+          the files your preview *is* the tab of (a waveform, a binary model). Opening one
+          never reads it into the editor — any size, binary too: the tab shows your preview
+          alone, ``view.text()`` is ``""`` and ``view.path`` the file (read it yourself,
+          off the GUI thread with :meth:`run_async`); it keeps its title, path, session
+          entry, *Reveal in Sidebar* and closes as usual, is never dirty and never saved;
+          the layout commands do nothing there. :meth:`PreviewSession.file_changed` tells
+          you when the file changes on disk. *File: Reopen as Text* opens it in the editor
+          instead (your provider then applies to it as to any tab its selectors match —
+          the ``preview_only`` files included). With ``preview_only`` and neither
+          ``syntaxes`` nor ``globs`` the provider applies to those files only. Content
+          conditions are not checked for them. The session remembers such a tab: restored
+          while your plugin is not running yet, it waits for it; a file opened before your
+          plugin runs opens as text (activate ``on_startup`` to have it from the start).
         * Bad arguments raise ``TypeError`` / ``ValueError``.
         """
 
