@@ -9,10 +9,16 @@ Raw HTML is allowed (local, trusted content: ``<kbd>``, ``<details>``, ``<br>`` 
 GFM "disallowed raw HTML" tags plus a few document-level tags are neutralised (``<`` →
 ``&lt;``) and remote ``src``/``srcset`` attributes are renamed so nothing loads from the
 network. The shell's CSP (no inline scripts, no remote anything) is the second line.
+
+``RenderOptions(untrusted=True)`` is for text written by someone else (a pull request
+description): no raw HTML, links only to ``http`` / ``https`` / ``mailto``
+(``core.external_urls``; anything else stays plain text) and images are never loaded (their
+alt text and a link instead).
 """
 
 from __future__ import annotations
 
+import html as html_lib
 import re
 import threading
 import unicodedata
@@ -21,6 +27,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import escapeHtml
@@ -29,6 +36,7 @@ from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 
+from untitled3000.core.external_urls import is_external_url
 from untitled3000.core.markdown.highlight import fence_language, highlight_code
 
 MERMAID_LANG = "mermaid"
@@ -52,6 +60,9 @@ class RenderOptions:
     """YAML front matter: a small muted table (``key: value`` pairs, else raw) or hidden."""
     task_toggle: bool = False
     """Task-list checkboxes are clickable (``preview.js`` posts ``toggle_task``); else disabled."""
+    untrusted: bool = False
+    """Someone else's text (a pull request description): raw HTML escaped whatever ``html``
+    says, links only ``http`` / ``https`` / ``mailto`` (others stay text), no image loads."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,27 +137,94 @@ _BLOCKED_TAGS = (
     "|base|meta|link|object|embed|frame|frameset|applet|form"
 )
 _BLOCKED_TAG_RE = re.compile(rf"<(?=/?(?:{_BLOCKED_TAGS})(?![\w-]))", re.IGNORECASE)
-_TAG_RE = re.compile(r"<[A-Za-z][^<>]*>")
-_REMOTE_ATTR_RE = re.compile(
-    r"""(\s)(src|srcset|poster|background|data|href|xlink:href)(\s*=\s*["']?\s*)"""
-    r"""(?=(?:[a-z][a-z0-9+.-]*:)?//)""",
-    re.IGNORECASE,
+# a start tag; quoted values may contain ``>`` (``<img title=">" onerror=…>``)
+_TAG_RE = re.compile(r"""<[A-Za-z](?:[^<>"']|"[^"]*"|'[^']*')*>""")
+_TAG_NAME_RE = re.compile(r"<([A-Za-z][\w:-]*)")
+# one attribute, as the HTML tokenizer splits them: ``/`` separates too (``<img/src=…>``)
+_ATTR_RE = re.compile(r"""([\s/]+)([^\s"'<>/=]+)(?:(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+))?""")
+# attributes that load something; ``href`` / ``xlink:href`` load on SVG ``image`` / ``use``…
+# and only navigate on ``a`` / ``area`` (a click goes to the host, which checks it)
+_RESOURCE_ATTRS = frozenset(
+    {
+        "src",
+        "poster",
+        "background",
+        "data",
+        "lowsrc",
+        "dynsrc",
+        "action",
+        "formaction",
+        "ping",
+        "codebase",
+        "archive",
+        "longdesc",
+        "manifest",
+        "icon",
+        "href",
+        "xlink:href",
+    }
 )
-_HANDLER_ATTR_RE = re.compile(r"(\s)(on[a-z]+\s*=)", re.IGNORECASE)
-_LINK_TAG_RE = re.compile(r"<a\s", re.IGNORECASE)
+_SRCSET_ATTRS = frozenset({"srcset", "imagesrcset"})
+_LINK_TAGS = frozenset({"a", "area"})
+_CSS_URL_RE = re.compile(r"url\s*\(|image-set\s*\(|@import|\\", re.IGNORECASE)
+_IN_PAGE_URL_RE = re.compile(r"^\s*url\s*\(\s*['\"]?#", re.IGNORECASE)
+
+
+def _attr_value(raw: str | None) -> str:
+    if raw is None:
+        return ""
+    if raw[:1] in ("'", '"'):
+        raw = raw[1:-1]
+    return html_lib.unescape(raw)
+
+
+def _srcset_remote(value: str) -> bool:
+    for part in re.split(r",(?=\s|$)", value):
+        words = part.split()
+        if words and _is_remote(words[0]):
+            return True
+    return False
+
+
+def _blocked_attr(tag: str, name: str, value: str) -> bool:
+    """Would attribute ``name="value"`` (decoded) of a raw HTML ``tag`` run or load
+    something from outside the document? (``preview.js`` checks the parsed DOM again.)"""
+    if name.startswith("on"):
+        return True
+    if name in _SRCSET_ATTRS:
+        return _srcset_remote(value)
+    if name in _RESOURCE_ATTRS:
+        if name in ("href", "xlink:href") and tag in _LINK_TAGS:
+            return False  # a link: loads nothing, a click goes to the host
+        return _is_remote(value)
+    if name == "style":
+        return _CSS_URL_RE.search(value) is not None
+    # SVG presentation attributes (fill, filter, mask…) may name another document
+    return "url(" in value.replace(" ", "").lower() and not _IN_PAGE_URL_RE.match(value)
 
 
 def _filter_tag(m: re.Match[str]) -> str:
-    tag = _HANDLER_ATTR_RE.sub(r"\1data-u3k-blocked-\2", m.group(0))
-    if _LINK_TAG_RE.match(tag):  # links to the web are fine: they never load anything
-        return tag
-    return _REMOTE_ATTR_RE.sub(r"\1data-u3k-blocked-\2\3", tag)
+    text = m.group(0)
+    name_m = _TAG_NAME_RE.match(text)
+    tag = name_m.group(1).lower() if name_m else ""
+    head = name_m.end() if name_m else 1
+
+    def attr(a: re.Match[str]) -> str:
+        name = a.group(2)
+        if not _blocked_attr(tag, name.lower(), _attr_value(a.group(4))):
+            return a.group(0)
+        sep = a.group(1) if a.group(1).strip(" \t\r\n\f") == "" else " "
+        return f"{sep}data-u3k-blocked-{name.replace(':', '-')}{a.group(3) or ''}{a.group(4) or ''}"
+
+    return text[:head] + _ATTR_RE.sub(attr, text[head:])
 
 
 def filter_raw_html(html: str) -> str:
     """Neutralise blocked tags (``<`` → ``&lt;``) and, inside tags, rename event handlers
-    (``onclick=``) and remote resource attributes (``src="https://…"``) to
-    ``data-u3k-blocked-…`` so nothing runs or loads (the CSP would block it, noisily)."""
+    (``onclick=``), remote resource attributes (``src="https://…"``, ``//host``,
+    ``\\\\host``, ``file://host``, entity-encoded too) and ``style`` with ``url(…)`` to
+    ``data-u3k-blocked-…`` so nothing runs or loads (the CSP would block most, noisily;
+    ``preview.js`` applies the same policy to the parsed DOM)."""
     html = _BLOCKED_TAG_RE.sub("&lt;", html)
     return _TAG_RE.sub(_filter_tag, html)
 
@@ -166,13 +244,31 @@ def _validate_link(url: str) -> bool:
     return not (url.lower().startswith("data:") and not _GOOD_DATA_RE.match(url))
 
 
+def _validate_untrusted_link(url: str) -> bool:
+    """Links (and images) in someone else's text: the web and e-mail only — never a local
+    file, a network share, an editor action (``u3k:``) or another scheme."""
+    return is_external_url(url)
+
+
 def _is_remote(src: str) -> bool:
-    if src.startswith("//"):
+    """Would ``src`` load from another machine? Web URLs, protocol-relative ``//host``, UNC
+    ``\\\\host`` (also percent-encoded, mixed slashes) and ``file://host/…``; local
+    paths, drive paths, host-less ``file:`` and ``data:`` are fine. On Windows a network
+    file is an SMB connection that hands over the user's credentials."""
+    s = unquote(src.strip()).replace("\\", "/")
+    if s.startswith("//"):
         return True
-    m = _SCHEME_RE.match(src)
-    if m is None or _DRIVE_RE.match(src):
+    m = _SCHEME_RE.match(s)
+    if m is None or _DRIVE_RE.match(s):
         return False
-    return m.group(1).lower() not in ("file", "data")
+    scheme = m.group(1).lower()
+    if scheme == "file":
+        rest = s[len("file:") :]
+        if not rest.startswith("//"):
+            return False  # file:/C:/x, file:x
+        host = rest[2:].split("/", 1)[0]
+        return host.lower() not in ("", "localhost")
+    return scheme != "data"
 
 
 def _drive_to_file_url(src: str) -> str:
@@ -293,7 +389,7 @@ def _render_image(self: Any, tokens: Sequence[Token], idx: int, options: Any, en
     token = tokens[idx]
     alt = self.renderInlineAsText(token.children or [], options, env)
     src = str(token.attrGet("src") or "")
-    if _is_remote(src):
+    if _is_remote(src) or env["u3k_options"].untrusted:
         url = escapeHtml(src)
         label = escapeHtml(alt) or "image"
         return (
@@ -342,7 +438,7 @@ def _build(options: RenderOptions) -> MarkdownIt:
     md = MarkdownIt(
         "gfm-like2",
         {
-            "html": options.html,
+            "html": options.html and not options.untrusted,
             "linkify": options.linkify,
             "breaks": options.breaks,
             "typographer": options.typographer,
@@ -352,7 +448,9 @@ def _build(options: RenderOptions) -> MarkdownIt:
     if options.typographer:
         md.enable(["replacements", "smartquotes"])
     md.use(footnote_plugin, inline=False).use(front_matter_plugin)
-    md.validateLink = _validate_link  # type: ignore[method-assign]
+    md.validateLink = (  # type: ignore[method-assign]
+        _validate_untrusted_link if options.untrusted else _validate_link
+    )
     md.core.ruler.push("u3k_blocks", _core_rule)
     md.add_render_rule("fence", _render_fence)
     md.add_render_rule("code_block", _render_fence)

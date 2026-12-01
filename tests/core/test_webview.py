@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 
 import pytest
@@ -99,3 +100,28 @@ def test_valid_pane_id() -> None:
     assert not w.valid_pane_id("a-b")
     assert not w.valid_pane_id("")
     assert not w.valid_pane_id(None)
+
+
+def test_host_label_is_injective_and_a_dns_label() -> None:
+    import itertools
+    import random
+
+    from untitled3000.core.webview import host_label
+
+    rng = random.Random(7)
+    alphabet = "ab_0"
+    names = {"".join(p) for n in range(1, 6) for p in itertools.product(alphabet, repeat=n)}
+    names = {n for n in names if n[0].isalpha()}
+    names |= {"abc", "abc_", "abc__", "a" * 63, "a" * 64, "xn__abc", "xn_abc", "sql_client"}
+    names |= {
+        rng.choice("abcxyz") + "".join(rng.choice("abc_19") for _ in range(rng.randint(0, 63)))
+        for _ in range(3000)
+    }
+    labels: dict[str, str] = {}
+    dns = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+    for name in names:
+        label = host_label(name)
+        assert dns.match(label), (name, label)
+        assert labels.setdefault(label, name) == name, (name, labels[label], label)
+    assert host_label("sql_client") == "sql-client"  # existing plugins keep their origin
+    assert host_label("abc") != host_label("abc_")
