@@ -295,8 +295,14 @@ POSIX exactly.
 ### Security
 
 The debug port is published as `127.0.0.1:<port>:<port>` only (override and one-off `-p`).
-A compose file that publishes the debug port on all interfaces is used as is, with a
-warning (`plan_port`). debugpy = remote code execution for whoever reaches the port.
+A compose file that publishes the debug port on all interfaces or on a non-loopback
+address is used as is, with a warning (`plan_port`). debugpy = remote code execution for
+whoever reaches the port. `network_mode: host` (`ComposeService.network_mode`,
+`host_network`): nothing can be published and `0.0.0.0` inside is every interface of the
+computer, so `listen_host` gives `127.0.0.1` for the generated commands (`template_command`,
+`wrap_command(host=…)`), `plan_port` connects to the container port itself, the one-off
+run attaches to the container port too, and `DockerDebugRunner.start` refuses a command
+whose `--listen` is not loopback (`exposed_listen`).
 
 ### Tests
 

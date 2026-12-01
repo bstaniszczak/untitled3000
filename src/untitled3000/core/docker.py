@@ -78,6 +78,7 @@ class ComposeService:
     profiles: tuple[str, ...] = ()
     # container paths of named volumes (no host side: code there cannot be mapped / debugged)
     volume_targets: tuple[str, ...] = ()
+    network_mode: str = ""  # "host": the container shares this computer's network
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +179,7 @@ def parse_compose_config(text: str | bytes) -> ComposeProject:
                 ports=_ports(svc.get("ports")),
                 profiles=_str_list(svc.get("profiles")),
                 volume_targets=tuple(volumes),
+                network_mode=str(svc.get("network_mode") or ""),
             )
         )
     return ComposeProject(str(data.get("name") or ""), tuple(services))

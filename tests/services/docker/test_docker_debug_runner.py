@@ -375,3 +375,40 @@ def test_wsl_project_hands_the_override_over_as_a_mnt_path(tmp_path: Path) -> No
     assert runner._cli_arg(path).endswith("/web.debug.json")
     host = DockerDebugRunner(DockerCli(tmp_path), tmp_path)
     assert host._cli_arg(tmp_path / "x.json") == str(tmp_path / "x.json")
+
+
+def test_host_network_service_listens_on_loopback(tmp_path: Path) -> None:
+    """Review B-8: with network_mode: host, debugpy on 0.0.0.0 would listen on every
+    interface of the computer."""
+    root = tmp_path / "shop"
+    runner = _runner(
+        tmp_path,
+        {
+            "compose config --format json": {
+                "stdout": _config(root, network_mode="host", ports=[])
+            },
+            "compose up -d web": {},
+            f"compose exec -T web {PROBE}": {"stdout": LISTEN},
+            "compose ps --all --format json": {"stdout": _ps(ports=[])},
+        },
+    )
+    target = _run(runner.start(DockerDebugSpec("web"), host_port=15678))
+    assert (target.host, target.port) == ("127.0.0.1", 5678)
+    assert "127.0.0.1:5678" in target.command
+    assert any("network_mode: host" in n for n in target.notes)
+    doc = json.loads(target.override.read_text(encoding="utf-8"))  # type: ignore[union-attr]
+    assert "ports" not in doc["services"]["web"]
+
+
+def test_host_network_refuses_a_command_listening_everywhere(tmp_path: Path) -> None:
+    root = tmp_path / "shop"
+    runner = _runner(
+        tmp_path,
+        {"compose config --format json": {"stdout": _config(root, network_mode="host")}},
+    )
+    spec = DockerDebugSpec(
+        "web", command=("python", "-m", "debugpy", "--listen", "0.0.0.0:5678", "app.py")
+    )
+    with pytest.raises(DockerError, match="network_mode: host"):
+        _run(runner.start(spec, host_port=5678))
+    assert not any("up" in c for c in _calls(tmp_path))

@@ -89,6 +89,13 @@ minor versions may still change settings, commands and the plugin API.
   the program was paused evaluated the selected text, so a selected call such as
   `items.pop()` or `os.remove(path)` ran in the program. Now only names, attributes and
   simple indexes (`rows[0].name`, `d["key"]`) are evaluated on hover.
+- **Docker debugging keeps debugpy off the network with `network_mode: host`.** Such a
+  container shares your computer's network, so debugpy listening on `0.0.0.0` inside was
+  reachable from other computers (and debugpy runs any code it is sent). The generated
+  commands now listen on `127.0.0.1` there, and a configuration whose own command listens
+  on all interfaces is refused with a message. A compose file that publishes the debug
+  port on a non-loopback address (`192.168.…`) now gets the same warning as one publishing
+  it on all interfaces.
 
 ### Fixed
 - **Debugger: Stop during the start no longer leaves the program running.** Pressing Stop

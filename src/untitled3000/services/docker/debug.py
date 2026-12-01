@@ -38,10 +38,14 @@ from untitled3000.core.docker import (
 )
 from untitled3000.core.docker_debug import (
     ATTACH_HOST,
+    HOST_NETWORK_NOTE,
     LISTENER_PROBE,
     LISTENER_PROBE_PY,
     DockerDebugSpec,
     debugpy_missing,
+    exposed_listen,
+    host_network,
+    listen_host,
     listening,
     oneshot_args,
     oneshot_name,
@@ -171,8 +175,18 @@ class DockerDebugRunner:
         if spec.command:
             command = spec.command
         else:
-            wrapped = wrap_command(svc.command, spec.port)
+            wrapped = wrap_command(svc.command, spec.port, host=listen_host(svc))
             command, notes = wrapped.argv, list(wrapped.notes)
+        exposed = exposed_listen(command, svc)
+        if exposed is not None:
+            raise DockerError(
+                f'"{svc.name}" uses network_mode: host and the command makes debugpy listen on '
+                f"{exposed}: every computer that can reach this one could run code through it "
+                f'— use "--listen 127.0.0.1:{spec.port}" in the configuration\'s command'
+            )
+        if host_network(svc):
+            notes.append(HOST_NETWORK_NOTE)
+            host_port = spec.port  # nothing is published: debugpy's own port
         if spec.install_debugpy:
             command = with_debugpy_install(command)
             notes.append("debugpy is installed into this container first (pip, one-off)")

@@ -450,3 +450,49 @@ def test_new_entry_uses_the_compose_publication() -> None:
     entry = new_entry(template("django"), svc, DockerPlace(None, "/x"), "/x")
     assert entry.config["connect"] == {"host": "127.0.0.1", "port": 5678}
     assert any("all network interfaces" in n for n in entry.notes)
+
+
+# ------------------------------------------------- network_mode: host, other addresses (B-8)
+def test_parse_compose_config_reads_network_mode() -> None:
+    from untitled3000.core.docker import parse_compose_config
+
+    text = json.dumps({"name": "p", "services": {"web": {"network_mode": "host"}, "db": {}}})
+    project = parse_compose_config(text)
+    assert project.service("web").network_mode == "host"  # type: ignore[union-attr]
+    assert project.service("db").network_mode == ""  # type: ignore[union-attr]
+
+
+def test_host_network_listens_on_loopback_and_publishes_nothing() -> None:
+    from untitled3000.core.docker_debug import exposed_listen, listen_host
+
+    svc = _web("/src", network_mode="host", ports=(PortBinding(5678, "5678"),))
+    assert listen_host(svc) == "127.0.0.1" and listen_host(_web("/src")) == "0.0.0.0"
+    assert plan_port(svc, 5678, 15678) == PortPlan(ATTACH_HOST, 5678, False)
+    cmd = template_command(template("django"), svc).argv
+    assert cmd[1:4] == ("-m", "debugpy", "--listen") and cmd[4] == "127.0.0.1:5678"
+    wrapped = wrap_command(svc.command, 5678, host="127.0.0.1").argv
+    assert "127.0.0.1:5678" in wrapped
+    # a hand-written command that listens on every interface of the computer
+    assert exposed_listen(("python", "-m", "debugpy", "--listen", "0.0.0.0:5678"), svc)
+    assert exposed_listen(("python", "-m", "debugpy", "--listen", "5678"), svc) is None
+    assert exposed_listen(("python", "-m", "debugpy", "--listen", "127.0.0.1:5678"), svc) is None
+    assert (
+        exposed_listen(("python", "-m", "debugpy", "--listen", "0.0.0.0:5678"), _web("/s")) is None
+    )
+
+
+def test_new_entry_with_host_network(tmp_path: Path) -> None:
+    svc = _web(str(tmp_path), network_mode="host")
+    entry = new_entry(template("pytest"), svc, docker_place(tmp_path), str(tmp_path))
+    assert entry.config["connect"] == {"host": "127.0.0.1", "port": 5678}  # not 5679
+    assert "127.0.0.1:5678" in entry.config["docker"]["command"]
+    assert any("network_mode: host" in n for n in entry.notes)
+
+
+def test_plan_port_warns_about_a_non_loopback_address() -> None:
+    lan = _web("/src", ports=(PortBinding(5678, "5678", host_ip="192.168.1.20"),))
+    plan = plan_port(lan, 5678, 5678)
+    assert (plan.host, plan.port, plan.publish) == ("192.168.1.20", 5678, False)
+    assert "192.168.1.20" in plan.warnings[0] and "other computers" in plan.warnings[0]
+    v6 = _web("/src", ports=(PortBinding(5678, "5678", host_ip="::1"),))
+    assert plan_port(v6, 5678, 5678).warnings == ()
