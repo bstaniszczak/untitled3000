@@ -455,6 +455,7 @@ class DialogSurface(_Base, api.WebDialog):
         self._dialog: wx.Dialog | None = None
         self._page: WebPage | None = None
         self._disabler: Any = None
+        self._dialog_id = wx.ID_NONE
         self._open(frame, entry, title, size)
         self._sub = rt.subscriptions.add(Disposable(lambda: self.close(None)))
 
@@ -485,6 +486,7 @@ class DialogSurface(_Base, api.WebDialog):
         dlg.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         dlg.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
         self._dialog = dlg
+        self._dialog_id = dlg.GetId()
         self._page = page
         self._disabler = modal_disabler(dlg)  # modal without a nested event loop
         dlg.Show()
@@ -495,7 +497,9 @@ class DialogSurface(_Base, api.WebDialog):
         """The dialog went without :meth:`close` (its window was destroyed with it): the
         other windows must take input again."""
         evt.Skip()
-        if evt.GetEventObject() is self._dialog and not self._closed:
+        # by id: on Windows the event comes from the destructor, its object is no longer
+        # the same Python wrapper as the dialog
+        if evt.GetId() == self._dialog_id and not self._closed:
             self._dialog = None  # being destroyed: not touched again
             self.close(None)
 
