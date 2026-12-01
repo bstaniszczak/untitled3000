@@ -555,3 +555,22 @@ def test_is_own_write_knows_the_editors_saves(make_watcher, tmp_path: Path) -> N
     assert w.is_own_write(f, st3.st_mtime_ns, st3.st_size)
     w.acknowledge(f, st3.st_mtime_ns + 5, 9)  # a reload keeps the record of our write
     assert w.is_own_write(f, st3.st_mtime_ns, st3.st_size)
+
+
+def test_tree_with_moves_reports_replacements_as_changes(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher(classify=local, debounce_s=0.15)
+    sink = Collector()
+    root = tmp_path / "proj"
+    root.mkdir()
+    target = root / "model.py"
+    target.write_text("old", encoding="utf-8")
+    w.watch_tree(root, sink, moves=True)
+    temp = root / "scratch.txt"
+    temp.write_text("x", encoding="utf-8")
+    temp.unlink()  # came and went: nothing
+    target.unlink()
+    target.write_text("new text", encoding="utf-8")  # deleted + created: a change
+    sink.wait_for(is_(Changed, target))
+    time.sleep(0.2)
+    assert not any(path_key(e.path) == path_key(temp) for e in sink.snapshot())
+    assert not any(isinstance(e, Created | Deleted) for e in sink.snapshot())

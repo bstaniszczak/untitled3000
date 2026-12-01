@@ -59,7 +59,9 @@ recursive polling of a share is expensive and still unreliable; the editor relie
 ``sidebar.refresh_folder`` / ``project.refresh`` commands and on polling of open files instead.
 A rename inside the tree arrives as ``Deleted`` + ``Created`` — or, for a tree watched with
 ``moves=True`` (the plugins' watches), as one :class:`Moved` when nothing else happened to
-either path in the same debounce window. ``recursive=False`` watches the root's direct
+either path in the same debounce window; such a tree also reports a file that was replaced
+within the window (deleted + created, an atomic save) as ``Changed`` and drops one that came
+and went. ``recursive=False`` watches the root's direct
 entries only.
 
 :meth:`FileWatcher.is_own_write` tells a tree consumer whether a file's state is one the
@@ -963,7 +965,9 @@ class FileWatcher:
         key = path_key(path)
         entry = tree._pending.get(key)
         if entry is None:
-            tree._pending[key] = (path, {kind}, is_dir)
+            # moves=True: "^" marks a path that existed when the window began
+            kinds = {kind, "^"} if tree.moves and kind != "created" else {kind}
+            tree._pending[key] = (path, kinds, is_dir)
         else:
             entry[1].add(kind)
             if is_dir and not entry[2]:
@@ -1027,7 +1031,11 @@ class FileWatcher:
             if isinstance(st, OSError):
                 continue
             if st is None:
+                if tree.moves and "^" not in kinds:
+                    continue  # created and deleted again within the window
                 event: TreeEvent = Deleted(path, is_dir=is_dir)
+            elif tree.moves and "^" in kinds and not st.is_dir:
+                event = Changed(path, st.mtime_ns, st.size)  # modified, or deleted + created
             elif kinds & {"created", "deleted"}:
                 event = Created(path, st.mtime_ns, st.size, is_dir=st.is_dir)
             elif st.is_dir:
