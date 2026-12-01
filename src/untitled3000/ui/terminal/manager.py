@@ -196,8 +196,7 @@ class TerminalManager:
     def profiles(self) -> dict[str, Profile]:
         from untitled3000.core.terminal_profiles import parse_profiles
 
-        section = self.app.settings.effective().get("terminal", {})
-        raw = section.get("profiles", {}) if isinstance(section, dict) else {}
+        raw = self.app.settings.get("terminal.profiles", {})  # one key, not a full merge
         profiles, errors = parse_profiles(raw)
         for e in errors:
             log.warning("settings: %s", e)
