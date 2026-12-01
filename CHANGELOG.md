@@ -245,6 +245,8 @@ minor versions may still change settings, commands and the plugin API.
   commit.
 - **Git: a revision, branch or remote name starting with `-` is never read as an option**
   (`--end-of-options` before such values; a blame revision like that is refused).
+- **Remote URLs with credentials** (`https://user:token@host/…`) are no longer written to
+  the log or shown in code review messages; the secret part is replaced by `***`.
 
 ## [0.5.0] - 2026-12-01
 
