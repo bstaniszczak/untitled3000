@@ -241,6 +241,12 @@ minor versions may still change settings, commands and the plugin API.
   sequences that end the terminal's protected (bracketed) paste early, so the rest ran as if
   typed. Now every paste — keyboard, menu, middle click — and every prompt the editor types
   into Claude Code keeps only text, tabs and line breaks.
+- **Terminal profiles that start a `.cmd` / `.bat` program pass its arguments safely.**
+  For such programs (on Windows, e.g. npm's `claude.cmd`) cmd.exe read the arguments of the
+  profile as part of its own command line: `&` or `|` in an argument could start another
+  program and `%NAME%` was replaced by an environment variable. Every argument now reaches
+  the program exactly as written (an argument with a line break stops the start with a
+  message).
 
 ## [0.5.0] - 2026-12-01
 

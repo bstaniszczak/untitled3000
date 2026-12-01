@@ -28,7 +28,11 @@ data/terminal/                terminal.html / .js / .css + vendor/xterm (xterm.j
 
 - **Windows**: ConPTY through **pywinpty** (`winpty.PTY`, its bundled `conpty.dll` /
   `OpenConsole.exe`). The program is looked up on the profile environment's `PATH`
-  (`PATHEXT`); `.cmd` / `.bat` (npm shims) run through `cmd.exe /d /s /c "…"`. Right after
+  (`PATHEXT`); `.cmd` / `.bat` (npm shims) run through `cmd.exe /d /v:off /s /c "…"` with
+  the script and every argument quoted by `core/cmd_quote.cmd_line` — cmd.exe parses the
+  line, and the shim's `%*` once more, so `&`, `|`, `%PATH%`, `^`, `!` and `"` must stay
+  inside quotes both times (tested against the real cmd.exe and a batch file, also through
+  ConPTY); an argument with a line break cannot be passed and fails the start. Right after
   the spawn the process goes into a **job object with `KILL_ON_JOB_CLOSE`**
   (`platform/winjob.ProcessJob(pid, kill_on_close=True)`): `kill()` terminates the job — the
   whole tree, grandchildren included — and if the editor dies the kernel closes the handle
