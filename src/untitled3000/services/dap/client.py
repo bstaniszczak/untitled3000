@@ -86,13 +86,20 @@ class DebugAdapterClient:
 
     # -- lifecycle -------------------------------------------------------------------------
     async def start(self) -> None:
-        """Spawn / connect. Raises ``OSError`` if the adapter cannot be reached."""
+        """Spawn / connect. Raises ``OSError`` if the adapter cannot be reached, and
+        :class:`AdapterNotRunning` when :meth:`stop` came while it was being spawned /
+        connected (the new process is killed at once: Stop during start must not leave a
+        debuggee without a debugger)."""
         self._eof = asyncio.Event()
         if isinstance(self.target, AdapterSocket):
-            self._reader, self._writer = await _connect(self.target)
+            reader, writer = await _connect(self.target)
+            if self._stopping:
+                writer.close()
+                raise AdapterNotRunning(f"{self.name}: stopped while connecting")
+            self._reader, self._writer = reader, writer
             self._tasks = [asyncio.create_task(self._read_loop(), name=f"dap-{self.name}-tcp")]
             return
-        self._proc = await process.spawn(
+        proc = await process.spawn(
             self.target.argv,
             cwd=self.target.cwd,
             env=self.target.env,
@@ -100,6 +107,12 @@ class DebugAdapterClient:
             stdout=True,
             stderr=True,
         )
+        if self._stopping:
+            await process.kill_tree(proc)
+            self.returncode = proc.returncode
+            self._eof.set()
+            raise AdapterNotRunning(f"{self.name}: stopped while starting")
+        self._proc = proc
         self.pid = self._proc.pid
         self._reader = self._proc.stdout
         self._tasks = [

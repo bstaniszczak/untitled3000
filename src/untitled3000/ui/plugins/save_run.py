@@ -153,7 +153,7 @@ class SaveRun:
                 continue
             try:
                 result = entry.fn(self.make_save(entry, self.text))
-            except Exception as e:
+            except (Exception, SystemExit) as e:  # sys.exit() in a plugin
                 self._skip(entry, _message(e), e)
                 continue
             if inspect.isawaitable(result):

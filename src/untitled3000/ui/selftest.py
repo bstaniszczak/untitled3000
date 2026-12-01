@@ -31,8 +31,10 @@ Checks (each with a timeout; never blocks the GUI thread — polled with timers)
   from the process that started it, e.g. an Inno Setup installer; see
   :func:`untitled3000.platform.redirection_guard`) — ``packaging/smoke_windows.ps1`` also
   runs the self-test *from the installer* to check that;
-* **lsp_venv** — a trusted project (the self-test trusts its own temporary folder; a project's
-  programs run only in trusted folders) whose own ``.venv`` (made by ``uv``; on Windows its
+* **lsp_venv** — a trusted project (the self-test opens its own temporary folder as the
+  project and trusts it; a project's programs run only in trusted folders, and a file from
+  outside the shown project talks to that project's servers) whose own ``.venv`` (made by
+  ``uv``; on Windows its
   base Python reached through a junction, like uv's own Pythons) holds the Python language server
   (:mod:`untitled3000.services.selftest_venv`): uv's launcher ``.exe`` starts and the server
   answers ``initialize`` (skipped without ``uv`` on PATH);
@@ -169,6 +171,13 @@ class SelfTest:
     def _open(self, path: Path) -> Iterator[Callable[[], bool]]:
         self.frame.open_file(path)
         yield lambda: self.frame.find_view(normalize_path(path)) is not None
+
+    def _open_project(self, root: Path) -> Iterator[Callable[[], bool]]:
+        """Switch to folder ``root`` as the project (the current one is parked), like
+        Open Folder, and wait until it is prepared."""
+        self.frame.open_folder(root)
+        key = normalize_path(root)
+        yield lambda: self.frame.project_root == key and not self.frame.opener.pending
 
     def step_preview(self) -> Iterator[Callable[[], bool]]:
         p = self.tmp / "self-test.md"
@@ -395,8 +404,13 @@ class SelfTest:
             err = (e.stderr or b"").decode(errors="replace").strip()
             raise RuntimeError(f"uv failed: {' '.join(map(str, e.cmd))}: {err}") from None
         # a project's own programs (its .venv) run only in a trusted folder; this throw-away
-        # folder lives in the self-test's temporary home, so trusting it changes nothing else
+        # folder lives in the self-test's temporary home, so trusting it changes nothing else.
+        # Trusted before it is shown: no trust question.
         self.frame.app.trust.trust(folder)
+        # the folder must be the project: a file from outside the shown project (the git
+        # step's repository) talks to that project's servers, never to its own folder's
+        self._message = "the folder never became the project"
+        yield from self._open_project(folder)
         p = folder / "self_test.py"
         p.write_text("x = 1\n", encoding="utf-8")
         yield from self._open(p)
@@ -406,6 +420,8 @@ class SelfTest:
         self._message = "the document never reached the language servers"
         yield lambda: view.lsp_doc is not None
         proj: Any = view.lsp_doc.project
+        if normalize_path(proj.root) != normalize_path(folder):
+            raise RuntimeError(f"the file talks to the servers of {proj.root}, not {folder}")
 
         def settled() -> bool:
             st = proj.states.get("basedpyright")

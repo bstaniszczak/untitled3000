@@ -85,6 +85,14 @@ client is tested against the same fake. mpremote is also handy on the command li
   `\x03\x03`; then `DeviceTimeout` "the board does not answer Ctrl+C"). Text printed before
   the banner (output of the interrupted program) is forwarded to the REPL without our
   prompt noise.
+- Waits (`read_until`, `read_exact`) have an idle timeout that restarts with every byte
+  *and* an absolute limit, `rawrepl.wait_limit(timeout)` = max(3 × timeout, timeout + 2 s):
+  a board whose program keeps printing (and survives Ctrl+C) fails with `DeviceTimeout`
+  instead of hanging connect and every operation. While looking for a marker only the last
+  `MAX_SEARCH_BUFFER` (1 MiB) bytes are kept. The recovery after a cancelled / timed-out
+  operation (`DeviceSession._recover`) goes through the same bounded `enter`; a link that
+  drops there fails the operation with `DeviceDisconnected` (tests: `_Chatty`,
+  `_BreaksWhileRecovering`).
 - Raw-paste: `\x05A\x01` → `R\x01` + window (u16 LE); host sends ≤ window bytes, `\x01` from
   the board adds a window; `\x04` ends, the board acks `\x04`. Ctrl+C during the transfer
   makes the board end it (`\x04`) and report KeyboardInterrupt. `R\x00` / no answer →
@@ -97,7 +105,10 @@ client is tested against the same fake. mpremote is also handy on the command li
   the user's REPL), `os` falls back to `uos`, `hashlib` objects only have `update`/`digest`,
   `ilistdir` tuples may lack the size (stat fallback). Downloads print `repr(chunk)` per line
   in one exec (≤ 4× expansion for binary, ~1× for text); uploads are one exec of
-  `_u3k_w(b'…')` per 512 bytes (raw-paste makes that cheap).
+  `_u3k_w(b'…')` per 512 bytes (raw-paste makes that cheap). An upload writes
+  `<path>.u3k-part` (`ops.PART_SUFFIX`) and renames it over the target when complete (FAT's
+  rename does not replace a file: remove + rename there); a cancelled / failed upload
+  removes the part file and leaves the target as it was.
 - Errors: board output `OSError: [Errno 2] ENOENT` or `OSError: 2` → `RemoteOSError` with
   `errno_name` / `errno` (MicroPython numbers are Linux numbers); other exceptions →
   `RemoteError(exc_type, message, traceback)`.
@@ -306,9 +317,12 @@ loop). State events of failed attempts are not echoed into the REPL. Manual conn
 disconnect stops the loop.
 
 **Edit on device.** `model.cache_path(root, port, device_path)` = `<data>/micropython/
-device-files/<port_slug>/<path…>` (board names Windows cannot store are refused);
-`BufferSaved` of a path under that root → `cache_device_path` → upload if connected to the
-same port slug. Stateless: works for tabs restored after a restart.
+device-files/<board key>/<path…>` (board names Windows cannot store — device names like
+`con.py` too — are refused); `board_key(port, unique_id)` = the port slug plus
+`machine.unique_id()` in hex (the probe reads it; `DeviceInfo.unique_id`). `BufferSaved` of
+a path under that root → `cache_device_path` → upload only if `same_board` (same port and
+the same board id): after a restart another board on that port does not get the tab.
+Stateless: works for tabs restored after a restart.
 
 **Tests.** `tests/ui/test_micropython_model.py` (terminal, keys, paste, status, cache,
 port memory, plan filter, import guard; < 1 s) and `tests/ui/test_micropython_ui.py`

@@ -71,6 +71,11 @@ needs, that its code is there) and only then moves it to
 reason in the status bar and nothing is left behind. Without git, GitHub and GitLab
 repositories are downloaded as a zip archive of the tag instead.
 
+Zip archives are downloaded over **HTTPS only** (an `http://` or `ftp://` address, or a
+redirect from HTTPS to one of them, is refused); a zip archive on your own disk can be
+installed with its `file:///D:/…/plugin.zip` address. An archive may be at most 50 MB,
+unpack to at most 200 MB and hold at most 20,000 files and folders.
+
 **Repositories of several plugins** (a *monorepo*, like ours): each plugin is a folder named
 after the plugin, with its own version tags `<folder>/vX.Y.Z`. The editor fetches only that
 plugin's folder at that plugin's tag (a separate, minimal clone per plugin) and puts its
@@ -83,7 +88,8 @@ the editor.
 
 The installed list is `%APPDATA%\Untitled3000\plugins.json` (name, source URL, the tag or
 branch it is installed from, version, enabled; for a plugin of a monorepo also its folder
-`subdir` and tag prefix `tag_prefix`; the installed `commit`; `pinned` when you pinned it).
+`subdir` and tag prefix `tag_prefix`; the installed `commit`, or for a zip install `tree`, a
+hash of its files; `pinned` when you pinned it).
 
 **On a new machine** (or after copying your settings folder): about a second after the
 start the editor installs, in the background, every plugin `plugins.json` lists whose folder
@@ -92,6 +98,16 @@ with the plugins' Python environments, and ends with one message, e.g. *"Restore
 plugins — click for the Plugins log"* (plugins that could not be restored are named there
 and in the log). Turn it off with `plugins.restore_missing: false`. Plugins put into the
 folder by hand (no source URL) cannot be restored.
+
+**Changed code is never installed silently.** `plugins.json` records the commit a plugin was
+installed from (for a zip archive: a hash of its files). When a plugin is installed at its
+recorded tag again — restored on a new machine, or *Choose Version* of the version you
+have — and the tag now points to a different commit (the author moved it, or someone else
+did) or the archive changed, nothing is installed until you agree: a dialog shows the
+installed and the new commit (*installed: 3f2a9c1b0e → now: 9d41e07a2c*) and asks
+**Install** / **Cancel**. Your answer is written to the Plugins log. An update to a *newer*
+tag or a branch's new commits are new code by design and are not asked about this way (the
+log shows the old and new commit of every update).
 
 ## Plugins that need Python packages
 

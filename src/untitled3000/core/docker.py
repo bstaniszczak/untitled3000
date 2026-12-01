@@ -34,16 +34,25 @@ import json
 import ntpath
 import os
 import posixpath
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from untitled3000.core.claude_target import PathMapper, PathNotMappable
-from untitled3000.core.paths import wsl_parts
+from untitled3000.core.paths import safe_join, wsl_parts
 from untitled3000.core.wsl import wsl_command
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
+_SERVICE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def valid_service_name(name: str) -> bool:
+    """A compose service name (``[a-zA-Z0-9][a-zA-Z0-9_.-]*``). Service names are put on
+    docker command lines where options are parsed (``up -d <service>``, ``exec <service>``):
+    one starting with ``-`` would be read as an option, so such names are never used."""
+    return _SERVICE_NAME.fullmatch(name) is not None
 
 
 class ComposeError(ValueError):
@@ -78,6 +87,7 @@ class ComposeService:
     profiles: tuple[str, ...] = ()
     # container paths of named volumes (no host side: code there cannot be mapped / debugged)
     volume_targets: tuple[str, ...] = ()
+    network_mode: str = ""  # "host": the container shares this computer's network
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,7 +163,7 @@ def parse_compose_config(text: str | bytes) -> ComposeProject:
         raise ComposeError("docker compose config: expected an object")
     services: list[ComposeService] = []
     for name, svc in sorted((data.get("services") or {}).items()):
-        if not isinstance(svc, dict):
+        if not isinstance(svc, dict) or not valid_service_name(str(name)):
             continue
         binds: list[BindMount] = []
         volumes: list[str] = []
@@ -178,6 +188,7 @@ def parse_compose_config(text: str | bytes) -> ComposeProject:
                 ports=_ports(svc.get("ports")),
                 profiles=_str_list(svc.get("profiles")),
                 volume_targets=tuple(volumes),
+                network_mode=str(svc.get("network_mode") or ""),
             )
         )
     return ComposeProject(str(data.get("name") or ""), tuple(services))
@@ -573,16 +584,21 @@ def default_compose_files(
     the caller passes these first: ``COMPOSE_FILE`` (environment, else the project's
     ``.env``; separated by ``COMPOSE_PATH_SEPARATOR``, default ``;`` on Windows and ``:``
     elsewhere — ``separator`` overrides it) wins; else the first of :data:`COMPOSE_FILES`
-    plus its ``*.override.*`` file when one exists. Empty when there is no compose file."""
+    plus its ``*.override.*`` file when one exists. Empty when there is no compose file.
+
+    A project inside WSL (a ``wsl.localhost`` path): the CLI runs in the distribution, so
+    the editor's own (Windows) environment does not apply — only the project's ``.env`` —
+    and the default separator is ``:``."""
     base = Path(root)
-    environ = os.environ if env is None else env
+    in_wsl = wsl_parts(root) is not None
+    environ = ({} if in_wsl else os.environ) if env is None else env
     listed = environ.get("COMPOSE_FILE") or _dotenv_value(base, "COMPOSE_FILE")
     if listed:
         sep = (
             separator
             or environ.get("COMPOSE_PATH_SEPARATOR")
             or _dotenv_value(base, "COMPOSE_PATH_SEPARATOR")
-            or (";" if os.name == "nt" else ":")
+            or (";" if os.name == "nt" and not in_wsl else ":")
         )
         return [f for f in (p.strip() for p in listed.split(sep)) if f]
     found = find_compose_file(base)
@@ -722,11 +738,12 @@ class ContainerMapper:
         return None
 
     def to_editor(self, container_path: str) -> Path | None:
-        """The editor path of a container path; ``None`` outside every bind mount."""
+        r"""The editor path of a container path; ``None`` outside every bind mount, and for a
+        name the editor's system would read as another place (``\\host\share``, ``C:``,
+        a Windows device name: :func:`~untitled3000.core.paths.safe_join`)."""
         p = posixpath.normpath(container_path)
         for m in sorted(self.mappings, key=lambda m: len(m.remote_root), reverse=True):
             rest = _split_under(p, m.remote_root)
             if rest is not None:
-                base = Path(m.local_root)
-                return base.joinpath(*rest.split("/")) if rest else base
+                return safe_join(m.local_root, rest)
         return None

@@ -274,3 +274,19 @@ def test_real_docker_detect_and_config(tmp_path: Path) -> None:
     web = run(cli.config()).service("web")
     assert web is not None and web.binds[0].target == "/app"
     assert web.ports[0].host_ip == "127.0.0.1"
+
+
+def test_command_label_names_the_compose_command() -> None:
+    """Review: errors read "docker compose -f failed" (the first two arguments)."""
+    from untitled3000.services.docker.cli import command_label
+
+    assert command_label(["compose", "-f", "a.yml", "-f", "b.yml", "up", "-d", "web"]) == (
+        "docker compose up"
+    )
+    assert command_label(["compose", "--project-directory", "/x", "--profile", "p", "ps"]) == (
+        "docker compose ps"
+    )
+    assert command_label(["compose", "--file=a.yml", "logs"]) == "docker compose logs"
+    assert command_label(["compose", "-f"]) == "docker compose"
+    assert command_label(["exec", "ctr", "cat"]) == "docker exec ctr"
+    assert command_label([]) == "docker"

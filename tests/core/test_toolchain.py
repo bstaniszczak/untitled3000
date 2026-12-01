@@ -158,3 +158,16 @@ def test_python_dll_dirs_and_find_dll_dir(tmp_path: Path) -> None:
 
 def test_toolchain_is_platform_neutral() -> None:
     assert (".exe" if IS_WINDOWS else "") == toolchain.EXE_SUFFIX
+
+
+def test_python_dll_dirs_skip_folders_other_users_can_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review B-8: any user may create C:/Python3XY; a DLL planted there would be loaded into
+    lldb-dap. Only the user's own and administrator-owned install folders are candidates."""
+    monkeypatch.setattr(Path, "is_dir", lambda self: True)
+    env = {"LOCALAPPDATA": str(tmp_path), "ProgramFiles": str(tmp_path / "pf")}
+    dirs = python_dll_dirs("python310.dll", env)
+    assert Path("C:/Python310") not in dirs
+    assert tmp_path / "Programs" / "Python" / "Python310" in dirs
+    assert tmp_path / "pf" / "Python310" in dirs

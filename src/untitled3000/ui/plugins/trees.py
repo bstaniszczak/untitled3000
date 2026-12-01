@@ -222,17 +222,18 @@ class TreePanel(wx.Panel):
 
     def _forget(self, item: wx.TreeItemId) -> None:
         """``item`` and its rows are about to be deleted: drop them from the index."""
-        ids: list[str] = []
+        rows: list[tuple[str, wx.TreeItemId]] = []
 
         def note(it: wx.TreeItemId) -> None:
             data = self.tree.GetItemData(it)
             if isinstance(data, str):
-                ids.append(data)
+                rows.append((data, it))
 
         note(item)
         self._walk(item, note)
-        for item_id in ids:
-            self._items.pop(item_id, None)
+        for item_id, it in rows:
+            if self._items.get(item_id) == it:  # not the row it has under a new parent
+                del self._items[item_id]
 
     def _delete(self, item: wx.TreeItemId) -> None:
         self._forget(item)
@@ -735,7 +736,7 @@ class PluginTreeView(Visibility, api.TreeView):
             return
         try:
             result = self.provider.children(parent.item if parent is not None else None)
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # sys.exit() in a plugin
             self._failed(pid, gen, e)
             return
         if not inspect.isawaitable(result):
@@ -788,10 +789,13 @@ class PluginTreeView(Visibility, api.TreeView):
         def tell() -> None:
             if self.disposed:
                 return
-            for _f, panel, _d in self._live():
-                panel.level_changed(parent)
-            for pending in self._refreshing.pop(parent, []):
-                pending.set_result(None)
+            try:
+                for _f, panel, _d in self._live():
+                    panel.level_changed(parent)
+            finally:  # a refresh() always ends
+                for pending in self._refreshing.pop(parent, []):
+                    if not pending.done:
+                        pending.set_result(None)
 
         self.rt.host.app.dispatcher.post_latest(("u3k-tree", id(self), parent), tell)
 

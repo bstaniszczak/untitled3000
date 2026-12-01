@@ -507,3 +507,63 @@ def test_no_debug_sends_no_breakpoints(
     assert cmds[:3] == ["initialize", "launch", "configurationDone"]
     assert not {"setBreakpoints", "setFunctionBreakpoints", "setExceptionBreakpoints"} & set(cmds)
     m.terminate(sid).result(15)
+
+
+# == stopping while the session starts (review D-12) ==========================================
+def test_stop_while_the_adapter_spawns_kills_it(
+    make_manager: MakeManager,
+    fake_config: FakeConfig,
+    recorder: Recorder,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stop while the adapter process is being created: the new adapter is killed at once
+    and never launches the program (it used to run on without an owner)."""
+    import asyncio
+    import threading
+
+    from untitled3000.services import process
+
+    real_spawn = process.spawn
+    entered, release = threading.Event(), threading.Event()
+    spawned: list[process.Process] = []
+
+    async def slow_spawn(*args: object, **kwargs: object) -> process.Process:
+        entered.set()
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        proc = await real_spawn(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(process, "spawn", slow_spawn)
+    m = make_manager()
+    fut = m.start(fake_config())
+    assert entered.wait(15)
+    m.terminate().result(10)
+    recorder.wait(SessionStateEvent, lambda e: e.state == "terminated")
+    release.set()
+    with pytest.raises(AdapterNotRunning):
+        fut.result(15)
+    assert spawned and spawned[0].returncode is not None  # killed, not left running
+    assert "launch" not in commands(tmp_path / "fake.jsonl")
+    assert m.sessions() == []
+
+
+def test_closing_the_window_during_the_build_starts_nothing(
+    make_manager: MakeManager, fake_config: FakeConfig, recorder: Recorder, tmp_path: Path
+) -> None:
+    """Window closed during a long "build": the build stops and no adapter starts after it
+    (it used to start the adapter and the program without a UI)."""
+    m = make_manager()
+    started = tmp_path / "started.txt"
+    code = f"import pathlib, time; pathlib.Path({str(started)!r}).write_text('x'); time.sleep(60)"
+    fut = m.start(dataclasses.replace(fake_config(), build=_py(code)))
+    wait_until(started.exists, 20)
+    t0 = time.perf_counter()
+    m.shutdown().result(10)
+    with pytest.raises(LaunchError):
+        fut.result(20)
+    assert time.perf_counter() - t0 < 10
+    assert not (tmp_path / "fake.jsonl").exists()
+    assert m.sessions() == []

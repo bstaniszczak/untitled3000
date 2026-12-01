@@ -47,6 +47,15 @@ ENTER_TIMEOUT = 2.0  # s for the raw banner after Ctrl+C Ctrl+A (doubled for the
 STOP_GRACE = 3.0  # s for a program to stop after Ctrl+C before a second Ctrl+C / giving up
 CLASSIC_CHUNK = 256  # classic raw mode: bytes per write, with a pause (UART input buffers)
 CLASSIC_PAUSE = 0.01
+# a board that never stops printing must not keep a wait alive (or the buffer growing) forever:
+WAIT_LIMIT_FACTOR = 3  # a wait ends after max(FACTOR * idle timeout, idle timeout + EXTRA)
+WAIT_LIMIT_EXTRA = 2.0  # s
+MAX_SEARCH_BUFFER = 1 << 20  # bytes kept while looking for a marker (the oldest are dropped)
+
+
+def wait_limit(timeout: float) -> float:
+    """The absolute limit of a wait whose idle ``timeout`` restarts with every byte."""
+    return max(timeout * WAIT_LIMIT_FACTOR, timeout + WAIT_LIMIT_EXTRA)
 
 
 class Link(Protocol):
@@ -113,9 +122,13 @@ class RawRepl:
 
     def read_until(self, marker: bytes, *, timeout: float = DEFAULT_TIMEOUT) -> bytes:
         """Bytes up to and including ``marker`` (removed from the buffer). ``timeout`` is
-        an idle timeout: it restarts whenever bytes arrive."""
+        an idle timeout: it restarts whenever bytes arrive, but the whole wait ends after
+        :func:`wait_limit` (a board that keeps printing). Only the last
+        :data:`MAX_SEARCH_BUFFER` bytes before the marker are kept."""
         start = 0
-        deadline = time.monotonic() + timeout
+        now = time.monotonic()
+        deadline = now + timeout
+        limit = now + wait_limit(timeout)
         while True:
             i = self.buf.find(marker, start)
             if i >= 0:
@@ -123,19 +136,25 @@ class RawRepl:
                 out = bytes(self.buf[:end])
                 del self.buf[:end]
                 return out
+            if len(self.buf) > MAX_SEARCH_BUFFER:
+                del self.buf[: len(self.buf) - MAX_SEARCH_BUFFER]
             start = max(0, len(self.buf) - len(marker) + 1)
             self._check_cancel()
-            left = deadline - time.monotonic()
+            now = time.monotonic()
+            left = min(deadline, limit) - now
             if left <= 0:
-                raise DeviceTimeout(f"no {marker!r} from the board within {timeout:g} s")
+                why = "" if now < limit else " (the board kept sending other output)"
+                raise DeviceTimeout(f"no {marker!r} from the board within {timeout:g} s{why}")
             if self.fill(min(POLL, left)):
                 deadline = time.monotonic() + timeout
 
     def read_exact(self, n: int, *, timeout: float = DEFAULT_TIMEOUT) -> bytes:
-        deadline = time.monotonic() + timeout
+        now = time.monotonic()
+        deadline = now + timeout
+        limit = now + wait_limit(timeout)
         while len(self.buf) < n:
             self._check_cancel()
-            left = deadline - time.monotonic()
+            left = min(deadline, limit) - time.monotonic()
             if left <= 0:
                 raise DeviceTimeout(f"the board did not answer within {timeout:g} s")
             if self.fill(min(POLL, left)):

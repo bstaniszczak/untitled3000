@@ -697,6 +697,19 @@ def starter_text(root: Path | None = None) -> str:
 
 
 # == substitution ==============================================================================
+def env_value(
+    env: Mapping[str, str], name: str, *, case_insensitive: bool = os.name == "nt"
+) -> str:
+    """``${env:NAME}``: the variable's value, "" when unset. On Windows names ignore case
+    like the system does (``${env:Path}`` is ``PATH``; Python's ``os.environ`` copy has
+    upper-case keys there)."""
+    value = env.get(name)
+    if value is not None or not case_insensitive:
+        return value or ""
+    folded = name.casefold()
+    return next((v for k, v in env.items() if k.casefold() == folded), "")
+
+
 def substitute(
     text: str,
     variables: LaunchVariables,
@@ -715,7 +728,7 @@ def substitute(
     def value(m: re.Match[str]) -> str:
         name = m.group(1).strip()
         if name.startswith("env:"):
-            return variables.env.get(name[4:].strip(), "")
+            return env_value(variables.env, name[4:].strip())
         if name.startswith("input:"):
             iid = name[6:].strip()
             if iid not in variables.inputs:

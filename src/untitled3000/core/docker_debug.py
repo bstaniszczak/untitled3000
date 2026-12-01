@@ -39,15 +39,26 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from untitled3000.core.docker import ComposeService, ContainerMapper, DockerPlace, PortBinding
+from untitled3000.core.docker import (
+    ComposeService,
+    ContainerMapper,
+    DockerPlace,
+    PortBinding,
+    valid_service_name,
+)
 from untitled3000.core.paths import cache_dir, path_key, wsl_parts
 
 DEBUGPY_PORT = 5678  # debugpy's port inside the container (and the default host port)
 LISTEN_HOST = "0.0.0.0"  # inside: the published port arrives from the bridge network
+LOOPBACK = "127.0.0.1"  # inside a container on the host's network: its own loopback only
 ATTACH_HOST = "127.0.0.1"  # outside: never publish (or connect) on all interfaces
 DOCKER_KEY = "docker"  # the launch.json block of a Docker debug configuration
 DEBUG_LABEL = "untitled3000.debug"
 NOT_MOUNTED = "this breakpoint can't bind: the file is not mounted into the container"
+HOST_NETWORK_NOTE = (
+    "the service uses network_mode: host — debugpy listens on 127.0.0.1 of the computer "
+    "running the containers (not on every interface), the debugger connects there"
+)
 NORELOAD_NOTE = (
     "Django's autoreloader is off (--noreload): restart the debug service after changing code"
 )
@@ -99,6 +110,8 @@ def spec_from_extra(extra: Mapping[str, Any]) -> DockerDebugSpec | None:
     service = raw.get("service")
     if not isinstance(service, str) or not service.strip():
         raise DockerDebugError('"docker" needs the compose "service" to run')
+    if not valid_service_name(service.strip()):
+        raise DockerDebugError(f'"docker" "service" {service.strip()!r} is not a service name')
     mode = raw.get("mode", "service")
     if mode not in ("service", "run"):
         raise DockerDebugError('"docker" "mode" must be "service" or "run"')
@@ -144,11 +157,47 @@ _MODULE_SCRIPTS = {
 }
 
 
-def debugpy_args(port: int = DEBUGPY_PORT, *, wait: bool = False) -> list[str]:
-    """``-m debugpy --listen 0.0.0.0:<port> [--wait-for-client]`` (after ``python``)."""
-    return ["-m", "debugpy", "--listen", f"{LISTEN_HOST}:{port}"] + (
-        ["--wait-for-client"] if wait else []
-    )
+def debugpy_args(
+    port: int = DEBUGPY_PORT, *, wait: bool = False, host: str = LISTEN_HOST
+) -> list[str]:
+    """``-m debugpy --listen <host>:<port> [--wait-for-client]`` (after ``python``)."""
+    return ["-m", "debugpy", "--listen", f"{host}:{port}"] + (["--wait-for-client"] if wait else [])
+
+
+def host_network(service: ComposeService) -> bool:
+    """The service shares this computer's network (``network_mode: host``): ports are not
+    published, and what listens on ``0.0.0.0`` inside listens on every interface of the
+    computer."""
+    return service.network_mode == "host"
+
+
+def listen_host(service: ComposeService) -> str:
+    """Where debugpy listens inside ``service``: ``0.0.0.0`` (the published port arrives
+    through the bridge network), ``127.0.0.1`` with ``network_mode: host`` — on all
+    interfaces it would be reachable from the whole network, and debugpy runs any code it
+    is sent."""
+    return LOOPBACK if host_network(service) else LISTEN_HOST
+
+
+_LOOPBACK_IPS = ("127.", "::1", "[::1]", "localhost")
+_ALL_IPS = ("", "0.0.0.0", "::", "[::]")
+
+
+def is_loopback(host: str) -> bool:
+    return host.startswith(_LOOPBACK_IPS)
+
+
+def exposed_listen(argv: Sequence[str], service: ComposeService) -> str | None:
+    """The address a command's ``debugpy --listen`` binds on this computer's network when
+    that is reachable from other computers: only with ``network_mode: host`` (else the
+    container's own network is behind the published port). ``None`` when it is fine."""
+    if not host_network(service):
+        return None
+    for a, b in itertools.pairwise(argv):
+        if a == "--listen":
+            host = b.rpartition(":")[0] if ":" in b else LOOPBACK  # "5678" = localhost
+            return None if is_loopback(host) else (host or LISTEN_HOST)
+    return None
 
 
 def _runs_debugpy(argv: Sequence[str]) -> bool:
@@ -163,7 +212,11 @@ def _is_runserver(target: Sequence[str]) -> bool:
 
 
 def wrap_command(
-    command: Sequence[str], port: int = DEBUGPY_PORT, *, wait: bool = False
+    command: Sequence[str],
+    port: int = DEBUGPY_PORT,
+    *,
+    wait: bool = False,
+    host: str = LISTEN_HOST,
 ) -> WrappedCommand:
     """``command`` (a compose ``command`` list) started under debugpy.
 
@@ -211,7 +264,8 @@ def wrap_command(
     if exe == "uvicorn" and "--reload" in target:
         target.remove("--reload")
         notes.append("uvicorn's --reload is off: restart the debug service after changing code")
-    return WrappedCommand((*head, *debugpy_args(port, wait=wait), *target), tuple(notes))
+    argv = (*head, *debugpy_args(port, wait=wait, host=host), *target)
+    return WrappedCommand(argv, tuple(notes))
 
 
 _INSTALL = '"$1" -m pip install --quiet --disable-pip-version-check debugpy && exec "$@"'
@@ -243,19 +297,29 @@ class PortPlan:
 
 def plan_port(service: ComposeService, container_port: int, host_port: int) -> PortPlan:
     """Use the compose file's own publication of ``container_port`` when there is one (warn
-    when it is on all interfaces), else publish it on ``127.0.0.1:<host_port>``."""
+    when other computers can reach it: all interfaces or a non-loopback address), else
+    publish it on ``127.0.0.1:<host_port>``. With ``network_mode: host`` nothing is
+    published: debugpy listens on ``127.0.0.1:<container_port>`` (:func:`listen_host`)."""
+    if host_network(service):
+        return PortPlan(ATTACH_HOST, container_port, False)
     for p in service.ports:
         if p.target != container_port or p.protocol not in ("tcp", ""):
             continue
-        wide = p.host_ip in ("", "0.0.0.0", "::", "[::]")
+        wide = p.host_ip in _ALL_IPS
         warnings: tuple[str, ...] = ()
         published = p.published.split("-", 1)[0]
+        shown = p.published or "<random>"
         if wide:
-            shown = p.published or "<random>"
             warnings = (
                 f"the compose file publishes the debug port {container_port} on all network "
                 f"interfaces: anyone who can reach this computer can run code through "
                 f'debugpy — publish it as "127.0.0.1:{shown}:{container_port}"',
+            )
+        elif not is_loopback(p.host_ip):
+            warnings = (
+                f"the compose file publishes the debug port {container_port} on {p.host_ip}: "
+                f"other computers on that network can run code through debugpy — publish it "
+                f'as "127.0.0.1:{shown}:{container_port}"',
             )
         return PortPlan(
             ATTACH_HOST if wide else p.host_ip,
@@ -563,19 +627,21 @@ def template_command(
     pytest_args: Sequence[str] = (),
 ) -> WrappedCommand:
     """What runs in the container for ``tpl`` (``script``: its container path)."""
+    host = listen_host(service)
     match tpl.id:
         case "django":
             manage, addr = _runserver_parts(service.command)
-            argv = ("python", *debugpy_args(port), manage, "runserver", addr, "--noreload")
+            debugpy = debugpy_args(port, host=host)
+            argv = ("python", *debugpy, manage, "runserver", addr, "--noreload")
             return WrappedCommand(argv, (NORELOAD_NOTE,))
         case "service":
-            return wrap_command(service.command, port)
+            return wrap_command(service.command, port, host=host)
         case "pytest":
-            return WrappedCommand(
-                ("python", *debugpy_args(port, wait=True), "-m", "pytest", *pytest_args)
-            )
+            debugpy = debugpy_args(port, wait=True, host=host)
+            return WrappedCommand(("python", *debugpy, "-m", "pytest", *pytest_args))
         case "script":
-            return WrappedCommand(("python", *debugpy_args(port, wait=True), script or "main.py"))
+            debugpy = debugpy_args(port, wait=True, host=host)
+            return WrappedCommand(("python", *debugpy, script or "main.py"))
     raise KeyError(tpl.id)
 
 
@@ -683,7 +749,10 @@ def new_entry(
     command = template_command(tpl, service, port=port, script=script, pytest_args=pytest_args)
     host, host_port = ATTACH_HOST, default_host_port(tpl.mode, port)
     warnings: tuple[str, ...] = ()
-    if tpl.mode == "service":
+    if host_network(service):  # nothing is published: debugpy's own port on 127.0.0.1
+        host_port = port
+        warnings = (HOST_NETWORK_NOTE,)
+    elif tpl.mode == "service":
         plan = plan_port(service, port, host_port)
         host, host_port, warnings = plan.host, plan.port or host_port, plan.warnings
     name = unique_name(f"Docker: {service.name} ({_LABELS.get(tpl.id, tpl.id)})", existing_names)

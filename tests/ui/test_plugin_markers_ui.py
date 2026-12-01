@@ -171,3 +171,27 @@ def test_markers_go_when_the_plugin_stops_and_survive_a_theme_change(
     assert view.MarginGetText(0) == ""
     assert view.GetMarginWidth(MARGIN_PLUGIN) == 0
     assert decor.annotation_lines(view) == {}
+
+
+# == highlight slots ===========================================================================
+def test_a_key_cleared_everywhere_gives_its_highlight_slot_back(
+    u3k: Any, tmp_path: Path, plugin: Any
+) -> None:
+    one = _view(u3k, tmp_path, "alpha beta gamma\n", "one.txt")
+    two = _view(u3k, tmp_path, "delta epsilon\n", "two.txt")
+    free = len(decor._free)  # pyright: ignore[reportPrivateUsage]
+    v1, v2 = plugin.view(one), plugin.view(two)
+    v1.highlight("hits", [api.Region(0, 5)])
+    v2.highlight("hits", [api.Region(0, 5)])
+    assert len(decor._free) == free - 1  # pyright: ignore[reportPrivateUsage]
+    v1.clear_decorations("hits")  # still shown in the other tab: kept
+    assert len(decor._free) == free - 1  # pyright: ignore[reportPrivateUsage]
+    v2.clear_decorations("hits")  # nowhere any more: back in the pool
+    assert len(decor._free) == free  # pyright: ignore[reportPrivateUsage]
+    # all slots in use: the message says how to free one
+    keys = [f"k{i}" for i in range(free + 1)]
+    with pytest.raises(decor.PoolExhausted, match=r"clear_decorations\(key\)"):
+        for k in keys:
+            v1.highlight(k, [api.Region(0, 1)])
+    v1.clear_decorations()
+    assert len(decor._free) == free  # pyright: ignore[reportPrivateUsage]

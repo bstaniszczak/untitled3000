@@ -62,7 +62,8 @@ hand. The tests have their own workflow (`.github/workflows/tests.yml`,
   + ruff on a Python file in a folder without a venv (both `running`, a diagnostic from
   each, a hover answer; the line says `(bundled)` per server), on Windows that the editor
   does not run with RedirectionGuard (`redirection_guard`, see the installer below), and a
-  project whose own uv-made `.venv` holds the Python language server (`lsp_venv`,
+  trusted project (opened as the project, like Open Folder) whose own uv-made `.venv` holds
+  the Python language server (`lsp_venv`,
   `services/selftest_venv.py`: a tiny offline-built wheel whose console script
   `basedpyright-langserver` answers `initialize`; on Windows the venv reaches its base Python
   through a junction like uv's own Pythons; skipped without `uv` on `PATH`) — prints

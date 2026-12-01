@@ -65,6 +65,7 @@ class PluginStore(api.Storage):
         self._writing = False  # a writer job is scheduled or running (one at a time)
         self._flushing: concurrent.futures.Future[None] | None = None
         self.removed = False
+        self.error = ""  # why the last write failed ("" = the file holds what was written)
 
     def __repr__(self) -> str:
         return f"<Storage {self.label}>"
@@ -156,15 +157,29 @@ class PluginStore(api.Storage):
                 atomic_write_bytes(self.file, data)
             except OSError as e:
                 log.error("plugin storage %s: cannot write %s: %s", self.label, self.file, e)
-                with self._lock:
-                    self._written = version  # the next change tries again
+                with self._lock:  # not written: the next change or flush() tries again
+                    self.error = f"cannot write {self.file}: {e.strerror or e}"
                     self._writing = False
                 return
+            with self._lock:
+                self.error = ""
             with self._lock:
                 self._written = version
 
     def flush(self, timeout: float | None = None) -> None:
-        """Wait for the write in flight (if any)."""
+        """Wait for the write in flight (if any); changes a failed write left unwritten
+        are written again first."""
+        with self._lock:
+            retry = (
+                not self.removed
+                and not self._writing
+                and self._items is not None
+                and self._written != self._version
+            )
+            if retry:
+                self._writing = True
+        if retry:
+            self._schedule()
         with self._lock:
             fut = self._flushing
         if fut is not None:
@@ -178,7 +193,7 @@ def _empty_store(data: bytes) -> bool:
     import json
 
     try:
-        obj = json.loads(data.decode("utf-8-sig"))
+        obj = json.loads(data.decode("utf-8-sig", "surrogatepass"))
     except UnicodeDecodeError, ValueError:
         return False
     return isinstance(obj, dict) and obj.get("items") == {}

@@ -35,13 +35,18 @@ from untitled3000.core.docker import (
     PortBinding,
     default_compose_files,
     parse_ps,
+    valid_service_name,
 )
 from untitled3000.core.docker_debug import (
     ATTACH_HOST,
+    HOST_NETWORK_NOTE,
     LISTENER_PROBE,
     LISTENER_PROBE_PY,
     DockerDebugSpec,
     debugpy_missing,
+    exposed_listen,
+    host_network,
+    listen_host,
     listening,
     oneshot_args,
     oneshot_name,
@@ -171,8 +176,18 @@ class DockerDebugRunner:
         if spec.command:
             command = spec.command
         else:
-            wrapped = wrap_command(svc.command, spec.port)
+            wrapped = wrap_command(svc.command, spec.port, host=listen_host(svc))
             command, notes = wrapped.argv, list(wrapped.notes)
+        exposed = exposed_listen(command, svc)
+        if exposed is not None:
+            raise DockerError(
+                f'"{svc.name}" uses network_mode: host and the command makes debugpy listen on '
+                f"{exposed}: every computer that can reach this one could run code through it "
+                f'— use "--listen 127.0.0.1:{spec.port}" in the configuration\'s command'
+            )
+        if host_network(svc):
+            notes.append(HOST_NETWORK_NOTE)
+            host_port = spec.port  # nothing is published: debugpy's own port
         if spec.install_debugpy:
             command = with_debugpy_install(command)
             notes.append("debugpy is installed into this container first (pip, one-off)")
@@ -333,6 +348,7 @@ class DockerDebugRunner:
     async def restart_service(self, service: str, *, emit: Emit = _quiet) -> None:
         """Restart the service's container (its process starts again with the current code:
         Django runs with ``--noreload``). :meth:`start` afterwards waits for debugpy."""
+        service = _service_arg(service)
         path = override_path(self.cache, self.cli.root, service)
         exists = await asyncio.to_thread(path.is_file)
         dcli = await self._files(path if exists else None)
@@ -341,6 +357,7 @@ class DockerDebugRunner:
 
     async def restore(self, service: str, *, emit: Emit = _quiet) -> None:
         """Run ``service`` normally again: ``up -d`` with the project's own files only."""
+        service = _service_arg(service)
         dcli = await self._files(None)
         emit(f"> docker compose up -d {service}\n")
         await dcli.compose("up", "-d", service, timeout=UP_TIMEOUT)
@@ -353,6 +370,13 @@ class DockerDebugRunner:
             await self.cli.run(["rm", "-f", target.container], timeout=30, check=False)
         except DockerError:
             log.debug("docker rm -f %s failed", target.container, exc_info=True)
+
+
+def _service_arg(service: str) -> str:
+    """``service`` for a docker command line; never something docker reads as an option."""
+    if not valid_service_name(service):
+        raise DockerError(f"not a compose service name: {service!r}")
+    return service
 
 
 def _write(path: Path, text: str) -> None:

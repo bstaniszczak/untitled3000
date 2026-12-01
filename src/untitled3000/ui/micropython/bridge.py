@@ -435,9 +435,10 @@ class DeviceBridge:
         self._stop_reconnect()
         self.lost = False
         s = self.session
-        if s is None or not s.connected:
+        if s is None or (not s.connected and s.state != "connecting"):
             self.update_status()
             return
+        # a connect under way (a reconnect attempt) finishes first, then this disconnects
         self._submit(s.disconnect(), "MicroPython: disconnect")
 
     def reconnect(self) -> None:
@@ -839,7 +840,8 @@ class DeviceBridge:
 
     def edit_remote(self, device_path: str) -> None:
         """Download a board file into the edit cache and open it; saving uploads it back."""
-        port = self.port or "board"
+        uid = self.info.unique_id if self.info is not None else ""
+        port = model.board_key(self.port or "board", uid)
         try:
             local = model.cache_path(self.cache_root, port, device_path)
         except ValueError as e:
@@ -872,10 +874,11 @@ class DeviceBridge:
                 f"MicroPython: {dev} saved locally only — not connected (connect and save again)"
             )
             return
-        if slug != model.port_slug(self.port):
+        uid = self.info.unique_id if self.info is not None else ""
+        if not model.same_board(slug, self.port, uid):
             self.frame.show_error(
-                f"MicroPython: {dev} belongs to the board on {slug}, "
-                f"connected is {self.port} — not uploaded"
+                f"MicroPython: {dev} belongs to another board ({slug}); connected is "
+                f"{self.port}" + (f" ({uid})" if uid else "") + " — not uploaded"
             )
             return
         local = Path(ev.path)

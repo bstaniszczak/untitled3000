@@ -153,7 +153,7 @@ class PluginHost:
         self.editor_version = editor_version
         self.store = PluginStore(app.paths.data_dir / "plugins.json")
         self.records: dict[str, PluginRecord] = {}
-        self.log = PluginLog()
+        self.log = PluginLog(post=app.dispatcher.post)
         self._handlers: dict[str, list[tuple[PluginRuntime, Callable[[api.Event], None]]]] = {}
         self._bus: list[Disposable] = []
         self._will_save: list[WillSaveEntry] = []
@@ -449,9 +449,18 @@ class PluginHost:
         for rec in self.records.values():
             if not rec.contributed or rec.manifest is None:
                 continue
-            for k in rec.manifest.keymap:
-                bindings.append(Binding(k.keys, k.command, dict(k.args), k.when, rec.owner))
-            deep_merge(tree, rec.manifest.setting_defaults())
+            try:  # one broken manifest must not keep the editor from starting
+                own = [
+                    Binding(k.keys, k.command, dict(k.args), k.when, rec.owner)
+                    for k in rec.manifest.keymap
+                ]
+                defaults = rec.manifest.setting_defaults()
+            except Exception as e:
+                log.exception("plugin %s: its key bindings / settings were skipped", rec.name)
+                self.log.write(rec.name, "error", f"key bindings and settings skipped: {e}")
+                continue
+            bindings += own
+            deep_merge(tree, defaults)
         self.app.keymap.set_layer("plugins", bindings)
         self.app.settings.set_layer("plugins", LayerData(general=tree))
         for w in self.app.windows:
@@ -549,7 +558,7 @@ class PluginHost:
                 self.ui.web.create_declared(rt)
             if rec.manifest.tree_views:  # declared tree views: made in activate
                 self.ui.trees.check_declared(rt)
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # sys.exit() while importing / activating
             for err in rt.dispose():
                 log.debug("dispose after failed activation: %s", err)
             rec.runtime = None

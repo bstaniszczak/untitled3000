@@ -305,7 +305,7 @@ class ProviderRun:
         t0 = self.clock()
         try:
             result = self.call(entry)
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # sys.exit() in a plugin
             self._skip(entry, _message(e), e)
             return
         elapsed_ms = (self.clock() - t0) * 1000

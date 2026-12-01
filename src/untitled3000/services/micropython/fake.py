@@ -490,6 +490,7 @@ class FakeBoard:
         reset_delay: float = 0.3,
         reset_keeps_port: bool = False,
         name: str = "fake",
+        unique_id: bytes = b"\xde\xad\xbe\xef\x00\x01",
     ) -> None:
         self.fs = FakeFS()
         for p, data in (files or {}).items():
@@ -504,6 +505,7 @@ class FakeBoard:
         self.reset_delay = reset_delay
         self.reset_keeps_port = reset_keeps_port
         self.name = name
+        self.unique_id = unique_id
 
         self.executed: list[str] = []  # sources executed in the raw REPL (for assertions)
         self.soft_resets = 0
@@ -1200,7 +1202,7 @@ class FakeBoard:
             reset=hard_reset,
             soft_reset=soft_reset,
             bootloader=hard_reset,
-            unique_id=lambda: b"\xde\xad\xbe\xef\x00\x01",
+            unique_id=lambda: self.unique_id,
             freq=lambda *a: None if a else 125_000_000,
             reset_cause=lambda: 1,
             idle=lambda: None,

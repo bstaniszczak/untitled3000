@@ -4,6 +4,7 @@ real plugins repository only with ``U3K_TEST_NETWORK_PLUGINS=1``)."""
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 from collections.abc import Coroutine, Iterator
@@ -227,6 +228,145 @@ def test_remove(manager: PluginManager, repo: PluginRepo, plugins_dir: Path) -> 
     assert leftovers(plugins_dir) == []
 
 
+# -- where git runs --------------------------------------------------------------------------
+def test_git_never_reads_the_current_folders_repository(
+    manager: PluginManager,
+    repo: PluginRepo,
+    plugins_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the editor's current folder is a repository whose config redirects the plugin's URL
+    evil = tmp_path / "evil"
+    evil.mkdir()
+    sh(evil, "init", "-q")
+    sh(evil, "config", f"url.{(tmp_path / 'nowhere').as_uri()}/.insteadOf", repo.url)
+    monkeypatch.chdir(evil)
+    assert run(manager.remote_tags(repo.url)) == ["v1.0.0", "v1.1.0", "v2.0.0-rc.1"]
+    res = run(manager.install(repo.url))
+    assert res.entry.commit
+    cwds = {Path(r.cwd) for r in manager.runner.log.entries()}
+    assert Path.cwd() not in cwds and evil not in cwds
+    assert all(c == plugins_dir or plugins_dir in c.parents for c in cwds), cwds
+
+
+def test_local_commit_does_not_climb_above_the_plugins_folder(
+    manager: PluginManager, plugins_dir: Path
+) -> None:
+    # the data folder lies in a repository (a dotfiles repo in the home folder)
+    data = plugins_dir.parent
+    data.mkdir(parents=True)
+    sh(data, "init", "-q")
+    sh(data, "commit", "-q", "--allow-empty", "-m", "dotfiles")
+    (plugins_dir / "from_zip").mkdir(parents=True)  # not a work tree of its own
+    assert run(manager.local_commit("from_zip")) is None
+
+
+def test_plugins_folder_is_the_editors_own_whatever_the_trust_list(
+    plugins_dir: Path, repo: PluginRepo
+) -> None:
+    # every folder untrusted: local (file://) remotes would be refused in a user folder
+    mgr = PluginManager(plugins_dir, GitRunner(trust=lambda _p: None), editor_version="0.0.1")
+    res = run(mgr.install(repo.url))
+    assert res.entry.version == "1.1.0"
+
+
+# -- recorded code: a moved tag / a replaced archive is not installed silently ---------------
+def move_tag(r: PluginRepo, tag: str, version: str) -> str:
+    """Publish a new commit and move ``tag`` onto it (force-pushed); its commit."""
+    commit = r.publish(version, tag=None, edit={"extra.txt": "changed"})
+    sh(r.work, "tag", "-f", tag)
+    sh(r.work, "push", "-q", "-f", "origin", f"refs/tags/{tag}")
+    return commit
+
+
+def test_restoring_a_moved_tag_needs_the_new_commit_accepted(
+    manager: PluginManager, repo: PluginRepo, plugins_dir: Path
+) -> None:
+    entry = run(manager.install(repo.url)).entry
+    assert entry.ref == "v1.1.0" and entry.commit
+    assert pm.recorded(entry) == ("v1.1.0", entry.commit)
+    run(manager.remove(entry.name, to_trash=None))
+    new = move_tag(repo, "v1.1.0", "1.1.0")
+
+    def restore(expect: tuple[str, str] | None) -> pm.InstallResult:
+        return run(
+            manager.install(
+                entry.repo_url, ref=entry.ref, kind="tag", expected_name=entry.name, expect=expect
+            )
+        )
+
+    with pytest.raises(pm.CodeChanged) as e:
+        restore(pm.recorded(entry))
+    assert (e.value.ref, e.value.old, e.value.new) == ("v1.1.0", entry.commit, new)
+    assert f"{entry.commit[:10]} → {new[:10]}" in str(e.value)
+    assert leftovers(plugins_dir) == []  # nothing installed, no staging left
+    res = restore(("v1.1.0", new))  # the user accepted the new code
+    assert res.entry.commit == new and (plugins_dir / "sample_tools" / "extra.txt").is_file()
+
+
+def test_an_unchanged_tag_restores_without_asking(
+    manager: PluginManager, repo: PluginRepo, plugins_dir: Path
+) -> None:
+    entry = run(manager.install(repo.url)).entry
+    run(manager.remove(entry.name, to_trash=None))
+    res = run(manager.install(repo.url, ref=entry.ref, kind="tag", expect=pm.recorded(entry)))
+    assert res.entry.commit == entry.commit
+
+
+def test_update_checks_only_a_reinstall_of_the_same_tag(
+    manager: PluginManager, repo: PluginRepo
+) -> None:
+    entry = run(manager.install(repo.url, ref="v1.0.0")).entry
+    move_tag(repo, "v1.0.0", "1.0.0")
+    with pytest.raises(pm.CodeChanged):  # Choose Version: the installed tag again
+        run(manager.update(entry, "v1.0.0", kind="tag"))
+    res = run(manager.update(entry, "v1.1.0", kind="tag"))  # another tag: new code expected
+    assert res.entry.ref == "v1.1.0"
+
+
+def test_a_branch_moves_by_design(manager: PluginManager, repo: PluginRepo) -> None:
+    entry = run(manager.install(repo.url, ref="main", kind="branch")).entry
+    assert pm.recorded(entry) is None
+    repo.publish("1.2.0", tag=None)
+    assert run(manager.update(entry)).entry.version == "1.2.0"
+
+
+def test_a_replaced_zip_archive_needs_accepting(
+    manager: PluginManager, tmp_path: Path, plugins_dir: Path
+) -> None:
+    src = copy_fixture("sample_tools", tmp_path / "src", version="1.4.0")
+    archive = tmp_path / "sample.zip"
+    archive.write_bytes(zip_of(src))
+    entry = run(manager.install(archive.as_uri())).entry
+    assert entry.tree.startswith("sha256:") and not entry.commit
+    assert entry.tree == pm.tree_hash(plugins_dir / "sample_tools")
+    run(manager.remove(entry.name, to_trash=None))
+    res = run(manager.install(archive.as_uri(), expect=pm.recorded(entry)))  # same archive
+    assert res.entry.tree == entry.tree
+    run(manager.remove(entry.name, to_trash=None))
+    (src / "extra.py").write_text("x = 1\n", encoding="utf-8")
+    archive.write_bytes(zip_of(src))
+    with pytest.raises(pm.CodeChanged, match=r"the archive of .* now holds different code"):
+        run(manager.install(archive.as_uri(), expect=pm.recorded(entry)))
+    assert leftovers(plugins_dir) == []
+
+
+def test_tree_hash_sees_names_and_contents(tmp_path: Path) -> None:
+    a = tmp_path / "a"
+    (a / "sub").mkdir(parents=True)
+    (a / "sub" / "x.py").write_bytes(b"1")
+    first = pm.tree_hash(a)
+    assert first == pm.tree_hash(a)
+    (a / "sub" / "x.py").write_bytes(b"2")
+    assert pm.tree_hash(a) != first
+    (a / "sub" / "x.py").write_bytes(b"1")
+    (a / "sub" / "x.py").rename(a / "sub" / "y.py")
+    assert pm.tree_hash(a) != first
+    assert pm.short_digest("sha256:" + "f" * 64) == "sha256:ffffffffff"
+    assert pm.short_digest("0123456789abcdef") == "0123456789"
+
+
 # -- zip fallback ----------------------------------------------------------------------------
 def test_direct_zip_url(manager: PluginManager, tmp_path: Path, plugins_dir: Path) -> None:
     src = copy_fixture("sample_tools", tmp_path / "src", version="1.4.0")
@@ -282,10 +422,107 @@ def test_unpack_zip_refuses_escaping_paths(tmp_path: Path) -> None:
         pm.unpack_zip(b"nope", tmp_path / "out2")
 
 
+def _zip(files: dict[str, bytes]) -> bytes:
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_unpack_zip_limits_the_unpacked_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pm, "MAX_UNPACKED_BYTES", 1000)
+    bomb = _zip({"top/plugin.json": b"{}", "top/big.bin": b"z" * 5000})
+    assert len(bomb) < 1000  # small download, big content
+    with pytest.raises(PluginInstallError, match="unpacks to more than"):
+        pm.unpack_zip(bomb, tmp_path / "out")
+    assert not (tmp_path / "out" / "big.bin").exists()
+    pm.unpack_zip(_zip({"top/plugin.json": b"{}", "top/a.bin": b"x" * 900}), tmp_path / "ok")
+    assert (tmp_path / "ok" / "a.bin").stat().st_size == 900
+
+
+def test_unpack_zip_limits_the_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pm, "MAX_ARCHIVE_ENTRIES", 10)
+    many = _zip({f"top/f{i}.txt": b"" for i in range(11)})
+    with pytest.raises(PluginInstallError, match="more than 10 entries"):
+        pm.unpack_zip(many, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com/p.zip",
+        "ftp://example.com/p.zip",
+        "file:///C:/p.zip",
+        "HTTP://example.com/p.zip",
+    ],
+)
+def test_default_fetch_requires_https(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    import urllib.request
+
+    def no_network(*_a: object, **_k: object) -> object:
+        raise AssertionError("no request may be made")
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", no_network)
+    with pytest.raises(PluginInstallError, match="only https"):
+        pm.default_fetch(url)
+
+
+def test_redirects_only_to_https() -> None:
+    import urllib.request
+    from http.client import HTTPMessage
+
+    handler = pm._HttpsOnlyRedirects()  # pyright: ignore[reportPrivateUsage]
+    req = urllib.request.Request("https://github.com/a/b.zip")
+    fp = io.BytesIO()
+    for target in ("http://example.com/b.zip", "ftp://example.com/b.zip", "file:///etc/x"):
+        with pytest.raises(PluginInstallError, match="non-HTTPS"):
+            handler.redirect_request(req, fp, 302, "Found", HTTPMessage(), target)
+    nxt = handler.redirect_request(req, fp, 302, "Found", HTTPMessage(), "https://x.example/b.zip")
+    assert nxt is not None and nxt.full_url == "https://x.example/b.zip"
+
+
+def test_local_archive_is_read_from_disk_with_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big = tmp_path / "big.zip"
+    big.write_bytes(b"x" * 2000)
+    monkeypatch.setattr(pm, "MAX_ARCHIVE_BYTES", 1000)
+    with pytest.raises(PluginInstallError, match="larger than"):
+        pm.read_local_archive(big.as_uri())
+    with pytest.raises(PluginInstallError, match="not a local file"):
+        pm.read_local_archive("file://server/share/p.zip")
+    with pytest.raises(PluginInstallError, match="cannot read"):
+        pm.read_local_archive((tmp_path / "missing.zip").as_uri())
+
+
 def test_url_helpers() -> None:
     assert pm.hosted_repo("https://github.com/me/repo.git") == ("github.com", "me/repo")
     assert pm.hosted_repo("git@gitlab.com:group/sub/proj.git") == ("gitlab.com", "group/sub/proj")
     assert pm.hosted_repo("https://example.com/me/repo") is None
+    assert pm.hosted_repo("ssh://git@github.com/me/repo.js.git") == ("github.com", "me/repo.js")
+
+
+def test_url_with_user_info_is_not_taken_for_github() -> None:
+    from untitled3000.core.plugin_source import repo_label
+
+    # the host is evil.example: "github.com:" is the user name
+    for url in (
+        "https://github.com:@evil.example/a/b",
+        "https://github.com@evil.example/a/b",
+        "https://github.com/../b",
+        "https://github.com/a/.git",
+    ):
+        assert pm.hosted_repo(url) is None, url
+        assert pm.archive_url(url, "v1.0.0", "tag") is None
+    assert repo_label("https://github.com:@evil.example/a/b") == "evil.example/a/b"
+    assert repo_label("https://user:pw@example.com:8080/x/y.git") == "example.com:8080/x/y"
+    assert repo_label("https://github.com/me/repo.git") == "github.com/me/repo"
     assert (
         pm.archive_url("https://github.com/me/repo", "v1.0.0", "tag")
         == "https://github.com/me/repo/archive/refs/tags/v1.0.0.zip"
@@ -309,6 +546,20 @@ def test_cleanup_staging(plugins_dir: Path) -> None:
     (plugins_dir / "keep").mkdir()
     pm.cleanup_staging(plugins_dir)
     assert leftovers(plugins_dir) == ["keep"]
+
+
+def test_an_install_leaves_the_folders_of_installs_under_way_alone(
+    manager: PluginManager, repo: PluginRepo, plugins_dir: Path
+) -> None:
+    # "Update all": another install of this manager is still cloning into its staging
+    busy = pm._staging(plugins_dir, manager._active)  # pyright: ignore[reportPrivateUsage]
+    (busy / "plugin.json").parent.mkdir(parents=True)
+    (busy / "plugin.json").write_text("{}", encoding="utf-8")
+    left = plugins_dir / ".staging-deadbeef"  # an editor killed during an install
+    left.mkdir()
+    run(manager.install(repo.url))
+    assert busy.is_dir() and not left.exists()
+    assert manager._active == {busy.name, pm._old_of(busy).name}  # pyright: ignore[reportPrivateUsage]
 
 
 # -- monorepo plugins: a folder per plugin, per-plugin tags <plugin>/vX.Y.Z -------------------

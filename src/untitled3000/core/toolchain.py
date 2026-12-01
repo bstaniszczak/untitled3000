@@ -193,7 +193,8 @@ def python_dll_needed(lldb_dir: Path) -> str | None:
 def python_dll_dirs(dll: str, env: Mapping[str, str] | None = None) -> list[Path]:
     """Candidate folders of a CPython install that has ``dll`` (e.g. ``python310.dll``):
     the python.org installer (per user and all users), uv- and pyenv-win-managed Pythons,
-    Scoop. Existing folders only; the DLL itself is checked by :func:`find_dll_dir`."""
+    Scoop — never a folder other users can create (``C:/Python3XY``). Existing folders only;
+    the DLL itself is checked by :func:`find_dll_dir`."""
     env = os.environ if env is None else env
     m = _PYTHON_DLL.match(dll)
     if m is None:
@@ -208,7 +209,8 @@ def python_dll_dirs(dll: str, env: Mapping[str, str] | None = None) -> list[Path
     for var in ("ProgramFiles", "ProgramW6432"):
         if env.get(var):
             out.append(Path(env[var]) / f"Python{tag}")
-    out.append(Path(f"C:/Python{tag}"))
+    # not C:/Python3XY: any user may create a folder at the root of C:, and the DLL found
+    # here is loaded into lldb-dap running as this user (debug.lldb_python_dir names it)
     uv_dirs = [Path(env["UV_PYTHON_INSTALL_DIR"])] if env.get("UV_PYTHON_INSTALL_DIR") else []
     if roaming:
         uv_dirs.append(Path(roaming) / "uv" / "python")

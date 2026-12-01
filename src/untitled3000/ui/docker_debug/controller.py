@@ -52,6 +52,7 @@ class _Session:
     spec: DockerDebugSpec
     target: DebugTarget
     runner: DockerDebugRunner
+    root: Path  # the project it belongs to (the window may show another one by now)
 
 
 @dataclasses.dataclass
@@ -87,10 +88,11 @@ class DockerDebugController:
     def preparing(self) -> bool:
         return self._future is not None
 
-    def debug_services(self) -> list[str]:
-        """Services of the shown project this window runs in debug mode."""
-        root = str(self.frame.project_root or "")
-        return [s.service for (r, _), s in self._services.items() if r == root]
+    def debug_services(self, root: Path | None = None) -> list[str]:
+        """Services of ``root`` (default: the shown project) this window runs in debug
+        mode."""
+        key = str(root or self.frame.project_root or "")
+        return [s.service for (r, _), s in self._services.items() if r == key]
 
     def context_keys(self) -> dict[str, bool]:
         return {"docker_debug_service": bool(self.debug_services())}
@@ -147,13 +149,16 @@ class DockerDebugController:
         *,
         ready: Callable[[LaunchConfig], None],
         failed: Callable[[BaseException], None],
+        root: Path | None = None,
     ) -> None:
         """Start the container of ``config``; ``ready(attach_config)`` once debugpy listens
-        in it, ``failed(exc)`` otherwise (both on the GUI thread)."""
+        in it, ``failed(exc)`` otherwise (both on the GUI thread). ``root``: the session's
+        project (default: the shown one)."""
         from untitled3000.core.docker_debug import DockerDebugError, spec_from_extra
         from untitled3000.core.launch import LaunchError, resolve
 
-        root = self.frame.project_root
+        if root is None:
+            root = self.frame.project_root
         try:
             resolved = resolve(config, variables)
             spec = spec_from_extra(resolved.extra)
@@ -200,7 +205,7 @@ class DockerDebugController:
 
         def done(f: concurrent.futures.Future[DebugTarget]) -> None:
             self.app.dispatcher.post(
-                lambda: self._prepared(f, config, variables, spec, runner, ready, failed)
+                lambda: self._prepared(f, config, variables, spec, runner, ready, failed, root)
             )
 
         fut.add_done_callback(done)
@@ -214,6 +219,7 @@ class DockerDebugController:
         runner: DockerDebugRunner,
         ready: Callable[[LaunchConfig], None],
         failed: Callable[[BaseException], None],
+        root: Path,
     ) -> None:
         from untitled3000.core.docker_debug import without_docker
         from untitled3000.core.launch import LaunchError
@@ -235,7 +241,7 @@ class DockerDebugController:
                 self.app.dispatcher.post(lambda: self._offer_install(config, variables, spec))
             return
         target = f.result()
-        session = _Session(config, variables, spec, target, runner)
+        session = _Session(config, variables, spec, target, runner, root)
         self._session = session
         if target.mode == "service":
             self._last = session
@@ -272,6 +278,7 @@ class DockerDebugController:
         if s is None:
             return
         self._restarting = True
+        self.bridge._restarting = True  # pyright: ignore[reportPrivateUsage]  # keep the panes
         what = s.target.service if s.spec.mode == "service" else "the one-off container"
         self._console().info(f"Restarting {what}…\n")
         self.bridge._control("restart", lambda m: m.terminate())  # pyright: ignore[reportPrivateUsage]
@@ -293,28 +300,28 @@ class DockerDebugController:
         if s.spec.mode == "run":
             return
         policy = self.setting("docker_after_stop", "ask")
-        service = s.target.service
+        service, root = s.target.service, s.root
         if policy == "restore":
-            self.restore(service)
+            self.restore(service, root=root)
         elif policy == "keep":
             self.frame.set_status_message(
                 f'"{service}" keeps running in debug mode (Docker: Run Service Normally Again)',
                 timeout=8,
             )
         else:
-            self.app.dispatcher.post(lambda: self._ask_restore(service))
+            self.app.dispatcher.post(lambda: self._ask_restore(service, root))
 
     def _relaunch(self, s: _Session) -> None:
-        if not self.closed:
-            self.bridge._launch(s.config, None, variables=s.variables)  # pyright: ignore[reportPrivateUsage]
+        if not self.closed:  # the session's own project, also when another one is shown
+            self.bridge._launch(s.config, None, variables=s.variables, root=s.root)  # pyright: ignore[reportPrivateUsage]
 
-    def _ask_restore(self, service: str) -> None:
-        if self.closed or service not in self.debug_services():
+    def _ask_restore(self, service: str, root: Path) -> None:
+        if self.closed or service not in self.debug_services(root):
             return
         if self.bridge.alive:
             return  # debugging again already (e.g. F5 right away)
         if dialogs.ask_restore(self.frame, service):
-            self.restore(service)
+            self.restore(service, root=root)
         else:
             self.frame.set_status_message(
                 f'"{service}" keeps running in debug mode (Docker: Run Service Normally Again)',
@@ -336,8 +343,9 @@ class DockerDebugController:
         self.closed = True
 
     # == commands ============================================================================
-    def restore(self, service: str | None = None) -> None:
-        """Run ``service`` (default: the only one in debug mode) normally again."""
+    def restore(self, service: str | None = None, *, root: Path | None = None) -> None:
+        """Run ``service`` (default: the only one in debug mode) of ``root`` (default: the
+        shown project) normally again."""
         if service is None:
             names = self.debug_services()
             if not names:
@@ -347,7 +355,8 @@ class DockerDebugController:
                 self._pick_service(names, self.restore, "Run normally again…")
                 return
             service = names[0]
-        root = self.frame.project_root
+        if root is None:
+            root = self.frame.project_root
         if root is None:
             return
         key = (str(root), service)
@@ -387,7 +396,7 @@ class DockerDebugController:
             )
             return
         self._restart_next = True
-        bridge._launch(s.config, None, variables=s.variables)  # pyright: ignore[reportPrivateUsage]
+        bridge._launch(s.config, None, variables=s.variables, root=s.root)  # pyright: ignore[reportPrivateUsage]
 
     def _preferred_first(self, names: list[str]) -> list[str]:
         """``names`` with the project's service (project.json, read by ``_load``) first."""

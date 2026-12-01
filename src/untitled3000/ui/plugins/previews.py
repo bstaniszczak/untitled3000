@@ -221,7 +221,7 @@ class PluginPreviewProvider(PreviewProvider):
         started = time.perf_counter()
         try:
             ok = bool(self.applies(self.rt.view(view)))
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # sys.exit() in a plugin
             if not self._applies_noted:
                 self._applies_noted = True
                 self.rt.host.report(self.rt.record, f"{self.key} preview applies() failed", e)
@@ -421,7 +421,7 @@ class PluginPreviewContent(PreviewContent):
         if name == "dispose":  # also while the plugin stops
             try:
                 fn()
-            except Exception as e:
+            except (Exception, SystemExit) as e:
                 rt.host.report(rt.record, f"{what} failed", e)
             return
         rt.guard(what, fn, *args)

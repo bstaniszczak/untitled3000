@@ -215,6 +215,49 @@ def test_dialog_can_be_awaited_from_a_coroutine(u3k: Any, webdemo: Any) -> None:
     assert pump(lambda: results == [{"answer": "x"}], timeout=10)
 
 
+def test_cancelling_the_awaiting_task_leaves_a_closable_dialog(u3k: Any, webdemo: Any) -> None:
+    import asyncio
+
+    frame = u3k
+    rt = frame.app.plugins.records["webdemo"].runtime
+    dialog = rt.window.web_dialog("web/dialog.html", title="Await", data={"question": "?"})
+    errors: list[BaseException] = []
+
+    async def wait() -> Any:
+        return await asyncio.wait_for(dialog, 0.05)  # the plugin gives up waiting
+
+    rt.run_async(wait(), on_error=errors.append)
+    assert pump(lambda: bool(errors), timeout=10)
+    assert isinstance(errors[0], TimeoutError)
+    assert not dialog.done and not frame.IsEnabled()  # still open and modal
+    dialog.close({"answer": "late"})  # the user can still close it
+    assert dialog.done and dialog.result() == {"answer": "late"}
+    assert pump(lambda: frame.IsEnabled())
+
+
+def test_cancelling_the_dialogs_future_closes_it(u3k: Any, webdemo: Any) -> None:
+    frame = u3k
+    window = frame.app.plugins.records["webdemo"].runtime.window
+    dialog = window.web_dialog("web/dialog.html", title="Cancel", data={"question": "?"})
+    got: list[Any] = []
+    dialog.then(got.append)
+    assert dialog.future().cancel()
+    assert pump(lambda: dialog.done and got == [None], timeout=10)
+    assert dialog.result() is None
+    assert pump(lambda: frame.IsEnabled())
+
+
+def test_destroying_the_dialog_window_releases_the_other_windows(u3k: Any, webdemo: Any) -> None:
+    frame = u3k
+    window = frame.app.plugins.records["webdemo"].runtime.window
+    dialog = window.web_dialog("web/dialog.html", title="Gone", data={"question": "?"})
+    assert not frame.IsEnabled()
+    dialog._dialog.Destroy()  # e.g. destroyed together with its parent (at the next idle)
+    assert pump(lambda: dialog.done, timeout=10)
+    assert dialog.result() is None
+    assert pump(lambda: frame.IsEnabled())
+
+
 def test_dialog_opened_in_a_nested_loop_closes_after_that_loop_ended(
     u3k: Any, webdemo: Any
 ) -> None:

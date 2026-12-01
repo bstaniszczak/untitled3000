@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from untitled3000.core.docker import ComposeProject, ComposeService
-from untitled3000.core.paths import path_key
+from untitled3000.core.paths import path_key, safe_join, windows_safe
 
 CACHE_DIR_NAME = "docker-sitepackages"
 MANIFEST_FILE = "manifest.json"
@@ -533,8 +533,7 @@ def local_path(copy_dir: Path, manifest: Manifest, container_path: str) -> Path 
         return None
     _, root, base = best
     rest = p[len(base) :].lstrip("/") if p != base else ""
-    out = copy_dir / root.dir
-    return out.joinpath(*rest.split("/")) if rest else out
+    return safe_join(copy_dir / root.dir, rest)
 
 
 # ------------------------------------------------------------------------------- the hint
@@ -559,18 +558,8 @@ def wants_hint(
 
 
 # ---------------------------------------------------------------------------- the archive
-_WIN_BAD = re.compile(r'[<>:"\\|?*\x00-\x1f]')
-_WIN_RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$", re.IGNORECASE)
 SKIP_DIRS = frozenset({"__pycache__"})
 SKIP_SUFFIXES = (".pyc", ".pyo")
-
-
-def windows_safe(part: str) -> bool:
-    """A file / folder name Windows can store (no ``<>:"\\|?*``, control characters, device
-    names such as ``nul.txt``, trailing dots or spaces)."""
-    return bool(part) and not (
-        _WIN_BAD.search(part) or _WIN_RESERVED.match(part) or part[-1] in ". "
-    )
 
 
 def tar_target(name: str, *, windows: bool, strip: int = 1) -> tuple[str, ...] | None:

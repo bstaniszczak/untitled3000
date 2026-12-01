@@ -12,14 +12,21 @@ WSL: the files of a Linux distribution are reached through ``\\wsl.localhost\<di
 every spelling to the canonical ``\\wsl.localhost`` form so sessions, the recent-projects
 list and open tabs see one path; :func:`wsl_parts` / :func:`wsl_path` take such paths apart
 and build them; :func:`display_name` gives a distribution root a readable name.
+
+Paths from another system (a container, a board, a plugin backend, a debug adapter):
+:func:`safe_join` joins one under a root without letting a segment replace the root (a
+drive, a server share, ``..``, a Windows device name); :func:`foreign_unc` tells a path that
+reaches another computer or a device.
 """
 
 from __future__ import annotations
 
+import ntpath
 import os
 import posixpath
+import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -243,3 +250,79 @@ def classify_path(
 
 def _classify_drive(letter: str, drive_type: Callable[[str], DriveType]) -> PathClass:
     return "remote" if drive_type(f"{letter.upper()}:\\") == "remote" else "local"
+
+
+# ------------------------------------------------------------------ paths from elsewhere
+_WIN_BAD = re.compile(r'[<>:"\\|?*\x00-\x1f]')
+_WIN_RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$", re.IGNORECASE)
+
+
+def windows_safe(part: str) -> bool:
+    """A file / folder name Windows can store (no ``<>:"\\|?*``, control characters, device
+    names such as ``nul.txt``, trailing dots or spaces)."""
+    return bool(part) and not (
+        _WIN_BAD.search(part) or _WIN_RESERVED.match(part) or part[-1] in ". "
+    )
+
+
+def safe_parts(rel: str, *, windows: bool = IS_WINDOWS) -> list[str] | None:
+    r"""The segments of ``rel`` — a ``/``-separated path from another system, relative to some
+    root there — or ``None`` when one of them could leave the root it is joined to: ``..``,
+    NUL, and on Windows every name Windows reads as something else (``C:`` a drive,
+    ``\\host\share`` a server, ``con.py`` a device; see :func:`windows_safe`). Empty and
+    ``.`` segments are dropped (``[]`` = the root itself)."""
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    for p in parts:
+        if p == ".." or "\0" in p or (windows and not windows_safe(p)):
+            return None
+    return parts
+
+
+def safe_join(root: str | os.PathLike[str], rel: str, *, windows: bool = IS_WINDOWS) -> Path | None:
+    r"""``root`` joined with ``rel`` (see :func:`safe_parts`), or ``None`` when a segment of
+    ``rel`` could replace or leave ``root``. Use it for every path that comes from a
+    container, a board, a plugin backend or a debug adapter:
+    ``Path("C:/p").joinpath("\\\\evil\\s\\x.py")`` is ``\\evil\s\x.py``, and opening that
+    connects to the server with the user's credentials."""
+    parts = safe_parts(rel, windows=windows)
+    if parts is None:
+        return None
+    return Path(root).joinpath(*parts)
+
+
+def foreign_unc(path: str | os.PathLike[str], *, windows: bool = IS_WINDOWS) -> bool:
+    r"""On Windows: ``path`` reaches another computer or a device — ``\\host\share\…``,
+    ``//host/…``, ``\\?\UNC\host\…``, ``\\.\pipe\…``, ``\\.\COM3``. WSL paths
+    (``\\wsl.localhost\…``, ``\\wsl$\…``) and long local paths (``\\?\C:\…``) are not
+    foreign. Always ``False`` elsewhere (``//x`` is a local path on POSIX)."""
+    if not windows:
+        return False
+    s = os.fspath(path).replace("/", "\\")
+    if s[:2] != "\\\\" or wsl_parts(s) is not None:
+        return False
+    if s[2:4] == "?\\":
+        rest = s[4:]
+        return not (len(rest) >= 3 and rest[0].isalpha() and rest[1:3] == ":\\")
+    return True
+
+
+def openable_from_remote(
+    path: str | os.PathLike[str],
+    roots: Iterable[str | os.PathLike[str] | None] = (),
+    *,
+    windows: bool = IS_WINDOWS,
+) -> bool:
+    r"""May the editor open ``path``, a file name another program reported (a debug adapter's
+    stack frame — the adapter may run in a container the user does not control)? Yes unless
+    it is :func:`foreign_unc` and outside every one of ``roots`` (the project, the
+    configuration's local roots: a project on a share keeps working)."""
+    if not foreign_unc(path, windows=windows):
+        return True
+    p = ntpath.normcase(ntpath.normpath(os.fspath(path)))
+    for root in roots:
+        if not root:
+            continue
+        r = ntpath.normcase(ntpath.normpath(os.fspath(root))).rstrip("\\")
+        if p == r or p.startswith(r + "\\"):
+            return True
+    return False
