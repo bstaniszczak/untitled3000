@@ -41,7 +41,9 @@ packages ([Packaging → Releases](packaging.md#releases)) and runs the history 
 Codex) integration in a subject is fine — or that is authored / committed as
 `noreply@anthropic.com`. The same check (`.githooks/check-attribution`) runs in the
 `history-guard` workflow on every push and pull request, over the whole history and the PR
-description. Automated runs must never touch the real config: set `U3K_HOME` to a temp dir (the
+description; the workflow takes the guard (script and pattern file) from the pull request's
+base or from `main`, never from the commits it checks, so a change to the guard counts only
+once it is merged. Automated runs must never touch the real config: set `U3K_HOME` to a temp dir (the
 test fixtures and benchmarks do).
 
 ## Repository layout
