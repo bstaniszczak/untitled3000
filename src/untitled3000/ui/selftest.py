@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Any
 
 import wx
 
+from untitled3000.core import programs
 from untitled3000.core.paths import normalize_path
 from untitled3000.services.process import popen_kwargs
 
@@ -372,7 +373,7 @@ class SelfTest:
         from untitled3000.services import selftest_venv
         from untitled3000.services.lsp.servers import path_python
 
-        uv = shutil.which("uv")
+        uv = programs.which("uv")
         if uv is None:
             raise _Skip("no uv on PATH")
         hub = self.frame.app.lsp

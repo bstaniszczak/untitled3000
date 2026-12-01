@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any
 
 import wx
 
+from untitled3000 import platform
 from untitled3000.core.async_bridge import Cancellable, run_async
 from untitled3000.core.claude_target import (
     ClaudeTarget,
@@ -706,7 +707,7 @@ class TerminalManager:
                 terminal_id=t.id,
                 project_root=t.root,
                 folder=t.folder,
-                base_env=dict(os.environ),
+                base_env=platform.user_environment(),
                 program=t.program,
                 target=target,
                 env_via="wslenv" if self.setting("claude.env_via", "argv") == "wslenv" else "argv",

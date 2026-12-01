@@ -28,13 +28,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import shutil
 import sys
 import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from untitled3000.core import bundled
+from untitled3000.core import bundled, programs
 from untitled3000.core.ignore import IgnoreRules
 from untitled3000.services.process import iter_lines, running
 
@@ -63,11 +62,11 @@ def resolve_rg(setting: str | None = None, *, tools: Path | None = None) -> str 
         value = os.path.expandvars(os.path.expanduser(setting.strip().strip('"')))
         if os.path.isfile(value):
             return os.path.abspath(value)
-        found = shutil.which(value)
+        found = programs.which(value)
         if found:
             return found
         log.warning("search.rg_path %r not found; trying rg on PATH", setting)
-    found = shutil.which("rg") or _winget_rg()
+    found = programs.which("rg") or _winget_rg()
     if found:
         return found
     shipped = bundled.program("rg", tools)

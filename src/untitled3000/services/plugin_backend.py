@@ -30,7 +30,6 @@ import concurrent.futures
 import contextlib
 import logging
 import os
-import shutil
 import sys
 import threading
 import time
@@ -50,7 +49,7 @@ from untitled3000.api.backend import (
     BackendError,
     BackendState,
 )
-from untitled3000.core import jsonrpc
+from untitled3000.core import jsonrpc, programs
 from untitled3000.core.async_bridge import AsyncRuntime
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.plugin_backend import (
@@ -738,7 +737,7 @@ def project_interpreter(
     if choice.path is not None:
         return choice.path
     if choice.command is not None:
-        found = shutil.which(choice.command, path=search_path)
+        found = programs.which(choice.command, path=search_path)
         if found:
             return found
         raise StartError(f'project.json "python": {choice.command!r} is not on PATH')

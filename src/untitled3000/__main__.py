@@ -49,6 +49,12 @@ def python_module_request(argv: list[str], *, frozen: bool) -> tuple[str, list[s
     return None
 
 
+def absolute_files(files: list[str]) -> list[str]:
+    """Command-line paths made absolute against the start directory (which the editor leaves
+    right after: ``platform.leave_start_directory``)."""
+    return [os.path.abspath(f) for f in files]
+
+
 def _run_python_module(module: str, args: list[str]) -> int:
     import runpy
 
@@ -117,6 +123,13 @@ def main(argv: list[str] | None = None) -> int:
     if module is not None:
         return _run_python_module(*module)
     args = parse_args(argv)
+    # relative paths mean the start directory, which the editor leaves right away: it must
+    # never run a program found there (Windows looks in the current directory first)
+    args.files = absolute_files(args.files)
+    home_env = os.environ.get("U3K_HOME")
+    if home_env and not os.path.isabs(home_env):
+        os.environ["U3K_HOME"] = os.path.abspath(home_env)
+    platform.leave_start_directory()
     from untitled3000.core import startup_trace as trace
 
     trace.start(T0, enabled=True if args.bench_startup else None)
