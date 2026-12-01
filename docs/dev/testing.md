@@ -11,7 +11,7 @@
 | Docs guard | `tests/ui/test_docs.py` | commands/settings/context keys documented; generated docs current |
 | Manual e2e | `tests/manual/*.py` | real OS input (needs a focused window); run by hand |
 | Doc screenshots | `tools/gen_screenshots.py` | regenerates `docs/user/images/`; run by hand ([screenshots](screenshots.md)) |
-| Benchmarks | `bench/*.py` | print measured values vs budgets; exit code 2 when over budget |
+| Benchmarks | `bench/*.py` | print measured values vs budgets; exit code 2 when over budget; `bench/run_ci.py` runs them all (below) |
 
 ## Running the tests
 
@@ -127,3 +127,22 @@ run only after a maintainer approves the workflow run in the Actions tab.
 | Project switch (warm) | `bench/project_switch.py` | < 200 ms |
 | Replace All / Undo / Redo of 10 000 replacements (also prints 100 000) | `bench/replace_all.py [N ...]` | < 1 s each |
 | Find panel search as you type (2 MB file); Enter on a runaway regex; Find in Files parsing of a minified line | `bench/find_search.py` | < 150 ms; < 1.5 s |
+| `python_outline` of 5000 lines; Symbol Matcher cold match over 5000 symbols | `bench/lsp_models.py` | < 50 ms; < 10 ms |
+
+Every script prints its own lines (above) and, when `U3K_BENCH_RESULTS` names a file,
+appends one JSON line per measured value to it (`bench/_results.py`: label, metric, value,
+budget). **`uv run python bench/run_ci.py`** runs them all, one process each (the list is
+its `SUITE`), and prints one table of every value against its budget:
+
+```
+uv run python bench/run_ci.py [--factor F] [--gate IDS] [--only LABELS] [--json FILE]
+```
+
+- `--factor` (env `U3K_BENCH_FACTOR`) multiplies every budget: shared CI runners are slower
+  and far noisier than a desktop;
+- `--gate` (env `U3K_BENCH_GATE`) lists the values that fail the run (exit code 1) when over
+  their scaled budget: comma-separated ids `label/metric` as the table prints them, with
+  `fnmatch` patterns (`startup/*`, `keystroke-*/keystroke_p95_ms`) or `all`. Everything
+  else over budget is only reported (a `::warning` annotation on GitHub), and so is a
+  benchmark that crashes, times out or records nothing — unless one of its ids is gated;
+- `--only startup,keystroke-1mb` runs a subset; `--json FILE` keeps the raw results.

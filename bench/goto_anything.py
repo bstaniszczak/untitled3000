@@ -20,6 +20,8 @@ import statistics
 import time
 from pathlib import Path
 
+from _results import record
+
 from untitled3000.core.file_index import list_files, resolve_rg
 from untitled3000.core.goto import GotoMatcher
 from untitled3000.core.ignore import IgnoreRules
@@ -214,6 +216,8 @@ def bench_matching(n: int) -> bool:
             f"max {max(xs):6.1f} ms"
         )
     ok = max(allk) < BUDGET_MS
+    record("keystroke_max_ms", max(allk), budget=BUDGET_MS)
+    record("keystroke_p95_ms", pct(allk, 95))
     print(
         f"budget {BUDGET_MS:.0f} ms per keystroke: {'OK' if ok else 'EXCEEDED'} "
         f"(max {max(allk):.1f} ms)"

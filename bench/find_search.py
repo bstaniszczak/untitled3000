@@ -19,6 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from _results import record
+
 BUDGET_AS_YOU_TYPE_S = 0.15  # one search as you type (GUI thread; gives up after 0.1 s)
 BUDGET_ENTER_S = 1.5  # Enter on a pattern that never finishes: blocked until it gives up
 
@@ -96,6 +98,7 @@ def bench_results_pane(frame: object) -> None:
     res._add_batch(batch)
     dt = time.perf_counter() - t0
     print(f"Find Results: one batch of 1000 lines: {dt * 1000:8.1f} ms", flush=True)
+    record("find_results_batch_1000_ms", dt * 1000)
     res._clear()
 
 
@@ -114,28 +117,35 @@ def _panel_searches(frame: object) -> bool:
     for b in (panel.regex, panel.case, panel.word, panel.in_sel):
         b.SetValue(False)
     ok = True
+    worst = 0.0
     for q in ("e", "se", "sel", "self"):
         panel.find_text.ChangeValue(q)
         t0 = time.perf_counter()
         panel.refresh(incremental=True)
         dt = time.perf_counter() - t0
         ok = ok and dt <= BUDGET_AS_YOU_TYPE_S
+        worst = max(worst, dt)
         print(
             f"search as you type, {view.GetLength() / 1e6:.1f} MB, {q!r:7}: {dt * 1000:8.1f} ms "
             f"({len(panel.matches)} matches kept)",
             flush=True,
         )
+    record("as_you_type_max_ms", worst * 1000, budget=BUDGET_AS_YOU_TYPE_S * 1000)
     panel.regex.SetValue(True)
     # Python's re needs ~6 s for the first one (minutes for a few more a's); the second one
     # backtracks for ages in any backtracking engine
-    for pattern, line in (("(a+)+$", "a" * 26 + "b"), ("(a|aa)+$", "a" * 60 + "b")):
+    runaway = (("(a+)+$", "a" * 26 + "b"), ("(a|aa)+$", "a" * 60 + "b"))
+    for k, (pattern, line) in enumerate(runaway, 1):
         view.SetText(line + "\n")
         panel.find_text.ChangeValue(pattern)
         for incremental in (True, False):
             t0 = time.perf_counter()
             panel.refresh(incremental=incremental)
             dt = time.perf_counter() - t0
-            ok = ok and dt <= (BUDGET_AS_YOU_TYPE_S if incremental else BUDGET_ENTER_S)
+            budget = BUDGET_AS_YOU_TYPE_S if incremental else BUDGET_ENTER_S
+            ok = ok and dt <= budget
+            name = "as_you_type" if incremental else "enter"
+            record(f"runaway_regex_{k}_{name}_ms", dt * 1000, budget=budget * 1000)
             kind = "as you type" if incremental else "Enter      "
             print(
                 f"pathological regex {pattern:9} {kind}: GUI blocked {dt * 1000:8.1f} ms "
