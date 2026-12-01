@@ -2147,6 +2147,11 @@
     return !!(t && t.closest && t.closest("textarea, input, select, [contenteditable]"));
   }
 
+  // a focused control keeps Enter / Space (activate it) and the letters for itself
+  function onControl(t) {
+    return !!(t && t.closest && t.closest("button, a, summary, select, [role=button]"));
+  }
+
   document.addEventListener("keydown", function (e) {
     if (e.defaultPrevented || e.isComposing) return;
     var t = e.target;
@@ -2167,6 +2172,7 @@
       return;
     }
     if (typing(t) || !S.L || e.altKey) return;
+    var control = onControl(t);
     var mod = e.ctrlKey || e.metaKey;
     var page = Math.max(1, Math.floor((scroller.clientHeight || 400) / S.H) - 2);
     var cur = S.cursor < 0 ? -1 : S.cursor;
@@ -2202,10 +2208,11 @@
         } else handled = false;
         break;
       case "Enter":
-        if (mod || S.cursor < 0) return;
+        if (mod || control || S.cursor < 0) return;
         openAt(S.cursor, S.side, 0);
         break;
       default:
+        if (control) return;
         handled = !mod && !e.shiftKey ? letter(e.key) : false;
         if (!handled && !mod && e.key === "]") handled = letter("]");
         if (!handled && !mod && e.key === "[") handled = letter("[");

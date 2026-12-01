@@ -326,6 +326,22 @@ def test_keyboard_cursor_open_and_context_menu(diff: DiffPage) -> None:
     assert menu["row"] == 5 and isinstance(menu["x"], int) and isinstance(menu["y"], int)
 
 
+def test_keys_on_a_focused_button_stay_with_the_button(diff: DiffPage) -> None:
+    diff.init(docs.small_init())
+    diff.js(MOUSE + "__key(null, 'ArrowDown'); __key(null, 'ArrowDown');")
+    assert diff.wait_op("cursor", lambda m: m["row"] == 1)
+    # Enter / letters on a button: no "open", no staging (the button handles Enter itself)
+    diff.js(
+        MOUSE + "var b = document.querySelector('[data-a=stage-hunk]');"
+        " b.focus(); __key(b, 'Enter'); __key(b, ' '); __key(b, 's'); __key(b, 'x');"
+    )
+    diff.probe("1")  # the page has handled the events by now
+    assert diff.ops("open") == [] and diff.ops("stage") == [] and diff.ops("discard") == []
+    # the same keys elsewhere still work
+    diff.js(MOUSE + "__key(null, 'Enter');")
+    diff.wait_op("open")
+
+
 def test_nav_and_reveal_answer_with_status(diff: DiffPage) -> None:
     msg = docs.pr_init()
     diff.init(msg)
