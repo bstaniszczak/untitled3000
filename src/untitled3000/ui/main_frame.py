@@ -72,7 +72,6 @@ from untitled3000.ui.fonts import mono_face
 from untitled3000.ui.keys import key_from_event
 from untitled3000.ui.lazy_tabs import LazyTabs, TabPlaceholder
 from untitled3000.ui.palette import QuickPanel
-from untitled3000.ui.sidebar import DEFAULT_IGNORED
 from untitled3000.ui.tabs import EditorTabs
 
 if TYPE_CHECKING:
@@ -2454,14 +2453,6 @@ def is_hidden(path: Path) -> bool:
 def _line_col(view: EditorView, pos: int) -> tuple[int, int]:
     line = view.LineFromPosition(pos)
     return line, pos - view.PositionFromLine(line)
-
-
-def _is_excluded(name: str, patterns: list[str]) -> bool:
-    import fnmatch
-
-    if name in DEFAULT_IGNORED:
-        return True
-    return any(fnmatch.fnmatch(name, pat.rstrip("/\\")) for pat in patterns)
 
 
 def _syntax_name(syntax_id: str) -> str:

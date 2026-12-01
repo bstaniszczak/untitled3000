@@ -252,8 +252,8 @@ class ProjectOpener:
 
     def _ready(self, root: Path, prep: ProjectPrep) -> None:
         from untitled3000.core.ignore import tree_ignored_mode
-        from untitled3000.ui.main_frame import DEFAULT_IGNORED, is_hidden
-        from untitled3000.ui.sidebar import Sidebar
+        from untitled3000.ui.main_frame import is_hidden
+        from untitled3000.ui.sidebar import DEFAULT_IGNORED, Sidebar
 
         frame = self.frame
         app = frame.app
