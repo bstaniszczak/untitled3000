@@ -33,6 +33,7 @@ import wx
 import wx.stc as stc
 
 from untitled3000.core.theme import Theme
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor import styling
 from untitled3000.ui.fonts import mono_face
 from untitled3000.ui.keys import key_from_event
@@ -168,7 +169,7 @@ class ReplView(stc.StyledTextCtrl):
     # -- mouse ------------------------------------------------------------------------------
     def _on_hotspot(self, evt: stc.StyledTextEvent) -> None:
         line = self.LineFromPosition(evt.GetPosition())
-        wx.CallAfter(self.pane.open_link, line)
+        post_alive(self.pane.frame.app.dispatcher, self, self.pane.open_link, line)
 
     def _on_dclick(self, evt: wx.MouseEvent) -> None:
         line = self.LineFromPosition(self.PositionFromPoint(evt.GetPosition()))

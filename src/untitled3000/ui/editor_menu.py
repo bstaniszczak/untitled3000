@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any
 
 import wx
 
+from untitled3000.ui.deferred import post_alive
+
 if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
@@ -174,8 +176,8 @@ def _fill(frame: MainFrame, menu: wx.Menu, items: Sequence[Entry | None], ctx: A
         # bound on the menu that holds the item (a submenu handles its own items)
         menu.Bind(
             wx.EVT_MENU,
-            lambda e, c=entry.command, a=args: wx.CallAfter(
-                frame.run_command, c, dict(a), "context_menu"
+            lambda e, c=entry.command, a=args: post_alive(
+                frame.app.dispatcher, frame, frame.run_command, c, dict(a), "context_menu"
             ),
             item,
         )
