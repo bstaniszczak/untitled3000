@@ -4,13 +4,18 @@
 ``<base href>`` = the Markdown file's folder) and the attribute as written (``raw``). Either
 can be passed to :func:`classify_link`; relative ones are resolved against ``current_file``.
 Pure string work — never touches the file system (safe on the GUI thread).
+
+A ``directory`` result is only what the link *says* (a trailing separator, ``.`` / ``..``):
+the host must confirm it with :func:`settle_directory` (a stat, off the GUI thread) before
+handing the path to the system, which would run a program named like ``setup.exe/``.
 """
 
 from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote, urlsplit
@@ -53,15 +58,37 @@ def _split_query(s: str) -> tuple[str, str]:
     return base, unquote(query) if sep else ""
 
 
+def _file_kind(path: Path) -> LinkKind:
+    return "markdown" if path.suffix.lower() in MARKDOWN_SUFFIXES else "file"
+
+
 def _local(path_str: str, fragment: str, query: str, trailing_sep: bool) -> LinkTarget:
+    # the last segment as written ("..", "docs/.", "file:///D:/x/.."), before normpath folds it
+    last = re.split(r"[\\/]", path_str)[-1]
     path = Path(os.path.normpath(path_str))
-    if trailing_sep or path_str in (".", ".."):
-        kind: LinkKind = "directory"
-    elif path.suffix.lower() in MARKDOWN_SUFFIXES:
-        kind = "markdown"
-    else:
-        kind = "file"
+    kind: LinkKind = "directory" if trailing_sep or last in (".", "..") else _file_kind(path)
     return LinkTarget(kind, path, fragment, "", query)
+
+
+def is_network_path(path: Path) -> bool:
+    """A UNC / network location (``\\\\server\\share\\…``, ``//server/share/…``): touching
+    it contacts that server."""
+    return str(path).startswith(("\\\\", "//"))
+
+
+def settle_directory(target: LinkTarget, is_dir: Callable[[Path], bool]) -> LinkTarget:
+    """``target`` with its claimed ``directory`` kind checked by ``is_dir`` (a stat — call it
+    off the GUI thread). A target that is not a directory (a file, missing, unreadable)
+    becomes ``file`` / ``markdown``, to be opened in the editor — never handed to the system.
+    Other kinds are returned unchanged."""
+    if target.kind != "directory" or target.path is None:
+        return target
+    try:
+        if is_dir(target.path):
+            return target
+    except OSError:
+        pass
+    return replace(target, kind=_file_kind(target.path))
 
 
 def _file_url_path(href: str) -> str:

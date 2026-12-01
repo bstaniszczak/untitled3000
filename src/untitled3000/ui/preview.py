@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -41,6 +42,7 @@ from untitled3000.ui.webview import (  # re-exported: the shared web view helper
 )
 
 if TYPE_CHECKING:
+    from untitled3000.core.markdown import LinkTarget
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
 
@@ -315,7 +317,14 @@ class MarkdownPreview(wx.Panel):
         from untitled3000.core import markdown
 
         current = self.view.buffer.path if self.view else self.doc_path
-        target = markdown.classify_link(href or raw, current)
+        self._follow(markdown.classify_link(href or raw, current), current, raw or href)
+
+    def _follow(
+        self, target: LinkTarget, current: Path | None, label: str, *, settled: bool = False
+    ) -> None:
+        """Act on a classified link. A ``directory`` is a claim of the link only: it reaches
+        the system (``open_folder``) after ``_settle_directory`` has seen a real folder
+        (``settled``) — a file named ``setup.exe/`` would otherwise be run."""
         kind = target.kind
         if kind == "anchor":
             return
@@ -335,11 +344,38 @@ class MarkdownPreview(wx.Panel):
         elif kind == "file" and target.path is not None:
             self.frame.open_file(target.path)
         elif kind == "directory" and target.path is not None:
-            wx.LaunchDefaultApplication(str(target.path))
+            if settled:
+                open_folder(target.path)
+            else:
+                self._settle_directory(target, current, label)
         elif kind in ("external", "mailto"):
-            wx.LaunchDefaultBrowser(target.url or href)
+            wx.LaunchDefaultBrowser(target.url)
         else:
-            self.frame.set_status_message(f"Can't open link: {raw or href}")
+            self.frame.set_status_message(f"Can't open link: {label}")
+
+    def _settle_directory(self, target: LinkTarget, current: Path | None, label: str) -> None:
+        """Stat the claimed folder off the GUI thread, then follow the link as what it really
+        is (a folder → the file manager; anything else → the editor). A network folder asks
+        first: even the stat contacts that server."""
+        from untitled3000.core import markdown
+
+        path = target.path
+        if path is None:
+            return
+        if markdown.is_network_path(path) and not confirm_network_folder(self, path):
+            return
+
+        def done(settled: LinkTarget) -> None:
+            if self:  # the preview may be gone by now
+                self._follow(settled, current, label, settled=True)
+
+        run_async(
+            self.frame.app.runtime,
+            self.frame.app.dispatcher,
+            _in_executor(lambda: markdown.settle_directory(target, Path.is_dir)),
+            on_done=done,
+            on_error=lambda e: log.warning("preview link %s: %s", path, e),
+        )
 
     def _toggle_task(self, line: int) -> None:
         """Click on a task checkbox (``markdown.preview.task_toggle``): edit the source."""
@@ -356,6 +392,35 @@ class MarkdownPreview(wx.Panel):
         start = view.PositionFromLine(line) + len(text[:index].encode("utf-8"))
         view.SetTargetRange(start, start + len(text[index].encode("utf-8")))
         view.ReplaceTarget(mark)
+
+
+def open_folder(path: Path) -> None:
+    """Show a folder (checked to be one) in the file manager (tests replace this). macOS:
+    selected in Finder (``open -R``), not opened — ``open`` launches a folder that is an
+    application bundle (``x.app/``) or another package instead of showing it."""
+    from untitled3000 import platform
+
+    argv = platform.reveal_command(path) if platform.IS_MACOS else None
+    if argv is not None:
+        try:
+            subprocess.Popen(argv)
+            return
+        except OSError:
+            log.warning("preview: %s failed", argv)
+            return  # never fall back to ``open <folder>``
+    wx.LaunchDefaultApplication(str(path))
+
+
+def confirm_network_folder(parent: wx.Window, path: Path) -> bool:
+    """Ask before a preview link opens a folder on another computer (tests replace this)."""
+    from untitled3000.ui import dialogs
+
+    return dialogs.confirm(
+        parent,
+        f"This link points to a folder on another computer:\n\n{path}\n\n"
+        "Open it in the file manager?",
+        action="Open Folder",
+    )
 
 
 def _same(a: Path, b: Path) -> bool:

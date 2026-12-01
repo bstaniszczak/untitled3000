@@ -15,7 +15,14 @@ from untitled3000.core.markdown.assets import (
     shell_url,
     theme_vars,
 )
-from untitled3000.core.markdown.links import MARKDOWN_SUFFIXES, LinkKind, LinkTarget, classify_link
+from untitled3000.core.markdown.links import (
+    MARKDOWN_SUFFIXES,
+    LinkKind,
+    LinkTarget,
+    classify_link,
+    is_network_path,
+    settle_directory,
+)
 from untitled3000.core.markdown.render import (
     Heading,
     Rendered,
@@ -36,9 +43,11 @@ __all__ = [
     "Rendered",
     "classify_link",
     "filter_raw_html",
+    "is_network_path",
     "preview_dir",
     "render",
     "script_call",
+    "settle_directory",
     "shell_path",
     "shell_url",
     "slugify",

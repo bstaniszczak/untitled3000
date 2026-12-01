@@ -191,6 +191,52 @@ def test_link_clicked_side_by_side_opens_side_by_side(u3k, tmp_path: Path) -> No
     assert page_b.current_layout() == "split"
 
 
+def test_directory_links_open_only_real_folders(
+    u3k, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A trailing slash only claims a folder: a file behind it is never handed to the system
+    (it opens in the editor), a network folder asks first."""
+    from untitled3000.ui import preview as preview_mod
+
+    repo = tmp_path / "repo"
+    (repo / "docs" / "sub").mkdir(parents=True)
+    (repo / "docs" / "setup.exe").write_bytes(b"MZ\x00\x00" * 64)
+    (repo / "notes.txt").write_text("hello\n", encoding="utf-8")
+    readme = repo / "README.md"
+    readme.write_text("# R\n", encoding="utf-8")
+    u3k.open_markdown(readme, preview=True)
+    assert pump(lambda: u3k.find_view(readme.resolve()) is not None)
+    page = u3k.find_view(readme.resolve()).page
+    assert pump(lambda: page.preview is not None)
+    preview = page.preview
+    launched: list[Path] = []
+    asked: list[Path] = []
+    errors: list[str] = []
+    monkeypatch.setattr(preview_mod, "open_folder", launched.append)
+    monkeypatch.setattr(
+        preview_mod, "confirm_network_folder", lambda _parent, p: asked.append(p) or False
+    )
+    monkeypatch.setattr(u3k, "show_error", errors.append)
+
+    preview._link((repo / "docs" / "setup.exe").as_uri() + "/", "docs/setup.exe/")
+    assert pump(lambda: bool(errors))  # the editor refuses the binary; nothing runs
+    assert "binary" in errors[0]
+    preview._link("file://evil/share/x.hta/", "file://evil/share/x.hta/")
+    preview._link("file://evil/share/run.bat/", "//evil/share/run.bat/")
+    assert [str(p).replace("\\", "/") for p in asked] == [
+        "//evil/share/x.hta",
+        "//evil/share/run.bat",
+    ]
+    preview._link((repo / "notes.txt").as_uri() + "/", "notes.txt/")
+    assert pump(lambda: u3k.find_view((repo / "notes.txt").resolve()) is not None)
+    preview._link((repo / "docs" / "sub").as_uri() + "/", "docs/sub/")
+    assert pump(lambda: bool(launched))
+    assert [p.resolve() for p in launched] == [(repo / "docs" / "sub").resolve()]
+    preview._link("..", "..")  # current = README.md → its folder's parent, a real folder
+    assert pump(lambda: len(launched) == 2)
+    assert launched[1].resolve() == tmp_path.resolve()
+
+
 def test_help_documentation_tab_navigates_in_place_with_history(u3k) -> None:
     from untitled3000.ui.docs_viewer import DocsPage
 

@@ -14,9 +14,11 @@ from untitled3000.core.markdown import (
     RenderOptions,
     classify_link,
     filter_raw_html,
+    is_network_path,
     preview_dir,
     render,
     script_call,
+    settle_directory,
     shell_path,
     shell_url,
     slugify,
@@ -469,6 +471,85 @@ def test_classify_windows_paths(tmp_path: Path) -> None:
     assert (t.kind, str(t.path)) == ("file", "\\\\server\\share\\b.txt")
     t = classify_link("/root.md", Path("D:/proj/docs/x.md"))
     assert t.path == Path("D:/root.md")
+
+
+def test_classify_dot_segments_are_directories(tmp_path: Path) -> None:
+    current = tmp_path / "docs" / "README.md"
+    for href, want in (
+        ("..", tmp_path),
+        (".", tmp_path / "docs"),
+        ("sub/..", tmp_path / "docs"),
+        ("sub/.", tmp_path / "docs" / "sub"),
+    ):
+        t = classify_link(href, current)
+        assert (t.kind, t.path) == ("directory", want), href
+    assert classify_link("file:///D:/proj/..").kind == "directory"
+    assert classify_link("..md", current).kind == "file"  # a name, not a segment
+
+
+def test_is_network_path() -> None:
+    assert is_network_path(Path("//server/share/x"))
+    assert is_network_path(classify_link("file://evil/share/x.hta/").path or Path())
+    assert not is_network_path(Path("/usr/share"))
+    assert not is_network_path(Path("C:/repo/docs"))
+
+
+def _launched(target: LinkTarget, is_dir) -> bool:
+    """Would the preview hand ``target`` to the system (file manager / ShellExecute)?"""
+    return settle_directory(target, is_dir).kind == "directory"
+
+
+def test_settle_directory_never_launches_a_file(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "setup.exe").write_bytes(b"MZ")
+    readme = repo / "README.md"
+    # each one claims "directory" by its trailing slash; none of them is one
+    hrefs = ("docs/setup.exe/", "//evil/share/run.bat/", "file://evil/share/x.hta/")
+    for href in hrefs:
+        t = classify_link(href, readme)
+        assert t.kind == "directory", href  # only the claim
+        assert not _launched(t, lambda _p: False), href  # no stat: "evil" is not contacted
+        settled = settle_directory(t, lambda _p: False)
+        assert (settled.kind, settled.path) == ("file", t.path), href  # → the editor
+    t = settle_directory(classify_link("docs/setup.exe/", readme), Path.is_dir)
+    assert (t.kind, t.path) == ("file", repo / "docs" / "setup.exe")
+
+
+def test_settle_directory_keeps_real_folders(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "docs" / "sub").mkdir(parents=True)
+    readme = repo / "docs" / "README.md"
+    for href, want in (
+        ("..", repo),
+        (".", repo / "docs"),
+        ("sub/", repo / "docs" / "sub"),
+        ("../docs/sub/", repo / "docs" / "sub"),
+    ):
+        t = settle_directory(classify_link(href, readme), Path.is_dir)
+        assert (t.kind, t.path) == ("directory", want), href
+
+
+def test_settle_directory_trailing_slash_file_opens_in_editor(tmp_path: Path) -> None:
+    (tmp_path / "notes.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "guide.md").write_text("# g", encoding="utf-8")
+    current = tmp_path / "README.md"
+    t = settle_directory(classify_link("notes.txt/", current), Path.is_dir)
+    assert (t.kind, t.path) == ("file", tmp_path / "notes.txt")
+    t = settle_directory(classify_link("guide.md/#intro", current), Path.is_dir)
+    assert (t.kind, t.path, t.fragment) == ("markdown", tmp_path / "guide.md", "intro")
+    t = settle_directory(classify_link("missing/", current), Path.is_dir)
+    assert t.kind == "file"  # a missing target: the editor reports it
+
+
+def test_settle_directory_stat_error_is_not_a_folder() -> None:
+    def boom(_p: Path) -> bool:
+        raise PermissionError("denied")
+
+    t = settle_directory(LinkTarget("directory", Path("x")), boom)
+    assert t.kind == "file"
+    other = LinkTarget("external", url="https://x.org")
+    assert settle_directory(other, boom) is other  # only directories are checked
 
 
 # --------------------------------------------------------------------------- speed

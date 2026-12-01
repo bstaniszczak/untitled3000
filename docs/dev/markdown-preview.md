@@ -62,6 +62,14 @@ system. Relative links without a `current_file` are `unsupported`. Markdown suff
 the current file with a fragment comes out as `markdown` with that path — compare with the
 current file to treat it as an in-page jump.
 
+`directory` is only what the link claims (a trailing `/` or `\`, a last segment `.` / `..`):
+a file named `setup.exe/` comes out as `directory` too. Never hand such a path to the system
+(`wx.LaunchDefaultApplication` = ShellExecute / `open` would run it) before
+`settle_directory(target, is_dir)` — a stat, run off the GUI thread — has confirmed it; a
+target that is not a folder comes back as `file` / `markdown` (open it in the editor).
+`is_network_path(path)` tells UNC / `//server` paths: `MarkdownPreview` asks before it
+touches one (even the stat contacts the server). Both are pure (`is_dir` is injected).
+
 ### What `render` produces
 
 - markdown-it-py preset `gfm-like2` (CommonMark + tables, strikethrough incl. `~x~`, linkify,
@@ -293,7 +301,10 @@ terminal and plugin pages; `ui/preview.py` re-exports those names. The preview k
 - When the preview is shown the keyboard focus goes to the bottom tabs, not into the
   WebView (another process: our key hook wouldn't see Ctrl+K, Ctrl+V there).
 - Links to other `.md` files → `MainFrame.open_markdown(path, preview=True, fragment)`
-  (a tab on Preview); Help → Documentation uses the same.
+  (a tab on Preview); Help → Documentation uses the same. Other files → `open_file`;
+  folders → `settle_directory` in the executor, then `preview.open_folder` (the file
+  manager; macOS: `open -R`, since `open` launches an `.app` bundle) only for a real folder; a network folder → `confirm_network_folder` first
+  (both module-level, tests replace them).
 - WebView2's profile lives in `<data>/webview2` (`WEBVIEW2_USER_DATA_FOLDER`, set before the
   first WebView) instead of `%LOCALAPPDATA%\<exe name>`.
 - Headings feed the Outline pane / Goto `@` (`core/markdown/outline.py`).

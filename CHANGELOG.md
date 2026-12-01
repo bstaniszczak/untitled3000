@@ -8,6 +8,15 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Security
+- **Markdown preview: a link could start a program.** Clicking a link that looked like a
+  folder link in a Markdown preview (e.g. in a cloned repository's README) could run a
+  program instead. Now only real folders open in the file manager (anything else opens in
+  the editor, nothing is ever run; on macOS the folder is shown selected in Finder, so an
+  application is never started), and a folder on another computer (`\\server\share`)
+  asks first. A `..` link now opens the parent folder instead of trying to open it as a
+  file.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added
