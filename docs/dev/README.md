@@ -100,6 +100,10 @@ for keyboard handling, selections and menus) — read those notes before touchin
 5. Commits: small, imperative subject ≤ 72 chars, the body explains why.
 6. Newest stable dependency versions; record new runtime deps + licence in
    `THIRD-PARTY-NOTICES.md`.
+7. **Links to the browser go through `ui.external.open_external`** (http / https / mailto
+   only, `core/external_urls.py`) — never `wx.LaunchDefaultBrowser` directly, which starts
+   whatever the system associates with a `file:` URL, a UNC path or another scheme
+   (`tests/test_external_guard.py`).
 
 ## Where to start reading
 

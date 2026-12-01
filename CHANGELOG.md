@@ -17,6 +17,10 @@ minor versions may still change settings, commands and the plugin API.
   (`\\server\share`) now asks first, before the editor contacts that computer — on Windows
   even looking at a network path can send it your sign-in credentials. A `..` link now
   opens the parent folder instead of trying to open it as a file.
+- **Only web and e-mail links open in the browser.** Links from release notes, pull
+  requests, plugin pages, the terminal and the Markdown preview are opened only when they
+  are `http`, `https` or `mailto` links; anything else (a local program, a network path,
+  an unusual link type that Windows would hand to some other application) is refused.
 
 ## [0.5.0] - 2026-12-01
 

@@ -33,6 +33,7 @@ import wx
 from untitled3000.core.async_bridge import Cancellable, run_async
 from untitled3000.core.theme import Theme
 from untitled3000.ui import webview as _webview
+from untitled3000.ui.external import open_external
 from untitled3000.ui.webview import (  # re-exported: the shared web view helpers lived here
     add_script_handler,
     missing_webview_text,
@@ -358,7 +359,7 @@ class MarkdownPreview(wx.Panel):
             else:
                 self._settle_directory(target, current, label)
         elif kind in ("external", "mailto"):
-            wx.LaunchDefaultBrowser(target.url)
+            open_external(target.url)
         else:
             self.frame.set_status_message(f"Can't open link: {label}")
 

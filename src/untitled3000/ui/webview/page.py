@@ -28,6 +28,7 @@ import wx
 
 from untitled3000.core import webview as rules
 from untitled3000.ui import webview as shared
+from untitled3000.ui.external import open_external
 from untitled3000.ui.webview.assets import AssetSite, make_handler
 
 if TYPE_CHECKING:
@@ -226,6 +227,6 @@ class WebPage(wx.Panel):
 
 def _open_external(url: str) -> None:
     if url.startswith(EXTERNAL):
-        wx.LaunchDefaultBrowser(url)
+        open_external(url)
     elif url and not url.startswith(("about:", "data:", "blob:")):
         log.info("web page navigation refused: %s", url)
