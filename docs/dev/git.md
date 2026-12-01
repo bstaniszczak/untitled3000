@@ -307,7 +307,9 @@ or `show("HEAD", path)`. Lines split like Scintilla (`\r\n`, `\r`, `\n`) and are
 without terminators: a CRLF buffer against an LF blob (autocrlf) is not "all modified";
 decode the blob with the buffer's encoding first. Algorithm: unique-line anchors (patience)
 + `difflib` in the gaps — ~4 ms for 5k lines with a few edits (plain `SequenceMatcher`:
-~75 ms). `LineChange(kind, start, end, base_start, base_end)`; `deleted` has `start == end`
+~75 ms). `diff_blocks` compares the common start and end as strings before interning the
+rest (100 000 lines, one edit: 37 ms); the reload line map (`core.reload.LineMap`) uses it
+too. `LineChange(kind, start, end, base_start, base_end)`; `deleted` has `start == end`
 = the line before which lines were removed.
 
 ## Conflicts
@@ -323,7 +325,9 @@ theirs versions for a 3-way view; `stage(p)` marks the file resolved.
 `repo.watch()` lists files / directories under `.git` whose changes mean "refresh status /
 branches / merge state"; `repo.is_state_path(p)` filters a tree watcher's events (ignores
 `*.lock`, objects, reflogs, other worktrees). Worktree file changes also call for a status
-refresh, debounced by `git.status_debounce_ms`.
+refresh, debounced by `git.status_debounce_ms`. `RepoHub` computes the file tree's
+`TreeMarks` in the refresh worker, only for a status that changed (100 000 entries: ~0.45 s,
+never on the GUI thread).
 
 ## Performance (Windows 11, git 2.55, measured with `bench/git_service.py`)
 
