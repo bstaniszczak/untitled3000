@@ -129,19 +129,25 @@ def test_manage_trusted_folders_lists_and_removes(
     on_pick(next(it for it in items if it.payload == str(a)))
     assert not app.trust.is_trusted(a) and not app.trust.is_trusted(a / "sub")
     assert app.trust.is_trusted(b)
-    # the state file follows
+    # the state file follows (written in the background; on Windows a read during the atomic
+    # replace fails with a sharing violation — that means "not yet")
     path = app.trust.store.path
     assert path is not None
-    assert pump(
-        lambda: path.exists() and json.loads(path.read_text("utf-8"))["trusted"] == [str(b)]
-    )
+
+    def trusted_on_disk() -> list[str] | None:
+        try:
+            return json.loads(path.read_text("utf-8"))["trusted"]
+        except OSError, ValueError:
+            return None
+
+    assert pump(lambda: trusted_on_disk() == [str(b)])
     # the list now has one entry; removing the last one says so afterwards
     shown.clear()
     assert u3k.run_command("project.manage_trusted_folders")
     assert [it.payload for it in shown[0][0]] == [str(b)]
     assert u3k.run_command("project.manage_trusted_folders", {"path": str(b)})
     assert not app.trust.is_trusted(b)
-    assert pump(lambda: json.loads(path.read_text("utf-8"))["trusted"] == [])
+    assert pump(lambda: trusted_on_disk() == [])
     shown.clear()
     assert u3k.run_command("project.manage_trusted_folders")
     assert shown == []  # nothing to list: a status message instead
