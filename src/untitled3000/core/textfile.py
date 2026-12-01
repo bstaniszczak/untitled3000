@@ -8,12 +8,12 @@ the editor keeps the text as-is and only uses the detected EOL for new lines.
 from __future__ import annotations
 
 import codecs
-import contextlib
 import locale
 import os
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
+
+from untitled3000.core.safe_write import atomic_write, link_target, write_in_place
 
 EOLS = ("\r\n", "\n", "\r")
 _BOMS: tuple[tuple[bytes, str], ...] = (
@@ -144,30 +144,20 @@ def encode_text(text: str, fmt: TextFormat) -> bytes:
 def write_text_file(
     path: Path, text: str, fmt: TextFormat, *, atomic: bool = True
 ) -> os.stat_result:
-    """Write ``text``; returns the new stat. Atomic = temp file in the same dir + replace.
+    """Write ``text``; returns the new stat. Atomic = a uniquely named, exclusively created
+    temp file in the same dir + replace (:mod:`~untitled3000.core.safe_write`).
 
-    Symlinks are followed (the link stays a link). If the atomic replace is not possible
-    (permissions, locked file, odd network filesystems) it falls back to an in-place write.
+    Symlinks are followed (the link stays a link) and the file's permission bits are kept.
+    If the atomic replace is not possible (permissions, locked file, odd network
+    filesystems) it falls back to an in-place write.
     """
     data = encode_text(text, fmt)
-    target = path.resolve() if path.is_symlink() else path
+    target = link_target(path)
     if atomic:
-        tmp = target.with_name(f".{target.name}.u3k-tmp-{os.getpid()}")
         try:
-            with open(tmp, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            if target.exists():
-                with contextlib.suppress(OSError):
-                    shutil.copymode(target, tmp)
-            os.replace(tmp, target)
+            atomic_write(target, data, follow_links=False)
             return target.stat()
         except OSError:
-            with contextlib.suppress(OSError):
-                tmp.unlink()
-    with open(target, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
+            pass
+    write_in_place(target, data)
     return target.stat()

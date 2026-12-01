@@ -64,8 +64,9 @@ MAX_BATCH = 10_000
 MAX_DEBOUNCE_MS = 10_000
 
 _GLOB_CHARS = frozenset("*?[{")
-# the editor's atomic save writes ".<name>.u3k-tmp-<pid>" next to the file (core/textfile.py)
-_EDITOR_TEMP = re.compile(r"^\..+\.u3k-tmp-\d+$")
+# the editor's atomic save writes ".<name>.<random hex>.u3k-tmp" next to the file
+# (core/safe_write.py); versions before 0.6 wrote ".<name>.u3k-tmp-<pid>"
+_EDITOR_TEMP = re.compile(r"^\..+\.(?:[0-9a-f]+\.u3k-tmp|u3k-tmp-\d+)$")
 
 
 def is_editor_temp(name: str) -> bool:
