@@ -36,7 +36,7 @@ about ten times faster than Git for Windows over `\\wsl.localhost`, with your WS
   terminal and retry. An `ssh-agent` started from `~/.bashrc` is not seen.
 - `git.wsl_mode`: `"inside"` (default) or `"windows"` (always Git for Windows; then
   `git.trust_wsl_repositories` keeps it from refusing such repositories as "dubious
-  ownership"). More: [Git — Projects inside WSL](git.md#projects-inside-wsl).
+  ownership" — only inside a [trusted folder](settings.md#trusted-folders)). More: [Git — Projects inside WSL](git.md#projects-inside-wsl).
 
 ## Code review (GitHub / GitLab)
 

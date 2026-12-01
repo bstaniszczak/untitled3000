@@ -840,6 +840,18 @@ class DebugBridge:
         if self.alive or self.closed:
             return False
         frame = self.frame
+        root = frame.project_root
+        if root is not None and not self.app.trust.is_trusted(root):
+            # a debug session runs what the folder chooses (launch.json, its build step,
+            # the project's interpreter): only in a trusted folder (ui/trust.py)
+            from untitled3000.core.trust import TrustNeeds
+
+            if not self.app.trust.ask_for(frame, root, TrustNeeds(launch=True)):
+                frame.show_error(
+                    "Debug: this folder is not trusted — Project: Trust This Folder lets "
+                    "it start programs"
+                )
+                return False
         if variables is None:
             view = frame.active_view()
             file = view.buffer.path if view is not None else None

@@ -45,6 +45,7 @@ def make_manager(
 
     def make(*specs: ServerSpec, **kw: Any) -> LspManager:
         kw.setdefault("change_debounce", 0.05)
+        kw.setdefault("trusted", True)  # tests of settings, not of trust
         m = LspManager(runtime, tmp_path, specs, recorder, **kw)
         managers.append(m)
         return m

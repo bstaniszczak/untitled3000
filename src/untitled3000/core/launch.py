@@ -45,7 +45,9 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Mapping, Sequence
+import shlex
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, TypeGuard
@@ -694,10 +696,22 @@ def starter_text(root: Path | None = None) -> str:
 
 
 # == substitution ==============================================================================
-def substitute(text: str, variables: LaunchVariables, *, config: str | None = None) -> str:
-    """Replace ``${…}`` in ``text``; raises :class:`LaunchError` / :class:`MissingInput`."""
+def substitute(
+    text: str,
+    variables: LaunchVariables,
+    *,
+    config: str | None = None,
+    quote: Callable[[str, re.Match[str]], str] | None = None,
+) -> str:
+    """Replace ``${…}`` in ``text``; raises :class:`LaunchError` / :class:`MissingInput`.
+    ``quote(value, match)`` (a shell command line, :func:`substitute_shell`) turns each
+    value into text that the shell passes on unchanged."""
 
     def one(m: re.Match[str]) -> str:
+        v = value(m)
+        return quote(v, m) if quote is not None else v
+
+    def value(m: re.Match[str]) -> str:
         name = m.group(1).strip()
         if name.startswith("env:"):
             return variables.env.get(name[4:].strip(), "")
@@ -741,6 +755,91 @@ def substitute(text: str, variables: LaunchVariables, *, config: str | None = No
     return _VAR.sub(one, text)
 
 
+_CMD_UNSAFE = re.compile(r'["\r\n]')  # what cmd.exe cannot carry inside an argument
+
+
+# == shell command lines ("build": "…") ===========================================================
+def _shell_state(text: str, end: int, *, windows: bool) -> str | None:
+    """The quoting in effect at ``text[end]``: None (unquoted), ``'"'`` or ``"'"`` (POSIX)."""
+    state: str | None = None
+    i = 0
+    while i < end:
+        c = text[i]
+        if windows:
+            if c == '"':
+                state = None if state else '"'
+            elif c == "^" and state is None:
+                i += 1
+        elif state is None:
+            if c == "\\":
+                i += 1
+            elif c in "'\"":
+                state = c
+        elif state == "'":
+            if c == "'":
+                state = None
+        elif c == "\\":
+            i += 1
+        elif c == '"':
+            state = None
+        i += 1
+    return state
+
+
+def _cmd_segment(seg: str, *, before_quote: bool) -> str:
+    """``seg`` inside a cmd.exe double-quoted string: backslashes right before a ``"`` are
+    doubled (the program's argument parser would read ``\\"`` as a quote)."""
+    if before_quote:
+        stripped = seg.rstrip("\\")
+        seg = stripped + "\\" * (2 * (len(seg) - len(stripped)))
+    return seg
+
+
+def quote_for_shell(value: str, state: str | None, *, windows: bool, next_char: str = "") -> str:
+    """``value`` written so that the shell (``cmd.exe`` on Windows, POSIX ``sh`` elsewhere)
+    passes it on as one unchanged piece of text, in the quoting ``state`` it appears in
+    (:func:`_shell_state`). Raises :class:`LaunchError` for what cmd.exe cannot carry (a
+    double quote, a line break)."""
+    if not windows:
+        if state is None:
+            return shlex.quote(value)
+        if state == "'":
+            return value.replace("'", "'\\''")
+        return re.sub(r'([\\"$`])', r"\\\1", value)
+    if _CMD_UNSAFE.search(value):
+        raise LaunchError(
+            f"{value!r} cannot be passed to cmd.exe safely (it holds a quote or a line break)"
+        )
+    # %NAME% expands even inside quotes: leave the quotes around each % and escape it (^%)
+    parts = value.split("%")
+    if state is None:
+        return "^%".join(f'"{_cmd_segment(p, before_quote=True)}"' for p in parts)
+    out = []
+    for i, p in enumerate(parts):
+        last = i == len(parts) - 1
+        out.append(_cmd_segment(p, before_quote=not last or next_char == '"'))
+    return '"^%"'.join(out)
+
+
+def substitute_shell(
+    text: str,
+    variables: LaunchVariables,
+    *,
+    config: str | None = None,
+    windows: bool = sys.platform == "win32",
+) -> str:
+    """:func:`substitute` for a command line the shell runs: every value is quoted for the
+    place it lands in (unquoted, inside ``"…"`` or ``'…'``), so a file named ``a & b.c``
+    stays one argument and never becomes a second command."""
+
+    def quote(v: str, m: re.Match[str]) -> str:
+        state = _shell_state(text, m.start(), windows=windows)
+        nxt = text[m.end()] if m.end() < len(text) else ""
+        return quote_for_shell(v, state, windows=windows, next_char=nxt)
+
+    return substitute(text, variables, config=config, quote=quote)
+
+
 def resolve(config: LaunchConfig, variables: LaunchVariables) -> LaunchConfig:
     """``config`` with every variable substituted, ``cwd`` defaulted (project folder, else
     the active file's folder) and relative ``program`` / ``cwd`` made absolute."""
@@ -780,8 +879,8 @@ def resolve(config: LaunchConfig, variables: LaunchVariables) -> LaunchConfig:
 def _sub_build(
     build: str | tuple[str, ...] | None, variables: LaunchVariables, name: str
 ) -> str | tuple[str, ...] | None:
-    if isinstance(build, str):
-        return substitute(build, variables, config=name)
+    if isinstance(build, str):  # a shell command line: values are quoted for the shell
+        return substitute_shell(build, variables, config=name)
     if build:
         return tuple(substitute(b, variables, config=name) for b in build)
     return None

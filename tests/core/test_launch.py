@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from untitled3000.core.launch import (
     default_configs,
     load_launch_file,
     parse_launch,
+    quote_for_shell,
     resolve,
     starter_text,
     substitute,
@@ -215,7 +217,9 @@ def test_native_configurations(tmp_path: Path) -> None:
     assert wait.summary() == "attach"
     v = LaunchVariables(str(tmp_path), str(tmp_path / "src" / "a.c"))
     r = resolve(run, v)
-    assert r.build == f"cmake --build {tmp_path}/build"
+    # a shell command line: the substituted folder is quoted for the shell
+    q = quote_for_shell(str(tmp_path), None, windows=sys.platform == "win32")
+    assert r.build == f"cmake --build {q}/build"
     assert r.program == str(tmp_path / "build" / "app.exe")
     assert resolve(make, v).build == ("make", "-C", str(tmp_path / "src"))
     # a Python attach still needs "connect"

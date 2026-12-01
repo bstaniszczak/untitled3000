@@ -25,7 +25,6 @@ import errno
 import logging
 import os
 import select
-import shutil
 import signal
 import subprocess
 import threading
@@ -33,6 +32,7 @@ import time
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
+from untitled3000.core import programs
 from untitled3000.platform import IS_WINDOWS
 
 log = logging.getLogger(__name__)
@@ -74,8 +74,8 @@ def find_program(name: str, env: Mapping[str, str]) -> str | None:
     """``name`` looked up like a shell would (``PATH`` of ``env``; ``PATHEXT`` on Windows);
     an existing path is returned as it is."""
     if os.path.dirname(name):
-        return name if os.path.isfile(name) else shutil.which(name)
-    return shutil.which(name, path=env.get("PATH") or env.get("Path") or os.environ.get("PATH"))
+        return name if os.path.isfile(name) else programs.which(name)
+    return programs.which(name, path=env.get("PATH") or env.get("Path") or os.environ.get("PATH"))
 
 
 def spawn_pty(

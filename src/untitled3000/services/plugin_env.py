@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from untitled3000.core import bundled
+from untitled3000.core import bundled, programs
 from untitled3000.core.paths import is_frozen
 from untitled3000.core.plugin_env import (
     LOCK_FILE,
@@ -119,11 +119,11 @@ def find_uv(
         p = Path(os.path.expandvars(os.path.expanduser(setting)))
         if p.is_file():
             return [str(p)]
-        found = shutil.which(setting, path=search_path)
+        found = programs.which(setting, path=search_path)
         if found:
             return [found]
         log.warning("plugins.uv_path: %s not found", setting)
-    found = shutil.which("uv", path=search_path)
+    found = programs.which("uv", path=search_path)
     return [found] if found else None
 
 

@@ -27,6 +27,16 @@ File formats
   file's ``syntax.<name>`` section).
 * ``<project>/.untitled/project.json``: project config; its ``"settings"`` object and
   ``"syntax"`` object are the project layer. Other keys are project config, not settings.
+
+Setting scopes
+--------------
+Settings of the scope ``"machine"`` (:mod:`untitled3000.core.settings_scope`: they name a
+program, its arguments or environment, or an interpreter) apply from the project layer only
+when the project folder is trusted (:mod:`untitled3000.core.trust`). ``SettingsLoader``
+applies the project layer without them otherwise and keeps their keys in
+:attr:`SettingsLoader.held_back` (reported in the Settings Problems pane);
+:meth:`SettingsLoader.reapply_project` applies the layer again when the folder's trust
+changes.
 """
 
 from __future__ import annotations
@@ -40,6 +50,7 @@ from typing import Any
 
 from untitled3000.core import jsonc
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.settings_scope import split_tree
 
 log = logging.getLogger(__name__)
 
@@ -292,6 +303,7 @@ class SettingsLoader:
         user_file: Path,
         user_syntax_dir: Path,
         project_file: Path | None = None,
+        is_trusted: Callable[[Path], bool] | None = None,
     ) -> None:
         self.settings = settings
         self.default_file = default_file
@@ -299,6 +311,10 @@ class SettingsLoader:
         self.user_syntax_dir = user_syntax_dir
         self.project_file = project_file
         self.errors: list[SettingsError] = []
+        # project root → may its project.json set machine settings? None: never (safe default)
+        self.is_trusted = is_trusted
+        self.held_back: list[str] = []  # machine settings of the project layer not applied
+        self._project_data: LayerData | None = None  # the project layer as read (unfiltered)
 
     def files(self) -> list[Path]:
         out = [self.default_file, self.user_file]
@@ -328,7 +344,10 @@ class SettingsLoader:
                 continue
             data = self._load_layer(name)
             if data is not None:
-                changed |= self.settings.set_layer(name, data)
+                if name == "project":
+                    changed |= self._apply_project(data)
+                else:
+                    changed |= self.settings.set_layer(name, data)
         return changed
 
     def reload_for(self, path: Path) -> set[str] | None:
@@ -340,7 +359,7 @@ class SettingsLoader:
     def set_project_file(self, project_file: Path | None) -> set[str]:
         self.project_file = project_file
         data = self._load_layer("project")
-        return self.settings.set_layer("project", data or LayerData())
+        return self._apply_project(data)
 
     def set_project_layer(self, layer: ProjectLayer | None) -> set[str]:
         """Like :meth:`set_project_file` with a file already read (:func:`read_project_layer`
@@ -349,7 +368,36 @@ class SettingsLoader:
         if layer is not None:
             self.errors.extend(layer.errors)
         data = layer.data if layer is not None else None
-        return self.settings.set_layer("project", data or LayerData())
+        return self._apply_project(data)
+
+    def project_trusted(self) -> bool:
+        """The current project folder may set machine settings (no project: True)."""
+        if self.project_file is None:
+            return True
+        return self.is_trusted is not None and self.is_trusted(self.project_file.parent.parent)
+
+    def reapply_project(self) -> set[str]:
+        """Apply the project layer read last again (the folder's trust changed)."""
+        return self._apply_project(self._project_data)
+
+    def _apply_project(self, data: LayerData | None) -> set[str]:
+        """Set the project layer to ``data`` — without its machine settings unless the
+        folder is trusted (:attr:`held_back` lists them)."""
+        data = data or LayerData()
+        self._project_data = data
+        if self.project_trusted():
+            self.held_back = []
+            return self.settings.set_layer("project", data)
+        kept, held = split_tree(data.general)
+        syntax: dict[str, Tree] = {}
+        for name, tree in data.syntax.items():
+            k, h = split_tree(tree)
+            syntax[name] = k
+            held += [f"syntax.{name}.{key}" for key in h]
+        self.held_back = sorted(held)
+        if held:
+            log.info("project %s is not trusted: ignoring %s", self.project_file, held)
+        return self.settings.set_layer("project", LayerData(general=kept, syntax=syntax))
 
     def read_user_layer(self) -> tuple[LayerData | None, list[SettingsError]]:
         """The user layer read from its files (the settings file and ``syntax/*.jsonc``)

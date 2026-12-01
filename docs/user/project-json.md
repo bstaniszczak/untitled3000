@@ -56,6 +56,11 @@ and **every key is optional**.
 | `micropython` | `port`, `baudrate`, `sync_root`, `device_root`, `sync_exclude` … for this project. | [MicroPython](micropython.md#settings) |
 | `docker` | docker compose options, see below. | [Docker](docker.md) |
 
+Keys that choose a program — `"python"`, `"claude": {"config_dir"}` and the settings of
+the scope *machine* inside `"settings"` (`search.rg_path`, `git.path`, language server
+commands, terminal profiles …) — apply only when you **trust** the folder; otherwise they
+are ignored and the Problems pane says so. See [Trusted folders](settings.md#trusted-folders).
+
 ### `"docker"`
 
 | Key | What it does | Default |

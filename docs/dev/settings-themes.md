@@ -53,6 +53,57 @@ previous layer and is reported.
 default; `tests/core/test_settings_check.py` runs the whole default file through the
 checker in three layouts, so a false positive fails there.
 
+## Setting scopes and trusted folders
+
+A project's `.untitled/project.json` must never be able to make the editor run a program of
+its choosing just because the folder was opened. Two pieces enforce that:
+
+- **Scopes** (`core/settings_scope.py`, no wx): `MACHINE_SCOPE` lists the settings that name
+  a program, its command line or arguments, its environment or an interpreter (dotted keys,
+  `*` = one segment; a pattern covers its subtree, e.g. `terminal.profiles`).
+  `NOT_MACHINE` lists the settings whose *names* look like that but are not, with the reason.
+  `tests/core/test_settings_scope.py` fails when a new string / list / object setting whose
+  name looks like a program (`*_path`, `*command*`, `args`, `env`, `*_dir`, `*driver*` …) is
+  in neither list — **every new setting of that kind needs a scope decision**.
+  `MACHINE_PROJECT_KEYS` are the project.json keys outside `"settings"` of the same kind
+  (`"python"`, `"claude": {"config_dir"}`).
+- **Trust** (`core/trust.py`, no wx): `TrustStore` (the trusted roots, `migrated` marker;
+  `<data>/trusted_folders.json`, never a setting), containment (`path_key`: case-insensitive
+  on Windows, one WSL spelling; a resolved real path counts too), `TrustNeeds` (what a
+  folder would need trust for; its `fingerprint` decides when to ask again),
+  `venv_programs`, `SessionDecisions` ("Keep Restricted" answers of the session).
+  `ui/trust.py` (`app.trust`) ties it to the app: migration on the first start (recent and
+  session projects become trusted once), the question (`dialogs.ask_trust_folder`, asked
+  from `ProjectOpener` after the project is ready / its project.json changed), `ask_for`
+  for explicit actions (debug start) and `changed()`, which re-applies the project layer
+  and calls `trust_changed()` on the LSP / git / forge hubs.
+
+`SettingsLoader(is_trusted=…)` applies the project layer **without** its machine settings
+when the project root is not trusted (`split_tree`) and keeps their keys in `held_back`;
+`reapply_project()` applies it again after a trust change. No `is_trusted` = untrusted.
+`check_settings_text(..., trusted=False)` reports each held-back key in the project file
+(code `untrusted`).
+
+**The spawn rule for new code**: anything that takes a program, arguments, environment or
+an interpreter from settings or from the project folder goes through the scope check:
+
+1. a new setting of that kind → `MACHINE_SCOPE` (the loader then holds it back for you);
+2. a program taken from the project folder itself (a `.venv`, a path relative to the
+   project, a project.json key outside `"settings"`, a file such as launch.json) → only when
+   `app.trust.is_trusted(root)` (or the `trusted=` parameter of the service function,
+   default *untrusted*); otherwise fall back to `PATH` / the bundled tools or ask with
+   `app.trust.ask_for` when the user started the action;
+3. look programs up with `core.programs.which` (never `shutil.which`: on Windows it searches
+   the current directory first) and start them through `services.process` (which resolves a
+   bare name to an absolute path the same way). The editor also sets
+   `NoDefaultCurrentDirectoryInExePath` and leaves its start directory at startup
+   (`platform.leave_start_directory`); terminals get the environment without that variable
+   (`platform.user_environment`).
+
+A shell command line built from a template (launch.json `"build"` as a string) substitutes
+variables with `core.launch.substitute_shell`, which quotes each value for where it lands
+(cmd.exe or POSIX sh; unquoted, inside `"…"` or `'…'`).
+
 ## Themes
 
 `data/themes/<name>.jsonc` (user themes in `<config>/themes/`). Built in: `untitled-dark`

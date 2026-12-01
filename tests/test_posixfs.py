@@ -6,6 +6,7 @@ The parsers are pure, so they run on every OS; the live-table tests only where i
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 
 import pytest
@@ -113,7 +114,8 @@ def test_live_mount_table_has_a_root() -> None:
 def test_reveal_command() -> None:
     argv = platform.reveal_command("x")
     if platform.IS_WINDOWS:
-        assert argv == ["explorer", "/select,", "x"]
+        assert argv is not None and argv[1:] == ["/select,", "x"]
+        assert os.path.isabs(argv[0]) and argv[0].lower().endswith("explorer.exe")
     elif platform.IS_MACOS:
         assert argv == ["open", "-R", "x"]
     else:
