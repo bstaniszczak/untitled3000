@@ -375,7 +375,11 @@ class DeviceSession:
             raise
         except (OperationCancelled, DeviceTimeout, ProtocolError) as e:
             error = e
-            self._recover()
+            try:
+                self._recover()
+            except DeviceDisconnected as lost:  # the link died while recovering
+                self._fail_disconnected(op, lost)
+                raise
         except BaseException as e:
             error = e
         repl.cancel = None
@@ -405,7 +409,9 @@ class DeviceSession:
         op.fut.set_exception(error)
 
     def _recover(self) -> None:
-        """After a cancelled / timed-out operation: interrupt and re-enter the raw REPL."""
+        """After a cancelled / timed-out operation: interrupt and re-enter the raw REPL
+        (bounded: :meth:`RawRepl.enter` gives up on a board that keeps printing). Raises
+        :class:`DeviceDisconnected` when the link is gone."""
         repl = self._repl
         assert repl is not None
         repl.cancel = None

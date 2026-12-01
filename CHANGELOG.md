@@ -85,6 +85,12 @@ minor versions may still change settings, commands and the plugin API.
   then started the program anyway, with nothing attached to it. Closing the window during a
   long launch.json `"build"` step likewise started the adapter and the program afterwards,
   without a window. Both now start nothing.
+- **MicroPython: a board that keeps printing no longer hangs the editor's operations.** A
+  program printing in a loop that ignores Ctrl+C made connecting, file operations and the
+  recovery after a cancelled operation wait forever while memory grew; they now give up
+  with "the board kept sending other output" after a bounded time. An operation whose
+  connection dropped during that recovery also never finished; it now fails with "connection
+  lost".
 
 ## [0.5.0] - 2026-12-01
 

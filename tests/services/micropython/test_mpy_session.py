@@ -661,3 +661,48 @@ def test_old_firmware_session(tmp_path: Path) -> None:
             await s.disconnect()
 
         run(main())
+
+
+class _BreaksWhileRecovering:
+    """A link that dies when the session interrupts the board after a timed-out operation
+    (the first Ctrl+C after our slow code went out)."""
+
+    def __init__(self, inner: object) -> None:
+        self.inner = inner
+        self.code_sent = False
+        self.broken = False
+
+    def read_some(self, timeout: float) -> bytes:
+        if self.broken:
+            raise OSError("device unplugged")
+        return self.inner.read_some(timeout)  # type: ignore[attr-defined]
+
+    def write(self, data: bytes) -> object:
+        if self.broken or (self.code_sent and data.startswith(b"\x03")):
+            self.broken = True
+            raise OSError("device unplugged")
+        if b"time.sleep(5)" in data:
+            self.code_sent = True
+        return self.inner.write(data)  # type: ignore[attr-defined]
+
+    def close(self) -> None:
+        self.inner.close()  # type: ignore[attr-defined]
+
+
+def test_link_lost_while_recovering_fails_the_operation(board: FakeBoard) -> None:
+    """Review D-13: the link dropping inside _recover() used to leave the operation waiting
+    forever."""
+    rec = Recorder()
+
+    async def main() -> None:
+        s = DeviceSession(
+            "fake:test", sink=rec, link_factory=lambda: _BreaksWhileRecovering(board.open())
+        )
+        await s.connect()
+        with pytest.raises(DeviceDisconnected):
+            await asyncio.wait_for(s.exec("import time\ntime.sleep(5)\n", timeout=0.3), 10)
+        await rec.wait_for(lambda: s.state == "disconnected")
+        assert not s.connected and not s.busy
+        await s.disconnect()
+
+    run(main())

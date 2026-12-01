@@ -85,6 +85,14 @@ client is tested against the same fake. mpremote is also handy on the command li
   `\x03\x03`; then `DeviceTimeout` "the board does not answer Ctrl+C"). Text printed before
   the banner (output of the interrupted program) is forwarded to the REPL without our
   prompt noise.
+- Waits (`read_until`, `read_exact`) have an idle timeout that restarts with every byte
+  *and* an absolute limit, `rawrepl.wait_limit(timeout)` = max(3 × timeout, timeout + 2 s):
+  a board whose program keeps printing (and survives Ctrl+C) fails with `DeviceTimeout`
+  instead of hanging connect and every operation. While looking for a marker only the last
+  `MAX_SEARCH_BUFFER` (1 MiB) bytes are kept. The recovery after a cancelled / timed-out
+  operation (`DeviceSession._recover`) goes through the same bounded `enter`; a link that
+  drops there fails the operation with `DeviceDisconnected` (tests: `_Chatty`,
+  `_BreaksWhileRecovering`).
 - Raw-paste: `\x05A\x01` → `R\x01` + window (u16 LE); host sends ≤ window bytes, `\x01` from
   the board adds a window; `\x04` ends, the board acks `\x04`. Ctrl+C during the transfer
   makes the board end it (`\x04`) and report KeyboardInterrupt. `R\x00` / no answer →
