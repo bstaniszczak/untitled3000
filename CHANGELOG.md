@@ -156,6 +156,12 @@ minor versions may still change settings, commands and the plugin API.
   plain HTTP; now only HTTPS is used (a zip on your own disk still installs from its
   `file:///…` address). The 50 MB limit covered only the download: a small archive could
   unpack to gigabytes. An archive may now unpack to at most 200 MB and 20,000 entries.
+- **Plugin installs and update checks no longer run git in the editor's current folder.**
+  `git ls-remote` / `git clone` for plugins ran wherever the editor was started, so that
+  folder's repository configuration (for example a URL rewrite or a program it names)
+  applied to them. They now run in the plugins folder, and git never looks for a
+  repository above it (a home folder kept in git no longer answers for a plugin installed
+  from a zip archive).
 
 ### Fixed
 - **Regular expressions work on files with Windows line ends (CRLF).** `foo  $`,

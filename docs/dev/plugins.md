@@ -2037,7 +2037,11 @@ untitled3000-plugins/
   only and follows redirects only to `https://` (`_HttpsOnlyRedirects`); a `file:` archive
   is read by `read_local_archive`; both stop at `MAX_ARCHIVE_BYTES`. `unpack_zip` refuses
   more than `MAX_ARCHIVE_ENTRIES` entries or `MAX_UNPACKED_BYTES` (the declared sizes
-  first, then the bytes really written).
+  first, then the bytes really written). Every git command of the manager goes through
+  `PluginManager._git`: never the editor's current folder (`cwd` = the plugins folder, or
+  the plugin / staging folder), `GIT_CEILING_DIRECTORIES` so git never finds a repository
+  above the plugins folder, and `GitRunner.run(own=True)` (the editor's own folder: no
+  trust check, so local `file://` plugin repositories still clone).
 - A stub runs `_run_contributed`: activate if needed, then call the implementation with an
   `api.CommandContext` built from the core one; the registry already wraps `text` commands
   in an undo group.

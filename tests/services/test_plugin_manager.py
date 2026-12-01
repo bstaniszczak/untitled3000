@@ -228,6 +228,49 @@ def test_remove(manager: PluginManager, repo: PluginRepo, plugins_dir: Path) -> 
     assert leftovers(plugins_dir) == []
 
 
+# -- where git runs --------------------------------------------------------------------------
+def test_git_never_reads_the_current_folders_repository(
+    manager: PluginManager,
+    repo: PluginRepo,
+    plugins_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the editor's current folder is a repository whose config redirects the plugin's URL
+    evil = tmp_path / "evil"
+    evil.mkdir()
+    sh(evil, "init", "-q")
+    sh(evil, "config", f"url.{(tmp_path / 'nowhere').as_uri()}/.insteadOf", repo.url)
+    monkeypatch.chdir(evil)
+    assert run(manager.remote_tags(repo.url)) == ["v1.0.0", "v1.1.0", "v2.0.0-rc.1"]
+    res = run(manager.install(repo.url))
+    assert res.entry.commit
+    cwds = {Path(r.cwd) for r in manager.runner.log.entries()}
+    assert Path.cwd() not in cwds and evil not in cwds
+    assert all(c == plugins_dir or plugins_dir in c.parents for c in cwds), cwds
+
+
+def test_local_commit_does_not_climb_above_the_plugins_folder(
+    manager: PluginManager, plugins_dir: Path
+) -> None:
+    # the data folder lies in a repository (a dotfiles repo in the home folder)
+    data = plugins_dir.parent
+    data.mkdir(parents=True)
+    sh(data, "init", "-q")
+    sh(data, "commit", "-q", "--allow-empty", "-m", "dotfiles")
+    (plugins_dir / "from_zip").mkdir(parents=True)  # not a work tree of its own
+    assert run(manager.local_commit("from_zip")) is None
+
+
+def test_plugins_folder_is_the_editors_own_whatever_the_trust_list(
+    plugins_dir: Path, repo: PluginRepo
+) -> None:
+    # every folder untrusted: local (file://) remotes would be refused in a user folder
+    mgr = PluginManager(plugins_dir, GitRunner(trust=lambda _p: None), editor_version="0.0.1")
+    res = run(mgr.install(repo.url))
+    assert res.entry.version == "1.1.0"
+
+
 # -- zip fallback ----------------------------------------------------------------------------
 def test_direct_zip_url(manager: PluginManager, tmp_path: Path, plugins_dir: Path) -> None:
     src = copy_fixture("sample_tools", tmp_path / "src", version="1.4.0")

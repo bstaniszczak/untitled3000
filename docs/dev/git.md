@@ -110,7 +110,10 @@ too) plus a few flags (`--no-ext-diff --no-textconv`, `--ignore-submodules=dirty
 `--upload-pack` / `--receive-pack`). The module docstring lists every key and what was
 measured. `RepoHub._fetch_all` skips untrusted repositories; `RepoHub.trust_changed()`
 clears the cached lists and refreshes. `ForgeCli.set_trust` gives gh / glab the same
-environment.
+environment. `run(own=True)` skips the check for a folder of the editor's own (the plugin
+manager's plugins folder and the clones it makes there); `cwd=None` runs in the process's
+current folder, so commands that need no repository should still pass a folder of their
+own (see `PluginManager._git`).
 
 **argv** (`core/wsl.wsl_command`, built by `GitRunner._run_once`):
 

@@ -68,7 +68,7 @@ from untitled3000.core.plugin_source import (
 )
 from untitled3000.core.plugin_store import InstalledPlugin, RefKind
 from untitled3000.services.git import GitError, GitNotFound, GitRunner
-from untitled3000.services.git.runner import NETWORK_TIMEOUT
+from untitled3000.services.git.runner import DEFAULT_TIMEOUT, NETWORK_TIMEOUT, GitOutput
 
 log = logging.getLogger(__name__)
 
@@ -362,6 +362,34 @@ class PluginManager:
     async def _blocking[T](self, fn: Callable[..., T], *args: object) -> T:
         return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
 
+    async def _git(
+        self,
+        args: list[str],
+        *,
+        cwd: Path | None = None,
+        write: bool = False,
+        timeout: float | None = None,
+    ) -> GitOutput:
+        """Run git for the manager. Never in the editor's current folder (whose
+        ``.git/config`` could name programs): ``cwd`` None = the plugins folder itself, for
+        commands that need no repository (``ls-remote``, ``clone``). Git never looks for a
+        repository above the plugins folder (``GIT_CEILING_DIRECTORIES``), and the folder
+        is the editor's own (``own``: no trust check). The executable is the runner's
+        absolute path (``core.programs.which`` / ``git.path``)."""
+        if cwd is None:
+            await self._blocking(lambda: self.plugins_dir.mkdir(parents=True, exist_ok=True))
+            where, ceiling = self.plugins_dir, self.plugins_dir.parent
+        else:
+            where, ceiling = cwd, self.plugins_dir
+        return await self.runner.run(
+            args,
+            cwd=where,
+            write=write,
+            timeout=timeout if timeout is not None else DEFAULT_TIMEOUT,
+            env={"GIT_CEILING_DIRECTORIES": os.fspath(ceiling)},
+            own=True,
+        )
+
     async def git_available(self) -> bool:
         try:
             self.runner.executable()
@@ -372,9 +400,7 @@ class PluginManager:
     # -- remote queries ----------------------------------------------------------------------
     async def remote_tags(self, url: str) -> list[str]:
         """Tag names of the remote repository (``git ls-remote --tags``)."""
-        out = await self.runner.run(
-            ["ls-remote", "--tags", "--refs", "--", url], cwd=None, timeout=NETWORK_TIMEOUT
-        )
+        out = await self._git(["ls-remote", "--tags", "--refs", "--", url], timeout=NETWORK_TIMEOUT)
         tags = []
         for line in out.text.splitlines():
             _, _, ref = line.partition("\t")
@@ -383,10 +409,8 @@ class PluginManager:
         return tags
 
     async def remote_branch_commit(self, url: str, branch: str) -> str | None:
-        out = await self.runner.run(
-            ["ls-remote", "--heads", "--", url, f"refs/heads/{branch}"],
-            cwd=None,
-            timeout=NETWORK_TIMEOUT,
+        out = await self._git(
+            ["ls-remote", "--heads", "--", url, f"refs/heads/{branch}"], timeout=NETWORK_TIMEOUT
         )
         for line in out.text.splitlines():
             sha, _, ref = line.partition("\t")
@@ -524,7 +548,7 @@ class PluginManager:
         shallow clone + sparse checkout); the commit it is at."""
         sparse = ["--filter=blob:none", "--no-checkout"] if src.subdir else []
         try:
-            await self.runner.run(
+            await self._git(
                 [
                     "-c",
                     "advice.detachedHead=false",
@@ -539,23 +563,22 @@ class PluginManager:
                     src.url,
                     str(staging),
                 ],
-                cwd=None,
                 write=True,
                 timeout=NETWORK_TIMEOUT,
             )
             if src.subdir:
-                await self.runner.run(
+                await self._git(
                     ["sparse-checkout", "set", "--no-cone", f"/{src.subdir}/"],
                     cwd=staging,
                     write=True,
                 )
-                await self.runner.run(
+                await self._git(
                     ["checkout", "--quiet"], cwd=staging, write=True, timeout=NETWORK_TIMEOUT
                 )
         except GitError as e:
             raise PluginInstallError(f"git clone of {ref} failed: {_short(e)}") from None
         try:
-            out = await self.runner.run(["rev-parse", "HEAD"], cwd=staging)
+            out = await self._git(["rev-parse", "HEAD"], cwd=staging)
         except GitError:
             return ""
         return out.text.strip()
@@ -706,7 +729,7 @@ class PluginManager:
 
     async def local_commit(self, name: str) -> str | None:
         try:
-            out = await self.runner.run(["rev-parse", "HEAD"], cwd=self.plugins_dir / name)
+            out = await self._git(["rev-parse", "HEAD"], cwd=self.plugins_dir / name)
         except GitError, OSError:
             return None
         return out.text.strip() or None
