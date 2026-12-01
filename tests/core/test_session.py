@@ -131,6 +131,17 @@ def test_unchanged_buffer_is_not_rewritten(tmp_path: Path) -> None:
     assert marker >= before
 
 
+def test_format_change_of_unchanged_text_is_saved(tmp_path: Path) -> None:
+    # D-32: only a text change rewrote the buffer; a new encoding / BOM / EOL was lost
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    s = sample_session(root)
+    store.save(s, {"b2": ("same", TextFormat()), "u1": ("u", TextFormat())})
+    crlf = TextFormat("cp1250", True, "\r\n")
+    store.save(s, {"b2": ("same", crlf), "u1": ("u", TextFormat())})
+    assert SessionStore(tmp_path / "sessions").load(root)[1]["b2"] == ("same", crlf)
+
+
 def test_missing_buffer_file_degrades_to_clean_view(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "sessions")
     root = tmp_path / "proj"

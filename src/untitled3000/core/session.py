@@ -359,8 +359,9 @@ class SessionStore:
     def __init__(self, sessions_dir: Path) -> None:
         self.sessions_dir = sessions_dir
         self._lock = threading.Lock()
-        # (key, buffer id) -> content hash already on disk: skip rewriting unchanged buffers
-        self._written: dict[tuple[str, str], bytes] = {}
+        # (key, buffer id) -> (content hash, format) already on disk: skip rewriting
+        # unchanged buffers (the format alone can change: encoding, BOM, line endings)
+        self._written: dict[tuple[str, str], tuple[bytes, TextFormat]] = {}
         # (key, buffer id) -> (text hash, journal revision) of the .undo file on disk
         self._written_undo: dict[tuple[str, str], tuple[bytes, tuple[int, int]]] = {}
 
@@ -395,8 +396,11 @@ class SessionStore:
                 data = text.encode("utf-8", errors="surrogatepass")
                 digest = hashlib.blake2b(data, digest_size=16).digest()
                 txt = bdir / f"{bid}.txt"
-                if self._written.get((key, bid)) != digest or not txt.exists():
+                written = self._written.get((key, bid))
+                new_text = written is None or written[0] != digest or not txt.exists()
+                if new_text:
                     atomic_write_bytes(txt, data)
+                if new_text or written is None or written[1] != fmt:
                     atomic_write_json(
                         bdir / f"{bid}.json",
                         {
@@ -406,7 +410,7 @@ class SessionStore:
                             "saved_at": time.time(),
                         },
                     )
-                    self._written[(key, bid)] = digest
+                self._written[(key, bid)] = (digest, fmt)
                 self._save_history(key, bdir, bid, digest, len(data), histories.get(bid))
             doc = session.to_json()
             doc["saved_at"] = time.time()
