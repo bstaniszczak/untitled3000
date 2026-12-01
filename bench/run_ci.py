@@ -105,7 +105,7 @@ def evaluate(runs: list[Run], factor: float, gates: list[str]) -> tuple[list[Lin
             )
             failed = failed or is_gated
             lines.append(Line(f"{label}/*", None, "", None, "FAILED", is_gated, why))
-            continue
+            # values recorded before a crash (e.g. while the process tore wx down) still show
         for row in run.rows:
             ident = f"{label}/{row['metric']}"
             value = float(row["value"])  # type: ignore[arg-type]

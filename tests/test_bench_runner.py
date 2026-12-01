@@ -78,6 +78,14 @@ def test_a_crashed_benchmark_is_reported_and_fails_only_when_gated(rc: Any) -> N
     over = _run(rc, "replace-all", [("undo_10000_ms", 1500.0, 1000.0)], code=2)
     lines, failed = rc.evaluate([over], 1.0, [])
     assert lines[0].verdict == "OVER" and not failed
+    # a crash after recording (e.g. while tearing wx down): reported, and the values shown
+    late = _run(rc, "keystroke-1mb", [("keystroke_p95_ms", 9.0, 16.0)], code=-1073741819)
+    lines, failed = rc.evaluate([late], 2.0, [])
+    assert [(ln.id, ln.verdict) for ln in lines] == [
+        ("keystroke-1mb/*", "FAILED"),
+        ("keystroke-1mb/keystroke_p95_ms", "OK"),
+    ]
+    assert not failed
 
 
 def test_table_is_markdown(rc: Any) -> None:

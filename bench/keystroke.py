@@ -98,14 +98,16 @@ def main() -> int:
     gaps: list[float] = []
     state = {"last_tick": 0.0, "start_len": 0.0, "t_start": 0.0, "t_end": 0.0}
     status = {"error": ""}
-    ticker = wx.Timer()
+    # the timer is deleted in finish(), while wx is still up: a wx.Timer left for the
+    # interpreter's exit crashes the process (0xC0000005 on Windows)
+    tickers = [wx.Timer()]
 
     def on_tick(_evt: wx.TimerEvent) -> None:
         now = time.perf_counter()
         gaps.append((now - state["last_tick"]) * 1000)
         state["last_tick"] = now
 
-    ticker.Bind(wx.EVT_TIMER, on_tick)
+    tickers[0].Bind(wx.EVT_TIMER, on_tick)
 
     def key_event(kind: int, view: wx.Window, code: int) -> wx.KeyEvent:
         evt = wx.KeyEvent(kind)
@@ -132,7 +134,11 @@ def main() -> int:
 
     def finish(view) -> None:
         state["t_end"] = time.perf_counter()
-        ticker.Stop()
+        while tickers:
+            ticker = tickers.pop()
+            ticker.Stop()
+            ticker.Unbind(wx.EVT_TIMER)
+            del ticker  # the last reference: the C++ timer goes now
         if view.GetLength() <= state["start_len"]:
             status["error"] = "no text was inserted: the keys did not reach the editor"
         view.SetSavePoint()
@@ -160,7 +166,7 @@ def main() -> int:
         view.Update()
         state["start_len"] = view.GetLength()
         state["t_start"] = state["last_tick"] = time.perf_counter()
-        ticker.Start(TICK_MS)
+        tickers[0].Start(TICK_MS)
         type_key(view, 0)
 
     def wait_open() -> None:
