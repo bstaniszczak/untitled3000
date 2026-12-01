@@ -203,7 +203,9 @@ Our own plugins live in
 | Plugin | What it does | Author |
 |---|---|---|
 | `black_format` | formats Python files with your project's black, by command or on save | [mstaniszczak](https://github.com/mstaniszczak) |
+| `django_map` | Django project map: F12 / hover for URL names, templates and views, a URLs pane, model and migration diagrams | [mstaniszczak](https://github.com/mstaniszczak) |
 | `isort_format` | sorts Python imports with your project's isort, by command or on save | [mstaniszczak](https://github.com/mstaniszczak) |
+| `ocp_cad_preview` | live 3D preview of CadQuery / build123d scripts with objects, inspector, measurements and export | [mstaniszczak](https://github.com/mstaniszczak) |
 | `sql_client` | SQL client for PostgreSQL, MySQL / MariaDB and SQLite: results below the editor, connections, safe runs | [mstaniszczak](https://github.com/mstaniszczak) |
 | `vim` | Vim emulation: modes, motions, operators, registers, macros, `:` commands, mappings, a vimrc, splits | [pstankiewicz](https://github.com/pstankiewicz) |
 
