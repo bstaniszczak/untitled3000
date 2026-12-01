@@ -25,7 +25,11 @@ dependencies = [
 
 [project.scripts]
 untitled3000 = "untitled3000.__main__:main"
-u3k = "untitled3000.__main__:main"  # the short terminal command (docs/user/getting-started.md)
+
+# the short terminal command (docs/user/getting-started.md); a GUI script, so on Windows
+# the shell gets its prompt back at once (`untitled3000` stays a console script: --debug)
+[project.gui-scripts]
+u3k = "untitled3000.__main__:main"
 
 [dependency-groups]
 dev = [

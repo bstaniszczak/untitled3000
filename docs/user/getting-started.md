@@ -48,7 +48,8 @@ Each call starts a new editor window and returns to the prompt at once.
   - Run it again after moving the AppImage or the portable folder.
   - **Application: Uninstall 'u3k' Command from PATH** removes what it added, nothing else.
   - From source there is also the project's own script: `uv tool install .` installs `u3k`
-    (and `untitled3000`) — that one keeps the terminal busy until the editor closes.
+    (and `untitled3000`). On Windows `u3k` gives the prompt back at once; on Linux / macOS
+    it keeps the terminal busy until the editor closes (append `&`).
 
 Open a **new** terminal afterwards: running ones keep their old PATH. The editor never
 replaces a `u3k` that something else put there. On Windows, `u3k .` cannot open the current
