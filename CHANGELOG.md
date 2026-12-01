@@ -43,6 +43,9 @@ minor versions may still change settings, commands and the plugin API.
 - Saving a tab again while its previous save was still running (a slow network share, a
   large file) could leave the older text on disk while the tab showed as saved. Saves of
   one tab now run one after another and the newest text is written last.
+- **Save As** onto a file already open in another tab left two tabs of one file; saving the
+  older one later overwrote the newer content without a warning. Now the editor asks
+  (*Replace*) and closes the other tab once the file is written.
 
 ## [0.5.0] - 2026-12-01
 

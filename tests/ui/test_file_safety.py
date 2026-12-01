@@ -139,3 +139,51 @@ def test_closing_save_waits_for_a_background_save(
     assert p.read_bytes() == b"v2\n"
     pump(lambda: False, timeout=0.6)  # the older write's result arrives: not applied
     assert not view.dirty and not view.buffer.conflict
+
+
+# -- D-22: Save As onto a file open in another tab -------------------------------------------
+def _answer_save_as(monkeypatch: pytest.MonkeyPatch, path: Path, replace: bool) -> list[str]:
+    from untitled3000.ui import dialogs
+
+    asked: list[str] = []
+    monkeypatch.setattr(dialogs, "ask_save_path", lambda *_a: path)
+
+    def confirm(_parent: Any, message: str, *, action: str) -> bool:
+        asked.append(message)
+        return replace
+
+    monkeypatch.setattr(dialogs, "confirm", confirm)
+    return asked
+
+
+def test_save_as_onto_an_open_file_replaces_its_tab(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = tmp_path / "a.txt"
+    a.write_bytes(b"old a\n")
+    old = _open(u3k, a)
+    old.AddText("unsaved ")
+    new = u3k.new_file()
+    new.AddText("new text\n")
+    asked = _answer_save_as(monkeypatch, a, replace=True)
+    assert u3k.save_view(new, save_as=True)
+    assert pump(lambda: old not in u3k.views() and not new.dirty, timeout=5)
+    assert len(asked) == 1 and "already open in another tab" in asked[0]
+    assert "discarding its unsaved changes" in asked[0]
+    assert [v for v in u3k.views() if v.buffer.path == a] == [new]
+    assert a.read_bytes() == b"new text\n"
+
+
+def test_save_as_onto_an_open_file_can_be_cancelled(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = tmp_path / "a.txt"
+    a.write_bytes(b"old a\n")
+    old = _open(u3k, a)
+    new = u3k.new_file()
+    new.AddText("new text\n")
+    _answer_save_as(monkeypatch, a, replace=False)
+    assert not u3k.save_view(new, save_as=True)
+    pump(lambda: False, timeout=0.3)
+    assert old in u3k.views() and new.buffer.path is None
+    assert a.read_bytes() == b"old a\n"

@@ -111,6 +111,9 @@ Every pane can be docked elsewhere, floated or hidden (see *Panes* below).
 - Saving a tab again while its previous save is still running (a slow share, a large file)
   waits for it, then writes the newest text, so the file always ends up with your latest
   version.
+- **Save As** onto a file that is open in another tab asks first (*Replace*); the other tab
+  is closed once the file is written, so a file never has two tabs that could overwrite
+  each other.
 - A tab with unsaved changes shows **●**. Closing it (or the window) asks to save.
 - Plugins can format a file as it is saved (e.g. black, isort) — in one undo step, and the
   file is saved even when a formatter fails or is slow

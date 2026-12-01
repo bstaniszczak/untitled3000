@@ -1272,6 +1272,11 @@ class MainFrame(wx.Frame):
                 return False
             path = chosen
         target = normalize_path(path)
+        replaces = None
+        if target != view.buffer.path:  # Save As onto a file open in another tab (D-22)
+            replaces = self._tab_of_path(target, besides=view)
+            if replaces is not None and not self._confirm_replace_tab(replaces, target):
+                return False
         if view.buffer.conflict and target == view.buffer.path:
             answer = wx.MessageBox(
                 f"{target.name} was changed on disk after you started editing.\n\n"
@@ -1294,7 +1299,7 @@ class MainFrame(wx.Frame):
             skipped = run.skipped if run is not None else []
             notes.append(self._apply_participants(view, before, counter, text, skipped))
             if not sync:
-                self._write_view(view, target, note=notes[0])
+                self._write_view(view, target, note=notes[0], replaces=replaces)
 
         syntax = view.buffer.syntax
         if syntax == "plain" and target != view.buffer.path:  # first save as .py …
@@ -1309,13 +1314,14 @@ class MainFrame(wx.Frame):
             syntax=syntax,
         )
         if run is None:  # no participant applies: the plain save, no extra work
-            return self._write_view(view, target, sync=sync)
+            return self._write_view(view, target, sync=sync, replaces=replaces)
         before = view.get_text()  # the snapshot the participants work on
         if sync:
             self._run_participants_blocking(run, before)
             if not view:
                 return False
-            return self._write_view(view, target, sync=True, note=notes[0] if notes else "")
+            note = notes[0] if notes else ""
+            return self._write_view(view, target, sync=True, note=note, replaces=replaces)
         self._save_runs[bid] = run
         run.start(before)
         if not run.done:
@@ -1364,14 +1370,57 @@ class MainFrame(wx.Frame):
             view.replace_all_text(match_line_endings(before, text))
         return "; ".join(parts)
 
+    def _tab_of_path(
+        self, path: Path, *, besides: EditorView
+    ) -> EditorView | TabPlaceholder | None:
+        """Another tab of ``path`` in this window: a view, or a restored tab not built yet
+        (one holding unsaved hot-exit text is built first, so it can be asked about)."""
+        ph = self.lazy.find(path)
+        if ph is not None:
+            page = self.lazy.realize_if_dirty(ph)
+            if isinstance(page, TabPlaceholder):
+                return page
+        other = self.find_view(path)
+        return other if other is not None and other is not besides else None
+
+    def _confirm_replace_tab(self, other: EditorView | TabPlaceholder, target: Path) -> bool:
+        from untitled3000.ui import dialogs
+
+        dirty = isinstance(other, EditorView) and other.dirty
+        loss = ", discarding its unsaved changes" if dirty else ""
+        return dialogs.confirm(
+            self,
+            f"{target.name} is already open in another tab.\n\n"
+            f"Saving here replaces the file and closes that tab{loss}.\n\n{target}",
+            action="Replace",
+        )
+
+    def _close_replaced(self, other: EditorView | TabPlaceholder) -> None:
+        """Close the other tab of a file that a Save As has just replaced (no questions:
+        the user agreed to replace it)."""
+        if isinstance(other, TabPlaceholder):
+            if other:
+                self.lazy.close(other)
+            return
+        if other and self.page_index(other) >= 0:
+            other.SetSavePoint()  # its edits were given up when the user chose Replace
+            self.close_view(other)
+
     def _write_view(
-        self, view: EditorView, target: Path, *, sync: bool = False, note: str = ""
+        self,
+        view: EditorView,
+        target: Path,
+        *,
+        sync: bool = False,
+        note: str = "",
+        replaces: EditorView | TabPlaceholder | None = None,
     ) -> bool:
         """Write the view's current text to ``target`` (the second half of :meth:`save_view`).
 
         One write per buffer at a time: a save while one is in flight is queued and written
         (with the text of that moment) when it ends, so writes land in order and a slower
-        older write never replaces newer text on disk. A ``sync`` save waits for it first."""
+        older write never replaces newer text on disk. A ``sync`` save waits for it first.
+        ``replaces``: another tab of ``target`` (Save As onto it), closed once written."""
         bid = view.buffer.id
         busy = self._writes.get(bid)
         if busy is not None:
@@ -1407,6 +1456,8 @@ class MainFrame(wx.Frame):
             watcher.expect_write(target, st.st_mtime_ns, st.st_size)
             if not view:
                 return
+            if replaces is not None:  # before the watch / language server move to target
+                self._close_replaced(replaces)
             old_syntax = view.buffer.syntax
             view.buffer.mark_saved(target, st.st_mtime_ns, st.st_size)
             view.buffer.conflict = False
