@@ -238,6 +238,10 @@ minor versions may still change settings, commands and the plugin API.
   window's project (a search result, a file next to the project folder) started a whole
   set of servers for its folder and stopped them with its tab; it now uses the project's
   servers. Without a project, a folder's servers stay 45 s after its last file closes.
+- **Language server answers on very long lines convert fast.** A server counting
+  positions in UTF-16 (the default) re-encoded the whole line for every position: 1000
+  diagnostics on a 500 000-character minified line took 1.3 s, now 30 ms; closed files
+  named in answers are no longer read again for every answer while unchanged.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
