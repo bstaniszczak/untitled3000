@@ -287,6 +287,8 @@ class FileIndex:
         self._lock = threading.Lock()
         self._paths: dict[str, None] = {}  # ordered set
         self._snapshot: tuple[int, tuple[str, ...]] = (0, ())
+        # changes made while a scan runs, replayed on top of its result (one per scan)
+        self._journals: list[list[tuple[str, str]]] = []
 
     # -- reading ---------------------------------------------------------------------------
 
@@ -336,6 +338,7 @@ class FileIndex:
             before = len(self._paths)
             for rel in rels:
                 self._paths[rel] = None
+                self._note("add", rel)
             added = len(self._paths) - before
             if added:
                 self.version += 1
@@ -346,7 +349,10 @@ class FileIndex:
         with self._lock:
             for p in paths:
                 rel = self._to_rel(p)
-                if rel and self._paths.pop(rel, 0) is None:
+                if not rel:
+                    continue
+                self._note("remove", rel)  # also when unknown: a running scan may list it
+                if self._paths.pop(rel, 0) is None:
                     removed += 1
             if removed:
                 self.version += 1
@@ -358,6 +364,7 @@ class FileIndex:
         if rel is None:
             return 0
         with self._lock:
+            self._note("remove_prefix", rel)
             if rel == "":
                 gone = list(self._paths)
             else:
@@ -369,8 +376,16 @@ class FileIndex:
                 self.version += 1
         return len(gone)
 
-    def replace(self, paths: Iterable[str], *, prefix: str = "") -> None:
-        """Replace the whole index (or everything under ``prefix``) with ``paths``."""
+    def replace(
+        self,
+        paths: Iterable[str],
+        *,
+        prefix: str = "",
+        journal: list[tuple[str, str]] | None = None,
+    ) -> None:
+        """Replace the whole index (or everything under ``prefix``) with ``paths``.
+        ``journal``: changes made since the scan producing ``paths`` began (from
+        :meth:`_open_journal`), applied again on top so they are not lost."""
         prefix = _norm_rel(prefix)
         with self._lock:
             if prefix:
@@ -380,7 +395,42 @@ class FileIndex:
                 self._paths = kept
             else:
                 self._paths = dict.fromkeys(paths)
+            if journal:
+                self._replay(journal)
             self.version += 1
+
+    # -- change journal (lock held unless noted) -------------------------------------------
+
+    def _note(self, op: str, rel: str) -> None:
+        for j in self._journals:
+            j.append((op, rel))
+
+    def _replay(self, journal: list[tuple[str, str]]) -> None:
+        # set operations: replaying a change already contained in the scan is harmless,
+        # and the last change of a path decides, as it did live
+        paths = self._paths
+        for op, rel in journal:
+            if op == "add":
+                paths[rel] = None
+            elif op == "remove":
+                paths.pop(rel, None)
+            elif rel == "":
+                paths.clear()
+            else:
+                pre = rel + "/"
+                for p in [p for p in paths if p.startswith(pre) or p == rel]:
+                    del paths[p]
+
+    def _open_journal(self) -> list[tuple[str, str]]:
+        """Start recording changes for a scan (any thread)."""
+        j: list[tuple[str, str]] = []
+        with self._lock:
+            self._journals.append(j)
+        return j
+
+    def _close_journal(self, journal: list[tuple[str, str]]) -> None:
+        with self._lock:
+            self._journals = [j for j in self._journals if j is not journal]
 
     # -- building ----------------------------------------------------------------------------
 
@@ -390,9 +440,15 @@ class FileIndex:
         """(Re)build the whole index. The old content stays visible until it completes."""
         if not os.path.isdir(self.root):
             raise NotADirectoryError(self.root)
-        paths, backend = await list_files(self.root, self.rules, rg_path=rg_path, on_batch=on_batch)
-        paths.sort()
-        self.replace(paths)
+        journal = self._open_journal()
+        try:
+            paths, backend = await list_files(
+                self.root, self.rules, rg_path=rg_path, on_batch=on_batch
+            )
+            paths.sort()
+            self.replace(paths, journal=journal)
+        finally:
+            self._close_journal(journal)
         self.backend = backend
         self.ready = True
 
@@ -409,6 +465,10 @@ class FileIndex:
         if not os.path.isdir(self.abspath(rel)):
             self.remove_prefix(rel)
             return
-        paths, _ = await list_files(self.root, self.rules, rg_path=rg_path, subdir=rel)
-        paths.sort()
-        self.replace(paths, prefix=rel)
+        journal = self._open_journal()
+        try:
+            paths, _ = await list_files(self.root, self.rules, rg_path=rg_path, subdir=rel)
+            paths.sort()
+            self.replace(paths, prefix=rel, journal=journal)
+        finally:
+            self._close_journal(journal)

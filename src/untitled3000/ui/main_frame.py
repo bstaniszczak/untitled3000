@@ -798,9 +798,7 @@ class MainFrame(wx.Frame):
     @property
     def project_index(self) -> Any:
         """ProjectIndex of the shown project (None without a project)."""
-        if self.project_root is None:
-            return None
-        return self.app.indexes.get(str(self.project_root).casefold())
+        return self.app.index_of(self.project_root)
 
     def open_preview(self, path: Path, then: Callable[[EditorView], None] | None = None) -> None:
         """Show ``path`` in the single transient preview tab (keyboard focus stays where it
@@ -887,6 +885,7 @@ class MainFrame(wx.Frame):
         self.SetTitle("Untitled 3000")
         self.git.project_changed()
         self.debug.project_changed()
+        self.app.prune_indexes()  # unless the project stays parked or open elsewhere
 
     def close_all_silently(self) -> None:
         """Close every tab without prompting (the caller saved them in the session)."""
@@ -999,6 +998,7 @@ class MainFrame(wx.Frame):
         ws.notebook.Destroy()  # destroys its pages
         if ws.sidebar is not None:
             ws.sidebar.Destroy()
+        self.app.prune_indexes()  # its file index and tree watch, unless another window has it
 
     def all_views(self) -> list[EditorView]:
         """Views of the shown workspace and of parked (warm) ones."""
@@ -1631,6 +1631,7 @@ class MainFrame(wx.Frame):
         self.opener.unwatch_all()
         if self in self.app.windows:
             self.app.windows.remove(self)
+            self.app.prune_indexes()
         if self.palette:
             self.palette.Destroy()
         self.minimap.detach()

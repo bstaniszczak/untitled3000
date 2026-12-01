@@ -17,6 +17,7 @@ from untitled3000.core.async_bridge import run_async
 from untitled3000.core.file_index import FileIndex, resolve_rg
 from untitled3000.core.goto import GotoMatcher
 from untitled3000.core.ignore import IgnoreRules
+from untitled3000.core.paths import path_key
 from untitled3000.core.watch import Created, Deleted, Rescan, TreeEvent
 
 if TYPE_CHECKING:
@@ -64,6 +65,21 @@ class ProjectIndex:
     def _ignored_abs(self, path: Path) -> bool:
         rel = self.index.relpath(path)
         return rel is not None and rel != "" and self.rules.is_ignored(rel, False)
+
+    def set_rules(self, rules: IgnoreRules) -> None:
+        """New ignore rules (the project's ``exclude`` list changed): rebuild the index and
+        re-list the project's file trees (greyed out / hidden entries)."""
+        self.rules = rules
+        self.index.rules = rules
+        self.build()
+        key = path_key(self.root)
+        for w in list(self.app.windows):
+            if not w:
+                continue
+            trees = [w.sidebar, *(ws.sidebar for ws in w.workspace.warm.values())]
+            for sb in trees:
+                if sb is not None and path_key(sb.root) == key:
+                    sb.refresh_all()
 
     # -- building ---------------------------------------------------------------------------
     def rg(self) -> str | None:

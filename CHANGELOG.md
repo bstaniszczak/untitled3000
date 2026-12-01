@@ -214,6 +214,11 @@ minor versions may still change settings, commands and the plugin API.
 - **`"settings": []` (or `null`, a string, a number) in `.untitled/project.json`, or a
   settings file nested hundreds of levels deep, is reported as a settings problem**
   instead of failing with an internal error while the project opens.
+- **Changing the project's `"exclude"` list takes effect at once.** The file index kept
+  the rules it was first built with until the editor restarted (Goto Anything and Find in
+  Files still listed newly excluded folders). Files created or deleted while the index is
+  being rebuilt no longer go missing from it, and the index of a project closed in every
+  window is released (with its folder watch).
 
 ## [0.5.0] - 2026-12-01
 
