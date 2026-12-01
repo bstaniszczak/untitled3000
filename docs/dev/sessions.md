@@ -31,6 +31,24 @@ and `\\?\UNC\…` map to it), case-folded on Windows. When a spelling's key chan
 the old folder at startup (`ui/app.py`, fed with the recent-projects file and the global
 state as stored) — never over an existing session, so hot-exit buffers are not lost.
 
+## Leaving a project, closing the window
+
+- `WorkspaceManager.switch` saves the workspace it leaves in the background and **parks**
+  it (`WarmWorkspace`, `session_saved = None` until the save is done). `_evict` frees parked
+  workspaces beyond `projects.keep_warm` only when `_may_free`: their session is on disk
+  (`session_saved`), and without hot exit no tab has unsaved changes. A failed background
+  save leaves the workspace parked (status bar error) — its text is never freed unsaved.
+- `MainFrame._keep_unsaved_for_close` runs before anything else on closing: it waits for
+  background saves (`finish_saves`), then with hot exit saves the shown workspace and asks
+  *Save / Don't Save / Cancel* only about tabs whose session could not be written (shown
+  or parked); without hot exit (`session.hot_exit` off, a `--new-instance` editor) it asks
+  about every modified tab, parked ones included, and *Don't Save* drops the text from the
+  session too (`capture(frame, discard)`, `SessionStore.forget_buffers`).
+- Every torn-down tab (closed, dropped, freed with its parked workspace) goes through
+  `MainFrame._teardown_view`: `BufferClosed` for plugins, unwatch, LSP / git / debug detach.
+  A parked workspace collects the settings keys changed meanwhile (`stale_keys`) and is
+  configured once when shown again (`MainFrame._catch_up`).
+
 ## Restoring: lazy tabs
 
 Building an `EditorPage` (Scintilla + splitter + styles) costs 50-80 ms on the GUI thread

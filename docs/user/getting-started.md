@@ -185,7 +185,12 @@ after big changes made outside the editor.
   unsaved files — they are kept in the session and restored, still marked ●, next time.
   The disk files are not touched. Untitled tabs come back with their text and their name
   (a git diff tab stays *a.py (diff)*). With hot exit off you get the usual *Save / Don't
-  Save* question.
+  Save* question — for the tabs of the projects switched away from too, and *Don't Save*
+  really drops the changes (they do not come back on the next start).
+- If the session **cannot be saved** (disk full, no permission), closing asks *Save / Don't
+  Save / Cancel* about the unsaved tabs instead of losing them. A project you switched away
+  from whose session could not be saved stays open in the background (status bar message)
+  until the window closes, where its unsaved tabs are asked about the same way.
 - Restored tabs keep their **undo history**: Ctrl+Z after a restart takes back the edits made
   before it (and Ctrl+Y redoes what you had undone); undo back to the saved state and the ●
   disappears. Up to `session.undo_history_mb` (4 MB) of edits per tab are kept, oldest

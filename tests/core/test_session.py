@@ -516,3 +516,26 @@ def test_buffer_session_ids_are_unique_and_valid() -> None:
     ids = {Buffer().session_id for _ in range(1000)}
     assert len(ids) == 1000
     assert all(is_valid_buffer_id(i) for i in ids)
+
+
+def test_forget_buffers_drops_only_the_discarded_text(tmp_path: Path) -> None:
+    # D-20: "Don't Save" for a parked project's tabs must not bring them back on restart
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    s = sample_session(root)
+    s.groups[1].tabs.append(ViewState(untitled_id="2", dirty=True, buffer_id="keep"))
+    store.save(
+        s,
+        {"b2": ("a", TextFormat()), "u1": ("b", TextFormat()), "keep": ("c", TextFormat())},
+    )
+    store.forget_buffers(root, ["b2", "u1", "../evil"])
+    loaded, buffers = SessionStore(tmp_path / "sessions").load(root)
+    assert set(buffers) == {"keep"}
+    file_tab = loaded.groups[0].tabs[1]
+    assert file_tab.path == root / "notes ąę.md" and (file_tab.dirty, file_tab.buffer_id) == (
+        False,
+        None,
+    )
+    assert [t.buffer_id for t in loaded.groups[1].tabs] == ["keep"]  # untitled u1 is gone
+    names = sorted(p.name for p in (store.dir_for(root) / "buffers").iterdir())
+    assert names == ["keep.json", "keep.txt"]

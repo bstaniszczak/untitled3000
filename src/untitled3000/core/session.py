@@ -544,6 +544,38 @@ class SessionStore:
                 adopted.append(new)
         return adopted
 
+    def forget_buffers(
+        self, project_root: str | os.PathLike[str] | None, buffer_ids: Iterable[str]
+    ) -> None:
+        """Drop the unsaved text of ``buffer_ids`` from a saved session (the user chose not
+        to save them): their file tabs stay as clean tabs, their untitled tabs go, the
+        buffer files are deleted. Other tabs and buffers are kept. Raises ``OSError``."""
+        ids = {b for b in buffer_ids if is_valid_buffer_id(b)}
+        if not ids:
+            return
+        root = normalize_path(project_root) if project_root is not None else None
+        d = self.sessions_dir / session_key(root)
+        with self._lock:
+            if (d / SESSION_FILE).exists():
+                session = self._load_session(d / SESSION_FILE, root)
+                for g in session.groups:
+                    g.tabs = [t for t in g.tabs if not (t.buffer_id in ids and t.path is None)]
+                    g.active = min(g.active, max(len(g.tabs) - 1, 0))
+                    for t in g.tabs:
+                        if t.buffer_id in ids:
+                            t.buffer_id, t.dirty = None, False
+                doc = session.to_json()
+                doc["saved_at"] = time.time()
+                atomic_write_json(d / SESSION_FILE, doc)
+            bdir = d / BUFFERS_DIR
+            for bid in ids:
+                for suffix in (".txt", ".json", ".undo"):
+                    with contextlib.suppress(OSError):
+                        (bdir / f"{bid}{suffix}").unlink()
+                self._written.pop((d.name, bid), None)
+                self._written_undo.pop((d.name, bid), None)
+            self._known.get(d.name, set()).difference_update(ids)
+
     def delete(self, project_root: str | os.PathLike[str] | None) -> None:
         """Forget a project's session and hot-exit buffers."""
         d = self.dir_for(project_root)
