@@ -560,6 +560,9 @@ minor versions may still change settings, commands and the plugin API.
   server's own edit writes on disk only in a **trusted** folder, and a server's edit of
   several files — or one the server marks as needing confirmation — asks first and lists
   the files. Refused edits are logged.
+- **A rename or code action that changes several files asks first** (behaviour change):
+  it lists the files and changes nothing on **Cancel** — it used to apply at once, and
+  **Ctrl+Z** takes back only one open tab at a time.
 - **Trusted folders.** A folder's `.untitled/project.json` could name a program (for
   example `search.rg_path` or `git.path`) that the editor ran as soon as the folder was
   opened, and a `.venv` shipped inside a folder could provide the language server or the

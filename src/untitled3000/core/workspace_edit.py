@@ -118,11 +118,12 @@ def refusal(
 def needs_confirmation(
     plan: WorkspaceEditPlan, targets: Sequence[FileTarget], origin: Origin
 ) -> bool:
-    """A server-started edit of several files, or any edit with an annotation that asks
-    for confirmation."""
+    """An edit of several files (a rename or code action the user started, or one the
+    server started), or any edit with an annotation that asks for confirmation."""
+    del origin  # every edit of several files asks, whoever started it
     if any(a.needs_confirmation for a in plan.annotations.values()):
         return True
-    return origin == "server" and len(targets) > 1
+    return len(targets) > 1
 
 
 @dataclass(frozen=True, slots=True)

@@ -1520,8 +1520,8 @@ class LspFeatures:
         ``origin="user"``: rename / a code action the user picked — ``snapshot`` (taken when
         the request started) must still match the touched tabs. ``origin="server"``:
         ``workspace/applyEdit`` — ``stamps`` (from the manager) must match; disk writes need
-        a trusted folder; several files or ``needsConfirmation`` ask first. ``on_done(ok,
-        failure, files)`` runs on the GUI thread, maybe before this returns."""
+        a trusted folder. Either origin: several files or ``needsConfirmation`` ask first.
+        ``on_done(ok, failure, files)`` runs on the GUI thread, maybe before this returns."""
 
         def finish(ok: bool, failure: str | None = None, files: int = 0) -> None:
             if on_done is not None:

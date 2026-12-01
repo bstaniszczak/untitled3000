@@ -45,12 +45,18 @@ def test_an_edit_for_changed_text_is_refused(u3k: Any, tmp_path: Path) -> None:
     assert view.GetText() == "# typed meanwhile value = 1\n"  # before: "total" landed mid-text
 
 
-def test_open_tab_and_closed_file_together(u3k: Any, tmp_path: Path) -> None:
+def test_open_tab_and_closed_file_together(u3k: Any, answers: Any, tmp_path: Path) -> None:
     view = _open(u3k, tmp_path / "a.py", "value = 1\n")
     closed = tmp_path / "b.py"
     closed.write_bytes(b"value = 2\r\n")  # CRLF kept
     feats = u3k.lsp.features
     edit = _edit((tmp_path / "a.py", 0, 5, "total"), (closed, 0, 5, "total"))
+    answers.confirms = [False]  # a rename of two files asks first; Cancel changes nothing
+    ok, failure, _ = _apply(feats, edit, root=tmp_path, snapshot=feats.snapshot())
+    assert not ok and failure == "declined by the user"
+    assert answers.kinds() == ["confirm"]
+    assert view.GetText() == "value = 1\n" and closed.read_bytes() == b"value = 2\r\n"
+    answers.confirms = [True]
     ok, failure, files = _apply(feats, edit, root=tmp_path, snapshot=feats.snapshot())
     assert ok, failure
     assert files == 2
