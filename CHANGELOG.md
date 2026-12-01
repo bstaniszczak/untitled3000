@@ -50,6 +50,10 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- **Pull / merge requests**: a refresh no longer asks the host for the changed files again
+  while the head commit is the same, and the threads of one file read it from git and
+  compare it with the working copy once instead of once per thread (20 threads: 20 `git
+  show` + 20 whole-file diffs, now 1 + 1).
 - **Claude Code integration**: the diff Claude proposes (`openDiff`) is computed off the
   window's thread (a 50 000-line file froze the window for 1.4 s), and `getDiagnostics`
   looks the open tabs up once instead of once per file with diagnostics.
