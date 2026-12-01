@@ -44,6 +44,8 @@ minor versions may still change settings, commands and the plugin API.
   freeze), the ones already written are restored when another fails, and a file whose
   encoding would not survive the round trip is not touched. An open file is found under
   any spelling of its path, so it is edited in its tab rather than on disk.
+- Problems of a language server you removed from `lsp.servers` no longer stay in the
+  editor and the Problems pane until a restart.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

@@ -702,6 +702,7 @@ def test_update_specs_settings_and_restart(
     ]
     pid_runs = len([e for e in recorder.of(ServerStateEvent) if e.state == "running"])
     new_cmd = (*spec.command, "--restarted")
+    restarted_at = len(recorder.events)
     m.update_specs([ServerSpec(**{**spec.__dict__, "command": new_cmd})])
     wait_until(
         lambda: (
@@ -710,9 +711,20 @@ def test_update_specs_settings_and_restart(
         TIMEOUT,
     )
     assert server_state(m, uri)["text"] == "error"
+    wait_until(  # the restarted server published its problem again
+        lambda: any(
+            isinstance(e, DiagnosticsEvent) and len(e.diagnostics) == 1
+            for e in recorder.events[restarted_at:]
+        ),
+        TIMEOUT,
+    )
+    seen = len(recorder.events)
     m.update_specs([])
     recorder.wait(ServerStateEvent, lambda e: e.state == "stopped" and e.message == "", TIMEOUT)
     assert m.server_states() == {}
+    # the removed server's problems go with it (before: they stayed in the editor for good)
+    later = [e for e in recorder.events[seen:] if isinstance(e, DiagnosticsEvent)]
+    assert any(e.uri == uri and e.server == "fake" and e.diagnostics == [] for e in later)
 
 
 def test_settings_overlay_without_restart(

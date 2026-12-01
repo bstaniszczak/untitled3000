@@ -661,6 +661,7 @@ class LspManager:
         for name in list(self._servers):
             if name not in new:
                 srv = self._servers.pop(name)
+                self._clear_diagnostics(srv)  # else its problems stay in the UI for good
                 self._spawn(self._stop_server(srv))
         servers: dict[str, _Server] = {}
         for spec in specs:
