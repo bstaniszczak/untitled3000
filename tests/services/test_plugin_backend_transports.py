@@ -565,3 +565,16 @@ def test_real_docker_backend(tmp_path: Path) -> None:
     finally:
         down = ["docker", "compose", "-p", name, "down", "-v", "--timeout", "1"]
         subprocess.run(down, cwd=root, check=False, timeout=300)
+
+
+def test_paths_compare_folder_names_not_casefolded_lengths() -> None:
+    from untitled3000.core.plugin_backend import BackendPaths
+
+    # "Straße".casefold() is "strasse": one character longer — the cut was one off
+    paths = BackendPaths(
+        "docker", cwd="/app", windows=True, mounts=((r"C:\Users\Straße\proj", "/app"),)
+    )
+    assert paths.to_remote(r"C:\Users\Straße\proj\rc\a.py") == "/app/rc/a.py"
+    assert paths.to_remote(r"c:\users\STRASSE\proj\rc\a.py") == "/app/rc/a.py"
+    assert paths.to_remote(r"C:\Users\Straße\project\a.py") is None
+    assert paths.to_remote(r"C:\Users\Straße\proj") == "/app"

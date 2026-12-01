@@ -187,6 +187,9 @@ minor versions may still change settings, commands and the plugin API.
 - A plugin writing to its log (`ctx.log`) from a worker thread no longer updates the open
   *Plugins Log* tab from that thread (which could crash the editor); the tab is updated on
   the GUI thread.
+- Plugin backends in Docker: a project under a folder whose name changes length when
+  compared case-insensitively (`Straße`) no longer gets wrong container paths (one character
+  of the path was cut off).
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

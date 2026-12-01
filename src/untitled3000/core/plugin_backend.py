@@ -442,10 +442,15 @@ def _under(path: str, root: str, mod: Any, *, fold: bool) -> str | None:
     """``path`` relative to ``root`` (POSIX separators; "" = the root itself), None when it
     is not inside."""
     sep = "\\" if mod is ntpath else "/"
-    key_p = path.casefold() if fold else path
-    key_r = (root.casefold() if fold else root).rstrip(sep)
-    if key_p == key_r or (not key_r and key_p == sep):
-        return ""
-    if key_p.startswith(key_r + sep):
-        return path[len(key_r) + 1 :].replace("\\", "/")
-    return None
+    base = root.rstrip(sep)
+    if not base:  # the file system's root
+        return path[1:].replace("\\", "/") if path.startswith(sep) else None
+    # compared name by name: casefold() may change a name's length ("Straße" → "strasse")
+    p_parts, r_parts = path.split(sep), base.split(sep)
+    if len(p_parts) < len(r_parts):
+        return None
+    for a, b in zip(p_parts, r_parts, strict=False):
+        if (a.casefold() != b.casefold()) if fold else (a != b):
+            return None
+    rest = p_parts[len(r_parts) :]
+    return "/".join(rest).replace("\\", "/") if rest != [""] else ""
