@@ -50,7 +50,12 @@ from untitled3000.services.forge.github import parse_pull_request, parse_rest_fi
 from untitled3000.services.forge.gitlab import parse_diff_entry, parse_merge_request
 from untitled3000.services.forge.suggestions import apply_line_edit
 from untitled3000.ui.diffview.controller import STALE, DiffController, StyleResult
-from untitled3000.ui.diffview.review import ChangeRequestFile, ReviewController, attach
+from untitled3000.ui.diffview.review import (
+    ChangeRequestFile,
+    ReviewController,
+    attach,
+    inside,
+)
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not found on PATH")
 
@@ -454,6 +459,25 @@ def test_github_suggestion_local_when_checked_out(gh: tuple[FakeForgeCli, Scenar
     assert (s.root / PATH).read_text().splitlines()[2] == "line THREE"
     assert not fake.calls("PUT")  # nothing committed on the host
     assert any("review and commit it" in t for t in h.host.statuses)
+
+
+def test_suggestion_path_outside_the_repository_is_refused(
+    gh: tuple[FakeForgeCli, Scenario, H],
+) -> None:
+    _fake, s, h = gh
+    h.init()
+    d = h.review.data
+    assert d is not None
+    t1 = next(t for t in d.threads if t.id == "T1")
+    object.__setattr__(t1, "path", "../outside.py")  # a path a forge sent
+    res = h.request(
+        {"op": "applySuggestion", "thread": "T1", "comment": "PRRC_kwDOFake11", "index": 0}
+    )
+    assert not res["ok"] and "outside the repository" in res["error"]
+    assert h.host.applied == []
+    assert inside(s.root, s.root / "src" / "app.py")
+    assert not inside(s.root, s.root / ".." / "x.py")
+    assert not inside(s.root, s.root.parent)
 
 
 def test_github_suggestion_committed_through_the_api(

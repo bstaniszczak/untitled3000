@@ -88,7 +88,13 @@ class TabReviewHost:
     def apply_local(
         self, path: Path, edit: LineEdit, expect: str | None, done: Callable[[str | None], None]
     ) -> None:
+        from untitled3000.ui.diffview.review import inside
+
         bridge = self.frame.forge
+        repo: Any = getattr(self.tab.controller.source, "repo", None)  # ChangeRequestFile
+        if repo is None or not inside(repo.git.root, path):  # a path from the forge
+            done(f"{path} is outside the repository")
+            return
 
         def arrived(view: EditorView) -> None:
             if not view:

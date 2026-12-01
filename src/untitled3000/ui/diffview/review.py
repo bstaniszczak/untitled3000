@@ -874,6 +874,9 @@ class ReviewController:
             return
         repo, cr = self.repo, d.cr
         path = repo.git.abspath(t.path)
+        if not inside(repo.git.root, path):  # the path comes from the forge
+            self._fail(req, f"{t.path} is outside the repository")
+            return
         buffer = self.host.buffer_text(path)
 
         async def check() -> LineEdit | None:
@@ -884,8 +887,12 @@ class ReviewController:
         def checked(edit: LineEdit | None) -> None:
             if edit is None:
                 self._commit_suggestion(req, d, t, c, index)
-            else:
-                self._apply_locally(req, path, edit, buffer, c)
+                return
+            target = repo.git.abspath(edit.path)  # the edit's own file
+            if target != path:  # computed against another file's buffer: not applied
+                self._fail(req, f"The suggestion maps to {edit.path} — apply it there by hand")
+                return
+            self._apply_locally(req, target, edit, buffer, c)
 
         self.host.forge_run(check(), checked, lambda e: self._fail(req, _short(e)))
 
@@ -1103,6 +1110,14 @@ class ReviewController:
             self.host.show_text(self.source.cr, self.source.file, [])
         else:
             self.host.show_text(d.cr, d.file, list(d.threads))
+
+
+def inside(root: Path, path: Path) -> bool:
+    """``path`` is in the repository at ``root`` (``..`` / absolute parts resolved)."""
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except OSError, ValueError:
+        return False
 
 
 def _is_int(v: Any) -> bool:
