@@ -538,3 +538,26 @@ def test_rebase_state(repo: GitRepo, repo_path: Path) -> None:
     assert ms.step == 1 and ms.total == 1
     sh(repo_path, "rebase", "--abort")
     assert run(repo.merge_state()).operation is None
+
+
+def test_whole_sections_of_thousands_of_paths(repo: GitRepo, repo_path: Path) -> None:
+    # One command line for every path exceeded Windows' 32 767 characters: nothing happened.
+    from untitled3000.services.git import repo as repo_mod
+
+    names = [f"many/{'long-name-' * 4}{i:04d}.txt" for i in range(900)]
+    assert sum(len(n) + 12 for n in names) > 3 * repo_mod.ARGV_BUDGET
+    for n in names:
+        write(repo_path / n, "x\n")
+    run(repo.stage(names))
+    assert len(run(repo.status()).staged) == len(names)
+    run(repo.unstage(names))
+    assert not run(repo.status()).staged
+    run(repo.stage(names[:450]))
+    run(repo.git("commit", "-q", "-m", "half", write=True))
+    for n in names[:450]:
+        write(repo_path / n, "changed\n")
+    run(repo.discard(names, untracked=True))  # 450 tracked (restored) + 450 untracked (deleted)
+    st = run(repo.status())
+    assert st.clean
+    assert all((repo_path / n).read_text() == "x\n" for n in names[:450])
+    assert not any((repo_path / n).exists() for n in names[450:])

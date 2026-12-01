@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import os
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -305,16 +305,17 @@ class GitRepo:
 
     async def stage(self, paths: Paths = None) -> None:
         """``git add -A`` (new, modified and deleted files; marks conflicts resolved)."""
-        await self.git("add", "-A", "--", *(self._specs(paths) or [":/"]), write=True)
+        tail, stdin = _pathspec_args(self._specs(paths) or [":/"])
+        await self.git("add", "-A", *tail, input=stdin, write=True)
 
     async def unstage(self, paths: Paths = None) -> None:
         """Back to the HEAD version in the index (``restore --staged``; before the first
         commit: removed from the index). The worktree is not touched."""
-        specs = self._specs(paths) or [":/"]
+        tail, stdin = _pathspec_args(self._specs(paths) or [":/"])
         if await self._unborn():
-            await self.git("reset", "-q", "--", *specs, write=True)
+            await self.git("reset", "-q", *tail, input=stdin, write=True)
         else:
-            await self.git("restore", "--staged", "--", *specs, write=True)
+            await self.git("restore", "--staged", *tail, input=stdin, write=True)
 
     async def discard(self, paths: Paths = None, *, untracked: bool = False) -> None:
         """Throw away worktree changes (``restore --worktree``: back to the index version).
@@ -328,19 +329,22 @@ class GitRepo:
             if untracked:
                 await self.git("clean", "-f", "-d", "-q", "--", ":/", write=True)
             return
-        out = await self.git("ls-files", "-z", "--", *specs)
-        tracked = {p for p in out.stdout.decode("utf-8", "surrogateescape").split("\0") if p}
+        tracked: set[str] = set()
+        for chunk in _chunks(specs):  # ls-files has no --pathspec-from-file
+            out = await self.git("ls-files", "-z", "--", *chunk)
+            tracked.update(out.stdout.decode("utf-8", "surrogateescape").split("\0"))
+        tracked.discard("")
         rels = [s.removeprefix(":(literal)") for s in specs]
         loose = [r for r in rels if r not in tracked and not _has_tracked_below(r, tracked)]
         if loose and not untracked:
             raise ValueError("untracked files would be deleted: " + ", ".join(loose))
-        keep = [":(literal)" + r for r in rels if r not in loose]
+        gone = set(loose)
+        keep = [":(literal)" + r for r in rels if r not in gone]
         if keep:
-            await self.git("restore", "--worktree", "--", *keep, write=True)
-        if loose:
-            await self.git(
-                "clean", "-f", "-d", "-q", "--", *(":(literal)" + r for r in loose), write=True
-            )
+            tail, stdin = _pathspec_args(keep)
+            await self.git("restore", "--worktree", *tail, input=stdin, write=True)
+        for chunk in _chunks([":(literal)" + r for r in loose]):  # nor has clean
+            await self.git("clean", "-f", "-d", "-q", "--", *chunk, write=True)
 
     async def apply(
         self, patch: bytes, *, cached: bool = False, reverse: bool = False, check: bool = False
@@ -629,6 +633,35 @@ class GitRepo:
 
 def _ignore(_p: object) -> None:
     return None
+
+
+#: pathspecs on one command line, in characters: Windows limits the whole command line to
+#: 32 767, and staging a whole section of thousands of files exceeded it (nothing happened)
+ARGV_BUDGET = 8000
+
+
+def _pathspec_args(specs: Sequence[str]) -> tuple[list[str], bytes | None]:
+    """``["--", *specs]``, or past :data:`ARGV_BUDGET` the arguments that make git read
+    them NUL-separated from stdin (``--pathspec-from-file``, git 2.25+) and that stdin."""
+    if sum(len(s) + 3 for s in specs) <= ARGV_BUDGET:
+        return ["--", *specs], None
+    data = b"\0".join(s.encode("utf-8", "surrogateescape") for s in specs)
+    return ["--pathspec-from-file=-", "--pathspec-file-nul"], data
+
+
+def _chunks(specs: Sequence[str]) -> Iterator[list[str]]:
+    """``specs`` in batches that fit :data:`ARGV_BUDGET` (for commands that cannot read
+    pathspecs from stdin)."""
+    chunk: list[str] = []
+    size = 0
+    for s in specs:
+        if chunk and size + len(s) + 3 > ARGV_BUDGET:
+            yield chunk
+            chunk, size = [], 0
+        chunk.append(s)
+        size += len(s) + 3
+    if chunk:
+        yield chunk
 
 
 def _relative_to(path: str, base: str) -> str | None:

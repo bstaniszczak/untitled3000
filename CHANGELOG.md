@@ -222,6 +222,9 @@ minor versions may still change settings, commands and the plugin API.
 - **Git: a partial clone's remote works.** `git remote -v` of a clone made with
   `--filter=blob:none` adds `[blob:none]` after the URL, which became part of the URL: the
   GitHub / GitLab features looked for a repository that does not exist.
+- **Git: staging, unstaging or discarding a whole section of thousands of files works.**
+  All paths went on one command line, which is limited to 32 767 characters on Windows:
+  nothing happened. Long path lists now reach git through its standard input.
 
 ## [0.5.0] - 2026-12-01
 
