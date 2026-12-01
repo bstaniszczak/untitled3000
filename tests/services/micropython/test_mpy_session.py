@@ -706,3 +706,33 @@ def test_link_lost_while_recovering_fails_the_operation(board: FakeBoard) -> Non
         await s.disconnect()
 
     run(main())
+
+
+def test_overlapping_connects_open_the_port_once(board: FakeBoard) -> None:
+    """Review: a reconnect attempt and a click could both open the port (two device
+    threads); a disconnect during a connect was lost."""
+    rec = Recorder()
+    opened: list[object] = []
+
+    def factory() -> object:
+        time.sleep(0.2)  # a slow port: the second connect arrives meanwhile
+        link = board.open()
+        opened.append(link)
+        return link
+
+    async def main() -> None:
+        s = DeviceSession("fake:test", sink=rec, link_factory=factory)  # type: ignore[arg-type]
+        a, b = await asyncio.gather(s.connect(), s.connect())
+        assert a is not None and a == b
+        assert len(opened) == 1 and s.connected
+        await s.disconnect()
+        assert not s.connected
+        # a disconnect that arrives while the connect is still opening the port wins
+        task = asyncio.create_task(s.connect())
+        await asyncio.sleep(0.05)
+        await s.disconnect()
+        await task
+        assert not s.connected
+        assert len(opened) == 2
+
+    run(main())

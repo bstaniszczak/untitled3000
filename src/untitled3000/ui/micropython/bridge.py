@@ -435,9 +435,10 @@ class DeviceBridge:
         self._stop_reconnect()
         self.lost = False
         s = self.session
-        if s is None or not s.connected:
+        if s is None or (not s.connected and s.state != "connecting"):
             self.update_status()
             return
+        # a connect under way (a reconnect attempt) finishes first, then this disconnects
         self._submit(s.disconnect(), "MicroPython: disconnect")
 
     def reconnect(self) -> None:

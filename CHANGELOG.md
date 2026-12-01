@@ -252,6 +252,9 @@ minor versions may still change settings, commands and the plugin API.
 - **Breakpoints move with files and folders renamed in the file tree, and go away with
   deleted ones**, also for files without an open tab (before, only open tabs took their
   breakpoints along).
+- **MicroPython: overlapping connects no longer open the port twice**, and **Disconnect**
+  during an automatic reconnect attempt now ends up disconnected (the board used to be
+  connected again right after).
 
 ## [0.5.0] - 2026-12-01
 
