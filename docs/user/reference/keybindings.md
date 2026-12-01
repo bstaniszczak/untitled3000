@@ -121,6 +121,14 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `Ctrl+K, Ctrl+Shift+S` | Git: Unstage Hunk at Caret (`git.unstage_hunk`) |  | `editor_focus` |
 | `Ctrl+K, Ctrl+Z` | Git: Discard Hunk at Caret… (`git.discard_hunk`) |  | `editor_focus` |
 | `Ctrl+K, Ctrl+N` | Git: Next Merge Conflict (`git.next_conflict`) |  | `editor_focus` |
+| `Alt+F5` | Diff: Next Change (`diff.next_change`) |  | `diff_focus` |
+| `Alt+Shift+F5` | Diff: Previous Change (`diff.prev_change`) |  | `diff_focus` |
+| `Ctrl+K, Ctrl+S` | Diff: Stage Selection (`diff.stage_selection`) |  | `diff_focus` |
+| `Ctrl+K, Ctrl+Shift+S` | Diff: Unstage Selection (`diff.unstage_selection`) |  | `diff_focus` |
+| `Ctrl+K, Ctrl+Z` | Diff: Discard Selection… (`diff.discard_selection`) |  | `diff_focus` |
+| `F12` | Diff: Open in Editor (`diff.open_in_editor`) |  | `diff_focus` |
+| `Ctrl+Alt+N` | Diff: Next Comment (`diff.next_comment`) |  | `diff_focus` |
+| `Ctrl+Alt+Shift+N` | Diff: Previous Comment (`diff.prev_comment`) |  | `diff_focus` |
 | `Ctrl+K, Ctrl+P` | Code Review: Toggle Pull Requests Pane (`forge.toggle_pane`) |  |  |
 | `Ctrl+K, Ctrl+C` | Code Review: Comment on Line / Selection… (`forge.add_comment`) |  | `editor_focus` |
 | `Alt+F6` | Code Review: Next Thread (`forge.next_thread`) |  |  |
@@ -173,6 +181,7 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `sidebar_visible` | true when a project is open and the side bar is shown |
 | `has_project` | true when a folder/project is open |
 | `docs_active` | true when the active tab is the documentation viewer (Help → Documentation) |
+| `diff_focus` | true when the keyboard focus is in a diff tab's page (the diff view) |
 | `completion_visible` | true while the completion list (language server, plugins) is shown |
 | `debug_active` | true while a debug session is starting or running (paused or not) |
 | `debug_stopped` | true while the debugged program is paused (breakpoint, step, pause) |

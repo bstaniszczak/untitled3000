@@ -134,6 +134,16 @@
   { "keys": ["ctrl+k", "ctrl+shift+s"], "command": "git.unstage_hunk", "when": "editor_focus" },
   { "keys": ["ctrl+k", "ctrl+z"], "command": "git.discard_hunk", "when": "editor_focus" },
   { "keys": ["ctrl+k", "ctrl+n"], "command": "git.next_conflict", "when": "editor_focus" },
+  // diff view (while a diff tab's page has the keyboard focus; its own single-letter keys
+  // [ ] s u x n p c v are listed in the git guide)
+  { "keys": ["alt+f5"], "command": "diff.next_change", "when": "diff_focus" },
+  { "keys": ["alt+shift+f5"], "command": "diff.prev_change", "when": "diff_focus" },
+  { "keys": ["ctrl+k", "ctrl+s"], "command": "diff.stage_selection", "when": "diff_focus" },
+  { "keys": ["ctrl+k", "ctrl+shift+s"], "command": "diff.unstage_selection", "when": "diff_focus" },
+  { "keys": ["ctrl+k", "ctrl+z"], "command": "diff.discard_selection", "when": "diff_focus" },
+  { "keys": ["f12"], "command": "diff.open_in_editor", "when": "diff_focus" },
+  { "keys": ["ctrl+alt+n"], "command": "diff.next_comment", "when": "diff_focus" },
+  { "keys": ["ctrl+alt+shift+n"], "command": "diff.prev_comment", "when": "diff_focus" },
   // code review (pull / merge requests)
   { "keys": ["ctrl+k", "ctrl+p"], "command": "forge.toggle_pane" },
   { "keys": ["ctrl+k", "ctrl+c"], "command": "forge.add_comment", "when": "editor_focus" },
