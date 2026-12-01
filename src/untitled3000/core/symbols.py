@@ -497,11 +497,18 @@ def python_outline(text: str) -> list[Symbol]:
     """Outline of Python source (``ast``; regex scan when the source does not parse)."""
     try:
         tree = ast.parse(text)
-    except SyntaxError, ValueError:  # ValueError: source contains null bytes
-        nodes = _regex_outline(text)
-    else:
         nodes = _Outline(text).body(tree.body, "module")
+    except SyntaxError, ValueError, RecursionError, MemoryError:
+        # ValueError: null bytes; RecursionError / MemoryError: nested too deeply for ast
+        nodes = _regex_outline(text)
     return [n.freeze("") for n in nodes]
+
+
+def outline_shape(symbols: Sequence[Symbol]) -> tuple[Any, ...]:
+    """What an outline tree shows of ``symbols``: names, kinds, details and nesting, without
+    positions. Equal shapes = the same tree (only the ranges moved): the Outline pane then
+    keeps its items and swaps their data instead of rebuilding."""
+    return tuple((s.name, s.kind, s.detail, outline_shape(s.children)) for s in symbols)
 
 
 # -- Goto @ / # matcher ----------------------------------------------------------------------

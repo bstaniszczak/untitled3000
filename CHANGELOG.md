@@ -224,6 +224,11 @@ minor versions may still change settings, commands and the plugin API.
   window's thread with a slow line diff: about 1 s for a 1 MB file, 38 s for 5 MB (every
   open big tab after a branch switch). It now runs in the background with the faster diff
   of the change gutter (1 MB: 25 ms, 5 MB: 0.12 s).
+- **The Outline pane disturbs typing less in big Python files.** Its own outline holds
+  Python's interpreter lock while it parses (about 0.4 s per MB), and the tree was rebuilt
+  after every pause in typing. The pause it waits for now grows with the file (0.4 s for
+  small files, up to 3 s from 2 MB), the same text is not parsed twice, and when only
+  positions moved (a line inserted above) the tree keeps its items.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

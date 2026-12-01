@@ -46,6 +46,9 @@ class SymbolSource:
         # id(view) → (view, version, symbols); the view is kept to rule out a reused id
         self._cache: dict[int, tuple[EditorView, int, list[Symbol]]] = {}
         self._pending: dict[int, tuple[int, list[SymbolsCallback]]] = {}
+        # id(view) → (view, syntax, hash of the text, symbols) of the last own outline: the
+        # same text again (an undo, typing and deleting) is not parsed again
+        self._parsed: dict[int, tuple[EditorView, str, int, list[Symbol]]] = {}
         self.listeners: list[SymbolsCallback] = []  # every fresh result (Outline pane)
 
     def cached(self, view: EditorView) -> list[Symbol] | None:
@@ -82,10 +85,25 @@ class SymbolSource:
         own = _OWN_OUTLINES.get(view.buffer.syntax) if not view.is_large() else None
         text = view.GetText() if own is not None else ""
 
+        syntax = view.buffer.syntax
+
         def fallback() -> concurrent.futures.Future[Any] | None:
             if own is None:
                 return None
-            return self.frame.app.runtime.run_blocking(own, text)
+            outline = own
+            digest = hash(text)
+            last = self._parsed.get(key)
+            if last is not None and last[0] is view and last[1:3] == (syntax, digest):
+                done_now: concurrent.futures.Future[Any] = concurrent.futures.Future()
+                done_now.set_result(last[3])
+                return done_now
+
+            def parse() -> list[Symbol]:
+                symbols = outline(text)
+                self._parsed[key] = (view, syntax, digest, symbols)
+                return symbols
+
+            return self.frame.app.runtime.run_blocking(parse)
 
         def done(f: concurrent.futures.Future[Any], *, lsp: bool) -> None:
             try:
@@ -129,3 +147,4 @@ class SymbolSource:
     def forget(self, view: EditorView) -> None:
         self._cache.pop(id(view), None)
         self._pending.pop(id(view), None)
+        self._parsed.pop(id(view), None)
