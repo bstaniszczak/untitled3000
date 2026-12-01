@@ -284,6 +284,9 @@ def test_page_policy_keeps_network_resources_out_and_catches_every_link(
     view.page.show_markdown("preview")
     preview = view.page.preview
     assert pump(lambda: preview is not None and preview.ready, timeout=15.0)
+    # the file's own render first: arriving later, it would replace the document under test
+    assert _wait_js(preview, "document.body.innerText", lambda t: "A" in t)
+    assert pump(lambda: preview.rendered_chars > 0, timeout=5.0)
     links: list[tuple[str, str]] = []
     preview._link = lambda href, raw: links.append((href, raw))  # type: ignore[method-assign]
     doc = json.dumps({"html": HOSTILE, "baseUrl": tmp_path.as_uri() + "/", "key": "hostile"})
