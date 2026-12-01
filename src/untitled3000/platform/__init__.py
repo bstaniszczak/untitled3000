@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -217,17 +218,22 @@ def drive_type(path: str) -> DriveType:
     return "unknown"
 
 
-def reveal_command(path: str | os.PathLike[str]) -> list[str] | None:
-    """Command line that shows ``path`` selected in the system file manager, or ``None``
-    where there is no such command (Linux: callers open the parent folder instead).
+def reveal_command(path: str | os.PathLike[str]) -> list[str] | str | None:
+    r"""Command that shows ``path`` selected in the system file manager (for
+    ``subprocess.Popen``), or ``None`` where there is no such command (Linux: callers open
+    the parent folder instead).
 
-    Windows: ``explorer /select,<path>``; macOS: ``open -R <path>`` (Finder).
+    Windows: the command *line* ``explorer.exe /select,"<path>"`` — a string, because
+    Explorer splits its arguments at commas: an unquoted ``C:\a,b\x.txt`` selected the
+    wrong item, and an argument list would quote the path only when it has a space (a
+    Windows path never contains ``"``). macOS: ``open -R <path>`` (Finder).
     """
     p = os.fspath(path)
     if IS_WINDOWS:
         # an absolute path: CreateProcess would look for a bare name in the current folder
         windir = os.environ.get("SYSTEMROOT") or r"C:\Windows"
-        return [os.path.join(windir, "explorer.exe"), "/select,", p]
+        explorer = subprocess.list2cmdline([os.path.join(windir, "explorer.exe")])
+        return f'{explorer} /select,"{p}"'
     if IS_MACOS:
         return ["open", "-R", p]
     return None
