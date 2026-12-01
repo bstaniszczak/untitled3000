@@ -10,7 +10,10 @@
   plugin's ``PreviewSession`` (from the factory, called on the first show).
 * :class:`SessionDriver` — when the session hears what (no wx): ``text_changed`` debounced
   and only while shown (once on showing again after edits), ``caret_moved`` throttled,
-  ``shown`` / ``hidden`` on changes only, ``dispose`` once.
+  ``shown`` / ``hidden`` on changes only, ``layout_changed`` (API 1.3.0) after them,
+  ``dispose`` once.
+* :class:`ProviderHandle` — what ``ctx.preview_provider`` returns (``api.PreviewProvider``,
+  API 1.3.0): a tab's layout state, ``show`` / ``hide``; ``dispose()`` removes the provider.
 
 The layouts, the bar, the commands and the memory are the editor's
 (``ui/editor/previews.py``), the same for every provider.
@@ -29,6 +32,7 @@ from untitled3000.core.previews import (
     CARET_THROTTLE_MS,
     Layout,
     check_debounce,
+    check_layout,
     check_mode,
     check_placement,
     valid_provider_id,
@@ -43,18 +47,26 @@ if TYPE_CHECKING:
     from untitled3000.ui.plugins.wx_api import PluginRuntime
     from untitled3000.ui.webview.page import WebPage
 
-SESSION_METHODS = ("text_changed", "saved", "caret_moved", "shown", "hidden", "dispose")
+SESSION_METHODS = (
+    "text_changed",
+    "saved",
+    "caret_moved",
+    "shown",
+    "hidden",
+    "layout_changed",  # API 1.3.0
+    "dispose",
+)
 
 
 # == when the session hears what ================================================================
 class SessionDriver:
-    """Calls ``call(name)`` for the session methods (module doc)."""
+    """Calls ``call(name, *args)`` for the session methods (module doc)."""
 
     def __init__(
         self,
         *,
         dispatcher: Dispatcher,
-        call: Callable[[str], None],
+        call: Callable[..., None],
         debounce_s: float,
         throttle_s: float = CARET_THROTTLE_MS / 1000,
     ) -> None:
@@ -122,6 +134,10 @@ class SessionDriver:
     def saved(self) -> None:
         if self.started and not self.disposed:
             self.call("saved")
+
+    def layout_changed(self, info: dict[str, Any]) -> None:
+        if self.started and not self.disposed:
+            self.call("layout_changed", info)
 
     def dispose(self) -> None:
         if self.disposed:
@@ -211,6 +227,48 @@ def make_provider(
     )
 
 
+# == the plugin's handle ========================================================================
+class ProviderHandle(api.PreviewProvider):
+    """``api.PreviewProvider`` for one registered :class:`PluginPreviewProvider`."""
+
+    def __init__(self, provider: PluginPreviewProvider, registration: Disposable) -> None:
+        super().__init__(registration.dispose)
+        self.provider = provider
+
+    @property
+    def id(self) -> str:
+        return self.provider.key
+
+    def _previews(self, view: api.View) -> Any:  # PagePreview | None
+        from untitled3000.ui.plugins.toolbars import _editor
+
+        page = getattr(_editor(view), "page", None)
+        previews = getattr(page, "previews", None) if page else None
+        if previews is None or previews.provider is not self.provider:
+            return None
+        return previews
+
+    def state(self, view: api.View) -> api.PreviewLayoutState | None:
+        previews = self._previews(view)
+        info = previews.info() if previews is not None else None
+        return api.PreviewLayoutState(**info) if info is not None else None
+
+    def show(self, view: api.View, *, layout: api.PreviewLayout | None = None) -> bool:
+        layout = check_layout(layout)
+        previews = self._previews(view)
+        if previews is None:
+            return False
+        previews.plugin_show(layout)
+        return True
+
+    def hide(self, view: api.View) -> bool:
+        previews = self._previews(view)
+        if previews is None:
+            return False
+        previews.plugin_hide()
+        return True
+
+
 # == one tab's preview ==========================================================================
 class PluginPreviewContent(PreviewContent):
     def __init__(self, provider: PluginPreviewProvider, page: EditorPage) -> None:
@@ -266,7 +324,7 @@ class PluginPreviewContent(PreviewContent):
             self.surface,
         )
 
-    def _call(self, name: str) -> None:
+    def _call(self, name: str, *extra: Any) -> None:
         session = self.session
         fn = getattr(session, name, None) if session is not None else None
         if not callable(fn):
@@ -274,7 +332,9 @@ class PluginPreviewContent(PreviewContent):
         rt = self.provider.rt
         args: tuple[Any, ...] = ()
         ed = self.view
-        if name in ("text_changed", "saved", "caret_moved"):
+        if name == "layout_changed":
+            args = (api.PreviewLayoutState(**extra[0]),)
+        elif name in ("text_changed", "saved", "caret_moved"):
             if not ed:
                 return
             args = (rt.view(ed),)
@@ -311,6 +371,9 @@ class PluginPreviewContent(PreviewContent):
 
     def saved(self) -> None:
         self.driver.saved()
+
+    def layout_changed(self, info: dict[str, Any]) -> None:
+        self.driver.layout_changed(info)
 
     def apply_theme(self, theme: Theme) -> None:
         if self.web and self.web.built:

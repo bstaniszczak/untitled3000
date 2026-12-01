@@ -62,6 +62,9 @@ class PreviewContent:
     def saved(self) -> None:
         """The tab's file was saved."""
 
+    def layout_changed(self, info: dict[str, Any]) -> None:
+        """The tab's layout changed (``PagePreview.info()``, API 1.3.0)."""
+
     def apply_theme(self, theme: Theme) -> None:
         """The editor theme (or the fonts) changed."""
 

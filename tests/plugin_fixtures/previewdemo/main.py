@@ -24,6 +24,7 @@ FLAGS: dict[int, bool] = {}  # view id -> the toggle's state
 CHOSEN: list[tuple[int, str]] = []  # (view id, connection)
 SURFACES: dict[str, Any] = {}
 BAR: dict[str, Any] = {}
+PROVIDERS: dict[str, Any] = {}  # name -> the api.PreviewProvider handle (API 1.3.0)
 
 
 class Session(api.PreviewSession):
@@ -56,12 +57,15 @@ class Session(api.PreviewSession):
     def hidden(self) -> None:
         CALLS.append((f"{self.name}.hidden", None))
 
+    def layout_changed(self, state: api.PreviewLayoutState) -> None:
+        CALLS.append((f"{self.name}.layout_changed", state))
+
     def dispose(self) -> None:
         CALLS.append((f"{self.name}.dispose", None))
 
 
 def activate(ctx: api.PluginContext) -> None:
-    ctx.preview_provider(
+    PROVIDERS["outline"] = ctx.preview_provider(
         "outline",
         title="Outline",
         globs=["*.demo"],
@@ -69,7 +73,7 @@ def activate(ctx: api.PluginContext) -> None:
         mode="toggle",
         factory=lambda view, surface: Session("outline", view, surface),
     )
-    ctx.preview_provider(
+    PROVIDERS["panel"] = ctx.preview_provider(
         "panel",
         title="Panel",
         globs=["*.demob"],

@@ -69,12 +69,16 @@ from untitled3000.core.disposable import Disposable
 # -- API 1.2: groups
 from .groups import GroupDirection, TabGroup
 
-# -- API 1.2: previews
+# -- API 1.2: previews (1.3: layout state, content conditions, preview-only tabs)
 from .previews import (
     PreviewFactory,
+    PreviewLayout,
+    PreviewLayoutState,
     PreviewMode,
     PreviewPlacement,
+    PreviewProvider,
     PreviewSession,
+    PreviewShown,
     TabToolbar,
     ToolbarButton,
     ToolbarChoice,
@@ -119,9 +123,13 @@ __all__ = [
     "PanePlacement",
     "PluginContext",
     "PreviewFactory",
+    "PreviewLayout",
+    "PreviewLayoutState",
     "PreviewMode",
     "PreviewPlacement",
+    "PreviewProvider",
     "PreviewSession",
+    "PreviewShown",
     "QuickItem",
     "Region",
     "SaveParticipant",
@@ -1073,12 +1081,13 @@ class PluginContext(abc.ABC):
         mode: PreviewMode = "toggle",
         factory: PreviewFactory,
         debounce_ms: int = 300,
-    ) -> Disposable:
+    ) -> PreviewProvider:
         """A **preview** of the tabs it applies to, shown next to the editor (``placement``
         ``"side"``) or below it (``"bottom"``) — like the editor's Markdown preview: a page
         of your plugin (``entry``, inside ``web/``) in each tab. Added to the plugin's
         subscriptions (the previews go when the plugin stops; each tab keeps its layout for
-        when it comes back). Added in API 1.2.0.
+        when it comes back). Added in API 1.2.0; returns a :class:`PreviewProvider` since
+        1.3.0 (a :class:`Disposable` before — ``dispose()`` works as it did).
 
         * ``provider_id``: lower case letters, digits and ``_``, unique among your
           providers; its key is ``<plugin name>.<provider_id>``. ``title``: the bar's tab

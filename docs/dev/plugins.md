@@ -144,7 +144,8 @@ menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-11
 `web_pane(pane_id, *, title=None, entry=None, placement=None) -> WebSurface`
 (1.2.0, [web views](#web-views-api-120)),
 `preview_provider(provider_id, *, title, entry="web/index.html", syntaxes=None, globs=None,
-placement="side", mode="toggle", factory, debounce_ms=300) -> Disposable` and
+placement="side", mode="toggle", factory, debounce_ms=300) -> PreviewProvider` (a
+`Disposable` before 1.3.0; [1.3.0 additions](#preview-providers-layout-content-preview-only-tabs-api-130)) and
 `tab_toolbar(toolbar_id, *, syntaxes=None, globs=None, items) -> TabToolbar` (1.2.0,
 [preview providers and tab toolbars](#preview-providers-and-tab-toolbars-api-120)),
 `secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)).
@@ -783,6 +784,76 @@ def activate(ctx: api.PluginContext) -> None:
   toolbar action and when you call `ctx.set_context`). `dispose()` removes the bar.
 - Themed with the editor's chrome colours; Tab moves through the controls, Escape returns
   to the editor. Built one moment after the tab (never slowing down opening a file).
+
+### Preview providers: layout, content, preview-only tabs (API 1.3.0)
+
+**The layout of a tab's preview, read and changed by the plugin.** `ctx.preview_provider`
+returns a `PreviewProvider` (still a `Disposable`: `dispose()` removes the provider as
+before). Its methods take the tab's `View` and act only where the tab shows *this*
+provider's preview (not where it does not apply or the user chose another one: None /
+False):
+
+- `state(view) -> PreviewLayoutState | None` — readable before the preview was ever shown;
+- `show(view, *, layout=None) -> bool` — `toggle` mode: the preview side of the tabs layout,
+  or both when the tab is split (`layout="split"` / `"tabs"` also picks the layout);
+  `always` mode: expand a collapsed preview. Never takes the keyboard focus
+  (`surface.focus()` does);
+- `hide(view) -> bool` — back to the editor alone (`always`: collapsed; a split goes back
+  to the tabs layout on *Edit*).
+
+`PreviewLayoutState` (frozen): `provider` (your key), `mode`, `layout` (`"tabs"` /
+`"split"`, the one in effect — always `"split"` for `always`), `shown` (`"edit"` /
+`"preview"`: the side of the tabs layout), `collapsed`, `editor_visible`,
+`preview_visible` (what the tab shows when it is selected — a background tab keeps its
+layout; `surface.visible` says whether the page is on screen) and `preview_only`.
+
+The session hears every change — the user's keys, menu and bar, and your own
+`show` / `hide` (not a drag of the divider) — in **`layout_changed(state)`**, after
+`shown()` / `hidden()`. The change that shows the preview for the first time comes right
+after the factory, so the session hears it too.
+
+A SQL client with an `always` results panel below the query, a *Results* toggle in its tab
+toolbar that shows whether the panel is open, and the panel opening when a query runs:
+
+```python
+class Results(api.PreviewSession):
+    def __init__(self, view: api.View, surface: api.WebSurface) -> None:
+        self.view = view
+
+    def layout_changed(self, state: api.PreviewLayoutState) -> None:
+        bar.update(self.view)                  # the toggle reads `checked` again
+
+
+def activate(ctx: api.PluginContext) -> None:
+    global bar
+    results = ctx.preview_provider("results", title="Results", globs=["*.sql"],
+                                   placement="bottom", mode="always", factory=Results)
+
+    def is_open(view: api.View) -> bool:
+        state = results.state(view)
+        return state is not None and state.preview_visible
+
+    bar = ctx.tab_toolbar("sql", globs=["*.sql"], items=[
+        api.ToolbarButton("run", "Run", command="sql_client.run"),
+        api.ToolbarToggle("results", "Results", command="sql_client.toggle_results",
+                          checked=is_open),
+    ])
+
+    @ctx.command("sql_client.toggle_results", title="SQL: Toggle Results", kind="text")
+    def toggle_results(c: api.CommandContext) -> None:
+        """Show / hide the results panel of this tab."""
+        view = c.view
+        if is_open(view):
+            results.hide(view)
+        else:
+            results.show(view)
+
+    @ctx.command("sql_client.run", title="SQL: Run", kind="text")
+    def run(c: api.CommandContext) -> None:
+        """Run the query and show the results."""
+        results.show(c.view)                   # expands a collapsed panel; keeps the focus
+        ...
+```
 
 ### Per-tab state (API 1.2.0)
 

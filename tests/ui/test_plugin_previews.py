@@ -217,6 +217,54 @@ def test_always_provider_splits_below_and_collapses(
     assert _saved(u3k, p)["collapsed"] is False
 
 
+def test_plugin_reads_and_changes_the_layout_and_hears_the_user(
+    u3k: Any, previewdemo: Any, tmp_path: Path
+) -> None:
+    from untitled3000 import api
+
+    p = tmp_path / "s.demob"
+    p.write_text("select 1\n", encoding="utf-8")
+    view = _open(u3k, p)
+    page = view.page
+    sp = page.splitter
+    assert pump(lambda: sp.IsSplit(), timeout=10)
+    panel = previewdemo.PROVIDERS["panel"]
+    rt = u3k.app.plugins.records["previewdemo"].runtime
+    pv = rt.view(view)
+    state = panel.state(pv)
+    assert state == api.PreviewLayoutState(
+        "previewdemo.panel", "always", "split", "edit", False, True, True
+    )
+    assert previewdemo.PROVIDERS["outline"].state(pv) is None  # not its tab
+    # the user collapses it: the session hears the new layout
+    assert u3k.run_command("view.toggle_preview_panel")
+    changed = _calls(previewdemo, "panel.layout_changed")
+    assert [s.collapsed for s in changed] == [True]
+    assert panel.state(pv).collapsed and not panel.state(pv).preview_visible
+    # the plugin expands it (e.g. a query ran): no focus taken, the session hears it too
+    assert panel.show(pv)
+    assert sp.IsSplit() and not page.previews.state.collapsed
+    assert [s.collapsed for s in _calls(previewdemo, "panel.layout_changed")] == [True, False]
+    assert panel.hide(pv) and not sp.IsSplit()
+    assert _saved(u3k, p)["collapsed"] is True
+
+    # a toggle provider: show with a layout, hide back to the editor
+    q = tmp_path / "s.demo"
+    q.write_text("x\n", encoding="utf-8")
+    other = _open(u3k, q)
+    outline = previewdemo.PROVIDERS["outline"]
+    ov = rt.view(other)
+    assert outline.state(ov).layout == "tabs" and not outline.state(ov).preview_visible
+    assert outline.show(ov, layout="split")
+    assert other.page.splitter.IsSplit() and outline.state(ov).editor_visible
+    assert outline.hide(ov)
+    s = outline.state(ov)
+    assert (s.layout, s.shown, s.preview_visible) == ("tabs", "edit", False)
+    # the first show made the session: it hears that change too (after the factory)
+    changes = _calls(previewdemo, "outline.layout_changed")
+    assert [x.layout for x in changes] == ["split", "tabs"]
+
+
 def test_always_provider_waits_for_a_background_tab(
     u3k: Any, previewdemo: Any, tmp_path: Path
 ) -> None:

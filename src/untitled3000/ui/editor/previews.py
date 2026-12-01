@@ -34,6 +34,8 @@ from untitled3000.core.previews import (
     Shown,
     clamp_sash,
     effective_layout,
+    hide,
+    layout_info,
     parse_state,
     parts,
     sash_position,
@@ -242,6 +244,7 @@ class PagePreview:
         self._caret = -1
         self._detach: Callable[[], None] | None = None
         self._disposed = False
+        self._last_info: dict[str, Any] | None = None  # what the session heard last
         page.splitter.Bind(wx.EVT_SPLITTER_SASH_POS_CHANGED, self._on_sash)
 
     # -- the registry -----------------------------------------------------------------------
@@ -295,6 +298,7 @@ class PagePreview:
     def _set_provider(self, provider: PreviewProvider | None) -> None:
         self._drop_content()
         self.provider = provider
+        self._last_info = None
         bar = self.bar
         if provider is None:
             if bar is not None and bar.IsShown():
@@ -370,6 +374,24 @@ class PagePreview:
         c = self.content
         return c is not None and bool(c.window) and c.window.IsShown()
 
+    def info(self) -> dict[str, Any] | None:
+        """How the tab shows its provider's preview (``api.PreviewLayoutState`` fields);
+        None without a provider."""
+        p = self.provider
+        if p is None:
+            return None
+        return {"provider": p.key, **layout_info(self.current(), p.mode, self._default())}
+
+    def _note_layout(self) -> None:
+        """After a change: tell the content (the plugin's ``layout_changed``) when what
+        :meth:`info` says is new."""
+        info = self.info()
+        if info == self._last_info:
+            return
+        before, self._last_info = self._last_info, info
+        if before is not None and info is not None and self.content is not None:
+            self.content.layout_changed(info)
+
     # -- commands -----------------------------------------------------------------------------
     def _default(self) -> Layout:
         p = self.provider
@@ -427,6 +449,25 @@ class PagePreview:
         self.show("preview")
         return True
 
+    def plugin_show(self, layout: Layout | None = None) -> None:
+        """A plugin's ``PreviewProvider.show``: the preview shown (expanded), never the
+        keyboard focus."""
+        p = self.provider
+        if p is None:
+            return
+        self._set(show_state(self.current(), "preview", layout=layout, mode=p.mode))
+        self.ensure_bar()
+        self.apply(focus=False)
+
+    def plugin_hide(self) -> None:
+        """A plugin's ``PreviewProvider.hide``: back to the editor alone (collapsed)."""
+        p = self.provider
+        if p is None:
+            return
+        self._set(hide(self.current(), p.mode, self._default()))
+        self.ensure_bar()
+        self.apply(focus=False)
+
     def focus_preview(self) -> None:
         """Show the preview (expanded) and put the keyboard focus into it."""
         p = self.provider
@@ -441,7 +482,15 @@ class PagePreview:
 
     # -- realising the state ------------------------------------------------------------------
     def apply(self, *, focus: bool = True) -> None:
-        """Make the tab show what the state says."""
+        """Make the tab show what the state says (then tell the content when its layout
+        changed)."""
+        try:
+            self._apply(focus=focus)
+        finally:
+            if self.alive():
+                self._note_layout()
+
+    def _apply(self, *, focus: bool) -> None:
         p = self.provider
         page = self.page
         if p is None or self.bar is None or self._disposed or not page:

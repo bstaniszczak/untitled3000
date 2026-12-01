@@ -115,7 +115,7 @@ def test_preview_provider_checks_its_arguments(plugin: Path) -> None:
     with pytest.raises(TypeError, match="globs"):
         rt.preview_provider("x", globs="*.demo", **ok)  # type: ignore[arg-type]
     d = rt.preview_provider("x", globs=["*.demo"], **ok)
-    assert isinstance(d, api.Disposable)
+    assert isinstance(d, api.Disposable) and isinstance(d, api.PreviewProvider)  # 1.3.0
     with pytest.raises(ValueError, match="exists already"):
         rt.preview_provider("x", **ok)
     rt.dispose()
@@ -174,6 +174,60 @@ def test_markdown_default_layout_follows_the_setting() -> None:
         settings = SimpleNamespace(get=lambda k, d=None, v=value: v)
         assert md.default_layout(settings) == layout
     assert md.default_sash() == 0.5
+
+
+class FakePreviews:
+    """A tab's ``PagePreview`` as the handle sees it."""
+
+    def __init__(self) -> None:
+        self.provider: Any = None
+        self.calls: list[tuple[str, Any]] = []
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "provider": self.provider.key,
+            "mode": "always",
+            "layout": "split",
+            "shown": "edit",
+            "collapsed": True,
+            "editor_visible": True,
+            "preview_visible": False,
+            "preview_only": False,
+        }
+
+    def plugin_show(self, layout: Any) -> None:
+        self.calls.append(("show", layout))
+
+    def plugin_hide(self) -> None:
+        self.calls.append(("hide", None))
+
+
+def test_provider_handle_reads_and_changes_its_tabs_only(plugin: Path) -> None:
+    from untitled3000.ui.plugins.wx_api import WxView
+
+    host = FakeHost()
+    rt = runtime(host, plugin)
+    handle = rt.preview_provider("panel", title="Panel", mode="always", factory=_factory)
+    assert handle.id == "previewdemo.panel"
+    previews = FakePreviews()
+    ed = SimpleNamespace(page=SimpleNamespace(previews=previews))
+    view = WxView(ed, rt)  # type: ignore[arg-type]
+    # not this provider's tab (another preview, or none): nothing
+    assert handle.state(view) is None
+    assert not handle.show(view) and not handle.hide(view) and previews.calls == []
+    previews.provider = host.app.previews.get("previewdemo.panel")
+    state = handle.state(view)
+    assert state == api.PreviewLayoutState(
+        "previewdemo.panel", "always", "split", "edit", True, True, False
+    )
+    assert handle.show(view) and handle.show(view, layout="split") and handle.hide(view)
+    assert previews.calls == [("show", None), ("show", "split"), ("hide", None)]
+    with pytest.raises(ValueError, match="layout"):
+        handle.show(view, layout="side")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="view"):
+        handle.state("not a view")  # type: ignore[arg-type]
+    handle.dispose()  # as before 1.3.0: the provider goes
+    assert host.app.previews.get("previewdemo.panel") is None
 
 
 # -- when a session hears what ------------------------------------------------------------------
@@ -239,6 +293,20 @@ def test_dispose_once_and_nothing_after() -> None:
     drv.saved()
     drv.show()
     assert calls == ["shown", "saved", "dispose"]
+
+
+def test_layout_changed_reaches_a_started_session_only() -> None:
+    d = ManualDispatcher()
+    calls: list[tuple[str, Any]] = []
+    drv = SessionDriver(dispatcher=d, call=lambda name, *a: calls.append((name, a)), debounce_s=0.3)
+    info = {"provider": "p.x", "collapsed": True}
+    drv.layout_changed(info)  # no factory yet: nothing
+    drv.start()
+    drv.layout_changed(info)
+    assert calls == [("layout_changed", (info,))]
+    drv.dispose()
+    drv.layout_changed(info)
+    assert calls == [("layout_changed", (info,)), ("dispose", ())]
 
 
 def test_a_never_started_session_is_not_disposed() -> None:

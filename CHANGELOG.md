@@ -13,6 +13,21 @@ minor versions may still change settings, commands and the plugin API.
   `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
   with `args`, e.g. `{"direction": "left"}` or `{"group": 0}`.
+- **Plugin API 1.3.0 — the layout of a tab's preview** (additive; `api/previews.py`,
+  re-exported):
+  - `PluginContext.preview_provider(...)` now returns `PreviewProvider` (a `Disposable`
+    subclass, so `dispose()` works as before) with `id: str`,
+    `state(view: View) -> PreviewLayoutState | None`, `show(view: View, *, layout:
+    PreviewLayout | None = None) -> bool` (expands an `always` preview; never takes the
+    focus; a bad `layout` raises `ValueError`) and `hide(view: View) -> bool`; None /
+    False for a tab whose preview is not this provider's.
+  - `PreviewLayoutState(provider: str, mode: PreviewMode, layout: PreviewLayout, shown:
+    PreviewShown, collapsed: bool, editor_visible: bool, preview_visible: bool,
+    preview_only: bool = False)` (frozen); `PreviewLayout = Literal["tabs", "split"]`,
+    `PreviewShown = Literal["edit", "preview"]`.
+  - `PreviewSession.layout_changed(state: PreviewLayoutState)` — the tab's layout changed
+    (the user's keys, menu or bar, or the plugin's `show` / `hide`; not a drag of the
+    divider), after `shown()` / `hidden()`.
 
 ### Fixed
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was

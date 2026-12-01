@@ -246,7 +246,11 @@ bar takes the focus). Links, task toggles, scroll sync and the shell are as befo
   share (`sash`, a drag of the sash updates it; gravity = the share); tabs → the
   splitter's only window is the editor or the preview. The content (and its web view) is
   made the first time the preview is shown while the tab is not hidden by the notebook —
-  else on the tab's first `EVT_SHOW`.
+  else on the tab's first `EVT_SHOW`. After every `apply()` it compares `info()` (the
+  plugin-visible layout, `core/previews.layout_info`) with what it reported last and calls
+  the content's `layout_changed(info)` (API 1.3.0: `PreviewSession.layout_changed`);
+  `plugin_show()` / `plugin_hide()` back a plugin's `PreviewProvider.show` / `hide`
+  (never moving the focus).
 - Commands (`ui/commands/view_cmds.py`): `view.toggle_preview` (Ctrl+K, Ctrl+V),
   `view.toggle_preview_layout` (Ctrl+K, Ctrl+Shift+V), `view.toggle_preview_panel`
   (Ctrl+K, Ctrl+Alt+V: collapses an `always` preview; elsewhere = toggle preview),
