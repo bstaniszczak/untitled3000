@@ -191,6 +191,134 @@ def test_link_clicked_side_by_side_opens_side_by_side(u3k, tmp_path: Path) -> No
     assert page_b.current_layout() == "split"
 
 
+def test_directory_links_open_only_real_folders(
+    u3k, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A trailing slash only claims a folder: a file behind it is never handed to the system
+    (it opens in the editor); a folder or file on another computer asks first."""
+    from untitled3000.ui import preview as preview_mod
+
+    repo = tmp_path / "repo"
+    (repo / "docs" / "sub").mkdir(parents=True)
+    (repo / "docs" / "setup.exe").write_bytes(b"MZ\x00\x00" * 64)
+    (repo / "notes.txt").write_text("hello\n", encoding="utf-8")
+    readme = repo / "README.md"
+    readme.write_text("# R\n", encoding="utf-8")
+    u3k.open_markdown(readme, preview=True)
+    assert pump(lambda: u3k.find_view(readme.resolve()) is not None)
+    page = u3k.find_view(readme.resolve()).page
+    assert pump(lambda: page.preview is not None)
+    preview = page.preview
+    launched: list[Path] = []
+    asked: list[tuple[str, str]] = []
+    errors: list[str] = []
+    touched: list[Path] = []  # what reached the editor (open_file / open_markdown)
+    open_file, open_markdown = u3k.open_file, u3k.open_markdown
+
+    def spy_file(path: Path, *a, **kw) -> None:
+        touched.append(path)
+        open_file(path, *a, **kw)
+
+    def spy_markdown(path: Path, *a, **kw) -> None:
+        touched.append(path)
+        open_markdown(path, *a, **kw)
+
+    monkeypatch.setattr(preview_mod, "open_folder", launched.append)
+    monkeypatch.setattr(
+        preview_mod,
+        "confirm_network_target",
+        lambda _parent, p, what: asked.append((str(p).replace("\\", "/"), what)) or False,
+    )
+    monkeypatch.setattr(u3k, "show_error", errors.append)
+    monkeypatch.setattr(u3k, "open_file", spy_file)
+    monkeypatch.setattr(u3k, "open_markdown", spy_markdown)
+
+    preview._link((repo / "docs" / "setup.exe").as_uri() + "/", "docs/setup.exe/")
+    assert pump(lambda: bool(errors))  # the editor refuses the binary; nothing runs
+    assert "binary" in errors[0]
+    touched.clear()
+    preview._link("file://evil/share/x.hta/", "file://evil/share/x.hta/")
+    preview._link("file://evil/share/run.bat/", "//evil/share/run.bat/")
+    # files on another computer ask too, before anything reads (or stats) them
+    preview._link("file://evil/share/notes.txt", "//evil/share/notes.txt")
+    preview._link("file://evil/share/guide.md", "file://evil/share/guide.md")
+    assert asked == [
+        ("//evil/share/x.hta", "folder"),
+        ("//evil/share/run.bat", "folder"),
+        ("//evil/share/notes.txt", "file"),
+        ("//evil/share/guide.md", "file"),
+    ]
+    pump(lambda: False, timeout=0.3)  # nothing may follow a refusal
+    assert touched == [] and launched == []
+    preview._link((repo / "notes.txt").as_uri() + "/", "notes.txt/")
+    assert pump(lambda: u3k.find_view((repo / "notes.txt").resolve()) is not None)
+    preview._link((repo / "docs" / "sub").as_uri() + "/", "docs/sub/")
+    assert pump(lambda: bool(launched))
+    assert [p.resolve() for p in launched] == [(repo / "docs" / "sub").resolve()]
+    preview._link("..", "..")  # current = README.md → its folder's parent, a real folder
+    assert pump(lambda: len(launched) == 2)
+    assert launched[1].resolve() == tmp_path.resolve()
+
+
+# raw HTML as it reaches the page when the host filter misses something: the page's own
+# policy (preview.js sanitizeTree) must still keep every network resource out
+HOSTILE = (
+    '<p><img id="i1" src="//host/a.png"><img id="i2" src="&#47;/host/b.png">'
+    '<img id="i3" src="\\\\host\\share\\c.png"><img id="i4" src="file://host/s/d.png">'
+    '<img id="i5" srcset="ok.png 1x, //host/e.png 2x"><img id="ok" src="data:image/gif;base64,'
+    'R0lGODlhAQABAAAAACw="></p>'
+    '<div id="st" style="background:url(//host/f.png); color: red">x</div>'
+    '<svg><image id="si" href="//host/g.png"/><use id="su" href="file://host/s/h.svg#a"/>'
+    '<a id="sa" xlink:href="https://example.com/svg"><text y="10">svg link</text></a></svg>'
+    '<map name="m"><area id="ar" shape="rect" coords="0,0,10,10" href="https://example.com/area">'
+    "</map>"
+)
+
+
+def test_page_policy_keeps_network_resources_out_and_catches_every_link(
+    u3k, tmp_path: Path
+) -> None:
+    a = tmp_path / "a.md"
+    a.write_text("# A\n", encoding="utf-8")
+    view = _open(u3k, a)
+    view.page.show_markdown("preview")
+    preview = view.page.preview
+    assert pump(lambda: preview is not None and preview.ready, timeout=15.0)
+    # the file's own render first: arriving later, it would replace the document under test
+    assert _wait_js(preview, "document.body.innerText", lambda t: "A" in t)
+    assert pump(lambda: preview.rendered_chars > 0, timeout=5.0)
+    links: list[tuple[str, str]] = []
+    preview._link = lambda href, raw: links.append((href, raw))  # type: ignore[method-assign]
+    doc = json.dumps({"html": HOSTILE, "baseUrl": tmp_path.as_uri() + "/", "key": "hostile"})
+    preview.run_script(f"U3K.setDocument({doc});")
+    assert _wait_js(preview, "document.getElementById('ok') !== null", lambda t: t == "true")
+    loads = (
+        "Array.prototype.map.call(document.querySelectorAll('#u3k-content *'), function (e) {"
+        " return ['src','srcset','href','xlink:href'].map(function (n) {"
+        " return e.getAttribute(n) || ''; }).join(' ') + ' ' + (e.getAttribute('style') || '');"
+        " }).join('|')"
+    )
+    text = _js(preview, loads)
+    assert "host" not in text.replace("example.com", ""), text
+    assert "data:image/gif" in text and "color: red" in text
+    # an area of an image map and an SVG link: the host decides, the shell never navigates
+    preview.run_script("document.getElementById('ar').click();")
+    assert pump(lambda: len(links) >= 1, timeout=5.0)
+    svg = _js(preview, "document.querySelector('#u3k-content svg').outerHTML")
+    preview.run_script(
+        "(function () { var a = document.getElementById('sa');"
+        " var t = a.querySelector('text') || a;"
+        " t.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));"
+        " })();"
+    )
+    assert pump(lambda: len(links) >= 2, timeout=5.0), (links, svg)
+    assert [raw for _href, raw in links] == [
+        "https://example.com/area",
+        "https://example.com/svg",
+    ]
+    assert _js(preview, "location.href").endswith("shell.html")
+
+
 def test_help_documentation_tab_navigates_in_place_with_history(u3k) -> None:
     from untitled3000.ui.docs_viewer import DocsPage
 

@@ -4,13 +4,19 @@
 ``<base href>`` = the Markdown file's folder) and the attribute as written (``raw``). Either
 can be passed to :func:`classify_link`; relative ones are resolved against ``current_file``.
 Pure string work — never touches the file system (safe on the GUI thread).
+
+A ``directory`` result is only what the link *says* (a trailing separator, ``.`` / ``..``):
+the host must confirm it with :func:`settle_directory` (a stat, off the GUI thread) before
+handing the path to the system, which would run a program named like ``setup.exe/``.
+A local target on another computer needs the user's yes first (:func:`network_prompt`).
 """
 
 from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote, urlsplit
@@ -53,15 +59,62 @@ def _split_query(s: str) -> tuple[str, str]:
     return base, unquote(query) if sep else ""
 
 
+def _file_kind(path: Path) -> LinkKind:
+    return "markdown" if path.suffix.lower() in MARKDOWN_SUFFIXES else "file"
+
+
 def _local(path_str: str, fragment: str, query: str, trailing_sep: bool) -> LinkTarget:
+    # the last segment as written ("..", "docs/.", "file:///D:/x/.."), before normpath folds it
+    last = re.split(r"[\\/]", path_str)[-1]
     path = Path(os.path.normpath(path_str))
-    if trailing_sep or path_str in (".", ".."):
-        kind: LinkKind = "directory"
-    elif path.suffix.lower() in MARKDOWN_SUFFIXES:
-        kind = "markdown"
-    else:
-        kind = "file"
+    kind: LinkKind = "directory" if trailing_sep or last in (".", "..") else _file_kind(path)
     return LinkTarget(kind, path, fragment, "", query)
+
+
+def is_network_path(path: Path) -> bool:
+    """A UNC / network location (``\\\\server\\share\\…``, ``//server/share/…``): touching
+    it contacts that server."""
+    return str(path).startswith(("\\\\", "//"))
+
+
+def _network_host(path: Path) -> str | None:
+    """``server`` of ``\\\\server\\share\\…`` / ``//server/…`` (case-folded); None if local."""
+    if not is_network_path(path):
+        return None
+    return str(path).replace("\\", "/")[2:].split("/", 1)[0].casefold()
+
+
+def network_prompt(
+    target: LinkTarget, current_file: Path | None
+) -> Literal["folder", "file"] | None:
+    """Whether following ``target`` must be confirmed first, and as what (``folder`` /
+    ``file``): it is a local kind on another computer, and the current document is not on
+    that same server (its relative links would otherwise ask every time). Ask *before* any
+    stat / read — on Windows, merely touching ``\\\\server`` can send it the user's
+    credentials (NTLM)."""
+    if target.kind not in ("markdown", "file", "directory") or target.path is None:
+        return None
+    host = _network_host(target.path)
+    if host is None:
+        return None
+    if current_file is not None and _network_host(current_file) == host:
+        return None
+    return "folder" if target.kind == "directory" else "file"
+
+
+def settle_directory(target: LinkTarget, is_dir: Callable[[Path], bool]) -> LinkTarget:
+    """``target`` with its claimed ``directory`` kind checked by ``is_dir`` (a stat — call it
+    off the GUI thread). A target that is not a directory (a file, missing, unreadable)
+    becomes ``file`` / ``markdown``, to be opened in the editor — never handed to the system.
+    Other kinds are returned unchanged."""
+    if target.kind != "directory" or target.path is None:
+        return target
+    try:
+        if is_dir(target.path):
+            return target
+    except OSError:
+        pass
+    return replace(target, kind=_file_kind(target.path))
 
 
 def _file_url_path(href: str) -> str:

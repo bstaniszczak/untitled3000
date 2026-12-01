@@ -260,6 +260,33 @@ minor versions may still change settings, commands and the plugin API.
   lands; `"cc ${file}"` and `"cc \"${file}\""` both still work; a value cmd.exe cannot
   carry, one with a double quote or a line break, stops the start with a message — use the
   list form `["cc", "${file}"]`).
+- **Markdown preview: a link could start a program.** Clicking a link that looked like a
+  folder link in a Markdown preview (e.g. in a cloned repository's README) could run a
+  program instead. Now only real folders open in the file manager (anything else opens in
+  the editor, nothing is ever run; on macOS the folder is shown selected in Finder, so an
+  application is never started). A link to a folder or file on another computer
+  (`\\server\share`) now asks first, before the editor contacts that computer — on Windows
+  even looking at a network path can send it your sign-in credentials. A `..` link now
+  opens the parent folder instead of trying to open it as a file.
+- **Only web and e-mail links open in the browser.** Links from release notes, pull
+  requests, plugin pages, the terminal and the Markdown preview are opened only when they
+  are `http`, `https` or `mailto` links; anything else (a local program, a network path,
+  an unusual link type that Windows would hand to some other application) is refused.
+- **Pull / merge request descriptions are shown as untrusted text.** HTML and images in a
+  description are no longer rendered or loaded, only its web and e-mail links work, and a
+  link in it can no longer act like the review pane's own *resolve* / *delete* links.
+- **The Markdown preview no longer loads files from other computers.** An image or other
+  resource in a Markdown file that pointed at a network share (`\\server\share`,
+  `file://server/…`) or a web address — also when written in raw HTML in a disguised way —
+  is no longer loaded; on Windows, merely loading it could send the server your sign-in
+  credentials. Such images show as a placeholder with their link.
+- **The Markdown preview stays on its own page.** Links in image maps and SVG drawings
+  are handled like any other preview link, and the preview no longer shows another
+  `shell.html` (for example one inside a cloned repository) in its place.
+- **Plugin web pages are kept on a shorter leash.** A page in the background can no
+  longer press editor shortcuts, a page cannot open the browser by script without your click
+  (links you click still open), its security settings always land in the right place, and
+  two plugins with similar names (`abc` and `abc_`) no longer share stored page data.
 
 ## [0.5.0] - 2026-12-01
 
