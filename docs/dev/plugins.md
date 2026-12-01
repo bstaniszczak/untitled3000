@@ -226,7 +226,8 @@ color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text
 `clear_region_markers(key=None)` (1.3.0,
 [margin and region markers](#margin-markers-and-region-markers-api-130)); `window ->
 Window | None`, `project_root -> Path | None` (1.3.0, [the view's window and
-project](#a-views-window-and-project)).
+project](#a-views-window-and-project)); `activate(*, focus=True) -> bool` (1.3.0,
+[bringing a tab to the front](#bringing-a-tab-to-the-front)).
 
 **Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
@@ -1513,7 +1514,7 @@ conflicts, review threads, folding.
 ### Host services (API 1.3.0)
 
 Services plugins used to build themselves: writing (and inspecting) their settings, the
-clipboard, native file dialogs, a view's window and project, persistent storage, a backend's paths and large binary data
+clipboard, native file dialogs, a view's window and project, bringing a tab to the front, persistent storage, a backend's paths and large binary data
 from a page. A plugin that also runs on older editors checks `hasattr(ctx, "storage")` (or
 `api.VERSION`) first.
 
@@ -1646,6 +1647,26 @@ def export_step(c: api.CommandContext) -> None:
 (the folder of the tab's project — also for a tab of a project the window keeps ready
 in the background while it shows another) — e.g. a formatter that looks for its
 configuration, or `ctx.project_storage_for(view.project_root)`.
+
+#### Bringing a tab to the front
+
+`view.activate(*, focus=True) -> bool` selects the tab in its tab group and makes that
+group the active one — e.g. the console of the connection the user double-clicked in your
+tree view, an untitled tab as well as a file:
+
+```python
+def on_activate(item: api.TreeItem) -> None:
+    console = consoles.get(item.id)
+    if console is None or not console.activate():  # closed meanwhile: open a new one
+        consoles[item.id] = ctx.window.new_file(title=item.label, syntax="sql")
+```
+
+- `focus=True` (default) also raises the tab's window (restored when minimised) and puts
+  the keyboard focus into the tab; `focus=False` only shows it — the window is not brought
+  up and the focus stays where it was (a tree, a pane), unless it was in that window's
+  editor area.
+- False when the tab was closed, or it belongs to a project its window keeps ready in the
+  background while it shows another one (nothing changes then); True otherwise.
 
 #### Storage
 

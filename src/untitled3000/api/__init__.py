@@ -59,7 +59,8 @@ own settings (:meth:`Settings.set`,
 :class:`SettingLayers`), the clipboard (:attr:`PluginContext.clipboard`,
 :class:`Clipboard`), native file dialogs (:meth:`Window.save_file_dialog`,
 :meth:`Window.open_file_dialog`, :class:`Pending`), a view's window and project
-(:attr:`View.window`, :attr:`View.project_root`), persistent storage
+(:attr:`View.window`, :attr:`View.project_root`), bringing a tab to the front
+(:meth:`View.activate`), persistent storage
 (:attr:`PluginContext.storage`, :attr:`PluginContext.project_storage`, :class:`Storage`),
 a backend's paths (:meth:`Backend.local_path`, :meth:`Backend.remote_path`) and large
 binary data from a page (``u3k.postBlob`` → :meth:`WebSurface.on_blob`).
@@ -644,6 +645,22 @@ class View(abc.ABC):
         — where tools look for their configuration. A tab of a project that is not shown
         right now (the window switched to another project and keeps this one ready) has
         its own project's folder, not the window's current one. Added in API 1.3.0."""
+
+    @abc.abstractmethod
+    def activate(self, *, focus: bool = True) -> bool:
+        """**Bring this tab to the front**: select it in its tab group and make that group
+        the active one — e.g. the console of a connection the user picked in your tree.
+        Added in API 1.3.0.
+
+        * ``focus=True`` (default): also raise its window (restored when minimised) and put
+          the keyboard focus into the tab (its editor, or the preview a preview-only tab
+          shows). ``focus=False``: the tab is shown, its window is not brought up and the
+          focus stays where it is — unless it was in that window's editor area, where it
+          moves to the tab shown.
+        * False when the tab was closed, or it belongs to a project its window keeps ready
+          in the background while it shows another (nothing changes); True otherwise
+          (also when it already was the active tab).
+        * A non-bool ``focus`` raises ``TypeError``."""
 
     # -- API 1.3: margin and region markers
     @abc.abstractmethod

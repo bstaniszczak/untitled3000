@@ -337,6 +337,23 @@ class WxView(api.View):
         found = _place_of(self._rt.host.app, self.editor)
         return found[1] if found is not None else None
 
+    def activate(self, *, focus: bool = True) -> bool:
+        if not isinstance(focus, bool):
+            raise TypeError(f"focus must be a bool, not {type(focus).__name__}")
+        ed = self._ed
+        if not ed or self._rt.stopped:
+            return False
+        for frame in list(self._rt.host.app.windows):
+            if not frame or not any(v is ed for v in frame.views()):
+                continue  # elsewhere, or parked with a project the window does not show
+            if focus:
+                if frame.IsIconized():
+                    frame.Iconize(False)
+                frame.Raise()
+            frame.notebook.select_page(ed.page or ed.GetParent(), focus=focus)
+            return True
+        return False
+
 
 def _place_of(app: Any, ed: EditorView) -> tuple[MainFrame, Path | None] | None:
     """The window ``ed`` is in and its project's folder — the shown project's, or that of

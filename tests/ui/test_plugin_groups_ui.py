@@ -80,3 +80,60 @@ def test_focus_group_command(u3k: Any) -> None:
     assert w.active_view() == left and "No tab group 2 (there are 2)" in status(0)
     run({"direction": "top"})
     assert "direction must be one of left, right, up, down, next, previous" in status(0)
+
+
+def test_view_activate_brings_a_tab_to_the_front(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``View.activate`` (API 1.3.0): the tab selected in its group, that group active; the
+    window raised and the focus moved only with ``focus=True``; False once closed."""
+    frame = u3k
+    w = _window(frame)
+    left = w.new_file("left", title="L")
+    right = w.new_file("right", title="R")
+    assert frame.run_command("view.split_right")
+    pump(lambda: False, timeout=0.1)
+    other = w.new_file("other", title="O")  # into the active (right) group, shown there
+    assert [g.active_view for g in w.groups()] == [left, other]
+    selected: list[bool] = []
+    raised: list[bool] = []
+    select_page = frame.notebook.select_page
+
+    def spy(page: Any, *, focus: bool = False) -> None:
+        selected.append(focus)
+        select_page(page, focus=focus)
+
+    monkeypatch.setattr(frame.notebook, "select_page", spy)
+    monkeypatch.setattr(frame, "Raise", lambda: raised.append(True))
+
+    assert left.activate(focus=False)
+    assert w.active_view() == left and w.active_group() == 0
+    assert (selected, raised) == ([False], [])
+    assert right.activate()  # not the shown tab of its group
+    assert w.active_view() == right and w.active_group() == 1
+    assert [g.active_view for g in w.groups()] == [left, right]
+    assert (selected, raised) == ([False, True], [True])
+    assert right.activate()  # already in front: still True
+    with pytest.raises(TypeError):
+        left.activate(focus="yes")  # type: ignore[arg-type]
+
+    ed = other.editor  # type: ignore[attr-defined]
+    assert frame.close_view(ed)
+    pump(lambda: not other.is_alive, timeout=1)
+    assert not other.activate()
+    assert w.active_view() == right
+
+
+def test_view_activate_an_opened_file(u3k: Any, tmp_path: Any) -> None:
+    frame = u3k
+    w = _window(frame)
+    f = tmp_path / "a.txt"
+    f.write_text("hello\n", encoding="utf-8")
+    got: list[Any] = []
+    w.open_file(f, then=got.append)
+    assert pump(lambda: bool(got), timeout=5)
+    untitled = w.new_file("x")
+    assert w.active_view() == untitled
+    assert got[0].activate()
+    shown = w.active_view()
+    assert shown == got[0] and shown is not None and shown.path == f
+    assert untitled.activate(focus=False)
+    assert w.active_view() == untitled

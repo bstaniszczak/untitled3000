@@ -215,6 +215,11 @@ minor versions may still change settings, commands and the plugin API.
     awaitable.
   - `View.window -> Window | None`, `View.project_root -> Path | None` (also for a tab of a
     project the window keeps ready in the background).
+  - `View.activate(*, focus: bool = True) -> bool` — select the tab in its group and make
+    that group active; `focus=True` also raises its window (restored when minimised) and
+    focuses the tab, `focus=False` leaves the window and the focus alone (unless the focus
+    was in that window's editor area). False for a closed tab or one of a project its
+    window keeps in the background; a non-bool `focus` raises `TypeError`.
   - `PluginContext.storage -> Storage`, `PluginContext.project_storage -> Storage | None`
     (the active window's project), `PluginContext.project_storage_for(project_root: Path)
     -> Storage`; `Storage`: `get(key, default=None)`, `set(key, value)`, `delete(key) ->
