@@ -2180,3 +2180,6 @@ untitled3000-plugins/
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.
+- Plugins log: `PluginLog.write` from another thread queues the entry and posts ONE flush per
+  burst; `batch_listeners` get the whole batch (the log tab appends it in one call), `listeners`
+  still get entries one by one.

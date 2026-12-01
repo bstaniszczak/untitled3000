@@ -16,6 +16,7 @@ import contextlib
 import functools
 import logging
 from collections.abc import Callable
+from concurrent.futures import Executor
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -54,7 +55,7 @@ type AskSecret = Callable[[SecretRequest], tuple[str, bool] | None]
 class PluginSecrets(api.Secrets):
     """One plugin's :class:`api.Secrets`."""
 
-    __slots__ = ("_ask", "_dispatcher", "_plugin", "_service", "_stopped", "_title")
+    __slots__ = ("_ask", "_dispatcher", "_executor", "_plugin", "_service", "_stopped", "_title")
 
     def __init__(
         self,
@@ -65,7 +66,9 @@ class PluginSecrets(api.Secrets):
         ask: AskSecret,
         stopped: Callable[[], bool] = lambda: False,
         title: str = "",
+        executor: Executor | None = None,
     ) -> None:
+        self._executor = executor  # the plugins' pool (None: the loop's default one)
         self._plugin = plugin
         self._service = service
         self._dispatcher = dispatcher
@@ -83,7 +86,9 @@ class PluginSecrets(api.Secrets):
     async def _run[T](self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         loop = asyncio.get_running_loop()
         try:
-            return await loop.run_in_executor(None, functools.partial(fn, *args, **kwargs))
+            return await loop.run_in_executor(
+                self._executor, functools.partial(fn, *args, **kwargs)
+            )
         except SecretStoreError as e:
             raise api.SecretsError(str(e)) from None
 
@@ -184,8 +189,8 @@ def for_runtime(rt: PluginRuntime) -> PluginSecrets:
     service = host.secrets
     app = host.app
     if not service.checked:
-        with contextlib.suppress(RuntimeError):  # the loop is not running
-            app.runtime.run_blocking(service.probe)
+        with contextlib.suppress(RuntimeError):  # the pool is shut down
+            app.runtime.plugin_executor.submit(service.probe)
     return PluginSecrets(
         rt.name,
         service,
@@ -193,6 +198,7 @@ def for_runtime(rt: PluginRuntime) -> PluginSecrets:
         ask=lambda request: ask_secret(app, request),
         stopped=lambda: rt.stopped,
         title=rt.record.title,
+        executor=app.runtime.plugin_executor,
     )
 
 
@@ -221,7 +227,9 @@ def in_background[T](
     """Run the blocking ``fn(*args)`` in the loop's executor; ``on_done`` on the GUI thread."""
 
     async def work() -> T:
-        return await asyncio.get_running_loop().run_in_executor(None, functools.partial(fn, *args))
+        return await asyncio.get_running_loop().run_in_executor(
+            app.runtime.plugin_executor, functools.partial(fn, *args)
+        )
 
     def failed(exc: BaseException) -> None:
         if on_error is not None:

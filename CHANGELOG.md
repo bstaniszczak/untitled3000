@@ -74,6 +74,16 @@ minor versions may still change settings, commands and the plugin API.
   `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
+- **Trim trailing whitespace on save (performance).** The scan for spaces / tabs at line ends is one
+  regular-expression pass instead of a byte-by-byte Python loop on the GUI thread (41 ms per MB before).
+- **Plugin workers (performance).** `ctx.run_async` of a plain function and the secret-store calls
+  (`ctx.secrets`) run in a pool of their own (8 daemon threads) instead of the editor's default pool,
+  so a plugin function that hangs, or a key-ring prompt that waits, no longer stalls git, LSP or search.
+- **Plugins log (performance).** Lines written off the GUI thread (a plugin's `ctx.log` from a worker,
+  a backend's stderr) reach the log tab in batches: one GUI call per burst instead of one per line, and
+  the tab no longer reads its whole text back for every entry.
+- **Web pages (performance).** What is posted to a page that has not loaded yet is capped at 8 MB
+  (oldest dropped, one logged warning; a single larger message is refused) instead of up to 1000 x 64 MB.
 - **Plugin activation (performance).** The check for imports outside the v1 API (read + parse
   every `*.py` of a user plugin, list its environment) runs in the background; its warnings reach
   the plugin log a moment after the plugin started instead of delaying it on the GUI thread.

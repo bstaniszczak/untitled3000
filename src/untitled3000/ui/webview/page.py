@@ -42,6 +42,7 @@ log = logging.getLogger(__name__)
 
 EXTERNAL = ("http://", "https://", "mailto:")
 MAX_QUEUED = 1000  # calls kept for a page that has not loaded yet (the newest win)
+MAX_QUEUED_BYTES = 8 * 1024 * 1024  # ... and at most this much script text in total
 
 
 class WebPage(wx.Panel):
@@ -78,6 +79,7 @@ class WebPage(wx.Panel):
         self.page_focused = False
         self.loads = 0  # pages loaded (tests)
         self._queue: list[str] = []
+        self._queued_bytes = 0
         self._dropped = False
         self._handler: Any = None
         self._sizer = wx.BoxSizer(wx.VERTICAL)
@@ -133,7 +135,8 @@ class WebPage(wx.Panel):
     def _load(self) -> None:
         self.ready = False
         if self.loads:  # a reload drops what waited for the old page; the first load keeps
-            self._queue.clear()  # what was posted before the web view existed
+            self._queue.clear()
+            self._queued_bytes = 0  # what was posted before the web view existed
         self.loads += 1
         self.web.LoadURL(f"{self.site.url(self.entry)}?load={self.loads}")  # never a cached page
 
@@ -164,12 +167,22 @@ class WebPage(wx.Panel):
             return False
         script = f"window.u3k && u3k.{fn}({json_text});"
         if not self.ready:
-            if len(self._queue) >= MAX_QUEUED:  # a page never shown: keep the newest
+            size = len(script)
+            # a page never shown: keep the newest, within a count and a byte budget
+            while self._queue and (
+                len(self._queue) >= MAX_QUEUED or self._queued_bytes + size > MAX_QUEUED_BYTES
+            ):
                 if not self._dropped:
                     log.warning("%s: page not loaded, older messages dropped", self.site.label)
                     self._dropped = True
-                del self._queue[0]
+                self._queued_bytes -= len(self._queue.pop(0))
+            if size > MAX_QUEUED_BYTES:  # one message over the whole budget: refuse it
+                if not self._dropped:
+                    log.warning("%s: page not loaded, message too large dropped", self.site.label)
+                    self._dropped = True
+                return True
             self._queue.append(script)
+            self._queued_bytes += size
             return True
         shared.run_script(self.web, script)
         return True
@@ -199,6 +212,7 @@ class WebPage(wx.Panel):
         if msg.type == "ready":
             self.ready = True
             queued, self._queue = self._queue, []
+            self._queued_bytes = 0
             for script in queued:
                 shared.run_script(self.web, script)
         elif msg.type == "key":

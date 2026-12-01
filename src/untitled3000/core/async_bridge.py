@@ -270,6 +270,10 @@ class AsyncRuntime:
         self.loop = asyncio.new_event_loop()
         self.executor = DaemonThreadPool(name=f"{name}-pool")
         self.loop.set_default_executor(self.executor)
+        # plugin work (``run_async`` of a function, secret-store calls) has a pool of its own:
+        # a hung plugin function or keyring call must not take the editor's workers (git,
+        # LSP, search) with it
+        self.plugin_executor = DaemonThreadPool(max_workers=8, name=f"{name}-plugin")
         self._thread: threading.Thread | None = None
         self._started = threading.Event()
 
@@ -292,6 +296,7 @@ class AsyncRuntime:
                 # let running work finish, but never wait for blocked work for long
                 # (shutdown_default_executor would wait forever)
                 self.executor.shutdown(wait=True, cancel_futures=True, timeout=1.0)
+                self.plugin_executor.shutdown(wait=False, cancel_futures=True)
             finally:
                 self.loop.close()
 

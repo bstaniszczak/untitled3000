@@ -37,3 +37,25 @@ def test_without_post_listeners_are_called_at_once() -> None:
     t.start()
     t.join()
     assert [e.message for e in got] == ["x"]
+
+
+def test_writes_from_other_threads_are_one_post_per_batch() -> None:
+    posted: list[Callable[[], None]] = []
+    log = PluginLog(post=posted.append)
+    singles: list[str] = []
+    batches: list[list[str]] = []
+    log.listeners.append(lambda e: singles.append(e.message))
+    log.batch_listeners.append(lambda es: batches.append([e.message for e in es]))
+
+    def worker() -> None:
+        for i in range(500):
+            log.write("p", "info", f"line {i}")
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join()
+    assert len(posted) == 1  # 500 lines, one GUI call
+    posted[0]()
+    assert len(singles) == 500 and len(batches) == 1 and len(batches[0]) == 500
+    log.write("p", "info", "again")  # on this thread: at once
+    assert batches[-1] == ["again"]
