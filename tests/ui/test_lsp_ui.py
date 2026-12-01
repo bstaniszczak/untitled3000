@@ -308,7 +308,10 @@ def test_lsp_definition_rename_and_format(u3k, tmp_path: Path) -> None:
     doc = view.lsp_doc
     fut = doc.manager.rename(doc.uri, {"line": 0, "character": 5}, "suma")
     edit = fut.result(timeout=20)
-    ok, failure, files = feats.apply_workspace_edit(edit)
+    results: list[tuple[bool, str | None, int]] = []
+    feats.apply_workspace_edit(edit, root=doc.project.root, on_done=lambda *r: results.append(r))
+    assert pump(lambda: bool(results))
+    ok, failure, files = results[0]
     assert ok, failure
     assert files == 1
     assert view.GetText().count("suma") == 2
@@ -378,3 +381,14 @@ def test_hover_tip_never_outlives_a_switch_or_a_late_answer(u3k, tmp_path: Path)
     dwell = feats._dwell
     feats._on_leave(__import__("wx").MouseEvent())
     assert feats._dwell != dwell
+
+
+def test_offset_of_never_splits_a_character(u3k, tmp_path: Path) -> None:
+    from untitled3000.core.textpos import Pos
+
+    view = _view(u3k, tmp_path, "żółw = 1\n")  # ż ó ł: 2 bytes each
+    assert view.offset_of(Pos(0, 1)) == 0  # inside "ż": its first byte
+    assert view.offset_of(Pos(0, 2)) == 2
+    assert view.offset_of(Pos(0, 3)) == 2  # inside "ó"
+    assert view.offset_of(Pos(0, 99)) == view.GetLineEndPosition(0)
+    assert view.offset_of(Pos(9, 0)) == view.GetLength()

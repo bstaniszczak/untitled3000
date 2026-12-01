@@ -92,7 +92,6 @@ class LspBridge:
         self._status_timer: Any = None  # re-render of the status field (dots, "ready")
         self._tick = 0
         self._starting: dict[int, bool] = {}  # id(project) → had servers starting
-        self.hub.edit_handler = lambda proj, req: self.features.apply_edit_request(proj, req)
         frame.symbols.lsp = self.document_symbols  # Outline pane + Goto "@"
         from untitled3000.ui.lsp.hub import warm_up
 
@@ -180,7 +179,7 @@ class LspBridge:
         doc = ViewDoc(proj, uri, view.buffer.syntax, path)
         view.lsp_doc = doc
         self.hub.doc_opened(proj, uri, view)
-        proj.manager.open(uri, doc.language, view.GetText())
+        proj.manager.open(uri, doc.language, view.GetText(), stamp=view.change_counter)
         view.on_text_changed = self._on_text_changed
         self.features.view_attached(view)
         self._watch_store(proj)
@@ -201,10 +200,7 @@ class LspBridge:
             decorations.clear(view)
             self.repaint(view)
             self.sync_plugin_hover(view)  # plugins' hovers go on without the server
-        try:
-            doc.manager.close(doc.uri)
-        finally:
-            self.hub.doc_closed(doc.project, doc.uri)
+        self.hub.doc_closed(doc.project, doc.uri, view)  # closes it on the servers if last
         self.sync_problems()
         self.update_status()
 
@@ -263,9 +259,9 @@ class LspBridge:
         doc: ViewDoc | None = view.lsp_doc
         if doc is not None:
             if len(edits) == 1:
-                doc.manager.change(doc.uri, *edits[0])
+                doc.manager.change(doc.uri, *edits[0], stamp=view.change_counter)
             else:  # Undo / Redo, Replace All: one thread hop for all of them
-                doc.manager.change_many(doc.uri, edits)
+                doc.manager.change_many(doc.uri, edits, stamp=view.change_counter)
             self.features.text_changed(view)
         uri = self._extra_uri(view)
         if uri is not None:

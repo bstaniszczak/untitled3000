@@ -17,6 +17,7 @@ coroutine still running is cancelled then.
 from __future__ import annotations
 
 import concurrent.futures
+import functools
 import logging
 import os
 from collections.abc import Callable, Sequence
@@ -40,6 +41,7 @@ from untitled3000.core.completion import (
 )
 from untitled3000.core.fuzzy import Match, match_prepared, prepare
 from untitled3000.core.markup import signature_help_text, to_plain_text
+from untitled3000.core.paths import path_key
 from untitled3000.core.plugin_completion import (
     merge_completions,
     plugin_completion,
@@ -57,14 +59,25 @@ from untitled3000.core.providers import (
 from untitled3000.core.symbols import from_workspace_symbols
 from untitled3000.core.text_edits import (
     TextEdit,
-    TextFileEdit,
-    apply_text_edits,
     plan_workspace_edit,
     text_edits_from_lsp,
     to_replacements,
 )
 from untitled3000.core.textpos import Pos, Span, span_from_lsp
-from untitled3000.services.lsp.uris import uri_key, uri_to_path
+from untitled3000.core.workspace_edit import (
+    STALE,
+    DiskEdit,
+    EditRefused,
+    FileTarget,
+    Origin,
+    file_targets,
+    needs_confirmation,
+    prepare_disk_edits,
+    refusal,
+    restore_disk_edits,
+    write_disk_edits,
+)
+from untitled3000.services.lsp.uris import uri_to_path
 from untitled3000.ui.completion_popup import CompletionPopup, PopupRow
 from untitled3000.ui.editor import tips
 from untitled3000.ui.palette import QuickItem
@@ -143,6 +156,10 @@ class _Request:
     lsp: CompletionList = field(default_factory=CompletionList)
     lsp_waiting: bool = False
     lsp_exc: BaseException | None = None
+    # (view change counter, caret column) of the last ask: an incomplete list is asked
+    # for again only when typing changed them (else every answer re-asked, forever)
+    lsp_asked: tuple[int, int] | None = None
+    lsp_line_len: int | None = None  # the caret line's UTF-8 length when ``lsp`` was asked
     # provider seq → (plugin name, its items)
     plugins: dict[int, tuple[str, tuple[CompletionItem, ...]]] = field(default_factory=dict)
     run: ProviderRun | None = None  # the plugins' providers, while they work
@@ -182,6 +199,7 @@ class LspFeatures:
         self._doc_timer: Cancellable | None = None
         self._doc_future: concurrent.futures.Future[Any] | None = None
         self._sig: tuple[EditorView, int, int] | None = None  # (view, line, start offset)
+        self._sig_seq = 0  # bumped per signature help request: only the newest answer shows
         self._hover_view: EditorView | None = None
         self._hover_text = ""
         self._dwell = 0  # bumped on every dwell start/end: a late hover answer must not stick
@@ -218,8 +236,11 @@ class LspFeatures:
                     return
                 try:
                     ok(f.result())
-                except Exception:
+                except Exception as e:
+                    # never silent: "Format" doing nothing at all was the only sign before
                     log.exception("%s: handling the result failed", what)
+                    if not quiet:
+                        self.frame.set_status_message(f"{what} failed: {e}")
 
             self.frame.app.dispatcher.post(run)
 
@@ -462,6 +483,9 @@ class LspFeatures:
         )
         if incomplete:
             context = {"triggerKind": 3}
+        view = req.view
+        line_len = len(line_text(view, caret.line).encode("utf-8"))
+        req.lsp_asked = (view.change_counter, caret.col)
         fut = doc.manager.completion(doc.uri, _pos(caret), context)
         self._comp_future = fut
         req.lsp_waiting = True
@@ -473,6 +497,7 @@ class LspFeatures:
             req.lsp_waiting = False
             req.lsp_exc = exc
             req.lsp = completion_list_from_lsp(result) if exc is None else CompletionList()
+            req.lsp_line_len = line_len  # the items' ranges refer to that line
             self._update(req)
 
         self._settled(fut, arrived)
@@ -581,8 +606,13 @@ class LspFeatures:
         comp.counter = view.change_counter
         text = line_text(view, caret.line)
         res = comp.filter.filter(text, caret, limit=MAX_ROWS)
-        if res.rerequest and caret.col > comp.start_col:
-            # incomplete list: ask again with what was typed so far (keeps the popup open)
+        if (
+            res.rerequest
+            and caret.col > comp.start_col
+            and comp.request.lsp_asked != (view.change_counter, caret.col)
+        ):
+            # incomplete list, typed on since it was asked for: ask again with what was
+            # typed so far (keeps the popup open)
             self.complete(view, auto=True)
         if not res.matches:
             if not res.rerequest and not comp.request.waiting:
@@ -645,8 +675,13 @@ class LspFeatures:
         caret = view.pos_of(view.GetCurrentPos())
         if item.source:  # a plugin's: its whole replace region
             edit = plugin_completion_edit(item, line_text(view, caret.line), caret)
-        else:
-            edit = completion_edit(item, line_text(view, caret.line), caret)
+        else:  # the range refers to the line as it was asked for: typing since moved its end
+            edit = completion_edit(
+                item,
+                line_text(view, caret.line),
+                caret,
+                asked_line_len=comp.request.lsp_line_len,
+            )
         main = TextEdit(edit.range, edit.text)
         try:
             reps = to_replacements(view, [main, *edit.additional_edits])
@@ -739,8 +774,12 @@ class LspFeatures:
         if trigger:
             context["triggerCharacter"] = trigger
         fut = doc.manager.signature_help(doc.uri, _pos(caret), context)
+        self._sig_seq += 1
+        seq = self._sig_seq
 
         def arrived(result: Any) -> None:
+            if seq != self._sig_seq:
+                return  # a newer request's answer counts (answers may come out of order)
             if not view or self.frame.active_view() is not view:
                 return
             st = signature_help_text(result, max_width=100, max_lines=12) if result else None
@@ -1181,6 +1220,7 @@ class LspFeatures:
             self.frame.set_status_message("No language server for this tab")
             return
         self._note_starting(doc)
+        snapshot = self.snapshot()  # the edit must fit the text as it is now
         caret = view.GetCurrentPos()
         pos = view.pos_of(caret)
         fut = doc.manager.prepare_rename(doc.uri, _pos(pos))
@@ -1215,11 +1255,16 @@ class LspFeatures:
                 if not edit:
                     self.frame.set_status_message("The language server made no changes")
                     return
-                ok, failure, files = self.apply_workspace_edit(edit)
-                if ok:
-                    self.frame.set_status_message(f"Renamed to {new_name} in {files} file(s)")
-                else:
-                    self.frame.show_error(f"Rename failed: {failure}")
+
+                def done(ok: bool, failure: str | None, files: int) -> None:
+                    if ok and self.frame:
+                        self.frame.set_status_message(f"Renamed to {new_name} in {files} file(s)")
+                    else:
+                        self._edit_failed("Rename", failure)
+
+                self.apply_workspace_edit(
+                    edit, root=doc.project.root, snapshot=snapshot, on_done=done
+                )
 
             self._when_done(fut2, renamed, "Rename")
 
@@ -1261,6 +1306,7 @@ class LspFeatures:
             self.frame.set_status_message("No language server for this tab")
             return
         self._note_starting(doc)
+        snapshot = self.snapshot()  # the chosen action's edit must fit the text as it is now
         a, b = view.GetSelectionStart(), view.GetSelectionEnd()
         rng = _range(view.pos_of(a), view.pos_of(b))
         fut = doc.manager.code_actions(doc.uri, rng, None)
@@ -1281,33 +1327,58 @@ class LspFeatures:
             if preferred:
                 items.insert(0, items.pop(preferred[0]))
             self.frame.quick_panel().show(
-                items, lambda it: self._run_action(doc, it.payload[1]), placeholder="Code action"
+                items,
+                lambda it: self._run_action(doc, it.payload[1], snapshot),
+                placeholder="Code action",
             )
 
         self._when_done(fut, arrived, "Code actions")
 
-    def _run_action(self, doc: ViewDoc, action: dict[str, Any]) -> None:
+    def _run_action(
+        self, doc: ViewDoc, action: dict[str, Any], snapshot: dict[str, tuple[int, int]]
+    ) -> None:
         if isinstance(action.get("command"), str):  # a bare Command
             fut = doc.manager.execute_command(action["command"], action.get("arguments"))
             self._when_done(fut, lambda _: None, "Command")
             return
         if "edit" not in action and "command" not in action and "data" in action:
             fut = doc.manager.code_action_resolve(action)
-            self._when_done(fut, lambda resolved: self._perform_action(doc, resolved), "Action")
+            self._when_done(
+                fut, lambda resolved: self._perform_action(doc, resolved, snapshot), "Action"
+            )
             return
-        self._perform_action(doc, action)
+        self._perform_action(doc, action, snapshot)
 
-    def _perform_action(self, doc: ViewDoc, action: dict[str, Any]) -> None:
+    def _perform_action(
+        self, doc: ViewDoc, action: dict[str, Any], snapshot: dict[str, tuple[int, int]]
+    ) -> None:
+        def run_command() -> None:
+            command = action.get("command")
+            if isinstance(command, dict) and command.get("command"):
+                fut = doc.manager.execute_command(command["command"], command.get("arguments"))
+                self._when_done(fut, lambda _: None, "Command")
+
         edit = action.get("edit")
-        if edit:
-            ok, failure, _ = self.apply_workspace_edit(edit)
-            if not ok:
-                self.frame.show_error(f"{action.get('title', 'Code action')} failed: {failure}")
-                return
-        command = action.get("command")
-        if isinstance(command, dict) and command.get("command"):
-            fut = doc.manager.execute_command(command["command"], command.get("arguments"))
-            self._when_done(fut, lambda _: None, "Command")
+        if not edit:
+            run_command()
+            return
+
+        def done(ok: bool, failure: str | None, _files: int) -> None:
+            if ok and self.frame:
+                run_command()  # the spec: the edit first, then the command
+            else:
+                self._edit_failed(str(action.get("title", "Code action")), failure)
+
+        self.apply_workspace_edit(edit, root=doc.project.root, snapshot=snapshot, on_done=done)
+
+    def _edit_failed(self, what: str, failure: str | None) -> None:
+        """A stale edit is a status message (just run it again); anything else a dialog."""
+        if not self.frame:
+            return
+        if failure is not None and failure.endswith(STALE):
+            self.frame.set_status_message(f"{what}: {failure}")
+        else:
+            self.frame.show_error(f"{what} failed: {failure}")
 
     # -- problems ---------------------------------------------------------------------------
     def next_problem(self, view: EditorView | None, *, forward: bool = True) -> None:
@@ -1394,46 +1465,240 @@ class LspFeatures:
 
     # -- workspace edits --------------------------------------------------------------------
     def apply_edit_request(self, proj: ProjectLsp, req: Any) -> None:
-        ok, failure, _ = self.apply_workspace_edit(req.edit)
-        req.reply(ok, failure)
+        """A server's ``workspace/applyEdit`` (it waits for the answer)."""
 
-    def apply_workspace_edit(self, edit: Any) -> tuple[bool, str | None, int]:
-        """Apply a ``WorkspaceEdit``: open documents get one undo step each, closed files are
-        edited on disk (keeping their encoding / line endings). Returns (ok, failure, files)."""
+        def done(ok: bool, failure: str | None, _files: int) -> None:
+            if not ok:
+                log.info("%s: workspace edit not applied: %s", req.server, failure)
+                if self.frame:
+                    self.frame.set_status_message(f"{req.server}: edit not applied — {failure}")
+            req.reply(ok, failure)  # always: the server waits for it
+
+        self.apply_workspace_edit(
+            req.edit,
+            origin="server",
+            root=proj.root,
+            stamps=req.stamps,
+            title=req.label or req.server,
+            on_done=done,
+        )
+
+    def snapshot(self) -> dict[str, tuple[int, int]]:
+        """``path_key`` → (buffer id, change counter) of every open file, taken when a
+        request that may answer with an edit starts: the edit is applied only to tabs that
+        still hold that text."""
+        return {key: (v.buffer.id, v.change_counter) for key, v in self._open_views().items()}
+
+    def _open_views(self) -> dict[str, EditorView]:
+        """Open files of every window, by ``path_key`` (this window's tab first)."""
+        out: dict[str, EditorView] = {}
+        windows = [self.frame, *(w for w in self.frame.app.windows if w is not self.frame)]
+        for w in windows:
+            if not w:
+                continue
+            for v in w.all_views():
+                if v and v.buffer.path is not None:
+                    out.setdefault(path_key(v.buffer.path), v)
+        return out
+
+    def apply_workspace_edit(
+        self,
+        edit: Any,
+        *,
+        origin: Origin = "user",
+        root: Path | None = None,
+        snapshot: dict[str, tuple[int, int]] | None = None,
+        stamps: dict[str, int | None] | None = None,
+        title: str = "",
+        on_done: Callable[[bool, str | None, int], None] | None = None,
+    ) -> None:
+        """Apply a ``WorkspaceEdit`` as a whole or not at all (``core/workspace_edit.py``):
+        open files get one undo step each, closed files inside the project ``root`` are
+        edited on disk (read and written off the GUI thread, keeping their encoding and line
+        endings; written files are restored when a later one fails).
+
+        ``origin="user"``: rename / a code action the user picked — ``snapshot`` (taken when
+        the request started) must still match the touched tabs. ``origin="server"``:
+        ``workspace/applyEdit`` — ``stamps`` (from the manager) must match; disk writes need
+        a trusted folder; several files or ``needsConfirmation`` ask first. ``on_done(ok,
+        failure, files)`` runs on the GUI thread, maybe before this returns."""
+
+        def finish(ok: bool, failure: str | None = None, files: int = 0) -> None:
+            if on_done is not None:
+                on_done(ok, failure, files)
+
         try:
             plan = plan_workspace_edit(edit)
-        except ValueError as e:
-            return False, str(e), 0
-        for op in plan.operations:
-            if not isinstance(op, TextFileEdit):
-                return False, "file create / rename / delete is not supported yet", 0
-        views = {uri_key(str(v.buffer.path)): v for v in self.frame.all_views() if v.buffer.path}
-        files = 0
-        for op in plan.operations:
-            assert isinstance(op, TextFileEdit)
-            path = uri_to_path(op.uri)
-            if path is None:
-                return False, f"unsupported URI {op.uri}", files
-            view = views.get(uri_key(str(path)))
+            targets = file_targets(plan)
+        except (ValueError, KeyError, TypeError, EditRefused) as e:
+            finish(False, str(e))
+            return
+        if not targets:
+            finish(True)
+            return
+        views = self._open_views()
+        trusted = root is not None and self.frame.app.trust.is_trusted(root)
+        reason = refusal(targets, views, root, origin=origin, trusted=trusted)
+        if reason is not None:
+            log.warning("workspace edit refused (%s): %s", origin, reason)
+            finish(False, reason)
+            return
+        if needs_confirmation(plan, targets, origin):
+            from untitled3000.ui import dialogs
+
+            names = "\n".join(f"  {self._rel(t.path)}" for t in targets[:15])
+            more = f"\n  … and {len(targets) - 15} more" if len(targets) > 15 else ""
+            who = f"{title}: " if title else ""
+            notes = [a.label for a in plan.annotations.values() if a.needs_confirmation]
+            note = f"\n\n{'; '.join(n for n in notes if n)}" if any(notes) else ""
+            question = f"{who}change {len(targets)} file(s)?\n\n{names}{more}{note}"
+            if not dialogs.confirm(self.frame, question, action="Apply"):
+                finish(False, "declined by the user")
+                return
+        stale = self._stale_views(targets, views, snapshot, stamps)
+        if stale is not None:
+            finish(False, stale)
+            return
+        opened = [(t, views[t.key]) for t in targets if t.key in views]
+        closed = [t for t in targets if t.key not in views]
+        for t, view in opened:  # overlapping edits fail here, before anything changes
             try:
-                if view is not None:
-                    apply_replacements(view, to_replacements(view, op.edits))
+                to_replacements(view, t.batches[0])
+            except ValueError as e:
+                finish(False, f"{t.path.name}: {e}")
+                return
+        taken = {t.key: (view, view.buffer.id, view.change_counter) for t, view in opened}
+        if not closed:
+            failure = self._apply_to_views(opened)
+            finish(failure is None, failure, len(targets))
+            return
+        if root is None:  # refusal() keeps closed files inside a root
+            finish(False, "files that are not open are edited only inside a project")
+            return
+        self._edit_closed_files(closed, root, opened, taken, finish, len(targets))
+
+    def _stale_views(
+        self,
+        targets: Sequence[FileTarget],
+        views: dict[str, EditorView],
+        snapshot: dict[str, tuple[int, int]] | None,
+        stamps: dict[str, int | None] | None,
+    ) -> str | None:
+        """Why the touched tabs no longer hold the text the edit was computed for."""
+        stamp_of = {}
+        for uri, stamp in (stamps or {}).items():
+            path = uri_to_path(uri)
+            if path is not None:
+                stamp_of[path_key(path)] = stamp
+        for t in targets:
+            view = views.get(t.key)
+            if view is None:
+                continue
+            if snapshot is not None and t.key in snapshot:
+                fresh = snapshot[t.key] == (view.buffer.id, view.change_counter)
+            elif stamps is not None and t.key in stamp_of:
+                stamp = stamp_of[t.key]
+                fresh = stamp is None or stamp == view.change_counter
+            else:  # not open when asked: the server meant the file on disk
+                fresh = not view.IsModified()
+            if not fresh:
+                return f"{t.path.name}: {STALE}"
+        return None
+
+    def _apply_to_views(self, opened: Sequence[tuple[FileTarget, EditorView]]) -> str | None:
+        """Each tab's edits as one undo step; on a failure every tab is undone again."""
+        applied: list[EditorView] = []
+        for t, view in opened:
+            before = view.change_counter
+            try:
+                with view.undo_group():
+                    for batch in t.batches:
+                        apply_replacements(view, to_replacements(view, batch))
+            except ValueError as e:
+                if view.change_counter != before:
+                    view.Undo()
+                for v in reversed(applied):
+                    v.Undo()
+                return f"{t.path.name}: {e}"
+            if view.change_counter != before:
+                applied.append(view)
+        return None
+
+    def _edit_closed_files(
+        self,
+        closed: list[FileTarget],
+        root: Path,
+        opened: list[tuple[FileTarget, EditorView]],
+        taken: dict[str, tuple[EditorView, int, int]],
+        finish: Callable[..., None],
+        files: int,
+    ) -> None:
+        """Read and edit the closed files off the GUI thread, then (still fresh) write them,
+        then the tabs; a tab that changed meanwhile puts the files back."""
+        import asyncio
+
+        from untitled3000.core.async_bridge import run_async
+
+        app = self.frame.app
+        fallback = str(app.settings.get("files.fallback_encoding", "system"))
+        CLOSED = "the window was closed"
+
+        def still_fresh() -> bool:
+            return all(
+                bool(v) and (v.buffer.id, v.change_counter) == (bid, n)
+                for v, bid, n in taken.values()
+            )
+
+        async def prepare() -> list[DiskEdit]:
+            loop = asyncio.get_running_loop()
+            return await loop.run_in_executor(
+                None,
+                functools.partial(prepare_disk_edits, closed, root, fallback_encoding=fallback),
+            )
+
+        async def write(disk: list[DiskEdit]) -> None:
+            await asyncio.get_running_loop().run_in_executor(None, write_disk_edits, disk)
+
+        async def restore(disk: list[DiskEdit]) -> list[Path]:
+            return await asyncio.get_running_loop().run_in_executor(None, restore_disk_edits, disk)
+
+        def failed(exc: BaseException) -> None:
+            if isinstance(exc, EditRefused):
+                finish(False, str(exc))
+            else:
+                log.error("workspace edit failed", exc_info=exc)
+                finish(False, str(exc) or type(exc).__name__)
+
+        def prepared(disk: list[DiskEdit]) -> None:
+            if not self.frame:
+                finish(False, CLOSED)
+                return
+            if not still_fresh():
+                finish(False, STALE)
+                return
+
+            def written(_: None) -> None:
+                if not self.frame:
+                    failure = CLOSED
+                elif not still_fresh():
+                    failure = STALE
                 else:
-                    self._edit_on_disk(path, op.edits)
-            except (OSError, ValueError) as e:
-                return False, f"{path.name}: {e}", files
-            files += 1
-        return True, None, files
+                    failure = self._apply_to_views(opened)
+                if failure is None:
+                    finish(True, None, files)
+                    return
 
-    def _edit_on_disk(self, path: Path, edits: Sequence[TextEdit]) -> None:
-        from untitled3000.core.textfile import read_text_file, write_text_file
+                def restored(lost: list[Path]) -> None:
+                    extra = f"; could not restore {', '.join(map(str, lost))}" if lost else ""
+                    finish(False, failure + extra)
 
-        settings = self.frame.app.settings
-        loaded = read_text_file(
-            path, fallback_encoding=str(settings.get("files.fallback_encoding", "system"))
-        )
-        new_text = apply_text_edits(loaded.text, edits)
-        write_text_file(path, new_text, loaded.fmt, atomic=True)
+                run_async(
+                    app.runtime, app.dispatcher, restore(disk), on_done=restored, on_error=failed
+                )
+
+            run_async(app.runtime, app.dispatcher, write(disk), on_done=written, on_error=failed)
+
+        run_async(app.runtime, app.dispatcher, prepare(), on_done=prepared, on_error=failed)
 
 
 def _diagnostic_line(d: Any) -> str:

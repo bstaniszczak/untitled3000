@@ -182,3 +182,11 @@ def test_sequential_edits_of_same_document() -> None:
         ]
     }
     assert apply_plan_in_memory(plan_workspace_edit(we), {"u": ""}) == {"u": "aŁ"}
+
+
+def test_to_replacements_never_split_a_character() -> None:
+    # a server column inside "ż" (2 bytes at 0..2): moved back to its first byte
+    text = "żx = 1\n"
+    reps = to_replacements(LineIndex(text), [{"range": r(0, 1, 0, 3), "newText": "y"}])
+    assert reps == [(0, 3, "y")]
+    assert apply_text_edits(text, [{"range": r(0, 1, 0, 3), "newText": "y"}]) == "y = 1\n"

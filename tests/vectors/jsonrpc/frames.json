@@ -36,6 +36,11 @@
       "expected": [{"error": "bad_content_length"}, 7]
     },
     {
+      "id": "stray_lf_line_before_header",
+      "input": {"chunks": ["hello\nContent-Length: 1\r\n\r\n7Content-Length: 1\r\n\r\n8"]},
+      "expected": [7, 8]
+    },
+    {
       "id": "negative_length",
       "input": {"chunks": ["Content-Length: -1\r\n\r\n"]},
       "expected": [{"error": "bad_content_length"}]

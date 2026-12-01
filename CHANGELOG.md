@@ -19,7 +19,52 @@ minor versions may still change settings, commands and the plugin API.
   PATH**) write / remove the launcher (`%LOCALAPPDATA%\Untitled3000\bin` on the user PATH,
   or `~/.local/bin/u3k`). The Python package also installs a `u3k` script.
 
+### Fixed
+- Language servers / debug adapters that print a stray line before their first message no
+  longer break the connection for good (every later message was lost); a message claiming
+  to be larger than 512 MiB is refused instead of filling memory.
+- Closing the last file of a language (or changing the server settings) while its language
+  server is still starting no longer leaves the server process running until the editor
+  exits; a server whose output cannot be read is ended before it is restarted.
+- The completion list of a language server that sends incomplete lists (clangd,
+  rust-analyzer, gopls) no longer asks the server again and again while it is open without
+  typing — it asks again only after you type.
+- Accepting a completion after Backspace (or after typing on) no longer replaces the wrong
+  text: `print(foo)` → Backspace → *foobar* gave `print(foobar` (the closing parenthesis
+  was eaten).
+- Language servers now hear about files changed outside the editor (`git checkout`, a new
+  module, an edited `pyproject.toml`) — before, they kept stale problems and completions
+  until *LSP: Restart Language Servers*.
+- **Rename, code actions and a language server's own edits no longer damage your text.**
+  They were applied even when you had typed since they were computed (the new name landed
+  in the wrong place) and with no way back when a later file failed. Now an edit is
+  applied only to the text it was made for (else the status bar says *"… the file changed
+  — run it again"*; the document versions a server names are checked too), and as a whole
+  or not at all: files that are not open are read and written in the background (no
+  freeze), the ones already written are restored when another fails, and a file whose
+  encoding would not survive the round trip is not touched. An open file is found under
+  any spelling of its path, so it is edited in its tab rather than on disk.
+- Problems of a language server you removed from `lsp.servers` no longer stay in the
+  editor and the Problems pane until a restart.
+- A file open in two tabs (after *Save As* onto an open file) no longer closes on the
+  language servers — and stops them when it was the project's last file — as soon as one of
+  the tabs closes. A server's edit request reaches a window that is still open, also after
+  the window that opened last was closed (before: never answered).
+- *LSP: Format Document* (and the other language server commands) say in the status bar
+  when the answer cannot be applied instead of doing nothing at all; a late signature
+  help answer no longer replaces a newer one.
+- A language server position that points inside a multi-byte character (a server bug, or
+  one counting differently) no longer splits the character when an edit is applied there
+  (it showed up as broken bytes in the file); it means the character's start.
+
 ### Security
+- **Language servers can no longer write files anywhere on disk.** An edit a server sends
+  by itself (`workspace/applyEdit`) could change any file the `file:` URI named, also closed
+  files outside the project, without asking. Now files that are not open in a tab are
+  changed only inside the project folder (for any edit: rename and code actions too), a
+  server's own edit writes on disk only in a **trusted** folder, and a server's edit of
+  several files — or one the server marks as needing confirmation — asks first and lists
+  the files. Refused edits are logged.
 - **Trusted folders.** A folder's `.untitled/project.json` could name a program (for
   example `search.rg_path` or `git.path`) that the editor ran as soon as the folder was
   opened, and a `.venv` shipped inside a folder could provide the language server or the
