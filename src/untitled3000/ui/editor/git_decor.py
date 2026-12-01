@@ -15,6 +15,7 @@ import wx.stc as stc
 
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import MARGIN_GIT, MARGIN_SYMBOLS, colour
+from untitled3000.ui.git.model import MarkerRuns, marker_runs, marker_runs_diff
 
 if TYPE_CHECKING:
     from untitled3000.core.conflicts import Conflict
@@ -69,22 +70,40 @@ def define(ed: stc.StyledTextCtrl, theme: Theme) -> None:
     )
 
 
-def show_gutter(ed: stc.StyledTextCtrl, changes: Iterable[Change], *, visible: bool = True) -> None:
-    for marker in MARKERS.values():
-        ed.MarkerDeleteAll(marker)
-    ed.SetMarginWidth(MARGIN_GIT, 4 if visible else 0)
+def show_gutter(
+    ed: stc.StyledTextCtrl,
+    changes: Iterable[Change],
+    *,
+    visible: bool = True,
+    painted: MarkerRuns | None = None,
+) -> MarkerRuns | None:
+    """Mark the changed lines; returns what is painted now (None: nothing, hidden).
+
+    ``painted``: what an earlier call returned, when no line was inserted or removed since
+    (Scintilla's markers move with their lines): then only the lines whose marks differ are
+    touched instead of clearing and re-adding every mark after each typing pause (W-17).
+    """
+    width = 4 if visible else 0
+    if ed.GetMarginWidth(MARGIN_GIT) != width:
+        ed.SetMarginWidth(MARGIN_GIT, width)
     if not visible:
-        return
-    last = ed.GetLineCount() - 1
-    for kind, line, count in changes:
-        marker = MARKERS.get(kind)
-        if marker is None:
-            continue
-        if kind == DELETED:
-            ed.MarkerAdd(max(0, min(line, last)), marker)
-            continue
-        for ln in range(max(0, line), min(last, line + max(count, 1) - 1) + 1):
-            ed.MarkerAdd(ln, marker)
+        for marker in MARKERS.values():
+            ed.MarkerDeleteAll(marker)
+        return None
+    runs = marker_runs(((k, a, n) for k, a, n in changes if k in MARKERS), ed.GetLineCount())
+    if painted is None:
+        for marker in MARKERS.values():
+            ed.MarkerDeleteAll(marker)
+        removed, added = [], [(k, a, b) for k, spans in runs.items() for a, b in spans]
+    else:
+        removed, added = marker_runs_diff(painted, runs)
+    for kind, a, b in removed:
+        for ln in range(a, b):
+            ed.MarkerDelete(ln, MARKERS[kind])
+    for kind, a, b in added:
+        for ln in range(a, b):
+            ed.MarkerAdd(ln, MARKERS[kind])
+    return runs
 
 
 def clear_gutter(ed: stc.StyledTextCtrl) -> None:

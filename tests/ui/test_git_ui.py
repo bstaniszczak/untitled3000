@@ -161,6 +161,34 @@ def test_gutter_bars_and_blame_annotation(u3k, tmp_path: Path) -> None:
     assert not view.MarkerGet(0) & git_decor.MARKER_MASK
 
 
+def test_gutter_repaint_touches_only_the_changed_lines(u3k, tmp_path: Path) -> None:
+    """W-17: after a typing pause only the lines whose bars changed are touched."""
+    p = tmp_path / "many.py"
+    p.write_bytes(b"x\n" * 50)
+    u3k.open_file(p)
+    assert pump(lambda: u3k.find_view(p.resolve()) is not None)
+    view = u3k.find_view(p.resolve())
+    git_decor.define(view, u3k.app.theme)
+    m = git_decor.MARKERS
+    painted = git_decor.show_gutter(view, [(git_decor.ADDED, 0, 30)])
+    adds: list[int] = []
+    deletes: list[int] = []
+    real_add, real_delete = view.MarkerAdd, view.MarkerDelete
+    view.MarkerAdd = lambda ln, mk: (adds.append(ln), real_add(ln, mk))[1]
+    view.MarkerDelete = lambda ln, mk: (deletes.append(ln), real_delete(ln, mk))
+    painted = git_decor.show_gutter(
+        view, [(git_decor.ADDED, 0, 30), (git_decor.MODIFIED, 40, 1)], painted=painted
+    )
+    assert adds == [40] and deletes == []
+    assert view.MarkerGet(40) & (1 << m[git_decor.MODIFIED])
+    assert all(view.MarkerGet(i) & (1 << m[git_decor.ADDED]) for i in range(30))
+    git_decor.show_gutter(view, [(git_decor.ADDED, 0, 28)], painted=painted)
+    assert sorted(deletes) == [28, 29, 40] and adds == [40]
+    assert not view.MarkerGet(28) & git_decor.MARKER_MASK
+    assert not view.MarkerGet(40) & git_decor.MARKER_MASK
+    assert view.MarkerGet(27) & (1 << m[git_decor.ADDED])
+
+
 def test_gutter_follows_buffer_edits(u3k, repo: Path) -> None:
     view = open_doc(u3k, repo / "a.txt")
     added = 1 << git_decor.MARKERS[git_decor.ADDED]

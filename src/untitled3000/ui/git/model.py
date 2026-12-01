@@ -283,6 +283,68 @@ def gutter_marks(changes: Sequence[LineChange]) -> list[tuple[str, int, int]]:
     return [(c.kind, c.start, c.end - c.start) for c in changes]
 
 
+type MarkerRuns = dict[str, list[tuple[int, int]]]  # kind → sorted, disjoint [start, end)
+
+
+def marker_runs(marks: Iterable[tuple[str, int, int]], line_count: int) -> MarkerRuns:
+    """The lines ``git_decor.show_gutter`` marks for ``marks`` (``gutter_marks`` tuples) in a
+    document of ``line_count`` lines: per kind, merged half-open line ranges. A deletion
+    marks one line (the one after it, clamped to the last line)."""
+    last = max(0, line_count - 1)
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for kind, line, count in marks:
+        if kind == "deleted":
+            first = max(0, min(line, last))
+            end = first + 1
+        else:
+            first, end = max(0, line), min(last, line + max(count, 1) - 1) + 1
+        if first < end:
+            spans.setdefault(kind, []).append((first, end))
+    out: MarkerRuns = {}
+    for kind, ranges in spans.items():
+        merged: list[tuple[int, int]] = []
+        for a, b in sorted(ranges):
+            if merged and a <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+            else:
+                merged.append((a, b))
+        out[kind] = merged
+    return out
+
+
+def _subtract(a: list[tuple[int, int]], b: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Ranges of ``a`` not covered by ``b`` (both sorted and disjoint)."""
+    out: list[tuple[int, int]] = []
+    j = 0
+    for start, end in a:
+        while j < len(b) and b[j][1] <= start:
+            j += 1
+        k = j
+        cur = start
+        while k < len(b) and b[k][0] < end:
+            if b[k][0] > cur:
+                out.append((cur, b[k][0]))
+            cur = max(cur, b[k][1])
+            k += 1
+        if cur < end:
+            out.append((cur, end))
+    return out
+
+
+def marker_runs_diff(
+    old: MarkerRuns, new: MarkerRuns
+) -> tuple[list[tuple[str, int, int]], list[tuple[str, int, int]]]:
+    """``(removed, added)`` ``(kind, start, end)`` line ranges turning ``old`` into ``new``:
+    repainting the gutter touches only the lines whose marks changed (review W-17)."""
+    removed: list[tuple[str, int, int]] = []
+    added: list[tuple[str, int, int]] = []
+    for kind in sorted(old.keys() | new.keys()):
+        o, n = old.get(kind, []), new.get(kind, [])
+        removed += [(kind, a, b) for a, b in _subtract(o, n)]
+        added += [(kind, a, b) for a, b in _subtract(n, o)]
+    return removed, added
+
+
 def next_change_line(changes: Sequence[LineChange], line: int, forward: bool) -> int | None:
     """First line of the next / previous change relative to the caret ``line`` (0-based),
     wrapping around; None without changes."""

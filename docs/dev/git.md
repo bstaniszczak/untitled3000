@@ -401,7 +401,11 @@ stripped). It is reloaded only when the file's status fingerprint changes (entry
 `line_changes` + `find_conflicts` in the executor; a result for an outdated
 `change_counter` is dropped and recomputed. Untracked / ignored / conflicted files have no
 base → no bars (the margin is hidden). Large files (`files.large_file_threshold_mb`) get no
-gutter and no blame.
+gutter and no blame. The marks painted last are kept as line ranges per kind
+(`GitDoc.painted`, `model.marker_runs`): while no line was inserted or removed (Scintilla's
+markers move with their lines; the modification handler resets it) the next paint adds /
+deletes only the lines whose marks changed (`model.marker_runs_diff`), otherwise it starts
+over.
 
 **Blame.** Only for the active tab, cached per `change_counter` (and HEAD oid): moving the
 caret within the same text version updates the annotation at once; after an edit the

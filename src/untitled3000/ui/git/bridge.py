@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from untitled3000.services.git import BlameLine, Progress, StatusEntry
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.git.hub import RepoHub, RepoState
+    from untitled3000.ui.git.model import MarkerRuns
     from untitled3000.ui.git.pane import GitPane
     from untitled3000.ui.main_frame import MainFrame
 
@@ -93,6 +94,9 @@ class GitDoc:
         # "resolved" (a binary or modify/delete conflict never has markers)
         self.had_markers = False
         self.computed = -1  # view.change_counter the changes belong to
+        # the gutter marks painted now (git_decor.show_gutter); None after a line was added or
+        # removed (the marks moved with their lines): the next paint starts over
+        self.painted: MarkerRuns | None = None
         self.computing = False
         self.recompute = False
         self.edit_time = 0.0
@@ -243,6 +247,7 @@ class GitBridge:
             if doc.handler is not None:
                 view.Unbind(stc.EVT_STC_MODIFIED, handler=doc.handler)
             git_decor.clear_gutter(view)
+            doc.painted = None
             git_decor.show_conflicts(view, ())
             self._set_blame(view, doc, None)
         if self._blame_view is view:
@@ -254,7 +259,7 @@ class GitBridge:
         if doc is None:
             return
         git_decor.define(view, self.app.theme)
-        git_decor.show_gutter(
+        doc.painted = git_decor.show_gutter(
             view, gutter_marks(doc.changes), visible=self._gutter_visible(view, doc)
         )
         git_decor.show_conflicts(view, doc.conflicts)
@@ -299,6 +304,8 @@ class GitBridge:
             return
         doc.edit_time = time.monotonic()
         self._schedule_gutter(view, doc, GUTTER_DELAY)
+        if evt.GetLinesAdded():
+            doc.painted = None  # the gutter marks moved with their lines
         shown = doc.blame_line
         if shown is not None:
             added = evt.GetLinesAdded()
@@ -353,6 +360,7 @@ class GitBridge:
         if view.is_large():
             doc.changes, doc.conflicts = [], []
             git_decor.clear_gutter(view)
+            doc.painted = None
             return
         text = view.GetText()
         counter = view.change_counter
@@ -370,8 +378,11 @@ class GitBridge:
             changes, conflicts = result
             doc.changes = changes
             doc.computed = counter
-            git_decor.show_gutter(
-                view, gutter_marks(changes), visible=self._gutter_visible(view, doc)
+            doc.painted = git_decor.show_gutter(
+                view,
+                gutter_marks(changes),
+                visible=self._gutter_visible(view, doc),
+                painted=doc.painted,
             )
             if conflicts != doc.conflicts:
                 doc.conflicts = conflicts
