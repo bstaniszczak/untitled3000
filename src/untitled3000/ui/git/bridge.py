@@ -857,11 +857,28 @@ class GitBridge:
             if not dialogs.confirm(self.frame, msg, action="Discard"):
                 return
         past = {"stage": "Staged", "unstage": "Unstaged", "discard": "Discarded"}[action]
-        self.run(
-            st,
-            st.repo.apply(patch, cached=action != "discard"),
-            done=f"{past} {what} in {fd.path.rsplit('/', 1)[-1]}",
-        )
+        repo = st.repo
+        name = fd.path.rsplit("/", 1)[-1]
+
+        async def op() -> bool:
+            # the diff shown may be older than the file (the tree is rebuilt only when the
+            # status changes): never stage / discard hunks that are not there any more
+            if not await repo.diff_is_current(fd, staged=action == "unstage"):
+                return False
+            await repo.apply(patch, cached=action != "discard")
+            return True
+
+        def done(applied: bool) -> None:
+            if applied:
+                self.frame.set_status_message(f"{past} {what} in {name}")
+                return
+            self.frame.set_status_message(
+                f"{name} changed since its changes were shown: nothing was {past.lower()}; "
+                "the list was refreshed, select again"
+            )
+            self.pane.reload_file(fd.path)
+
+        self.run(st, op(), done=done)
 
     def hunk_at_caret(self, view: EditorView, action: str, *, confirm: bool = True) -> None:
         """``git.stage_hunk`` / ``unstage_hunk`` / ``discard_hunk``: the hunk at the caret."""

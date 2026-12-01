@@ -582,3 +582,17 @@ def test_option_like_revisions_are_not_options(repo: GitRepo, repo_path: Path) -
         run(repo.blame("a.txt", rev=evil))
     assert not (repo_path / "pwned.txt").exists()
     assert {b.name for b in run(repo.branches())} == {"main"}
+
+
+def test_diff_is_current_detects_a_changed_file(repo: GitRepo, repo_path: Path) -> None:
+    # the Changes pane keeps expanded diffs until the status changes; a hunk shown before
+    # a further edit of the (still modified) file must not be staged
+    write(repo_path / "a.txt", "changed once\n" + TEXT_V1)
+    (fd,) = run(repo.diff("a.txt"))
+    assert run(repo.diff_is_current(fd))
+    write(repo_path / "a.txt", "changed twice\n" + TEXT_V1)
+    assert not run(repo.diff_is_current(fd))
+    run(repo.stage(["a.txt"]))
+    (staged,) = run(repo.diff("a.txt", staged=True))
+    assert run(repo.diff_is_current(staged, staged=True))
+    assert not run(repo.diff_is_current(staged))  # nothing unstaged left

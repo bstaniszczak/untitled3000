@@ -229,6 +229,11 @@ minor versions may still change settings, commands and the plugin API.
   in a project or a file's folder, the Changes pane, the file tree colours and the gutter
   stayed empty for the rest of the session; the folder is looked at again (a quick check
   for a `.git` folder, at most every 10 s while the window is active).
+- **Git: hunks and lines shown in the Changes pane are staged only if they are still
+  current.** An expanded file kept its diff until the file's status changed, so after a
+  further edit of a modified file *Stage Hunk* could stage text that was no longer in the
+  file. Now the diff is compared first; a changed one is not applied, and the file's diff
+  is reloaded.
 - **Git: a revision, branch or remote name starting with `-` is never read as an option**
   (`--end-of-options` before such values; a blame revision like that is refused).
 

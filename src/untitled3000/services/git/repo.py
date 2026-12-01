@@ -314,6 +314,12 @@ class GitRepo:
         out = await self.git(*args)
         return parse_diff(out.stdout)
 
+    async def diff_is_current(self, fd: FileDiff, *, staged: bool = False) -> bool:
+        """``fd`` (a diff of one file shown earlier) is still what :meth:`diff` gives for
+        that file: its hunks can be staged / unstaged / discarded as shown."""
+        now = await self.diff(fd.path, staged=staged)
+        return bool(now) and now[0].hunks == fd.hunks
+
     # ------------------------------------------------------------------ staging
 
     async def stage(self, paths: Paths = None) -> None:
