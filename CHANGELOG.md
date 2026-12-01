@@ -32,6 +32,9 @@ minor versions may still change settings, commands and the plugin API.
   trusted folder) turns it off.
 
 ### Changed
+- **The window title starts with the project's folder name** (`tutor: <file> — Untitled
+  3000`; before: `<file> — Untitled 3000`), so the window of a project shows which project
+  it is also while a file from outside the project is active.
 - **One editor at a time** (behaviour change): starting the editor while it is already
   running (`u3k .`, double-clicking a file, the Start menu) no longer opens a second window —
   the files and folders open in the running editor (a folder becomes its project, the

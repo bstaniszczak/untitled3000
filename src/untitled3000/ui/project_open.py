@@ -101,7 +101,7 @@ class ProjectOpener:
         frame.panes.pane("files").Caption(display_name(root))
         frame.files_pane.set_loading(display_name(root))
         frame.panes.update()
-        frame.SetTitle(f"{display_name(root)} — Untitled 3000")
+        frame._update_title(frame.active_view())
         self._generation += 1
         gen = self._generation
         app = frame.app

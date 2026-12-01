@@ -34,6 +34,7 @@ from untitled3000.core.keymap import Keymap, KeyResolver, format_keys, shortcut
 from untitled3000.core.paths import display_name, normalize_path, path_key
 from untitled3000.core.pending_opens import OpenRequest, PendingOpens, merge
 from untitled3000.core.plugin_manifest import order_menus
+from untitled3000.core.project import window_title
 from untitled3000.core.reload import (
     COARSE_MTIME_NS,
     LineMap,
@@ -913,7 +914,7 @@ class MainFrame(wx.Frame):
         self.project_root = None
         self.app.settings_loader.set_project_file(None)
         self.app.settings_problems.project_changed()
-        self.SetTitle("Untitled 3000")
+        self._update_title(self.active_view())
         self.git.project_changed()
         self.debug.project_changed()
         self.app.prune_indexes()  # unless the project stays parked or open elsewhere
@@ -965,11 +966,10 @@ class MainFrame(wx.Frame):
         if root is not None:
             self.app.recent_projects.add(root)
             self.opener.resume_settings(root)  # cached layer now, re-read in the background
-            self.SetTitle(f"{display_name(root)} — Untitled 3000")
         else:
             self.app.settings_loader.set_project_file(None)
             self.app.settings_problems.project_changed()
-            self.SetTitle("Untitled 3000")
+        self._update_title(self.active_view())
         if ws.sidebar is not None:
             self.sidebar = ws.sidebar
             ws.sidebar.Show()
@@ -1820,10 +1820,10 @@ class MainFrame(wx.Frame):
 
     def _update_title(self, view: EditorView | None) -> None:
         if view is None:
-            self.SetTitle("Untitled 3000")
+            self.SetTitle(window_title(self.project_root))
             return
         where = str(view.buffer.path) if view.buffer.path else view.buffer.display_name
-        self.SetTitle(f"{where}{DIRTY_MARK if view.dirty else ''} — Untitled 3000")
+        self.SetTitle(window_title(self.project_root, where, dirty=view.dirty))
 
     def _on_view_dirty(self, view: EditorView) -> None:
         if view.dirty and getattr(view, "is_preview", False):

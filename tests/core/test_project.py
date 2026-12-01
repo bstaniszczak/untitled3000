@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from untitled3000.core.project import Project, RecentProjects
+from untitled3000.core.project import Project, RecentProjects, window_title
 from untitled3000.platform import IS_WINDOWS
 
 
@@ -169,3 +169,13 @@ def test_recent_projects_corrupt_file(tmp_path: Path) -> None:
     x = "C:/x" if sys.platform == "win32" else "/x"
     store.write_text(f'{{"projects": [1, "", null, "{x}"]}}', encoding="utf-8")
     assert RecentProjects(store).load().items() == [Path(x)]
+
+
+def test_window_title_starts_with_the_project_folder_name(tmp_path: Path) -> None:
+    root = tmp_path / "tutor"
+    file = str(root / "app" / "main.py")
+    assert window_title(root, file) == f"tutor: {file} — Untitled 3000"
+    assert window_title(root, file, dirty=True) == f"tutor: {file} ● — Untitled 3000"
+    assert window_title(root) == "tutor — Untitled 3000"
+    assert window_title(None, "untitled-1") == "untitled-1 — Untitled 3000"
+    assert window_title(None) == "Untitled 3000"
