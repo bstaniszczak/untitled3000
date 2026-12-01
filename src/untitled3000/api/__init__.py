@@ -44,6 +44,14 @@ the events ``text_changed`` / ``caret_moved`` (:attr:`Event.pos`) and tab groups
 (:meth:`Window.groups`, :meth:`Window.focus_group`, :class:`TabGroup`). A plugin
 that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
 :data:`VERSION`) before using them.
+
+1.3.0 host services: writing your own settings (:meth:`Settings.set`,
+:meth:`Settings.unset`), native file dialogs (:meth:`Window.save_file_dialog`,
+:meth:`Window.open_file_dialog`, :class:`Pending`), a view's window and project
+(:attr:`View.window`, :attr:`View.project_root`), persistent storage
+(:attr:`PluginContext.storage`, :attr:`PluginContext.project_storage`, :class:`Storage`),
+a backend's paths (:meth:`Backend.local_path`, :meth:`Backend.remote_path`) and large
+binary data from a page (``u3k.postBlob`` → :meth:`WebSurface.on_blob`).
 """
 
 from __future__ import annotations
@@ -71,6 +79,9 @@ from .diagnostics import Diagnostic, DiagnosticCollection, DiagnosticSeverity
 
 # -- API 1.2: groups
 from .groups import GroupDirection, TabGroup
+
+# -- API 1.3: host services
+from .host import MAX_STORAGE_BYTES, FileFilter, Pending, SettingScope, Storage
 
 # -- API 1.3: margin and region markers
 from .markers import MARGIN_ICONS, MarginIcon, MarginMarker, RegionMarker, RegionStyle
@@ -101,13 +112,22 @@ from .secrets import Secrets, SecretsError
 from .watching import MAX_WATCHES, FileEvent, FileEventKind
 
 # -- API 1.2: web
-from .web import MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PanePlacement, WebDialog, WebSurface
+from .web import (
+    MAX_BLOB_BYTES,
+    MAX_MESSAGE_BYTES,
+    MAX_STATE_BYTES,
+    PanePlacement,
+    WebDialog,
+    WebSurface,
+)
 
 __all__ = [
     "EVENTS",
     "MARGIN_ICONS",
+    "MAX_BLOB_BYTES",
     "MAX_MESSAGE_BYTES",
     "MAX_STATE_BYTES",
+    "MAX_STORAGE_BYTES",
     "MAX_WATCHES",
     "VERSION",
     "Backend",
@@ -131,6 +151,7 @@ __all__ = [
     "Events",
     "FileEvent",
     "FileEventKind",
+    "FileFilter",
     "GroupDirection",
     "HighlightStyle",
     "Hover",
@@ -140,6 +161,7 @@ __all__ = [
     "MarginIcon",
     "MarginMarker",
     "PanePlacement",
+    "Pending",
     "PluginContext",
     "PreviewCondition",
     "PreviewFactory",
@@ -159,8 +181,10 @@ __all__ = [
     "ScrollAt",
     "Secrets",
     "SecretsError",
+    "SettingScope",
     "Settings",
     "StatusField",
+    "Storage",
     "Subscriptions",
     "TabGroup",
     "TabToolbar",
@@ -542,6 +566,21 @@ class View(abc.ABC):
           uninstalled. Read it when your plugin starts or a tab opens (``file_opened``,
           ``view_activated``) — a restored tab has it before those events."""
 
+    # -- API 1.3: the view's window and project
+    @property
+    @abc.abstractmethod
+    def window(self) -> Window | None:
+        """The editor window the tab is in (None while it is being closed). Added in API
+        1.3.0."""
+
+    @property
+    @abc.abstractmethod
+    def project_root(self) -> Path | None:
+        """The folder of the project the tab belongs to (None: a window without a project)
+        — where tools look for their configuration. A tab of a project that is not shown
+        right now (the window switched to another project and keeps this one ready) has
+        its own project's folder, not the window's current one. Added in API 1.3.0."""
+
     # -- API 1.3: margin and region markers
     @abc.abstractmethod
     def set_margin_markers(self, key: str, markers: Mapping[int, MarginMarker]) -> None:
@@ -700,6 +739,45 @@ class Window(abc.ABC):
         * A bad direction raises ``ValueError``, a target of another type ``TypeError``.
         * The active group itself: True (the focus goes into its tab)."""
 
+    # -- API 1.3: file dialogs
+    @abc.abstractmethod
+    def save_file_dialog(
+        self,
+        *,
+        title: str = "Save As",
+        default_path: str | Path | None = None,
+        filters: Sequence[FileFilter] | None = None,
+    ) -> Pending[Path | None]:
+        """Ask the user where to save a file — the system's **Save** dialog over this window
+        — and return at once; the result is a :class:`Pending`: the chosen path, or None
+        when the user cancelled (or the plugin stopped). The dialog asks before replacing
+        an existing file; nothing is written — that is up to you. Added in API 1.3.0.
+
+        * ``default_path``: where it starts — a file (its folder opens with its name filled
+          in) or a folder; relative to the window's project folder (else the home folder),
+          which is also the start without one. In a project inside WSL a Linux path
+          (``/home/me/out.step``) is that distribution's.
+        * ``filters``: ``[("STEP", "*.step;*.stp"), ("All files", "*")]`` (:data:`FileFilter`;
+          the first is chosen; none = every file). A name typed without an extension gets
+          the chosen filter's when it has a single ``*.<ext>`` pattern.
+        * The dialog opens once your code has returned to the editor (never inside your
+          call), modal to this window — or to a plugin dialog open over it.
+        * Bad arguments raise ``TypeError`` / ``ValueError`` at once."""
+
+    @abc.abstractmethod
+    def open_file_dialog(
+        self,
+        *,
+        title: str = "Open",
+        default_path: str | Path | None = None,
+        filters: Sequence[FileFilter] | None = None,
+        multiple: bool = False,
+    ) -> Pending[Path | list[Path] | None]:
+        """Ask the user for an existing file — the system's **Open** dialog — like
+        :meth:`save_file_dialog`. The result: the path, a list of paths with
+        ``multiple=True`` (one or more), or None when the user cancelled. Added in API
+        1.3.0."""
+
 
 class Commands(abc.ABC):
     @abc.abstractmethod
@@ -735,6 +813,42 @@ class Settings(abc.ABC):
     def get_own(self, key: str, default: Any = None) -> Any:
         """One of your plugin's settings (``"<plugin name>.<key>"``); defaults come from
         ``contributes.settings`` in the manifest."""
+
+    # -- API 1.3: writing your own settings
+    @abc.abstractmethod
+    def set(self, key: str, value: Any, *, scope: SettingScope = "user") -> Pending[None]:
+        """Write one of **your plugin's settings** (``key`` = ``"<plugin name>.<name>"``, the
+        full key as :meth:`get` takes it, or — without a dot — the short one as
+        :meth:`get_own` takes it: ``"connections"`` = ``"<plugin name>.connections"``)
+        into the user settings file (``scope="user"``)
+        or into the active project's ``.untitled/project.json`` (``"project"``, its
+        ``"settings"`` object — created when missing). Added in API 1.3.0.
+
+        * The file is edited in place: its comments, layout and every other setting stay as
+          they are; an existing value of the key is replaced (also a dotted spelling such
+          as ``"sql_client.last": …``), a new one goes into your namespace's object. Long
+          objects / lists are written over several lines.
+        * It is written in the background; the change then takes effect like a save of the
+          file by the user: ``settings_changed`` fires, :meth:`get` returns the new value
+          (when no layer above hides it — a project value hides a user one). The returned
+          :class:`Pending` is done then (``None``), or failed: the file is not valid JSONC
+          (the user is editing it — fix it first), it cannot be written (``OSError``).
+          Writes to one file happen in the order they were made. A tab with the file and
+          unsaved changes gets the editor's usual "changed on disk" question.
+        * ``key`` outside your namespace (``"editor.font_size"``, another plugin's) or with
+          other characters than letters, digits, ``_`` and ``-`` between the dots raises
+          ``ValueError``; a value that is not JSON data (or over 256 KB as JSON)
+          ``TypeError`` / ``ValueError``; ``scope="project"`` without a project
+          ``ValueError`` — all at once, before anything is written.
+        * For what the user chooses and edits; keep other data in :attr:`PluginContext.storage`
+          and secrets in :attr:`PluginContext.secrets`."""
+
+    @abc.abstractmethod
+    def unset(self, key: str, *, scope: SettingScope = "user") -> Pending[None]:
+        """Remove one of your plugin's settings from the user settings file or the project's
+        ``project.json`` (every spelling of the key there, with its trailing comment), like
+        :meth:`set`; the default (``contributes.settings``) applies again. Nothing there:
+        the file is left alone. Added in API 1.3.0."""
 
 
 class Events(abc.ABC):
@@ -1227,6 +1341,27 @@ class PluginContext(abc.ABC):
         * ``toolbar_id`` unique among your toolbars; bad items raise ``TypeError`` /
           ``ValueError``.
         """
+
+    # -- API 1.3: storage
+    @property
+    @abc.abstractmethod
+    def storage(self) -> Storage:
+        """Your plugin's **global storage**: JSON values by key that survive restarts and
+        plugin updates (``ctx.storage.set("recent", [...])``). See :class:`Storage`; added in
+        API 1.3.0."""
+
+    @property
+    @abc.abstractmethod
+    def project_storage(self) -> Storage | None:
+        """Your plugin's **storage for the active window's project** (None without a
+        project), kept with the editor's per-project state — never in the project folder.
+        Another project's: :meth:`project_storage_for`. Added in API 1.3.0."""
+
+    @abc.abstractmethod
+    def project_storage_for(self, project_root: Path) -> Storage:
+        """Your plugin's storage for the project at ``project_root`` (e.g.
+        :attr:`View.project_root`, :attr:`WillSave.project_root`) — the same object for
+        every spelling of the folder. Added in API 1.3.0."""
 
     # -- API 1.3: diagnostics
     @abc.abstractmethod

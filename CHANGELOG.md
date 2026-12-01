@@ -94,7 +94,56 @@ minor versions may still change settings, commands and the plugin API.
     above / below, a rule above).
   - Markers and regions follow edits; `View.clear_decorations(key)` removes them too.
     Invalid arguments raise `TypeError` / `ValueError`.
-
+- **Plugins keep their own data and may write their own settings**: what a plugin remembers
+  (recent items, choices) survives restarts and updates and is deleted when you uninstall
+  it — kept in the editor's data folder, never in your projects. A plugin may write the
+  settings under its own name into your user settings or the project's `project.json`;
+  your comments and layout stay
+  ([Plugins](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#settings)).
+- **Plugin API 1.3.0 — host services** (additive; new module `api/host.py`, re-exported;
+  `api.VERSION` is bumped with the release):
+  - `Settings.set(key: str, value: Any, *, scope: SettingScope = "user") -> Pending[None]`
+    and `Settings.unset(key: str, *, scope: SettingScope = "user") -> Pending[None]` —
+    the plugin's own keys only (`"<plugin>.<name>"`, or short without a dot as for
+    `get_own`; letters, digits, `_`, `-`), written
+    into the user settings file or the active project's `.untitled/project.json`
+    (`"settings"`, created when missing) in place, keeping comments and layout (every
+    spelling of the key replaced / removed; long objects / lists over several lines); in
+    the background, in order per file; the `Pending` is done once `get` sees the value
+    (`settings_changed` fires). At once: `ValueError` (another namespace, bad key,
+    `scope="project"` without a project, a value over 256 KB), `TypeError` (not JSON data);
+    later: the `Pending` fails (`JsoncError`: the file is broken; `OSError`).
+    `SettingScope = Literal["user", "project"]`.
+  - `Window.save_file_dialog(*, title: str = "Save As", default_path: str | Path | None =
+    None, filters: Sequence[FileFilter] | None = None) -> Pending[Path | None]` and
+    `Window.open_file_dialog(*, title: str = "Open", default_path=None, filters=None,
+    multiple: bool = False) -> Pending[Path | list[Path] | None]` — the native dialog,
+    opened after the call returned, modal to the window (or a plugin dialog over it);
+    `default_path` relative to the project folder (a Linux path in a WSL project is the
+    distribution's); `FileFilter = tuple[str, str | Sequence[str]]` (`("STEP",
+    "*.step;*.stp")`); None = cancelled.
+  - `Pending[T]` (abstract): `done`, `result()`, `then(fn, on_error=None)` (GUI thread;
+    never after the plugin stopped), `future() -> concurrent.futures.Future[T]`,
+    awaitable.
+  - `View.window -> Window | None`, `View.project_root -> Path | None` (also for a tab of a
+    project the window keeps ready in the background).
+  - `PluginContext.storage -> Storage`, `PluginContext.project_storage -> Storage | None`
+    (the active window's project), `PluginContext.project_storage_for(project_root: Path)
+    -> Storage`; `Storage`: `get(key, default=None)`, `set(key, value)`, `delete(key) ->
+    bool`, `keys() -> list[str]` — JSON values, keys of 1 to 256 characters, at most
+    `MAX_STORAGE_BYTES` (1 MiB) per store; read once, written atomically in the
+    background; `<data>/plugin-storage/<plugin>.json` and
+    `<data>/sessions/<project>/plugin-storage/<plugin>.json`; deleted on uninstall.
+  - `Backend.local_path(remote: str) -> Path | None` and `Backend.remote_path(local: Path |
+    str) -> str | None` — the backend's paths ↔ the editor's: identity on this machine,
+    `\\wsl.localhost\<distro>\…` ↔ Linux paths (drives ↔ `/mnt/<letter>`) in WSL, the bind
+    mounts of a Docker service; relative paths against the backend's working directory;
+    None without a counterpart, or for an `env="project"` backend before its first
+    request / notification (known by state `"ready"`).
+  - `WebSurface.on_blob(handler: Callable[[str, bytes], None]) -> Disposable` with
+    `u3k.postBlob(name, blob) -> Promise` in the page (a `Blob`, `ArrayBuffer` or typed
+    array up to `MAX_BLOB_BYTES` = 64 MiB, sent in 1 MiB chunks over the bridge; the page
+    message type `blob`); the CSP is unchanged.
 
 ### Changed
 - Plugin API: `WebSurface.visible` is now false for a pane whose window is minimised or

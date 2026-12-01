@@ -71,7 +71,9 @@ if TYPE_CHECKING:
     from untitled3000.api import SaveReason
     from untitled3000.core.save_participants import SaveLimits
     from untitled3000.core.watch import WatchEvent
+    from untitled3000.services.plugin_storage import PluginStorages
     from untitled3000.services.secrets import SecretService
+    from untitled3000.services.settings_writer import SettingsWriter
     from untitled3000.ui.app import Application
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
@@ -161,6 +163,8 @@ class PluginHost:
         self._secrets: SecretService | None = None
         self._resume: set[str] = set()  # were running before their environment went missing
         self._providers: ProviderRegistry | None = None  # hover / definition (API 1.2.0)
+        self._storages: PluginStorages | None = None  # ctx.storage (API 1.3.0)
+        self._settings_writer: SettingsWriter | None = None  # ctx.settings.set (API 1.3.0)
         self._diagnostics: PluginDiagnostics | None = None  # ctx.diagnostics (API 1.3.0)
         self._watches: PluginWatches | None = None  # ctx.watch (API 1.3.0)
         from untitled3000.ui.plugins.plugin_ui import PluginUI
@@ -233,6 +237,29 @@ class PluginHost:
             self._secrets = make_service(self)
         return self._secrets
 
+    @property
+    def storages(self) -> PluginStorages:
+        """The plugins' persistent storage (``ctx.storage``, API 1.3.0; created on first
+        use): files in the data folder, written in the background."""
+        if self._storages is None:
+            from untitled3000.services.plugin_storage import PluginStorages
+
+            app = self.app
+            self._storages = PluginStorages(
+                app.paths.data_dir, app.paths.sessions_dir, submit=app.runtime.run_blocking
+            )
+        return self._storages
+
+    @property
+    def settings_writer(self) -> SettingsWriter:
+        """Writes plugins' settings into the settings files (``ctx.settings.set``, API
+        1.3.0; created on first use)."""
+        if self._settings_writer is None:
+            from untitled3000.services.settings_writer import SettingsWriter
+
+            self._settings_writer = SettingsWriter(self.app.runtime)
+        return self._settings_writer
+
     # == startup =================================================================================
     def start(self, *, defer: bool = True) -> None:
         """Discover plugins and register their contributions; ``on_startup`` plugins are
@@ -296,6 +323,8 @@ class PluginHost:
             self._backends.shutdown()  # their processes are gone before the loop stops
         if self._watches is not None:
             self._watches.close()
+        if self._storages is not None:
+            self._storages.flush()  # the last changes reach the disk before the loop stops
         for d in self._bus:
             d.dispose()
         self._bus = []
@@ -1092,6 +1121,7 @@ class PluginHost:
         self.store.remove(name)
         self.store.save()
         self.forget_view_state(name)
+        self.storages.remove_plugin(name)  # ctx.storage / ctx.project_storage (API 1.3.0)
         self.log.write(name, "info", "uninstalled")
 
     # == per-tab state (View.set_state, API 1.2.0) ===============================================

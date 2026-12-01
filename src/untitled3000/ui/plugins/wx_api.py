@@ -325,6 +325,35 @@ class WxView(api.View):
         if not self._rt.stopped:
             buffer.plugin_state = states
 
+    # -- API 1.3: the view's window and project
+    @property
+    def window(self) -> api.Window | None:
+        found = _place_of(self._rt.host.app, self.editor)
+        return WxWindow(found[0], self._rt) if found is not None else None
+
+    @property
+    def project_root(self) -> Path | None:
+        found = _place_of(self._rt.host.app, self.editor)
+        return found[1] if found is not None else None
+
+
+def _place_of(app: Any, ed: EditorView) -> tuple[MainFrame, Path | None] | None:
+    """The window ``ed`` is in and its project's folder — the shown project's, or that of
+    the parked (warm) project the tab belongs to."""
+    for frame in list(app.windows):
+        if not frame:
+            continue
+        if any(v is ed for v in frame.views()):
+            return frame, frame.project_root
+        manager = getattr(frame, "workspace", None)
+        for ws in list(manager.warm.values()) if manager is not None else ():
+            nb = ws.notebook
+            if nb and any(
+                getattr(nb.GetPage(i), "view", None) is ed for i in range(nb.GetPageCount())
+            ):
+                return frame, ws.root
+    return None
+
 
 # -- window ----------------------------------------------------------------------------------
 class WxWindow(api.Window):
@@ -480,6 +509,40 @@ class WxWindow(api.Window):
             raise ValueError(f"unknown direction {target!r} (one of {', '.join(DIRECTIONS)})")
         return focus_group(self.frame, target)
 
+    # -- API 1.3: file dialogs
+    def save_file_dialog(
+        self,
+        *,
+        title: str = "Save As",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+    ) -> api.Pending[Path | None]:
+        from untitled3000.ui.plugins.host_services import file_dialog
+
+        return file_dialog(
+            self._rt, self.frame, "save", title=title, default_path=default_path, filters=filters
+        )
+
+    def open_file_dialog(
+        self,
+        *,
+        title: str = "Open",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+        multiple: bool = False,
+    ) -> api.Pending[Path | list[Path] | None]:
+        from untitled3000.ui.plugins.host_services import file_dialog
+
+        return file_dialog(
+            self._rt,
+            self.frame,
+            "open",
+            title=title,
+            default_path=default_path,
+            filters=filters,
+            multiple=multiple,
+        )
+
 
 # -- the rest of the context -----------------------------------------------------------------
 class _Commands(api.Commands):
@@ -538,6 +601,17 @@ class _Settings(api.Settings):
 
     def get_own(self, key: str, default: Any = None) -> Any:
         return self._rt.host.app.settings.get(f"{self._rt.name}.{key}", default)
+
+    # -- API 1.3: writing
+    def set(self, key: str, value: Any, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        from untitled3000.ui.plugins.host_services import write_setting
+
+        return write_setting(self._rt, key, value, scope=scope, remove=False)
+
+    def unset(self, key: str, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        from untitled3000.ui.plugins.host_services import write_setting
+
+        return write_setting(self._rt, key, None, scope=scope, remove=True)
 
 
 class _Logger(api.Logger):
@@ -1033,6 +1107,22 @@ class PluginRuntime(api.PluginContext):
 
             self._secrets = for_runtime(self)  # made on first use
         return self._secrets
+
+    # -- API 1.3: storage
+    @property
+    def storage(self) -> api.Storage:
+        return self.host.storages.global_store(self.name)
+
+    @property
+    def project_storage(self) -> api.Storage | None:
+        frame = self.host.app.active_window()
+        root = frame.project_root if frame is not None else None
+        return self.host.storages.project_store(self.name, root) if root is not None else None
+
+    def project_storage_for(self, project_root: Path) -> api.Storage:
+        if not isinstance(project_root, str | Path):
+            raise TypeError(f"project_root must be a Path, not {type(project_root).__name__}")
+        return self.host.storages.project_store(self.name, Path(project_root))
 
     # -- editor side -------------------------------------------------------------------------
     def add_site_packages(self, info: EnvInfo) -> None:

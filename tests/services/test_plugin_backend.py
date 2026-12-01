@@ -165,6 +165,18 @@ def test_lazy_start_echo_and_ready_info(runtime: AsyncRuntime, make: Factory) ->
     assert run(runtime, b.request("calls_so_far")) == 1  # the same process
 
 
+def test_paths_of_a_local_backend(runtime: AsyncRuntime, make: Factory) -> None:
+    b = make(cwd=FIXTURE)
+    assert b.local_path("x.py") is None and b.remote_path(FIXTURE) is None  # not started
+    run(runtime, b.request("echo", 1))
+    assert b.local_path("backend/server.py") == FIXTURE / "backend" / "server.py"
+    assert b.local_path(str(FIXTURE / "a" / ".." / "b.py")) == FIXTURE / "b.py"
+    assert b.remote_path(FIXTURE / "b.py") == str(FIXTURE / "b.py")
+    assert b.local_path("") is None
+    with pytest.raises(TypeError):
+        b.local_path(FIXTURE)  # type: ignore[arg-type]
+
+
 def test_request_from_another_loop(runtime: AsyncRuntime, make: Factory) -> None:
     b = make()
     assert asyncio.run(b.request("echo", [1, 2])) == [1, 2]

@@ -1,0 +1,129 @@
+"""Plugins' storage (``services/plugin_storage.py``, Plugin API 1.3.0) without windows: read
+once, writes in the background (coalesced, never overtaking), atomic files, removal on
+uninstall."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import json
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from untitled3000.core.async_bridge import AsyncRuntime
+from untitled3000.core.plugin_host import MAX_STORAGE_BYTES
+from untitled3000.services.plugin_storage import PluginStorages, PluginStore
+
+
+class Later:
+    """A ``submit`` that runs the jobs when the test says so."""
+
+    def __init__(self) -> None:
+        self.jobs: list[tuple[Callable[[], None], concurrent.futures.Future[None]]] = []
+
+    def __call__(self, fn: Callable[[], None]) -> concurrent.futures.Future[None]:
+        fut: concurrent.futures.Future[None] = concurrent.futures.Future()
+        self.jobs.append((fn, fut))
+        return fut
+
+    def run(self) -> None:
+        while self.jobs:
+            fn, fut = self.jobs.pop(0)
+            fn()
+            fut.set_result(None)
+
+
+def _items(file: Path) -> dict[str, object]:
+    return json.loads(file.read_text(encoding="utf-8"))["items"]
+
+
+def test_store_reads_once_and_writes_the_newest_once(tmp_path: Path) -> None:
+    file = tmp_path / "s" / "p.json"
+    file.parent.mkdir()
+    file.write_text('{"version":1,"items":{"a":1}}', encoding="utf-8")
+    later = Later()
+    store = PluginStore(file, submit=later)
+    assert store.get("a") == 1
+    file.write_text('{"version":1,"items":{"a":99}}', encoding="utf-8")
+    assert store.get("a") == 1  # kept in memory
+    store.set("b", [1])
+    store.set("c", {"x": None})
+    assert store.delete("a")
+    assert len(later.jobs) == 1  # one write in flight for three changes
+    later.run()
+    assert _items(file) == {"b": [1], "c": {"x": None}}
+    assert not list(file.parent.glob("*.u3k-tmp"))
+
+
+def test_store_limits_and_copies(tmp_path: Path) -> None:
+    store = PluginStore(tmp_path / "p.json")
+    with pytest.raises(TypeError):
+        store.set(1, "x")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        store.set("", "x")
+    with pytest.raises(TypeError):
+        store.set("x", float("nan"))
+    store.set("a", "x" * (MAX_STORAGE_BYTES // 2))
+    with pytest.raises(ValueError):
+        store.set("b", "y" * (MAX_STORAGE_BYTES // 2))  # together too large: nothing changes
+    assert store.keys() == ["a"]
+    value = {"list": [1]}
+    store.set("v", value)
+    value["list"].append(2)
+    assert store.get("v") == {"list": [1]}
+
+
+def test_corrupt_file_is_kept_aside(tmp_path: Path) -> None:
+    file = tmp_path / "p.json"
+    file.write_text("{not json", encoding="utf-8")
+    store = PluginStore(file)
+    assert store.keys() == []
+    assert (tmp_path / "p.json.bak").read_text(encoding="utf-8") == "{not json"
+    store.set("a", 1)
+    assert _items(file) == {"a": 1}
+
+
+def test_writes_from_threads_never_lose_the_last_change(tmp_path: Path) -> None:
+    rt = AsyncRuntime().start()
+    try:
+        file = tmp_path / "p.json"
+        store = PluginStore(file, submit=rt.run_blocking)
+        threads = [
+            threading.Thread(target=lambda i=i: [store.set(f"k{i}", n) for n in range(50)])
+            for i in range(4)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        store.flush(10)
+        store.flush(10)
+        assert _items(file) == {f"k{i}": 49 for i in range(4)}
+    finally:
+        rt.shutdown()
+
+
+def test_storages_share_stores_and_remove_a_plugin(tmp_path: Path) -> None:
+    data, sessions = tmp_path / "data", tmp_path / "data" / "sessions"
+    storages = PluginStorages(data, sessions)
+    a = storages.global_store("demo")
+    assert storages.global_store("demo") is a
+    root = tmp_path / "proj"
+    p = storages.project_store("demo", root)
+    assert storages.project_store("demo", tmp_path / "proj" / ".") is p
+    other = storages.global_store("other")
+    a.set("x", 1)
+    p.set("y", 2)
+    other.set("z", 3)
+    assert storages.global_file("demo").is_file()
+    assert storages.project_file("demo", root).is_file()
+    assert storages.project_file("demo", root).parent.parent.parent == sessions
+    storages.remove_plugin("demo").result(5)
+    assert not storages.global_file("demo").exists()
+    assert not storages.project_file("demo", root).exists()
+    assert storages.global_file("other").is_file()
+    a.set("x", 2)  # a removed store writes nothing any more
+    assert not storages.global_file("demo").exists()
+    assert storages.global_store("demo") is not a
