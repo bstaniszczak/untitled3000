@@ -199,6 +199,11 @@ minor versions may still change settings, commands and the plugin API.
 - **A file name with `İ` (Turkish dotted capital I) no longer breaks fuzzy matching.**
   One such file in the project made Goto Anything, the command palette, the completion
   filter and symbol search fail with an error.
+- **One bad line in a `.gitignore` no longer empties the Files pane and Goto Anything.**
+  A line git cannot use (a lone `!`, a Windows-style `bin\`, a reversed range `[z-a]`) in a
+  `.gitignore`, `.ignore`, `.rgignore`, `.git/info/exclude` or the project's `"exclude"`
+  made every file listing of the project fail; such a line is now skipped (as git does)
+  and named once in the log.
 
 ## [0.5.0] - 2026-12-01
 
