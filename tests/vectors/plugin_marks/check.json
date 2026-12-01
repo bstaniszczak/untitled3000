@@ -1,0 +1,699 @@
+{
+  "description": "check_collection_name / check_color / check_diagnostic / check_margin_marker / check_region_marker: a plugin's arguments validated and normalised. kind 'name' / 'color' return the value, the others the record's fields (severity as the LSP number: 1 error, 2 warning, 3 info, 4 hint; region as [begin, end] character offsets, sorted; a margin marker's text is the icon's character for an icon; lines 0-based). Errors: {\"error\": \"type\"} (a wrong type) or {\"error\": \"value\"} (a wrong value).",
+  "cases": [
+    {
+      "id": "name_plain",
+      "input": {
+        "kind": "name",
+        "args": {
+          "name": "pylint"
+        }
+      },
+      "expected": "pylint"
+    },
+    {
+      "id": "name_dots_dashes",
+      "input": {
+        "kind": "name",
+        "args": {
+          "name": "my.lint-2"
+        }
+      },
+      "expected": "my.lint-2"
+    },
+    {
+      "id": "name_empty",
+      "input": {
+        "kind": "name",
+        "args": {
+          "name": ""
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "name_space",
+      "input": {
+        "kind": "name",
+        "args": {
+          "name": "a b"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "name_leading_dot",
+      "input": {
+        "kind": "name",
+        "args": {
+          "name": ".x"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "name_not_str",
+      "input": {
+        "kind": "name",
+        "args": {
+          "name": 3
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "color_short",
+      "input": {
+        "kind": "color",
+        "args": {
+          "color": "#ABC"
+        }
+      },
+      "expected": "#aabbcc"
+    },
+    {
+      "id": "color_long",
+      "input": {
+        "kind": "color",
+        "args": {
+          "color": "#E5c07b"
+        }
+      },
+      "expected": "#e5c07b"
+    },
+    {
+      "id": "color_none",
+      "input": {
+        "kind": "color",
+        "args": {
+          "color": null
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "color_name",
+      "input": {
+        "kind": "color",
+        "args": {
+          "color": "red"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "color_not_str",
+      "input": {
+        "kind": "color",
+        "args": {
+          "color": 5
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "diag_line",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "severity": "warning",
+          "line": 3
+        }
+      },
+      "expected": {
+        "message": "m",
+        "severity": 2,
+        "region": null,
+        "line": 3,
+        "source": null,
+        "code": null
+      }
+    },
+    {
+      "id": "diag_region_sorted",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "region": [
+            5,
+            2
+          ]
+        }
+      },
+      "expected": {
+        "message": "m",
+        "severity": 1,
+        "region": [
+          2,
+          5
+        ],
+        "line": null,
+        "source": null,
+        "code": null
+      }
+    },
+    {
+      "id": "diag_all_fields",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "severity": "hint",
+          "region": [
+            0,
+            0
+          ],
+          "source": "sql",
+          "code": 42
+        }
+      },
+      "expected": {
+        "message": "m",
+        "severity": 4,
+        "region": [
+          0,
+          0
+        ],
+        "line": null,
+        "source": "sql",
+        "code": 42
+      }
+    },
+    {
+      "id": "diag_code_str",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "severity": "info",
+          "line": 0,
+          "code": "E1"
+        }
+      },
+      "expected": {
+        "message": "m",
+        "severity": 3,
+        "region": null,
+        "line": 0,
+        "source": null,
+        "code": "E1"
+      }
+    },
+    {
+      "id": "diag_both",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "region": [
+            0,
+            1
+          ],
+          "line": 0
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "diag_neither",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "diag_bad_severity",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "severity": "fatal",
+          "line": 0
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "diag_severity_not_str",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "severity": 1,
+          "line": 0
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "diag_message_not_str",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": 1,
+          "line": 0
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "diag_code_bool",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "line": 0,
+          "code": true
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "diag_negative_line",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "line": -1
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "diag_bool_line",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "line": true
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "diag_negative_offset",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "region": [
+            -1,
+            2
+          ]
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "diag_source_not_str",
+      "input": {
+        "kind": "diagnostic",
+        "args": {
+          "message": "m",
+          "line": 0,
+          "source": 3
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "margin_text",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": "12"
+        }
+      },
+      "expected": {
+        "text": "12",
+        "color": null,
+        "tooltip": null,
+        "command": null,
+        "args": null
+      }
+    },
+    {
+      "id": "margin_icon",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "icon": "check",
+          "color": "#0F0",
+          "tooltip": "passed"
+        }
+      },
+      "expected": {
+        "text": "✓",
+        "color": "#00ff00",
+        "tooltip": "passed",
+        "command": null,
+        "args": null
+      }
+    },
+    {
+      "id": "margin_command",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": "*",
+          "command": "jupyter.run_cell",
+          "args": {
+            "cell": 2
+          }
+        }
+      },
+      "expected": {
+        "text": "*",
+        "color": null,
+        "tooltip": null,
+        "command": "jupyter.run_cell",
+        "args": {
+          "cell": 2
+        }
+      }
+    },
+    {
+      "id": "margin_text_too_long",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": "1234"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "margin_text_empty",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": ""
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "margin_text_blank",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": "  "
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "margin_text_control",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": "a\tb"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "margin_text_not_str",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": 5
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "margin_both",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": "1",
+          "icon": "dot"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "margin_neither",
+      "input": {
+        "kind": "margin",
+        "args": {}
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "margin_unknown_icon",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "icon": "skull"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "margin_icon_not_str",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "icon": 3
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "margin_args_without_command",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": "1",
+          "args": {
+            "a": 1
+          }
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "margin_args_not_dict",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": "1",
+          "command": "x.y",
+          "args": [
+            1
+          ]
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "margin_empty_command",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": "1",
+          "command": " "
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "margin_bad_color",
+      "input": {
+        "kind": "margin",
+        "args": {
+          "text": "1",
+          "color": "#12"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "region_band",
+      "input": {
+        "kind": "region",
+        "args": {
+          "start_line": 2,
+          "end_line": 5
+        }
+      },
+      "expected": {
+        "start": 2,
+        "end": 5,
+        "style": "band",
+        "color": null,
+        "label": null
+      }
+    },
+    {
+      "id": "region_box_colour",
+      "input": {
+        "kind": "region",
+        "args": {
+          "start_line": 0,
+          "end_line": 0,
+          "style": "box",
+          "color": "#123",
+          "label": "Cell 1"
+        }
+      },
+      "expected": {
+        "start": 0,
+        "end": 0,
+        "style": "box",
+        "color": "#112233",
+        "label": "Cell 1"
+      }
+    },
+    {
+      "id": "region_empty_label",
+      "input": {
+        "kind": "region",
+        "args": {
+          "start_line": 1,
+          "end_line": 2,
+          "label": ""
+        }
+      },
+      "expected": {
+        "start": 1,
+        "end": 2,
+        "style": "band",
+        "color": null,
+        "label": null
+      }
+    },
+    {
+      "id": "region_end_before_start",
+      "input": {
+        "kind": "region",
+        "args": {
+          "start_line": 5,
+          "end_line": 4
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "region_bad_style",
+      "input": {
+        "kind": "region",
+        "args": {
+          "start_line": 0,
+          "end_line": 1,
+          "style": "frame"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "region_negative",
+      "input": {
+        "kind": "region",
+        "args": {
+          "start_line": -1,
+          "end_line": 1
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "region_line_not_int",
+      "input": {
+        "kind": "region",
+        "args": {
+          "start_line": "1",
+          "end_line": 2
+        }
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "region_label_two_lines",
+      "input": {
+        "kind": "region",
+        "args": {
+          "start_line": 0,
+          "end_line": 1,
+          "label": "a\nb"
+        }
+      },
+      "expected": {
+        "error": "value"
+      }
+    }
+  ]
+}

@@ -1,0 +1,156 @@
+{
+  "description": "shift_line(m, edit) for each m of lines: a margin marker's 0-based line after an edit (null: dropped). edit: kind 'insert' = 'lines' line breaks inserted at (line, col); 'delete' = text deleted from (line, col) taking 'lines' line breaks with it. A marker stays with its line while its line break survives; text inserted at column 0 pushes the line down; a deleted line break drops the marker of that line (the next line's moves up) — what the editor's text control does with per-line data.",
+  "cases": [
+    {
+      "id": "insert_mid_line",
+      "input": {
+        "lines": [
+          4,
+          5,
+          6
+        ],
+        "edit": {
+          "kind": "insert",
+          "line": 5,
+          "col": 3,
+          "lines": 2
+        }
+      },
+      "expected": [
+        4,
+        5,
+        8
+      ]
+    },
+    {
+      "id": "insert_line_start",
+      "input": {
+        "lines": [
+          4,
+          5,
+          6
+        ],
+        "edit": {
+          "kind": "insert",
+          "line": 5,
+          "col": 0,
+          "lines": 1
+        }
+      },
+      "expected": [
+        4,
+        6,
+        7
+      ]
+    },
+    {
+      "id": "insert_no_break",
+      "input": {
+        "lines": [
+          5,
+          6
+        ],
+        "edit": {
+          "kind": "insert",
+          "line": 5,
+          "col": 0,
+          "lines": 0
+        }
+      },
+      "expected": [
+        5,
+        6
+      ]
+    },
+    {
+      "id": "join_lines",
+      "input": {
+        "lines": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "edit": {
+          "kind": "delete",
+          "line": 5,
+          "col": 3,
+          "lines": 1
+        }
+      },
+      "expected": [
+        4,
+        null,
+        5,
+        6
+      ]
+    },
+    {
+      "id": "delete_whole_line",
+      "input": {
+        "lines": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "edit": {
+          "kind": "delete",
+          "line": 5,
+          "col": 0,
+          "lines": 1
+        }
+      },
+      "expected": [
+        4,
+        null,
+        5,
+        6
+      ]
+    },
+    {
+      "id": "delete_several",
+      "input": {
+        "lines": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "edit": {
+          "kind": "delete",
+          "line": 2,
+          "col": 4,
+          "lines": 3
+        }
+      },
+      "expected": [
+        1,
+        null,
+        null,
+        null,
+        2,
+        3
+      ]
+    },
+    {
+      "id": "delete_in_line",
+      "input": {
+        "lines": [
+          5
+        ],
+        "edit": {
+          "kind": "delete",
+          "line": 5,
+          "col": 0,
+          "lines": 0
+        }
+      },
+      "expected": [
+        5
+      ]
+    }
+  ]
+}

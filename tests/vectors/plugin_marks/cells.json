@@ -1,0 +1,287 @@
+{
+  "description": "margin_cells(marks, regions, order): what the plugin gutter column shows per line, sorted by line. marks / regions belong to owners (a plugin and a key), shown in 'order'. text: the markers' texts one space apart; color: the first marker's colour (the line's colour); band: the colour of the first band / box region on the line ('' = the default colour, null = none; separators make no band); tooltip: the markers' tooltips, then the labels of the band / box regions starting on the line, one per line. A separator has no cells (its label is in its rule row).",
+  "cases": [
+    {
+      "id": "one_marker",
+      "input": {
+        "marks": [
+          {
+            "owner": "a/k",
+            "line": 3,
+            "text": "12",
+            "color": "#ff0000",
+            "tooltip": "Run 12"
+          }
+        ],
+        "regions": [],
+        "order": [
+          "a/k"
+        ]
+      },
+      "expected": [
+        {
+          "line": 3,
+          "text": "12",
+          "color": "#ff0000",
+          "band": null,
+          "tooltip": "Run 12"
+        }
+      ]
+    },
+    {
+      "id": "two_owners_one_line",
+      "input": {
+        "marks": [
+          {
+            "owner": "a/k1",
+            "line": 1,
+            "text": "1",
+            "color": null,
+            "tooltip": null
+          },
+          {
+            "owner": "b/k",
+            "line": 1,
+            "text": "✓",
+            "color": "#00ff00",
+            "tooltip": "ok"
+          }
+        ],
+        "regions": [],
+        "order": [
+          "a/k1",
+          "b/k"
+        ]
+      },
+      "expected": [
+        {
+          "line": 1,
+          "text": "1 ✓",
+          "color": null,
+          "band": null,
+          "tooltip": "ok"
+        }
+      ]
+    },
+    {
+      "id": "owner_order",
+      "input": {
+        "marks": [
+          {
+            "owner": "a/k1",
+            "line": 1,
+            "text": "1",
+            "color": null,
+            "tooltip": null
+          },
+          {
+            "owner": "b/k",
+            "line": 1,
+            "text": "✓",
+            "color": "#00ff00",
+            "tooltip": "ok"
+          }
+        ],
+        "regions": [],
+        "order": [
+          "b/k",
+          "a/k1"
+        ]
+      },
+      "expected": [
+        {
+          "line": 1,
+          "text": "✓ 1",
+          "color": "#00ff00",
+          "band": null,
+          "tooltip": "ok"
+        }
+      ]
+    },
+    {
+      "id": "band_with_marker",
+      "input": {
+        "marks": [
+          {
+            "owner": "a/k",
+            "line": 3,
+            "text": "5",
+            "color": null,
+            "tooltip": null
+          }
+        ],
+        "regions": [
+          {
+            "owner": "a/cells",
+            "start": 2,
+            "end": 3,
+            "style": "band",
+            "color": "#00ff00",
+            "label": "Cell 2"
+          }
+        ],
+        "order": [
+          "a/k",
+          "a/cells"
+        ]
+      },
+      "expected": [
+        {
+          "line": 2,
+          "text": "",
+          "color": null,
+          "band": "#00ff00",
+          "tooltip": "Cell 2"
+        },
+        {
+          "line": 3,
+          "text": "5",
+          "color": null,
+          "band": "#00ff00",
+          "tooltip": ""
+        }
+      ]
+    },
+    {
+      "id": "band_default_colour",
+      "input": {
+        "marks": [],
+        "regions": [
+          {
+            "owner": "a/k",
+            "start": 0,
+            "end": 1,
+            "style": "band",
+            "color": null,
+            "label": null
+          }
+        ],
+        "order": [
+          "a/k"
+        ]
+      },
+      "expected": [
+        {
+          "line": 0,
+          "text": "",
+          "color": null,
+          "band": "",
+          "tooltip": ""
+        },
+        {
+          "line": 1,
+          "text": "",
+          "color": null,
+          "band": "",
+          "tooltip": ""
+        }
+      ]
+    },
+    {
+      "id": "separator_no_cells",
+      "input": {
+        "marks": [],
+        "regions": [
+          {
+            "owner": "a/k",
+            "start": 4,
+            "end": 6,
+            "style": "separator",
+            "color": null,
+            "label": "Load"
+          }
+        ],
+        "order": [
+          "a/k"
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "box_is_a_band",
+      "input": {
+        "marks": [],
+        "regions": [
+          {
+            "owner": "a/k",
+            "start": 1,
+            "end": 1,
+            "style": "box",
+            "color": "#123456",
+            "label": null
+          }
+        ],
+        "order": [
+          "a/k"
+        ]
+      },
+      "expected": [
+        {
+          "line": 1,
+          "text": "",
+          "color": null,
+          "band": "#123456",
+          "tooltip": ""
+        }
+      ]
+    },
+    {
+      "id": "first_band_wins",
+      "input": {
+        "marks": [],
+        "regions": [
+          {
+            "owner": "a/k",
+            "start": 0,
+            "end": 2,
+            "style": "band",
+            "color": "#111111",
+            "label": null
+          },
+          {
+            "owner": "b/k",
+            "start": 1,
+            "end": 3,
+            "style": "band",
+            "color": "#222222",
+            "label": null
+          }
+        ],
+        "order": [
+          "a/k",
+          "b/k"
+        ]
+      },
+      "expected": [
+        {
+          "line": 0,
+          "text": "",
+          "color": null,
+          "band": "#111111",
+          "tooltip": ""
+        },
+        {
+          "line": 1,
+          "text": "",
+          "color": null,
+          "band": "#111111",
+          "tooltip": ""
+        },
+        {
+          "line": 2,
+          "text": "",
+          "color": null,
+          "band": "#111111",
+          "tooltip": ""
+        },
+        {
+          "line": 3,
+          "text": "",
+          "color": null,
+          "band": "#222222",
+          "tooltip": ""
+        }
+      ]
+    }
+  ]
+}
