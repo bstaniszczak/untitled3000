@@ -305,6 +305,16 @@ See the `debug` section in the [settings reference](reference/settings.md):
 `debug.lldb_python_dir`, `debug.gdb_path`; Docker: `debug.docker_port`,
 `debug.docker_start_timeout_s`, `debug.docker_after_stop`.
 
+## Sessions started by plugins
+
+A plugin may run a program under the debugger — e.g. a CAD plugin runs your model script
+to show what it builds. Such a session is an ordinary one: your breakpoints stop it, the
+Debug panes, stepping and the Debug Console work, the status bar names it, and
+*Debug: Stop* (Shift+F5) ends it. While it is stopped, the plugin may look at the
+program's values too (to show them its own way). One session runs per window: a plugin
+cannot start one while yours runs (it is told to wait), and a plugin's configuration never
+becomes the one F5 starts next.
+
 ## Not yet
 
 Debugging child processes (`multiprocessing`, Django's auto-reloader — hence

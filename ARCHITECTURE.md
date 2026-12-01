@@ -541,6 +541,15 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   (`core/plugin_backend.BackendPaths`: WSL, Docker bind mounts) and binary data from a
   page in chunks over the bridge (`u3k.postBlob`, `core/webview.BlobAssembler`). Pure
   rules: `core/plugin_host.py`; GUI glue: `ui/plugins/host_services.py`.
+- File watching (API 1.3.0, `ctx.watch`): no watcher of its own — named files are
+  `app.watcher` file watches (polled on remote paths), folders / globs its tree watches
+  with `moves=True` (shared OS watch per folder; remote folders unwatched), events
+  coalesced per debounce window (`core/plugin_watch.py`, `ui/plugins/watch.py`); the
+  editor's own saves are dropped (`FileWatcher.is_own_write`).
+- Debug sessions (API 1.3.0, `ctx.debug`): plugins start sessions in a window's debugger
+  (`DebugBridge.start_config`, shown in the Debug UI like the user's) and follow every
+  session through `DebugBridge.listeners` (`ui/plugins/debug.py`; pure rules
+  `core/plugin_debug.py`); requests go to the window's `DebugManager`.
 
 ### Plugin manager (designed 2026-11-28 — minimal, git as the mechanism, no marketplace)
 
