@@ -237,7 +237,7 @@ def test_delete_remote_path_needs_permanent_confirmation(
     (root / "d").mkdir(parents=True)
     (root / "d" / "x.txt").write_text("")
     _project(u3k, root)
-    monkeypatch.setattr(fileops, "classify_path", lambda p: "remote")
+    monkeypatch.setattr(fileops, "classify_path", lambda p, **_kw: "remote")
     answers.confirms = [True, False]  # first yes, the permanent-delete warning no
     assert u3k.run_command("sidebar.delete", {"path": str(root / "d")}, "context_menu")
     assert pump(lambda: len(answers.calls) == 2)

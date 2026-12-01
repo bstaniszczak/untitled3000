@@ -148,7 +148,8 @@ def test_a_named_folder_reports_everything_in_it() -> None:
 
 
 def test_editor_temp_files_never_match() -> None:
-    assert is_editor_temp(".app.py.u3k-tmp-1234")
+    assert is_editor_temp(".app.py.u3k-tmp-1234")  # before 0.6
+    assert is_editor_temp(".app.py.3f9a0c1d2e4b5a67.u3k-tmp")
     assert not is_editor_temp("app.py") and not is_editor_temp(".app.py.u3k-tmp-")
     assert not _m(("*",)).matches(ROOT / ".app.py.u3k-tmp-99")
     assert not Matcher(TreeSpec(ROOT), recursive=True, case_sensitive=True).matches(

@@ -3,17 +3,46 @@
 Decoding order: BOM (UTF-8, UTF-16 LE/BE) → strict UTF-8 → fallback encoding (default: the
 system ANSI code page, e.g. cp1250 on Polish Windows). EOLs are *not* converted on load —
 the editor keeps the text as-is and only uses the detected EOL for new lines.
+
+The stat of a loaded file is taken from the open handle *before* reading it: a write that
+lands during the read then leaves a newer ``(mtime, size)`` than the one recorded, and the
+file watcher reports it. On file systems with a coarse mtime (FAT/exFAT: 2 s) a same-size
+rewrite within the same tick stays invisible to ``(mtime, size)``; for a snapshot that
+fresh (:func:`mtime_ambiguous`) the loaded text carries a :func:`content_hash` of its bytes
+so the editor can compare the disk content once the tick is over.
+
+Undecodable bytes become U+FFFD and saving would write those, losing the original bytes for
+good. Such a load is marked ``lossy`` and carries ``suggested`` encodings that decode the
+same bytes without loss (:func:`suggest_encodings`), so the editor can warn before saving and
+point to the right encoding instead of guessing one silently.
 """
 
 from __future__ import annotations
 
 import codecs
-import contextlib
+import hashlib
 import locale
+import logging
 import os
-import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
+
+from untitled3000.core.safe_write import (
+    atomic_write,
+    in_place_fallback_ok,
+    link_target,
+    write_in_place,
+)
+
+log = logging.getLogger(__name__)
+
+COARSE_MTIME_NS = 2_000_000_000  # FAT/exFAT write-time resolution
+
+# single-byte encodings worth suggesting for a file that is not valid in the one used, most
+# likely first after the user's own; the last two decode any byte sequence
+SUGGESTED_ENCODINGS = ("cp1250", "cp1252", "iso8859-2", "iso8859-15", "cp852", "latin-1")
 
 EOLS = ("\r\n", "\n", "\r")
 _BOMS: tuple[tuple[bytes, str], ...] = (
@@ -48,6 +77,36 @@ class LoadedText:
     mixed_eol: bool
     mtime_ns: int
     size: int
+    # content_hash of the bytes when (mtime_ns, size) is too fresh to trust (mtime_ambiguous)
+    digest: bytes | None = None
+    # undecodable bytes were replaced by U+FFFD (saving writes those, not the original bytes)
+    lossy: bool = False
+    # codec names that decode the same bytes without loss, best first (only when lossy)
+    suggested: tuple[str, ...] = ()
+
+
+_TITLES = {
+    "utf-8": "UTF-8",
+    "cp1250": "Windows-1250 (Central European)",
+    "cp1252": "Windows-1252 (Western)",
+    "iso8859-2": "ISO-8859-2 (Latin-2)",
+    "iso8859-15": "ISO-8859-15 (Latin-9)",
+    "iso8859-1": "ISO-8859-1 (Latin-1)",
+    "cp852": "CP852 (DOS Central European)",
+}
+
+
+def encoding_title(name: str) -> str:
+    """A readable name of an encoding (``cp1250`` → ``Windows-1250 (Central European)``)."""
+    enc = _codec_name(name) or name
+    return _TITLES.get(enc, TextFormat(enc).encoding_label)
+
+
+class Decoded(NamedTuple):
+    text: str
+    encoding: str  # codecs name
+    bom: bool
+    lossy: bool  # undecodable bytes became U+FFFD
 
 
 class BinaryFileError(ValueError):
@@ -72,16 +131,59 @@ def looks_binary(data: bytes) -> bool:
     return b"\x00" in head
 
 
-def decode_bytes(data: bytes, fallback_encoding: str = "system") -> tuple[str, str, bool]:
-    """Return ``(text, encoding, had_bom)``."""
+def _decode(data: bytes, enc: str) -> tuple[str, bool]:
+    """``(text, lossy)``: strict if possible, else undecodable bytes become U+FFFD."""
+    try:
+        return data.decode(enc), False
+    except UnicodeDecodeError:
+        return data.decode(enc, errors="replace"), True
+
+
+def decode_detect(data: bytes, fallback_encoding: str = "system") -> Decoded:
+    """BOM → strict UTF-8 → ``fallback_encoding``; ``lossy`` when bytes were replaced."""
     for bom, enc in _BOMS:
         if data.startswith(bom):
-            return data[len(bom) :].decode(enc, errors="replace"), enc, True
+            text, lossy = _decode(data[len(bom) :], enc)
+            return Decoded(text, enc, True, lossy)
     try:
-        return data.decode("utf-8"), "utf-8", False
+        return Decoded(data.decode("utf-8"), "utf-8", False, False)
     except UnicodeDecodeError:
-        enc = resolve_encoding(fallback_encoding)
-        return data.decode(enc, errors="replace"), codecs.lookup(enc).name, False
+        enc = codecs.lookup(resolve_encoding(fallback_encoding)).name
+        text, lossy = _decode(data, enc)
+        return Decoded(text, enc, False, lossy)
+
+
+def decode_bytes(data: bytes, fallback_encoding: str = "system") -> tuple[str, str, bool]:
+    """Return ``(text, encoding, had_bom)`` (:func:`decode_detect` without the loss flag)."""
+    d = decode_detect(data, fallback_encoding)
+    return d.text, d.encoding, d.bom
+
+
+def suggest_encodings(
+    data: bytes, *, prefer: tuple[str, ...] = (), exclude: str = ""
+) -> tuple[str, ...]:
+    """Codec names that decode ``data`` without loss: ``prefer`` first (e.g. the fallback
+    setting), then UTF-8 and :data:`SUGGESTED_ENCODINGS`; never ``exclude`` (the one that
+    failed) nor UTF-16 (almost any even-length bytes "decode" as UTF-16)."""
+    out: list[str] = []
+    skip = {_codec_name(exclude)} if exclude else set()
+    for name in (*prefer, "utf-8", *SUGGESTED_ENCODINGS):
+        enc = _codec_name(resolve_encoding(name))
+        if not enc or enc in skip or enc in out or enc.startswith("utf-16"):
+            continue
+        try:
+            data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+        out.append(enc)
+    return tuple(out)
+
+
+def _codec_name(name: str) -> str:
+    try:
+        return codecs.lookup(name).name
+    except LookupError:
+        return ""
 
 
 def detect_eol(text: str, default: str = "\n") -> tuple[str, bool]:
@@ -97,23 +199,68 @@ def detect_eol(text: str, default: str = "\n") -> tuple[str, bool]:
     return best, len(present) > 1
 
 
-def decode_with(data: bytes, encoding: str) -> tuple[str, bool]:
-    """Decode with a forced encoding (Reopen with Encoding). Returns ``(text, had_bom)``;
-    a BOM matching the encoding is stripped, undecodable bytes become U+FFFD."""
+def decode_forced(data: bytes, encoding: str) -> tuple[str, bool, bool]:
+    """Decode with a forced encoding (Reopen with Encoding). Returns ``(text, had_bom,
+    lossy)``; a BOM matching the encoding is stripped, undecodable bytes become U+FFFD."""
     enc = codecs.lookup(resolve_encoding(encoding)).name
     for bom, bom_enc in _BOMS:
         if data.startswith(bom) and codecs.lookup(bom_enc).name == enc:
-            return data[len(bom) :].decode(enc, errors="replace"), True
-    return data.decode(enc, errors="replace"), False
+            text, lossy = _decode(data[len(bom) :], enc)
+            return text, True, lossy
+    text, lossy = _decode(data, enc)
+    return text, False, lossy
+
+
+def decode_with(data: bytes, encoding: str) -> tuple[str, bool]:
+    """:func:`decode_forced` without the loss flag: ``(text, had_bom)``."""
+    text, bom, _lossy = decode_forced(data, encoding)
+    return text, bom
+
+
+def mtime_ambiguous(
+    mtime_ns: int, observed_at_ns: int, *, granularity_ns: int = COARSE_MTIME_NS
+) -> bool:
+    """True if a snapshot taken at ``observed_at_ns`` (``time.time_ns()``) of a file with
+    ``mtime_ns`` could miss a later same-size write that keeps the same mtime tick.
+
+    That is the case when the file was modified within ``granularity_ns`` before the snapshot
+    (or the clocks disagree and the mtime lies in the future).
+    """
+    return observed_at_ns - mtime_ns < granularity_ns
+
+
+def content_hash(data: bytes) -> bytes:
+    return hashlib.blake2b(data, digest_size=16).digest()
+
+
+def read_snapshot(path: Path) -> tuple[bytes, os.stat_result, bytes | None]:
+    """``(data, stat, digest)`` of one open file: the stat is taken from the handle before
+    reading (never newer than the bytes); ``digest`` is the :func:`content_hash` when the
+    stat is too fresh to tell later same-size writes apart (:func:`mtime_ambiguous`)."""
+    with open(path, "rb") as f:
+        st = os.fstat(f.fileno())
+        data = f.read()
+    digest = content_hash(data) if mtime_ambiguous(st.st_mtime_ns, time.time_ns()) else None
+    return data, st, digest
 
 
 def read_text_file_as(path: Path, encoding: str, *, default_eol: str = "\n") -> LoadedText:
-    data = path.read_bytes()
-    st = path.stat()
-    text, bom = decode_with(data, encoding)
+    data, st, digest = read_snapshot(path)
+    text, bom, lossy = decode_forced(data, encoding)
     eol, mixed = detect_eol(text, default_eol)
     enc = codecs.lookup(resolve_encoding(encoding)).name
-    return LoadedText(text, TextFormat(enc, bom, eol), mixed, st.st_mtime_ns, st.st_size)
+    fmt = TextFormat(enc, bom, eol)
+    suggested = suggest_encodings(data, exclude=enc) if lossy and not bom else ()
+    return LoadedText(
+        text,
+        fmt,
+        mixed,
+        st.st_mtime_ns,
+        st.st_size,
+        digest=digest,
+        lossy=lossy,
+        suggested=suggested,
+    )
 
 
 def read_text_file(
@@ -123,13 +270,25 @@ def read_text_file(
     default_eol: str = "\n",
     allow_binary: bool = False,
 ) -> LoadedText:
-    data = path.read_bytes()
-    st = path.stat()
+    data, st, digest = read_snapshot(path)
     if not allow_binary and looks_binary(data):
         raise BinaryFileError(str(path))
-    text, enc, bom = decode_bytes(data, fallback_encoding)
+    text, enc, bom, lossy = decode_detect(data, fallback_encoding)
     eol, mixed = detect_eol(text, default_eol)
-    return LoadedText(text, TextFormat(enc, bom, eol), mixed, st.st_mtime_ns, st.st_size)
+    fmt = TextFormat(enc, bom, eol)
+    suggested = ()
+    if lossy and not bom:
+        suggested = suggest_encodings(data, prefer=(fallback_encoding,), exclude=enc)
+    return LoadedText(
+        text,
+        fmt,
+        mixed,
+        st.st_mtime_ns,
+        st.st_size,
+        digest=digest,
+        lossy=lossy,
+        suggested=suggested,
+    )
 
 
 def encode_text(text: str, fmt: TextFormat) -> bytes:
@@ -144,34 +303,30 @@ def encode_text(text: str, fmt: TextFormat) -> bytes:
 def write_text_file(
     path: Path, text: str, fmt: TextFormat, *, atomic: bool = True
 ) -> os.stat_result:
-    """Write ``text``; returns the new stat. Atomic = temp file in the same dir + replace.
+    """Write ``text``; returns the new stat. Atomic = a uniquely named, exclusively created
+    temp file in the same dir + replace (:mod:`~untitled3000.core.safe_write`).
 
-    Symlinks are followed (the link stays a link). If the atomic replace is not possible
-    (permissions, locked file, odd network filesystems) it falls back to an in-place write.
+    Symlinks are followed (the link stays a link) and the file's permission bits are kept.
+    Only when the atomic way is refused for permission / sharing reasons (no right to
+    create a file in the folder, a locked target, a cross-device replace) is the file
+    written in place. Any other failure (disk full, I/O error) raises and leaves the file
+    on disk as it was: an in-place write would truncate it before failing the same way.
     """
     return write_bytes_file(path, encode_text(text, fmt), atomic=atomic)
 
 
 def write_bytes_file(path: Path, data: bytes, *, atomic: bool = True) -> os.stat_result:
-    """Write ``data`` like :func:`write_text_file` (atomic replace, symlinks followed)."""
-    target = path.resolve() if path.is_symlink() else path
+    """Write ``data`` like :func:`write_text_file` (unique exclusive temp file + replace,
+    symlinks followed, mode kept; in place only after a permission / sharing refusal)."""
+    target = link_target(path)
     if atomic:
-        tmp = target.with_name(f".{target.name}.u3k-tmp-{os.getpid()}")
         try:
-            with open(tmp, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            if target.exists():
-                with contextlib.suppress(OSError):
-                    shutil.copymode(target, tmp)
-            os.replace(tmp, target)
+            atomic_write(target, data, follow_links=False)
+        except OSError as e:
+            if not in_place_fallback_ok(e):
+                raise
+            log.info("atomic save of %s refused (%s): writing in place", target, e)
+        else:
             return target.stat()
-        except OSError:
-            with contextlib.suppress(OSError):
-                tmp.unlink()
-    with open(target, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
+    write_in_place(target, data)
     return target.stat()
