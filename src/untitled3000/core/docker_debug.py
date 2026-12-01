@@ -39,7 +39,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from untitled3000.core.docker import ComposeService, ContainerMapper, DockerPlace, PortBinding
+from untitled3000.core.docker import (
+    ComposeService,
+    ContainerMapper,
+    DockerPlace,
+    PortBinding,
+    valid_service_name,
+)
 from untitled3000.core.paths import cache_dir, path_key, wsl_parts
 
 DEBUGPY_PORT = 5678  # debugpy's port inside the container (and the default host port)
@@ -104,6 +110,8 @@ def spec_from_extra(extra: Mapping[str, Any]) -> DockerDebugSpec | None:
     service = raw.get("service")
     if not isinstance(service, str) or not service.strip():
         raise DockerDebugError('"docker" needs the compose "service" to run')
+    if not valid_service_name(service.strip()):
+        raise DockerDebugError(f'"docker" "service" {service.strip()!r} is not a service name')
     mode = raw.get("mode", "service")
     if mode not in ("service", "run"):
         raise DockerDebugError('"docker" "mode" must be "service" or "run"')

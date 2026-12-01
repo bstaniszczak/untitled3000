@@ -412,3 +412,12 @@ def test_host_network_refuses_a_command_listening_everywhere(tmp_path: Path) -> 
     with pytest.raises(DockerError, match="network_mode: host"):
         _run(runner.start(spec, host_port=5678))
     assert not any("up" in c for c in _calls(tmp_path))
+
+
+def test_restart_and_restore_refuse_an_option_as_service(tmp_path: Path) -> None:
+    runner = _runner(tmp_path, {})
+    with pytest.raises(DockerError, match="not a compose service name"):
+        _run(runner.restore("--privileged"))
+    with pytest.raises(DockerError, match="not a compose service name"):
+        _run(runner.restart_service("-H"))
+    assert _calls(tmp_path) == []

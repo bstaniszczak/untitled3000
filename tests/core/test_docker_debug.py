@@ -496,3 +496,17 @@ def test_plan_port_warns_about_a_non_loopback_address() -> None:
     assert "192.168.1.20" in plan.warnings[0] and "other computers" in plan.warnings[0]
     v6 = _web("/src", ports=(PortBinding(5678, "5678", host_ip="::1"),))
     assert plan_port(v6, 5678, 5678).warnings == ()
+
+
+def test_service_names_that_docker_would_read_as_options_are_refused() -> None:
+    """Review B-8: service names go where docker parses options (``up -d <service>``)."""
+    from untitled3000.core.docker import parse_compose_config, valid_service_name
+
+    for ok in ("web", "web-1", "a.b_c", "9lives"):
+        assert valid_service_name(ok), ok
+    for bad in ("-H", "--host=tcp://x", "", "a b", "-", ".x", "_x"):
+        assert not valid_service_name(bad), bad
+    text = json.dumps({"services": {"web": {}, "--privileged": {}}})
+    assert parse_compose_config(text).service_names == ["web"]
+    with pytest.raises(DockerDebugError, match="not a service name"):
+        spec_from_extra({"docker": {"service": "--privileged"}})

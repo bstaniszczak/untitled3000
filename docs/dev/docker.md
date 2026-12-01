@@ -303,6 +303,12 @@ computer, so `listen_host` gives `127.0.0.1` for the generated commands (`templa
 `wrap_command(host=…)`), `plan_port` connects to the container port itself, the one-off
 run attaches to the container port too, and `DockerDebugRunner.start` refuses a command
 whose `--listen` is not loopback (`exposed_listen`).
+Service names land where docker parses options (`up -d <service>`, `exec -T <service>`,
+`restart`, `run`); docker has no `--end-of-options`, so names are validated instead:
+`core.docker.valid_service_name` (compose's `[a-zA-Z0-9][a-zA-Z0-9_.-]*`) —
+`parse_compose_config` skips other names, `spec_from_extra` rejects them, and
+`DockerDebugRunner.restart_service` / `restore` and `sitepackages.discover` refuse them
+before calling docker.
 
 ### Tests
 

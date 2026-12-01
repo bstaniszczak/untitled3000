@@ -96,6 +96,9 @@ minor versions may still change settings, commands and the plugin API.
   on all interfaces is refused with a message. A compose file that publishes the debug
   port on a non-loopback address (`192.168.…`) now gets the same warning as one publishing
   it on all interfaces.
+- **Docker: a compose service name is never passed where docker reads options.** A
+  launch.json `"docker"` block or a compose file naming a service like `--privileged` could
+  have slipped an option onto a docker command line; such names are now refused.
 
 ### Fixed
 - **Debugger: Stop during the start no longer leaves the program running.** Pressing Stop

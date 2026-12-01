@@ -34,6 +34,7 @@ import json
 import ntpath
 import os
 import posixpath
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,6 +45,14 @@ from untitled3000.core.paths import safe_join, wsl_parts
 from untitled3000.core.wsl import wsl_command
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
+_SERVICE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def valid_service_name(name: str) -> bool:
+    """A compose service name (``[a-zA-Z0-9][a-zA-Z0-9_.-]*``). Service names are put on
+    docker command lines where options are parsed (``up -d <service>``, ``exec <service>``):
+    one starting with ``-`` would be read as an option, so such names are never used."""
+    return _SERVICE_NAME.fullmatch(name) is not None
 
 
 class ComposeError(ValueError):
@@ -154,7 +163,7 @@ def parse_compose_config(text: str | bytes) -> ComposeProject:
         raise ComposeError("docker compose config: expected an object")
     services: list[ComposeService] = []
     for name, svc in sorted((data.get("services") or {}).items()):
-        if not isinstance(svc, dict):
+        if not isinstance(svc, dict) or not valid_service_name(str(name)):
             continue
         binds: list[BindMount] = []
         volumes: list[str] = []
