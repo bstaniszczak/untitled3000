@@ -30,6 +30,9 @@ minor versions may still change settings, commands and the plugin API.
   would run as a command at once. The question shows the first lines; the new setting
   `terminal.confirm_multiline_paste` (default `true`; a project can change it only in a
   trusted folder) turns it off.
+- **Copy a tab's file name or full path**: the tab menu has **Copy File Name** and **Copy
+  Full Path** (new commands `tab.copy_file_name`, *Tab: Copy File Name*, and
+  `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
 - **The window title starts with the project's folder name** (`tutor: <file> — Untitled

@@ -180,6 +180,9 @@ Right-click a tab for:
 | **Close Unmodified Tabs** (**Ctrl+K, U**) | tabs without unsaved changes — modified ones stay, no questions |
 | **Close Tabs With Deleted Files** | tabs marked *(deleted)*: each file is checked on disk once more first, so a file that came back keeps its tab |
 
+Below them, **Copy File Name** (just `main.py`) and **Copy Full Path** put the tab's file on
+the clipboard (greyed out for an untitled tab).
+
 ![The tab menu opened on a tab: Close Tab, Close Other Tabs, Close Tabs to the Right, Close Unmodified Tabs, Close Tabs With Deleted Files](images/tab-menu.png)
 
 From the menu the commands act on the **tab you right-clicked**; from the palette (*Tab: …*),

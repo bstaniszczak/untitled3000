@@ -1,5 +1,5 @@
 """Tab commands (tab context menu, palette): close this / others / to the right / unmodified /
-with deleted files. Logic in ui/tab_ops.py.
+with deleted files; copy the file name / full path. Logic in ui/tab_ops.py.
 
 ``index`` = page index in the shown notebook (the tab context menu passes the clicked tab);
 without it the commands act on the active tab. "Others" / "to the right" / "unmodified" /
@@ -74,3 +74,24 @@ def close_with_deleted_files(ctx: CommandContext, index: int | None = None) -> N
     is checked again first: one that is back keeps its tab. Modified tabs ask once
     (Save recreates the file)."""
     tab_ops.run(ctx.window, "deleted", index)
+
+
+def _has_file(ctx: CommandContext) -> bool:
+    """A saved file in the active tab; the tab menu decided for the clicked tab already."""
+    if ctx.source == "context_menu":
+        return True
+    return tab_ops.page_path(tab_ops.target_page(ctx.window, None)) is not None
+
+
+@commands.command("tab.copy_file_name", title="Tab: Copy File Name", is_enabled=_has_file)
+def copy_file_name(ctx: CommandContext, index: int | None = None) -> None:
+    """Copy the tab's file name (without its folder) to the clipboard (the clicked tab from
+    the tab menu, else the active one)."""
+    tab_ops.copy(ctx.window, "name", index)
+
+
+@commands.command("tab.copy_path", title="Tab: Copy Full Path", is_enabled=_has_file)
+def copy_path(ctx: CommandContext, index: int | None = None) -> None:
+    """Copy the full path of the tab's file to the clipboard (the clicked tab from the tab
+    menu, else the active one)."""
+    tab_ops.copy(ctx.window, "path", index)
