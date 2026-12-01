@@ -79,6 +79,13 @@ minor versions may still change settings, commands and the plugin API.
   debug adapter reports for a stack frame unless it is inside the project or the
   configuration's folders (a line in the Debug Console instead).
 
+### Fixed
+- **Debugger: Stop during the start no longer leaves the program running.** Pressing Stop
+  while the debug adapter was still starting reported the session as ended, but the adapter
+  then started the program anyway, with nothing attached to it. Closing the window during a
+  long launch.json `"build"` step likewise started the adapter and the program afterwards,
+  without a window. Both now start nothing.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added

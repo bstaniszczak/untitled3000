@@ -71,6 +71,10 @@ message=…)` and the `start()` future raises.
   session is still alive after `adapter_timeout_s / 3`, `disconnect(terminateDebuggee=true)`;
   a second call goes straight to `disconnect`. Attach → `disconnect(terminateDebuggee=false)`
   (the program keeps running).
+- Stop while the adapter is being spawned / connected: `client.stop()` sets `_stopping`
+  before there is a process; `client.start()` checks it when the spawn returns, kills the
+  new tree and raises `AdapterNotRunning` (the start future fails; the debuggee never
+  launches).
 - `restart()` is emulated (debugpy has no `restart` request): terminate, then start the same
   configuration with the same variables/inputs → a new session id.
 - Adapter crash (EOF without us stopping it): pending requests fail with
@@ -336,6 +340,8 @@ the build command: …")`. `terminate()` while no session exists sets the stop e
 running builds: the build's tree is killed and the start fails with "the build was stopped"
 (a `LaunchError`, so the UI's start-failed path runs; cancelling the start future would
 leave the bridge in "starting").
+`shutdown()` (window closing) stops running builds the same way, and `_start` checks
+`_closed` after the build and after `prepare`: a closed window never gets an adapter.
 
 ## Measurements (Windows 11, Python 3.12, debugpy 1.8.22)
 
