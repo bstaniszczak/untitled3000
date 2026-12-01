@@ -312,7 +312,12 @@ def write_text_file(
     written in place. Any other failure (disk full, I/O error) raises and leaves the file
     on disk as it was: an in-place write would truncate it before failing the same way.
     """
-    data = encode_text(text, fmt)
+    return write_bytes_file(path, encode_text(text, fmt), atomic=atomic)
+
+
+def write_bytes_file(path: Path, data: bytes, *, atomic: bool = True) -> os.stat_result:
+    """Write ``data`` like :func:`write_text_file` (unique exclusive temp file + replace,
+    symlinks followed, mode kept; in place only after a permission / sharing refusal)."""
     target = link_target(path)
     if atomic:
         try:

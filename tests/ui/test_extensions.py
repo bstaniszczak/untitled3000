@@ -184,12 +184,13 @@ def test_pinned_workspace_is_parked_even_with_keep_warm_zero(frame: Any, tmp_pat
     assert [ws.root for ws in frame.workspace.warm.values()] == [A]  # parked, not freed
     frame.workspace.switch(a)
     wait_project(frame)
-    assert events(frame, "parked", "discarded")[-1] == ("discarded", B)  # keep_warm = 0
+    # keep_warm = 0: freed once its session is on disk
+    assert pump(lambda: events(frame, "parked", "discarded")[-1] == ("discarded", B))
     assert ("shown", A, True) in events(frame)
     dummy.pinned.clear()
     frame.workspace.switch(b)
     wait_project(frame)
-    assert events(frame, "parked", "discarded")[-1] == ("discarded", A)
+    assert pump(lambda: events(frame, "parked", "discarded")[-1] == ("discarded", A))
     assert frame.workspace.warm == {}
 
 
@@ -206,7 +207,7 @@ def test_eviction_skips_pinned_workspaces(frame: Any, tmp_path: Path) -> None:
         frame.workspace.switch(r)
         wait_project(frame)
     # warm: ea (pinned, not counted) + ec (the one allowed); eb was the oldest unpinned one
-    assert [ws.root for ws in frame.workspace.warm.values()] == [roots[0], roots[2]]
+    assert pump(lambda: [ws.root for ws in frame.workspace.warm.values()] == [roots[0], roots[2]])
     assert events(frame, "discarded") == [("discarded", roots[1])]
 
 

@@ -33,7 +33,9 @@ u3k ~/projects/site       # a folder
 u3k                       # just the editor (with the last project)
 ```
 
-Each call starts a new editor window and returns to the prompt at once.
+It returns to the prompt at once. When the editor is already running, the files and folders
+open in its window (see [One editor at a time](#one-editor-at-a-time)); otherwise the editor
+starts with them.
 
 - **Windows installer**: the setup's task *Add the "u3k" command to PATH* (on by default)
   puts `u3k.cmd` into `%LOCALAPPDATA%\Programs\Untitled 3000\bin` and that folder on your
@@ -49,12 +51,44 @@ Each call starts a new editor window and returns to the prompt at once.
   - **Application: Uninstall 'u3k' Command from PATH** removes what it added, nothing else.
   - From source there is also the project's own script: `uv tool install .` installs `u3k`
     (and `untitled3000`). On Windows `u3k` gives the prompt back at once; on Linux / macOS
-    it keeps the terminal busy until the editor closes (append `&`).
+    it keeps the terminal busy until the editor closes (append `&`) — unless an editor is
+    already running: then it hands over and returns at once.
 
 Open a **new** terminal afterwards: running ones keep their old PATH. The editor never
 replaces a `u3k` that something else put there. On Windows, `u3k .` cannot open the current
 folder when it is a network share or a WSL folder (`\\wsl.localhost\…`): `u3k.cmd` runs in
 cmd.exe, which has no such current folder — give the full path instead.
+
+### One editor at a time
+
+The editor runs **once** per user: starting it again — `u3k .`, double-clicking a file,
+the Start menu, `untitled3000 file.py` — does not open a second window. The new start
+hands its files and folders to the running editor and ends:
+
+- a **folder** becomes the project in the running window (the current project is parked in
+  the background, like **Ctrl+Alt+P**; only the first folder is used);
+- **files** open in tabs;
+- the window comes to the front (restored if minimised). If Windows does not allow that
+  (the start did not come from you, e.g. from a scheduled task), its taskbar button
+  flashes instead.
+
+This keeps the session in one place: two editors restoring the same session would
+overwrite each other's unsaved text.
+
+If the running editor **does not answer** within a few seconds (it hangs, or is busy in a
+long operation), the new start opens its own window as a *separate* editor (below) and says
+so in the status bar and the log.
+
+**`--new-instance`** starts a separate editor on purpose:
+`untitled3000 --new-instance [files…]` (or `"Untitled 3000.exe" --new-instance` on
+Windows). A separate editor opens only what you give it and does **not** use the session:
+it does not restore the last project, does not keep unsaved tabs on closing (no hot exit —
+it asks *Save / Don't Save / Cancel* about modified tabs, including those of projects you
+switched away from) and leaves the window position and the recent projects to the main
+editor. Later starts still go to the main editor, not to a separate one.
+
+Editors with a different data folder (`U3K_HOME`, e.g. a portable copy) are independent of
+each other.
 
 ## The window
 
@@ -194,7 +228,12 @@ after big changes made outside the editor.
   unsaved files — they are kept in the session and restored, still marked ●, next time.
   The disk files are not touched. Untitled tabs come back with their text and their name
   (a git diff tab stays *a.py (diff)*). With hot exit off you get the usual *Save / Don't
-  Save* question.
+  Save* question — for the tabs of the projects switched away from too, and *Don't Save*
+  really drops the changes (they do not come back on the next start).
+- If the session **cannot be saved** (disk full, no permission), closing asks *Save / Don't
+  Save / Cancel* about the unsaved tabs instead of losing them. A project you switched away
+  from whose session could not be saved stays open in the background (status bar message)
+  until the window closes, where its unsaved tabs are asked about the same way.
 - Restored tabs keep their **undo history**: Ctrl+Z after a restart takes back the edits made
   before it (and Ctrl+Y redoes what you had undone); undo back to the saved state and the ●
   disappears. Up to `session.undo_history_mb` (4 MB) of edits per tab are kept, oldest

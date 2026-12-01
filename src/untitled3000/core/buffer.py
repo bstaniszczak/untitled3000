@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -37,6 +38,9 @@ class Buffer:
     lossy: bool = False
     suggested_encodings: tuple[str, ...] = ()
     id: int = field(default_factory=lambda: next(_ids))
+    # names the buffer's hot-exit files in the session (``b`` + a random UUID): unique across
+    # processes — a per-process counter let two running editors overwrite each other's text
+    session_id: str = field(default_factory=lambda: f"b{uuid.uuid4().hex}")
     untitled_index: int | None = None
     deleted_on_disk: bool = False  # the file vanished while open (text kept, save recreates it)
     conflict: bool = False  # changed on disk while the buffer had unsaved edits

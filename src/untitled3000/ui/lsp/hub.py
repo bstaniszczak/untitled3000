@@ -28,6 +28,7 @@ from untitled3000.services.lsp.uris import uri_key
 
 if TYPE_CHECKING:
     from untitled3000.core.diagnostics import DiagnosticStore
+    from untitled3000.core.watch import TreeEvent
     from untitled3000.services.lsp import events as E
     from untitled3000.services.lsp.manager import LspManager
     from untitled3000.services.lsp.servers import ServerSpec
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 STOP_TIMEOUT = 3.0  # s for all servers together at app exit
+FS_EVENTS_DELAY = 0.3  # s — file changes on disk are sent to the servers in batches
 LOG_LINES = 30  # recent log / message lines kept per server (details view)
 # The LSP stack is imported on first use (~150 ms): not on the startup path. ``warm_up``
 # imports it in a background thread shortly after the window is shown.
@@ -73,11 +75,17 @@ class ProjectLsp:
     root: Path
     manager: LspManager
     store: DiagnosticStore = field(default_factory=_new_store)
-    docs: dict[str, EditorView] = field(default_factory=dict)  # uri_key → view
+    docs: dict[str, EditorView] = field(default_factory=dict)  # uri_key → (latest) view
+    # uri_key → every view showing that document (two tabs of one file: it stays open on
+    # the servers until the last one closes)
+    views: dict[str, list[EditorView]] = field(default_factory=dict)
     states: dict[str, E.ServerStateEvent] = field(default_factory=dict)
     progress: dict[tuple[str, int | str], E.ProgressEvent] = field(default_factory=dict)
     ready_at: float | None = None  # monotonic time every server was up ("LSP: ready")
     logs: dict[str, deque[str]] = field(default_factory=dict)  # server → recent lines
+    # files changed on disk, not yet sent (workspace/didChangeWatchedFiles), and the timer
+    fs_pending: list[tuple[str, int]] = field(default_factory=list)
+    fs_timer: Any = None
 
     def status(self, now: float | None = None, tick: int = 0) -> Any:
         """``ui.lsp.status.StatusText`` for the status bar field."""
@@ -110,8 +118,6 @@ class LspHub:
         self.app = app
         self.projects: dict[str, ProjectLsp] = {}  # casefolded root → project
         self.listeners: list[Callable[[ProjectLsp], None]] = []  # state / progress changes
-        # server requests that need a window: (project, request) → handled by a bridge
-        self.edit_handler: Callable[[ProjectLsp, E.ApplyEditRequest], None] | None = None
         self._specs_cache: list[ServerSpec] | None = None
         # casefolded root → overlay name → (language, settings): LspManager.set_overlay
         self._overlays: dict[str, dict[str, tuple[str, dict[str, Any]]]] = {}
@@ -249,11 +255,51 @@ class LspHub:
     def project_of(self, root: Path | None) -> ProjectLsp | None:
         return self.projects.get(str(root).casefold()) if root is not None else None
 
-    def doc_opened(self, proj: ProjectLsp, uri: str, view: EditorView) -> None:
-        proj.docs[uri_key(uri)] = view
+    def tree_event(self, root: Path, ev: TreeEvent) -> None:
+        """The project ``root``'s file watcher saw ``ev`` (``ui/project_index.py``, GUI
+        thread): its servers hear of it as ``workspace/didChangeWatchedFiles`` — batched,
+        and only the files their registered watchers ask for (``LspManager.files_changed``)."""
+        proj = self.project_of(root)
+        if proj is None:
+            return  # no server runs for that project
+        from untitled3000.services.lsp.watched import file_changes
 
-    def doc_closed(self, proj: ProjectLsp, uri: str) -> None:
-        proj.docs.pop(uri_key(uri), None)
+        changes = file_changes(ev)
+        if not changes:
+            return
+        proj.fs_pending.extend(changes)
+        if proj.fs_timer is None:
+            proj.fs_timer = self.app.dispatcher.call_later(
+                FS_EVENTS_DELAY, lambda: self._send_file_changes(proj)
+            )
+
+    def _send_file_changes(self, proj: ProjectLsp) -> None:
+        from untitled3000.services.lsp.watched import coalesce
+
+        proj.fs_timer = None
+        changes, proj.fs_pending = coalesce(proj.fs_pending), []
+        if changes and self.projects.get(str(proj.root).casefold()) is proj:
+            proj.manager.files_changed(changes)
+
+    def doc_opened(self, proj: ProjectLsp, uri: str, view: EditorView) -> None:
+        key = uri_key(uri)
+        views = proj.views.setdefault(key, [])
+        if view not in views:
+            views.append(view)
+        proj.docs[key] = view
+
+    def doc_closed(self, proj: ProjectLsp, uri: str, view: EditorView | None = None) -> None:
+        """``view`` no longer shows ``uri``: the document closes on the servers when no
+        other view shows it, the servers stop with the project's last document."""
+        key = uri_key(uri)
+        others = [v for v in proj.views.get(key, []) if v is not view and v]
+        if others:
+            proj.views[key] = others
+            proj.docs[key] = others[-1]
+            return
+        proj.views.pop(key, None)
+        proj.docs.pop(key, None)
+        proj.manager.close(uri)
         if not proj.docs:
             # last document of the project closed (or its workspace was freed): stop servers
             self.release(proj)
@@ -262,6 +308,9 @@ class LspHub:
         key = str(proj.root).casefold()
         if self.projects.get(key) is proj:
             del self.projects[key]
+        if proj.fs_timer is not None:
+            proj.fs_timer.cancel()
+            proj.fs_timer = None
         proj.store.clear()
         try:
             proj.manager.stop()
@@ -335,14 +384,25 @@ class LspHub:
             view = proj.docs.get(uri_key(ev.uri))
             if view:
                 log.info("resync %s: %s", ev.uri, ev.reason)
-                proj.manager.resync(ev.uri, view.GetText())
+                proj.manager.resync(ev.uri, view.GetText(), stamp=view.change_counter)
         elif isinstance(ev, E.ApplyEditRequest):
-            if self.edit_handler is not None:
-                self.edit_handler(proj, ev)
+            frame = self._window_for(proj)
+            if frame is not None:
+                frame.lsp.features.apply_edit_request(proj, ev)
             else:
                 ev.reply(False, "no window to apply the edit")
         elif isinstance(ev, E.ShowMessageRequest):
             self._ask(ev)
+
+    def _window_for(self, proj: ProjectLsp) -> Any:
+        """A live window for a server request of ``proj``: one showing its documents, else
+        the active one (None: no window is left)."""
+        for view in proj.docs.values():
+            if view:
+                frame = view.GetTopLevelParent()
+                if frame and getattr(frame, "lsp", None) is not None:
+                    return frame
+        return self.app.active_window()
 
     def _ask(self, ev: E.ShowMessageRequest) -> None:
         import wx

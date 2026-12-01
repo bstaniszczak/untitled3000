@@ -15,7 +15,14 @@
 - `core/undo_journal.py` + `EditorView` — the undo history that survives hot exit.
 
 Per dirty buffer the store keeps `buffers/<id>.txt` (current text, UTF-8), `<id>.json`
-(encoding / BOM / EOL to save with) and optionally `<id>.undo` (history, JSON).
+(encoding / BOM / EOL to save with) and optionally `<id>.undo` (history, JSON). The `<id>`
+is `Buffer.session_id`: `b` + a random UUID, unique across processes (a per-process counter
+let two editors overwrite each other's buffers). A store deletes only buffer files **it**
+wrote or loaded and no longer needs, never another process's; temp files of an interrupted
+write only when older than `STALE_TEMP_S`. A buffer file nobody references (another
+process's, a crash between writes) comes back as a recovered untitled tab on the next load.
+A buffer that is not valid UTF-8 is restored with replacement characters, its exact bytes
+kept in `<session>/<id>.txt.bak`.
 
 The `<hash>` is of `core.paths.path_key(root)`: `normalize_path` (absolute, normalised, and
 WSL paths in the canonical `\\wsl.localhost\<distro>\…` form — `\\wsl$\…`, forward slashes
@@ -23,6 +30,48 @@ and `\\?\UNC\…` map to it), case-folded on Windows. When a spelling's key chan
 `\\wsl$` roots, once canonicalisation came in), `SessionStore.adopt_legacy_keys()` renames
 the old folder at startup (`ui/app.py`, fed with the recent-projects file and the global
 state as stored) — never over an existing session, so hot-exit buffers are not lost.
+
+## Single instance
+
+Two processes on the same session would restore the same tabs and overwrite each other's
+hot-exit buffers, so one process per user and data folder owns the session:
+
+- `__main__.main` → `services.single_instance.start()` right after logging is set up and
+  **before `wx` is imported**: claim the instance (`platform.claim_instance`), or send the
+  command line (absolute paths, `core/instance.py`) to the owner and exit 0 (the hand-over
+  costs a few milliseconds). `--bench-startup` / `--self-test` never hand over.
+- The owner serves requests once its window is up (`__main__._serve_instance` →
+  `ui/instance_requests.py`): paths are classified off the GUI thread, the work is posted
+  through the `Dispatcher`, a folder goes through `open_folder` (the current project is
+  parked, as with Open Folder), files through `open_files`, then the window is raised. A
+  window that is closing answers `closing` (the sender retries and becomes the owner once
+  that process ends); the server is closed right after the main loop.
+- **Separate editors** (`--new-instance`, or the owner did not answer in time / refused):
+  `Application(separate=True)` uses a `NullSessionStore` — it never reads, writes or deletes
+  anything under `sessions/` — `WorkspaceManager.hot_exit()` is False (modified tabs are
+  asked about on closing), the last project is not restored and `remember_window` does not
+  write the app-wide state. A status bar message says why it runs separately.
+- Backstop: even two owners of the same session (another logon session of the same user, a
+  platform without an endpoint) no longer lose text — buffer ids are random and a store
+  deletes only its own files (below).
+
+## Leaving a project, closing the window
+
+- `WorkspaceManager.switch` saves the workspace it leaves in the background and **parks**
+  it (`WarmWorkspace`, `session_saved = None` until the save is done). `_evict` frees parked
+  workspaces beyond `projects.keep_warm` only when `_may_free`: their session is on disk
+  (`session_saved`), and without hot exit no tab has unsaved changes. A failed background
+  save leaves the workspace parked (status bar error) — its text is never freed unsaved.
+- `MainFrame._keep_unsaved_for_close` runs before anything else on closing: it waits for
+  background saves (`finish_saves`), then with hot exit saves the shown workspace and asks
+  *Save / Don't Save / Cancel* only about tabs whose session could not be written (shown
+  or parked); without hot exit (`session.hot_exit` off, a `--new-instance` editor) it asks
+  about every modified tab, parked ones included, and *Don't Save* drops the text from the
+  session too (`capture(frame, discard)`, `SessionStore.forget_buffers`).
+- Every torn-down tab (closed, dropped, freed with its parked workspace) goes through
+  `MainFrame._teardown_view`: `BufferClosed` for plugins, unwatch, LSP / git / debug detach.
+  A parked workspace collects the settings keys changed meanwhile (`stale_keys`) and is
+  configured once when shown again (`MainFrame._catch_up`).
 
 ## Restoring: lazy tabs
 
@@ -52,8 +101,8 @@ it shown there if the placeholder was, and removes the placeholder. A failed rea
 an error (anything else, e.g. an unreachable share — retried on the next activation).
 
 **Hot-exit buffers** keep their text (and undo history) in the placeholder and get a fresh
-`Buffer` up front: its id names the buffer in the next capture (`b<id>`), because the saved
-id came from another process and may equal a live buffer's id. Everything that asks about
+`Buffer` up front: its `session_id` names the buffer in the next capture (the saved file
+was loaded, so the store deletes it once the new one is written). Everything that asks about
 unsaved changes realises them first, synchronously (`lazy.realize_dirty()` /
 `realize_if_dirty(page)`: `close_all`, `save_all`, closing the window without hot exit, the
 tab's × button, `tab_ops.close_pages`).

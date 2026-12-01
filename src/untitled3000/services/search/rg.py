@@ -25,12 +25,13 @@ from typing import Any
 
 from untitled3000.core.file_index import RG_COMMON_ARGS, decode_path
 from untitled3000.core.textfile import system_encoding
-from untitled3000.services.process import iter_lines, running
+from untitled3000.services.process import iter_lines, read_capped, running
 from untitled3000.services.search.model import (
     LineMatch,
     SearchError,
     SearchQuery,
     SearchScope,
+    char_offsets,
     make_line,
     strip_eol,
 )
@@ -117,14 +118,7 @@ class RgJsonParser:
         else:
             raw = raw or b""
             text = raw.decode(self.fallback_encoding, "replace")
-            enc = self.fallback_encoding
-            spans = [
-                (
-                    len(raw[: s["start"]].decode(enc, "replace")),
-                    len(raw[: s["end"]].decode(enc, "replace")),
-                )
-                for s in subs
-            ]
+            spans = _char_spans(raw, subs, self.fallback_encoding)
         line = strip_eol(text)
         n = len(line)
         spans = [(min(s, n), min(e, n)) for s, e in spans]
@@ -141,14 +135,14 @@ class RgJsonParser:
 def _char_spans_utf8(text: str, subs: Any) -> list[tuple[int, int]]:
     if text.isascii():
         return [(int(s["start"]), int(s["end"])) for s in subs]
-    b = text.encode("utf-8", "surrogatepass")
-    return [
-        (
-            len(b[: s["start"]].decode("utf-8", "replace")),
-            len(b[: s["end"]].decode("utf-8", "replace")),
-        )
-        for s in subs
-    ]
+    return _char_spans(text.encode("utf-8", "surrogatepass"), subs, "utf-8")
+
+
+def _char_spans(raw: bytes, subs: Any, encoding: str) -> list[tuple[int, int]]:
+    """rg's byte spans → char spans of ``raw`` decoded (one pass, see ``char_offsets``)."""
+    pairs = [(int(s["start"]), int(s["end"])) for s in subs]
+    at = char_offsets(raw, (p for pair in pairs for p in pair), encoding)
+    return [(at[s], at[e]) for s, e in pairs]
 
 
 async def search_rg(
@@ -170,7 +164,7 @@ async def search_rg(
     stopped = False
     async with running(argv, cwd=scope.root) as proc:
         assert proc.stdout is not None and proc.stderr is not None
-        err_task = asyncio.ensure_future(proc.stderr.read(MAX_STDERR))
+        err_task = asyncio.ensure_future(read_capped(proc.stderr, MAX_STDERR))
         try:
             async for lines in iter_lines(proc.stdout):
                 for raw in lines:

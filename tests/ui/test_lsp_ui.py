@@ -23,19 +23,26 @@ def _view(frame, tmp_path: Path, text: str, name: str = "a.py"):
 
 def test_text_change_hook_reports_line_byte_col_and_texts(u3k, tmp_path: Path) -> None:
     view = _view(u3k, tmp_path, "zażółć\nb = 2\n")
-    seen: list[tuple[int, int, str, str]] = []
-    view.on_text_changed = lambda v, line, col, deleted, inserted: seen.append(
-        (line, col, deleted, inserted)
-    )
+    calls: list[list[tuple[int, int, str, str]]] = []
+    view.on_text_changed = lambda v, edits: calls.append(list(edits))
     end_of_first = view.GetLineEndPosition(0)
     view.InsertText(end_of_first, "ę")
     view.DeleteRange(view.PositionFromLine(1), 1)
     view.Undo()
-    assert seen == [
-        (0, len("zażółć".encode()), "", "ę"),
-        (1, 0, "b", ""),
-        (1, 0, "", "b"),
+    assert calls == [
+        [(0, len("zażółć".encode()), "", "ę")],
+        [(1, 0, "b", "")],
+        [(1, 0, "", "b")],
     ]
+    # a batch (Replace All, replacing the whole text) and Undo / Redo: one call, in order
+    calls.clear()
+    with view.undo_group(), view.batched_text_changes():
+        view.InsertText(0, "x")
+        view.InsertText(view.PositionFromLine(1), "y")
+    assert calls == [[(0, 0, "", "x"), (1, 0, "", "y")]]
+    calls.clear()
+    view.undo_keeping_selections()
+    assert calls == [[(1, 0, "y", ""), (0, 0, "x", "")]]  # undone last to first
 
 
 def test_decorations_mark_ranges_and_gutter(u3k, tmp_path: Path) -> None:
@@ -301,7 +308,10 @@ def test_lsp_definition_rename_and_format(u3k, tmp_path: Path) -> None:
     doc = view.lsp_doc
     fut = doc.manager.rename(doc.uri, {"line": 0, "character": 5}, "suma")
     edit = fut.result(timeout=20)
-    ok, failure, files = feats.apply_workspace_edit(edit)
+    results: list[tuple[bool, str | None, int]] = []
+    feats.apply_workspace_edit(edit, root=doc.project.root, on_done=lambda *r: results.append(r))
+    assert pump(lambda: bool(results))
+    ok, failure, files = results[0]
     assert ok, failure
     assert files == 1
     assert view.GetText().count("suma") == 2
@@ -371,3 +381,14 @@ def test_hover_tip_never_outlives_a_switch_or_a_late_answer(u3k, tmp_path: Path)
     dwell = feats._dwell
     feats._on_leave(__import__("wx").MouseEvent())
     assert feats._dwell != dwell
+
+
+def test_offset_of_never_splits_a_character(u3k, tmp_path: Path) -> None:
+    from untitled3000.core.textpos import Pos
+
+    view = _view(u3k, tmp_path, "żółw = 1\n")  # ż ó ł: 2 bytes each
+    assert view.offset_of(Pos(0, 1)) == 0  # inside "ż": its first byte
+    assert view.offset_of(Pos(0, 2)) == 2
+    assert view.offset_of(Pos(0, 3)) == 2  # inside "ó"
+    assert view.offset_of(Pos(0, 99)) == view.GetLineEndPosition(0)
+    assert view.offset_of(Pos(9, 0)) == view.GetLength()
