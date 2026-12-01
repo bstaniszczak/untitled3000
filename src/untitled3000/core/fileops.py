@@ -8,8 +8,9 @@
 * :func:`count_tree` — how many files / folders a folder holds (delete confirmation).
 * :func:`move_to_trash` (Send2Trash → Recycle Bin) / :func:`delete_permanently`.
   Send2Trash on a UNC path (WSL, network shares) does **not** use a Recycle Bin: Windows
-  deletes the file permanently and reports success (verified on ``\\\\localhost\\c$``), so
-  callers decide with :func:`has_recycle_bin` and ask before a permanent delete.
+  deletes the file permanently and reports success (verified on ``\\\\localhost\\c$``); so
+  it does on removable drives (USB sticks, memory cards), which have no Recycle Bin either.
+  Callers decide with :func:`has_recycle_bin` and ask before a permanent delete.
 * :func:`retrying` — transient Windows sharing violations (a virus scanner or the indexer
   holding a new file for a moment) are retried briefly before an error is reported.
 * :func:`describe_error` — readable OS errors (permission denied, file in use, name too long).
@@ -28,7 +29,9 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from untitled3000.core.paths import PathClass, classify_path, path_key
+from untitled3000 import platform
+from untitled3000.core.paths import classify_path, path_key
+from untitled3000.platform import DriveType
 
 log = logging.getLogger(__name__)
 
@@ -177,11 +180,38 @@ def count_tree(path: Path, limit: int = COUNT_LIMIT) -> tuple[int, int, bool]:
     return files, dirs, False
 
 
-def has_recycle_bin(path: Path) -> bool:
-    """Local disks have a Recycle Bin; WSL / UNC shares / network drives don't
-    (:func:`~untitled3000.core.paths.classify_path`; no disk access)."""
-    kind: PathClass = classify_path(path)
-    return kind == "local"
+def has_recycle_bin(
+    path: Path, *, drive_type: Callable[[str], DriveType] = platform.drive_type
+) -> bool:
+    """Whether deleting ``path`` can go to the Recycle Bin / trash (no disk access).
+
+    Windows: only local fixed disks have one. WSL, UNC shares and network drives don't
+    (:func:`~untitled3000.core.paths.classify_path`), and neither do removable drives (USB
+    sticks, memory cards) or drives of an unknown kind: Windows deletes there permanently
+    while reporting success. Linux / macOS: everything but network file systems (the trash
+    also works on removable media, in their own ``.Trash`` folder). ``drive_type`` is
+    injectable for tests."""
+    if classify_path(path, drive_type=drive_type) != "local":
+        return False
+    root = _drive_root(path)
+    if root is not None:
+        return drive_type(root) == "local"
+    return not _is_windows_namespace(path)
+
+
+def _drive_root(path: Path) -> str | None:
+    r"""``X:\`` for a drive-letter path (also ``\\?\X:\…``), else None."""
+    s = os.fspath(path).replace("/", "\\")
+    if s[:4] in ("\\\\?\\", "\\\\.\\"):
+        s = s[4:]
+    if len(s) >= 2 and s[1] == ":" and s[0].isalpha():
+        return f"{s[0].upper()}:\\"
+    return None
+
+
+def _is_windows_namespace(path: Path) -> bool:
+    r"""``\\?\Volume{…}\…`` and other device paths: no drive letter to ask about."""
+    return os.fspath(path).replace("/", "\\")[:2] == "\\\\"
 
 
 def move_to_trash(path: Path) -> None:

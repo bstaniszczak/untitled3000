@@ -1,18 +1,26 @@
 from __future__ import annotations
 
 import codecs
+import errno
+import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from untitled3000.core import safe_write, textfile
 from untitled3000.core.textfile import (
     BinaryFileError,
     TextFormat,
     decode_bytes,
+    decode_detect,
     decode_with,
     detect_eol,
+    encode_text,
+    encoding_title,
     read_text_file,
     read_text_file_as,
+    suggest_encodings,
     write_text_file,
 )
 
@@ -105,3 +113,146 @@ def test_decode_with_forced_encoding(tmp_path: Path) -> None:
 def test_format_labels() -> None:
     assert TextFormat("utf-8", True, "\r\n").encoding_label == "UTF-8 with BOM"
     assert TextFormat("utf-8", True, "\r\n").eol_name == "CRLF"
+
+
+# -- a failed save never truncates the file (D-2) ------------------------------------------------
+def _fail_after(n: int, err: int) -> Callable[[int, bytes], None]:
+    """A fake ``safe_write._write_fd``: writes ``n`` bytes, then fails with ``err``."""
+
+    def write(fd: int, data: bytes) -> None:
+        os.write(fd, data[:n])
+        raise OSError(err, os.strerror(err))
+
+    return write
+
+
+@pytest.mark.parametrize("err", [errno.ENOSPC, errno.EIO, errno.EDQUOT])
+def test_failed_data_write_keeps_the_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, err: int
+) -> None:
+    p = tmp_path / "x.txt"
+    p.write_bytes(b"precious original")
+    monkeypatch.setattr(safe_write, "_write_fd", _fail_after(4, err))
+    with pytest.raises(OSError) as info:
+        write_text_file(p, "new text that does not fit", TextFormat())
+    assert info.value.errno == err
+    assert p.read_bytes() == b"precious original"
+    assert [f.name for f in tmp_path.iterdir()] == ["x.txt"]
+
+
+def test_failed_fsync_keeps_the_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    p = tmp_path / "x.txt"
+    p.write_bytes(b"precious original")
+
+    def fsync(_fd: int) -> None:
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(safe_write.os, "fsync", fsync)
+    with pytest.raises(OSError):
+        write_text_file(p, "new", TextFormat())
+    monkeypatch.undo()
+    assert p.read_bytes() == b"precious original"
+    assert [f.name for f in tmp_path.iterdir()] == ["x.txt"]
+
+
+def test_no_folder_write_permission_falls_back_to_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = tmp_path / "x.txt"
+    p.write_bytes(b"old")
+
+    def denied(_directory: Path, _name: str, **_kw: object) -> tuple[int, Path]:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(safe_write, "create_temp", denied)
+    st = write_text_file(p, "new", TextFormat())
+    assert p.read_bytes() == b"new"
+    assert st.st_size == 3
+
+
+def test_locked_target_falls_back_to_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows: the target is open in another program without delete sharing."""
+    p = tmp_path / "x.txt"
+    p.write_bytes(b"old")
+
+    def locked(_src: object, _dst: object) -> None:
+        e = PermissionError(errno.EACCES, "used by another process")
+        setattr(e, "winerror", 32)  # noqa: B010 - not an attribute outside Windows
+        raise e
+
+    monkeypatch.setattr(safe_write.os, "replace", locked)
+    write_text_file(p, "new", TextFormat())
+    monkeypatch.undo()
+    assert p.read_bytes() == b"new"
+    assert [f.name for f in tmp_path.iterdir()] == ["x.txt"]
+
+
+def test_failed_replace_with_io_error_does_not_write_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = tmp_path / "x.txt"
+    p.write_bytes(b"old")
+    in_place: list[Path] = []
+
+    def replace(_src: object, _dst: object) -> None:
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(safe_write.os, "replace", replace)
+    monkeypatch.setattr(textfile, "write_in_place", lambda path, _data: in_place.append(path))
+    with pytest.raises(OSError):
+        write_text_file(p, "new", TextFormat())
+    assert in_place == []
+    monkeypatch.undo()
+    assert p.read_bytes() == b"old"
+
+
+# -- lossy decoding is flagged, with encodings that would read the file (D-3) -------------------
+CP1250 = "zażółć = café\n".encode("cp1250")
+
+
+def test_utf8_fallback_on_cp1250_bytes_is_lossy_and_suggests_cp1250(tmp_path: Path) -> None:
+    """Linux / macOS: "system" is UTF-8, so a cp1250 file fell back to UTF-8 with U+FFFD."""
+    p = tmp_path / "pl.txt"
+    p.write_bytes(CP1250)
+    loaded = read_text_file(p, fallback_encoding="utf-8")
+    assert loaded.lossy and "�" in loaded.text
+    assert loaded.fmt.encoding == "utf-8"
+    assert loaded.suggested[0] == "cp1250"
+    assert "utf-8" not in loaded.suggested
+    assert encode_text(loaded.text, loaded.fmt) != CP1250  # saving would lose the bytes
+
+
+def test_clean_decodes_are_not_lossy(tmp_path: Path) -> None:
+    p = tmp_path / "pl.txt"
+    p.write_bytes(CP1250)
+    loaded = read_text_file(p, fallback_encoding="cp1250")
+    assert (loaded.lossy, loaded.suggested) == (False, ())
+    p.write_bytes("a real � in UTF-8\n".encode())
+    assert not read_text_file(p).lossy
+    assert not read_text_file_as(p, "utf-8").lossy
+
+
+def test_reopen_with_a_wrong_encoding_is_lossy(tmp_path: Path) -> None:
+    p = tmp_path / "pl.txt"
+    p.write_bytes(CP1250)
+    loaded = read_text_file_as(p, "utf-8")
+    assert loaded.lossy and loaded.suggested[0] == "cp1250"
+    good = read_text_file_as(p, "cp1250")
+    assert not good.lossy and good.text == "zażółć = café\n"
+
+
+def test_suggestions_skip_the_failed_encoding_and_utf16() -> None:
+    data = b"\x81\x8d abc"  # undefined in cp1250 and cp1252
+    got = suggest_encodings(data, prefer=("cp1250",), exclude="utf-8")
+    assert "cp1250" not in got and "cp1252" not in got and "utf-8" not in got
+    assert not any(e.startswith("utf-16") for e in got)
+    assert got[-1] == "iso8859-1"  # latin-1 reads anything: offered last, never first
+    assert decode_detect(data, "cp1250").lossy
+
+
+def test_encoding_titles() -> None:
+    assert encoding_title("cp1250") == "Windows-1250 (Central European)"
+    assert encoding_title("latin-1") == "ISO-8859-1 (Latin-1)"
+    assert encoding_title("utf-16-le") == "UTF-16 LE"

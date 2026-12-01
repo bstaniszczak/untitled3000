@@ -138,7 +138,16 @@ Every pane can be docked elsewhere, floated or hidden (see *Panes* below).
 - Encodings are detected on open (UTF-8, BOM, UTF-16; otherwise the fallback encoding, by
   default the Windows code page, e.g. cp1250). Line endings are kept as they are. See
   [Editing → encodings](editing.md#encodings-and-line-endings).
-- Saving is atomic (temporary file + rename) unless `files.atomic_save` is off.
+- Saving is atomic (temporary file + rename) unless `files.atomic_save` is off. Only when
+  the folder or a locked file refuses the rename is the file written directly. A save that
+  fails for any other reason (disk full, I/O error) shows the error and leaves the file on
+  disk as it was.
+- Saving a tab again while its previous save is still running (a slow share, a large file)
+  waits for it, then writes the newest text, so the file always ends up with your latest
+  version.
+- **Save As** onto a file that is open in another tab asks first (*Replace*); the other tab
+  is closed once the file is written, so a file never has two tabs that could overwrite
+  each other.
 - A tab with unsaved changes shows **●**. Closing it (or the window) asks to save.
 - Plugins can format a file as it is saved (e.g. black, isort) — in one undo step, and the
   file is saved even when a formatter fails or is slow
@@ -285,11 +294,16 @@ editor window).
 
 - **No unsaved changes** → the tab reloads silently; carets, selections and scroll stay on
   the same lines even if lines were added or removed above them.
+  If you start typing while the file is being re-read (a large file, WSL, a network share),
+  your text is kept and the bar below appears instead.
 - **Unsaved changes** → a bar appears: *"…changed on disk, and you have unsaved changes"*
   with **Reload** (take the disk version), **Keep mine** (your next save overwrites the disk
   file) and **Show diff** (a new tab with the differences). The tab title says
   *(changed on disk)*. Saving before deciding asks for confirmation — the editor never
   overwrites either version silently.
+- On USB sticks and memory cards (FAT/exFAT keep modification times only to 2 seconds) a
+  file read right after it changed is compared by content once more 2 seconds later, so a
+  quick same-size rewrite is not missed.
 - **File deleted** → the tab shows *(deleted)*; the text stays, saving recreates the file.
   **Close Tabs With Deleted Files** (tab menu) closes such tabs in one go.
 - If a tool changes files in a way the watcher misses, use **Refresh Folder** in the side
@@ -369,8 +383,8 @@ The project root itself can't be renamed or deleted here.
   moves the item to the **Windows Recycle Bin** — restore it from there. Open tabs of deleted
   files close; tabs with unsaved changes ask: **Save As…**, **Close Without Saving** or
   **Keep Open** (marked *(deleted)*; saving recreates the file).
-- **WSL, network shares and mapped network drives have no Recycle Bin** (Windows would delete
-  such files permanently, without asking). There a second warning — *"This location has no
+- **WSL, network shares, mapped network drives and removable drives (USB sticks, memory
+  cards) have no Recycle Bin** (Windows would delete such files permanently, without asking). There a second warning — *"This location has no
   Recycle Bin — delete permanently?"*, default **Cancel** — must be confirmed, and the item
   is then deleted for good.
 - From the palette (*Sidebar: …*) the commands act on the selected tree item when the tree
