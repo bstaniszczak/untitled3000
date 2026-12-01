@@ -146,14 +146,14 @@ Page -> host: `u3k.post(msg)`. Requests from the page that change something carr
 
 | op | Fields | Meaning |
 |---|---|---|
-| `init` | `title`, `source` `{kind, label, detail}`, `file` `{path, oldPath, status, binary, mode?, similarity?, tabSize, language}`, `layout` (`"unified"`/`"split"`), `ignoreWhitespace`, `wordDiff`, `caps`, `doc` (wire form), `styles`, `threads`, `review`, `viewed`, `keepPosition` | Everything the page shows. Sent after `ready` and on every refresh; `keepPosition: true` keeps the scroll anchor (top row's old/new number) and the cursor row. |
+| `init` | `title`, `source` `{kind, label, detail}`, `file` `{path, oldPath, status, binary, mode?, similarity?, oldSize?, newSize?, tabSize, language}`, `layout` (`"unified"`/`"split"`), `ignoreWhitespace`, `wordDiff`, `caps`, `doc` (wire form), `styles`, `threads`, `orphans`, `review`, `viewed`, `keepPosition` | Everything the page shows. Sent after `ready` and on every refresh; `keepPosition: true` keeps the scroll anchor (top row's old/new number) and the cursor row (also the selection and the open composers whose lines are still there; a draft whose lines are gone is dropped with a notice). `oldSize` / `newSize` (bytes, optional): shown for a binary file. |
 | `styles` | `styles`, `runs` (`[[row, styleRuns], ...]`) | Syntax runs that arrived after `init`. |
 | `threads` | `threads`, `orphans` | Review threads again (after a reply / resolve / reload) — rows unchanged. |
 | `review` | `review` | Pending review state changed. |
 | `viewed` | `viewed` | |
 | `layout` | `layout` | From `diff.toggle_layout`. |
 | `nav` | `what`: `change`/`comment`/`hunk`, `dir`: 1 / -1 | From the commands (Alt+F5 …); the page moves its cursor row and scrolls it to the centre; answers `{"op": "status", "text"}` ("Change 3 of 7", "No more comments"). |
-| `reveal` | `side`, `line` | Scroll to a line (opened from a thread in the review pane, from the editor). |
+| `reveal` | `side`, `line` | Scroll to a line (opened from a thread in the review pane, from the editor): the cursor goes there, centred. Not in the doc → `{"op": "status", "text": "Line N is not in this diff"}`. |
 | `rendered` | `req`, `html` | Answer to `render` (composer preview). |
 | `result` | `req`, `ok`, `error` | Answer to a request. |
 | `busy` | `text` / null | A long operation (stage, submit) — the page dims the affected actions. |
@@ -174,6 +174,8 @@ staging; false with Ignore whitespace / computed hunks), `"comment"`, `"commentO
   "comments": [{
     "id": "PRRC_…", "author": "alice", "time": "2026-12-01T09:30:00Z", "edited": false,
     "html": "<p>…</p>",                    // host-rendered Markdown, raw HTML escaped
+    "body": "…",                           // optional: the Markdown source (Edit starts from it;
+                                           // without it Edit starts from the html's text)
     "pending": false, "canEdit": true, "canDelete": true,
     "suggestions": [{"index": 0, "old": ["a = 1"], "new": ["a = 2"], "canApply": true}]
   }]
@@ -194,11 +196,11 @@ shown in a block above the first row with their original excerpt (`excerpt`: dif
 
 | op | Fields | Host does |
 |---|---|---|
-| `open` | `side`, `line`, `column` | Double-click on a row: the file in the editor at that line (`new` side; an `old`-side line maps through the doc to the nearest new line). Old version of a deleted file: read-only text tab. |
-| `stage` / `unstage` / `discard` | `req`, `hunk` (doc hunk) or `rows` (row indices) | `DiffDocument.lines_in(rows)` / the hunk's `source` → `core.gitdiff.build_patch` → `GitRepo.apply` (the semantics of `ui/git/bridge.py apply_selection`); `discard` asks first (`git.confirm_discard`). Then a refresh `init` with `keepPosition`. |
+| `open` | `side`, `line`, `column` | Double-click on a row / `Enter`: the file in the editor at that line (`new` side; an `old`-side line maps through the doc to the nearest new line). Old version of a deleted file: read-only text tab. `column`: 0-based, UTF-16 code units into the row's text (0 from the keyboard). |
+| `stage` / `unstage` / `discard` | `req`, `hunk` (doc hunk) or `rows` (every row index of the selection, ascending) or `file: true` (the whole file: the header's buttons — binary, renamed, untracked files) | `DiffDocument.lines_in(rows)` / the hunk's `source` → `core.gitdiff.build_patch` → `GitRepo.apply` (the semantics of `ui/git/bridge.py apply_selection`); `discard` asks first (`git.confirm_discard`). Then a refresh `init` with `keepPosition`. |
 | `layout` | `layout` | Remember it (`diff.layout` is the default; the tab keeps its own). |
 | `ignoreWhitespace` | `value` | Rebuild with `from_texts(ignore_whitespace=True)` / back. |
-| `comment` | `req`, `startRow`, `endRow`, `body`, `mode`: `single`/`review` | New thread (W4: rows → `DiffPosition`, `RangeError` codes as text). |
+| `comment` | `req`, `startRow`, `endRow`, `body`, `mode`: `single`/`review` | New thread (W4: rows → `DiffPosition`, `RangeError` codes as text). `mode: review` comes from *Start a review* (no pending review yet: the host starts one) and *Add review comment*. |
 | `reply` | `req`, `thread`, `body`, `mode` | |
 | `resolve` | `req`, `thread`, `value` | |
 | `edit` / `delete` | `req`, `comment`, `body`? | Delete asks first. |
@@ -208,51 +210,110 @@ shown in a block above the first row with their original excerpt (`excerpt`: dif
 | `render` | `req`, `body` | Markdown → `rendered` (composer preview). |
 | `cursor` | `row` | The cursor row (for commands that act "at the cursor", the status bar). |
 | `selection` | `rows` (`[first, last]` or null) | For `diff.stage_selection` & co. from the keyboard / menu. |
-| `menu` | `row`, `x`, `y` | Right click: the host shows a native context menu (stage / discard / comment / copy / open). |
-| `copy` | `text` | Copy (the page builds the text without the gutter / markers). |
+| `menu` | `row`, `x`, `y` | Right click: the host shows a native context menu (stage / discard / comment / copy / open). A row outside the selection becomes the cursor first (`cursor` / `selection` are sent before `menu`). `x`, `y`: CSS pixels from the page's top left corner. |
+| `copy` | `text` | Copy (the page builds the text without the gutter / markers). The page also puts the text on the clipboard event itself; the host writes it to the clipboard (the same text — harmless when both happen). The selection bar's *Copy* sends only this message. |
 | `link` | `url` | A link in a comment (the WebPage navigation rules apply anyway). |
+| `status` | `text` | The answer to `nav` / a failed `reveal`, and the page's own `[` `]` `n` `p` keys ("Change 3 of 7", "No more comments", "No changes"): the status bar. |
+| `openThread` | `thread` | *Open in Review Pane* of an orphan thread: the review pane shows that thread. |
 
 ## The page (W2)
 
-- **Layout**: one scroll container; a row = one line, fixed height (`--row-h`, from the
-  mono font), **no wrapping**, long lines scroll horizontally (split: each side scrolls
-  horizontally on its own, vertically together). Gutters: old number, new number (unified);
-  number per side (split). Change markers in a narrow column (`+` / `-` / `~` for
-  eol_changed).
-- **Blocks** between rows: hunk bars (header text + Stage / Unstage / Discard hunk per `caps`),
-  thread blocks, the composer, gap rows ("N lines not loaded"). Variable height → measured
-  after render.
-- **Virtualisation**: rows rendered in chunks of 100; a prefix-sum height index (rows at
-  `--row-h`, blocks measured, estimated until then); only the chunks intersecting the
-  viewport ± 1 screen are in the DOM. Targets: `init` of 5000 rows → first paint ≤ 200 ms,
-  scrolling without dropped frames, 50 000 rows still usable.
-- **Text**: escaped by the page (`textContent` / string building with escaping), style runs
-  → `<span class="s12">`, word spans → `<span class="w">` (nested inside / split around style
-  runs), `tab-size` from `file.tabSize`. No `innerHTML` of anything but host-rendered
-  comment HTML.
-- **Colours**: everything from CSS variables — the `--u3k-*` theme variables plus the
-  `--diff-*` ones (sent in `u3k.theme.vars` like the others, see Theme keys; a theme change
-  re-applies them through `u3k.onTheme`). Style classes `.sN` are generated from `styles`
-  into one `<style>` element (the CSP allows inline styles; never inline scripts).
-- **Selection**: click a row = cursor; Shift+click / drag in the gutter = row range; the
-  selection drives *Stage / Unstage / Discard selected lines* (floating bar at the selection)
-  and the `+` comment button (drag on `+` = range, like GitHub). Text selection inside the
-  code column works normally (Ctrl+C copies code without gutters, via `copy`).
-- **Keyboard** (when the page has focus): Up / Down / PgUp / PgDn / Home / End move the
-  cursor row; Shift extends; `Enter` = open in editor; `c` = comment on the selection;
-  `s` / `u` / `x` stage / unstage / discard the selection (x asks via the host); `[` `]`
-  prev / next change, `n` / `p` next / prev comment; `v` toggle viewed. Editor shortcuts go
-  back to the host (`u3k.js` key hand-back) — the host binds Alt+F5 etc. under `diff_focus`.
-- **Comments**: thread blocks under their last row (author, relative time with the absolute
-  in `title`, HTML, `edited`, pending badge), Reply / Resolve / Edit / Delete; suggestions
-  as a small old/new diff with **Apply**; outdated badge; resolved collapsed. Composer:
-  textarea + Write / Preview (`render`), *Add single comment* / *Start a review* (or *Add
-  review comment* when a review is pending), *Cancel*; Ctrl+Enter = the primary button;
-  Insert suggestion (prefills ```` ```suggestion ```` with the selected new-side lines).
-- **Review bar** (top, sticky, only with `review`): pending count, *Submit review…*
-  (verdict radio + body), *Discard*; **Viewed** checkbox per file.
-- **State**: `u3k.setState({layout, scroll anchor})` is not used for tabs (the host owns
-  restore) — the page reports `cursor`; the host keeps the anchor.
+Files (`src/untitled3000/data/webview/diff/`, plain JS, no build step, classic scripts):
+
+```
+index.html   the static skeleton: top bar (file, +/- counts, Ignore whitespace, Unified /
+             Split, file actions, Viewed), review bar, the scroll area (#head, #vbox),
+             the horizontal scroll bars, the toast; <style id="syntax"> for the .sN rules
+model.js     pure helpers, no DOM (window.DiffModel; node tests: tests/ui/diffview/
+             test_model_js.py): esc, codeHtml (style runs + word spans), cols, Layout
+             (unified / split lines <-> rows), rowOfNumber, Heights (chunk index),
+             changeStarts / navIndex, commentable / commentRange, suggestionLines,
+             linesText, relTime, styleSheet
+diff.js      the page: messages, virtualisation, rendering, mouse / keyboard, composers,
+             review bar; window.diffview.stats() for tests and debugging
+diff.css     layout and colours (CSS variables only, see Theme keys)
+```
+
+- **Lines**: unified = one line per row; split = one line per `doc.split` pair (the page
+  pairs the rows itself, like `core/diffdoc.py`, when `split` is missing or invalid). A
+  line has a fixed height (`--row-h`, measured from the mono font: 1.25 × the text height),
+  **no wrapping**. Gutters: old number, new number, the `+` comment button, the marker (`+`
+  / `-` / `~` for eol_changed) in unified; number, `+`, marker per side in split. Notes
+  after the text: "line ending changed" (flag 2), "no newline" (flag 1). A line over 20 000
+  characters is cut in the DOM (`…`, the count in its title).
+- **Horizontal scrolling**: the code cells clip (`overflow: hidden`) and their text is
+  moved by `--sx-u` (unified) / `--sx-l` / `--sx-r` (split sides); one scroll bar per code
+  column below the scroll area, sized from the widest line of that side (`cols` × the
+  character width). Shift + wheel / a horizontal wheel over a side scrolls that side.
+  Vertical scrolling is shared.
+- **Virtualisation**: lines in chunks of 100; a chunk = its lines + the blocks attached to
+  them (hunk bars *before* a hunk's first line; threads, then new-comment composers
+  *after* their line), in normal flow, absolutely positioned at its offset from
+  `DiffModel.Heights` (prefix sums; a chunk's height is estimated — lines × `--row-h` +
+  block estimates — until rendered, then measured, re-measured by a `ResizeObserver`).
+  Only the chunks within the viewport ± one screen are in the DOM (≈ 100–300 lines). A
+  height change above the view keeps the view's top chunk where it was. A block change
+  (thread, composer, review state) re-renders only the chunks whose block signature
+  changed. The scroll handler updates on the next animation frame or after 60 ms,
+  whichever comes first (an occluded web view may not run frames). Headless Edge: 5000 and
+  50 000 rows both keep ~100 lines in the DOM; 50 000 rows ≈ 1 M px of height.
+- **Text**: built as escaped HTML strings (`DiffModel.esc` / `codeHtml`), style runs →
+  `<span class="sN">`, word spans → class `w` (a segment inside both gets `class="sN w"`,
+  adjacent equal segments merge), `tab-size` from `file.tabSize`. `innerHTML` is only set
+  from strings the page built (the chunks, `#head`, the selection bar); the only host HTML
+  inside them is a comment's `html` and the `rendered` preview. Style rules are generated
+  from `styles` and accept only `#hex` / `rgb()` / `rgba()` colours.
+- **Cursor and selection**: a click in the code column = cursor (`cursor`; in split the
+  row of the clicked side); a click in the gutter selects that line, Shift+click / a
+  gutter drag extends it (`selection`). In split the selection belongs to the side it
+  started on: `rows` are that side's rows (fillers skipped), so a selection on the old side
+  of a change pair never includes the new side's rows. With a selection a floating bar
+  shows *Comment* (when the range can be commented), *Stage / Unstage / Discard lines*
+  (with `caps.lines` and a change row of a stageable hunk in it) and *Copy*. Text
+  selection in the code column is native; in split it stays on one side (the other side
+  is made unselectable on mouse down). Ctrl+C: the selected code text without gutters /
+  notes, else the selected rows' text.
+- **Comment ranges**: `+` appears on hover where a row can be commented (`caps.comment`;
+  inside a hunk unless `commentOutsideHunks`); a drag on `+` extends over commentable
+  lines of the same side, stopping at a hunk boundary unless `rangeAcrossHunks`.
+- **Keyboard** (when the page has focus, not in a text field): Up / Down / PgUp / PgDn /
+  Home / End move the cursor; Shift extends the selection; `Enter` = `open`; `Escape`
+  clears the selection; `c` = comment on the selection (else the cursor line); `s` / `u` /
+  `x` = stage / unstage / discard the selection, without one the hunk at the cursor (the
+  host asks before discarding); `[` `]` prev / next change, `n` / `p` next / prev comment
+  (answered with `status` like `nav`); `v` toggles Viewed. Keys the page does not handle
+  go back to the editor (`u3k.js` hand-back).
+- **Comments**: thread blocks after their last line (`row`, on `side` in split): outdated /
+  resolved badges, `Line N` / `Lines A–B` (+ "(old)"), per comment the author, the
+  relative time (absolute in `title`), `edited`, a *Pending* badge, the host's HTML,
+  suggestions as `-` / `+` lines with **Apply** (`canApply` and `caps.applySuggestion`),
+  *Edit* / *Delete* (`canEdit` / `canDelete`), *Reply…* (`canReply`), *Resolve /
+  Unresolve conversation* (`canResolve` and `caps.resolve`). Collapsed threads
+  (`collapsed`; the user's toggle wins until the next `init`) show only the head with the
+  first author. Links in comment HTML → `link`. Orphans: a block at the top with each
+  thread's `excerpt` and *Open in Review Pane* (`openThread`).
+- **Composers** (a new comment under its last line; reply / edit inside the thread):
+  *Write* / *Preview* (`render` → `rendered`), *Insert suggestion* (new side only: a
+  suggestion block with the range's context + added lines; for a reply the thread's
+  lines), *Cancel*, and: new comment → *Add single comment* (primary) + *Start a review*
+  (`caps.review` and a `review` object); with a pending review → *Add single comment* +
+  *Add review comment* (primary); reply → *Reply* (or the pending pair); edit → *Update
+  comment*. Ctrl+Enter = the primary button. While a request runs its buttons are
+  disabled; `result` with `ok: false` keeps the text and shows the error under it; `ok`
+  closes the composer. An empty body is not sent.
+- **Top bars**: status badge, path (`oldPath → path` when renamed), source label,
+  similarity / mode, +N −M counts, *Ignore whitespace* (`ignoreWhitespace`), the layout
+  switch (`layout`; a host `layout` is not echoed), *Stage / Unstage / Discard file* per
+  `caps` (`file: true`), *Viewed* (a `viewed` request, shown at once, reverted on
+  failure; "changed" = unchecked with a hint). The review bar (only with `review`): the
+  pending count, *Submit review…* / *Review changes…* (a panel: body, the verdicts of
+  `review.verdicts` → `review` `submit`), *Discard review* (`review` `discard`). `busy`
+  shows its text and dims every action button. A failed request without a composer shows
+  a toast for 6 s.
+- **Head notices**: "Binary file (sizes)", "No changes" (no rows), "Only the changed parts
+  are shown…" (`complete: false`).
+- **State**: `u3k.setState` is not used (the host owns restore) — the page reports
+  `cursor`; on `init` with `keepPosition` it keeps its own position by line numbers.
 
 ## Host (W3, `ui/diffview/`)
 
@@ -308,6 +369,22 @@ Theme keys (both bundled themes; fallbacks derived from `git_added` / `git_delet
 `diff_removed_background`, `diff_added_word`, `diff_removed_word`, `diff_filler`,
 `diff_hunk_background`. Sent to the page as `--diff-*` variables next to the `--u3k-*` ones.
 
+| Theme key | CSS variable (the exact name the page reads) | Used for |
+|---|---|---|
+| `diff_added_background` | `--diff-added-bg` | added rows / the new side of a change, suggestion `+` lines |
+| `diff_removed_background` | `--diff-removed-bg` | removed rows / the old side |
+| `diff_added_word` | `--diff-added-word` | intraline word spans on added rows |
+| `diff_removed_word` | `--diff-removed-word` | intraline word spans on removed rows |
+| `diff_filler` | `--diff-filler` | the empty side of a split pair |
+| `diff_hunk_background` | `--diff-hunk-bg` | hunk bars, gap rows |
+| — (optional) | `--diff-added-gutter`, `--diff-removed-gutter` | number / marker columns of changed rows |
+| — (optional) | `--diff-selection` | the row selection overlay (translucent) |
+
+Every variable is optional for the page: without it `diff.css` derives the colour from the
+`--u3k-*` ones with `color-mix()` (`--u3k-success` / `--u3k-error` at 15 % / 40 % / 25 %
+over `--u3k-bg`, `--u3k-accent` at 10 % for hunks, 22 % for the selection) and, on engines
+without `color-mix()`, uses fixed translucent rgba values.
+
 ## Fallbacks and limits
 
 - No web view engine / `diff.web_view: false`: text tabs (today's `open_diff` /
@@ -323,9 +400,18 @@ Theme keys (both bundled themes; fallbacks derived from `git_added` / `git_delet
   fallback on mismatch, gaps, no-EOL, CRLF, eol-only change, split pairing, `lines_in` →
   `build_patch` round trip applied with real git in a temp repo, UTF-16 offsets with
   astral characters, ignore whitespace).
-- W2: GUI tests (`-m gui`, CI) load the page with fixture docs: render, virtualised row
-  count in the DOM, layout toggle, selection → messages, composer → `comment`, perf: 5000
-  rows `init` → first paint within budget (generous on CI).
+- W2: `tests/ui/diffview/`: `docs.py` builds `init` messages from two texts (difflib,
+  independent of `core/diffdoc.py`); `fixtures/*.json` are its output for manual checks
+  (small file, PR with threads / suggestions / orphans, hunks only), `big_init(n)` makes
+  5000 / 50 000 rows. Non-GUI: `test_model_js.py` (model.js under node),
+  `test_page_files.py` (local assets only, no inline scripts / eval / network, the
+  `innerHTML` sinks, the fixtures' wire shape). GUI (`-m gui`, CI) `test_diff_page.py`: a
+  real `WebPage` fed with `send`: render, escaping, the virtualised row count while
+  scrolling (5000 and 50 000 rows), first paint within budget (generous on CI), layout
+  toggle, gutter selection → `selection`, stage keys / buttons, `open` / `menu`, `nav` /
+  `reveal` → `status`, threads / orphans / review bar / Viewed, the composer (`render`,
+  `comment` with `req`, text kept on failure), reply with a suggestion, edit,
+  `keepPosition`, copy, `styles`, gap rows.
 - W3: non-GUI tests for sources (temp git repos), styles conversion (UTF-8 → UTF-16 runs,
   pure part in `core`), commands registered + documented; GUI tests for the tab (CI).
 - W4: fake forge (`services/forge/fake.py`) end to end: threads placed, reply / resolve /
