@@ -147,7 +147,9 @@ menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-11
 placement="side", mode="toggle", factory, debounce_ms=300) -> Disposable` and
 `tab_toolbar(toolbar_id, *, syntaxes=None, globs=None, items) -> TabToolbar` (1.2.0,
 [preview providers and tab toolbars](#preview-providers-and-tab-toolbars-api-120)),
-`secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)).
+`secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)),
+`storage -> Storage`, `project_storage -> Storage | None`,
+`project_storage_for(project_root) -> Storage` (1.3.0, [storage](#storage)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -1049,6 +1051,30 @@ def export_step(c: api.CommandContext) -> None:
 (the folder of the tab's project — also for a tab of a project the window keeps ready
 in the background while it shows another) — e.g. a formatter that looks for its
 configuration, or `ctx.project_storage_for(view.project_root)`.
+
+#### Storage
+
+`ctx.storage` (global) and `ctx.project_storage` (the active window's project; None
+without one) — or `ctx.project_storage_for(root)` — are an `api.Storage`: small JSON values
+by key that survive restarts and plugin updates.
+
+```python
+recent = ctx.storage.get("recent", [])
+ctx.storage.set("recent", [path, *recent][:10])
+if ctx.project_storage is not None:
+    ctx.project_storage.set("last_connection", "prod")
+```
+
+- `get(key, default=None)` (a copy), `set(key, value)`, `delete(key) -> bool`, `keys()`.
+  Keys: 1 to 256 characters, no control characters; values: JSON data (`TypeError`
+  otherwise); the whole store at most `api.MAX_STORAGE_BYTES` (1 MiB) as JSON
+  (`ValueError`, nothing changes).
+- Read once, then kept in memory (instant on the GUI thread); changes are written in the
+  background, atomically, several in a row as one write; the editor waits for the last
+  ones when it exits.
+- Where: `<data folder>/plugin-storage/<plugin>.json`, a project's in
+  `<data folder>/sessions/<project>/plugin-storage/<plugin>.json` — never inside the
+  project. **Uninstalling** the plugin deletes them; disabling or updating does not.
 
 ## Imports (v1)
 

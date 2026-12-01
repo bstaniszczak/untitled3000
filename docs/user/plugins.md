@@ -160,7 +160,9 @@ branch), *pinned*, a known update and the state (*running*, *not loaded yet*, *d
   missing or being created ([Plugins that need Python packages](#plugins-that-need-python-packages)).
 - **Reload** — stop it, re-read it from disk, start it again (after editing a plugin).
 - **Uninstall** — asks first, stops the plugin, moves its folder to the Recycle Bin and
-  removes it from the list (**Plugins: Uninstall Plugin…**). If the plugin saved
+  removes it from the list (**Plugins: Uninstall Plugin…**). The data it kept for itself
+  (remembered choices, recent items — in the editor's data folder, never in your projects)
+  is deleted with it; disabling or updating a plugin keeps that data. If the plugin saved
   passwords or tokens, you are asked whether to remove them too
   ([Passwords and tokens](#passwords-and-tokens-plugin-secrets)).
 - **Open Folder** — the plugin's folder in Explorer (**Plugins: Open Plugins Folder** opens

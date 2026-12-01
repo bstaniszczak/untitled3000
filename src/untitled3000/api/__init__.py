@@ -70,7 +70,7 @@ from untitled3000.core.disposable import Disposable
 from .groups import GroupDirection, TabGroup
 
 # -- API 1.3: host services
-from .host import FileFilter, Pending, SettingScope
+from .host import MAX_STORAGE_BYTES, FileFilter, Pending, SettingScope, Storage
 
 # -- API 1.2: previews
 from .previews import (
@@ -96,6 +96,7 @@ __all__ = [
     "EVENTS",
     "MAX_MESSAGE_BYTES",
     "MAX_STATE_BYTES",
+    "MAX_STORAGE_BYTES",
     "VERSION",
     "Backend",
     "BackendCrashed",
@@ -137,6 +138,7 @@ __all__ = [
     "SettingScope",
     "Settings",
     "StatusField",
+    "Storage",
     "Subscriptions",
     "TabGroup",
     "TabToolbar",
@@ -1218,6 +1220,27 @@ class PluginContext(abc.ABC):
         * ``toolbar_id`` unique among your toolbars; bad items raise ``TypeError`` /
           ``ValueError``.
         """
+
+    # -- API 1.3: storage
+    @property
+    @abc.abstractmethod
+    def storage(self) -> Storage:
+        """Your plugin's **global storage**: JSON values by key that survive restarts and
+        plugin updates (``ctx.storage.set("recent", [...])``). See :class:`Storage`; added in
+        API 1.3.0."""
+
+    @property
+    @abc.abstractmethod
+    def project_storage(self) -> Storage | None:
+        """Your plugin's **storage for the active window's project** (None without a
+        project), kept with the editor's per-project state — never in the project folder.
+        Another project's: :meth:`project_storage_for`. Added in API 1.3.0."""
+
+    @abc.abstractmethod
+    def project_storage_for(self, project_root: Path) -> Storage:
+        """Your plugin's storage for the project at ``project_root`` (e.g.
+        :attr:`View.project_root`, :attr:`WillSave.project_root`) — the same object for
+        every spelling of the folder. Added in API 1.3.0."""
 
 
 # -- module-level command decorator ---------------------------------------------------------

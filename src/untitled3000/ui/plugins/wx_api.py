@@ -1023,6 +1023,22 @@ class PluginRuntime(api.PluginContext):
             self._secrets = for_runtime(self)  # made on first use
         return self._secrets
 
+    # -- API 1.3: storage
+    @property
+    def storage(self) -> api.Storage:
+        return self.host.storages.global_store(self.name)
+
+    @property
+    def project_storage(self) -> api.Storage | None:
+        frame = self.host.app.active_window()
+        root = frame.project_root if frame is not None else None
+        return self.host.storages.project_store(self.name, root) if root is not None else None
+
+    def project_storage_for(self, project_root: Path) -> api.Storage:
+        if not isinstance(project_root, str | Path):
+            raise TypeError(f"project_root must be a Path, not {type(project_root).__name__}")
+        return self.host.storages.project_store(self.name, Path(project_root))
+
     # -- editor side -------------------------------------------------------------------------
     def add_site_packages(self, info: EnvInfo) -> None:
         """A ready private environment's site-packages (and its ``.pth`` entries) on

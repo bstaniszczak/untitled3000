@@ -1,10 +1,12 @@
-"""Host services (Plugin API 1.3.0): results that arrive later (:class:`Pending`). Re-exported by
+"""Host services (Plugin API 1.3.0): results that arrive later (:class:`Pending`) and a
+plugin's persistent key / value storage (:class:`Storage`). Re-exported by
 :mod:`untitled3000.api`; author guide: ``docs/dev/plugins.md``, "Host services (API
 1.3.0)".
 
 Where they are used: :meth:`~untitled3000.api.Settings.set` / ``unset`` and the file dialogs
 (:meth:`~untitled3000.api.Window.save_file_dialog`, ``open_file_dialog``) return a
-:class:`Pending`.
+:class:`Pending`; :attr:`~untitled3000.api.PluginContext.storage` and
+:attr:`~untitled3000.api.PluginContext.project_storage` are :class:`Storage`.
 
 This module is part of the plugin API contract (it imports only the standard library).
 """
@@ -16,7 +18,7 @@ import concurrent.futures
 from collections.abc import Callable, Generator, Sequence
 from typing import Any, Literal
 
-__all__ = ["FileFilter", "Pending", "SettingScope"]
+__all__ = ["MAX_STORAGE_BYTES", "FileFilter", "Pending", "SettingScope", "Storage"]
 
 type SettingScope = Literal["user", "project"]
 """Where :meth:`~untitled3000.api.Settings.set` writes: the user settings file or the
@@ -25,6 +27,9 @@ active project's ``.untitled/project.json`` (its ``"settings"`` object)."""
 type FileFilter = tuple[str, str | Sequence[str]]
 """A file dialog filter: ``(label, pattern)`` — ``("STEP", "*.step;*.stp")`` or
 ``("Images", ["*.png", "*.jpg"])``; ``("All files", "*")`` matches everything."""
+
+MAX_STORAGE_BYTES = 1024 * 1024
+"""The largest :class:`Storage` (all its items as compact JSON, UTF-8)."""
 
 
 class Pending[T](abc.ABC):
@@ -63,3 +68,42 @@ class Pending[T](abc.ABC):
         import asyncio
 
         return asyncio.wrap_future(self.future()).__await__()
+
+
+class Storage(abc.ABC):
+    """A plugin's **persistent key / value storage**: small JSON values that survive
+    restarts and plugin updates — remembered choices, recent items, a cache of what a slow
+    tool found. Added in API 1.3.0.
+
+    * :attr:`~untitled3000.api.PluginContext.storage` is global (in the editor's data
+      folder); :attr:`~untitled3000.api.PluginContext.project_storage` belongs to one
+      project and lives **outside** its folder (with the editor's per-project state), so
+      it never shows up in the repository.
+    * Keys: str, 1 to 256 characters without control characters. Values: JSON data (dict
+      with str keys, list, str, int, float, bool, None) — ``TypeError`` otherwise; at most
+      :data:`MAX_STORAGE_BYTES` for the whole store as JSON (``ValueError``, nothing
+      changes).
+    * Reading is instant (the store is read once, then kept in memory); :meth:`set` and
+      :meth:`delete` change it at once and write it to disk in the background, atomically
+      (a crash leaves the old or the new file, never a torn one).
+    * Each plugin sees only its own. Uninstalling the plugin deletes it (with the plugin's
+      other data); disabling or updating it does not.
+    * Not for secrets (:attr:`~untitled3000.api.PluginContext.secrets`) nor for settings
+      the user edits (:meth:`~untitled3000.api.Settings.set`)."""
+
+    @abc.abstractmethod
+    def get(self, key: str, default: Any = None) -> Any:
+        """The value of ``key`` (a copy: change it and :meth:`set` it again), ``default``
+        when there is none."""
+
+    @abc.abstractmethod
+    def set(self, key: str, value: Any) -> None:
+        """Store ``value`` (JSON data) under ``key``, replacing an older one."""
+
+    @abc.abstractmethod
+    def delete(self, key: str) -> bool:
+        """Forget ``key``; False when there was nothing."""
+
+    @abc.abstractmethod
+    def keys(self) -> list[str]:
+        """Every key, sorted."""

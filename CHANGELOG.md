@@ -13,9 +13,11 @@ minor versions may still change settings, commands and the plugin API.
   `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
   with `args`, e.g. `{"direction": "left"}` or `{"group": 0}`.
-- **Plugins may write their own settings**: a plugin may write the settings under
-  its own name into your user settings or the project's `project.json`; your
-  comments and layout stay
+- **Plugins keep their own data and may write their own settings**: what a plugin remembers
+  (recent items, choices) survives restarts and updates and is deleted when you uninstall
+  it — kept in the editor's data folder, never in your projects. A plugin may write the
+  settings under its own name into your user settings or the project's `project.json`;
+  your comments and layout stay
   ([Plugins](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#settings)).
 - **Plugin API 1.3.0 — host services** (additive; new module `api/host.py`, re-exported;
   `api.VERSION` is bumped with the release):
@@ -43,6 +45,13 @@ minor versions may still change settings, commands and the plugin API.
     awaitable.
   - `View.window -> Window | None`, `View.project_root -> Path | None` (also for a tab of a
     project the window keeps ready in the background).
+  - `PluginContext.storage -> Storage`, `PluginContext.project_storage -> Storage | None`
+    (the active window's project), `PluginContext.project_storage_for(project_root: Path)
+    -> Storage`; `Storage`: `get(key, default=None)`, `set(key, value)`, `delete(key) ->
+    bool`, `keys() -> list[str]` — JSON values, keys of 1 to 256 characters, at most
+    `MAX_STORAGE_BYTES` (1 MiB) per store; read once, written atomically in the
+    background; `<data>/plugin-storage/<plugin>.json` and
+    `<data>/sessions/<project>/plugin-storage/<plugin>.json`; deleted on uninstall.
 
 ### Fixed
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was
