@@ -41,8 +41,25 @@ log = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform == "win32"
 BATCH_SIZE = 2000
+# remove_prefixes: up to this many folders one str.startswith(tuple) per path is faster;
+# beyond it, looking each path's ancestors up in a set (100 000 paths: 3 ms for one folder,
+# 65 ms vs 35 ms for 300)
+_PREFIX_TUPLE_MAX = 64
 
 BatchCallback = Callable[[list[str]], None]
+
+
+def _under_any(rel: str, folders: set[str]) -> bool:
+    """``rel`` is one of ``folders`` or inside one of them."""
+    if rel in folders:
+        return True
+    i = rel.rfind("/")
+    while i > 0:
+        if rel[:i] in folders:
+            return True
+        i = rel.rfind("/", 0, i)
+    return False
+
 
 # Shared by `rg --files` and the rg search backend: make rg's view match IgnoreRules.
 RG_COMMON_ARGS: tuple[str, ...] = (
@@ -360,16 +377,26 @@ class FileIndex:
 
     def remove_prefix(self, directory: str | os.PathLike[str]) -> int:
         """Remove every file under ``directory`` (root-relative or absolute)."""
-        rel = self._to_rel(directory)
-        if rel is None:
+        return self.remove_prefixes([directory])
+
+    def remove_prefixes(self, directories: Iterable[str | os.PathLike[str]]) -> int:
+        """Remove every file under any of ``directories`` in one pass over the index (a burst
+        of deleted folders cost one pass each: ~2 ms per folder at 100 000 files, W-11)."""
+        rels = [r for r in (self._to_rel(d) for d in directories) if r is not None]
+        if not rels:
             return 0
         with self._lock:
-            self._note("remove_prefix", rel)
-            if rel == "":
+            for rel in rels:
+                self._note("remove_prefix", rel)
+            if "" in rels:
                 gone = list(self._paths)
-            else:
-                pre = rel + "/"
-                gone = [p for p in self._paths if p.startswith(pre) or p == rel]
+            elif len(rels) <= _PREFIX_TUPLE_MAX:
+                exact = set(rels)
+                pres = tuple(r + "/" for r in rels)
+                gone = [p for p in self._paths if p.startswith(pres) or p in exact]
+            else:  # many folders: look the ancestors of each path up instead
+                exact = set(rels)
+                gone = [p for p in self._paths if _under_any(p, exact)]
             for p in gone:
                 del self._paths[p]
             if gone:

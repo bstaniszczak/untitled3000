@@ -5,6 +5,8 @@ Each case prints its time against a budget; exit code 2 when any is over budget.
 * Undo journal (W-29): 20 000 inserts of 200 B joined into one undo step.
 * Diagnostics (W-10): a server publishing 2000 files x 20 diagnostics, the status field's
   workspace counts asked after every file.
+* File index (W-11): a burst of 300 deleted folders removed from a 100 000-file index
+  (``replace`` of the 100 000 paths included).
 
 Run: uv run python bench/hot_paths.py
 """
@@ -72,6 +74,24 @@ def diagnostics_counts() -> Callable[[], object]:
         for f in range(2000):
             store.set(f"file:///c:/p/f{f}.py", "pyright", diags)
             store.counts()
+
+    return run
+
+
+@case("file index: 300 deleted folders out of 100 000 files, one burst", 0.1)
+def file_index_remove_folders() -> Callable[[], object]:
+    import tempfile
+
+    from untitled3000.core.file_index import FileIndex
+
+    paths = [f"pkg{d % 10}/mod{d}/sub{f % 5}/file{f}.py" for d in range(1000) for f in range(100)]
+    folders = [f"pkg{d % 10}/mod{d}" for d in range(0, 900, 3)]
+    root = tempfile.mkdtemp(prefix="u3k-bench-")
+
+    def run() -> None:
+        idx = FileIndex(root)
+        idx.replace(paths)
+        idx.remove_prefixes(folders)
 
     return run
 

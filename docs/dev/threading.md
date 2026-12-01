@@ -64,6 +64,14 @@ run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=failed)
 Feature code must not call `wx.CallAfter` directly for background results — use the
 dispatcher (it can be replaced by `ManualDispatcher` in tests).
 
+A source that fires in bursts from another thread (the file watcher during a checkout or
+`rm -rf`) should queue under a lock and `post` only when the queue was empty, so the whole
+burst is handled in one GUI turn: `ProjectIndex._queue_event` / `_drain_events`. There the
+deleted folders of a burst are removed from the file index in one pass
+(`FileIndex.remove_prefixes`; 300 folders out of 100 000 files: 475 → 20 ms) and new folders
+/ watcher overflows are rescanned once, `REFRESH_DELAY` (0.2 s) after the last one, skipping
+folders inside another new one.
+
 `run_pending()` (`WxDispatcher` and `ManualDispatcher`) drains the queue right away. It is
 for the rare code that must wait for a background result *before returning* — a save
 while closing waits for the plugins' save participants (`MainFrame._run_participants_blocking`,

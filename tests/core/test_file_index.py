@@ -295,3 +295,69 @@ def test_posix_style_roundtrip(tmp_path: Path) -> None:
     assert to_rel(r, p) == "a/b.txt"
     assert from_rel(r, "a/b.txt") == p
     assert from_rel(r, "") == Path(r)
+
+
+def _old_remove_prefix(paths: list[str], rel: str) -> list[str]:
+    """The per-folder removal ``remove_prefixes`` replaced (one pass per folder)."""
+    if rel == "":
+        return []
+    pre = rel + "/"
+    return [p for p in paths if not (p.startswith(pre) or p == rel)]
+
+
+def _synthetic_paths(n_dirs: int, files_per_dir: int) -> list[str]:
+    out = []
+    for d in range(n_dirs):
+        top = f"pkg{d % 7}"
+        for f in range(files_per_dir):
+            out.append(f"{top}/mod{d}/sub{f % 3}/file{f}.py")
+        out.append(f"{top}/mod{d}.py")  # a file next to the folder, sharing its prefix
+    out += ["README.md", "pkg0", "pkg0x/y.py"]  # a file named like a folder; a prefix twin
+    return out
+
+
+@pytest.mark.parametrize(
+    "folders",
+    [
+        ["pkg0/mod0"],
+        ["pkg0", "pkg1/mod1/sub0"],
+        ["pkg0/mod0", "pkg0/mod0/sub1", "missing/dir", "README.md"],  # nested, unknown, a file
+        [f"pkg{d % 7}/mod{d}" for d in range(0, 200, 2)],  # > _PREFIX_TUPLE_MAX: ancestor sets
+        [f"pkg{d % 7}/mod{d}/sub{d % 3}" for d in range(150)] + ["pkg3"],
+    ],
+)
+def test_remove_prefixes_matches_one_removal_per_folder(tmp_path: Path, folders: list[str]) -> None:
+    paths = _synthetic_paths(200, 6)
+    idx = FileIndex(tmp_path)
+    idx.replace(paths)
+    expected = paths
+    for rel in folders:
+        expected = _old_remove_prefix(expected, rel)
+    v = idx.version
+    assert idx.remove_prefixes(folders) == len(paths) - len(expected)
+    assert list(idx.paths()) == expected  # order kept
+    assert idx.version == v + 1
+    assert "pkg0x/y.py" in idx  # "pkg0" removes "pkg0/…" and "pkg0", never "pkg0x/…"
+
+
+def test_remove_prefixes_absolute_root_and_outside(tmp_path: Path) -> None:
+    idx = FileIndex(tmp_path)
+    idx.replace(["a/x.py", "a/b/y.py", "c/z.py"])
+    v = idx.version
+    assert idx.remove_prefixes([tmp_path.parent / "elsewhere"]) == 0  # outside: skipped
+    assert idx.remove_prefixes([]) == 0
+    assert idx.version == v  # nothing removed, no new version
+    assert idx.remove_prefixes([tmp_path / "a" / "b", "c"]) == 2
+    assert list(idx.paths()) == ["a/x.py"]
+    assert idx.remove_prefixes(["nothing", tmp_path]) == 1  # the root: everything
+    assert len(idx) == 0
+
+
+def test_remove_prefixes_during_a_scan_is_replayed(tmp_path: Path) -> None:
+    idx = FileIndex(tmp_path)
+    journal = idx._open_journal()
+    idx.remove_prefixes(["a", "c/d"])
+    idx._close_journal(journal)
+    # the scan's result still lists the removed folders: the journal removes them again
+    idx.replace(["a/x.py", "b/y.py", "c/d/z.py", "c/e.py"], journal=journal)
+    assert list(idx.paths()) == ["b/y.py", "c/e.py"]

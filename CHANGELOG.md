@@ -46,6 +46,10 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- Deleting or checking out many folders in a big project no longer stalls the window: the
+  file watcher's events of a burst are handled together, the deleted folders are removed
+  from the Goto Anything index in one pass (300 folders out of 100 000 files: 0.47 s, now
+  20 ms) and new folders are scanned once after the burst (0.2 s) instead of one scan each.
 - A file opened without a project right in the home folder (or a folder above it, or a
   drive root) no longer makes the language servers index the whole home folder or drive:
   they start without a workspace and look at the open files only.
