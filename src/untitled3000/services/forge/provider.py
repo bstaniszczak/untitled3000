@@ -686,14 +686,20 @@ class ForgeRepo(ABC):
     async def merge_base(self, cr: ChangeRequest) -> str | None:
         """The commit the change request's diff starts at: GitLab's ``diff_refs.base_sha``;
         on GitHub ``git merge-base base head`` (``cr.base_sha`` is the base branch's tip).
-        None when a commit is not available locally."""
+        None when a commit is not available locally. GitHub without the base tip locally (the
+        target branch moved since the last fetch): the merge base with the remote-tracking
+        target branch — usually the same commit; the diff view checks the texts against the
+        host's hunks anyway."""
         if not await self.has_commit(cr.head_sha):
             return None
         if self.kind == "gitlab":
             return cr.base_sha if await self.has_commit(cr.base_sha) else None
-        if not await self.has_commit(cr.base_sha):
-            return None
-        out = await self.git.git("merge-base", cr.base_sha, cr.head_sha, ok=(0, 1))
+        base = cr.base_sha
+        if not await self.has_commit(base):
+            if not cr.target_branch:
+                return None
+            base = f"refs/remotes/{self.ref.remote or 'origin'}/{cr.target_branch}"
+        out = await self.git.git("merge-base", base, cr.head_sha, ok=(0, 1, 128))
         return out.text.strip() or None
 
     def _fetch_refspecs(self, cr: ChangeRequest) -> list[str]:

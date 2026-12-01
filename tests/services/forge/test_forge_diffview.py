@@ -255,6 +255,11 @@ def test_merge_base_checked_out_and_has_commit(gh_repo: ForgeRepo, gh_scenario: 
     sh(s.root, "switch", "-q", "main")
     assert not run(gh_repo.checked_out(cr))
     assert run(gh_repo.merge_base(replace(cr, head_sha="0" * 40))) is None
+    # the base tip is not here: the remote-tracking target branch stands in for it
+    moved = replace(cr, base_sha="0" * 40)
+    assert run(gh_repo.merge_base(moved)) is None  # no origin/main yet
+    sh(s.root, "update-ref", "refs/remotes/origin/main", s.base)
+    assert run(gh_repo.merge_base(moved)) == s.base
 
 
 def test_fetch_change_request_brings_the_commits(
