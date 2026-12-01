@@ -105,8 +105,12 @@ minor versions may still change settings, commands and the plugin API.
   patterns in Python's `re`, which cannot be interrupted: `(a+)+$` on a line of 26 `a`s
   froze the window for 6 s, a few more characters for good, with unsaved work at risk.
   Patterns now run in the `regex` engine (same syntax and behaviour) with a time limit per
-  search step and stop with *regular expression took too long*. New dependency: `regex`
+  search step and stop with *Regex too slow*. New dependency: `regex`
   (Apache-2.0 AND CNRI-Python).
+- **Typing in the find panel stays smooth in large files.** Every keystroke searched the
+  whole buffer at once (2 MB: 150-280 ms per key). The search now runs when typing pauses
+  (120 ms), stops at 20 000 matches and after 150 ms (~40 ms for 2 MB); **Enter** / **F3**
+  still search everything.
 
 ## [0.5.0] - 2026-12-01
 

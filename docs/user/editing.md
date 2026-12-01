@@ -51,7 +51,9 @@ multi-line selection turns on *in selection*). **Ctrl+H** opens it with the repl
 
 ![The find panel at the bottom of the editor with the query "area": every match is highlighted in the text, the counter says 1 of 9](images/find-panel.png)
 
-- Matches are highlighted as you type (also in the minimap); the counter shows *N of M*.
+- Matches are highlighted as you type, once typing pauses (also in the minimap); the
+  counter shows *N of M*. Search as you type stops at 20 000 matches (*20000+ matches*) and
+  in files over 2 MB, or when a pattern is slow, waits for **Enter** (*Enter to search*).
 - **Enter** / **Shift+Enter** — next / previous match; **F3** / **Shift+F3** work anywhere.
 - **Alt+Enter** — select **all** matches as multiple selections (then type to edit them all).
 - Options (buttons left of the field, or **Alt+R / Alt+C / Alt+W / Alt+S** while typing):
@@ -66,7 +68,7 @@ multi-line selection turns on *in selection*). **Ctrl+H** opens it with the repl
   group copies from the match keeps its own line ends.
 - Regular expressions use Python's syntax. A pattern that would search practically forever
   (catastrophic backtracking, like `(a|aa)+$` on a long run of `a`s) stops after about a
-  second with *regular expression took too long* instead of freezing the editor.
+  second with *Regex too slow* instead of freezing the editor.
 - **Ctrl+F3** / **Ctrl+Shift+F3** — find the next/previous occurrence of the word under the
   caret (whole word, case-sensitive) without opening the panel.
 - **Escape** in the panel closes it and returns to the editor.

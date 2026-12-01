@@ -394,8 +394,8 @@ def test_find_panel_incremental_next_all_and_replace(u3k) -> None:
     assert u3k.run_command("find.show")
     panel = u3k.find_panel
     assert panel.IsShown()
-    panel.find_text.SetValue("foo")  # incremental: selects the first match
-    assert len(panel.matches) == 3
+    panel.find_text.SetValue("foo")  # search as you type (after a pause): the first match
+    assert pump(lambda: len(panel.matches) == 3)
     first = len("żółw ".encode())
     assert (view.GetSelectionStart(), view.GetSelectionEnd()) == (first, first + 3)
     panel.find_next()
@@ -414,6 +414,26 @@ def test_find_panel_incremental_next_all_and_replace(u3k) -> None:
     assert view.GetText() == "żółw X\nX bar X\n"
     view.Undo()  # replace all = one undo step
     assert view.GetText() == "żółw foo\nFoo bar foo\n"
+    panel.close()
+
+
+def test_find_panel_pathological_regex_does_not_freeze(u3k) -> None:
+    import time
+
+    view = u3k.new_file()
+    view.SetText("a" * 60 + "b\n")
+    assert u3k.run_command("find.show")
+    panel = u3k.find_panel
+    panel.regex.SetValue(True)
+    t0 = time.perf_counter()
+    panel.find_text.SetValue("(a|aa)+$")  # backtracks for ages
+    assert time.perf_counter() - t0 < 0.1  # typing only schedules the search
+    assert pump(lambda: panel.info.GetLabel() == "Enter to search", timeout=3)
+    t0 = time.perf_counter()
+    panel.find_next()  # Enter: the full budget, then gives up
+    assert time.perf_counter() - t0 < 3.0
+    assert panel.info.GetLabel() == "Regex too slow"
+    assert panel.matches == []
     panel.close()
 
 

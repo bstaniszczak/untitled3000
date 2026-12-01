@@ -131,7 +131,7 @@ class MainFrame(wx.Frame):
         # Each workspace (project) owns its own notebook; switching projects swaps notebooks
         # (O(1), keeps tab groups/splits per project) instead of moving pages around.
         self.notebook = self._create_notebook()
-        self.find_panel = FindPanel(self.center, self.active_view, app.theme)
+        self.find_panel = FindPanel(self.center, self.active_view, app.theme, app.dispatcher)
         self.find_panel.Hide()
         self._csizer = csizer = wx.BoxSizer(wx.VERTICAL)
         csizer.Add(self.notebook, 1, wx.EXPAND)
