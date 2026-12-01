@@ -229,6 +229,7 @@
     var keep = !!msg.keepPosition && S.loaded;
     var pos = keep ? savePosition() : null;
     var drafts = keep ? saveDrafts() : null;
+    var discarded = keep ? 0 : countDrafts();
     var doc = msg.doc || {};
     S.version = typeof msg.version === "number" ? msg.version : null;
     S.sent = { cursor: undefined, selection: undefined }; // the host forgot them: send again
@@ -277,6 +278,7 @@
     update();
     decorate();
     syncHbars();
+    if (discarded) toast(discarded === 1 ? "An unsent comment was discarded." : "Unsent comments were discarded.");
     S.stats.initMs = performance.now() - t0;
     var inits = S.stats.inits;
     requestAnimationFrame(function () {
@@ -291,6 +293,12 @@
     var out = [];
     for (var r = a; r <= b && r < a + 200; r++) out.push(S.rows[r] ? String(S.rows[r][TEXT]) : "");
     return out.join("\n");
+  }
+
+  function countDrafts() {
+    return Object.keys(S.composers).filter(function (k) {
+      return !!S.composers[k].text;
+    }).length;
   }
 
   function saveDrafts() {
@@ -338,7 +346,7 @@
       }
     });
     if (changed) toast(changed === 1 ? "A draft comment now sits on different code." : changed + " draft comments now sit on different code.");
-    if (lost) toast(lost === 1 ? "A draft comment was dropped: its lines are gone." : lost + " draft comments were dropped: their lines are gone.");
+    if (lost) toast(lost === 1 ? "A draft comment was dropped: the code or thread it belonged to is gone." : lost + " draft comments were dropped: the code or thread they belonged to is gone.");
   }
 
   function onStyles(msg) {
