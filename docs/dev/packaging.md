@@ -434,7 +434,8 @@ machines).
   (WebKitGTK, WKWebView). wx's `RunScript[Async]` wraps every script in `eval()`, which the
   preview page's CSP (no `'unsafe-eval'`) blocks in WebKitGTK / WKWebView, so on Linux and
   macOS `MarkdownPreview.run_script` hands scripts straight to the engine
-  (`platform/webview.py`: `webkit_web_view_evaluate_javascript` via ctypes;
+  (`platform/webview.py`: `webkit_web_view_evaluate_javascript` via ctypes, from the WebKitGTK
+  library wx already loaded — `RTLD_NOLOAD`, never a second WebKit by name;
   `-[WKWebView evaluateJavaScript:completionHandler:]` via the Objective-C runtime — the
   macOS path is untested). The page answers every `setDocument` with a `rendered` message.
 - Keys: wx reports **Cmd** as Control on macOS, so `ctrl+…` bindings are Cmd bindings there
