@@ -199,6 +199,7 @@ class LspFeatures:
         self._doc_timer: Cancellable | None = None
         self._doc_future: concurrent.futures.Future[Any] | None = None
         self._sig: tuple[EditorView, int, int] | None = None  # (view, line, start offset)
+        self._sig_seq = 0  # bumped per signature help request: only the newest answer shows
         self._hover_view: EditorView | None = None
         self._hover_text = ""
         self._dwell = 0  # bumped on every dwell start/end: a late hover answer must not stick
@@ -235,8 +236,11 @@ class LspFeatures:
                     return
                 try:
                     ok(f.result())
-                except Exception:
+                except Exception as e:
+                    # never silent: "Format" doing nothing at all was the only sign before
                     log.exception("%s: handling the result failed", what)
+                    if not quiet:
+                        self.frame.set_status_message(f"{what} failed: {e}")
 
             self.frame.app.dispatcher.post(run)
 
@@ -770,8 +774,12 @@ class LspFeatures:
         if trigger:
             context["triggerCharacter"] = trigger
         fut = doc.manager.signature_help(doc.uri, _pos(caret), context)
+        self._sig_seq += 1
+        seq = self._sig_seq
 
         def arrived(result: Any) -> None:
+            if seq != self._sig_seq:
+                return  # a newer request's answer counts (answers may come out of order)
             if not view or self.frame.active_view() is not view:
                 return
             st = signature_help_text(result, max_width=100, max_lines=12) if result else None

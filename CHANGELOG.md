@@ -50,6 +50,9 @@ minor versions may still change settings, commands and the plugin API.
   language servers — and stops them when it was the project's last file — as soon as one of
   the tabs closes. A server's edit request reaches a window that is still open, also after
   the window that opened last was closed (before: never answered).
+- *LSP: Format Document* (and the other language server commands) say in the status bar
+  when the answer cannot be applied instead of doing nothing at all; a late signature
+  help answer no longer replaces a newer one.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
