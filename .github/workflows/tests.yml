@@ -118,14 +118,16 @@ jobs:
       - name: Edge WebView2 runtime (preview, terminal, documentation viewer)
         shell: pwsh
         run: ./.github/scripts/ensure-webview2.ps1
-      - name: ripgrep (Find in Files tests; skipped without it)
-        shell: pwsh
-        run: |
-          if (-not (Get-Command rg -ErrorAction SilentlyContinue)) {
-              choco install ripgrep --no-progress -y
-              if ($LASTEXITCODE -ne 0) { throw "choco install ripgrep failed ($LASTEXITCODE)" }
-          }
       - run: uv sync --locked
+      # the release's pinned, SHA-256-checked ripgrep (packaging/bundle_tools.py), not whatever
+      # a package manager serves today
+      - name: ripgrep (Find in Files tests; skipped without it)
+        run: |
+          if ! command -v rg > /dev/null; then
+            dir="$(uv run --no-sync python packaging/bundle_tools.py "$RUNNER_TEMP/rg" --fetch-rg | tail -n 1)"
+            echo "$dir" >> "$GITHUB_PATH"
+            "$(cygpath -u "$dir")/rg" --version | head -n 1
+          fi
       - name: All tests (GUI included; quiet windows, the local default on Windows)
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home

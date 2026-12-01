@@ -29,6 +29,9 @@ release publishes); uv = :data:`UV_VERSION` + :data:`UV_ASSETS` (the ``<asset>.s
 files of the release); Python = :data:`PYTHON_REQUEST` (an exact patch release that the
 pinned uv knows: ``uv python list 3.12 --all-versions``; a newer one may need a newer uv).
 
+``--fetch-rg DIR`` only downloads the pinned ripgrep into ``DIR`` and prints the folder of
+``rg`` last (CI puts it on PATH for the Find in Files tests: the verified build we ship).
+
 Pure standard library + ``untitled3000.core.bundled``; no wx.
 """
 
@@ -412,6 +415,14 @@ def bundle_rg(tools: Path, lic: Path, cache: Path) -> dict[str, Any]:
     return {"version": RIPGREP_VERSION, "license": "MIT OR Unlicense"}
 
 
+def fetch_rg(dest: Path) -> Path:
+    """Only the pinned ripgrep (verified like the bundle's) in ``dest``; the folder of ``rg``."""
+    dest.mkdir(parents=True, exist_ok=True)
+    bundle_rg(dest, dest / "LICENSES", dest / "cache")
+    (rg,) = _rel(dest, "rg")
+    return rg.parent
+
+
 def extract_uv(archive: Path, dst: Path) -> None:
     """Copy the ``uv`` executable out of a uv release archive to ``dst`` (``uvx`` / ``uvw``
     are not needed: the editor only runs ``uv venv`` / ``uv pip`` / ``uv sync``)."""
@@ -622,8 +633,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--cache", type=Path, default=ROOT / "build" / "tools-cache")
     ap.add_argument("--check-only", action="store_true", help="only run the checks")
     ap.add_argument("--no-check", action="store_true", help="assemble without running them")
+    ap.add_argument("--fetch-rg", action="store_true", help="only ripgrep, into the folder")
     args = ap.parse_args(argv)
     tools: Path = args.tools.resolve()
+    if args.fetch_rg:
+        print(fetch_rg(tools))
+        return 0
     if not args.check_only:
         assemble(tools, args.cache.resolve())
     if not args.no_check:

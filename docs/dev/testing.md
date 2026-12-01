@@ -65,7 +65,7 @@ it is skipped without one, and is an error instead when `U3K_TEST_REQUIRE_WEBVIE
 | job | runner | when | runs |
 |---|---|---|---|
 | Lint | `windows-latest` | push of a branch, pull request | `ruff check .`, `ruff format --check .`, `basedpyright` |
-| Windows | `windows-latest` | push of a branch, pull request | `pytest -m "gui or not gui"` (quiet windows), WebView2 and ripgrep ensured |
+| Windows | `windows-latest` | push of a branch, pull request | `pytest -m "gui or not gui"` (quiet windows), WebView2 ensured, ripgrep = the release's pinned build (`bundle_tools.py --fetch-rg`) |
 | Linux | `ubuntu-22.04` | push of a branch, pull request | `pytest -m "not gui"`, then `-m gui` **one process per test file** (`.github/scripts/gui-tests-per-file.sh`), each under `dbus-run-session -- xvfb-run -a` |
 | Benchmarks | `windows-latest` | push of a branch, pull request | `bench/run_ci.py` with budgets × 2, report only ([below](#benchmarks-on-ci)) |
 | macOS | `macos-latest` | push of a tag `v*`, or *Run workflow* with "macOS" ticked | `pytest -m "not gui"`, then `-m gui` one process per test file (the same script) |
