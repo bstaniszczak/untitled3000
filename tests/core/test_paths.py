@@ -11,6 +11,7 @@ from untitled3000.core.paths import (
     is_wsl_path,
     normalize_path,
     path_key,
+    shell_command_dir,
     wsl_parts,
     wsl_path,
 )
@@ -186,3 +187,15 @@ def test_cache_dir_follows_u3k_home(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert cache_dir() == tmp_path / "cache"
     monkeypatch.delenv("U3K_HOME")
     assert cache_dir().name.lower() in ("cache", "untitled3000")
+
+
+def test_shell_command_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Where the in-app 'u3k' command writes its launcher (never the real one in tests)."""
+    monkeypatch.setenv("U3K_HOME", str(tmp_path))
+    assert shell_command_dir() == tmp_path / "bin"
+    monkeypatch.delenv("U3K_HOME")
+    d = shell_command_dir()
+    if IS_WINDOWS:
+        assert d.parts[-2:] == ("Untitled3000", "bin") and "Roaming" not in d.parts
+    else:
+        assert d == Path.home() / ".local" / "bin"

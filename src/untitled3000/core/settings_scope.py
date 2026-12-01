@@ -1,0 +1,143 @@
+"""Setting scopes: which settings a project's ``.untitled/project.json`` may set.
+
+Most settings change how the editor looks or behaves and any layer may set them. Settings
+that name a **program** to run, its **command line** or **arguments**, its **environment**
+or an **interpreter** have the scope ``"machine"``: they belong to this computer, and from
+the project layer they apply only when the folder is *trusted* (:mod:`untitled3000.core.trust`).
+Otherwise opening a folder someone else made could start a program that folder names.
+
+:data:`MACHINE_SCOPE` is the declarative list (dotted keys, ``*`` = any one key segment). A
+pattern covers its whole subtree: ``terminal.profiles`` holds back every profile a project
+defines. :func:`split_layer` takes a layer apart into what applies and what is held back;
+``SettingsLoader`` uses it for the project layer of an untrusted folder, and the Settings
+Problems pane reports the held-back keys (``core.settings_check``).
+
+:data:`NOT_MACHINE` lists the settings whose names look like they name a program (``*_path``,
+``*command*``, ``*args``, ``env``, ``*_dir`` …) but do not start one, with the reason; a test
+fails when a new setting of that shape is in neither list, so every new one gets a decision.
+
+Pure functions, no wx, no I/O.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from typing import Any, Literal
+
+type Scope = Literal["machine", "project"]
+
+#: Settings a project may set only when the folder is trusted (see the module docs).
+MACHINE_SCOPE: tuple[str, ...] = (
+    "search.rg_path",  # ripgrep, run to list and search the project's files
+    "git.path",  # git, run on every repository of the project
+    "git.trust_wsl_repositories",  # switches git's own ownership check off
+    "forge.gh_path",  # GitHub CLI
+    "forge.glab_path",  # GitLab CLI
+    "docker.docker_path",  # docker
+    "plugins.uv_path",  # uv, creates plugin environments
+    "debug.lldb_dap_path",  # lldb-dap debug adapter
+    "debug.lldb_python_dir",  # folder lldb loads python3XY.dll from
+    "debug.gdb_path",  # gdb
+    "lsp.servers.*.command",  # a language server's command line
+    "lsp.servers.*.env",  # its environment
+    "lsp.servers.*.settings.python.pythonPath",  # basedpyright runs this interpreter
+    "lsp.clangd.path",  # clangd
+    "lsp.clangd.args",  # clangd's arguments
+    "lsp.clangd.query_driver",  # compilers clangd may run
+    "terminal.profiles",  # what a terminal runs: program, arguments, environment, folder
+    "claude.config_dir",  # Claude Code's configuration (its hooks run programs)
+)
+
+#: Settings whose names look like a program setting but are not, and why (see module docs).
+NOT_MACHINE: dict[str, str] = {
+    "import.source_data_dir": "a folder the Sublime Text import reads; nothing runs",
+    "import.source_install_dir": "a folder the Sublime Text import reads; nothing runs",
+    "lsp.clangd.compile_commands_dir": "where clangd reads compile_commands.json; the "
+    "compilers named there run only when lsp.clangd.query_driver allows them",
+    "lsp.servers.*.initialization_options": "data for the server, not a command",
+    "micropython.sync_root": "a project folder copied to the board",
+    "micropython.device_root": "a folder on the board",
+    "docker.test_command": "runs inside the project's container, on a click",
+    "terminal.claude.env_via": "how variables reach claude, not the variables",
+    "terminal.default_profile": "picks one of the profiles; the profiles are machine scope",
+    "terminal.claude_profile": "picks one of the profiles; the profiles are machine scope",
+    "docker.terminal_profile": "picks one of the profiles; the profiles are machine scope",
+}
+
+#: Top-level keys of project.json (outside "settings") that name a program or an
+#: interpreter: used only when the folder is trusted. ``claude`` is project config whose
+#: ``config_dir`` is the only key read.
+MACHINE_PROJECT_KEYS: tuple[str, ...] = ("python", "claude.config_dir")
+
+
+def _matches(pattern: Sequence[str], path: Sequence[str]) -> bool:
+    """``pattern`` is ``path`` or a prefix of it (``*`` = any one segment)."""
+    if len(path) < len(pattern):
+        return False
+    return all(p == "*" or p == k for p, k in zip(pattern, path, strict=False))
+
+
+_PATTERNS: tuple[tuple[str, ...], ...] = tuple(tuple(p.split(".")) for p in MACHINE_SCOPE)
+
+
+def scope_of(key: str | Sequence[str]) -> Scope:
+    """``"machine"`` when ``key`` (dotted, or its segments) is a machine setting or lies
+    inside one (``terminal.profiles.x.command``), else ``"project"``."""
+    parts = key.split(".") if isinstance(key, str) else tuple(key)
+    return "machine" if any(_matches(p, parts) for p in _PATTERNS) else "project"
+
+
+def is_machine_key(key: str | Sequence[str]) -> bool:
+    return scope_of(key) == "machine"
+
+
+def split_tree(
+    tree: dict[str, Any], prefix: tuple[str, ...] = ()
+) -> tuple[dict[str, Any], list[str]]:
+    """``(kept, held_back)``: a copy of the nested settings ``tree`` without its machine
+    settings, and their dotted keys (sorted; an object at a machine key is one entry)."""
+    kept: dict[str, Any] = {}
+    held: list[str] = []
+    for k, v in tree.items():
+        path = (*prefix, k)
+        if is_machine_key(path):
+            held.append(".".join(path))
+            continue
+        if isinstance(v, dict) and _may_contain_machine(path):
+            sub, sub_held = split_tree(v, path)
+            held += sub_held
+            if sub or not v:
+                kept[k] = sub
+            continue
+        kept[k] = v
+    return kept, sorted(held)
+
+
+def _may_contain_machine(path: Sequence[str]) -> bool:
+    """Some machine pattern lies below ``path`` (worth walking into)."""
+    return any(len(p) > len(path) and _matches(p[: len(path)], path) for p in _PATTERNS)
+
+
+def held_back_keys(trees: Iterable[dict[str, Any]]) -> list[str]:
+    """The machine settings in ``trees`` (dotted, sorted, without duplicates)."""
+    out: set[str] = set()
+    for t in trees:
+        out.update(split_tree(t)[1])
+    return sorted(out)
+
+
+def machine_project_keys(raw: Any) -> list[str]:
+    """The top-level project.json keys of :data:`MACHINE_PROJECT_KEYS` that ``raw`` (the
+    parsed file) sets to something usable."""
+    if not isinstance(raw, dict):
+        return []
+    out: list[str] = []
+    py = raw.get("python")
+    if (isinstance(py, str) and py.strip()) or (isinstance(py, dict) and py.get("interpreter")):
+        out.append("python")
+    claude = raw.get("claude")
+    if isinstance(claude, dict):
+        cd = claude.get("config_dir")
+        if isinstance(cd, str) and cd.strip():
+            out.append("claude.config_dir")
+    return out

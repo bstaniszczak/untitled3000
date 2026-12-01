@@ -18,11 +18,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import shutil
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from untitled3000.core import programs
 from untitled3000.core.claude_target import LOGIN_SCRIPT
 from untitled3000.core.paths import wsl_path
 from untitled3000.core.wsl import (
@@ -43,7 +43,7 @@ def find_wsl() -> str | None:
     """Path of ``wsl.exe``, ``None`` when WSL is not installed (or not on Windows)."""
     if os.name != "nt":
         return None
-    found = shutil.which("wsl.exe")
+    found = programs.which("wsl.exe")
     if found:
         return found
     system = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "wsl.exe"

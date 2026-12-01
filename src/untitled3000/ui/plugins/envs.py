@@ -325,6 +325,8 @@ class PluginEnvsUI:
             return False
         if root is None or not rec.manifest.requires:
             return False
+        if not self.app.trust.is_trusted(root):
+            return False  # the project's interpreter runs only in a trusted folder
         key = (name, path_key(root))
         if key in self._checking or key in self.project_envs or key in self._settled:
             return False

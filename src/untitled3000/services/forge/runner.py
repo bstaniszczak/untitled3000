@@ -29,12 +29,18 @@ import json
 import logging
 import os
 import re
-import shutil
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
+from untitled3000.core import programs
+from untitled3000.core.git_safety import (
+    ConfigEntry,
+    config_env,
+    untrusted_env,
+    untrusted_overrides,
+)
 from untitled3000.core.paths import wsl_parts
 from untitled3000.core.wsl import (
     WSL_EXE_ENV,
@@ -179,12 +185,19 @@ def build_env(tool: str, extra: Mapping[str, str] | None = None) -> dict[str, st
     return env
 
 
-def _with_wsl_trust(env: dict[str, str], cwd: str) -> dict[str, str]:
-    """gh / glab start git themselves (e.g. ``gh pr checkout``): trust a WSL repo for them."""
+def _with_wsl_trust(env: dict[str, str], cwd: str, root: str | None) -> dict[str, str]:
+    """gh / glab start git themselves (e.g. ``gh pr checkout``): trust a WSL repo of the
+    trusted folder ``root`` for them (None: not trusted, git's ownership check stays)."""
     from untitled3000.core.wsl import git_trust_env
 
-    env.update(git_trust_env(cwd, env))
+    env.update(git_trust_env(cwd, env, root=root))
     return env
+
+
+#: ``trust(path)`` -> the trusted folder containing it, None = not trusted.
+type TrustCallback = Callable[[str], str | None]
+#: The repository configuration seen in a folder (``GitRunner.config_of``).
+type ConfigLister = Callable[[str], Awaitable[list[ConfigEntry] | None]]
 
 
 @dataclass(slots=True)
@@ -199,6 +212,8 @@ class _CliState:
     on_notice: Callable[[str], None] | None
     exe: str | None = None
     fallback: dict[str, str] = field(default_factory=dict[str, str])  # distro → reason
+    trust: TrustCallback | None = None  # None: every folder is trusted
+    config_of: ConfigLister | None = None
 
 
 class ForgeCli:
@@ -212,6 +227,11 @@ class ForgeCli:
     not passed). The CLI missing inside the distribution, or ``wsl.exe`` failing → the
     Windows CLI, announced once through ``on_notice`` (called on the loop thread). An
     explicit ``argv`` (tests: the fake CLI) always runs on Windows.
+
+    Trust (:meth:`set_trust`): in a folder that is not trusted the git that gh / glab start
+    gets the overrides of :mod:`untitled3000.core.git_safety` through ``GIT_CONFIG_COUNT``
+    (the repository's configuration listed by ``config_of``; without it only the fixed
+    ones), and Git for Windows is not told to trust a WSL repository there.
     """
 
     def __init__(
@@ -246,6 +266,30 @@ class ForgeCli:
         bound.root = os.fspath(root) if root is not None else None
         return bound
 
+    def set_trust(self, trust: TrustCallback | None, config_of: ConfigLister | None) -> None:
+        """Which folders are trusted, and how to list a repository's configuration
+        (applies to every bound copy)."""
+        self._s.trust = trust
+        self._s.config_of = config_of
+
+    def trusted_root(self, cwd: str) -> str | None:
+        """The trusted folder containing ``cwd`` (no ``trust``: ``cwd`` itself)."""
+        return cwd if self._s.trust is None else self._s.trust(cwd)
+
+    async def _safety_env(self, cwd: str, base: Mapping[str, str]) -> dict[str, str]:
+        """Variables for an untrusted ``cwd`` (empty when it is trusted)."""
+        if self.trusted_root(cwd) is not None:
+            return {}
+        entries: list[ConfigEntry] | None = None
+        if self._s.config_of is not None:
+            try:
+                entries = await self._s.config_of(cwd)
+            except Exception:
+                log.warning("listing the git configuration in %s failed", cwd, exc_info=True)
+        out = config_env(untrusted_overrides(entries), base)
+        out.update(untrusted_env(entries, base))
+        return out
+
     @property
     def wsl_mode(self) -> WslMode:
         return self._s.wsl_mode
@@ -278,10 +322,10 @@ class ForgeCli:
         if s.exe is None:
             if s.setting:
                 cand = os.path.expandvars(os.path.expanduser(s.setting))
-                found = cand if os.path.isfile(cand) else shutil.which(cand)
+                found = programs.which(cand)  # never the current folder
                 searched = f"forge.{self.tool}_path = {s.setting!r}"
             else:
-                found = shutil.which(self.tool)
+                found = programs.which(self.tool)
                 searched = "PATH"
             if not found:
                 raise ForgeToolNotFound(self.tool, searched)
@@ -365,8 +409,9 @@ class ForgeCli:
         if target is not None and wsl_exe is not None:
             distro, linux_cwd = target
             inner = {**_COMMON_ENV, **_TOOL_ENV.get(self.tool, {}), **self._s.wsl_env}
-            argv = wsl_command(wsl_exe, distro, linux_cwd, display, env=inner, unset=_DROP_ENV)
             cwd_s = os.fspath(cwd) if cwd is not None else (self.root or os.getcwd())
+            inner.update(await self._safety_env(cwd_s, inner))
+            argv = wsl_command(wsl_exe, distro, linux_cwd, display, env=inner, unset=_DROP_ENV)
             run_cwd: str | None = None  # the Windows cwd does not matter (--cd /)
             env = {**os.environ, **WSL_EXE_ENV}
             rec = self.log.start(
@@ -380,7 +425,10 @@ class ForgeCli:
         else:
             argv = (*self.executable_argv(), *args)
             cwd_s = run_cwd = os.fspath(cwd) if cwd is not None else os.getcwd()
-            env = _with_wsl_trust(build_env(self.tool, self._s.extra_env), cwd_s)
+            env = _with_wsl_trust(
+                build_env(self.tool, self._s.extra_env), cwd_s, self.trusted_root(cwd_s)
+            )
+            env.update(await self._safety_env(cwd_s, env))
             rec = self.log.start(
                 argv, cwd_s, write=write, stdin_size=len(input or b""), display=display
             )

@@ -820,6 +820,9 @@ def settings_resolve(inp: dict[str, Any]) -> Any:
             user_file=d / "user.jsonc",
             user_syntax_dir=d / "syntax",
             project_file=d / "project.json" if "project" in inp else None,
+            # layering only: the scopes of a folder that is not trusted are tested in
+            # tests/core/test_settings_scope.py
+            is_trusted=lambda _root: True,
         )
         loader.load_all()
         assert not loader.errors, loader.errors
