@@ -79,7 +79,7 @@ previous version's tools on update), macOS `Untitled 3000.app/Contents/Resources
 | ruff 0.17.6 | the build venv's `ruff[.exe]` (`uv.lock`) | `ruff/ruff[.exe]` | 27.0 MB | 24.5 MB |
 | basedpyright 1.40.2 | the `basedpyright` wheel (`uv.lock`): `langserver.index.js`, `package.json`, `dist/pyright-langserver.js`, `dist/typeshed-fallback/` — not the CLI (`pyright.js`) or source maps | `basedpyright/` | 22.1 MB | 22.1 MB |
 | Node.js 24.19.0 | `nodejs-wheel-binaries` (basedpyright's dependency, `uv.lock`): only the `node` binary, no npm / corepack | `node/node[.exe]` | 103.7 MB | 126.0 MB |
-| Python 3.12 (3.12.14 / 3.12.13: uv's newest known patch) | python-build-standalone via `uv python install 3.12 --install-dir build/tools-cache/… --no-bin [--no-registry]` (never the user's uv folders, no registry entries); without tkinter / IDLE / turtle / the test suite / static `libpython*.a`; pip + ensurepip kept; uv's `EXTERNALLY-MANAGED` marker kept (pip works in venvs made from it, not in the bundle itself) | `python/` | 50.5 MB | 90.4 MB |
+| Python 3.12.16 (pinned: `PYTHON_REQUEST`) | python-build-standalone via `uv python install 3.12.16 --install-dir build/tools-cache/… --no-bin [--no-registry]` (never the user's uv folders, no registry entries); without tkinter / IDLE / turtle / the test suite / static `libpython*.a`; pip + ensurepip kept; uv's `EXTERNALLY-MANAGED` marker kept (pip works in venvs made from it, not in the bundle itself) | `python/` | 50.5 MB | 90.4 MB |
 | ripgrep 16.0.0 | GitHub release archive, pinned SHA-256 | `rg/rg[.exe]` | 4.1 MB | 5.2 MB |
 | uv 0.13.10 | GitHub release archive (`uv-<target>.zip` / `.tar.gz`; Linux: the static musl build), pinned SHA-256 from the release's `.sha256` files; only `uv[.exe]` (not `uvx` / `uvw`) | `uv/uv[.exe]` | 32.8 MB | 44.8 MB |
 | MinGit 2.56.1 (Windows) | Git for Windows release `MinGit-2.56.1-64-bit.zip`, pinned SHA-256, unmodified | `git/` (+ `SOURCE.txt`) | 96.2 MB | — |
@@ -123,7 +123,8 @@ program's `--version`, the Python imports `ssl`, `sqlite3`, `ctypes`, `venv`, `e
 (`uv lock --upgrade-package ruff` …) and rebuild; ripgrep / MinGit = change the pinned
 version + SHA-256 (from the release's `.sha256` file / release notes) at the top of
 `bundle_tools.py` (uv: `UV_VERSION` + `UV_ASSETS`, the four `<asset>.sha256` files of the
-release); Python = `PYTHON_REQUEST` (uv picks the newest patch release it knows —
+release); Python = `PYTHON_REQUEST`, an exact patch release (the build stops when uv
+installs another one; `uv python list 3.12 --all-versions` shows what the pinned uv knows —
 update uv for newer ones). `-NoTools` (Windows) / `U3K_NO_TOOLS=1` (Linux, macOS) builds
 without them (quick test builds).
 
