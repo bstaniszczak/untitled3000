@@ -511,7 +511,7 @@ repository; never "larger runners"). Jobs:
 
 | job | runner | does |
 |---|---|---|
-| `check` | `ubuntu-latest` | version from `pyproject.toml`; on a tag push `tools/release_check.py <tag>` (tag = `v` + version, a dated, non-empty CHANGELOG section) — fails before anything is built |
+| `check` | `ubuntu-latest` | version from `pyproject.toml`; on a tag push `tools/release_check.py <tag> --require-on origin/main` (tag = `v` + version, a dated, non-empty CHANGELOG section, and the tagged commit is on `main`: `git merge-base --is-ancestor`, so the job checks out the full history) — fails before anything is built |
 | `build-windows` | `windows-latest` | Inno Setup from the runner image (if missing: a pinned version from Chocolatey, the package checked against `INNO_SETUP_NUPKG_SHA256` before it is installed; `U3K_ISCC`), checks the Edge WebView2 runtime (installs it if missing), `build_windows.ps1` (bundled tools), `selftest_windows.ps1` on the portable zip → `setup.exe` + `portable.zip` |
 | `build-linux` | `ubuntu-22.04` | apt packages, `build_linux.sh` under `xvfb-run` (see [Linux](#linux-appimage-built-on-ubuntu-2204)) → `.AppImage` + `.zsync` |
 | `build-macos` | `macos-latest` (arm64) | `build_macos.sh` (self-tests, then the final ad-hoc signature; the dmg mounted read-only and the app in it verified) → `.dmg` |
