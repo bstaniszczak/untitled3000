@@ -6,8 +6,8 @@
  *                                    U3K.scrollToLine(line), U3K.lineAtTop()
  * Page → host (window.wx.postMessage(JSON)):  ready, rendered, scroll, link, toggle_task, error
  *
- * The pure helpers at the top (line <-> offset interpolation, signatures) are exported for
- * a node smoke test; everything touching the DOM runs only in a browser.
+ * The pure helpers at the top (line <-> offset interpolation, signatures, the resource URL
+ * policy) are exported for a node test; everything touching the DOM runs only in a browser.
  */
 (function (root) {
   "use strict";
@@ -93,10 +93,108 @@
     return html.replace(/ data-line(?:-end)?="\d+"/g, "");
   }
 
+  // ---------------------------------------------------------------- URL policy (pure)
+  //
+  // Rendered Markdown may carry raw HTML from someone else's repository. Nothing in it may
+  // make the preview load from another machine: on Windows a file://host/… or \\host\…
+  // resource is an SMB connection that hands over the user's credentials, without a click.
+  // The host's Python filter is the first line; this policy runs on the parsed DOM (what
+  // the engine will actually load: entities decoded, `<img/src=…>`, backslashes turned into
+  // slashes by the URL parser) before anything is inserted. The CSP cannot tell file:///x
+  // from file://host/x (scheme sources only), so this is where host-less is enforced.
+
+  /** May a resource URL (`src`, `poster`…) load? Only `data:` and host-less `file:`. */
+  function resourceAllowed(value, base) {
+    var url;
+    try { url = new URL(String(value).trim(), base); } catch (e) { return false; }
+    if (url.protocol === "data:") return true;
+    return url.protocol === "file:" && url.host === "";
+  }
+
+  /** A `srcset` value whose every candidate is allowed (one bad candidate drops it all). */
+  function srcsetAllowed(value, base) {
+    var parts = String(value).split(/,(?=\s|$)/);
+    for (var i = 0; i < parts.length; i++) {
+      var candidate = parts[i].trim().split(/\s+/)[0];
+      if (candidate && !resourceAllowed(candidate, base)) return false;
+    }
+    return true;
+  }
+
+  /** `style` text without resource references: `url(…)`, `image-set(…)`, `@import`; a CSS
+   * escape (`\75 rl(`) could spell them in disguise, so styles with backslashes go too. */
+  function cleanStyle(style) {
+    var s = String(style);
+    if (s.indexOf("\\") >= 0) return "";
+    return s.replace(/url\s*\([^)]*\)?/gi, "none")
+      .replace(/(?:-webkit-)?image-set\s*\([^)]*\)?/gi, "none")
+      .replace(/@import/gi, "");
+  }
+
+  // attributes that load something (any element); `href` / `xlink:href` load on SVG
+  // `image`, `use`, `feImage`… and navigate on `a` / `area` (clicks go to the host instead)
+  var RESOURCE_ATTRS = ["src", "poster", "background", "data", "lowsrc", "dynsrc", "action",
+    "formaction", "ping", "codebase", "archive", "longdesc", "manifest", "icon"];
+  var SRCSET_ATTRS = ["srcset", "imagesrcset"];
+  var LINK_TAGS = { a: true, area: true };
+
+  // elements that load, run or navigate by themselves (the host filter escapes most of them
+  // already); SVG `set` / `animate` could rewrite an `href` after this check
+  var DROP = "script, iframe, frame, frameset, object, embed, applet, base, meta, link, " +
+    "style, form, portal, set, animate";
+
+  /** Apply the policy to every element under `rootNode` (a template's content — inert,
+   * nothing has loaded yet). */
+  function sanitizeTree(rootNode, base) {
+    var drop = rootNode.querySelectorAll(DROP);
+    for (var d = 0; d < drop.length; d++) drop[d].remove();
+    var els = rootNode.querySelectorAll("*");
+    for (var i = 0; i < els.length; i++) sanitizeElement(els[i], base);
+  }
+
+  function block(el, name) {
+    var v = el.getAttribute(name);
+    el.removeAttribute(name);
+    if (v !== null) el.setAttribute("data-u3k-blocked-" + name.replace(":", "-"), v);
+  }
+
+  function sanitizeElement(el, base) {
+    var tag = el.localName.toLowerCase();
+    var attrs = Array.prototype.slice.call(el.attributes);
+    for (var i = 0; i < attrs.length; i++) {
+      var name = attrs[i].name.toLowerCase();
+      var value = attrs[i].value;
+      if (name.slice(0, 2) === "on") { el.removeAttribute(attrs[i].name); continue; }
+      if (name === "style") {
+        var clean = cleanStyle(value);
+        if (clean !== value) el.setAttribute("style", clean);
+        continue;
+      }
+      if (SRCSET_ATTRS.indexOf(name) >= 0) {
+        if (!srcsetAllowed(value, base)) block(el, attrs[i].name);
+        continue;
+      }
+      var isHref = name === "href" || name === "xlink:href";
+      if (isHref && LINK_TAGS[tag]) continue; // a link: a click goes to the host
+      if (isHref || RESOURCE_ATTRS.indexOf(name) >= 0) {
+        if (!resourceAllowed(value, base)) block(el, attrs[i].name);
+        continue;
+      }
+      // SVG presentation attributes (fill, filter, mask, clip-path, marker-*…) may name
+      // an external document with url(…); only in-page references (#id) stay
+      if (/url\s*\(/i.test(value) && !/^\s*url\s*\(\s*['"]?#/i.test(value)) {
+        block(el, attrs[i].name);
+      }
+    }
+  }
+
   var pure = {
     offsetForLine: offsetForLine,
     lineAtOffset: lineAtOffset,
     stripLineAttrs: stripLineAttrs,
+    resourceAllowed: resourceAllowed,
+    srcsetAllowed: srcsetAllowed,
+    cleanStyle: cleanStyle,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = pure;
@@ -225,7 +323,8 @@
 
   function parseNodes(html) {
     var tpl = document.createElement("template");
-    tpl.innerHTML = html;
+    tpl.innerHTML = html; // inert: nothing loads before sanitizeTree has run
+    sanitizeTree(tpl.content, baseEl.href || SHELL_DIR);
     var nodes = Array.prototype.slice.call(tpl.content.childNodes);
     for (var i = 0; i < nodes.length; i++) nodes[i]._u3kSig = signatureOf(nodes[i]);
     return nodes;

@@ -102,10 +102,15 @@ are pure (`is_dir` is injected).
   `<details>`, `<br>`, `<img width=…>`. It is filtered anyway (`filter_raw_html`): the GFM
   "disallowed raw HTML" tags and document-level tags (`script style iframe textarea title xmp
   noembed noframes plaintext base meta link object embed frame frameset applet form`) get
-  `<` → `&lt;` so they show as text; inside tags, event handlers (`onclick=` …) and remote
-  resource attributes (`src`/`srcset`/`poster`/`href`/`data` = `http(s)://` or `//`, except on
-  `<a>`) are renamed to `data-u3k-blocked-…`. The CSP is the second line of defence; the filter
-  keeps it from firing (and spamming `error` messages) for ordinary content.
+  `<` → `&lt;` so they show as text; inside tags (quoted values may contain `>`, `/`
+  separates attributes as in `<img/src=…>`), event handlers (`onclick=` …), resource
+  attributes that would load from another machine (`src`, `srcset` — any candidate —,
+  `poster`, `background`, `data`, `href` / `xlink:href` except on `<a>` / `<area>`, … judged
+  on the entity-decoded value by `_is_remote`: web URLs, `//host`, `\\host` and other
+  slash / percent-encoded UNC forms, `file://host/…`), `style` with `url(` / `image-set(` /
+  `@import` / a CSS escape, and SVG attributes with an external `url(…)` are renamed to
+  `data-u3k-blocked-…`. `preview.js` applies the same policy again to the parsed DOM (see
+  [Content Security Policy](#content-security-policy)); the CSP is the last line.
 - `javascript:` / `vbscript:` / non-image `data:` links are dropped (markdown-it's validator);
   unlike markdown-it's default, `file:` links are kept.
 
@@ -221,7 +226,17 @@ base-uri 'self' file:; form-action 'none'
   cannot fetch anything remote (`url()` falls under `img-src`/`font-src`).
 - `img-src 'self' file: data:` — images next to the Markdown file anywhere on disk, and
   `data:` images. Remote images are not even emitted (placeholder), and a remote `<img>`
-  created by script is blocked (verified).
+  created by script is blocked (verified). **CSP cannot say "host-less `file:`"**: `file:` is
+  a scheme source, and a host source needs a host, so `file:` also admits
+  `file://server/share/x` — on Windows an SMB connection that hands over the user's
+  credentials, without a click. That is enforced by the page instead: `parseNodes` parses the
+  HTML into an inert `<template>` and `sanitizeTree` resolves every resource URL with
+  `new URL(value, base)` (entities already decoded, backslashes turned into slashes by the
+  URL parser) and keeps only `data:` and `file:` with an empty host; `srcset` keeps all or
+  nothing; `style` loses `url(…)` / `image-set(…)` / `@import` (any CSS escape drops the
+  whole style); SVG `set` / `animate` and document-level elements are removed — all before
+  anything is inserted. The pure parts (`resourceAllowed`, `srcsetAllowed`, `cleanStyle`)
+  are tested under node (`tests/core/test_preview_js.py`).
 - `base-uri 'self' file:` — `setDocument` sets `<base href>` to the document's folder.
 
 Verified in a real WebView2 (Edge 158, wxPython 4.3.2) with a throwaway script: shell loads,

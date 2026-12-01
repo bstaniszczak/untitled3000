@@ -316,6 +316,70 @@ def test_raw_html_filtered() -> None:
     assert "<details><summary>More</summary>" in r.html and "<em>md</em>" in r.html
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '<img/src="//host/x.png">',
+        '<img src="&#47;/host/x.png">',
+        '<img src="&#x2F;&#x2F;host/x.png">',
+        '<img src="\\\\host\\share\\x.png">',
+        '<img src="/\\host/x.png">',
+        '<img src="%5C%5Chost%5Cx.png">',
+        '<img src="file://host/share/x.png">',
+        '<img src="FILE://host/share/x.png">',
+        '<img src="file:\\\\host\\share\\x.png">',
+        '<img src = "https://e.com/x.png">',
+        "<img src=//host/x.png>",
+        '<img title=">" src="//host/x.png">',
+        '<img srcset="a.png 1x, //host/b.png 2x">',
+        '<picture><source srcset="https://e.com/a.webp"></picture>',
+        '<div style="background:url(//host/x.png)">x</div>',
+        "<div style=\"background-image: URL('file://host/s/x.png')\">x</div>",
+        '<div style="background:u\\72l(//host/x)">x</div>',
+        '<svg><image href="//host/i.png"/></svg>',
+        '<svg><image xlink:href="file://host/s/i.png"/></svg>',
+        '<svg><use href="//host/s.svg#a"/></svg>',
+        '<svg><rect fill="url(//host/p.svg#g)"/></svg>',
+        '<video poster="\\\\host\\p.jpg"></video>',
+        '<table background="//host/t.png"><tr><td>x</td></tr></table>',
+        '<input type="image" src="//host/i.png">',
+        '<img src="x.png" onerror="alert(1)">',
+        '<img title=">" onerror="alert(1)" src="x.png">',
+    ],
+)
+def test_filter_blocks_every_remote_load(raw: str) -> None:
+    out = filter_raw_html(raw)
+    assert REMOTE_LOAD.search(out) is None, out
+    assert re.search(r"[\s/]on[a-z]+\s*=", out) is None, out
+    assert re.search(r"""\sstyle\s*=\s*["'][^"']*url""", out, re.IGNORECASE) is None, out
+    assert (
+        re.search(
+            r"""\s(?:src|href|xlink:href|poster|background|srcset)\s*=\s*["']?[^"'\s>]*host""", out
+        )
+        is None
+    ), out
+
+
+def test_filter_keeps_local_and_in_page_resources() -> None:
+    keep = (
+        '<img src="img/a.png">',
+        '<img src="file:///C:/pics/a.png">',
+        '<img src="data:image/png;base64,AAAA">',
+        '<img srcset="a.png 1x, b.png 2x">',
+        '<svg><rect fill="url(#grad)"/></svg>',
+        '<div style="color: red">x</div>',
+        '<a href="//host/share/x">link</a>',  # a link loads nothing; a click asks the host
+    )
+    for raw in keep:
+        assert filter_raw_html(raw) == raw, raw
+
+
+def test_network_images_are_placeholders() -> None:
+    for src in ("file://host/share/p.png", "//host/p.png", "FILE://HOST/s/p.png"):
+        html = render(f"![x]({src})\n").html
+        assert "<img" not in html and "u3k-remote-image" in html, src
+
+
 def test_filter_keeps_web_links_and_plain_text() -> None:
     assert filter_raw_html('<a href="https://e.com">e</a>') == '<a href="https://e.com">e</a>'
     assert filter_raw_html("go on=1") == "go on=1"

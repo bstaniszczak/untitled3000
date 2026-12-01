@@ -24,6 +24,11 @@ minor versions may still change settings, commands and the plugin API.
 - **Pull / merge request descriptions are shown as untrusted text.** HTML and images in a
   description are no longer rendered or loaded, only its web and e-mail links work, and a
   link in it can no longer act like the review pane's own *resolve* / *delete* links.
+- **The Markdown preview no longer loads files from other computers.** An image or other
+  resource in a Markdown file that pointed at a network share (`\\server\share`,
+  `file://server/…`) or a web address — also when written in raw HTML in a disguised way —
+  is no longer loaded; on Windows, merely loading it could send the server your sign-in
+  credentials. Such images show as a placeholder with their link.
 
 ## [0.5.0] - 2026-12-01
 

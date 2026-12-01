@@ -7,6 +7,9 @@
   scripts only from local files (our preview.js + vendored Mermaid; no inline scripts, no
   eval), styles local + inline (Pygments classes are local, Mermaid injects <style> into its
   SVGs), images/fonts local or data:, nothing else (no fetch/XHR/WebSocket, frames, objects).
+  CSP can only say "file:" (a scheme source): it cannot tell file:///C:/x from
+  file://host/share/x, a network share. preview.js (sanitizeTree) therefore checks every
+  resource URL of the parsed document before inserting it: data: and host-less file: only.
 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file: data:; media-src 'self' file:; base-uri 'self' file:; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
