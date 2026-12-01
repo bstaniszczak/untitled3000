@@ -1,0 +1,160 @@
+{
+  "description": "Content conditions of preview providers (core/previews.py). op check: check_content(value) → true (a valid expression or null: no condition) or {error: type} (not a str) / {error: value} (empty, longer than 1000 characters, not a valid regular expression). op matches: is `pattern` (compiled with MULTILINE) found in head_text of `text` encoded as UTF-8 cut to `limit` bytes (default 65536)? → bool; pattern null always holds. op head: head_text(text as UTF-8, limit) → the string (a character cut at the limit is dropped).",
+  "cases": [
+    {
+      "id": "check_none",
+      "input": {
+        "op": "check",
+        "value": null
+      },
+      "expected": true
+    },
+    {
+      "id": "check_ok",
+      "input": {
+        "op": "check",
+        "value": "^\\s*(import|from)\\s+(cadquery|build123d)\\b"
+      },
+      "expected": true
+    },
+    {
+      "id": "check_not_str",
+      "input": {
+        "op": "check",
+        "value": 3
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "check_list",
+      "input": {
+        "op": "check",
+        "value": [
+          "cadquery"
+        ]
+      },
+      "expected": {
+        "error": "type"
+      }
+    },
+    {
+      "id": "check_empty",
+      "input": {
+        "op": "check",
+        "value": ""
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "check_too_long",
+      "input": {
+        "op": "check",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "check_bad_regex",
+      "input": {
+        "op": "check",
+        "value": "(unclosed"
+      },
+      "expected": {
+        "error": "value"
+      }
+    },
+    {
+      "id": "matches_import",
+      "input": {
+        "op": "matches",
+        "pattern": "^\\s*(import|from)\\s+(cadquery|build123d)\\b",
+        "text": "\"\"\"A part.\"\"\"\nfrom build123d import *\n",
+        "limit": null
+      },
+      "expected": true
+    },
+    {
+      "id": "matches_multiline_anchor",
+      "input": {
+        "op": "matches",
+        "pattern": "^import cadquery",
+        "text": "x = 1\nimport cadquery as cq\n",
+        "limit": null
+      },
+      "expected": true
+    },
+    {
+      "id": "no_match",
+      "input": {
+        "op": "matches",
+        "pattern": "^\\s*(import|from)\\s+(cadquery|build123d)\\b",
+        "text": "import os\n# cadquery later\n",
+        "limit": null
+      },
+      "expected": false
+    },
+    {
+      "id": "beyond_the_limit",
+      "input": {
+        "op": "matches",
+        "pattern": "cadquery",
+        "text": "xxxxxxxxxx\nimport cadquery\n",
+        "limit": 10
+      },
+      "expected": false
+    },
+    {
+      "id": "within_the_limit",
+      "input": {
+        "op": "matches",
+        "pattern": "cadquery",
+        "text": "import cadquery\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n",
+        "limit": 20
+      },
+      "expected": true
+    },
+    {
+      "id": "no_pattern_holds",
+      "input": {
+        "op": "matches",
+        "pattern": null,
+        "text": "",
+        "limit": null
+      },
+      "expected": true
+    },
+    {
+      "id": "head_cut_character_dropped",
+      "input": {
+        "op": "head",
+        "text": "abąc",
+        "limit": 3
+      },
+      "expected": "ab"
+    },
+    {
+      "id": "head_whole_character",
+      "input": {
+        "op": "head",
+        "text": "abąc",
+        "limit": 4
+      },
+      "expected": "abą"
+    },
+    {
+      "id": "head_short_text",
+      "input": {
+        "op": "head",
+        "text": "abc",
+        "limit": 100
+      },
+      "expected": "abc"
+    }
+  ]
+}

@@ -113,7 +113,7 @@ class EditorView(stc.StyledTextCtrl):
         # menu (ui/editor_menu.py) instead of Scintilla's
         self.on_context_menu: Callable[[EditorView, wx.Point | None], None] | None = None
         self.on_text_changed: TextChangeListener | None = None  # LSP document sync
-        self.on_char_typed: Callable[[EditorView, int], None] | None = None  # LSP triggers
+        self.on_char_typed: Callable[[EditorView, int], None] | None = None  # completion triggers
         # a character about to be typed (EVT_CHAR, no key binding took the key): True = the
         # plugins consumed it, nothing is inserted (Plugin API on_text_input)
         self.on_text_input: Callable[[EditorView, str], bool] | None = None
@@ -153,11 +153,15 @@ class EditorView(stc.StyledTextCtrl):
         self.SetIndentationGuides(stc.STC_IV_LOOKBOTH)
 
         # explicit masks: Scintilla's defaults show every non-fold marker in margin 1
+        self.SetMarginCount(styling.MARGIN_COUNT)
         self.SetMarginType(styling.MARGIN_DEBUG, stc.STC_MARGIN_SYMBOL)
         self.SetMarginWidth(styling.MARGIN_DEBUG, 0)
         self.SetMarginMask(styling.MARGIN_DEBUG, 0)
         self.SetMarginType(styling.MARGIN_NUMBERS, stc.STC_MARGIN_NUMBER)
         self.SetMarginMask(styling.MARGIN_NUMBERS, 0)
+        self.SetMarginType(styling.MARGIN_PLUGIN, stc.STC_MARGIN_RTEXT)
+        self.SetMarginWidth(styling.MARGIN_PLUGIN, 0)
+        self.SetMarginMask(styling.MARGIN_PLUGIN, 0)
         self.SetMarginType(styling.MARGIN_SYMBOLS, stc.STC_MARGIN_SYMBOL)
         self.SetMarginWidth(styling.MARGIN_SYMBOLS, 0)
         self.SetMarginMask(styling.MARGIN_SYMBOLS, 0)
@@ -246,6 +250,11 @@ class EditorView(stc.StyledTextCtrl):
     def _on_set_focus(self, evt: wx.FocusEvent) -> None:
         evt.Skip()
         self.show_selection_active(True)
+        page = self.page
+        frame = getattr(page, "frame", None) if page is not None else None
+        if self.buffer.preview_only is not None and page is not None and frame is not None:
+            # a preview-only tab (API 1.3.0): the hidden editor never keeps the keyboard
+            frame.app.dispatcher.post(lambda: page.previews.focus_preview() if page else None)
 
     def _on_kill_focus(self, evt: wx.FocusEvent) -> None:
         evt.Skip()

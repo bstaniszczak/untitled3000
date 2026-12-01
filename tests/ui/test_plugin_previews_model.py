@@ -64,6 +64,9 @@ def _factory(view: Any, surface: Any) -> None:
     return None
 
 
+_OK: dict[str, Any] = {"factory": _factory}
+
+
 class FakeController:
     def __init__(self) -> None:
         self.synced = 0
@@ -114,8 +117,14 @@ def test_preview_provider_checks_its_arguments(plugin: Path) -> None:
         rt.preview_provider("x", debounce_ms=0.5, **ok)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="globs"):
         rt.preview_provider("x", globs="*.demo", **ok)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="content"):  # API 1.3.0
+        rt.preview_provider("x", content=["import"], **ok)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="regular expression"):
+        rt.preview_provider("x", content="(", **ok)
+    with pytest.raises(TypeError, match="applies"):
+        rt.preview_provider("x", applies=True, **ok)  # type: ignore[arg-type]
     d = rt.preview_provider("x", globs=["*.demo"], **ok)
-    assert isinstance(d, api.Disposable)
+    assert isinstance(d, api.Disposable) and isinstance(d, api.PreviewProvider)  # 1.3.0
     with pytest.raises(ValueError, match="exists already"):
         rt.preview_provider("x", **ok)
     rt.dispose()
@@ -153,6 +162,103 @@ def test_registry_orders_chooses_and_drops_providers(plugin: Path) -> None:
     assert controller.gone == ["zeta.md"]  # a closed tab hears nothing
 
 
+def test_content_conditions_filter_the_matching_providers(plugin: Path) -> None:
+    host = FakeHost()
+    reg: PreviewRegistry = host.app.previews
+    rt = runtime(host, plugin)
+    rt.preview_provider("cad", title="Model", globs=["*.py"], content=r"^import cad", **_OK)
+    rt.preview_provider("any", title="Any", globs=["*.py"], **_OK)
+    cad = reg.get("previewdemo.cad")
+    plain = reg.get("previewdemo.any")
+    assert cad is not None and cad.conditional and plain is not None and not plain.conditional
+    asked: list[str] = []
+
+    def accept(p: PreviewProvider) -> bool:
+        asked.append(p.key)
+        return p is not cad
+
+    found = reg.matching(syntax="python", path=Path("/p/a.py"), root=None, accept=accept)
+    assert [p.key for p in found] == ["previewdemo.any"]
+    assert asked == ["previewdemo.cad", "previewdemo.any"]
+    asked.clear()
+    reg.matching(syntax="plain", path=Path("/p/a.txt"), root=None, accept=accept)
+    assert asked == []  # never asked where the selectors rule the provider out
+
+
+def test_content_condition_reads_the_start_of_the_text(plugin: Path) -> None:
+    host = FakeHost()
+    rt = runtime(host, plugin)
+    seen: list[str] = []
+
+    def applies(view: api.View) -> bool:
+        seen.append(view.syntax)
+        return view.syntax == "python"
+
+    rt.preview_provider(
+        "cad", title="Model", globs=["*.py"], content=r"^import cad", applies=applies, **_OK
+    )
+    cad = host.app.previews.get("previewdemo.cad")
+    assert cad is not None
+
+    def page(text: str, syntax: str = "python") -> Any:
+        data = text.encode("utf-8")
+        view = SimpleNamespace(
+            GetLength=lambda: len(data),
+            GetTextRangeRaw=lambda a, b: data[a:b],
+            buffer=SimpleNamespace(syntax=syntax),
+        )
+        return SimpleNamespace(view=view)
+
+    with pytest.MonkeyPatch.context() as mp:
+        from untitled3000.ui.plugins import wx_api
+
+        class FakeView:
+            def __init__(self, ed: Any, _rt: Any) -> None:
+                self.syntax = ed.buffer.syntax
+
+        mp.setattr(wx_api, "WxView", FakeView)
+        assert cad.accepts(page("x = 1\nimport cad\n"))
+        assert not cad.accepts(page("x = 1\n"))  # content first: applies not asked
+        assert seen == ["python"]
+        assert not cad.accepts(page("import cad\n", syntax="plain"))
+        far = "#\n" * 40_000 + "import cad\n"  # beyond the first 64 KB
+        assert not cad.accepts(page(far))
+
+        def broken(view: api.View) -> bool:
+            raise RuntimeError("boom")
+
+        cad.applies = broken
+        assert not cad.accepts(page("import cad\n"))
+        assert not cad.accepts(page("import cad\n"))
+        failed = [m for m, _e in host.reports if "applies" in m]
+        assert len(failed) == 1  # logged once
+
+
+def test_preview_only_files_and_what_the_provider_applies_to(plugin: Path) -> None:
+    host = FakeHost()
+    reg: PreviewRegistry = host.app.previews
+    rt = runtime(host, plugin)
+    with pytest.raises(TypeError, match="preview_only"):
+        rt.preview_provider("w", title="W", preview_only="*.vcd", **_OK)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="preview_only"):
+        rt.preview_provider("w", title="W", preview_only=[], **_OK)
+    rt.preview_provider("wave", title="Waves", preview_only=["*.vcd", "*.fst"], **_OK)
+    rt.preview_provider("both", title="Both", globs=["*.txt"], preview_only=["*.bin"], **_OK)
+    vcd = Path("/p/dump.vcd")
+    assert reg.preview_only_for(vcd, None) == "previewdemo.wave"
+    assert reg.preview_only_for(Path("/p/x.bin"), None) == "previewdemo.both"
+    assert reg.preview_only_for(Path("/p/a.txt"), None) is None  # an ordinary match
+    assert reg.preview_only_for(Path("/p/a.py"), None) is None
+    # no selectors of its own: only its preview-only files (opened as text too)
+    found = reg.matching(syntax="plain", path=vcd, root=None)
+    assert [p.key for p in found] == ["previewdemo.wave"]
+    assert reg.matching(syntax="plain", path=Path("/p/a.py"), root=None) == []
+    keys = [p.key for p in reg.matching(syntax="plain", path=Path("/p/a.txt"), root=None)]
+    assert keys == ["previewdemo.both"]
+    rt.dispose()  # its plugin stops: the files open as text again
+    assert reg.preview_only_for(vcd, None) is None
+
+
 def test_saves_reach_the_tabs_once_a_plugin_provides(plugin: Path) -> None:
     host = FakeHost()
     controller = FakeController()
@@ -174,6 +280,62 @@ def test_markdown_default_layout_follows_the_setting() -> None:
         settings = SimpleNamespace(get=lambda k, d=None, v=value: v)
         assert md.default_layout(settings) == layout
     assert md.default_sash() == 0.5
+
+
+class FakePreviews:
+    """A tab's ``PagePreview`` as the handle sees it."""
+
+    def __init__(self) -> None:
+        self.provider: Any = None
+        self.calls: list[tuple[str, Any]] = []
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "provider": self.provider.key,
+            "mode": "always",
+            "layout": "split",
+            "shown": "edit",
+            "collapsed": True,
+            "editor_visible": True,
+            "preview_visible": False,
+            "preview_only": False,
+        }
+
+    def plugin_show(self, layout: Any) -> bool:
+        self.calls.append(("show", layout))
+        return True
+
+    def plugin_hide(self) -> bool:
+        self.calls.append(("hide", None))
+        return True
+
+
+def test_provider_handle_reads_and_changes_its_tabs_only(plugin: Path) -> None:
+    from untitled3000.ui.plugins.wx_api import WxView
+
+    host = FakeHost()
+    rt = runtime(host, plugin)
+    handle = rt.preview_provider("panel", title="Panel", mode="always", factory=_factory)
+    assert handle.id == "previewdemo.panel"
+    previews = FakePreviews()
+    ed = SimpleNamespace(page=SimpleNamespace(previews=previews))
+    view = WxView(ed, rt)  # type: ignore[arg-type]
+    # not this provider's tab (another preview, or none): nothing
+    assert handle.state(view) is None
+    assert not handle.show(view) and not handle.hide(view) and previews.calls == []
+    previews.provider = host.app.previews.get("previewdemo.panel")
+    state = handle.state(view)
+    assert state == api.PreviewLayoutState(
+        "previewdemo.panel", "always", "split", "edit", True, True, False
+    )
+    assert handle.show(view) and handle.show(view, layout="split") and handle.hide(view)
+    assert previews.calls == [("show", None), ("show", "split"), ("hide", None)]
+    with pytest.raises(ValueError, match="layout"):
+        handle.show(view, layout="side")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="view"):
+        handle.state("not a view")  # type: ignore[arg-type]
+    handle.dispose()  # as before 1.3.0: the provider goes
+    assert host.app.previews.get("previewdemo.panel") is None
 
 
 # -- when a session hears what ------------------------------------------------------------------
@@ -239,6 +401,20 @@ def test_dispose_once_and_nothing_after() -> None:
     drv.saved()
     drv.show()
     assert calls == ["shown", "saved", "dispose"]
+
+
+def test_layout_changed_reaches_a_started_session_only() -> None:
+    d = ManualDispatcher()
+    calls: list[tuple[str, Any]] = []
+    drv = SessionDriver(dispatcher=d, call=lambda name, *a: calls.append((name, a)), debounce_s=0.3)
+    info = {"provider": "p.x", "collapsed": True}
+    drv.layout_changed(info)  # no factory yet: nothing
+    drv.start()
+    drv.layout_changed(info)
+    assert calls == [("layout_changed", (info,))]
+    drv.dispose()
+    drv.layout_changed(info)
+    assert calls == [("layout_changed", (info,)), ("dispose", ())]
 
 
 def test_a_never_started_session_is_not_disposed() -> None:

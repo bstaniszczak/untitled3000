@@ -491,6 +491,30 @@ call stack → Polish locals → watch → console → hover → step → contin
 conditional breakpoint + logpoint; uncaught exception, exception filters, pause, stop ends
 the debuggee process). ≈ 20 s.
 
+## Plugins (API 1.3.0)
+
+Plugins start and follow sessions through `ctx.debug` (guide: [plugins](plugins.md#debug-sessions-api-130)):
+
+- `DebugBridge.start_config(config, *, ready, failed)` starts a `LaunchConfig` like a
+  picked one — `debug.save_before_start`, the Debug UI, a `"docker"` block — without the
+  picker or `${input:…}` prompts (`LaunchVariables(workspace_folder, file=the active tab's
+  file)`); `ready(session id)` when the manager's `start()` future resolves, `failed(exc)`
+  when a session already runs (one per window), saving failed or the start failed. Such a
+  configuration does not become the project's "last used" one. `bridge.sconfig` is the
+  running session's configuration.
+- `DebugBridge.listeners`: `fn(bridge, event)` after the bridge handled each manager event
+  (also events of an earlier session id, which the bridge itself drops), `fn(bridge, None)`
+  when the window closes. `ui/plugins/debug.py` follows every session from there and maps
+  the states (`core/plugin_debug.plugin_state`: `initializing` / `running` → running,
+  `stopped`, `terminated` → ended; `exited` keeps the state until `terminated`), asks
+  `stack_trace(thread, 0, 20)` once per stop and sends the plugins' requests
+  (`stack_trace(levels=0)`, `evaluate`, `scopes`, `variables`, `terminate`) to the manager
+  with the session id. A restart (emulated: a new session id) is a new session for
+  plugins.
+- A plugin's helper code reaches the debuggee through `python_path` → `env.PYTHONPATH`
+  (`core/plugin_debug.session_config`; the configuration's value, else the editor's
+  environment's, after the plugin's folders) — local launches only.
+
 ## Gaps / later
 
 - Subprocess debugging (`subProcess`, `startDebugging`), `runInTerminal` /

@@ -4,6 +4,14 @@ rename, formatting, code actions, problem navigation, workspace symbols, applyin
 Everything runs on the GUI thread; requests are ``concurrent.futures.Future``\\ s from the
 manager, answered through ``dispatcher.post``. Results that arrive after the user moved on
 (another tab, newer request) are dropped.
+
+**Completion** asks the language server and the plugins' completion providers (API 1.3.0,
+``ui/plugins/providers.py``) side by side — a :class:`_Request` collects their answers and
+the popup shows what has arrived, merged into one list (``core/plugin_completion.py``),
+taking later answers as they come. Typing on filters it client-side; the request and the
+list end when the caret leaves the word (another line, before its start, a character
+that is neither a word character nor a trigger), another tab or Esc — a plugin's
+coroutine still running is cancelled then.
 """
 
 from __future__ import annotations
@@ -12,7 +20,7 @@ import concurrent.futures
 import logging
 import os
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +40,12 @@ from untitled3000.core.completion import (
 )
 from untitled3000.core.fuzzy import Match, match_prepared, prepare
 from untitled3000.core.markup import signature_help_text, to_plain_text
+from untitled3000.core.plugin_completion import (
+    merge_completions,
+    plugin_completion,
+    plugin_completion_edit,
+    replace_columns,
+)
 from untitled3000.core.providers import (
     HoverPart,
     Stamp,
@@ -116,14 +130,44 @@ def apply_replacements(view: EditorView, reps: Sequence[Replacement]) -> None:
             view.ReplaceTarget(text)
 
 
+@dataclass(eq=False)
+class _Request:
+    """One ask for completions on ``line`` (from ``start_col``: the word's start or the
+    trigger): the language server's and the plugins' answers so far."""
+
+    view: EditorView
+    line: int
+    start_col: int  # the caret must stay at or after this byte column
+    trigger: str | None
+    explicit: bool  # the command: say so when nothing came
+    lsp: CompletionList = field(default_factory=CompletionList)
+    lsp_waiting: bool = False
+    lsp_exc: BaseException | None = None
+    # provider seq → (plugin name, its items)
+    plugins: dict[int, tuple[str, tuple[CompletionItem, ...]]] = field(default_factory=dict)
+    run: ProviderRun | None = None  # the plugins' providers, while they work
+
+    @property
+    def waiting(self) -> bool:
+        return self.lsp_waiting or self.run is not None
+
+    def merged(self) -> CompletionList:
+        """The server's items, then each provider's (plugin name, registration order)."""
+        order = sorted(self.plugins.items(), key=lambda kv: (kv[1][0], kv[0]))
+        return merge_completions(self.lsp, [items for _seq, (_name, items) in order])
+
+
 @dataclass
 class _Completion:
+    """The list shown (hidden while nothing matches and answers are on their way)."""
+
     view: EditorView
     clist: CompletionList
     filter: CompletionFilter
     line: int
     start_col: int  # caret must stay at or after this byte column
-    generation: int
+    request: _Request
+    counter: int = -1  # the view's change counter when last filtered
 
 
 class LspFeatures:
@@ -132,6 +176,7 @@ class LspFeatures:
         self.bridge = bridge
         self._popup: CompletionPopup | None = None
         self._comp: _Completion | None = None
+        self._request: _Request | None = None
         self._comp_future: concurrent.futures.Future[Any] | None = None
         self._generation = 0
         self._doc_timer: Cancellable | None = None
@@ -200,17 +245,15 @@ class LspFeatures:
         self.frame.set_status_message(msg)
 
     def view_attached(self, view: EditorView) -> None:
-        view.on_char_typed = self._char_typed
         self.bind_hover(view)
 
     def view_detached(self, view: EditorView) -> None:
         if not view:
             return
-        view.on_char_typed = None
         self.unbind_hover(view)
         if self._hover_view is view:
             self.hide_hover()
-        if self._comp is not None and self._comp.view is view:
+        if self._busy_for(view):
             self.dismiss()
 
     def bind_hover(self, view: EditorView) -> None:
@@ -265,15 +308,27 @@ class LspFeatures:
             self._popup.apply_theme(theme)
 
     # -- typing -----------------------------------------------------------------------------
-    def _char_typed(self, view: EditorView, key: int) -> None:
+    def char_typed(self, view: EditorView, key: int) -> None:
+        """A character typed in ``view`` (``LspBridge.char_typed``): completion and
+        signature help triggers of its language server, and of the plugins' completion
+        providers (API 1.3.0)."""
+        if key <= 0:
+            return
         doc = self._doc(view)
-        if doc is None or key <= 0:
+        entries = self.bridge.plugin_providers("completion", view)
+        if doc is None and not entries:
+            if self._busy_for(view):
+                self._dismiss_completion()  # the providers went away meanwhile
             return
         ch = chr(key)
-        comp_chars, sig_chars = doc.manager.trigger_characters(doc.language)
-        if self.completion_visible_for(view) and not is_word_char(ch) and ch not in comp_chars:
+        comp_chars: frozenset[str] = frozenset()
+        sig_chars: frozenset[str] = frozenset()
+        if doc is not None:
+            comp_chars, sig_chars = doc.manager.trigger_characters(doc.language)
+        triggers = ch in comp_chars or any(ch in e.trigger_characters for e in entries)
+        if self._busy_for(view) and not is_word_char(ch) and not triggers:
             self._dismiss_completion()
-        if ch in comp_chars:
+        if triggers:
             self.complete(view, trigger=ch)
         elif (
             is_word_char(ch)
@@ -285,6 +340,8 @@ class LspFeatures:
             _, prefix = word_prefix(line_text(view, line), col)
             if len(prefix) == 1 and not prefix.isdigit():
                 self.complete(view, auto=True)
+        if doc is None:
+            return
         if ch in sig_chars:
             self.signature_help(view, trigger=ch)
         elif ch == ")" and self._sig is not None and self._sig[0] is view:
@@ -295,11 +352,18 @@ class LspFeatures:
             self.frame.app.dispatcher.post_latest(("lsp-refilter", id(view)), self._refilter)
 
     def caret_moved(self, view: EditorView) -> None:
-        comp = self._comp
-        if comp is not None and comp.view is view:
+        req = self._request
+        if req is not None and req.view is view:
             pos = view.pos_of(view.GetCurrentPos())
-            if pos.line != comp.line or pos.col < comp.start_col or view.GetSelections() > 1:
-                self._dismiss_completion()
+            if pos.line != req.line or pos.col < req.start_col or view.GetSelections() > 1:
+                self._dismiss_completion()  # left the word: the list and the request end
+            else:
+                comp = self._comp
+                if comp is not None and comp.view is view and comp.counter != view.change_counter:
+                    # typed on (also where no language server reports edits): filter again
+                    self.frame.app.dispatcher.post_latest(
+                        ("lsp-refilter", id(view)), self._refilter
+                    )
         if self._hover_view is view:
             self.hide_hover()
         if self._sig is not None and self._sig[0] is view:
@@ -317,10 +381,10 @@ class LspFeatures:
         if not self.frame:
             return
         focus = wx.Window.FindFocus()
-        comp = self._comp
+        req = self._request
         if (
-            comp is not None
-            and focus is not comp.view
+            req is not None
+            and focus is not req.view
             and (focus is None or focus.GetTopLevelParent() is not self._popup)
         ):
             self._dismiss_completion()
@@ -336,18 +400,59 @@ class LspFeatures:
     def completion_visible(self) -> bool:
         return self._popup is not None and bool(self._popup) and self._popup.visible
 
-    def completion_visible_for(self, view: EditorView) -> bool:
-        return self.completion_visible() and self._comp is not None and self._comp.view is view
+    def _busy_for(self, view: EditorView) -> bool:
+        """A completion request (and maybe its list) of ``view`` is alive."""
+        return self._request is not None and self._request.view is view
 
     def complete(self, view: EditorView, *, trigger: str | None = None, auto: bool = False) -> None:
+        """Ask for completions at the caret: the language server and the plugins'
+        completion providers for this tab — after a ``trigger`` character only those that
+        declared it. ``auto``: typing started a word (quiet when nothing comes). While the
+        language server's list is incomplete only the server is asked again (the plugins'
+        items stay)."""
         doc = self._doc(view)
-        if doc is None:
-            if not auto:
+        entries = self.bridge.plugin_providers("completion", view)
+        if trigger is not None:
+            ask_lsp = doc is not None and trigger in doc.manager.trigger_characters(doc.language)[0]
+            entries = [e for e in entries if trigger in e.trigger_characters]
+        else:
+            ask_lsp = doc is not None
+        if not ask_lsp and not entries:
+            if not auto and trigger is None:
                 self.frame.set_status_message("No language server for this tab")
             return
-        if not auto and trigger is None:
+        if doc is not None and ask_lsp and not auto and trigger is None:
             self._note_starting(doc)
         caret = view.pos_of(view.GetCurrentPos())
+        old, comp = self._request, self._comp
+        rerequest = (
+            trigger is None
+            and ask_lsp
+            and old is not None
+            and old.view is view
+            and comp is not None
+            and comp.request is old
+            and old.lsp.is_incomplete
+        )
+        if rerequest:
+            assert old is not None
+            req = old
+            entries = []  # the plugins' lists are complete: only filtered
+        else:
+            self._dismiss_completion()
+            start_col, _ = word_prefix(line_text(view, caret.line), caret.col)
+            if trigger:
+                start_col = max(start_col, caret.col)
+            req = _Request(view, caret.line, start_col, trigger, not auto and trigger is None)
+            self._request = req
+        if doc is not None and ask_lsp:
+            self._ask_lsp(req, doc, caret, trigger, incomplete=rerequest)
+        if entries:
+            self._ask_plugins(req, entries)
+
+    def _ask_lsp(
+        self, req: _Request, doc: ViewDoc, caret: Pos, trigger: str | None, *, incomplete: bool
+    ) -> None:
         if self._comp_future is not None:
             self._comp_future.cancel()
         self._generation += 1
@@ -355,28 +460,111 @@ class LspFeatures:
         context: dict[str, Any] = (
             {"triggerKind": 2, "triggerCharacter": trigger} if trigger else {"triggerKind": 1}
         )
-        if self._comp is not None and self._comp.clist.is_incomplete and trigger is None:
+        if incomplete:
             context = {"triggerKind": 3}
         fut = doc.manager.completion(doc.uri, _pos(caret), context)
         self._comp_future = fut
+        req.lsp_waiting = True
 
-        def arrived(result: Any) -> None:
-            if gen != self._generation or not view or self.frame.active_view() is not view:
+        def arrived(result: Any, exc: BaseException | None) -> None:
+            if gen != self._generation or self._request is not req:
                 return
-            clist = completion_list_from_lsp(result)
-            if not clist.items:
-                if not auto and trigger is None:
-                    self.frame.set_status_message("No completions")
-                self._dismiss_completion()
+            self._comp_future = None
+            req.lsp_waiting = False
+            req.lsp_exc = exc
+            req.lsp = completion_list_from_lsp(result) if exc is None else CompletionList()
+            self._update(req)
+
+        self._settled(fut, arrived)
+
+    def _ask_plugins(self, req: _Request, entries: list[Any]) -> None:
+        """Run the plugins' providers ``entries`` for ``req``; each answer joins the list
+        as it arrives."""
+        from untitled3000.ui.plugins.wx_api import to_char
+
+        view = req.view
+        offset = view.GetCurrentPos()
+        here = to_char(view, offset)
+        line = view.LineFromPosition(offset)
+        text = line_text(view, line)
+        line_start = to_char(view, view.PositionFromLine(line))
+        host = self.frame.app.plugins
+
+        def answered(answer: Any) -> None:
+            if self._request is not req:
                 return
-            now = view.pos_of(view.GetCurrentPos())
-            start_col, _ = word_prefix(line_text(view, now.line), now.col)
-            if trigger:
-                start_col = max(start_col, caret.col)
-            self._comp = _Completion(view, clist, CompletionFilter(clist), now.line, start_col, gen)
+            entry = answer.entry
+            items: list[CompletionItem] = []
+            for it in answer.value:
+                columns = None
+                r = it.replace
+                if r is not None:
+                    columns = replace_columns(
+                        r.begin, r.end, pos=here, line_start=line_start, line_text=text
+                    )
+                    if columns is None:
+                        host.note_provider(
+                            entry,
+                            "replace",
+                            f"{it.label!r}: replace {r!r} is not on the caret's line around "
+                            f"{here} — the word before the caret is replaced instead (logged "
+                            "once)",
+                        )
+                items.append(
+                    plugin_completion(
+                        label=it.label,
+                        kind=it.kind,
+                        detail=it.detail,
+                        documentation=it.documentation,
+                        insert_text=it.insert_text,
+                        sort_text=it.sort_text,
+                        filter_text=it.filter_text,
+                        line=line,
+                        columns=columns,
+                        source=entry.label or entry.plugin,
+                    )
+                )
+            req.plugins[entry.seq] = (entry.plugin, tuple(items))
+            self._update(req)
+
+        def finished(_answers: list[Any]) -> None:
+            if self._request is not req or req.run is not run:
+                return
+            req.run = None
+            self._update(req)
+
+        run = host.provider_run(entries, view, here, finished, answered)
+        req.run = run
+        run.start()
+
+    def _update(self, req: _Request) -> None:
+        """An answer for ``req`` arrived: show the merged list, or say there is none once
+        every source answered."""
+        if self._request is not req:
+            return
+        view = req.view
+        if not view or self.frame.active_view() is not view:
+            return
+        clist = req.merged()
+        comp = self._comp
+        if comp is not None and comp.request is req:
+            comp.clist, comp.filter = clist, CompletionFilter(clist)
             self._refilter()
-
-        self._when_done(fut, arrived, "Completion", quiet=auto or trigger is not None)
+            return
+        if not clist.items:
+            if req.waiting:
+                return
+            if req.explicit:
+                if req.lsp_exc is not None:
+                    self._report("Completion", req.lsp_exc)
+                else:
+                    self.frame.set_status_message("No completions")
+            self._dismiss_completion()
+            return
+        if req.lsp_exc is not None:
+            log.info("completion: %s", req.lsp_exc)
+        self._comp = _Completion(view, clist, CompletionFilter(clist), req.line, req.start_col, req)
+        self._refilter()
 
     def _refilter(self) -> None:
         comp = self._comp
@@ -390,16 +578,17 @@ class LspFeatures:
         if caret.line != comp.line or caret.col < comp.start_col:
             self._dismiss_completion()
             return
+        comp.counter = view.change_counter
         text = line_text(view, caret.line)
         res = comp.filter.filter(text, caret, limit=MAX_ROWS)
         if res.rerequest and caret.col > comp.start_col:
             # incomplete list: ask again with what was typed so far (keeps the popup open)
             self.complete(view, auto=True)
         if not res.matches:
-            if not res.rerequest:
+            if not res.rerequest and not comp.request.waiting:
                 self._dismiss_completion(keep_session=False)
             else:
-                self.popup().dismiss()
+                self.popup().dismiss()  # more is on its way: keep the request
             return
         rows = [
             PopupRow(
@@ -424,6 +613,10 @@ class LspFeatures:
                 self._comp_future.cancel()
                 self._comp_future = None
             self._generation += 1
+            req, self._request = self._request, None
+            if req is not None and req.run is not None:
+                run, req.run = req.run, None
+                run.cancel()  # a provider's coroutine still running is cancelled
 
     def completion_move(self, delta: int) -> None:
         if self.completion_visible():
@@ -450,7 +643,10 @@ class LspFeatures:
         if not view:
             return
         caret = view.pos_of(view.GetCurrentPos())
-        edit = completion_edit(item, line_text(view, caret.line), caret)
+        if item.source:  # a plugin's: its whole replace region
+            edit = plugin_completion_edit(item, line_text(view, caret.line), caret)
+        else:
+            edit = completion_edit(item, line_text(view, caret.line), caret)
         main = TextEdit(edit.range, edit.text)
         try:
             reps = to_replacements(view, [main, *edit.additional_edits])
@@ -469,7 +665,8 @@ class LspFeatures:
             view.set_selections([(base + edit.caret, base + edit.caret)])
         view.EnsureCaretVisible()
         doc = self._doc(view)
-        command = item.raw.get("command") if isinstance(item.raw, dict) else None
+        raw = item.raw if isinstance(item.raw, dict) and not item.source else {}
+        command = raw.get("command")
         if doc is not None and isinstance(command, dict) and command.get("command"):
             fut = doc.manager.execute_command(command["command"], command.get("arguments"))
             self._when_done(fut, lambda _: None, "Completion command", quiet=True)
@@ -495,8 +692,8 @@ class LspFeatures:
         self.popup().set_doc(text)
         doc = self._doc(comp.view)
         raw = item.raw
-        if doc is None or not isinstance(raw, dict) or raw.get("documentation"):
-            return
+        if doc is None or item.source or not isinstance(raw, dict) or raw.get("documentation"):
+            return  # a plugin's item is complete; the server resolves only its own
         if self._doc_future is not None:
             self._doc_future.cancel()
         fut = doc.manager.completion_resolve(raw)
@@ -522,6 +719,8 @@ class LspFeatures:
         body = item.documentation_text(max_width=90, max_lines=12)
         if body:
             parts.append(body)
+        if item.source:
+            parts.append(f"— {item.source}")  # the plugin that offered it
         return "\n".join(parts)
 
     # -- signature help ---------------------------------------------------------------------
@@ -1113,24 +1312,21 @@ class LspFeatures:
     # -- problems ---------------------------------------------------------------------------
     def next_problem(self, view: EditorView | None, *, forward: bool = True) -> None:
         frame = self.frame
-        proj = self.bridge.active_project()
-        if proj is None:
+        # the language servers' problems and the extra stores' (settings, plugins), merged
+        store = self.bridge.problem_store()
+        if store is None:
             frame.set_status_message("No problems")
             return
-        store = proj.store
-        doc = self._doc(view)
-        if view is not None and doc is not None:
+        uri = self.bridge.problem_uri(view) if view is not None else None
+        if view is not None and uri is not None:
             pos = view.pos_of(view.GetCurrentPos())
-            if store.get(doc.uri):
-                d = store.next_after(doc.uri, pos) if forward else store.prev_before(doc.uri, pos)
-                if d is not None and (d.start != pos or len(store.get(doc.uri)) == 1):
+            if store.get(uri):
+                d = store.next_after(uri, pos) if forward else store.prev_before(uri, pos)
+                if d is not None and (d.start != pos or len(store.get(uri)) == 1):
                     self._select_diagnostic(view, d)
                     return
-            hit = (
-                store.next_in_workspace(doc.uri, pos)
-                if forward
-                else store.prev_in_workspace(doc.uri, pos)
-            )
+            step = store.next_in_workspace if forward else store.prev_in_workspace
+            hit = step(uri, pos)
         else:
             rows = store.problems()
             hit = (rows[0].uri, rows[0].diagnostic) if rows else None
@@ -1138,10 +1334,7 @@ class LspFeatures:
             frame.set_status_message("No problems")
             return
         uri, d = hit
-        path = uri_to_path(uri)
-        if path is None:
-            return
-        frame.open_at(path, d.range.start, d.range.end)
+        self.bridge.open_uri(uri, d.range.start, d.range.end)
 
     def _select_diagnostic(self, view: EditorView, d: Any) -> None:
         a, b = view.offset_of(d.range.start), view.offset_of(d.range.end)

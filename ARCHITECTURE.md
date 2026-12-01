@@ -521,6 +521,35 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   (`ui/plugins/previews.py`). Tab toolbars: `app.tab_toolbars` + native panels above the
   editor (`ui/editor/tab_toolbar.py`). Pure rules: `core/previews.py`. Details:
   `docs/dev/markdown-preview.md`, `docs/dev/plugins.md`.
+- Margin markers and region markers (API 1.3.0, `View.set_margin_markers` /
+  `set_region_markers`): a text margin of their own between the line numbers and the
+  diagnostics' dots (`MARGIN_PLUGIN`, `ui/plugins/margins.py`) for the markers and the
+  region bars; region rules are annotation rows (`ui/plugins/decor.py`). Their lines follow
+  edits with the semantics of Scintilla's own per-line data. Pure rules:
+  `core/plugin_marks.py`.
+- Diagnostics (API 1.3.0, `ctx.diagnostics`): one app-wide `DiagnosticStore` for every
+  plugin (a server per collection, `ui/plugins/diagnostics.py`), watched by every window
+  like the settings problems — an *extra store* of the LSP bridge (squiggles, gutter dots,
+  hover, edits shift the ranges, status counts) and of the Problems pane; F8 walks a merged
+  snapshot of the stores (`DiagnosticStore.merged`).
+- Host services (API 1.3.0): what plugins used to build themselves goes through the
+  editor — their own settings written into the user file / `project.json` in place
+  (`core/jsonc_edit`, `services/settings_writer.py`, applied like a save), native file
+  dialogs opened after the call returns (`api.Pending`), persistent key / value storage
+  outside the projects (`services/plugin_storage.py`: read once, written atomically in
+  the background, deleted on uninstall), a backend's paths ↔ the editor's
+  (`core/plugin_backend.BackendPaths`: WSL, Docker bind mounts) and binary data from a
+  page in chunks over the bridge (`u3k.postBlob`, `core/webview.BlobAssembler`). Pure
+  rules: `core/plugin_host.py`; GUI glue: `ui/plugins/host_services.py`.
+- File watching (API 1.3.0, `ctx.watch`): no watcher of its own — named files are
+  `app.watcher` file watches (polled on remote paths), folders / globs its tree watches
+  with `moves=True` (shared OS watch per folder; remote folders unwatched), events
+  coalesced per debounce window (`core/plugin_watch.py`, `ui/plugins/watch.py`); the
+  editor's own saves are dropped (`FileWatcher.is_own_write`).
+- Debug sessions (API 1.3.0, `ctx.debug`): plugins start sessions in a window's debugger
+  (`DebugBridge.start_config`, shown in the Debug UI like the user's) and follow every
+  session through `DebugBridge.listeners` (`ui/plugins/debug.py`; pure rules
+  `core/plugin_debug.py`); requests go to the window's `DebugManager`.
 
 ### Plugin manager (designed 2026-11-28 — minimal, git as the mechanism, no marketplace)
 

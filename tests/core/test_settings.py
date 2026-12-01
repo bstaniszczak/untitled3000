@@ -219,3 +219,58 @@ def test_missing_user_file_is_fine(tmp_path: Path) -> None:
     loader.load_all()
     assert loader.errors == []
     assert s.get("a") == 1
+
+
+# -- layer_values (Plugin API Settings.inspect) ----------------------------------------------
+def _layered() -> Settings:
+    s = Settings()
+    s.set_layer("default", parse_settings_object({"p.colors": {"bg": "black"}, "p.n": 1}))
+    s.set_layer("plugins", parse_settings_object({"p": {"conns": [], "colors": {"fg": "w"}}}))
+    s.set_layer(
+        "user",
+        parse_settings_object(
+            {"p.conns": [{"name": "a"}], "p": {"colors": {"bg": "navy"}, "gone": None}},
+        ),
+    )
+    s.set_layer(
+        "project",
+        parse_settings_object({"p": {"conns": [{"name": "b"}]}, "syntax": {"sql": {"p.n": 9}}}),
+    )
+    return s
+
+
+def test_layer_values_gives_each_layer_own_value() -> None:
+    s = _layered()
+    assert s.layer_values("p.conns") == {
+        "default": [],
+        "user": [{"name": "a"}],
+        "project": [{"name": "b"}],
+    }
+    # objects: the defaults merged (default + plugins), the user layer's own object only
+    assert s.layer_values("p.colors") == {
+        "default": {"bg": "black", "fg": "w"},
+        "user": {"bg": "navy"},
+    }
+    assert s.get("p.colors") == {"bg": "navy", "fg": "w"}
+
+
+def test_layer_values_tells_null_from_missing_and_skips_syntax_sections() -> None:
+    s = _layered()
+    assert s.layer_values("p.gone") == {"user": None}
+    assert s.layer_values("p.nothing") == {}
+    assert s.layer_values("p.n") == {"default": 1}  # project's syntax.sql is not a layer here
+
+
+def test_layer_values_skips_a_layer_whose_prefix_is_not_an_object() -> None:
+    s = Settings()
+    s.set_layer("plugins", parse_settings_object({"p": {"x": 1}}))
+    s.set_layer("user", parse_settings_object({"p": 5}))
+    assert s.layer_values("p.x") == {"default": 1}
+
+
+def test_layer_values_are_copies() -> None:
+    s = _layered()
+    s.layer_values("p.conns")["user"].append({"name": "z"})
+    s.layer_values("p.colors")["default"]["bg"] = "red"
+    assert s.layer_values("p.conns")["user"] == [{"name": "a"}]
+    assert s.layer_values("p.colors")["default"]["bg"] == "black"

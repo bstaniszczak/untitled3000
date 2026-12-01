@@ -44,12 +44,32 @@ the events ``text_changed`` / ``caret_moved`` (:attr:`Event.pos`) and tab groups
 (:meth:`Window.groups`, :meth:`Window.focus_group`, :class:`TabGroup`). A plugin
 that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
 :data:`VERSION`) before using them.
+
+1.3.0 added diagnostics (:meth:`PluginContext.diagnostics`, :class:`Diagnostic`), margin and
+region markers (:meth:`View.set_margin_markers`, :meth:`View.set_region_markers`), the
+layout of a tab's preview, content conditions and preview-only tabs
+(:class:`PreviewProvider`, :class:`PreviewLayoutState`), page visibility
+(:meth:`WebSurface.on_visible`), completion providers
+(:meth:`PluginContext.completion_provider`, :class:`CompletionItem`), native tree views
+(:meth:`PluginContext.tree_view`, :class:`TreeItem`, :class:`TreeView`), file watching
+(:meth:`PluginContext.watch`, :class:`FileEvent`), debug sessions
+(:attr:`PluginContext.debug`, :class:`DebugSession`) and these host services: writing your
+own settings (:meth:`Settings.set`,
+:meth:`Settings.unset`) and reading them layer by layer (:meth:`Settings.inspect`,
+:class:`SettingLayers`), the clipboard (:attr:`PluginContext.clipboard`,
+:class:`Clipboard`), native file dialogs (:meth:`Window.save_file_dialog`,
+:meth:`Window.open_file_dialog`, :class:`Pending`), a view's window and project
+(:attr:`View.window`, :attr:`View.project_root`), bringing a tab to the front
+(:meth:`View.activate`), persistent storage
+(:attr:`PluginContext.storage`, :attr:`PluginContext.project_storage`, :class:`Storage`),
+a backend's paths (:meth:`Backend.local_path`, :meth:`Backend.remote_path`) and large
+binary data from a page (``u3k.postBlob`` → :meth:`WebSurface.on_blob`).
 """
 
 from __future__ import annotations
 
 import abc
-from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,15 +86,56 @@ from untitled3000.api.backend import (
 from untitled3000.api.providers import DefinitionProvider, Hover, HoverProvider, Location
 from untitled3000.core.disposable import Disposable
 
+# -- API 1.3: completion
+from .completion import COMPLETION_KINDS, CompletionItem, CompletionKind, CompletionProvider
+
+# -- API 1.3: debugging
+from .debug import (
+    Debug,
+    DebugError,
+    DebugSession,
+    DebugSessionState,
+    EvalContext,
+    EvalResult,
+    Scope,
+    StackFrame,
+    StoppedEvent,
+    Variable,
+)
+
+# -- API 1.3: diagnostics
+from .diagnostics import Diagnostic, DiagnosticCollection, DiagnosticSeverity
+
 # -- API 1.2: groups
 from .groups import GroupDirection, TabGroup
 
-# -- API 1.2: previews
+# -- API 1.3: host services
+from .host import (
+    MAX_CLIPBOARD_BYTES,
+    MAX_STORAGE_BYTES,
+    Clipboard,
+    FileFilter,
+    Pending,
+    SettingLayer,
+    SettingLayers,
+    SettingScope,
+    Storage,
+)
+
+# -- API 1.3: margin and region markers
+from .markers import MARGIN_ICONS, MarginIcon, MarginMarker, RegionMarker, RegionStyle
+
+# -- API 1.2: previews (1.3: layout state, content conditions, preview-only tabs)
 from .previews import (
+    PreviewCondition,
     PreviewFactory,
+    PreviewLayout,
+    PreviewLayoutState,
     PreviewMode,
     PreviewPlacement,
+    PreviewProvider,
     PreviewSession,
+    PreviewShown,
     TabToolbar,
     ToolbarButton,
     ToolbarChoice,
@@ -86,13 +147,33 @@ from .previews import (
 # -- API 1.2: secrets
 from .secrets import Secrets, SecretsError
 
+# -- API 1.3: tree views
+from .trees import TREE_ICONS, TreeDataProvider, TreeIcon, TreeItem, TreeView
+
+# -- API 1.3: file watching
+from .watching import MAX_WATCHES, FileEvent, FileEventKind
+
 # -- API 1.2: web
-from .web import MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PanePlacement, WebDialog, WebSurface
+from .web import (
+    MAX_BLOB_BYTES,
+    MAX_MESSAGE_BYTES,
+    MAX_STATE_BYTES,
+    PanePlacement,
+    WebDialog,
+    WebSurface,
+)
 
 __all__ = [
+    "COMPLETION_KINDS",
     "EVENTS",
+    "MARGIN_ICONS",
+    "MAX_BLOB_BYTES",
+    "MAX_CLIPBOARD_BYTES",
     "MAX_MESSAGE_BYTES",
     "MAX_STATE_BYTES",
+    "MAX_STORAGE_BYTES",
+    "MAX_WATCHES",
+    "TREE_ICONS",
     "VERSION",
     "Backend",
     "BackendCrashed",
@@ -100,37 +181,70 @@ __all__ = [
     "BackendError",
     "BackendState",
     "CaretStyle",
+    "Clipboard",
     "CommandContext",
     "CommandKind",
     "Commands",
+    "CompletionItem",
+    "CompletionKind",
+    "CompletionProvider",
     "ContextValue",
+    "Debug",
+    "DebugError",
+    "DebugSession",
+    "DebugSessionState",
     "DefinitionProvider",
+    "Diagnostic",
+    "DiagnosticCollection",
+    "DiagnosticSeverity",
     "Disposable",
     "Environment",
+    "EvalContext",
+    "EvalResult",
     "Event",
     "EventName",
     "Events",
+    "FileEvent",
+    "FileEventKind",
+    "FileFilter",
     "GroupDirection",
     "HighlightStyle",
     "Hover",
     "HoverProvider",
     "Location",
     "Logger",
+    "MarginIcon",
+    "MarginMarker",
     "PanePlacement",
+    "Pending",
     "PluginContext",
+    "PreviewCondition",
     "PreviewFactory",
+    "PreviewLayout",
+    "PreviewLayoutState",
     "PreviewMode",
     "PreviewPlacement",
+    "PreviewProvider",
     "PreviewSession",
+    "PreviewShown",
     "QuickItem",
     "Region",
+    "RegionMarker",
+    "RegionStyle",
     "SaveParticipant",
     "SaveReason",
+    "Scope",
     "ScrollAt",
     "Secrets",
     "SecretsError",
+    "SettingLayer",
+    "SettingLayers",
+    "SettingScope",
     "Settings",
+    "StackFrame",
     "StatusField",
+    "StoppedEvent",
+    "Storage",
     "Subscriptions",
     "TabGroup",
     "TabToolbar",
@@ -142,6 +256,11 @@ __all__ = [
     "ToolbarItem",
     "ToolbarLabel",
     "ToolbarToggle",
+    "TreeDataProvider",
+    "TreeIcon",
+    "TreeItem",
+    "TreeView",
+    "Variable",
     "View",
     "WebDialog",
     "WebSurface",
@@ -150,7 +269,7 @@ __all__ = [
     "command",
 ]
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 """API version (semver): a new major number = a breaking change for plugins."""
 
 type CommandKind = Literal["application", "window", "text"]
@@ -296,7 +415,8 @@ class CommandContext:
     """First argument of every plugin command. ``view`` is the active editor (always set
     for ``kind="text"`` commands), ``window`` the editor window (None only for
     ``kind="application"`` commands run without one). ``source``: ``"palette"``, ``"key"``,
-    ``"menu"``, ``"context_menu"``, ``"toolbar"`` (a tab toolbar, API 1.2.0) or ``"api"``."""
+    ``"menu"``, ``"context_menu"``, ``"toolbar"`` (a tab toolbar, API 1.2.0), ``"gutter"`` (a
+    margin marker, API 1.3.0) or ``"api"``."""
 
     window: Window | None
     view: View | None
@@ -487,7 +607,8 @@ class View(abc.ABC):
 
     @abc.abstractmethod
     def clear_decorations(self, key: str | None = None) -> None:
-        """Remove your highlights, line marks and annotations of ``key`` (None: all)."""
+        """Remove your highlights, line marks and annotations of ``key`` (None: all) — and,
+        since API 1.3.0, your margin and region markers of ``key``."""
 
     # -- API 1.2: view state
     @abc.abstractmethod
@@ -509,6 +630,81 @@ class View(abc.ABC):
           name keeps it) and when your plugin is disabled; it is removed when your plugin is
           uninstalled. Read it when your plugin starts or a tab opens (``file_opened``,
           ``view_activated``) — a restored tab has it before those events."""
+
+    # -- API 1.3: the view's window and project
+    @property
+    @abc.abstractmethod
+    def window(self) -> Window | None:
+        """The editor window the tab is in (None while it is being closed). Added in API
+        1.3.0."""
+
+    @property
+    @abc.abstractmethod
+    def project_root(self) -> Path | None:
+        """The folder of the project the tab belongs to (None: a window without a project)
+        — where tools look for their configuration. A tab of a project that is not shown
+        right now (the window switched to another project and keeps this one ready) has
+        its own project's folder, not the window's current one. Added in API 1.3.0."""
+
+    @abc.abstractmethod
+    def activate(self, *, focus: bool = True) -> bool:
+        """**Bring this tab to the front**: select it in its tab group and make that group
+        the active one — e.g. the console of a connection the user picked in your tree.
+        Added in API 1.3.0.
+
+        * ``focus=True`` (default): also raise its window (restored when minimised) and put
+          the keyboard focus into the tab (its editor, or the preview a preview-only tab
+          shows). ``focus=False``: the tab is shown, its window is not brought up and the
+          focus stays where it is — unless it was in that window's editor area, where it
+          moves to the tab shown.
+        * False when the tab was closed, or it belongs to a project its window keeps ready
+          in the background while it shows another (nothing changes); True otherwise
+          (also when it already was the active tab).
+        * A non-bool ``focus`` raises ``TypeError``."""
+
+    # -- API 1.3: margin and region markers
+    @abc.abstractmethod
+    def set_margin_markers(self, key: str, markers: Mapping[int, MarginMarker]) -> None:
+        """Show ``markers`` (line → :class:`MarginMarker`, 0-based lines) in the **plugin
+        gutter column** of this tab, replacing the earlier ones of ``key`` (``{}`` removes
+        them). Added in API 1.3.0.
+
+        * The column (between the line numbers and the diagnostics' dots) is shown while
+          any plugin has a marker or a region bar in the tab, as wide as its widest line.
+          Several keys / plugins on one line are shown side by side in the first one's
+          colour (plugins by name, keys in the order you first set them).
+        * Markers stay on their lines while the user edits: inserting lines above moves
+          them down; when a line break is deleted (lines joined) the marker of that line
+          goes and the next line's moves up. Set them again when you know better.
+        * A bad key / line / marker raises ``TypeError`` / ``ValueError`` (nothing
+          changes). Lines past the end of the text are kept but not shown.
+        * Your markers are removed when your plugin stops; :meth:`clear_decorations`
+          removes them too."""
+
+    @abc.abstractmethod
+    def clear_margin_markers(self, key: str | None = None) -> None:
+        """Remove your margin markers of ``key`` (None: all of them) from this tab. Added in
+        API 1.3.0."""
+
+    @abc.abstractmethod
+    def set_region_markers(self, key: str, regions: Sequence[RegionMarker]) -> None:
+        """Mark ranges of lines of this tab (:class:`RegionMarker`: a bar in the plugin
+        gutter column, full-width rules above / below), replacing the earlier ones of
+        ``key`` (``[]`` removes them) — e.g. the cells of a ``# %%`` script. Added in API
+        1.3.0.
+
+        * Regions follow the user's edits: lines inserted inside a region or at the end of
+          its last line join it, a region whose lines were all deleted goes.
+        * A rule is a row of its own between two lines (no text can be typed there); on a
+          line that shows a review thread of a pull request the rule is not shown.
+        * A bad key / region raises ``TypeError`` / ``ValueError`` (nothing changes).
+        * Your regions are removed when your plugin stops; :meth:`clear_decorations`
+          removes them too."""
+
+    @abc.abstractmethod
+    def clear_region_markers(self, key: str | None = None) -> None:
+        """Remove your region markers of ``key`` (None: all of them) from this tab. Added in
+        API 1.3.0."""
 
 
 class Window(abc.ABC):
@@ -624,6 +820,45 @@ class Window(abc.ABC):
         * A bad direction raises ``ValueError``, a target of another type ``TypeError``.
         * The active group itself: True (the focus goes into its tab)."""
 
+    # -- API 1.3: file dialogs
+    @abc.abstractmethod
+    def save_file_dialog(
+        self,
+        *,
+        title: str = "Save As",
+        default_path: str | Path | None = None,
+        filters: Sequence[FileFilter] | None = None,
+    ) -> Pending[Path | None]:
+        """Ask the user where to save a file — the system's **Save** dialog over this window
+        — and return at once; the result is a :class:`Pending`: the chosen path, or None
+        when the user cancelled (or the plugin stopped). The dialog asks before replacing
+        an existing file; nothing is written — that is up to you. Added in API 1.3.0.
+
+        * ``default_path``: where it starts — a file (its folder opens with its name filled
+          in) or a folder; relative to the window's project folder (else the home folder),
+          which is also the start without one. In a project inside WSL a Linux path
+          (``/home/me/out.step``) is that distribution's.
+        * ``filters``: ``[("STEP", "*.step;*.stp"), ("All files", "*")]`` (:data:`FileFilter`;
+          the first is chosen; none = every file). A name typed without an extension gets
+          the chosen filter's when it has a single ``*.<ext>`` pattern.
+        * The dialog opens once your code has returned to the editor (never inside your
+          call), modal to this window — or to a plugin dialog open over it.
+        * Bad arguments raise ``TypeError`` / ``ValueError`` at once."""
+
+    @abc.abstractmethod
+    def open_file_dialog(
+        self,
+        *,
+        title: str = "Open",
+        default_path: str | Path | None = None,
+        filters: Sequence[FileFilter] | None = None,
+        multiple: bool = False,
+    ) -> Pending[Path | list[Path] | None]:
+        """Ask the user for an existing file — the system's **Open** dialog — like
+        :meth:`save_file_dialog`. The result: the path, a list of paths with
+        ``multiple=True`` (one or more), or None when the user cancelled. Added in API
+        1.3.0."""
+
 
 class Commands(abc.ABC):
     @abc.abstractmethod
@@ -659,6 +894,56 @@ class Settings(abc.ABC):
     def get_own(self, key: str, default: Any = None) -> Any:
         """One of your plugin's settings (``"<plugin name>.<key>"``); defaults come from
         ``contributes.settings`` in the manifest."""
+
+    # -- API 1.3: writing your own settings
+    @abc.abstractmethod
+    def set(self, key: str, value: Any, *, scope: SettingScope = "user") -> Pending[None]:
+        """Write one of **your plugin's settings** (``key`` = ``"<plugin name>.<name>"``, the
+        full key as :meth:`get` takes it, or — without a dot — the short one as
+        :meth:`get_own` takes it: ``"connections"`` = ``"<plugin name>.connections"``)
+        into the user settings file (``scope="user"``)
+        or into the active project's ``.untitled/project.json`` (``"project"``, its
+        ``"settings"`` object — created when missing). Added in API 1.3.0.
+
+        * The file is edited in place: its comments, layout and every other setting stay as
+          they are; an existing value of the key is replaced (also a dotted spelling such
+          as ``"sql_client.last": …``), a new one goes into your namespace's object. Long
+          objects / lists are written over several lines.
+        * It is written in the background; the change then takes effect like a save of the
+          file by the user: ``settings_changed`` fires, :meth:`get` returns the new value
+          (when no layer above hides it — a project value hides a user one). The returned
+          :class:`Pending` is done then (``None``), or failed: the file is not valid JSONC
+          (the user is editing it — fix it first), it cannot be written (``OSError``).
+          Writes to one file happen in the order they were made. A tab with the file and
+          unsaved changes gets the editor's usual "changed on disk" question.
+        * ``key`` outside your namespace (``"editor.font_size"``, another plugin's) or with
+          other characters than letters, digits, ``_`` and ``-`` between the dots raises
+          ``ValueError``; a value that is not JSON data (or over 256 KB as JSON)
+          ``TypeError`` / ``ValueError``; ``scope="project"`` without a project
+          ``ValueError`` — all at once, before anything is written.
+        * For what the user chooses and edits; keep other data in :attr:`PluginContext.storage`
+          and secrets in :attr:`PluginContext.secrets`."""
+
+    @abc.abstractmethod
+    def unset(self, key: str, *, scope: SettingScope = "user") -> Pending[None]:
+        """Remove one of your plugin's settings from the user settings file or the project's
+        ``project.json`` (every spelling of the key there, with its trailing comment), like
+        :meth:`set`; the default (``contributes.settings``) applies again. Nothing there:
+        the file is left alone. Added in API 1.3.0."""
+
+    @abc.abstractmethod
+    def inspect(self, key: str) -> SettingLayers:
+        """One of **your plugin's settings layer by layer** (:class:`SettingLayers`): the
+        default, the value in the user settings file and in the active project's
+        ``project.json`` — each that file's own value — and whether each layer sets it (a
+        key set to ``null`` is not a missing one). ``key`` as for :meth:`set` (full, or
+        short without a dot); outside your namespace ``ValueError``. Added in API 1.3.0.
+
+        For a form that edits a list kept in either file: read the list of the file an
+        entry comes from, change it, :meth:`set` it back with that ``scope`` — the rest of
+        that file's list stays (:meth:`get` would hand you the project's list alone, or a
+        merged object). Instant (the editor's loaded settings; a :meth:`set` is visible
+        once its :class:`Pending` is done)."""
 
 
 class Events(abc.ABC):
@@ -982,6 +1267,47 @@ class PluginContext(abc.ABC):
         or the text was edited meanwhile).
         """
 
+    # -- API 1.3: completion
+    @abc.abstractmethod
+    def completion_provider(
+        self,
+        fn: CompletionProvider,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        trigger_characters: Sequence[str] = (),
+        timeout: float = 1.0,
+    ) -> Disposable:
+        """Contribute **completions**: ``fn(view, pos)`` returns a list of
+        :class:`CompletionItem` (or None / ``[]``) for the caret's character offset
+        ``pos``. They are shown in the editor's completion list together with the language
+        server's — one list, filtered and sorted as the user types — also in files without
+        a language server. Added to the plugin's subscriptions; added in API 1.3.0.
+
+        * **When it is asked**: when the user starts typing a word (the first identifier
+          character, with the ``lsp.auto_complete`` setting on), on *LSP: Show
+          Completions* (Ctrl+Space) and after one of your ``trigger_characters`` (single
+          characters, e.g. ``["."]``; then only the providers — and the language server —
+          that declared it are asked). Typing on filters the list without asking again.
+        * ``syntaxes`` / ``globs``: which files, as for :meth:`hover_provider`.
+        * It is called on the GUI thread: return at once. For slow work (asking your
+          backend for table names) return an **awaitable**: it runs on the editor's
+          asyncio loop (awaiting :meth:`Backend.request` is fine there, other API calls
+          are not); the list shows what has arrived and takes your items when they come.
+          It is cancelled — and a late answer dropped — when the list closes (the caret
+          left the word, another tab, Esc) or after ``timeout`` seconds.
+        * Merging: the language server's items and every provider's (by plugin name)
+          make one list, ranked by how well they match the typed text, then by
+          ``sort_text``; an item with the label and inserted text of an earlier one is
+          left out.
+        * An exception, a timeout or a result that is not a list of
+          :class:`CompletionItem` skips the provider for that request — noted in the
+          Plugins log once per kind of trouble, never shown as an error. Typing is never
+          blocked.
+        * A bad ``syntaxes`` / ``globs`` / ``trigger_characters`` / ``timeout`` raises
+          ``TypeError`` / ``ValueError``.
+        """
+
     # -- API 1.2: web
     @abc.abstractmethod
     def web_pane(
@@ -1073,12 +1399,16 @@ class PluginContext(abc.ABC):
         mode: PreviewMode = "toggle",
         factory: PreviewFactory,
         debounce_ms: int = 300,
-    ) -> Disposable:
+        content: str | None = None,
+        applies: PreviewCondition | None = None,
+        preview_only: Sequence[str] | None = None,
+    ) -> PreviewProvider:
         """A **preview** of the tabs it applies to, shown next to the editor (``placement``
         ``"side"``) or below it (``"bottom"``) — like the editor's Markdown preview: a page
         of your plugin (``entry``, inside ``web/``) in each tab. Added to the plugin's
         subscriptions (the previews go when the plugin stops; each tab keeps its layout for
-        when it comes back). Added in API 1.2.0.
+        when it comes back). Added in API 1.2.0; returns a :class:`PreviewProvider` since
+        1.3.0 (a :class:`Disposable` before — ``dispose()`` works as it did).
 
         * ``provider_id``: lower case letters, digits and ``_``, unique among your
           providers; its key is ``<plugin name>.<provider_id>``. ``title``: the bar's tab
@@ -1098,6 +1428,28 @@ class PluginContext(abc.ABC):
           ``caret_moved``, ``shown``, ``hidden``, ``dispose``.
         * When several providers apply to a tab it shows the one the user chose
           (*View: Choose Preview…*), else the editor's own first, then by plugin name.
+        * **Content conditions** (API 1.3.0) — only tabs whose text qualifies, on top of
+          ``syntaxes`` / ``globs``: ``content``, a regular expression (``re.MULTILINE``)
+          searched in the first 64 KB of the text, and / or ``applies(view) -> bool``
+          (called on the GUI thread: keep it well under a millisecond, look at the start
+          of the text only). Both given: both must hold; an exception counts as False
+          (logged once). They are checked when a tab is opened (or the provider is
+          added), after each save and 500 ms after the last edit — never for a tab the
+          selectors already rule out; the bar comes and goes with the answer.
+        * **Preview-only tabs** (API 1.3.0) — ``preview_only``: globs (as ``globs``) of
+          the files your preview *is* the tab of (a waveform, a binary model). Opening one
+          never reads it into the editor — any size, binary too: the tab shows your preview
+          alone, ``view.text()`` is ``""`` and ``view.path`` the file (read it yourself,
+          off the GUI thread with :meth:`run_async`); it keeps its title, path, session
+          entry, *Reveal in Sidebar* and closes as usual, is never dirty and never saved;
+          the layout commands do nothing there. :meth:`PreviewSession.file_changed` tells
+          you when the file changes on disk. *File: Reopen as Text* opens it in the editor
+          instead (your provider then applies to it as to any tab its selectors match —
+          the ``preview_only`` files included). With ``preview_only`` and neither
+          ``syntaxes`` nor ``globs`` the provider applies to those files only. Content
+          conditions are not checked for them. The session remembers such a tab: restored
+          while your plugin is not running yet, it waits for it; a file opened before your
+          plugin runs opens as text (activate ``on_startup`` to have it from the start).
         * Bad arguments raise ``TypeError`` / ``ValueError``.
         """
 
@@ -1124,6 +1476,152 @@ class PluginContext(abc.ABC):
           ``when`` clauses (also when you call :meth:`set_context`).
         * ``toolbar_id`` unique among your toolbars; bad items raise ``TypeError`` /
           ``ValueError``.
+        """
+
+    # -- API 1.3: storage
+    @property
+    @abc.abstractmethod
+    def storage(self) -> Storage:
+        """Your plugin's **global storage**: JSON values by key that survive restarts and
+        plugin updates (``ctx.storage.set("recent", [...])``). See :class:`Storage`; added in
+        API 1.3.0."""
+
+    @property
+    @abc.abstractmethod
+    def project_storage(self) -> Storage | None:
+        """Your plugin's **storage for the active window's project** (None without a
+        project), kept with the editor's per-project state — never in the project folder.
+        Another project's: :meth:`project_storage_for`. Added in API 1.3.0."""
+
+    @abc.abstractmethod
+    def project_storage_for(self, project_root: Path) -> Storage:
+        """Your plugin's storage for the project at ``project_root`` (e.g.
+        :attr:`View.project_root`, :attr:`WillSave.project_root`) — the same object for
+        every spelling of the folder. Added in API 1.3.0."""
+
+    # -- API 1.3: clipboard
+    @property
+    @abc.abstractmethod
+    def clipboard(self) -> Clipboard:
+        """The **system clipboard** as text: ``ctx.clipboard.set_text(sql)``,
+        ``ctx.clipboard.get_text() -> str | None`` — GUI thread only. See
+        :class:`Clipboard`; added in API 1.3.0."""
+
+    # -- API 1.3: diagnostics
+    @abc.abstractmethod
+    def diagnostics(self, name: str) -> DiagnosticCollection:
+        """A **collection of diagnostics** (:class:`DiagnosticCollection`): problems your
+        plugin finds — a linter's, a database's — shown **like a language server's**:
+        squiggles, the dots in the gutter, the hover tip (and *LSP: Show Hover Info*),
+        F8 / Shift+F8 (*Go to Next / Previous Problem*), the Problems pane and the error /
+        warning counts in the status bar — merged with the language server's for the same
+        file, in files without one too. Added to the plugin's subscriptions (its
+        diagnostics go when the plugin stops); added in API 1.3.0.
+
+        * ``name``: letters, digits, ``_``, ``.``, ``-`` (``"pylint"``); the default
+          ``source`` of its diagnostics. Asking again for a name returns the same
+          collection (a new one after it was disposed). A bad name raises ``TypeError`` /
+          ``ValueError``.
+        * Diagnostics of different collections (and plugins) for one file are shown
+          together; each collection replaces only its own.
+        """
+
+    # -- API 1.3: debugging
+    @property
+    @abc.abstractmethod
+    def debug(self) -> Debug:
+        """The editor's **debugger**: start a program under it (:meth:`Debug.start`, shown
+        in the Debug UI like the user's sessions), follow any session (:attr:`Debug.sessions`,
+        :meth:`Debug.on_session_started`) and look into a stopped one
+        (:meth:`DebugSession.on_stopped`, :meth:`DebugSession.evaluate`). See
+        :class:`Debug`; added in API 1.3.0."""
+
+    # -- API 1.3: file watching
+    @abc.abstractmethod
+    def watch(
+        self,
+        paths_or_globs: str | Path | Sequence[str | Path],
+        fn: Callable[[Sequence[FileEvent]], None],
+        *,
+        root: str | Path | None = None,
+        debounce_ms: int = 200,
+        recursive: bool = True,
+    ) -> Disposable:
+        """**Watch files on disk**: ``fn(events)`` gets the changes — a batch of
+        :class:`FileEvent` — on the GUI thread, e.g. to rebuild when a script or a module it
+        imports is edited in another program. Added to the plugin's subscriptions
+        (``dispose()`` stops it); added in API 1.3.0.
+
+        * ``paths_or_globs``: one or a list. A ``Path`` (or a string without ``* ? [ {``) is a
+          **file or folder** — a file need not exist yet (its creation is reported), a
+          folder reports everything inside it (with ``recursive=False`` only its direct
+          entries). Any other string is a **glob** (``"*.py"``, ``"src/**/*.py"``,
+          ``"models/*.{step,stl}"``): one without ``/`` matches file names in every folder
+          (``recursive=False``: only directly in the root), one with ``/`` matches the
+          path relative to the root. Relative paths and globs are relative to ``root``
+          (default: the active window's project; without one they raise ``ValueError``);
+          an absolute glob is relative to its leading folders without glob characters.
+        * Globs skip what the **project excludes** below its folder (``"exclude"`` in
+          ``project.json`` and ``.git``, ``__pycache__``, tool caches — not
+          ``.gitignore``); paths you name are always reported.
+        * ``debounce_ms`` (0..10000): changes are collected until none came for that long
+          (at the latest ``max(1 s, 4 * debounce_ms)`` after the first) and coalesced per
+          path — a file created and deleted meanwhile is not reported at all. One call of
+          ``fn`` per batch, never an empty one; at most 10 000 events per batch (the rest
+          of a flood is dropped and noted in the Plugins log).
+        * **macOS** (FSEvents merges what happened to a path): a rename may arrive as
+          ``"deleted"`` + ``"created"`` instead of ``"moved"``, a changed file (one created
+          not long before, or replaced) as ``"created"`` instead of ``"modified"``, and a
+          file created and deleted meanwhile as ``"deleted"`` — treat the kinds alike when
+          you only care that something changed.
+        * **The editor's own saves of a tab are not reported** (like the editor's own
+          reload, which ignores them; listen to ``file_saved`` for those). Everything else
+          is: other programs, your own writes, the editor's file operations (new file,
+          rename, delete in the Files pane).
+        * Watching starts a moment after the call (the paths are looked at off the GUI
+          thread). The editor shares one OS watch per folder between all its users.
+          **Network shares and WSL** (``\\\\wsl.localhost\\…``): files you name are
+          polled (``files.watch.poll_background_ms``, 5 s by default; the active tab's file
+          every second); folders and globs there are not watched at all (noted once in the
+          Plugins log).
+        * At most :data:`MAX_WATCHES` (64) watches per plugin and 256 paths / globs per
+          watch (``ValueError``); bad arguments raise ``TypeError`` / ``ValueError``.
+          An exception in ``fn`` goes to the Plugins log; the watch goes on.
+        """
+
+    # -- API 1.3: tree views
+    @abc.abstractmethod
+    def tree_view(
+        self,
+        view_id: str,
+        *,
+        title: str | None = None,
+        provider: TreeDataProvider,
+        placement: PanePlacement | None = None,
+        show_filter: bool = False,
+    ) -> TreeView:
+        """A **tree view** (:class:`TreeView`) in a dockable pane, drawn by the editor like
+        its own side-bar trees (keyboard, theme colours, icons, a filter box): you give a
+        :class:`TreeDataProvider`, it asks for the items lazily. Added in API 1.3.0; added
+        to the plugin's subscriptions (the view goes when the plugin stops, its place in
+        the layout is kept).
+
+        * ``view_id``: lower case letters, digits and ``_``, unique among your panes and
+          tree views (``ValueError`` otherwise); its key is ``<plugin name>.<view_id>``.
+        * ``title``: required unless the view is declared in ``contributes.tree_views``
+          (then the manifest's ``title`` / ``placement`` are the defaults);
+          ``placement``: where it docks the first time — ``"left"`` (the default),
+          ``"right"`` or ``"bottom"``; hidden at first. ``show_filter``: a filter box above
+          the tree (it filters the loaded items by their label).
+        * Every window gets the pane and a *View* menu entry; ``plugins.toggle_pane`` with
+          ``{"pane": "<plugin name>.<view_id>"}`` shows / hides it (and starts your plugin
+          for a declared view). The provider is first asked when the pane is first shown.
+        * Expanded items, the selection and the scroll position are kept per window across
+          refreshes and in the window's session (by item id).
+        * Context menu: entries of ``contributes.menus`` → ``"tree/<plugin name>.<view_id>"``
+          (``{"command", "caption", "args", "when", "group"}``; ``when`` sees
+          ``tree_item_context``); the command gets ``item`` = ``{"id", "label", "context",
+          "data", "view"}`` on top of the entry's ``args``.
         """
 
 

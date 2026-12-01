@@ -122,6 +122,8 @@ def test_local_venv_and_no_python(tmp_path: Path) -> None:
     launch = run(project_launch(root, FIXTURE, "backend_demo", REQ))
     assert launch.argv[0] == str(exe) and launch.cwd == str(root)
     assert launch.argv[1] == str(runner_dir())
+    assert launch.paths is not None and launch.paths.kind == "local"
+    assert launch.paths.to_local("app.py") == str(root / "app.py")
 
 
 # -- WSL (the launch; no distribution needed) ---------------------------------------------------
@@ -165,6 +167,12 @@ def test_wsl_through_mnt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
         "wsl.exe", "Ubuntu", "/home/me/p", inner, env=REMOTE_ENV
     )
     assert launch.cwd is None and launch.env is None
+    paths = launch.paths
+    assert paths is not None and (paths.kind, paths.distro, paths.cwd) == (
+        "wsl",
+        "Ubuntu",
+        "/home/me/p",
+    )
     assert distro.probes and distro.probes[0][-2:] == (
         "/mnt/c/u3k/api/backend_runtime",
         "/mnt/c/Users/me/plugins/backend_demo",
@@ -267,6 +275,12 @@ def test_docker_copies_once_and_execs(tmp_path: Path, copied: bool) -> None:
     ]  # fmt: skip
     assert list(launch.argv) == [*docker, *tail]
     assert "Docker web" in launch.where
+    paths = launch.paths
+    assert paths is not None and paths.kind == "docker" and paths.cwd == "/app"
+    assert paths.to_local("/app/pkg/x.py") == str(root / "pkg" / "x.py")
+    assert paths.to_local("pkg/x.py") == str(root / "pkg" / "x.py")
+    assert paths.to_remote(str(root / "pkg" / "x.py")) == "/app/pkg/x.py"
+    assert paths.to_local("/usr/lib/python3/os.py") is None
     made = [" ".join(c[:2]) for c in _calls(tmp_path)]
     assert ("cp -" in made) is not copied
     assert ("exec " + CONTAINER in made) and made.count("compose ps") == 1

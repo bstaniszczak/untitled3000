@@ -15,6 +15,10 @@
   prints the exit code and resets the breakpoints' verified state.
 * **Hover** while stopped: ``evaluate(context="hover")`` of the name under the mouse in a
   call tip; with a language server the debugger value comes first, the server's text below.
+* **Plugins** (API 1.3.0, ``ui/plugins/debug.py``): :meth:`DebugBridge.start_config` starts
+  a plugin's configuration like a picked one (no picker, no input prompts); every manager
+  event is handed to ``listeners`` after the bridge handled it (``None`` when the window
+  closes), so plugins can follow any session.
 
 Never blocks the GUI thread: every manager call is a future handled via ``dispatcher.post``.
 """
@@ -93,6 +97,9 @@ class _ViewHook:
     dwell_set: bool = False  # we set the mouse dwell time (no language server did)
 
 
+type _Waiter = tuple[Callable[[int], None], Callable[[BaseException], None]]
+
+
 def _when_done(
     dispatcher: Any,
     fut: concurrent.futures.Future[Any],
@@ -157,6 +164,11 @@ class DebugBridge:
         # read-only tabs with sources only the adapter has (container libraries), by path
         self._ref_views: dict[str, EditorView] = {}
         self._library_notes: set[str] = set()  # Debug Console advice already given
+        self.sconfig: LaunchConfig | None = None  # the configuration of the session
+        # (bridge, event) after each manager event, (bridge, None) when the window closes
+        self.listeners: list[Callable[[DebugBridge, Any], None]] = []
+        # a plugin's start (start_config): (ready(session id), failed(exception))
+        self._start_waiter: _Waiter | None = None
         from untitled3000.ui.debug.panes import DebugPanes
 
         self.panes: DebugPanes = DebugPanes(frame, self)
@@ -819,13 +831,14 @@ class DebugBridge:
         *,
         no_debug: bool = False,
         variables: LaunchVariables | None = None,
-    ) -> None:
-        """Start ``config``; ``variables`` given (a restart of a Docker session): no input
-        prompts, the same values again."""
+    ) -> bool:
+        """Start ``config``; ``variables`` given (a restart of a Docker session, a plugin's
+        start): no input prompts, those values. False when it gave up before starting (a
+        session runs, the window closes, the user cancelled, saving failed)."""
         from untitled3000.core.launch import LaunchVariables
 
         if self.alive or self.closed:
-            return
+            return False
         frame = self.frame
         if variables is None:
             view = frame.active_view()
@@ -834,14 +847,14 @@ class DebugBridge:
                 frame.show_error(
                     f'"{config.name}" debugs the active tab\'s file: open (and save) one'
                 )
-                return
+                return False
             inputs: dict[str, str] = {}
             for inp in config.inputs:
                 value = dialogs.ask_text(
                     frame, inp.description or inp.id, inp.default, title=config.name
                 )
                 if value is None:
-                    return
+                    return False
                 inputs[inp.id] = value
             root = frame.project_root
             variables = LaunchVariables(
@@ -856,11 +869,13 @@ class DebugBridge:
                     and v.buffer.path is not None
                     and not frame.save_view(v, sync=True, reason="auto")
                 ):
-                    return
+                    return False
         if no_debug:
             config = dataclasses.replace(config, extra={**config.extra, "noDebug": True})
         root = frame.project_root
-        self.state.last_config = config.name
+        self.sconfig = config
+        if self._start_waiter is None:  # a plugin's configuration is not "the last used"
+            self.state.last_config = config.name
         from untitled3000.services.dap import settings_from
 
         m = self.manager
@@ -876,7 +891,7 @@ class DebugBridge:
             from untitled3000.core.launch import LaunchError
 
             self._start_failed(LaunchError("Docker debugging is not available in this window"))
-            return
+            return True
         if docker is not None:  # start the container under debugpy first, then attach
             launch_vars = variables
             docker.prepare(
@@ -885,8 +900,71 @@ class DebugBridge:
                 ready=lambda cfg: self._start_session(cfg, launch_vars),
                 failed=self._start_failed,
             )
-            return
+            return True
         self._start_session(config, variables)
+        return True
+
+    def start_config(
+        self,
+        config: LaunchConfig,
+        *,
+        ready: Callable[[int], None],
+        failed: Callable[[BaseException], None],
+    ) -> None:
+        """Start a plugin's ``config`` (Plugin API 1.3.0) like a configuration the user
+        picked — the Debug UI, ``debug.save_before_start``, a ``"docker"`` block — but
+        without the picker or input prompts (``${file…}`` = the active tab's file).
+        ``ready(session id)`` once the session runs (or stopped on entry), else
+        ``failed(exception)``: a session already runs in this window, the start failed."""
+        from untitled3000.core.launch import LaunchError, LaunchVariables
+
+        busy = "is running in this window: stop it first"
+        if self.closed or not self.frame:
+            failed(LaunchError("the window is closing"))
+            return
+        if self.alive or self._start_waiter is not None:
+            failed(LaunchError(f'"{self.sname}" {busy}'))
+            return
+        root = self.frame.project_root
+
+        def load() -> Any:
+            if root is None:
+                return None
+            from untitled3000.core.project import Project
+
+            return Project.open(root).config.python
+
+        async def work() -> Any:
+            import asyncio
+
+            return await asyncio.get_running_loop().run_in_executor(None, load)
+
+        def loaded(python: Any) -> None:
+            if self.closed or not self.frame:
+                failed(LaunchError("the window is closing"))
+                return
+            if self.alive or self._start_waiter is not None:
+                failed(LaunchError(f'"{self.sname}" {busy}'))
+                return
+            view = self.frame.active_view()
+            file = view.buffer.path if view is not None else None
+            if config.needs_file and file is None:
+                failed(LaunchError("${file} needs an active tab with a file", config=config.name))
+                return
+            variables = LaunchVariables(
+                workspace_folder=str(root) if root is not None else None,
+                file=str(file) if file is not None else None,
+            )
+            self._start_waiter = (ready, failed)
+            if not self._launch(config, python, variables=variables):
+                self._start_waiter = None
+                failed(LaunchError("the session did not start (saving a file failed?)"))
+
+        run_async(self.app.runtime, self.app.dispatcher, work(), on_done=loaded, on_error=failed)
+
+    def _waiter(self) -> _Waiter | None:
+        waiter, self._start_waiter = self._start_waiter, None
+        return waiter
 
     @property
     def docker_debug(self) -> Any:
@@ -905,11 +983,17 @@ class DebugBridge:
             if self.sid is None:
                 self.sid = sid
             self._update_status()
+            waiter = self._waiter()
+            if waiter is not None:
+                waiter[0](sid)
 
         _when_done(self.app.dispatcher, fut, started, self._start_failed)
 
     def _start_failed(self, exc: BaseException) -> None:
         self._starting = False
+        waiter = self._waiter()
+        if waiter is not None:
+            waiter[1](exc)
         if not self._open:
             return  # the "terminated" event told it already
         msg = start_error_text(exc)
@@ -1083,6 +1167,17 @@ class DebugBridge:
     def _on_event(self, ev: Any) -> None:
         if self.closed or not self.frame:
             return
+        self._handle_event(ev)
+        self._tell_listeners(ev)
+
+    def _tell_listeners(self, ev: Any) -> None:
+        for fn in list(self.listeners):
+            try:
+                fn(self, ev)
+            except Exception:
+                log.exception("debug listener failed for %r", ev)
+
+    def _handle_event(self, ev: Any) -> None:
         from untitled3000.services.dap import events as E
 
         if self.sid is not None and ev.session_id < self.sid:
@@ -1151,6 +1246,11 @@ class DebugBridge:
         self._update_status()
 
     def _ended(self) -> None:
+        waiter = self._waiter()
+        if waiter is not None:  # ended before the start's answer (e.g. the debuggee exited)
+            from untitled3000.core.launch import LaunchError
+
+            waiter[1](LaunchError("the session ended while it started"))
         if not self._open:
             return
         self._open = False
@@ -1694,6 +1794,8 @@ class DebugBridge:
 
     def close(self) -> None:
         """The window closes: end the session (waits briefly for the debuggee to stop)."""
+        self._tell_listeners(None)
+        self.listeners = []
         self.closed = True
         for t in (self._send_timer, self._stale_timer):
             if t is not None:

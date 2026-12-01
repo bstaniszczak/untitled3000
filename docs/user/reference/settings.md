@@ -114,7 +114,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `lsp.enabled` | `true` | *general.* use language servers (diagnostics, completion, hover, go to definition, rename, formatting …) for the languages they handle |
 | `lsp.change_debounce_ms` | `100` | *general.* edits are sent to the servers after this pause in typing (and always right before a completion, hover … request) |
 | `lsp.request_timeout_s` | `10` | *general.* stop waiting for a language server's answer after this many seconds |
-| `lsp.auto_complete` | `true` | *general.* completions pop up while you type an identifier or after a trigger character such as "."; false = only with Ctrl+Space |
+| `lsp.auto_complete` | `true` | *general.* completions pop up while you type an identifier or after a trigger character such as "."; false = not while you type an identifier (a trigger character such as "." still opens it; Ctrl+Space always) |
 | `lsp.hover_delay_ms` | `500` | *general.* show type / documentation when the mouse rests over code this long (0 = never; Ctrl+K Ctrl+I shows it at the caret) |
 | `lsp.servers.basedpyright.command` | `["basedpyright-langserver", "--stdio"]` | *language servers.* server command line; the program is looked up in the project's .venv / venv, then on PATH, then among the tools bundled with the installed editor, then next to the editor. Note: lsp.servers merges with the built-in servers field by field, so set only what you change (e.g. lsp.servers.basedpyright.command); turn a built-in server off with "enabled": false |
 | `lsp.servers.basedpyright.languages` | `["python"]` | *language servers.* syntaxes (language ids) this server is started for; it starts with the first such file |

@@ -213,9 +213,7 @@ def choose_preview(ctx: CommandContext, provider: str | None = None) -> None:
         if not page.previews.choose(provider):
             ctx.window.set_status_message(f"No preview {provider!r} for this tab")
         return
-    found = reg.matching(
-        syntax=view.buffer.syntax, path=view.buffer.path, root=ctx.window.project_root
-    )
+    found = page.previews.candidates()  # content conditions included (API 1.3.0)
     if not found:
         ctx.window.set_status_message("No preview for this tab")
         return

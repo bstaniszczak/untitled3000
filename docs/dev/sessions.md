@@ -90,6 +90,12 @@ share of a split (0.05..0.95) or `null`; `collapsed`: an `always` preview is col
 chosen; each field is validated on its own (a bad one takes its default), so an old or
 damaged session never fails.
 
+**A preview-only tab** (Plugin API 1.3.0, a plugin's `preview_provider(preview_only=…)`)
+carries `"preview_only": "<plugin>.<provider id>"` — written only for such tabs (older
+editors ignore it and open the file as text). Its placeholder is realised with a stat of
+the file, never a read (`LazyTabs.materialise` → `read_file_async(text=False)`), whether or
+not the provider is registered yet; an invalid key is dropped (the tab opens as text).
+
 **Tab groups** (a split editor area) are saved too: one `GroupState` per group, the active
 group, `layout` (root orientation + ratios) and the whole split tree in
 `misc["tab_layout"]` — see [editor-tabs](editor-tabs.md#session).

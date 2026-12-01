@@ -16,6 +16,8 @@
   view changed, and subscribers (:meth:`~DiagnosticStore.subscribe`) receive the same set —
   the UI repaints only those editors. No wx; call it from one thread (the GUI thread, via the
   Dispatcher).
+* :meth:`DiagnosticStore.merged` — one store over several (the language servers' and the
+  extra stores: settings problems, plugins' diagnostics), for F8 navigation.
 * :meth:`~DiagnosticStore.shift` moves ranges after a local edit so squiggles stay on their
   text until the server republishes (positions inside deleted text collapse to the edit
   start; a range starting exactly at an insertion point moves with the inserted text, one
@@ -420,6 +422,20 @@ class DiagnosticStore:
 
     def __len__(self) -> int:
         return len(self._entries)
+
+    @classmethod
+    def merged(cls, stores: Iterable[DiagnosticStore]) -> DiagnosticStore:
+        """A snapshot of several stores as one (F8 / Shift+F8 over the language servers'
+        and the plugins' diagnostics): every store's servers are kept apart (their names
+        get the store's index as a prefix); nobody is subscribed to it."""
+        out = cls()
+        for i, store in enumerate(stores):
+            if i == 0:
+                out._key = store._key
+            for e in store._entries.values():
+                for server, diags in e.by_server.items():
+                    out.set(e.uri, f"{i}:{server}", diags, e.versions.get(server))
+        return out
 
 
 def _shift_pos(p: Pos, start: Pos, old_end: Pos, new_end: Pos) -> Pos:

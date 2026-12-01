@@ -11,6 +11,11 @@
   is a ``concurrent.futures.Future`` (await it, or ``then``). On macOS its modal session
   belongs to the app's main loop (:func:`modal_disabler`).
 
+Every surface reports when it becomes visible or hidden (``on_visible``, API 1.3.0): the
+editor events that may change it (a layout change, the page's ``EVT_SHOW``, the window
+minimised / restored, a preview's tab switched) schedule one check per event-loop turn
+(:meth:`_Base._visibility_changed`); the handlers hear only real changes.
+
 Registered in :class:`~untitled3000.ui.plugins.plugin_ui.PluginUI` (``host.ui.web``), so
 windows opened later get the panes too; everything goes when the plugin stops.
 
@@ -89,16 +94,70 @@ def check_entry(plugin_root: Path, entry: object) -> str:
     return rel
 
 
-class _Base:
-    """What panes and dialogs share: message handlers, errors to the Plugins log, the
-    once-only "no web view" note."""
+class Visibility:
+    """The visibility handlers of a plugin's surface (API 1.3.0) — a web page, a tree view:
+    :meth:`on_visible`, and the events that may change :attr:`visible` scheduling one check
+    per event-loop turn (:meth:`_visibility_changed`)."""
 
     def __init__(self, rt: PluginRuntime, key: str) -> None:
         self.rt = rt
         self.key = key
-        self._handlers: list[Callable[[Any], None]] = []
-        self._noted = False
+        self._visible_handlers: list[Callable[[bool], None]] = []
+        self._last_visible = False  # what the visibility handlers heard last
         self.disposed = False
+
+    @property
+    def visible(self) -> bool:  # each surface knows
+        raise NotImplementedError
+
+    def on_visible(self, handler: Callable[[bool], None]) -> Disposable:
+        if not callable(handler):
+            raise TypeError("a visibility handler must be a function")
+        if not self._visible_handlers:
+            self._last_visible = self.visible  # only changes from now on
+
+        def remove() -> None:
+            if handler in self._visible_handlers:
+                self._visible_handlers.remove(handler)
+
+        self._visible_handlers.append(handler)
+        return self.rt.subscriptions.add(Disposable(remove))
+
+    def _visibility_changed(self, *_args: Any) -> None:
+        """Something that may change :attr:`visible` happened: check once things settled
+        (one check per event-loop turn, however many events)."""
+        if self._visible_handlers and not self.disposed:
+            self.rt.host.app.dispatcher.post_latest(("u3k-visible", id(self)), self._check_visible)
+
+    def _check_visible(self) -> None:
+        if self.disposed or self.rt.stopped or not self._visible_handlers:
+            return
+        now = bool(self.visible)
+        if now == self._last_visible:
+            return
+        self._last_visible = now
+        for handler in list(self._visible_handlers):
+            self.rt.guard(f"{self.key} visibility handler", handler, now)
+
+    def _on_show_event(self, evt: wx.ShowEvent) -> None:
+        evt.Skip()
+        self._visibility_changed()
+
+    def _on_iconize(self, evt: wx.IconizeEvent) -> None:
+        evt.Skip()
+        self._visibility_changed()
+
+
+class _Base(Visibility):
+    """What panes and dialogs share: message handlers, errors to the Plugins log, the
+    once-only "no web view" note, the visibility handlers (API 1.3.0)."""
+
+    def __init__(self, rt: PluginRuntime, key: str) -> None:
+        super().__init__(rt, key)
+        self._handlers: list[Callable[[Any], None]] = []
+        self._blob_handlers: list[Callable[[str, bytes], None]] = []  # API 1.3.0
+        self._blobs = rules.BlobAssembler()  # u3k.postBlob chunks of the (single) page
+        self._noted = False
 
     def _note_no_engine(self) -> None:
         if not self._noted:
@@ -118,10 +177,42 @@ class _Base:
         self._handlers.append(handler)
         return self.rt.subscriptions.add(Disposable(remove))
 
+    def on_blob(self, handler: Callable[[str, bytes], None]) -> Disposable:
+        if not callable(handler):
+            raise TypeError("a blob handler must be a function")
+
+        def remove() -> None:
+            if handler in self._blob_handlers:
+                self._blob_handlers.remove(handler)
+
+        self._blob_handlers.append(handler)
+        return self.rt.subscriptions.add(Disposable(remove))
+
+    def _blob_event(self, msg: rules.PageMessage, blobs: rules.BlobAssembler) -> None:
+        """A ``ready`` (the page (re)loaded: transfers in progress are void) or a chunk of
+        ``u3k.postBlob`` of the page whose chunks ``blobs`` collects."""
+        if msg.type == "ready":
+            blobs.reset()
+            return
+        try:
+            done = blobs.feed(msg.data)
+        except rules.WebMessageError as e:
+            name = msg.data.get("name") if isinstance(msg.data, dict) else None
+            text = f"{self.key}: blob {name!r} from the page dropped ({e.code})"
+            self.rt.host.log.write(self.rt.name, "warning", text)
+            return
+        if done is None or self.disposed or self.rt.stopped:
+            return
+        name, data = done
+        for handler in list(self._blob_handlers):
+            self.rt.guard(f"{self.key} blob handler", handler, name, data)
+
     def _page_event(self, msg: rules.PageMessage) -> None:
         if self.disposed or self.rt.stopped:
             return
-        if msg.type == "message":
+        if msg.type in ("blob", "ready"):
+            self._blob_event(msg, self._blobs)
+        elif msg.type == "message":
             for handler in list(self._handlers):
                 self.rt.guard(f"{self.key} message handler", handler, msg.data)
         elif msg.type == "error":
@@ -165,13 +256,21 @@ class PaneSurface(_Base, api.WebSurface):
         if self.disposed or any(f is frame for f, _p, _d in self._pages):
             return
         rt = self.rt
+        blobs = rules.BlobAssembler()  # this window's page sends its own chunks
+
+        def on_event(msg: rules.PageMessage) -> None:
+            if msg.type in ("blob", "ready") and not (self.disposed or rt.stopped):
+                self._blob_event(msg, blobs)
+                return
+            self._page_event(msg)
+
         page = WebPage(
             frame,
             root=rt.path / rules.WEB_FOLDER,
             entry=self.entry,
             label=rules.host_label(rt.name),
             boot=self._boot,
-            on_event=self._page_event,
+            on_event=on_event,
             wasm=self.wasm,
             what=f"This pane ({self.title})",
             dev_tools=bool(rt.host.app.settings.get("plugins.web_dev_tools", False)),
@@ -186,6 +285,9 @@ class PaneSurface(_Base, api.WebSurface):
                 page.ensure_built()
 
         frame.ext.add_pane(spec, page, on_shown=shown)
+        layout = frame.ext.on_layout_change(self._visibility_changed)
+        page.Bind(wx.EVT_SHOW, self._on_show_event)  # also: hidden behind another dock tab
+        frame.Bind(wx.EVT_ICONIZE, self._on_iconize)
         menu = (
             frame.ext.add_menu(
                 [MenuContribution("View", "plugins.toggle_pane", {"pane": self.key}, self.title)]
@@ -199,6 +301,9 @@ class PaneSurface(_Base, api.WebSurface):
             if menu is not None:
                 menu.dispose()
             theme.dispose()
+            layout.dispose()
+            if frame:
+                frame.Unbind(wx.EVT_ICONIZE, handler=self._on_iconize)
 
         group = Disposable(undo)
         self._pages.append((frame, page, group))
@@ -271,7 +376,12 @@ class PaneSurface(_Base, api.WebSurface):
 
     @property
     def visible(self) -> bool:
-        return any(f.panes.is_shown(self.name) for f, _p, _d in self._live())
+        """Shown in a window that is not minimised, and on screen there (not hidden
+        behind another tab of its dock)."""
+        return any(
+            f.panes.is_shown(self.name) and p.IsShownOnScreen() and not f.IsIconized()
+            for f, p, _d in self._live()
+        )
 
     # -- the editor's side --------------------------------------------------------------------
     def show(self, frame: MainFrame, on: bool) -> None:
@@ -290,6 +400,7 @@ class PaneSurface(_Base, api.WebSurface):
             return
         self.disposed = True
         self._handlers.clear()
+        self._visible_handlers.clear()
         pages, self._pages = self._pages, []
         for frame, _page, group in pages:
             if frame:
@@ -454,8 +565,10 @@ class DialogSurface(_Base, api.WebDialog):
         if self.done:
             return
         self._future.set_result(result)
+        self._check_visible()  # closed: no longer visible (heard at once)
         self.disposed = True
         self._handlers.clear()
+        self._visible_handlers.clear()
         self._disabler = None  # the other windows take input again
         dlg, self._dialog = self._dialog, None
         self._page = None
@@ -525,6 +638,8 @@ class WebPanes:
         rel = check_entry(rt.path, entry)
         if key in self.panes:
             raise ValueError(f"web pane {pane_id!r} exists already")
+        if self.host.ui.has_tree_view(key):  # one AUI pane name each (API 1.3.0)
+            raise ValueError(f"{pane_id!r} is the id of a tree view of the plugin")
         pane = PaneSurface(
             rt,
             pane_id,

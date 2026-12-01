@@ -162,7 +162,9 @@ branch), *pinned*, a known update and the state (*running*, *not loaded yet*, *d
   missing or being created ([Plugins that need Python packages](#plugins-that-need-python-packages)).
 - **Reload** — stop it, re-read it from disk, start it again (after editing a plugin).
 - **Uninstall** — asks first, stops the plugin, moves its folder to the Recycle Bin and
-  removes it from the list (**Plugins: Uninstall Plugin…**). If the plugin saved
+  removes it from the list (**Plugins: Uninstall Plugin…**). The data it kept for itself
+  (remembered choices, recent items — in the editor's data folder, never in your projects)
+  is deleted with it; disabling or updating a plugin keeps that data. If the plugin saved
   passwords or tokens, you are asked whether to remove them too
   ([Passwords and tokens](#passwords-and-tokens-plugin-secrets)).
 - **Open Folder** — the plugin's folder in Explorer (**Plugins: Open Plugins Folder** opens
@@ -253,6 +255,14 @@ form, a viewer — as a **pane** or a **dialog**:
   plugin itself and what the plugin sends them.
 - They need the web view engine the Markdown preview uses (on Windows the Edge WebView2
   runtime, on Linux WebKitGTK); without it the pane says what is missing.
+- A plugin can also show a **tree** in a pane — a database browser, a list of issues —
+  that works like the *Files* tree: arrow keys and Enter, double-click, right-click for the
+  plugin's actions on that row, and (if the plugin asks for it) a filter box at the top
+  that shows the rows containing what you type. Rows load when you expand them (*Loading…*
+  meanwhile; a row saying *Error: …* means the plugin could not get them — collapse and
+  expand to try again). What you expanded and selected is kept per window, also after a
+  restart. Open it from the **View** menu or **Plugins: Toggle Pane…** like other plugin
+  panes.
 - A plugin can also show a **preview** inside the tabs of its files (next to or below the
   editor, like the Markdown preview) and a **toolbar** above them — see
   [Previews of other files](editing.md#previews-of-other-files).
@@ -287,6 +297,36 @@ plugin asks *Also remove the plugin's saved secrets?* (if you answer no, a reins
 plugin finds them again). You can also delete the entries in the tools above. The editor
 remembers only the *names* of saved entries (in `plugin-secrets.json` in its data folder),
 never the values.
+
+## What plugins show in the editor
+
+Besides commands, panes and previews, a plugin can mark up the text of a tab:
+
+- **Problems** — squiggles, gutter dots, hover text, F8 / Shift+F8 and Problems pane rows,
+  exactly like a language server's ([Code intelligence](language-servers.md)); the
+  *Source* column names the plugin's check.
+- **The plugin column** — a narrow column in the gutter, between the line numbers and the
+  problem dots, appears when a plugin puts something there: a short text such as an
+  execution counter (`12`) or an icon (✓, ✕, ▶, ●, ↻ …), with a tooltip when the mouse
+  rests on it; clicking it runs the plugin's action for that line (e.g. *run this cell*).
+  Coloured bars along several lines mark a region, e.g. the cell the caret is in.
+- **Rules between regions** — a thin full-width row above a block of lines (e.g. each
+  `# %%` cell of a script), with the block's title in it. Nothing can be typed in it;
+  the text above and below is unchanged.
+- **Highlights and notes** — boxes or underlines over text, and notes below a line.
+- **Completions, hover text and definitions** — next to the language server's: the
+  plugin's items in the completion list (its name under the documentation), its text in
+  the hover tip, its targets in *Go to Definition* — also in files without a language
+  server ([Code intelligence](language-servers.md#what-you-get)).
+
+All of it follows your typing (lines inserted above move it down) and disappears when the
+plugin is disabled.
+
+A plugin may also **follow files on disk** — e.g. rebuild a model when you edit its script
+(or a module it imports) in another program; your own saves in the editor reach it as
+saves. Files in WSL or on network shares are checked every few seconds; whole folders there
+are not followed. And a plugin may **run a program under the debugger**: that is an
+ordinary debug session ([Debugging](debugging.md#sessions-started-by-plugins)).
 
 ## When a plugin misbehaves
 
@@ -326,4 +366,9 @@ uses the Python of its distribution.
 A plugin's own settings live under its name, e.g. `"line_tools": {"case_sensitive": false}`
 in your user settings; the defaults are listed in the
 [settings reference](reference/settings.md#built-in-plugins) (built-in plugins) or in the
-plugin's documentation.
+plugin's documentation. A plugin may also **write its own settings** — only
+those under its name — into your user settings or the project's `.untitled/project.json`
+(e.g. a database plugin remembering the connections you add in its dialog). It edits the
+file in place: your comments, order and other settings stay; if the file has a syntax
+error at that moment, nothing is written. If you have the file open with unsaved changes,
+the editor tells you it changed on disk, as for any other program.

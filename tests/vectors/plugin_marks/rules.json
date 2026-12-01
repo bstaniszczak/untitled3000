@@ -1,0 +1,171 @@
+{
+  "description": "separator_rows(regions, order): the full-width rule rows of the regions as [line, label, color] — a row is shown below 'line' (so a region's top rule is below the line before it: none for a region starting at line 0). 'separator': a row above the first line with the label; 'box': that row and one below the last line (no label); 'band': none. Sorted by line, then owner order; the same row twice on a line is shown once.",
+  "cases": [
+    {
+      "id": "separator",
+      "input": {
+        "regions": [
+          {
+            "owner": "a/k",
+            "start": 3,
+            "end": 5,
+            "style": "separator",
+            "color": null,
+            "label": "Load"
+          }
+        ],
+        "order": [
+          "a/k"
+        ]
+      },
+      "expected": [
+        [
+          2,
+          "Load",
+          null
+        ]
+      ]
+    },
+    {
+      "id": "separator_at_top",
+      "input": {
+        "regions": [
+          {
+            "owner": "a/k",
+            "start": 0,
+            "end": 5,
+            "style": "separator",
+            "color": null,
+            "label": null
+          }
+        ],
+        "order": [
+          "a/k"
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "box",
+      "input": {
+        "regions": [
+          {
+            "owner": "a/k",
+            "start": 2,
+            "end": 4,
+            "style": "box",
+            "color": "#abcdef",
+            "label": "X"
+          }
+        ],
+        "order": [
+          "a/k"
+        ]
+      },
+      "expected": [
+        [
+          1,
+          "X",
+          "#abcdef"
+        ],
+        [
+          4,
+          "",
+          "#abcdef"
+        ]
+      ]
+    },
+    {
+      "id": "band",
+      "input": {
+        "regions": [
+          {
+            "owner": "a/k",
+            "start": 2,
+            "end": 4,
+            "style": "band",
+            "color": null,
+            "label": null
+          }
+        ],
+        "order": [
+          "a/k"
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "duplicate_once",
+      "input": {
+        "regions": [
+          {
+            "owner": "a/k",
+            "start": 3,
+            "end": 4,
+            "style": "separator",
+            "color": null,
+            "label": null
+          },
+          {
+            "owner": "b/k",
+            "start": 3,
+            "end": 9,
+            "style": "separator",
+            "color": null,
+            "label": null
+          }
+        ],
+        "order": [
+          "a/k",
+          "b/k"
+        ]
+      },
+      "expected": [
+        [
+          2,
+          "",
+          null
+        ]
+      ]
+    },
+    {
+      "id": "box_then_separator",
+      "input": {
+        "regions": [
+          {
+            "owner": "a/k",
+            "start": 0,
+            "end": 2,
+            "style": "box",
+            "color": "#010203",
+            "label": null
+          },
+          {
+            "owner": "a/s",
+            "start": 3,
+            "end": 4,
+            "style": "separator",
+            "color": null,
+            "label": null
+          }
+        ],
+        "order": [
+          "a/k",
+          "a/s"
+        ]
+      },
+      "expected": [
+        [
+          2,
+          "",
+          "#010203"
+        ],
+        [
+          2,
+          "",
+          null
+        ]
+      ]
+    }
+  ]
+}

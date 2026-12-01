@@ -7,7 +7,13 @@ of every value, key and comma), then splice new text in:
 * :func:`set_member` replaces the value at a key path everywhere it is set (nested objects
   and, at the top level, dotted keys such as ``"editor.font_size"``), or inserts the member
   into the deepest existing object along the path (``"editor": {…}`` gets ``"font_size"``).
+* :func:`remove_member` removes every member that sets a key path (with its comma and a
+  trailing comment on its line; a member alone on its lines takes those lines along).
 * :func:`append_items` adds items at the end of a top-level list (a keymap).
+
+``within`` (``set_member`` / ``remove_member``): the key path of an object that plays the
+top level — ``("settings",)`` of a ``project.json``, whose dotted keys count like those of
+a settings file; ``set_member`` creates it when missing.
 
 Inserted lines take the indentation of their siblings. Comments, blank lines and the order
 of everything else are kept byte for byte. The syntax accepted is that of :mod:`jsonc`
@@ -220,7 +226,7 @@ def _newline(text: str) -> str:
 def _child_indent(text: str, container: Node, siblings: Sequence[int]) -> str:
     if siblings:
         return _indent_at(text, siblings[0])
-    return _indent_at(text, container.start) + "  "
+    return _indent_at(text, container.start) + _indent_unit(text)
 
 
 @dataclass(frozen=True)
@@ -285,22 +291,65 @@ def find_values(text: str, path: Sequence[str]) -> list[Node]:
 
 
 def _find(node: Node, path: list[str], *, top: bool) -> list[Node]:
-    out: list[Node] = []
+    return [m.value for m in _find_members(node, path, top=top)]
+
+
+def _find_members(node: Node, path: list[str], *, top: bool) -> list[Member]:
+    """Every member below ``node`` that sets ``path``."""
+    out: list[Member] = []
     for m in node.members:
         if m.key == path[0]:
             if len(path) == 1:
-                out.append(m.value)
+                out.append(m)
             elif m.value.kind == "object":
-                out.extend(_find(m.value, path[1:], top=False))
+                out.extend(_find_members(m.value, path[1:], top=False))
         elif top and "." in m.key:
             parts = m.key.split(".")
             if parts == path[: len(parts)]:
                 rest = path[len(parts) :]
                 if not rest:
-                    out.append(m.value)
+                    out.append(m)
                 elif m.value.kind == "object":
-                    out.extend(_find(m.value, rest, top=False))
+                    out.extend(_find_members(m.value, rest, top=False))
     return out
+
+
+def _container(root: Node, within: Sequence[str]) -> Node | None:
+    """The object at the nested key path ``within`` (the last member of each name, as the
+    parsers use the last); None when a key is missing. Raises
+    :class:`~untitled3000.core.jsonc.JsoncError` when a value on the way is not an object."""
+    node = root
+    for key in within:
+        found = [m.value for m in node.members if m.key == key]
+        if not found:
+            return None
+        node = found[-1]
+        if node.kind != "object":
+            raise jsonc.JsoncError(f'"{".".join(within)}" must be an object', 1, 1)
+    return node
+
+
+def _base(text: str, within: Sequence[str], *, create: bool) -> tuple[str, Node | None]:
+    """``text`` (an empty one becomes ``{}`` when ``create``) and the object at ``within``
+    in it — created when missing and ``create``, else None."""
+    root = parse(text)
+    if root is None:
+        if not create:
+            return text, None
+        text = _empty_root(text, "{}")
+        root = parse(text)
+        assert root is not None
+    if root.kind != "object":
+        raise jsonc.JsoncError("the file must contain an object", 1, 1)
+    if not within:
+        return text, root
+    node = _container(root, within)
+    if node is None and create:
+        text = set_member(text, list(within), {})
+        root = parse(text)
+        assert root is not None
+        node = _container(root, within)
+    return text, node
 
 
 def _empty_root(text: str, brackets: str) -> str:
@@ -309,39 +358,72 @@ def _empty_root(text: str, brackets: str) -> str:
     return base + brackets[0] + nl + brackets[1] + nl
 
 
-def _nested_entry(path: list[str], value: Any, note: str | None) -> _Entry:
+PRETTY_WIDTH = 72  # with ``pretty``: a value longer than this on one line gets several
+
+
+def _source(value: Any, pretty: bool) -> str:
+    """``value`` as JSON source: one line, or — ``pretty`` and a non-empty object / list
+    longer than :data:`PRETTY_WIDTH` on one line — two spaces per level (``\\n`` between
+    the lines, relative to the line the value starts on)."""
+    inline = dumps_inline(value)
+    if not pretty or len(inline) <= PRETTY_WIDTH or not isinstance(value, dict | list) or not value:
+        return inline
+    return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def _indent_unit(text: str) -> str:
+    """The file's indentation step: the leading white space of its first indented line (a
+    tab, or that many spaces); two spaces when nothing is indented."""
+    m = re.search(r"^([ \t]+)\S", text, re.M)
+    if m is None:
+        return "  "
+    lead = m.group(1)
+    return "\t" if lead.startswith("\t") else lead
+
+
+def _nested_entry(path: list[str], value: Any, note: str | None, *, pretty: bool = False) -> _Entry:
     """``"a": {\\n  "b": value, // note\\n}`` for path ``[a, b]`` (one line for one key)."""
+    source = _source(value, pretty)
     if len(path) == 1:
-        return _Entry(f"{dumps_inline(path[0])}: {dumps_inline(value)}", note)
+        return _Entry(f"{dumps_inline(path[0])}: {source}", note)
     lines = [f"{'  ' * i}{dumps_inline(k)}: {{" for i, k in enumerate(path[:-1])]
-    inner = f"{'  ' * (len(path) - 1)}{dumps_inline(path[-1])}: {dumps_inline(value)},"
+    pad = "  " * (len(path) - 1)
+    inner = f"{pad}{dumps_inline(path[-1])}: {source.replace(chr(10), chr(10) + pad)},"
     lines.append(inner + (f" // {note}" if note else ""))
     lines += [f"{'  ' * i}}}" + ("," if i else "") for i in range(len(path) - 2, -1, -1)]
     return _Entry("\n".join(lines))
 
 
-def set_member(text: str, path: Sequence[str], value: Any, *, note: str | None = None) -> str:
+def set_member(
+    text: str,
+    path: Sequence[str],
+    value: Any,
+    *,
+    note: str | None = None,
+    within: Sequence[str] = (),
+    pretty: bool = False,
+) -> str:
     """``text`` with the setting at ``path`` set to ``value``.
 
     Existing occurrences are replaced (all of them, so a nested and a dotted spelling never
     disagree); otherwise the member is added to the deepest existing object along the path,
     with ``note`` as a trailing ``//`` comment. An empty text becomes ``{ … }``.
+    ``within``: ``path`` is looked up in the object there (see the module doc). ``pretty``:
+    a long object / list value is written over several lines in the file's indentation
+    (else on one line).
     """
     path = list(path)
     if not path:
         raise ValueError("empty path")
-    root = parse(text)
-    if root is None:
-        text = _empty_root(text, "{}")
-        root = parse(text)
-        assert root is not None
-    if root.kind != "object":
-        raise jsonc.JsoncError("the file must contain an object", 1, 1)
+    text, root = _base(text, within, create=True)
+    assert root is not None
     hits = _find(root, path, top=True)
     if hits:
-        encoded = dumps_inline(value)
+        source = _reindent(_source(value, pretty), _indent_unit(text))
+        nl = _newline(text)
         for node in sorted(hits, key=lambda n: n.start, reverse=True):
-            text = text[: node.start] + encoded + text[node.end :]
+            lead = _indent_at(text, node.start)  # the indentation of the member's line
+            text = text[: node.start] + source.replace("\n", nl + lead) + text[node.end :]
         return text
     # insert into the deepest object along the (nested) path
     node = root
@@ -353,7 +435,37 @@ def set_member(text: str, path: Sequence[str], value: Any, *, note: str | None =
         node = nxt
         depth += 1
     siblings = [(m.key_start, m.value.end, m.comma) for m in node.members]
-    return _insert_entries(text, node, siblings, [_nested_entry(path[depth:], value, note)])
+    entry = _nested_entry(path[depth:], value, note, pretty=pretty)
+    if pretty:
+        entry = _Entry(_reindent(entry.body, _indent_unit(text)), entry.note)
+    return _insert_entries(text, node, siblings, [entry])
+
+
+def remove_member(text: str, path: Sequence[str], *, within: Sequence[str] = ()) -> str:
+    """``text`` without the members that set ``path`` (nested keys; dotted keys at the top
+    level, or in the object at ``within``). Each goes with its comma and a trailing comment
+    on its line; a member that has its lines to itself takes them along. Objects left empty
+    stay. A text without such a member (or without the object at ``within``) comes back
+    unchanged. Raises :class:`~untitled3000.core.jsonc.JsoncError` when the text is not
+    valid JSONC or not an object."""
+    path = list(path)
+    if not path:
+        raise ValueError("empty path")
+    text, root = _base(text, within, create=False)
+    if root is None:
+        return text
+    for m in sorted(_find_members(root, path, top=True), key=lambda m: m.key_start, reverse=True):
+        start = m.key_start
+        end = _after_line_comment(text, m.comma + 1 if m.comma is not None else m.value.end)
+        line_start = _line_start(text, start)
+        if not text[line_start:start].strip() and text.startswith(("\n", "\r\n"), end):
+            start = line_start  # alone on its lines: they go
+            end += 2 if text.startswith("\r\n", end) else 1
+        else:
+            while end < len(text) and text[end] in " \t":
+                end += 1
+        text = text[:start] + text[end:]
+    return text
 
 
 def member_at(text: str, key: str) -> int | None:

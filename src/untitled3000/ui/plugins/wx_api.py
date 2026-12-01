@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import copy
 import inspect
 import re
 import site
@@ -30,7 +31,7 @@ from untitled3000.core.async_bridge import run_async
 from untitled3000.core.commands import CommandContext as CoreContext
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.view_scroll import SCROLL_AT, clamp_line, first_row_for
-from untitled3000.ui.plugins import decor
+from untitled3000.ui.plugins import decor, margins
 
 if TYPE_CHECKING:
     from untitled3000.services.plugin_env import EnvInfo
@@ -255,10 +256,65 @@ class WxView(api.View):
     def annotate(self, key: str, line: int, text: str | None) -> None:
         ed = self.editor
         self._rt.touch(ed)
+        margins.track(ed, self._rt.host.app)  # notes follow edits (API 1.3.0)
         decor.set_annotation(ed, (self._rt.name, key), line, text)
 
     def clear_decorations(self, key: str | None = None) -> None:
         self._rt.clear_view(self.editor, key)
+
+    # -- API 1.3: margin and region markers
+    def set_margin_markers(self, key: str, markers: Mapping[int, api.MarginMarker]) -> None:
+        from untitled3000.core import plugin_marks as pm
+
+        key = pm.check_key(key)
+        if not isinstance(markers, Mapping):
+            raise TypeError("markers must be a dict: line -> api.MarginMarker")
+        checked: dict[int, pm.MarginMark] = {}
+        for line, m in markers.items():
+            ln = pm.check_line(line)
+            if not isinstance(m, api.MarginMarker):
+                raise TypeError(f"a marker must be an api.MarginMarker, not {type(m).__name__}")
+            checked[ln] = pm.check_margin_marker(
+                m.text, m.icon, m.color, m.tooltip, m.command, m.args
+            )
+        ed = self.editor
+        if self._rt.stopped:
+            return
+        self._rt.touch(ed)
+        margins.set_marks(ed, self._rt.host.app, (self._rt.name, key), checked)
+
+    def clear_margin_markers(self, key: str | None = None) -> None:
+        if key is not None:
+            from untitled3000.core.plugin_marks import check_key
+
+            check_key(key)
+        margins.clear(self.editor, self._rt.name, key, regions=False)
+
+    def set_region_markers(self, key: str, regions: Sequence[api.RegionMarker]) -> None:
+        from untitled3000.core import plugin_marks as pm
+
+        key = pm.check_key(key)
+        if isinstance(regions, str | bytes) or not isinstance(regions, Sequence):
+            raise TypeError("regions must be a list of api.RegionMarker")
+        checked: list[pm.RegionMark] = []
+        for r in regions:
+            if not isinstance(r, api.RegionMarker):
+                raise TypeError(f"a region must be an api.RegionMarker, not {type(r).__name__}")
+            checked.append(
+                pm.check_region_marker(r.start_line, r.end_line, r.style, r.color, r.label)
+            )
+        ed = self.editor
+        if self._rt.stopped:
+            return
+        self._rt.touch(ed)
+        margins.set_regions(ed, self._rt.host.app, (self._rt.name, key), checked)
+
+    def clear_region_markers(self, key: str | None = None) -> None:
+        if key is not None:
+            from untitled3000.core.plugin_marks import check_key
+
+            check_key(key)
+        margins.clear(self.editor, self._rt.name, key, marks=False)
 
     # -- API 1.2: view state
     def get_state(self) -> dict[str, Any]:
@@ -269,6 +325,52 @@ class WxView(api.View):
         states = view_state.set_state(buffer.plugin_state, self._rt.name, state)  # checks it
         if not self._rt.stopped:
             buffer.plugin_state = states
+
+    # -- API 1.3: the view's window and project
+    @property
+    def window(self) -> api.Window | None:
+        found = _place_of(self._rt.host.app, self.editor)
+        return WxWindow(found[0], self._rt) if found is not None else None
+
+    @property
+    def project_root(self) -> Path | None:
+        found = _place_of(self._rt.host.app, self.editor)
+        return found[1] if found is not None else None
+
+    def activate(self, *, focus: bool = True) -> bool:
+        if not isinstance(focus, bool):
+            raise TypeError(f"focus must be a bool, not {type(focus).__name__}")
+        ed = self._ed
+        if not ed or self._rt.stopped:
+            return False
+        for frame in list(self._rt.host.app.windows):
+            if not frame or not any(v is ed for v in frame.views()):
+                continue  # elsewhere, or parked with a project the window does not show
+            if focus:
+                if frame.IsIconized():
+                    frame.Iconize(False)
+                frame.Raise()
+            frame.notebook.select_page(ed.page or ed.GetParent(), focus=focus)
+            return True
+        return False
+
+
+def _place_of(app: Any, ed: EditorView) -> tuple[MainFrame, Path | None] | None:
+    """The window ``ed`` is in and its project's folder — the shown project's, or that of
+    the parked (warm) project the tab belongs to."""
+    for frame in list(app.windows):
+        if not frame:
+            continue
+        if any(v is ed for v in frame.views()):
+            return frame, frame.project_root
+        manager = getattr(frame, "workspace", None)
+        for ws in list(manager.warm.values()) if manager is not None else ():
+            nb = ws.notebook
+            if nb and any(
+                getattr(nb.GetPage(i), "view", None) is ed for i in range(nb.GetPageCount())
+            ):
+                return frame, ws.root
+    return None
 
 
 # -- window ----------------------------------------------------------------------------------
@@ -425,6 +527,40 @@ class WxWindow(api.Window):
             raise ValueError(f"unknown direction {target!r} (one of {', '.join(DIRECTIONS)})")
         return focus_group(self.frame, target)
 
+    # -- API 1.3: file dialogs
+    def save_file_dialog(
+        self,
+        *,
+        title: str = "Save As",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+    ) -> api.Pending[Path | None]:
+        from untitled3000.ui.plugins.host_services import file_dialog
+
+        return file_dialog(
+            self._rt, self.frame, "save", title=title, default_path=default_path, filters=filters
+        )
+
+    def open_file_dialog(
+        self,
+        *,
+        title: str = "Open",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+        multiple: bool = False,
+    ) -> api.Pending[Path | list[Path] | None]:
+        from untitled3000.ui.plugins.host_services import file_dialog
+
+        return file_dialog(
+            self._rt,
+            self.frame,
+            "open",
+            title=title,
+            default_path=default_path,
+            filters=filters,
+            multiple=multiple,
+        )
+
 
 # -- the rest of the context -----------------------------------------------------------------
 class _Commands(api.Commands):
@@ -483,6 +619,34 @@ class _Settings(api.Settings):
 
     def get_own(self, key: str, default: Any = None) -> Any:
         return self._rt.host.app.settings.get(f"{self._rt.name}.{key}", default)
+
+    # -- API 1.3: writing
+    def set(self, key: str, value: Any, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        from untitled3000.ui.plugins.host_services import write_setting
+
+        return write_setting(self._rt, key, value, scope=scope, remove=False)
+
+    def unset(self, key: str, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        from untitled3000.ui.plugins.host_services import write_setting
+
+        return write_setting(self._rt, key, None, scope=scope, remove=True)
+
+    def inspect(self, key: str) -> api.SettingLayers:
+        from untitled3000.core.plugin_host import setting_path
+
+        full = ".".join(setting_path(self._rt.name, key))  # TypeError / ValueError
+        settings = self._rt.host.app.settings
+        layers = settings.layer_values(full)
+        return api.SettingLayers(
+            full,
+            value=copy.deepcopy(settings.get(full)),
+            default=layers.get("default"),
+            user=layers.get("user"),
+            project=layers.get("project"),
+            has_default="default" in layers,
+            has_user="user" in layers,
+            has_project="project" in layers,
+        )
 
 
 class _Logger(api.Logger):
@@ -663,6 +827,7 @@ class PluginRuntime(api.PluginContext):
         self._carets: list[tuple[EditorView, int, bool]] = []  # (view, style, overtype) before
         self._undo_groups: list[Disposable] = []  # View.begin_undo_group handles still open
         self._secrets: api.Secrets | None = None  # ctx.secrets (API 1.2)
+        self._debug: api.Debug | None = None  # ctx.debug (API 1.3)
 
     # -- PluginContext ---------------------------------------------------------------------
     @property
@@ -851,17 +1016,38 @@ class PluginRuntime(api.PluginContext):
     ) -> Disposable:
         return self._add_provider("definition", fn, syntaxes, globs, timeout)
 
+    # -- API 1.3: completion
+    def completion_provider(
+        self,
+        fn: api.CompletionProvider,
+        *,
+        syntaxes: Sequence[str] | None = None,
+        globs: Sequence[str] | None = None,
+        trigger_characters: Sequence[str] = (),
+        timeout: float = 1.0,
+    ) -> Disposable:
+        return self._add_provider("completion", fn, syntaxes, globs, timeout, trigger_characters)
+
     def _add_provider(
         self,
-        kind: Literal["hover", "definition"],
+        kind: Literal["hover", "definition", "completion"],
         fn: Any,
         syntaxes: Any,
         globs: Any,
         timeout: Any,
+        trigger_characters: Any = (),
     ) -> Disposable:
         if self.stopped:
             raise RuntimeError("the plugin has stopped")
-        d = self.host.add_provider(self, kind, fn, syntaxes=syntaxes, globs=globs, timeout=timeout)
+        d = self.host.add_provider(
+            self,
+            kind,
+            fn,
+            syntaxes=syntaxes,
+            globs=globs,
+            timeout=timeout,
+            trigger_characters=trigger_characters,
+        )
         return self.subscriptions.add(d)
 
     # -- API 1.2: web
@@ -888,8 +1074,11 @@ class PluginRuntime(api.PluginContext):
         mode: api.PreviewMode = "toggle",
         factory: api.PreviewFactory,
         debounce_ms: int = 300,
-    ) -> Disposable:
-        from untitled3000.ui.plugins.previews import make_provider
+        content: str | None = None,
+        applies: api.PreviewCondition | None = None,
+        preview_only: Sequence[str] | None = None,
+    ) -> api.PreviewProvider:
+        from untitled3000.ui.plugins.previews import ProviderHandle, make_provider
 
         if self.stopped:
             raise RuntimeError("the plugin has stopped")
@@ -904,8 +1093,13 @@ class PluginRuntime(api.PluginContext):
             mode=mode,
             factory=factory,
             debounce_ms=debounce_ms,
+            content=content,
+            applies=applies,
+            preview_only=preview_only,
         )
-        return self.subscriptions.add(self.host.app.previews.add(provider))
+        handle = ProviderHandle(provider, self.host.app.previews.add(provider))
+        self.subscriptions.add(handle)
+        return handle
 
     def tab_toolbar(
         self,
@@ -923,6 +1117,54 @@ class PluginRuntime(api.PluginContext):
         bar.registration = self.host.app.tab_toolbars.add(bar)
         self.subscriptions.add(Disposable(bar.dispose))
         return bar
+
+    # -- API 1.3: diagnostics
+    def diagnostics(self, name: str) -> api.DiagnosticCollection:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        return self.host.diagnostics.collection(self, name)
+
+    # -- API 1.3: debugging
+    @property
+    def debug(self) -> api.Debug:
+        if self._debug is None:
+            self._debug = self.host.debug.api_for(self)
+        return self._debug
+
+    # -- API 1.3: file watching
+    def watch(
+        self,
+        paths_or_globs: str | Path | Sequence[str | Path],
+        fn: Callable[[Sequence[api.FileEvent]], None],
+        *,
+        root: str | Path | None = None,
+        debounce_ms: int = 200,
+        recursive: bool = True,
+    ) -> Disposable:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        return self.host.watches.watch(
+            self, paths_or_globs, fn, root=root, debounce_ms=debounce_ms, recursive=recursive
+        )
+
+    # -- API 1.3: tree views
+    def tree_view(
+        self,
+        view_id: str,
+        *,
+        title: str | None = None,
+        provider: api.TreeDataProvider,
+        placement: api.PanePlacement | None = None,
+        show_filter: bool = False,
+    ) -> api.TreeView:
+        return self.host.ui.trees.create(
+            self,
+            view_id,
+            title=title,
+            provider=provider,
+            placement=placement,
+            show_filter=show_filter,
+        )
 
     # -- API 1.2: backends
     def backend(
@@ -948,6 +1190,29 @@ class PluginRuntime(api.PluginContext):
 
             self._secrets = for_runtime(self)  # made on first use
         return self._secrets
+
+    # -- API 1.3: storage
+    @property
+    def storage(self) -> api.Storage:
+        return self.host.storages.global_store(self.name)
+
+    @property
+    def project_storage(self) -> api.Storage | None:
+        frame = self.host.app.active_window()
+        root = frame.project_root if frame is not None else None
+        return self.host.storages.project_store(self.name, root) if root is not None else None
+
+    def project_storage_for(self, project_root: Path) -> api.Storage:
+        if not isinstance(project_root, str | Path):
+            raise TypeError(f"project_root must be a Path, not {type(project_root).__name__}")
+        return self.host.storages.project_store(self.name, Path(project_root))
+
+    # -- API 1.3: clipboard
+    @property
+    def clipboard(self) -> api.Clipboard:
+        from untitled3000.ui.plugins.host_services import WxClipboard
+
+        return WxClipboard()
 
     # -- editor side -------------------------------------------------------------------------
     def add_site_packages(self, info: EnvInfo) -> None:
@@ -1030,6 +1295,7 @@ class PluginRuntime(api.PluginContext):
             if key is None or k == key:
                 decor.clear_indicator(ed, number)
         decor.clear_annotations(ed, self.name, key)
+        margins.clear(ed, self.name, key)  # margin and region markers (API 1.3.0)
 
     def dispose(self) -> list[BaseException]:
         """Stop: cancel tasks, undo subscriptions, end open undo groups, remove decorations,

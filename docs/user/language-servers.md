@@ -49,6 +49,23 @@ editor's context menu). A plugin that fails or is slow is skipped quietly — se
 *Plugins: Show Log*. Answers that arrive after you moved the caret or the mouse, or
 typed, are not shown.
 
+**Plugins add completions** — e.g. the table and column names of the database an SQL
+client is connected to. They appear in the same completion list as the language server's
+(one list, filtered and sorted as you type; the plugin's name is shown under the
+documentation), when you start typing a word, on **Ctrl+Space** and after the characters
+the plugin chose (such as `.` after a table name) — also in files without a language
+server. A plugin that answers slowly does not hold the list up: its items join it when
+they come, and a question still open is dropped when you leave the word, switch tabs or
+press Esc. `lsp.auto_complete: false` keeps them, like the server's, to Ctrl+Space and
+trigger characters.
+
+**Plugins report problems too** — a linter, a database that rejected a query: their
+problems look and behave like the language server's (squiggles, the gutter dot, the hover
+tip, F8 / Shift+F8, the Problems pane with the plugin's name as the source, the counts in
+the status bar), in the same file, and also in files without a language server and in
+untitled tabs. They follow your edits until the plugin checks again and go when the
+plugin is turned off. See [Plugins](plugins.md#what-plugins-show-in-the-editor).
+
 ![A misspelt name underlined in the editor with an error dot in the gutter; the Problems pane below lists the error from ruff and from basedpyright with file and line](images/problems-pane.png)
 
 ### Getting the servers
@@ -117,7 +134,8 @@ the Start menu; setups from the next release no longer do this. The editor's log
 All under `lsp` (see the [settings reference](reference/settings.md)):
 
 - `lsp.enabled` — turn language servers off completely.
-- `lsp.auto_complete` — `false`: completion only with Ctrl+Space.
+- `lsp.auto_complete` — `false`: no list while you type an identifier; a trigger character
+  (such as `.`) still opens it, and Ctrl+Space always does.
 - `lsp.hover_delay_ms` — mouse hover delay; `0` turns mouse hover off.
 - `lsp.clangd` — clangd's options ([C and C++](cpp.md#clangd-settings)).
 - `lsp.servers` — the servers and their command lines, languages, own settings and the

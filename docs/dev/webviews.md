@@ -135,6 +135,7 @@ Injected first, so `window.u3k` exists for classic scripts and ES modules alike:
 | Page | |
 |---|---|
 | `u3k.post(msg)` | → the plugin's `on_message` handlers (JSON value; ≤ 4 MB as JSON) |
+| `u3k.postBlob(name, blob)` → Promise | (API 1.3.0) binary data — a `Blob`, `ArrayBuffer` or typed array, ≤ 64 MiB — → the plugin's `on_blob(fn(name, bytes))` handlers; resolves once every chunk is sent, rejects (`TypeError` / `RangeError`) for a bad name, type or size |
 | `u3k.onMessage(fn)` → unsubscribe | `surface.post(msg)` arrives as `fn(msg)`; messages that arrive before the first handler wait for it |
 | `u3k.state`, `u3k.setState(obj)` | the saved state (panes: kept in the session; ≤ 512 KB) |
 | `u3k.data` | dialogs: the `data` of `web_dialog`; else `null` |
@@ -158,7 +159,21 @@ Page → editor: `window.wx.postMessage(JSON.stringify({u3k: 1, type, …}))`, v
 `core.webview.parse_page_message` (size, envelope, type, fields; refused ones are logged):
 `ready` · `message {data}` · `state {data}` · `close {data}` · `key {key}` ·
 `focus {data: bool}` · `error {data: {message, source, line}}` (uncaught errors, unhandled
-rejections and CSP violations — at most 20 per page load, written to the Plugins log).
+rejections and CSP violations — at most 20 per page load, written to the Plugins log) ·
+`blob {data: {id, name, seq, count, size, chunk}}` (API 1.3.0).
+
+**Blobs** (`u3k.postBlob`). A page message is at most 4 MB, so larger binary data travels
+in **chunks over the same bridge**: 1 MiB of the blob per `blob` message, base64
+(`FileReader.readAsDataURL` of a `Blob.slice`; `arrayBuffer` + `btoa` where there is no
+`FileReader`), one after another, the next read only after the previous one was sent. Each
+transfer has an id (random per page, so the pages of a pane in several windows never
+clash); `count` = ceil(size / 1 MiB), at least 1. `core.webview.BlobAssembler` puts them
+back together — one per page; `ready` (the page reloaded) drops unfinished transfers —
+and checks order, sizes, base64 and limits (64 MiB, 8 transfers at once); a broken
+transfer is dropped and noted in the Plugins log, a finished one goes to the surface's
+`on_blob` handlers as `bytes` on the GUI thread. A `POST` to a per-page upload route of the
+custom scheme would avoid base64, but wxPython's `WebViewHandler` exposes only `GetFile(uri)`
+(no request method, no body), so the bridge it is: no network, the CSP is unchanged.
 
 ### Theme variables
 
@@ -211,7 +226,8 @@ hand-back; None in dialogs).
   pane `plugin.<plugin>.<id>` whose window is a `WebPage`, a *View* menu entry
   (`plugins.toggle_pane` with `{"pane": key}`) and a theme hook. The web view is created when
   the pane is first shown (also right after the plugin starts when the saved layout shows
-  it). `post` goes to every window's page, `on_message` hears all of them.
+  it). `post` goes to every window's page, `on_message` / `on_blob` hear all of them (each
+  window's page has its own `BlobAssembler`).
   - **Layout**: a plugin's pane exists only while the plugin runs. `PaneManager` keeps the
     perspective part of an absent pane (from a loaded layout, or when it is removed) and
     writes it back into every saved layout, so its dock / row / size / floating position
@@ -227,6 +243,17 @@ hand-back; None in dialogs).
   `PreviewSurface` keeps the state in the tab's preview state (saved with the tab,
   `ViewState.preview`), not in `misc.web_panes`. Theme pushes come from the tab's
   `configure`; the key hand-back is the same as for panes.
+- **Visibility** (API 1.3.0, `WebSurface.visible` / `on_visible`): a pane is visible while
+  AUI shows it, its `WebPage` is on screen (`IsShownOnScreen`: not hidden behind another
+  tab of its dock) and its window is not minimised — in any window; a tab's preview while
+  its session is shown (not collapsed / on *Edit*), its tab is the selected one of its
+  group (`PagePreview.tab_shown`) and the window is not minimised; a dialog until it
+  closes. What may change it — `frame.ext.on_layout_change` (pane toggles, layouts),
+  `EVT_SHOW` of the page (and of the preview's tab, switched by the notebook),
+  `EVT_ICONIZE` of the window, a preview shown / hidden — calls
+  `_Base._visibility_changed`, which posts one `post_latest` check per surface; the
+  handlers hear only a real change (the value when the first handler was added is the
+  starting point), each guarded (an exception goes to the Plugins log).
 
   - **Declared panes** (`contributes.panes`, `PaneContribution` in
     `core/plugin_manifest.py`): while the plugin contributes, `PluginHost.menu_contributions`
@@ -245,7 +272,8 @@ hand-back; None in dialogs).
   `concurrent.futures.Future` (`await dialog` wraps it for asyncio; `then(fn)` calls back on
   the GUI thread). `u3k.close(result)`, Escape (page or dialog), the close button and the
   plugin stopping finish it (the last three with None); the dialog is destroyed after the
-  message handler unwinds. macOS: the disabler also begins a modal session on the event
+  message handler unwinds. On close the visibility handlers hear `False` at once. macOS:
+  the disabler also begins a modal session on the event
   loop that is active when it is made and ends it there; `modal_disabler` gives it the
   app's main loop (none outside `MainLoop`, i.e. in tests: no session). A dialog opened
   during a short-lived nested loop (a synchronous script call while a web view is built, a
@@ -261,4 +289,4 @@ hand-back; None in dialogs).
   bookkeeping over a fake host: `tests/ui/test_plugin_web_model.py`.
 - Real web views (GUI, CI on Windows / Linux / macOS): `tests/ui/test_webview_assets.py`
   (modules, fetch, wasm, CSP, two views at once), `tests/ui/test_plugin_web.py` (the fixture
-  plugin `tests/plugin_fixtures/webdemo`: pane, dialog, state, layout, keys).
+  plugin `tests/plugin_fixtures/webdemo`: pane, dialog, state, layout, keys, blobs).

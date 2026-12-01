@@ -246,7 +246,23 @@ bar takes the focus). Links, task toggles, scroll sync and the shell are as befo
   share (`sash`, a drag of the sash updates it; gravity = the share); tabs → the
   splitter's only window is the editor or the preview. The content (and its web view) is
   made the first time the preview is shown while the tab is not hidden by the notebook —
-  else on the tab's first `EVT_SHOW`.
+  else on the tab's first `EVT_SHOW`. After every `apply()` it compares `info()` (the
+  plugin-visible layout, `core/previews.layout_info`) with what it reported last and calls
+  the content's `layout_changed(info)` (API 1.3.0: `PreviewSession.layout_changed`);
+  `plugin_show()` / `plugin_hide()` back a plugin's `PreviewProvider.show` / `hide`
+  (never moving the focus).
+- **Content conditions** (API 1.3.0): `PreviewProvider.conditional` / `accepts(page)`; the
+  registry's `matching` / `choose` take the tab's `accept` (asked only for providers the
+  selectors match). `PagePreview` keeps the answers until the text changes (`update()` →
+  a recheck `CONTENT_DELAY_MS` after the last edit) or the file is saved, then `sync()`s.
+- **Preview-only tabs** (API 1.3.0): `buffer.preview_only` = the provider key, decided by
+  `PreviewRegistry.preview_only_for(path, root)` in `MainFrame.open_file` *before* reading
+  (then `read_file_async(text=False)`: a stat only) or remembered by the session
+  (`ViewState.preview_only`, lazy tabs). The editor stays empty, hidden and read-only;
+  `PagePreview` shows the content alone (`only_parts()`), hides the bar, ignores the layout
+  commands, and without the provider shows `_NoPreview` (*Open as Text* →
+  `MainFrame.reopen_as_text`). `save_view` writes nothing; a disk change or *Reload* calls
+  `PagePreview.file_changed()` instead of reading the file; no LSP / git / debug attach.
 - Commands (`ui/commands/view_cmds.py`): `view.toggle_preview` (Ctrl+K, Ctrl+V),
   `view.toggle_preview_layout` (Ctrl+K, Ctrl+Shift+V), `view.toggle_preview_panel`
   (Ctrl+K, Ctrl+Alt+V: collapses an `always` preview; elsewhere = toggle preview),

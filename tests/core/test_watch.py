@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from untitled3000.core import watch as watch_mod
 from untitled3000.core.async_bridge import AsyncRuntime
 from untitled3000.core.paths import PathClass, path_key
 from untitled3000.core.textfile import TextFormat, write_text_file
@@ -17,6 +18,7 @@ from untitled3000.core.watch import (
     Created,
     Deleted,
     FileWatcher,
+    Moved,
     Rescan,
     TreeEvent,
 )
@@ -459,3 +461,147 @@ def test_release_folder_closes_native_watches_so_the_folder_can_be_renamed(
     os.rename(pkg, tmp_path / "lib")  # Windows refuses this while a handle inside is open
     w.unwatch_file(inner)
     sink.assert_quiet(0.2)
+
+
+# --- plugin watches: moves, non-recursive trees, own writes ------------------------------------
+
+
+def test_tree_with_moves_reports_a_rename_as_one_event(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher(classify=local)
+    sink = Collector()
+    root = tmp_path / "proj"
+    root.mkdir()
+    old = root / "a.py"
+    old.write_bytes(b"x = 1\n")
+    tw = w.watch_tree(root, sink, moves=True)
+    assert tw.moves and tw.backend == "native"
+    new = root / "b.py"
+    old.rename(new)
+    if not watch_mod.ORDERED_KINDS:  # macOS: FSEvents may not pair the rename
+        ev = sink.wait_for(lambda e: isinstance(e, Moved) or is_(Created, new)(e))
+        if not isinstance(ev, Moved):
+            sink.wait_for(is_(Deleted, old))
+            return
+    ev = sink.wait_for(lambda e: isinstance(e, Moved))
+    assert isinstance(ev, Moved)
+    assert path_key(ev.path) == path_key(old) and path_key(ev.dest) == path_key(new)
+    assert ev.size == 6 and not ev.is_dir
+    assert not any(
+        isinstance(e, Deleted | Created) and e.path.name != "proj" for e in sink.snapshot()
+    )
+
+
+def test_tree_with_moves_degrades_when_a_path_is_touched_again(
+    make_watcher, tmp_path: Path
+) -> None:
+    w, _ = make_watcher(classify=local, debounce_s=0.2)
+    sink = Collector()
+    root = tmp_path / "proj"
+    root.mkdir()
+    a = root / "a.py"
+    a.write_text("1", encoding="utf-8")
+    w.watch_tree(root, sink, moves=True)
+    b = root / "b.py"
+    a.rename(b)
+    a.write_text("22", encoding="utf-8")  # a new a.py in the same window
+    sink.wait_for(is_(Created, b))
+    sink.wait_for(is_(Created, a))
+    assert not any(isinstance(e, Moved) for e in sink.snapshot())
+
+
+def test_moves_with_an_ignored_side_become_a_creation(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher(classify=local)
+    sink = Collector()
+    root = tmp_path / "proj"
+    root.mkdir()
+    target = root / "app.py"
+    target.write_text("old", encoding="utf-8")
+    w.watch_tree(root, sink, moves=True, ignore=lambda p: p.name.endswith(".tmp"))
+    sink.clear()
+    tmp = root / "app.py.tmp"
+    tmp.write_text("new text", encoding="utf-8")
+    os.replace(tmp, target)  # an atomic save
+    ev = sink.wait_for(lambda e: path_key(e.path) == path_key(target))
+    assert isinstance(ev, Created | Changed)
+    assert not any(e.path.name.endswith(".tmp") for e in sink.snapshot())
+
+
+def test_non_recursive_tree_sees_direct_entries_only(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher(classify=local)
+    sink = Collector()
+    root = tmp_path / "proj"
+    (root / "sub").mkdir(parents=True)
+    tw = w.watch_tree(root, sink, recursive=False)
+    assert not tw.recursive
+    (root / "sub" / "deep.txt").write_text("x", encoding="utf-8")
+    top = root / "top.txt"
+    top.write_text("x", encoding="utf-8")
+    sink.wait_for(is_(Created, top))
+    time.sleep(0.1)
+    assert not any(e.path.name == "deep.txt" for e in sink.snapshot())
+
+
+def test_is_own_write_knows_the_editors_saves(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher(classify=local)
+    f = tmp_path / "a.py"
+    f.write_text("1", encoding="utf-8")
+    st = f.stat()
+    assert not w.is_own_write(f, st.st_mtime_ns, st.st_size)  # not watched
+    watch_known(w, f)
+    assert not w.is_own_write(f, st.st_mtime_ns, st.st_size)  # loaded, not written by us
+    w.begin_write(f)
+    assert w.is_own_write(f, 0, 0)  # being written: anything is ours
+    with open(f, "w", encoding="utf-8") as fh:
+        fh.write("22")
+    st2 = f.stat()
+    w.expect_write(f, st2.st_mtime_ns, st2.st_size)
+    assert w.is_own_write(f, st2.st_mtime_ns, st2.st_size)
+    assert not w.is_own_write(f, st2.st_mtime_ns + 1, st2.st_size)
+    with w.writing(f):
+        f.write_text("333", encoding="utf-8")
+    st3 = f.stat()
+    assert w.is_own_write(f, st3.st_mtime_ns, st3.st_size)
+    w.acknowledge(f, st3.st_mtime_ns + 5, 9)  # a reload keeps the record of our write
+    assert w.is_own_write(f, st3.st_mtime_ns, st3.st_size)
+
+
+@pytest.mark.skipif(not watch_mod.ORDERED_KINDS, reason="FSEvents merges a path's flags")
+def test_tree_with_moves_reports_replacements_as_changes(make_watcher, tmp_path: Path) -> None:
+    w, _ = make_watcher(classify=local, debounce_s=0.15)
+    sink = Collector()
+    root = tmp_path / "proj"
+    root.mkdir()
+    target = root / "model.py"
+    target.write_text("old", encoding="utf-8")
+    w.watch_tree(root, sink, moves=True)
+    temp = root / "scratch.txt"
+    temp.write_text("x", encoding="utf-8")
+    temp.unlink()  # came and went: nothing
+    target.unlink()
+    target.write_text("new text", encoding="utf-8")  # deleted + created: a change
+    sink.wait_for(is_(Changed, target))
+    time.sleep(0.2)
+    assert not any(path_key(e.path) == path_key(temp) for e in sink.snapshot())
+    assert not any(isinstance(e, Created | Deleted) for e in sink.snapshot())
+
+
+def test_without_ordered_kinds_replacements_are_creations(
+    make_watcher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """macOS (FSEvents): the first kind says nothing about the past — a replaced file is
+    Created and a file that came and went is Deleted, as for trees without moves."""
+    monkeypatch.setattr(watch_mod, "ORDERED_KINDS", False)
+    w, _ = make_watcher(classify=local, debounce_s=0.15)
+    sink = Collector()
+    root = tmp_path / "proj"
+    root.mkdir()
+    target = root / "model.py"
+    target.write_text("old", encoding="utf-8")
+    w.watch_tree(root, sink, moves=True)
+    target.unlink()
+    target.write_text("new text", encoding="utf-8")
+    sink.wait_for(is_(Created, target))
+    temp = root / "scratch.txt"
+    temp.write_text("x", encoding="utf-8")
+    temp.unlink()
+    sink.wait_for(is_(Deleted, temp))

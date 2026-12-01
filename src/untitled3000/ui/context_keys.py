@@ -22,7 +22,7 @@ CONTEXT_KEYS: dict[str, str] = {
     "sidebar_visible": "true when a project is open and the side bar is shown",
     "has_project": "true when a folder/project is open",
     "docs_active": "true when the active tab is the documentation viewer (Help → Documentation)",
-    "completion_visible": "true while the completion list (language server) is shown",
+    "completion_visible": "true while the completion list (language server, plugins) is shown",
     # debugger
     "debug_active": "true while a debug session is starting or running (paused or not)",
     "debug_stopped": "true while the debugged program is paused (breakpoint, step, pause)",
@@ -34,6 +34,15 @@ CONTEXT_KEYS: dict[str, str] = {
 PLUGIN_CONTEXT_KEYS: dict[str, str] = {
     "<plugin>.*": "plugin-defined: keys a plugin sets for its own `when` clauses, always in its "
     "namespace `<plugin name>.` (e.g. `vim.mode`) — see the plugin's documentation",
+}
+
+#: Keys of a plugin tree view's context menu only (Plugin API 1.3.0, ``contributes.menus`` →
+#: ``"tree/<plugin>.<view id>"``): set on top of the window's keys while its entries are
+#: chosen, so not in :func:`all_context_keys` either; listed in the generated reference.
+TREE_CONTEXT_KEYS: dict[str, str] = {
+    "tree_view": "in a plugin tree view's context menu: the view, `<plugin name>.<view id>`",
+    "tree_item_context": "in a plugin tree view's context menu: the `context` string of the "
+    "item clicked (absent when the item has none), e.g. `tree_item_context == 'table'`",
 }
 
 

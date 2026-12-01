@@ -9,12 +9,312 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Plugin API 1.3.0** (`api.VERSION` `"1.2.0"` → `"1.3.0"`, additive; plugins for 1.0–1.2
+  run unchanged): diagnostics, margin / region markers, preview layout / content conditions /
+  preview-only tabs, page visibility, completion providers, native tree views, file
+  watching, debug sessions and host services (settings writer and inspection, the
+  clipboard, file dialogs, a view's window / project, bringing a tab to the front, storage,
+  backend paths, large page data) — each listed below.
 - **`view.focus_group`**: focus another tab group from the keyboard. `direction` is
   `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
   with `args`, e.g. `{"direction": "left"}` or `{"group": 0}`.
+- **Plugin API 1.3.0 — the layout of a tab's preview** (additive; `api/previews.py`,
+  re-exported):
+  - `PluginContext.preview_provider(...)` now returns `PreviewProvider` (a `Disposable`
+    subclass, so `dispose()` works as before) with `id: str`,
+    `state(view: View) -> PreviewLayoutState | None`, `show(view: View, *, layout:
+    PreviewLayout | None = None) -> bool` (expands an `always` preview; never takes the
+    focus; a bad `layout` raises `ValueError`) and `hide(view: View) -> bool`; None /
+    False for a tab whose preview is not this provider's.
+  - `PreviewLayoutState(provider: str, mode: PreviewMode, layout: PreviewLayout, shown:
+    PreviewShown, collapsed: bool, editor_visible: bool, preview_visible: bool,
+    preview_only: bool = False)` (frozen); `PreviewLayout = Literal["tabs", "split"]`,
+    `PreviewShown = Literal["edit", "preview"]`.
+  - `PreviewSession.layout_changed(state: PreviewLayoutState)` — the tab's layout changed
+    (the user's keys, menu or bar, or the plugin's `show` / `hide`; not a drag of the
+    divider), after `shown()` / `hidden()`.
+- **Plugin API 1.3.0 — content conditions for preview providers** (additive):
+  `PluginContext.preview_provider(..., content: str | None = None, applies:
+  PreviewCondition | None = None)` — `content` is a regular expression (`re.MULTILINE`,
+  ≤ 1000 characters) searched in the first 64 KB of the tab's text; `applies(view: View)
+  -> bool` is called on the GUI thread (keep it under a millisecond; an exception counts
+  as False, logged once). Both must hold, on top of `syntaxes` / `globs`; checked when the
+  tab opens, after each save and 500 ms after the last edit. `PreviewCondition =
+  Callable[[View], bool]`. *View: Choose Preview…* lists only the previews whose
+  conditions hold.
+- **Preview-only tabs**: a plugin can show some files only as its preview (a waveform, a
+  model, a binary file) — the file is never loaded into the editor, however big; the tab
+  keeps its title, path, place in the session and *Reveal in Sidebar*, is never modified
+  or saved. **File: Reopen as Text** (`file.reopen_as_text`) opens such a file in the
+  editor instead; a tab whose plugin is not running says so and offers *Open as Text*.
+- **Plugin API 1.3.0 — preview-only tabs** (additive):
+  `PluginContext.preview_provider(..., preview_only: Sequence[str] | None = None)` —
+  globs (as `globs`) of files opened as this provider's preview alone (`view.text()` is
+  `""`, `view.path` the file; the layout commands do nothing; `PreviewProvider.hide`
+  returns False); with neither `syntaxes` nor `globs` the provider applies to those files
+  only. `PreviewSession.file_changed(view: View)` — a preview-only tab's file changed on
+  disk or was reloaded. `PreviewLayoutState.preview_only` is true for such tabs.
+- **Plugin API 1.3.0 — visibility of plugin pages** (additive): `WebSurface.on_visible(
+  handler: Callable[[bool], None]) -> Disposable` — called on the GUI thread when the page
+  becomes visible or hidden (a pane shown / hidden, behind another dock tab or its window
+  minimised; a preview's tab switched, the preview collapsed or on *Edit*; a dialog
+  closed), once the change has settled; added to `ctx.subscriptions`.
+- **Plugin tree views**: a plugin can show a native tree in a dockable pane (a database
+  browser, a list of signals or issues) that behaves like the *Files* tree — keyboard,
+  theme colours, icons, an optional filter box, a context menu with the plugin's actions;
+  rows load lazily (*Loading…* meanwhile, *Error: …* when the plugin fails); expanded rows,
+  the selection and the scroll position stay across refreshes and, per window, in the
+  session. **Plugins: Toggle Pane…** lists tree views too.
+- **Plugin API 1.3.0 — tree views** (additive; `api/trees.py`, re-exported):
+  - `PluginContext.tree_view(view_id: str, *, title: str | None = None, provider:
+    TreeDataProvider, placement: PanePlacement | None = None, show_filter: bool = False)
+    -> TreeView` — `placement` default `"left"`; `title` required unless declared.
+  - `TreeItem(id: str, label: str, *, description: str | None = None, icon: TreeIcon |
+    None = None, tooltip: str | None = None, collapsible: bool = False, expanded: bool =
+    False, context: str | None = None, data: Any = None)` (frozen); `TreeIcon` /
+    `TREE_ICONS` = `folder`, `file`, `database`, `schema`, `server`, `table`, `view`,
+    `column`, `key`, `index`, `sequence`, `function`, `trigger`, `user`, `lock`, `signal`,
+    `bus`, `issue`, `bug`, `task`, `warning`, `error`, `info`, `check`, `circle`, `dot`,
+    `star`, `play`.
+  - `TreeDataProvider.children(parent: TreeItem | None) -> Sequence[TreeItem] |
+    Awaitable[Sequence[TreeItem]]`; optional `on_select(item: TreeItem)`,
+    `on_activate(item: TreeItem)`, `on_expand(item: TreeItem)`.
+  - `TreeView`: `id: str`, `title: str` (settable), `refresh(item: TreeItem | str | None =
+    None) -> Pending[None]`, `reveal(item: TreeItem | str | Sequence[str], *, select: bool
+    = True, expand: bool = True) -> Pending[TreeItem | None]`, `selection: TreeItem | None`, `set_message(text: str | None)`,
+    `focus()`, `visible: bool`, `on_visible(handler: Callable[[bool], None]) ->
+    Disposable`, `dispose()`.
+  - Manifest: `contributes.tree_views` (`[{id, title, placement}]`) and
+    `contributes.menus` (`{"tree/<plugin>.<view id>": [{command, caption, args, when,
+    group}]}`); context keys `tree_view` and `tree_item_context` in those `when` clauses;
+    the command gets `item` = `{id, label, context, data, view}`.
+  - `plugins.toggle_pane` toggles tree views too (`{"pane": "<plugin>.<view id>"}`); the
+    window's session keeps their states in `misc.tree_views`.
+
+- **Plugins report problems like a language server**: squiggles, the gutter dot, the hover
+  tip, F8 / Shift+F8, the Problems pane (the plugin's check as the source) and the counts
+  in the status bar — merged with the language server's in the same file, and also in files
+  without one and in untitled tabs. They follow your edits until the plugin checks again
+  ([Plugins](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#what-plugins-show-in-the-editor)).
+- **A gutter column for plugins** (between the line numbers and the problem dots, shown
+  only while a plugin uses it): a short text or an icon per line with a tooltip — a click
+  runs the plugin's action for that line — and coloured bars along regions of lines;
+  plugins can also draw full-width rules with a title between blocks of lines (e.g. the
+  `# %%` cells of a script). All of it follows your edits.
+- **Plugin API 1.3.0 — diagnostics, margin markers and region markers** (additive; new
+  modules `api/diagnostics.py` and `api/markers.py`, re-exported):
+  - `PluginContext.diagnostics(name: str) -> DiagnosticCollection` — one collection per
+    name (letters, digits, `_`, `.`, `-`; asking again returns it), added to
+    `ctx.subscriptions`. `DiagnosticCollection`: `name`, `set(target: View | Path | str,
+    items: Sequence[Diagnostic]) -> None` (a view — untitled too — or an absolute path,
+    open or not; regions are offsets into the tab's text, else the file read in the
+    background; `[]` clears), `clear(target: View | Path | str | None = None) -> None`,
+    `dispose() -> None`.
+  - `Diagnostic(message: str, severity: DiagnosticSeverity = "error", region: Region |
+    None = None, line: int | None = None, source: str | None = None, code: str | int |
+    None = None)` — frozen dataclass, a `region` (character offsets) or a whole `line`
+    (0-based); `source` defaults to the collection's name. `DiagnosticSeverity =
+    Literal["error", "warning", "info", "hint"]`.
+  - `View.set_margin_markers(key: str, markers: Mapping[int, MarginMarker]) -> None`,
+    `View.clear_margin_markers(key: str | None = None) -> None`; `MarginMarker(text: str |
+    None = None, icon: MarginIcon | None = None, color: str | None = None, tooltip: str |
+    None = None, command: str | None = None, args: Mapping[str, Any] | None = None)` —
+    1 to 3 characters or an icon of `MARGIN_ICONS` (`MarginIcon`: `"dot"`, `"circle"`,
+    `"square"`, `"diamond"`, `"play"`, `"check"`, `"cross"`, `"warning"`, `"info"`,
+    `"star"`, `"arrow"`, `"refresh"`); a click runs `command` with `args` plus `line`
+    (`CommandContext.source == "gutter"`).
+  - `View.set_region_markers(key: str, regions: Sequence[RegionMarker]) -> None`,
+    `View.clear_region_markers(key: str | None = None) -> None`; `RegionMarker(start_line:
+    int, end_line: int, style: RegionStyle = "band", color: str | None = None, label: str |
+    None = None)`, `RegionStyle = Literal["band", "box", "separator"]` (a gutter bar, a rule
+    above / below, a rule above).
+  - Markers and regions follow edits; `View.clear_decorations(key)` removes them too.
+    Invalid arguments raise `TypeError` / `ValueError`.
+- **Plugins add completions**: a plugin's items (e.g. the table and column names of a
+  database) appear in the completion list together with the language server's — one list,
+  filtered and sorted as you type, the plugin's name under the documentation — when you
+  start a word, on Ctrl+Space and after the plugin's trigger characters, also in files
+  without a language server. A slow plugin does not hold the list up (its items join it
+  when they come); a question still open is dropped when you leave the word, switch tabs or
+  press Esc; a failing plugin is skipped quietly (*Plugins: Show Log*)
+  ([Code intelligence](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/language-servers.md#what-you-get)).
+- **Plugin API 1.3.0 — completion providers** (additive; new module `api/completion.py`,
+  re-exported):
+  - `PluginContext.completion_provider(fn: CompletionProvider, *, syntaxes: Sequence[str]
+    | None = None, globs: Sequence[str] | None = None, trigger_characters: Sequence[str] =
+    (), timeout: float = 1.0) -> Disposable` — added to `ctx.subscriptions`. `fn(view,
+    pos)` is called on the GUI thread with the caret's character offset and returns
+    `Sequence[CompletionItem] | None` or an awaitable of it (run on the editor's asyncio
+    loop; cancelled when the list closes or after `timeout`). Asked when a word is started
+    (`lsp.auto_complete`), on `lsp.complete` and after one of its `trigger_characters`
+    (single characters; then only the providers — and the language server — that declared
+    it). Bad arguments raise `TypeError` / `ValueError`; an exception, a timeout or a wrong
+    result skips the provider for that request (logged once per kind of trouble).
+  - `CompletionItem(label: str, kind: CompletionKind = "text", detail: str | None = None,
+    documentation: str | None = None, insert_text: str | None = None, replace: Region |
+    None = None, sort_text: str | None = None, filter_text: str | None = None)` — frozen
+    dataclass. `documentation` is Markdown (shown as plain text); `kind="snippet"` makes
+    `insert_text` snippet syntax (`$1`, `${1:name}`, `$0`); `replace` (character offsets on
+    the caret's line, containing the caret) is replaced as a whole, else the identifier
+    before the caret; `sort_text` is compared with the language server's sort texts.
+  - `CompletionKind = Literal["text", "method", "function", "constructor", "field",
+    "variable", "class", "interface", "module", "property", "unit", "value", "enum",
+    "keyword", "snippet", "color", "file", "reference", "folder", "enum_member",
+    "constant", "struct", "event", "operator", "type_parameter"]` (the protocol's kinds,
+    with the language server items' badges), `COMPLETION_KINDS: tuple[str, ...]`,
+    `CompletionProvider = Callable[[View, int], Sequence[CompletionItem] |
+    Awaitable[Sequence[CompletionItem] | None] | None]`.
+  - Merging: the server's items, then each provider's (by plugin name); an item with the
+    label and inserted text of an earlier one is left out; ranked by match, then sort text.
+- **Plugins keep their own data and may write their own settings**: what a plugin remembers
+  (recent items, choices) survives restarts and updates and is deleted when you uninstall
+  it — kept in the editor's data folder, never in your projects. A plugin may write the
+  settings under its own name into your user settings or the project's `project.json`;
+  your comments and layout stay
+  ([Plugins](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#settings)).
+- **Plugin API 1.3.0 — host services** (additive; new module `api/host.py`, re-exported;
+  `api.VERSION` 1.3.0):
+  - `Settings.set(key: str, value: Any, *, scope: SettingScope = "user") -> Pending[None]`
+    and `Settings.unset(key: str, *, scope: SettingScope = "user") -> Pending[None]` —
+    the plugin's own keys only (`"<plugin>.<name>"`, or short without a dot as for
+    `get_own`; letters, digits, `_`, `-`), written
+    into the user settings file or the active project's `.untitled/project.json`
+    (`"settings"`, created when missing) in place, keeping comments and layout (every
+    spelling of the key replaced / removed; long objects / lists over several lines); in
+    the background, in order per file; the `Pending` is done once `get` sees the value
+    (`settings_changed` fires). At once: `ValueError` (another namespace, bad key,
+    `scope="project"` without a project, a value over 256 KB), `TypeError` (not JSON data);
+    later: the `Pending` fails (`JsoncError`: the file is broken; `OSError`).
+    `SettingScope = Literal["user", "project"]`.
+  - `Settings.inspect(key: str) -> SettingLayers` — one of the plugin's own settings
+    (full or short key, as for `set`; another namespace raises `ValueError`) layer by
+    layer: `SettingLayers(key: str, value: Any = None, default: Any = None, user: Any =
+    None, project: Any = None, has_default: bool = False, has_user: bool = False,
+    has_project: bool = False)` (frozen) — `default` from `contributes.settings`, `user` /
+    `project` the user settings file's / the active project's own value (an object not
+    merged with the layers below), `has_*` whether that layer sets the key (a key set to
+    `null` has `has_user=True, user=None`), `value` what `get` returns; property `source
+    -> SettingLayer | None` (the highest layer that sets it). `SettingLayer =
+    Literal["default", "user", "project"]`. Copies; per-syntax sections are not layers.
+  - `PluginContext.clipboard -> Clipboard` — the system clipboard as text:
+    `Clipboard.get_text() -> str | None` (None: no text there) and
+    `Clipboard.set_text(text: str) -> None`; GUI thread only (`RuntimeError`), a non-str
+    `TypeError`, more than `MAX_CLIPBOARD_BYTES` (16 MiB as UTF-8) `ValueError`, a clipboard
+    another program keeps busy (retried for up to ~0.25 s) `OSError`. On Windows the text
+    is flushed to the clipboard at once (it outlives the editor).
+  - `Window.save_file_dialog(*, title: str = "Save As", default_path: str | Path | None =
+    None, filters: Sequence[FileFilter] | None = None) -> Pending[Path | None]` and
+    `Window.open_file_dialog(*, title: str = "Open", default_path=None, filters=None,
+    multiple: bool = False) -> Pending[Path | list[Path] | None]` — the native dialog,
+    opened after the call returned, modal to the window (or a plugin dialog over it);
+    `default_path` relative to the project folder (a Linux path in a WSL project is the
+    distribution's); `FileFilter = tuple[str, str | Sequence[str]]` (`("STEP",
+    "*.step;*.stp")`); None = cancelled.
+  - `Pending[T]` (abstract): `done`, `result()`, `then(fn, on_error=None)` (GUI thread;
+    never after the plugin stopped), `future() -> concurrent.futures.Future[T]`,
+    awaitable.
+  - `View.window -> Window | None`, `View.project_root -> Path | None` (also for a tab of a
+    project the window keeps ready in the background).
+  - `View.activate(*, focus: bool = True) -> bool` — select the tab in its group and make
+    that group active; `focus=True` also raises its window (restored when minimised) and
+    focuses the tab, `focus=False` leaves the window and the focus alone (unless the focus
+    was in that window's editor area). False for a closed tab or one of a project its
+    window keeps in the background; a non-bool `focus` raises `TypeError`.
+  - `PluginContext.storage -> Storage`, `PluginContext.project_storage -> Storage | None`
+    (the active window's project), `PluginContext.project_storage_for(project_root: Path)
+    -> Storage`; `Storage`: `get(key, default=None)`, `set(key, value)`, `delete(key) ->
+    bool`, `keys() -> list[str]` — JSON values, keys of 1 to 256 characters, at most
+    `MAX_STORAGE_BYTES` (1 MiB) per store; read once, written atomically in the
+    background; `<data>/plugin-storage/<plugin>.json` and
+    `<data>/sessions/<project>/plugin-storage/<plugin>.json`; deleted on uninstall.
+  - `Backend.local_path(remote: str) -> Path | None` and `Backend.remote_path(local: Path |
+    str) -> str | None` — the backend's paths ↔ the editor's: identity on this machine,
+    `\\wsl.localhost\<distro>\…` ↔ Linux paths (drives ↔ `/mnt/<letter>`) in WSL, the bind
+    mounts of a Docker service; relative paths against the backend's working directory;
+    None without a counterpart, or for an `env="project"` backend before its first
+    request / notification (known by state `"ready"`).
+  - `WebSurface.on_blob(handler: Callable[[str, bytes], None]) -> Disposable` with
+    `u3k.postBlob(name, blob) -> Promise` in the page (a `Blob`, `ArrayBuffer` or typed
+    array up to `MAX_BLOB_BYTES` = 64 MiB, sent in 1 MiB chunks over the bridge; the page
+    message type `blob`); the CSP is unchanged.
+- **Plugins can watch files and use the debugger**: a plugin can rebuild when a file it
+  depends on changes on disk (edited in another program), and run a program under the
+  editor's debugger — such a session is an ordinary one in the Debug UI (breakpoints,
+  stepping, the panes; *Debug: Stop* ends it), and a plugin may show what it finds while
+  the program is stopped.
+- **Plugin API 1.3.0 — file watching** (additive; new module `api/watching.py`,
+  re-exported):
+  - `PluginContext.watch(paths_or_globs: str | Path | Sequence[str | Path], fn:
+    Callable[[Sequence[FileEvent]], None], *, root: str | Path | None = None,
+    debounce_ms: int = 200, recursive: bool = True) -> Disposable` — `fn(events)` on the
+    GUI thread once per debounce window (at the latest `max(1 s, 4 * debounce_ms)` after
+    the first change), the events coalesced per path (created + deleted = nothing,
+    deleted + created = modified, a lone rename = `moved`; on macOS a rename may arrive
+    as `deleted` + `created`, a changed file as `created`), never an empty batch, at most
+    10 000 events (the rest dropped, noted in the Plugins log). A `Path` or a string
+    without `* ? [ {` is a file (need not exist) or a folder (everything in it;
+    `recursive=False`: its direct entries); other strings are globs (`core/globs.py`
+    syntax; without `/` matched against file names — anywhere below the root, or only
+    directly in it with `recursive=False` —, with `/` against the path relative to the
+    root; an absolute glob is relative to its leading literal folders). Relative paths
+    and globs: relative to `root` (default: the active window's project; `ValueError`
+    without one). Globs skip the project's excludes (`"exclude"` and `.git`,
+    `__pycache__`, tool caches; not `.gitignore`). The editor's own saves of a tab are not
+    reported. Named files on network shares / in WSL are polled; folders and globs there
+    are not watched (noted in the Plugins log). `ValueError` beyond `MAX_WATCHES` (64)
+    watches per plugin or 256 targets per watch, bad `debounce_ms` (0..10000) / `root`;
+    `TypeError` for bad types.
+  - `FileEvent(path: Path, kind: FileEventKind, dest: Path | None = None)` (frozen);
+    `FileEventKind = Literal["created", "modified", "deleted", "moved"]`; a folder whose
+    events the OS lost arrives as `"modified"`; `MAX_WATCHES = 64`.
+- **Plugin API 1.3.0 — debug sessions** (additive; new module `api/debug.py`,
+  re-exported):
+  - `PluginContext.debug -> Debug`; `Debug.sessions -> list[DebugSession]` (not ended,
+    every window), `Debug.start(config: Mapping[str, Any], *, name: str | None = None,
+    project_root: str | Path | None = None, python_path: Sequence[str | Path] | None =
+    None) -> Pending[DebugSession]` — a `launch.json` configuration started in the window
+    showing `project_root` (default: the active one) like a picked one, without the picker
+    or input prompts; `python_path` (absolute folders, local launches only) goes in front
+    of `PYTHONPATH`; `TypeError` / `ValueError` at once for a configuration that is not
+    JSON data, uses `${input:…}` or fails the debugger's checks; the `Pending` fails with
+    `DebugError` when a session already runs in that window or the start fails.
+    `Debug.on_session_started(fn: Callable[[DebugSession], None]) -> Disposable` (before
+    the session can stop) and `Debug.on_session_ended(fn) -> Disposable` — the user's
+    sessions too.
+  - `DebugSession`: `id: str`, `name: str`, `config: dict[str, Any]`, `started_by: str |
+    None`, `project_root: Path | None`, `state: DebugSessionState` (`Literal["running",
+    "stopped", "ended"]`), `exit_code: int | None`, `last_stop: StoppedEvent | None`;
+    `on_stopped(fn: Callable[[StoppedEvent], None]) -> Disposable` (also the current stop
+    when registered while stopped), `on_continued(fn: Callable[[], None]) -> Disposable`,
+    `on_ended(fn: Callable[[], None]) -> Disposable`; `stack_trace(thread_id: int | None =
+    None) -> Pending[list[StackFrame]]`, `evaluate(expression: str, *, frame_id: int |
+    None = None, context: EvalContext = "repl") -> Pending[EvalResult]`, `scopes(frame_id:
+    int | None = None) -> Pending[list[Scope]]`, `variables(reference: int) ->
+    Pending[list[Variable]]`, `stop() -> None`.
+  - `StoppedEvent(reason: str, thread_id: int | None, frame_id: int | None, frames:
+    list[StackFrame])`, `StackFrame(id: int, name: str, path: Path | None = None, line:
+    int | None = None)` (0-based line), `EvalResult(value: str, type: str | None = None,
+    variables_reference: int = 0)`, `Variable(name: str, value: str, type: str | None =
+    None, variables_reference: int = 0)`, `Scope(name: str, variables_reference: int)`
+    (all frozen), `EvalContext = Literal["repl", "watch", "hover", "clipboard",
+    "variables"]`, `DebugError(RuntimeError)`.
+
+### Changed
+- Plugin API: `WebSurface.visible` is now false for a pane whose window is minimised or
+  that is hidden behind another tab of its dock, and for a preview whose tab is in the
+  background (it was true there).
+- Session format: a tab in `session.json` may carry `"preview_only": "<plugin>.<provider
+  id>"` (a preview-only tab; written only for those, older sessions read as before, older
+  editors open the file as text).
+- **F8 / Shift+F8 also walk the problems of settings files and plugins**, and work in files
+  without a language server; resting the mouse on such a problem in a file without a
+  language server shows it (before: only *Ctrl+K, Ctrl+I*).
 
 ### Fixed
+- A plugin's note below a line (`View.annotate`) now stays with its line when lines are
+  inserted or deleted above it; before, it could show twice after the next change of the
+  plugin's notes or of review threads.
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was
   opened while the editor was briefly busy in a nested event loop (e.g. while another web
   view was being set up). The dialog stays modal as before.

@@ -46,6 +46,7 @@ from untitled3000.core.docker import (
 from untitled3000.core.paths import wsl_parts, wsl_path
 from untitled3000.core.plugin_backend import (
     COMPLETE_MARKER,
+    BackendPaths,
     BackendRequest,
     backend_transport,
     content_hash,
@@ -276,7 +277,8 @@ async def wsl_launch(
         args=req.args,
     )  # fmt: skip
     argv = wsl_command(wsl_exe, distro, linux_root, inner, env=REMOTE_ENV)
-    return Launch(tuple(argv), where=f"WSL {distro}: {python}")
+    paths = BackendPaths("wsl", cwd=linux_root, windows=True, distro=distro)
+    return Launch(tuple(argv), where=f"WSL {distro}: {python}", paths=paths)
 
 
 async def _wsl_reachable(wsl_exe: str, distro: str, runner: str, plugin_dir: str) -> bool:
@@ -354,8 +356,11 @@ async def docker_launch(
         raise StartError(str(e)) from None
     svc = config.service(service)
     workdir = None
+    mounts: tuple[tuple[str, str], ...] = ()
     if svc is not None:
-        workdir = ContainerMapper.for_service(svc, cli.place).to_container(root)
+        mapper = ContainerMapper.for_service(svc, cli.place)
+        workdir = mapper.to_container(root)
+        mounts = tuple((m.local_root, m.remote_root) for m in mapper.mappings)
     args = ["exec", "-i"]
     if workdir:
         args += ["-w", workdir]
@@ -370,4 +375,5 @@ async def docker_launch(
     ]  # fmt: skip
     argv, cwd = cli.argv(args)
     env = {**os.environ, **cli.env} if cli.env and not cli.place.in_wsl else None
-    return Launch(tuple(argv), cwd=cwd, env=env, where=f"Docker {service}: {python}")
+    paths = BackendPaths("docker", cwd=workdir, windows=os.name == "nt", mounts=mounts)
+    return Launch(tuple(argv), cwd=cwd, env=env, where=f"Docker {service}: {python}", paths=paths)

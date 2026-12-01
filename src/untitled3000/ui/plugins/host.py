@@ -54,6 +54,7 @@ from untitled3000.core.events import (
 from untitled3000.core.keymap import Binding
 from untitled3000.core.plugin_env import EnvSpec
 from untitled3000.core.plugin_manifest import (
+    ContextMenuEntry,
     Manifest,
     ManifestError,
     MenuContribution,
@@ -70,11 +71,16 @@ if TYPE_CHECKING:
     from untitled3000 import api
     from untitled3000.api import SaveReason
     from untitled3000.core.save_participants import SaveLimits
+    from untitled3000.core.watch import WatchEvent
+    from untitled3000.services.plugin_storage import PluginStorages
     from untitled3000.services.secrets import SecretService
+    from untitled3000.services.settings_writer import SettingsWriter
     from untitled3000.ui.app import Application
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.backends import PluginBackendsUI
+    from untitled3000.ui.plugins.debug import PluginDebug
+    from untitled3000.ui.plugins.diagnostics import PluginDiagnostics
     from untitled3000.ui.plugins.envs import PluginEnvsUI
     from untitled3000.ui.plugins.manager import PluginManagerUI
     from untitled3000.ui.plugins.providers import (
@@ -85,6 +91,7 @@ if TYPE_CHECKING:
         ProviderRun,
     )
     from untitled3000.ui.plugins.save_run import SaveRun, Skipped, WillSaveEntry
+    from untitled3000.ui.plugins.watch import PluginWatches
     from untitled3000.ui.plugins.wx_api import PluginRuntime
 
 log = logging.getLogger(__name__)
@@ -158,6 +165,11 @@ class PluginHost:
         self._secrets: SecretService | None = None
         self._resume: set[str] = set()  # were running before their environment went missing
         self._providers: ProviderRegistry | None = None  # hover / definition (API 1.2.0)
+        self._storages: PluginStorages | None = None  # ctx.storage (API 1.3.0)
+        self._settings_writer: SettingsWriter | None = None  # ctx.settings.set (API 1.3.0)
+        self._diagnostics: PluginDiagnostics | None = None  # ctx.diagnostics (API 1.3.0)
+        self._watches: PluginWatches | None = None  # ctx.watch (API 1.3.0)
+        self._debug: PluginDebug | None = None  # ctx.debug (API 1.3.0)
         from untitled3000.ui.plugins.plugin_ui import PluginUI
 
         self.ui = PluginUI(self)  # context keys etc. in every window (API 1.1.0)
@@ -190,6 +202,47 @@ class PluginHost:
         return self._backends
 
     @property
+    def diagnostics(self) -> PluginDiagnostics:
+        """The plugins' diagnostics, one store shown in every window (API 1.3.0; created
+        with the first collection)."""
+        if self._diagnostics is None:
+            from untitled3000.ui.plugins.diagnostics import PluginDiagnostics
+
+            self._diagnostics = PluginDiagnostics(self)
+        return self._diagnostics
+
+    @property
+    def watches(self) -> PluginWatches:
+        """The plugins' file watches (API 1.3.0; created with the first watch)."""
+        if self._watches is None:
+            from untitled3000.ui.plugins.watch import PluginWatches
+
+            self._watches = PluginWatches(self)
+        return self._watches
+
+    @property
+    def debug(self) -> PluginDebug:
+        """The plugins' view of the debug sessions in every window (API 1.3.0; created
+        when a plugin first touches ``ctx.debug``)."""
+        if self._debug is None:
+            from untitled3000.ui.plugins.debug import PluginDebug
+
+            self._debug = PluginDebug(self)
+        return self._debug
+
+    def disk_event(self, ev: WatchEvent) -> None:
+        """The app's file watcher reported a change (GUI thread): the plugins' file watches."""
+        if self._watches is not None:
+            self._watches.disk_event(ev)
+
+    def attach_window(self, frame: MainFrame) -> None:
+        """A new window shows what the plugins made app-wide (``ui/plugins/subsystem.py``)."""
+        if self._diagnostics is not None:
+            self._diagnostics.attach_window(frame)
+        if self._debug is not None:
+            self._debug.attach_window(frame)  # its debug sessions (API 1.3.0)
+
+    @property
     def secrets(self) -> SecretService:
         """The plugins' secrets in the OS credential store (``ctx.secrets``, API 1.2.0;
         created on first use)."""
@@ -198,6 +251,29 @@ class PluginHost:
 
             self._secrets = make_service(self)
         return self._secrets
+
+    @property
+    def storages(self) -> PluginStorages:
+        """The plugins' persistent storage (``ctx.storage``, API 1.3.0; created on first
+        use): files in the data folder, written in the background."""
+        if self._storages is None:
+            from untitled3000.services.plugin_storage import PluginStorages
+
+            app = self.app
+            self._storages = PluginStorages(
+                app.paths.data_dir, app.paths.sessions_dir, submit=app.runtime.run_blocking
+            )
+        return self._storages
+
+    @property
+    def settings_writer(self) -> SettingsWriter:
+        """Writes plugins' settings into the settings files (``ctx.settings.set``, API
+        1.3.0; created on first use)."""
+        if self._settings_writer is None:
+            from untitled3000.services.settings_writer import SettingsWriter
+
+            self._settings_writer = SettingsWriter(self.app.runtime)
+        return self._settings_writer
 
     # == startup =================================================================================
     def start(self, *, defer: bool = True) -> None:
@@ -260,9 +336,17 @@ class PluginHost:
                 self.deactivate(rec.name)
         if self._backends is not None:
             self._backends.shutdown()  # their processes are gone before the loop stops
+        if self._watches is not None:
+            self._watches.close()
+        if self._debug is not None:
+            self._debug.close()
+        if self._storages is not None:
+            self._storages.flush()  # the last changes reach the disk before the loop stops
         for d in self._bus:
             d.dispose()
         self._bus = []
+        if self._diagnostics is not None:
+            self._diagnostics.close()
 
     # == discovery ===============================================================================
     def _discover(self) -> list[PluginRecord]:
@@ -386,13 +470,25 @@ class PluginHost:
         return out
 
     def declared_panes(self) -> list[tuple[str, str]]:
-        """``(key, title)`` of the web panes the contributing plugins' manifests declare
-        (``contributes.panes``), key ``<plugin>.<pane id>``."""
+        """``(key, title)`` of the web panes and tree views the contributing plugins'
+        manifests declare (``contributes.panes``, ``contributes.tree_views``), key
+        ``<plugin>.<id>``."""
         return [
             (f"{rec.name}.{p.id}", p.title)
             for rec in self.records.values()
             if rec.contributed and rec.manifest is not None
-            for p in rec.manifest.panes
+            for p in (*rec.manifest.panes, *rec.manifest.tree_views)
+        ]
+
+    def tree_menu(self, key: str) -> list[ContextMenuEntry]:
+        """The context menu entries of tree view ``key`` (``contributes.menus`` →
+        ``"tree/<key>"`` of every contributing plugin, in load order; API 1.3.0)."""
+        location = f"tree/{key}"
+        return [
+            e
+            for rec in self.records.values()
+            if rec.contributed and rec.manifest is not None
+            for e in rec.manifest.context_menu(location)
         ]
 
     def restore_declared_panes(self, frame: MainFrame) -> None:
@@ -403,7 +499,7 @@ class PluginHost:
         for rec in list(self.records.values()):
             if rec.state != "inactive" or rec.manifest is None:
                 continue
-            for p in rec.manifest.panes:
+            for p in (*rec.manifest.panes, *rec.manifest.tree_views):
                 key = f"{rec.name}.{p.id}"
                 if frame.panes.absent_shown(f"plugin.{key}"):
                     self.activate(rec.name, f"on_pane:{key}")
@@ -451,6 +547,8 @@ class PluginHost:
             entry(rt)
             if rec.manifest.panes:  # declared panes it did not make itself
                 self.ui.web.create_declared(rt)
+            if rec.manifest.tree_views:  # declared tree views: made in activate
+                self.ui.trees.check_declared(rt)
         except Exception as e:
             for err in rt.dispose():
                 log.debug("dispose after failed activation: %s", err)
@@ -833,7 +931,7 @@ class PluginHost:
         level = "error" if skipped.exc is not None else "warning"
         self.log.write(entry.plugin, level, f"save participant skipped: {skipped.why}", skipped.exc)
 
-    # == hover / definition providers (API 1.2.0) ================================================
+    # == hover / definition (API 1.2.0) and completion (API 1.3.0) providers =====================
     @property
     def providers(self) -> ProviderRegistry:
         """The registered providers (created on first use: no cost without them)."""
@@ -852,11 +950,20 @@ class PluginHost:
         syntaxes: Any,
         globs: Any,
         timeout: Any,
+        trigger_characters: Any = (),
     ) -> Disposable:
-        """``ctx.hover_provider`` / ``ctx.definition_provider``: validate and register."""
+        """``ctx.hover_provider`` / ``ctx.definition_provider`` /
+        ``ctx.completion_provider``: validate and register."""
         label = rt.record.title if getattr(rt, "record", None) is not None else rt.name
         return self.providers.add(
-            rt, kind, fn, syntaxes=syntaxes, globs=globs, timeout=timeout, label=label
+            rt,
+            kind,
+            fn,
+            syntaxes=syntaxes,
+            globs=globs,
+            timeout=timeout,
+            label=label,
+            trigger_characters=trigger_characters,
         )
 
     def _providers_changed(self, kind: Kind) -> None:
@@ -893,9 +1000,11 @@ class PluginHost:
         ed: EditorView,
         pos: int,
         on_done: Callable[[list[Answer]], None],
+        on_answer: Callable[[Answer], None] | None = None,
     ) -> ProviderRun:
         """A run (not started) asking ``entries`` about character offset ``pos`` of ``ed``;
-        skipped and slow providers are noted in the Plugins log (never in the window)."""
+        skipped and slow providers are noted in the Plugins log (never in the window) —
+        a completion provider's once per kind of trouble (it is asked as the user types)."""
         from untitled3000.ui.plugins.providers import ProviderRun
 
         return ProviderRun(
@@ -906,13 +1015,40 @@ class PluginHost:
             on_done=on_done,
             on_skip=self._provider_skipped,
             on_slow=self._provider_slow,
+            on_answer=on_answer,
         )
 
+    @staticmethod
+    def _first_time(e: ProviderEntry, key: str) -> bool:
+        """Log this trouble? Always for hovers / definitions (asked on demand), once per
+        kind of trouble for a completion provider."""
+        if e.kind != "completion":
+            return True
+        if key in e.logged:
+            return False
+        e.logged.add(key)
+        return True
+
+    def note_provider(self, e: ProviderEntry, key: str, message: str) -> None:
+        """A warning about provider ``e`` in the Plugins log (completion: once per
+        ``key``)."""
+        if self._first_time(e, key):
+            self.log.write(e.plugin, "warning", f"{e.kind} provider: {message}")
+
     def _provider_skipped(self, e: ProviderEntry, why: str, exc: BaseException | None) -> None:
+        if exc is not None:
+            key = type(exc).__name__
+        else:
+            key = "timeout" if why.startswith("timed out") else "result"
+        if not self._first_time(e, key):
+            return
         level = "error" if exc is not None else "warning"
-        self.log.write(e.plugin, level, f"{e.kind} provider skipped: {why}", exc)
+        once = " (logged once)" if e.kind == "completion" else ""
+        self.log.write(e.plugin, level, f"{e.kind} provider skipped{once}: {why}", exc)
 
     def _provider_slow(self, e: ProviderEntry, ms: float) -> None:
+        if not self._first_time(e, "slow"):
+            return
         self.log.write(
             e.plugin,
             "warning",
@@ -1054,6 +1190,7 @@ class PluginHost:
         self.store.remove(name)
         self.store.save()
         self.forget_view_state(name)
+        self.storages.remove_plugin(name)  # ctx.storage / ctx.project_storage (API 1.3.0)
         self.log.write(name, "info", "uninstalled")
 
     # == per-tab state (View.set_state, API 1.2.0) ===============================================

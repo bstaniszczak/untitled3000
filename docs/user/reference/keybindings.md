@@ -173,7 +173,7 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `sidebar_visible` | true when a project is open and the side bar is shown |
 | `has_project` | true when a folder/project is open |
 | `docs_active` | true when the active tab is the documentation viewer (Help → Documentation) |
-| `completion_visible` | true while the completion list (language server) is shown |
+| `completion_visible` | true while the completion list (language server, plugins) is shown |
 | `debug_active` | true while a debug session is starting or running (paused or not) |
 | `debug_stopped` | true while the debugged program is paused (breakpoint, step, pause) |
 | `debug_running` | true while the debugged program runs (not paused) |
@@ -188,3 +188,5 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `docker_ready` | true when Docker was checked for the current project and can be used (a compose file, the docker CLI, a running engine, Compose v2); false until the Docker pane was shown or a docker command ran |
 | `docker_debug_service` | true when this window runs a compose service of the shown project in debug mode (Docker: Run Service in Debug Mode) that has not been run normally again |
 | `<plugin>.*` | plugin-defined: keys a plugin sets for its own `when` clauses, always in its namespace `<plugin name>.` (e.g. `vim.mode`) — see the plugin's documentation |
+| `tree_view` | in a plugin tree view's context menu: the view, `<plugin name>.<view id>` |
+| `tree_item_context` | in a plugin tree view's context menu: the `context` string of the item clicked (absent when the item has none), e.g. `tree_item_context == 'table'` |

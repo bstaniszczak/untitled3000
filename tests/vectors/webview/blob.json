@@ -1,0 +1,486 @@
+{
+  "description": "BlobAssembler.feed(data) for each chunk of u3k.postBlob(name, blob) (data of a 'blob' page message: {id, name, seq, count, size, chunk: base64}); one assembler per page. Result per chunk: null (more to come), {name, base64} (the whole blob, base64 here for JSON) or {error: code} — bad_field, too_large (size over 64 MiB, or more bytes than announced), bad_chunk (not base64 / over 1 MiB decoded), out_of_order, size_mismatch, too_many (more than 8 transfers at once). An error drops that transfer; a later seq 0 starts it again. count is 1 to size (1 for an empty blob): each chunk holds at least one byte.",
+  "cases": [
+    {
+      "id": "one_chunk",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "shot.png",
+            "seq": 0,
+            "count": 1,
+            "size": 5,
+            "chunk": "aGVsbG8="
+          }
+        ]
+      },
+      "expected": [
+        {
+          "name": "shot.png",
+          "base64": "aGVsbG8="
+        }
+      ]
+    },
+    {
+      "id": "empty",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "empty.bin",
+            "seq": 0,
+            "count": 1,
+            "size": 0,
+            "chunk": ""
+          }
+        ]
+      },
+      "expected": [
+        {
+          "name": "empty.bin",
+          "base64": ""
+        }
+      ]
+    },
+    {
+      "id": "two_chunks",
+      "input": {
+        "chunks": [
+          {
+            "id": 2,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 7,
+            "chunk": "YWJj"
+          },
+          {
+            "id": 2,
+            "name": "a",
+            "seq": 1,
+            "count": 2,
+            "size": 7,
+            "chunk": "ZGVmZw=="
+          }
+        ]
+      },
+      "expected": [
+        null,
+        {
+          "name": "a",
+          "base64": "YWJjZGVmZw=="
+        }
+      ]
+    },
+    {
+      "id": "interleaved",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 2,
+            "name": "b",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "eA=="
+          },
+          {
+            "id": 2,
+            "name": "b",
+            "seq": 1,
+            "count": 2,
+            "size": 2,
+            "chunk": "eQ=="
+          },
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 1,
+            "count": 2,
+            "size": 2,
+            "chunk": "Yg=="
+          }
+        ]
+      },
+      "expected": [
+        null,
+        null,
+        {
+          "name": "b",
+          "base64": "eHk="
+        },
+        {
+          "name": "a",
+          "base64": "YWI="
+        }
+      ]
+    },
+    {
+      "id": "out_of_order",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 1,
+            "count": 2,
+            "size": 2,
+            "chunk": "Yg=="
+          }
+        ]
+      },
+      "expected": [
+        {
+          "error": "out_of_order"
+        }
+      ]
+    },
+    {
+      "id": "skipped_chunk",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 0,
+            "count": 3,
+            "size": 3,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 2,
+            "count": 3,
+            "size": 3,
+            "chunk": "Yw=="
+          }
+        ]
+      },
+      "expected": [
+        null,
+        {
+          "error": "out_of_order"
+        }
+      ]
+    },
+    {
+      "id": "size_mismatch",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 0,
+            "count": 1,
+            "size": 9,
+            "chunk": "YWJj"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "error": "size_mismatch"
+        }
+      ]
+    },
+    {
+      "id": "more_than_announced",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 3,
+            "chunk": "YWJjZA=="
+          }
+        ]
+      },
+      "expected": [
+        {
+          "error": "too_large"
+        }
+      ]
+    },
+    {
+      "id": "too_large",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 0,
+            "count": 65,
+            "size": 67108865,
+            "chunk": "YQ=="
+          }
+        ]
+      },
+      "expected": [
+        {
+          "error": "too_large"
+        }
+      ]
+    },
+    {
+      "id": "count_above_size",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 0,
+            "count": 6,
+            "size": 5,
+            "chunk": "YQ=="
+          }
+        ]
+      },
+      "expected": [
+        {
+          "error": "bad_field"
+        }
+      ]
+    },
+    {
+      "id": "bad_base64",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 0,
+            "count": 1,
+            "size": 3,
+            "chunk": "@@@@"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "error": "bad_chunk"
+        }
+      ]
+    },
+    {
+      "id": "bad_name",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "",
+            "seq": 0,
+            "count": 1,
+            "size": 1,
+            "chunk": "YQ=="
+          }
+        ]
+      },
+      "expected": [
+        {
+          "error": "bad_field"
+        }
+      ]
+    },
+    {
+      "id": "changed_name",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 1,
+            "name": "b",
+            "seq": 1,
+            "count": 2,
+            "size": 2,
+            "chunk": "Yg=="
+          }
+        ]
+      },
+      "expected": [
+        null,
+        {
+          "error": "bad_field"
+        }
+      ]
+    },
+    {
+      "id": "restart_after_error",
+      "input": {
+        "chunks": [
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 1,
+            "count": 2,
+            "size": 2,
+            "chunk": "Yg=="
+          },
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 0,
+            "count": 1,
+            "size": 1,
+            "chunk": "eg=="
+          }
+        ]
+      },
+      "expected": [
+        {
+          "error": "out_of_order"
+        },
+        {
+          "name": "a",
+          "base64": "eg=="
+        }
+      ]
+    },
+    {
+      "id": "bool_id",
+      "input": {
+        "chunks": [
+          {
+            "id": true,
+            "name": "a",
+            "seq": 0,
+            "count": 1,
+            "size": 0,
+            "chunk": ""
+          }
+        ]
+      },
+      "expected": [
+        {
+          "error": "bad_field"
+        }
+      ]
+    },
+    {
+      "id": "not_an_object",
+      "input": {
+        "chunks": [
+          [
+            1,
+            2
+          ]
+        ]
+      },
+      "expected": [
+        {
+          "error": "bad_field"
+        }
+      ]
+    },
+    {
+      "id": "too_many",
+      "input": {
+        "chunks": [
+          {
+            "id": 0,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 1,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 2,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 3,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 4,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 5,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 6,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 7,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          },
+          {
+            "id": 8,
+            "name": "a",
+            "seq": 0,
+            "count": 2,
+            "size": 2,
+            "chunk": "YQ=="
+          }
+        ]
+      },
+      "expected": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        {
+          "error": "too_many"
+        }
+      ]
+    }
+  ]
+}

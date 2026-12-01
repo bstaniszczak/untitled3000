@@ -93,6 +93,8 @@ manifest still loads in an older editor.
 | `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`) |
 | `contributes.menu` | no | `[{menu, command, args, caption}]` — appended (after a separator) to the top-level menu with that caption (`"Edit"`, `"View"` …); an unknown caption makes a new menu before Preferences and Help (they always close the menu bar) |
 | `contributes.panes` | no | `[{id, title, entry, placement}]` — [web panes](#web-views-api-120) known before your code runs (API 1.2.0): a *View* menu entry each, `plugins.toggle_pane` starts your plugin; `entry` default `"web/index.html"`, `placement` `"right"` (default) / `"left"` / `"bottom"` |
+| `contributes.tree_views` | no | `[{id, title, placement}]` — [tree views](#tree-views-api-130) known before your code runs (API 1.3.0), like declared panes; `placement` `"left"` (default) / `"right"` / `"bottom"`; an id is a pane's or a tree view's, not both |
+| `contributes.menus` | no | `{"tree/<plugin>.<view id>": [{command, caption, args, when, group}]}` — the context menu of a [tree view](#tree-views-api-130)'s items (API 1.3.0); other menu names are warnings (ignored) |
 
 Contributions are registered **from the manifest, without importing your code**: the
 palette, menus and key bindings work before the plugin ever runs.
@@ -141,17 +143,32 @@ menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-11
 `definition_provider(fn, *, syntaxes=None, globs=None, timeout=2.0) -> Disposable` (1.2.0,
 [hover and definition providers](#hover-and-definition-providers-api-120); values
 `Hover(markdown, region=None)`, `Location(path, line, column=0, title=None)`),
+`completion_provider(fn, *, syntaxes=None, globs=None, trigger_characters=(),
+timeout=1.0) -> Disposable` (1.3.0, [completion providers](#completion-providers-api-130);
+values `CompletionItem(label, kind="text", detail=None, documentation=None,
+insert_text=None, replace=None, sort_text=None, filter_text=None)`),
 `web_pane(pane_id, *, title=None, entry=None, placement=None) -> WebSurface`
 (1.2.0, [web views](#web-views-api-120)),
 `preview_provider(provider_id, *, title, entry="web/index.html", syntaxes=None, globs=None,
-placement="side", mode="toggle", factory, debounce_ms=300) -> Disposable` and
+placement="side", mode="toggle", factory, debounce_ms=300) -> PreviewProvider` (a
+`Disposable` before 1.3.0; [1.3.0 additions](#preview-providers-layout-content-preview-only-tabs-api-130)) and
 `tab_toolbar(toolbar_id, *, syntaxes=None, globs=None, items) -> TabToolbar` (1.2.0,
 [preview providers and tab toolbars](#preview-providers-and-tab-toolbars-api-120)),
-`secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)).
+`secrets -> Secrets` (1.2.0, [secrets](#secrets-api-120)),
+`diagnostics(name) -> DiagnosticCollection` (1.3.0,
+[diagnostics](#diagnostics-api-130)),
+`storage -> Storage`, `project_storage -> Storage | None`,
+`project_storage_for(project_root) -> Storage` (1.3.0, [storage](#storage)),
+`clipboard -> Clipboard` (1.3.0, [the clipboard](#the-clipboard)),
+`watch(paths_or_globs, fn, *, root=None, debounce_ms=200, recursive=True) -> Disposable`
+(1.3.0, [file watching](#file-watching-api-130)), `debug -> Debug` (1.3.0,
+[debug sessions](#debug-sessions-api-130)),
+`tree_view(view_id, *, title=None, provider, placement=None, show_filter=False) -> TreeView`
+(1.3.0, [tree views](#tree-views-api-130)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
-`"menu"`, `"toolbar"` (1.2.0), `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
+`"menu"`, `"toolbar"` (1.2.0), `"gutter"` (1.3.0: a click on a margin marker), `"api"` …). Further keyword parameters are the command's JSON `args`; wrong or
 unknown args are reported as a configuration error.
 
 **`Commands`** — `execute(id, args=None) -> bool` (any command, in the active window),
@@ -170,7 +187,10 @@ unknown args are reported as a configuration error.
 | `caret_moved` (1.2.0) | `view`, `path`, `pos` (the main caret's character offset; throttled) |
 
 **`Settings`** — `get(key, default=None, *, syntax=None)` (any setting, as the user sees
-it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest).
+it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest);
+`set(key, value, *, scope="user") -> Pending[None]`, `unset(key, *, scope="user") ->
+Pending[None]`, `inspect(key) -> SettingLayers` (1.3.0, your own settings only — [writing your own
+settings](#writing-your-own-settings), [layer by layer](#your-settings-layer-by-layer)).
 
 **`Window`** — `project_root`, `active_view()`, `views()`,
 `open_file(path, *, line=None, column=0, then=None)` (asynchronous: `then(view)` once it is
@@ -180,7 +200,10 @@ loaded), `new_file(text="", *, title=None, syntax=None, state=None) -> View` (`s
 `quick_panel(items: [QuickItem], on_select, *, placeholder="", on_cancel=None)`,
 `web_dialog(entry, *, title, size=(640, 480), data=None) -> WebDialog` (1.2.0,
 [web views](#web-views-api-120)), `groups() -> [TabGroup]`, `active_group() -> int`,
-`focus_group(target) -> bool` (1.2.0, [tab groups](#tab-groups-api-120)).
+`focus_group(target) -> bool` (1.2.0, [tab groups](#tab-groups-api-120)),
+`save_file_dialog(*, title="Save As", default_path=None, filters=None) -> Pending[Path |
+None]`, `open_file_dialog(*, title="Open", default_path=None, filters=None,
+multiple=False) -> Pending[Path | list[Path] | None]` (1.3.0, [file dialogs](#file-dialogs)).
 
 **`View`** — `id`, `path`, `syntax`, `is_dirty`, `is_alive`; `text()`,
 `substr(region)`, `length()`, `line_count()`, `line_of(pos)`, `line_region(line)`;
@@ -198,7 +221,13 @@ scrolling (1.1.0, [below](#scrolling-by-lines-api-110)): `visible_lines() -> (fi
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
 `clear_decorations(key=None)`; `get_state() -> dict`, `set_state(state)` (1.2.0,
-[per-tab state](#per-tab-state-api-120)).
+[per-tab state](#per-tab-state-api-120)); `set_margin_markers(key, markers)`,
+`clear_margin_markers(key=None)`, `set_region_markers(key, regions)`,
+`clear_region_markers(key=None)` (1.3.0,
+[margin and region markers](#margin-markers-and-region-markers-api-130)); `window ->
+Window | None`, `project_root -> Path | None` (1.3.0, [the view's window and
+project](#a-views-window-and-project)); `activate(*, focus=True) -> bool` (1.3.0,
+[bringing a tab to the front](#bringing-a-tab-to-the-front)).
 
 **Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
@@ -213,7 +242,21 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `PreviewMode` (`"toggle"` / `"always"`), `TabToolbar`, `ToolbarButton`, `ToolbarChoice`,
 `ToolbarLabel`, `ToolbarToggle`, `ToolbarItem`,
 `TabGroup(index, views, active_view, rect)`, `GroupDirection` (`"left"` / `"right"` /
-`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`.
+`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`; 1.3.0: `Diagnostic`,
+`DiagnosticCollection`, `DiagnosticSeverity` (`"error"` / `"warning"` / `"info"` /
+`"hint"`), `MarginMarker`, `MarginIcon`, `MARGIN_ICONS`, `RegionMarker`, `RegionStyle`
+(`"band"` / `"box"` / `"separator"`), `Pending`, `Storage`, `MAX_STORAGE_BYTES`,
+`SettingScope` (`"user"` / `"project"`), `SettingLayers`, `SettingLayer` (`"default"` /
+`"user"` / `"project"`), `Clipboard`, `MAX_CLIPBOARD_BYTES`, `FileFilter`, `MAX_BLOB_BYTES`,
+`WebSurface.on_blob`, `Backend.local_path` / `remote_path`
+([host services](#host-services-api-130)), `FileEvent`, `FileEventKind`, `MAX_WATCHES`
+([file watching](#file-watching-api-130)), `Debug`, `DebugSession`, `DebugSessionState`,
+`StoppedEvent`, `StackFrame`, `EvalResult`, `EvalContext`, `Scope`, `Variable`,
+`DebugError` ([debug sessions](#debug-sessions-api-130)),
+`TreeItem`, `TreeDataProvider`, `TreeView`,
+`TreeIcon`, `TREE_ICONS` ([tree views](#tree-views-api-130)),
+`CompletionItem`, `CompletionKind`,
+`COMPLETION_KINDS`, `CompletionProvider` ([completion](#completion-providers-api-130)).
 
 ### Rules worth knowing
 
@@ -238,15 +281,18 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
   the same key replaces the old ranges. They vanish when the plugin stops. Highlights and
   line marks share a pool of 8 indicator numbers among *all* plugins (each key takes one);
   Scintilla's 32 gutter markers are all used by the editor, so a "line mark" is a box over
-  the line, not a gutter icon. Annotations (text below a line) give way to pull-request
-  review threads on the same line and stay on their line number (re-set them after edits).
+  the line, not a gutter icon — for the gutter use margin markers (1.3.0, a column of its
+  own). Annotations (text below a line) give way to pull-request review threads on the
+  same line; since 1.3.0 they follow edits like margin markers (lines inserted above move
+  them, joining their line with the next one removes them).
 - **Errors never break the editor**: an exception from your code (activate, a command, a
   handler, a callback) is written with its traceback to the **Plugins log**
   (`Plugins: Show Log`) and shown once in the status bar. If `activate` raises, the plugin
   is marked *failed* until it is reloaded.
 - **Disposal**: everything registered through `ctx` (commands, handlers, `on_dispose`
   callbacks, tasks, decorations; 1.1.0: context keys, status fields, text input hooks;
-  1.2.0: web panes, open web dialogs) is
+  1.2.0: web panes, open web dialogs; 1.3.0: diagnostic collections, margin and region
+  markers) is
   undone on disable / reload / uninstall / exit — carets you changed are restored, undo
   groups you left open are ended. Module
   globals survive only until then — the modules are removed from `sys.modules`.
@@ -555,6 +601,92 @@ def activate(ctx: api.PluginContext) -> None:
   decides per tab when you register or dispose of a provider and when a tab's file or
   syntax changes.
 
+### Completion providers (API 1.3.0)
+
+`ctx.completion_provider` puts your words into the editor's **completion list** — the
+same popup as the language server's, one list filtered and sorted as the user types — also
+in files without a language server. The provider is asked when the user starts a word
+(with `lsp.auto_complete` on), on *LSP: Show Completions* (Ctrl+Space) and after one of
+your `trigger_characters`. An SQL client offering the table names of the connected
+database, and the columns after `table.`, from its backend:
+
+```python
+import re
+from untitled3000 import api
+
+TABLE_DOT = re.compile(r"(\w+)\.\w*$")
+
+
+def activate(ctx: api.PluginContext) -> None:
+    backend = ctx.backend("main")
+
+    def complete(view: api.View, pos: int):
+        line = view.line_region(view.line_of(pos))
+        before = view.substr(api.Region(line.begin, pos))  # GUI thread: read what you need
+        m = TABLE_DOT.search(before)
+
+        async def ask():                                    # the editor's asyncio loop
+            if m:                                           # users.| → its columns
+                cols = await backend.request("columns", {"table": m.group(1)})
+                return [api.CompletionItem(c["name"], "field", detail=c["type"]) for c in cols]
+            tables = await backend.request("tables")
+            return [
+                api.CompletionItem(
+                    t["name"],
+                    "class",
+                    detail="view" if t["is_view"] else "table",
+                    documentation=f"`{t['schema']}.{t['name']}` — **{t['rows']}** rows",
+                )
+                for t in tables
+            ]
+
+        return ask()
+
+    ctx.completion_provider(complete, syntaxes=["sql"], trigger_characters=["."], timeout=2.0)
+```
+
+- **`fn(view, pos)`** — `pos` is the caret's character offset. Return a list of
+  `api.CompletionItem` (or None / `[]`: nothing here), or an **awaitable** of it. Keep
+  the synchronous part cheap — it runs on the GUI thread whenever the user starts a word
+  (a call over 50 ms is noted in the Plugins log); a coroutine runs on the editor's
+  asyncio loop, where awaiting your `Backend.request` is fine but no other API call is.
+- **`CompletionItem(label, kind="text", detail=None, documentation=None,
+  insert_text=None, replace=None, sort_text=None, filter_text=None)`** (frozen) —
+  `kind` picks the badge the language server's items use (`api.COMPLETION_KINDS`:
+  `"keyword"`, `"function"`, `"method"`, `"field"`, `"variable"`, `"class"`, `"module"`,
+  `"property"`, `"value"`, `"snippet"`, `"file"`, … the protocol's kinds); `detail` is
+  shown right of the label, `documentation` (Markdown, shown as plain text) in the box
+  below the list, followed by `— <your plugin's title>`. `insert_text` defaults to the
+  label; with `kind="snippet"` it is snippet syntax (`count(${1:column})`: the
+  placeholder is selected after inserting). `filter_text` is what the typed text is
+  matched against (default: the label).
+- **What is replaced** — the identifier characters before the caret (letters, digits,
+  `_`), unless `replace` gives a `Region` (character offsets) on the caret's line that
+  contains the caret: then that whole region, also the part after the caret — e.g.
+  `Region(start_of_quote, end_of_word)` for `"my ta|ble"`. The typed text is matched from
+  the region's start. A region elsewhere is ignored (the word is replaced; noted in the
+  Plugins log once).
+- **Which files** — `syntaxes` / `globs` as for hover providers.
+- **Triggers** — `trigger_characters` are single characters (`["."]`, `[" "]` …); after
+  one only the providers that declared it (and the language server, if it did) are asked.
+  Typing on filters the list without asking again; the list (and any question still open)
+  ends when the caret leaves the word — another line, before the word's start, a
+  character that is neither a word character nor a trigger — another tab or Esc.
+- **How the lists merge** — the language server's items and every provider's (in
+  plugin-name order) form one list; a plugin item with the label and inserted text of an
+  item before it is left out. It is ranked by how well each item matches the typed text,
+  then by `sort_text` (default: the label) — compared with the language server's sort
+  texts, so your items interleave with its; give `sort_text="0…"` to come first among
+  equal matches. Nothing typed yet (after a trigger character, or Ctrl+Space): sort text
+  alone.
+- **Slow, failing, stale** — the list shows what has arrived and takes later answers as
+  they come; nothing waits on the GUI thread. A provider that raises, returns something
+  else than a list of `CompletionItem` or exceeds `timeout` (seconds, default 1) is
+  skipped for that request — noted in the Plugins log **once** per kind of trouble (it is
+  asked as the user types), never in the status bar. When the list ends before your
+  coroutine finished, the coroutine is cancelled (a backend request with it) and its
+  answer dropped. At most 5000 items of one answer are used.
+
 ### Web views (API 1.2.0)
 
 Your own HTML / JS UI — a results grid, a form, a 3D viewer, a waveform on a canvas — in a
@@ -641,13 +773,18 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   the page has loaded — the newest 1000; a pane's goes to its page in every window),
   `on_message(fn) -> Disposable`, `state` / `set_state(obj)` (JSON, ≤ 512 KB; a pane's is saved in the
   window's session — the page reads it as `u3k.state`), `reload()`, `focus()` (show the pane
-  and put the keyboard into the page), `visible`. Messages from a page are limited to 4 MB
-  (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged.
+  and put the keyboard into the page), `visible`, `on_visible(fn) -> Disposable` (1.3.0,
+  [below](#visibility-of-a-page-api-130)). Messages from a page are limited to 4 MB
+  (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged — binary data up to 64 MB
+  goes with `u3k.postBlob(name, blob)` → `on_blob(fn(name, data: bytes)) -> Disposable`
+  (1.3.0: a screenshot of a big 3D view, an exported file; sent in chunks over the bridge).
 - **The page** (`window.u3k`): `post(msg)`, `onMessage(fn)` (returns an unsubscribe
   function; messages wait for the first handler, which gets them at once, inside the
   `onMessage` call — register it after the document is parsed: a module script, `defer`,
   or `DOMContentLoaded`), `state`, `setState(obj)`, `data`,
-  `close(result)`, `isDialog`, `theme` (`{name, dark, vars}`) and `onTheme(fn)`. Style with
+  `close(result)`, `isDialog`, `theme` (`{name, dark, vars}`), `onTheme(fn)` and (1.3.0)
+  `postBlob(name, blob)` (a `Blob`, `ArrayBuffer` or typed array; a promise that resolves
+  once it is sent, rejects over 64 MiB or for a bad name). Style with
   the CSS variables the editor sets on `<html>` and keeps in step with its theme:
   `--u3k-bg`, `--u3k-fg`, `--u3k-muted`, `--u3k-border`, `--u3k-accent`,
   `--u3k-selection`, `--u3k-hover`, `--u3k-panel-bg` / `-fg`, `--u3k-input-bg` / `-fg`,
@@ -670,6 +807,159 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   dialog says what is missing; your calls still work, messages are dropped (logged once).
 - Everything goes when your plugin stops: panes are removed (their place is kept), open
   dialogs close with `None`.
+
+### Visibility of a page (API 1.3.0)
+
+A page nobody sees does not need fresh data: `surface.visible` is true while the page is on
+screen, and `surface.on_visible(fn)` calls `fn(visible: bool)` each time that changes —
+on the GUI thread, once things settled (one call per event-loop turn), only for real
+changes. Added to your subscriptions; `dispose()` removes the handler.
+
+- **A pane**: shown, not hidden behind another tab of its dock, its window not minimised
+  (in any window).
+- **A tab's preview** (its surface): the preview is shown in its tab (not collapsed, not on
+  *Edit*), the tab is the selected one of its group, the window is not minimised.
+- **A dialog**: until it closes (then `False`).
+
+```python
+pane = ctx.web_pane("monitor", title="Serial Monitor", placement="bottom")
+pending: list[str] = []
+
+def got_line(line: str) -> None:              # from your backend, many per second
+    if pane.visible:
+        pane.post({"lines": [line]})
+    else:
+        pending.append(line)                  # keep it (bounded) for later
+
+def visible(now: bool) -> None:
+    if now and pending:
+        pane.post({"lines": pending[-5000:]})
+        pending.clear()
+
+pane.on_visible(visible)
+```
+
+Before 1.3.0 `visible` was true for a pane shown in a minimised window, and for a preview
+whose tab was in the background.
+
+### Tree views (API 1.3.0)
+
+A **native tree** in a dockable pane — a database browser (connection → schema → tables →
+columns), a list of signals, issues — drawn by the editor like its own side-bar trees
+(the same control as *Files* and *Outline*: arrow keys, Enter, theme colours,
+icons sharp at every display scale, an optional filter box). You only say what the items
+are; the editor asks for them **lazily** (a level when it is first shown) and keeps the
+expanded rows, the selection and the scroll position — across refreshes and, per window,
+in the session.
+
+```python
+class Databases(api.TreeDataProvider):
+    def children(self, parent: api.TreeItem | None):
+        if parent is None:                       # the top level
+            return [api.TreeItem(c.name, c.name, icon="database", collapsible=True,
+                                 context="connection") for c in connections()]
+        if parent.context == "connection":       # slow: a coroutine, "Loading…" meanwhile
+            return self.tables(parent)
+        return [api.TreeItem(f"{parent.id}/{c.name}", c.name, description=c.type,
+                             icon="key" if c.pk else "column") for c in columns(parent)]
+
+    async def tables(self, parent: api.TreeItem) -> list[api.TreeItem]:
+        rows = await fetch_tables(parent.id)     # on the editor's asyncio loop
+        return [api.TreeItem(f"{parent.id}/{t}", t, icon="table", collapsible=True,
+                             context="table", data={"conn": parent.id, "table": t})
+                for t in rows]
+
+    def on_activate(self, item: api.TreeItem) -> None:   # double-click / Enter
+        if item.context == "table":
+            open_select(item.data)
+
+
+def activate(ctx: api.PluginContext) -> None:
+    tree = ctx.tree_view("databases", title="Databases", provider=Databases(),
+                         show_filter=True)
+
+    @ctx.command("sql.drop_table", title="SQL: Drop Table…")
+    def drop_table(c: api.CommandContext, item: dict | None = None) -> None:
+        if item:                                 # from the tree's context menu
+            drop(item["data"]["conn"], item["data"]["table"])
+            tree.refresh(item["data"]["conn"])  # its parent: the tables again
+```
+
+```jsonc
+"contributes": {
+  "tree_views": [{"id": "databases", "title": "Databases", "placement": "left"}],
+  "menus": {
+    "tree/sql.databases": [
+      {"command": "sql.new_query", "caption": "New Query"},
+      {"command": "sql.drop_table", "caption": "Drop Table…",
+       "when": "tree_item_context == 'table'", "group": "danger"}
+    ]
+  }
+}
+```
+
+- **`ctx.tree_view(view_id, *, title=None, provider, placement=None, show_filter=False)`**
+  → `TreeView`. `view_id`: `[a-z][a-z0-9_]*`, unique among your panes and tree views (both
+  are panes: key `<plugin>.<view_id>`); `title` is required unless the view is declared in
+  `contributes.tree_views` (whose `title` / `placement` are then the defaults);
+  `placement`: `"left"` (default), `"right"` or `"bottom"` — where it docks the first time
+  (hidden at first). Like a web pane: every window gets it and a *View* menu entry,
+  **`plugins.toggle_pane`** with `{"pane": "<plugin>.<view_id>"}` shows / hides it, the
+  layout keeps its place while your plugin is off; a declared view's entry is there before
+  your plugin runs and showing it starts the plugin — **make the declared view in
+  `activate`** (the editor cannot make it without your provider; a missing one is logged).
+  The provider is first asked when the pane is first shown.
+- **`TreeItem(id, label, *, description=None, icon=None, tooltip=None, collapsible=False,
+  expanded=False, context=None, data=None)`** (frozen). `id` must be unique **in the whole
+  view** and stable across refreshes — the state, `reveal` and the session go by it (a
+  path like `"db1/public/users"` is a good id). `description` is shown after the label
+  (`users — 1,204 rows`); `icon` is a name of `api.TREE_ICONS`: `folder`, `file`,
+  `database`, `schema`, `server`, `table`, `view`, `column`, `key`, `index`, `sequence`,
+  `function`, `trigger`, `user`, `lock`, `signal`, `bus`, `issue`, `bug`, `task`,
+  `warning`, `error`, `info`, `check`, `circle`, `dot`, `star`, `play` (drawn in colours
+  that suit the theme); `collapsible`: it has (or may have) children, asked for when it is
+  first expanded; `expanded`: shown expanded the first time (afterwards the user's choice
+  wins); `context`: a string for `when` clauses of the context menu; `data`: a JSON value
+  (≤ 64 KB), given back to commands. A bad item (wrong type, unknown icon, two siblings
+  with one id) turns its level into an error row and is logged.
+- **`TreeDataProvider`** — subclass it: `children(parent) -> Sequence[TreeItem] |
+  Awaitable[...]` (None = the top level). A list is shown at once; an awaitable (a
+  coroutine) runs on the editor's asyncio loop with a *Loading…* row meanwhile — never
+  block the GUI thread here, use a coroutine (or `asyncio.to_thread` inside one) for
+  anything slow. An exception shows `Error: <message>` under the parent and goes to the
+  Plugins log; expanding the item again (after a collapse) asks again. Optional hooks, on
+  the GUI thread: `on_select(item)` (also after `reveal(select=True)`),
+  `on_activate(item)` (double-click / Enter; a collapsible item also expands / collapses),
+  `on_expand(item)` (the user expanded it — not the editor restoring the state).
+- **`TreeView`** — `id`, `title` (settable: the pane's caption), `refresh(item=None)`
+  (`item`: a `TreeItem` or its id; None: everything) asks again for the children of
+  `item` — the rows stay until the answer is there, rows with the same id keep their
+  place, expansion and selection; expanded rows below are asked again too, collapsed ones
+  when next expanded; to change an item's own label, refresh its parent. It returns a
+  [`Pending[None]`](#host-services-api-130), done once `item`'s new children are shown
+  (at once when nothing was loaded). `reveal(item, *, select=True, expand=True)` shows the
+  pane in the active window, expands the ancestors and scrolls to the item — `item` is a
+  loaded `TreeItem` / id, or the **path of ids** from the top (`["db1", "db1/public",
+  "db1/public/users"]`), whose levels are asked for on the way; it returns a
+  `Pending[TreeItem | None]`: the item once it is shown, None when it is not there (or a
+  newer reveal came first) — `tree.refresh(conn).then(lambda _: tree.reveal(path))`.
+  `selection` (the active window's selected `TreeItem` or None), `set_message(text |
+  None)` (a line above the tree: an empty state, "Not connected"), `focus()`, `visible` /
+  `on_visible(fn)` (like a [web pane](#visibility-of-a-page-api-130)), `dispose()`.
+- **Context menu** (right-click): the entries of
+  `contributes.menus` → `"tree/<plugin>.<view_id>"` — of your manifest or another
+  plugin's — whose `when` holds; `when` sees the window's keys plus `tree_view` (the
+  view's key) and `tree_item_context` (the item's `context`). `caption` defaults to the
+  command's title; entries of one `group` stand together, separators between groups. The
+  command runs with the entry's `args` plus **`item`** = `{"id", "label", "context",
+  "data", "view"}` — declare an `item` parameter (`c.source == "context_menu"`).
+- **Filter box** (`show_filter=True`): shows the loaded items whose label contains the
+  typed text (case ignored) with their ancestors, expanded; it does not load anything.
+  Down / Enter go into the tree, Escape clears it.
+- **State**: expanded ids, items collapsed by the user although `expanded=True`, the
+  selection and the first visible row, per window, by id — kept while your plugin is off
+  and in the window's session (`misc.tree_views`, up to 5000 ids per view). After a
+  restart the rows expand again as their levels arrive.
 
 ### Preview providers and tab toolbars (API 1.2.0)
 
@@ -783,6 +1073,148 @@ def activate(ctx: api.PluginContext) -> None:
   toolbar action and when you call `ctx.set_context`). `dispose()` removes the bar.
 - Themed with the editor's chrome colours; Tab moves through the controls, Escape returns
   to the editor. Built one moment after the tab (never slowing down opening a file).
+
+### Preview providers: layout, content, preview-only tabs (API 1.3.0)
+
+**The layout of a tab's preview, read and changed by the plugin.** `ctx.preview_provider`
+returns a `PreviewProvider` (still a `Disposable`: `dispose()` removes the provider as
+before). Its methods take the tab's `View` and act only where the tab shows *this*
+provider's preview (not where it does not apply or the user chose another one: None /
+False):
+
+- `state(view) -> PreviewLayoutState | None` — readable before the preview was ever shown;
+- `show(view, *, layout=None) -> bool` — `toggle` mode: the preview side of the tabs layout,
+  or both when the tab is split (`layout="split"` / `"tabs"` also picks the layout);
+  `always` mode: expand a collapsed preview. Never takes the keyboard focus
+  (`surface.focus()` does);
+- `hide(view) -> bool` — back to the editor alone (`always`: collapsed; a split goes back
+  to the tabs layout on *Edit*).
+
+`PreviewLayoutState` (frozen): `provider` (your key), `mode`, `layout` (`"tabs"` /
+`"split"`, the one in effect — always `"split"` for `always`), `shown` (`"edit"` /
+`"preview"`: the side of the tabs layout), `collapsed`, `editor_visible`,
+`preview_visible` (what the tab shows when it is selected — a background tab keeps its
+layout; `surface.visible` says whether the page is on screen) and `preview_only`.
+
+The session hears every change — the user's keys, menu and bar, and your own
+`show` / `hide` (not a drag of the divider) — in **`layout_changed(state)`**, after
+`shown()` / `hidden()`. The change that shows the preview for the first time comes right
+after the factory, so the session hears it too.
+
+A SQL client with an `always` results panel below the query, a *Results* toggle in its tab
+toolbar that shows whether the panel is open, and the panel opening when a query runs:
+
+```python
+class Results(api.PreviewSession):
+    def __init__(self, view: api.View, surface: api.WebSurface) -> None:
+        self.view = view
+
+    def layout_changed(self, state: api.PreviewLayoutState) -> None:
+        bar.update(self.view)                  # the toggle reads `checked` again
+
+
+def activate(ctx: api.PluginContext) -> None:
+    global bar
+    results = ctx.preview_provider("results", title="Results", globs=["*.sql"],
+                                   placement="bottom", mode="always", factory=Results)
+
+    def is_open(view: api.View) -> bool:
+        state = results.state(view)
+        return state is not None and state.preview_visible
+
+    bar = ctx.tab_toolbar("sql", globs=["*.sql"], items=[
+        api.ToolbarButton("run", "Run", command="sql_client.run"),
+        api.ToolbarToggle("results", "Results", command="sql_client.toggle_results",
+                          checked=is_open),
+    ])
+
+    @ctx.command("sql_client.toggle_results", title="SQL: Toggle Results", kind="text")
+    def toggle_results(c: api.CommandContext) -> None:
+        """Show / hide the results panel of this tab."""
+        view = c.view
+        if is_open(view):
+            results.hide(view)
+        else:
+            results.show(view)
+
+    @ctx.command("sql_client.run", title="SQL: Run", kind="text")
+    def run(c: api.CommandContext) -> None:
+        """Run the query and show the results."""
+        results.show(c.view)                   # expands a collapsed panel; keeps the focus
+        ...
+```
+
+**Content conditions** — a provider for some files of a syntax only: a CAD preview for the
+Python files that import `cadquery` or `build123d`, a diagram for the YAML files that are
+CI pipelines. On top of `syntaxes` / `globs`:
+
+```python
+def mentions_parts(view: api.View) -> bool:      # cheap: the first 4 KB only
+    head = view.substr(api.Region(0, min(view.length(), 4096)))
+    return "show_object(" in head or "export_" in head
+
+ctx.preview_provider(
+    "model", title="Model", syntaxes=["python"], placement="side", mode="always",
+    content=r"^\s*(import|from)\s+(cadquery|build123d)\b",   # searched in the first 64 KB
+    applies=mentions_parts,                                    # optional, after `content`
+    factory=ModelView,
+)
+```
+
+- `content`: a regular expression (`str`, ≤ 1000 characters, compiled with
+  `re.MULTILINE`) searched in the first 64 KB of the text; `applies(view) -> bool`: your
+  own check. Both given: both must hold (`applies` is asked only when `content` matched).
+- **Cost rule**: both run on the GUI thread, for every tab the selectors match — keep
+  `applies` well under a millisecond (the start of the text, never a parse of the whole
+  file); a call slower than 50 ms is logged once. An exception counts as "does not apply"
+  (logged once).
+- **When**: on opening the tab (and when a provider is added or the tab's syntax changes),
+  after every save, and 500 ms after the last edit. The answer is kept in between, so
+  typing costs nothing. When it flips, the bar and the preview come or go (the session is
+  disposed of; the tab keeps its layout for when it comes back); *View: Toggle Preview*
+  in a tab where nothing applies says *No preview for this tab*, as before.
+
+**Preview-only tabs** — files your preview *is* the tab of: a waveform dump, a binary
+model, a database file. Such a file is never read into the editor (any size, binary
+too):
+
+```python
+class Waves(api.PreviewSession):
+    def __init__(self, view: api.View, surface: api.WebSurface) -> None:
+        self.surface = surface
+        self.load(view)
+
+    def load(self, view: api.View) -> None:
+        path = view.path                               # view.text() is "" here
+        ctx.run_async(lambda: parse_vcd(path),         # read it off the GUI thread
+                      on_done=lambda model: self.surface.post({"model": model}))
+
+    def file_changed(self, view: api.View) -> None:    # rewritten by the simulator
+        self.load(view)
+
+
+ctx.preview_provider("waves", title="Waves", preview_only=["*.vcd", "*.fst"],
+                     factory=Waves)
+```
+
+- `preview_only`: globs, as `globs`. Opening a matching file (*File: Open*, the sidebar,
+  Goto Anything, `window.open_file`) gives a tab with your preview alone — no editor, no
+  bar; it has the file's title and path, its place in the session, *Reveal in Sidebar*,
+  closes as usual, is never dirty and never saved (*Save* does nothing). The layout
+  commands do nothing there; `PreviewProvider.state(view).preview_only` is true and
+  `hide` returns False.
+- `PreviewSession.file_changed(view)` — the file changed on disk (or *File: Reload* ran):
+  read it again. A preview-only tab gets no `text_changed`, `saved` or `caret_moved`.
+- *File: Reopen as Text* (`file.reopen_as_text`) puts the file into the editor instead,
+  in the same place; your provider then applies to it as to any tab its selectors match
+  (the `preview_only` files included). With `preview_only` and neither `syntaxes` nor
+  `globs` your provider applies only to those files. Content conditions are not checked
+  for them.
+- The session remembers a preview-only tab (`"preview_only": "<plugin>.<id>"`): restored
+  while your plugin is not running yet (or after it was uninstalled), the tab says which
+  plugin shows it, offers *Open as Text*, and shows the preview as soon as your provider
+  is registered. A file opened *before* your plugin runs is opened as text — activate on
+  `on_startup` when files may be opened right at startup.
 
 ### Per-tab state (API 1.2.0)
 
@@ -960,6 +1392,486 @@ errors, transports — is in **[Plugin backends](plugin-backends.md)**.
 backend = ctx.backend("main")
 ctx.run_async(backend.request("query", {"sql": sql}, timeout=60), on_done=show_rows)
 ```
+
+### Diagnostics (API 1.3.0)
+
+Problems your plugin finds (a linter, a database rejecting a query, a
+test run) shown **exactly like a language server's**: squiggles (red errors, yellow
+warnings, dotted info / hints), the dot in the gutter, the hover tip (the mouse, *LSP: Show
+Hover Info*), F8 / Shift+F8 (*Go to Next / Previous Problem*), the **Problems** pane and the
+`✕ 1  ⚠ 2` counts in the status bar — merged with the language server's for the same file,
+and in files without a server too (plain text, untitled tabs).
+
+```python
+import re
+
+from untitled3000 import api
+
+def activate(ctx: api.PluginContext) -> None:
+    lint = ctx.diagnostics("sqlcheck")  # one collection per name; in ctx.subscriptions
+
+    def check(event: api.Event) -> None:
+        view = event.view
+        text = view.text()
+        problems = []
+        for m in re.finditer(r"\bSELEC\b", text):
+            problems.append(api.Diagnostic(
+                "unknown keyword SELEC", region=api.Region(m.start(), m.end()), code="S001"))
+        if "WHERE" not in text:
+            problems.append(api.Diagnostic("no WHERE clause", "warning", line=0))
+        lint.set(view, problems)  # replaces what this collection showed in the tab
+
+    ctx.events.on("text_changed", check)
+```
+
+- `ctx.diagnostics(name) -> DiagnosticCollection` — `name`: letters, digits, `_`, `.`, `-`;
+  it is the default `source` (shown as `source(code)` in the Problems pane and the hover).
+  Asking for the same name again gives the same collection. Collections never touch each
+  other's diagnostics, nor the language server's.
+- `collection.set(target, items)` — `target` is a `View` (untitled tabs too) or an
+  **absolute path** (`Path` / `str`) of a file, open or not: a file opened later shows them
+  then. `items`: `[api.Diagnostic(message, severity="error", region=None, line=None,
+  source=None, code=None)]` with a `region` (character offsets, like the rest of the API)
+  or a whole `line` (0-based; squiggled from its first non-blank character) — one of them.
+  `[]` clears the target. Regions are offsets into the target's text **as it is now**: the
+  tab's text, or — for a path that is not open — the file on disk, read in the background
+  (the squiggles appear a moment later; a newer `set` / `clear` wins over a read still on
+  its way). After that the squiggles **follow the user's edits** until you set them again,
+  the same way a language server's do.
+- `collection.clear(target=None)` (None: every file), `collection.dispose()` (removes all;
+  also when your plugin stops). An untitled tab's diagnostics go when it is closed or saved
+  under a name.
+- Bad items raise `TypeError` / `ValueError` before anything changes (unknown severity,
+  both or neither of region / line, a negative line, a relative path …).
+- Call it on the GUI thread; for slow checks compute in `ctx.run_async(…)` (or a
+  [backend](#backends-api-120)) and call `set` in `on_done` — take the view's text first,
+  and ignore a result when the text changed meanwhile (`text_changed`), or your offsets
+  point at old text.
+
+### Margin markers and region markers (API 1.3.0)
+
+**Margin markers** — a **plugin gutter column** between the line numbers and the
+diagnostics' dots: per line a short text (1 to 3 characters — an execution counter
+`"12"`, `"*"` while running) or an icon (`MARGIN_ICONS`: `dot`, `circle`, `square`,
+`diamond`, `play`, `check`, `cross`, `warning`, `info`, `star`, `arrow`, `refresh`), in a
+colour, with a tooltip and a command run on a click.
+
+```python
+@ctx.command("cells.run_cell", title="Cells: Run Cell")
+def run_cell(c: api.CommandContext, line: int = 0) -> None:
+    ...  # c.source == "gutter" for a click; line = the marker's line now
+
+view.set_margin_markers("exec", {
+    4: api.MarginMarker("12", tooltip="Ran in 0.3 s", command="cells.run_cell"),
+    9: api.MarginMarker(icon="refresh", color="#e5c07b", tooltip="Running…"),
+})
+view.clear_margin_markers("exec")  # or set_margin_markers("exec", {})
+```
+
+- `view.set_margin_markers(key, {line: MarginMarker(text=None, icon=None, color=None,
+  tooltip=None, command=None, args=None)})` replaces your markers of `key` in that tab.
+  `color`: `"#rrggbb"` / `"#rgb"` (default: the line numbers' colour). A click runs
+  `command` with `args` plus `line` — the tab becomes the active one first, `c.source` is
+  `"gutter"`.
+- The column appears while any plugin has a marker (or a region bar) in the tab and is as
+  wide as its widest line. Several keys / plugins on one line show side by side (plugins
+  by name, your keys in the order you first set them), in the colour of the first one;
+  the tooltip lists every marker's tooltip.
+- Markers **stay on their lines while the user edits**: lines inserted above move them
+  down (also text inserted at the very start of their line); when a line break is deleted
+  (lines joined, lines deleted) the marker of that line goes and the next line's moves up.
+  Re-set them when you know better (e.g. after re-parsing the cells).
+
+**Region markers** — ranges of whole lines, e.g. the cells of a `# %%` script:
+
+```python
+# parse(view) -> [(first line, last line, title)] of the cells: yours
+cells = [api.RegionMarker(a, b, "separator", label=title) for a, b, title in parse(view)]
+cells[current] = dataclasses.replace(cells[current], style="box", color="#4fa6ff")
+view.set_region_markers("cells", cells)
+```
+
+- `view.set_region_markers(key, [RegionMarker(start_line, end_line, style="band",
+  color=None, label=None)])` (0-based, inclusive lines) replaces your regions of `key`.
+  Styles: `"band"` — a bar in `color` along the lines in the plugin gutter column (like
+  a notebook's current-cell bar; `label` is its tooltip); `"separator"` — a full-width
+  rule above the first line: a thin tinted row with `label` in it (none above line 0);
+  `"box"` — the rule above (with the label), one below the last line and the bar. Default
+  colour: the theme's accent.
+- A rule is a row of its own between two lines — nothing can be typed there; on a line
+  with a pull-request review thread it is not shown. Rules between the same two lines (a
+  box's bottom and the next region's top) are drawn in the first one's colour. A rule
+  shares the rows below its line with your `annotate` notes (notes first).
+- Regions **follow edits**: lines inserted inside a region or at the end of its last line
+  join it; a region whose lines were all deleted goes.
+
+Both kinds of markers are removed by `clear_decorations(key)` too and when your plugin
+stops; a bad key, line or marker raises `TypeError` / `ValueError` (nothing changes). Why
+a column of its own and annotation rows: Scintilla's 32 gutter markers (and so full-width
+line backgrounds) are all in use by the editor — breakpoints, diagnostics, git, merge
+conflicts, review threads, folding.
+
+### Host services (API 1.3.0)
+
+Services plugins used to build themselves: writing (and inspecting) their settings, the
+clipboard, native file dialogs, a view's window and project, bringing a tab to the front, persistent storage, a backend's paths and large binary data
+from a page. A plugin that also runs on older editors checks `hasattr(ctx, "storage")` (or
+`api.VERSION`) first.
+
+**`api.Pending[T]`** — what the calls that finish later return (settings writes, file
+dialogs). The call itself never waits; take the result on the GUI thread with
+`pending.then(fn, on_error=None)` (failure without `on_error`: the Plugins log), await it in
+a coroutine (`path = await pending`), or ignore it. Also `done`, `result()` (`RuntimeError`
+before it is there) and `future()` (a `concurrent.futures.Future`). Callbacks never run
+after your plugin stopped.
+
+#### Writing your own settings
+
+`ctx.settings.set(key, value, *, scope="user")` and `ctx.settings.unset(key, *,
+scope="user")` write **your plugin's settings** — `key` is the full key
+(`"sql_client.connections"`, only `<your name>.<name>…` is allowed) or, without a dot, the
+short one as `get_own` takes it (`"connections"`) — into the user settings
+file or, with `scope="project"`, into the active project's `.untitled/project.json`
+(`"settings"`, created when missing):
+
+```python
+def remember(conn: dict) -> None:
+    conns = ctx.settings.get_own("connections", []) + [conn]
+    ctx.settings.set("sql_client.connections", conns).then(
+        lambda _: ctx.window and ctx.window.status_message("Connection saved"),
+        on_error=lambda e: ctx.window and ctx.window.show_error(f"Not saved: {e}"),
+    )
+```
+
+- The file is **edited in place** (`core/jsonc_edit`): comments, layout and every other
+  key stay; an existing value is replaced in every spelling (`"sql_client": {"x": …}` and
+  `"sql_client.x": …`), a new one goes into your namespace's object; long objects / lists
+  are written over several lines in the file's indentation. `unset` removes the member
+  with its trailing comment; your manifest's default applies again.
+- Written **in the background**, in order per file; then it takes effect like a save by
+  the user (`settings_changed` fires). When the `Pending` is done, `get` returns the new
+  value — unless a higher layer hides it (a project value hides a user one). A tab with
+  the file and unsaved changes gets the usual "changed on disk" question.
+- **At once** (nothing written): `ValueError` for a key outside your namespace or with
+  other characters than letters, digits, `_` and `-` between the dots, for
+  `scope="project"` without a project, for a value over 256 KB as JSON; `TypeError` for a
+  value that is not JSON data. **Later** (the `Pending` fails): a file that is not valid
+  JSONC right now (`JsoncError`; the file is left alone) or cannot be written (`OSError`).
+- Settings are for what the user chooses and may edit by hand; keep other data in
+  [storage](#storage), passwords in [secrets](#secrets-api-120). Declare your keys in
+  `contributes.settings` so the settings check knows them.
+
+#### Your settings layer by layer
+
+`ctx.settings.inspect(key) -> api.SettingLayers` shows one of your settings in each layer
+(`key` as for `set`: full or short; another namespace raises `ValueError`) — for a form
+that edits a list the user may keep in either file. `get` cannot tell: it returns the
+project's list alone when the project sets one, and an object merged over the layers.
+
+```python
+layers = ctx.settings.inspect("connections")
+# SettingLayers(key="sql_client.connections", value=[...], default=[], user=[...],
+#               project=[...], has_default=True, has_user=True, has_project=True)
+
+def save(entry: dict, scope: api.SettingScope) -> None:
+    layers = ctx.settings.inspect("connections")
+    mine = (layers.project if scope == "project" else layers.user) or []
+    others = [c for c in mine if c["name"] != entry["name"]]
+    ctx.settings.set("connections", [*others, entry], scope=scope)  # that file's list
+```
+
+- `default` (your `contributes.settings` default), `user` (the user settings file) and
+  `project` (the active window's `project.json`, `"settings"`) are **that layer's own
+  value** — an object is not merged with the layers below. `value` is what `get` returns.
+- `has_default` / `has_user` / `has_project`: whether the layer sets the key at all — a
+  key set to `null` in a file is `has_user=True, user=None`, a missing one `False, None`.
+  `source`: the highest layer that sets it (`"project"`, `"user"`, `"default"`) or None.
+- Instant (the loaded settings); after `set` the new value is there once its `Pending`
+  is done. The values are copies. Per-syntax sections are not layers here.
+
+#### The clipboard
+
+`ctx.clipboard` is the system clipboard as text — shared with the editor's copy / paste
+and other programs:
+
+```python
+@ctx.command("sql_client.copy_as_insert", title="SQL: Copy Rows as INSERT")
+def copy_as_insert(c: api.CommandContext) -> None:
+    ctx.clipboard.set_text(render_inserts(current_rows()))
+
+pasted = ctx.clipboard.get_text()  # None: no text there (empty, an image, files …)
+```
+
+- `set_text(text)` replaces what is there; `get_text() -> str | None`. GUI thread only
+  (`RuntimeError` elsewhere).
+- `TypeError` for a non-str, `ValueError` for more than `api.MAX_CLIPBOARD_BYTES` (16 MiB
+  as UTF-8). Another program may hold the clipboard for a moment after each change (a
+  clipboard history, WSLg's clipboard sync): both calls try again for up to a quarter of a
+  second, then raise `OSError` — report it, the user can try again.
+- On Windows the text is rendered into the clipboard at once (it outlives the editor and
+  no program waits for the editor to hand it over); elsewhere it may be gone when the
+  editor exits, as with any program's copy without a clipboard manager.
+
+#### File dialogs
+
+`window.save_file_dialog(*, title="Save As", default_path=None, filters=None)` and
+`window.open_file_dialog(*, title="Open", default_path=None, filters=None, multiple=False)`
+show the system's Save / Open dialog over `window` and return a `Pending` at once — the
+dialog opens after your code has returned to the editor, never inside your call:
+
+```python
+@ctx.command("cad.export_step", title="CAD: Export STEP…")
+def export_step(c: api.CommandContext) -> None:
+    assert c.window is not None
+    pending = c.window.save_file_dialog(
+        title="Export STEP", default_path="out/model.step",
+        filters=[("STEP", "*.step;*.stp"), ("All files", "*")],
+    )
+    pending.then(lambda path: path and backend.notify("export", {"path": backend.remote_path(path)}))
+```
+
+- The result: a `Path`, a `list[Path]` with `multiple=True`, or `None` (cancelled, or your
+  plugin stopped). The save dialog asks before replacing a file; writing it is up to you.
+- `default_path`: a file (its folder opens, its name is filled in) or a folder; relative to
+  the window's project folder (else the home folder) — also the start without one. In a
+  project inside WSL a Linux path (`/home/me/out`) is the distribution's.
+- `filters`: `(label, pattern)` pairs (`api.FileFilter`), a pattern `"*.a;*.b"` or a list;
+  the first is selected; none = every file. A save name typed without an extension gets
+  the chosen filter's when it has a single `*.<ext>` pattern.
+- Modal to the window — or to a plugin dialog open over it. Bad arguments raise
+  `TypeError` / `ValueError` at once.
+
+#### A view's window and project
+
+`view.window` (the `Window` the tab is in, None while it closes) and `view.project_root`
+(the folder of the tab's project — also for a tab of a project the window keeps ready
+in the background while it shows another) — e.g. a formatter that looks for its
+configuration, or `ctx.project_storage_for(view.project_root)`.
+
+#### Bringing a tab to the front
+
+`view.activate(*, focus=True) -> bool` selects the tab in its tab group and makes that
+group the active one — e.g. the console of the connection the user double-clicked in your
+tree view, an untitled tab as well as a file:
+
+```python
+def on_activate(item: api.TreeItem) -> None:
+    console = consoles.get(item.id)
+    if console is None or not console.activate():  # closed meanwhile: open a new one
+        consoles[item.id] = ctx.window.new_file(title=item.label, syntax="sql")
+```
+
+- `focus=True` (default) also raises the tab's window (restored when minimised) and puts
+  the keyboard focus into the tab; `focus=False` only shows it — the window is not brought
+  up and the focus stays where it was (a tree, a pane), unless it was in that window's
+  editor area.
+- False when the tab was closed, or it belongs to a project its window keeps ready in the
+  background while it shows another one (nothing changes then); True otherwise.
+
+#### Storage
+
+`ctx.storage` (global) and `ctx.project_storage` (the active window's project; None
+without one) — or `ctx.project_storage_for(root)` — are an `api.Storage`: small JSON values
+by key that survive restarts and plugin updates.
+
+```python
+recent = ctx.storage.get("recent", [])
+ctx.storage.set("recent", [path, *recent][:10])
+if ctx.project_storage is not None:
+    ctx.project_storage.set("last_connection", "prod")
+```
+
+- `get(key, default=None)` (a copy), `set(key, value)`, `delete(key) -> bool`, `keys()`.
+  Keys: 1 to 256 characters, no control characters; values: JSON data (`TypeError`
+  otherwise); the whole store at most `api.MAX_STORAGE_BYTES` (1 MiB) as JSON
+  (`ValueError`, nothing changes).
+- Read once, then kept in memory (instant on the GUI thread); changes are written in the
+  background, atomically, several in a row as one write; the editor waits for the last
+  ones when it exits.
+- Where: `<data folder>/plugin-storage/<plugin>.json`, a project's in
+  `<data folder>/sessions/<project>/plugin-storage/<plugin>.json` — never inside the
+  project. **Uninstalling** the plugin deletes them; disabling or updating does not.
+
+#### A backend's paths, a page's large data
+
+- `backend.local_path(remote) -> Path | None` and `backend.remote_path(local) -> str | None`
+  map paths between the editor and a [backend](plugin-backends.md#paths-api-130) running in
+  WSL or a Docker container (bind mounts) — no more guessing for tracebacks or "go to".
+- `surface.on_blob(fn(name, data: bytes))` receives `await u3k.postBlob(name, blob)` from a
+  page — up to `api.MAX_BLOB_BYTES` (64 MiB), sent in chunks over the bridge (no network,
+  the CSP stays). See [web views](#web-views-api-120) and
+  [webviews.md](webviews.md#the-bridge-datawebviewu3kjs).
+
+### File watching (API 1.3.0)
+
+`ctx.watch(paths_or_globs, fn, *, root=None, debounce_ms=200, recursive=True) ->
+Disposable` calls `fn(events)` on the GUI thread with what changed on disk — a list of
+`api.FileEvent(path, kind, dest)`, `kind` one of `"created"`, `"modified"`, `"deleted"`,
+`"moved"` (`dest`: the new path). A plugin that also runs on older editors checks
+`hasattr(ctx, "watch")` first.
+
+```python
+from pathlib import Path
+from untitled3000 import api
+
+
+def activate(ctx: api.PluginContext) -> None:
+    script: Path | None = None
+    watch: api.Disposable | None = None
+
+    def rebuild(events: list[api.FileEvent]) -> None:
+        ctx.log.info(f"{len(events)} change(s): {[e.path.name for e in events]}")
+        ...  # run the script again (off the GUI thread: ctx.run_async / a backend)
+
+    @ctx.command("cad.follow", title="CAD: Rebuild on Change")
+    def follow(c: api.CommandContext) -> None:
+        nonlocal script, watch
+        if c.view is None or c.view.path is None:
+            return
+        script = c.view.path
+        if watch is not None:
+            watch.dispose()
+        # the script itself + every module of the project (edited in another program)
+        watch = ctx.watch([script, "**/*.py"], rebuild, debounce_ms=300)
+```
+
+- **What is watched**: a `Path` (or a string without `* ? [ {`) is a file or a folder — a
+  file need not exist yet, a folder reports everything inside it (`recursive=False`: only
+  its direct entries). Other strings are globs (`*`, `**`, `?`, `[a-z]`, `{a,b}`): without
+  `/` they match file names in every folder below the root (`recursive=False`: only
+  directly in it), with `/` the path relative to the root (`src/*.py`: only `src`'s own
+  files, `src/**/*.py`: everything below). Relative paths and globs are relative to `root`
+  — default: the active window's project (`ValueError` when there is none); an absolute
+  glob is relative to its leading folders without glob characters.
+- **Batches**: changes are collected until none came for `debounce_ms` (0..10000; at the
+  latest `max(1 s, 4 * debounce_ms)` after the first) and **coalesced per path**: a file
+  created and deleted meanwhile is not reported, one deleted and created again (another
+  program's atomic save) is `"modified"`, a rename nothing else touched is one `"moved"`.
+  Never an empty call; at most 10 000 events per batch (the rest of a flood is dropped and
+  noted in the Plugins log). When the OS loses events you get `"modified"` for the folder
+  concerned: read it again.
+- **macOS**: FSEvents merges what happened to a path within a moment, so the kinds are
+  less exact there — a rename may arrive as `"deleted"` + `"created"` instead of
+  `"moved"`, a changed file (created not long before, or replaced by another program) as
+  `"created"` instead of `"modified"`, a
+  file created and deleted meanwhile as `"deleted"`. Treat the kinds alike when all you
+  need is "something changed" (a rebuild).
+- **Not reported**: the editor's own saves of a tab (listen to `file_saved` for those);
+  under the project root, what a glob matches in the project's excludes (`"exclude"` in
+  `project.json`, `.git`, `__pycache__`, tool caches — `.gitignore` does not count); the
+  editor's temporary files of an atomic save. Everything else is: other programs, your own
+  writes, the editor's file operations (new file, rename, delete in the Files pane).
+- **Cost**: the editor's file watcher does the work — files you name are watched like open
+  tabs, folders and globs share one OS watch per folder with the editor's own (the project
+  index). Watching starts a moment after the call (the paths are looked at off the GUI
+  thread). **Network shares and WSL** (`\\wsl.localhost\…`): files you name are polled
+  (`files.watch.poll_background_ms`, 5 s by default; the active tab's file every second);
+  folders and globs there are not watched at all (noted once in the Plugins log) — name the
+  files you need.
+- **Limits**: `api.MAX_WATCHES` (64) watches per plugin, 256 paths / globs per watch
+  (`ValueError`). `dispose()` stops a watch; all of them stop with the plugin. An exception
+  in `fn` goes to the Plugins log, the watch goes on.
+
+### Debug sessions (API 1.3.0)
+
+`ctx.debug` (`api.Debug`) runs a program under the editor's debugger and lets you look
+into it when it stops. A session you start is an **ordinary session** of the window: the
+Debug UI shows it (breakpoints in the gutter, stepping, Variables, Call Stack, the Debug
+Console), *Debug: Stop* ends it, `debug.save_before_start` saves modified tabs first. You
+see the user's sessions too. A plugin that also runs on older editors checks
+`hasattr(ctx, "debug")`.
+
+```python
+from untitled3000 import api
+
+
+def activate(ctx: api.PluginContext) -> None:
+    runtime = ctx.path / "runtime"  # cad_runner.py: defines show_object(), runs argv[1]
+
+    def shapes_at_stop(session: api.DebugSession, stop: api.StoppedEvent) -> None:
+        # evaluate in the stopped frame: the shapes shown so far, the frame's locals
+        session.evaluate(
+            "show_object.__globals__['shapes']", frame_id=stop.frame_id, context="clipboard"
+        ).then(lambda r: ctx.log.info(f"shapes: {r.value}"))
+        session.scopes(stop.frame_id).then(
+            lambda scopes: session.variables(scopes[0].variables_reference).then(
+                lambda vs: ctx.log.info(", ".join(f"{v.name}={v.value}" for v in vs))
+            )
+        )
+
+    @ctx.command("cad.debug", title="CAD: Debug Model")
+    def debug_model(c: api.CommandContext) -> None:
+        if c.view is None or c.view.path is None:
+            return
+        script = c.view.path
+
+        def started(session: api.DebugSession) -> None:
+            session.on_stopped(lambda stop: shapes_at_stop(session, stop))
+            session.on_ended(lambda: ctx.log.info(f"exit code {session.exit_code}"))
+
+        ctx.debug.start(
+            {"type": "python", "module": "cad_runner", "args": [str(script)],
+             "cwd": str(script.parent)},
+            name=f"CAD: {script.name}",
+            python_path=[runtime],
+        ).then(started, on_error=lambda e: c.window and c.window.show_error(str(e)))
+```
+
+- **`start(config, *, name=None, project_root=None, python_path=None) ->
+  Pending[DebugSession]`**: `config` is a `launch.json` configuration as a mapping (keys:
+  [debugger.md](debugger.md#launchjson) — `type` (default `"python"`), `program` |
+  `module`, `args`, `cwd`, `env` (`None` unsets), `python` (default: the project's
+  interpreter), `justMyCode`, `stopOnEntry`, debugpy's own keys such as `rules`, a
+  `"docker"` block …). `${workspaceFolder}`, `${file}` (the active tab's file) … work;
+  `${input:…}` raises `ValueError` — put the value in. `name`: the session's name
+  (default: the configuration's `"name"`, else `"<plugin>: debug"`). `project_root`: the
+  window showing that project (default: the active window).
+- **Your own code in the program** (`show_object()` for a CAD script, a test harness):
+  `python_path` puts absolute folders in front of the program's `PYTHONPATH` (the
+  configuration's `env` value, else the editor's). Run a runner module from there with
+  `"module"` and the script as an argument; the runner injects what the script expects
+  (e.g. into `builtins`) and runs it with `runpy.run_path(script, run_name="__main__")`.
+  The user's breakpoints in the script bind as usual; the runner's frames show in the
+  call stack (hide them with debugpy's `"rules": [{"path": "<runner folder>", "include":
+  false}]` if you like). The program does not need debugpy installed (the editor's copy is
+  used).
+- **The result** arrives once the session runs (or stopped on entry). It fails with
+  `api.DebugError` when a session already runs in that window (one per window — `stop()`
+  it, start the next from its `on_ended`), the interpreter is missing, the debugger could
+  not start. A configuration that is not JSON data or fails the debugger's checks raises
+  `TypeError` / `ValueError` at once.
+- **Following sessions**: `ctx.debug.sessions` (not ended, every window, oldest first),
+  `on_session_started(fn(session))` — called before the session can stop: register
+  `on_stopped` there to see its first stop — and `on_session_ended(fn(session))`.
+  `session.started_by` is the plugin that started it (None: the user), `session.config`
+  its configuration (the user's as written in `launch.json`).
+- **`DebugSession`**: `id`, `name`, `config`, `started_by`, `project_root`, `state`
+  (`"running"` — also while starting and in the moment between the program's exit and the
+  session's end —, `"stopped"`, `"ended"`), `exit_code`, `last_stop`. Callbacks on the GUI
+  thread, added to your subscriptions: `on_stopped(fn(StoppedEvent))` (also called for
+  the current stop when you register while stopped), `on_continued(fn())`,
+  `on_ended(fn())`. `stop()` ends it like *Debug: Stop*.
+- **`StoppedEvent(reason, thread_id, frame_id, frames)`**: `frames` are the top 20
+  `StackFrame(id, name, path, line)` (0-based `line`; `path` / `line` None when unknown),
+  `frame_id` the frame the stop is at — the top one with a source file, the one the editor
+  shows.
+- **Requests** return a `Pending` (`then` on the GUI thread, or `await` in a coroutine —
+  they may be called from there too): `stack_trace(thread_id=None) -> [StackFrame]` (all
+  frames), `evaluate(expression, *, frame_id=None, context="repl") -> EvalResult(value,
+  type, variables_reference)` (`frame_id=None`: the current stop's frame; `"repl"` runs
+  statements like the Debug Console, debugpy shortens long values except with
+  `"clipboard"`), `scopes(frame_id=None) -> [Scope(name, variables_reference)]` (Locals
+  first with debugpy), `variables(reference) -> [Variable(name, value, type,
+  variables_reference)]` (`variables_reference > 0`: it has children). Frame ids and
+  references are valid while the program stays stopped there. Failures — the
+  expression's error (`"name 'x' is not defined"`), a session that ended — are
+  `api.DebugError`.
+- **WSL and Docker**: the debugger runs the program with a Windows / local interpreter; a
+  project in WSL cannot be debugged in place (no WSL debug transport — the same as for
+  the user's sessions). A configuration with a `"docker"` block starts the container
+  under debugpy and attaches, as for the user ([docker](docker.md#debugging-in-a-container));
+  `python_path` is for local launches only (`ValueError` with `"docker"` or an `attach`)
+  — mount your runner into the container and set its `PYTHONPATH` in the compose file.
 
 ## Imports (v1)
 
@@ -1187,6 +2099,64 @@ untitled3000-plugins/
   operations are the pure `core/secrets_naming.py` (vectors `tests/vectors/secrets/`).
   `plugins.forget_secrets` and the question after `plugins.uninstall` use
   `secrets.forget` / `offer_forget_after_uninstall`.
+- Host services (API 1.3.0): `api/host.py` (`Pending`, `Storage`); the pure rules in
+  `core/plugin_host.py` (setting keys and the file edit, storage keys / format / limit,
+  dialog filters / start / extension; vectors `tests/vectors/plugin_host/`).
+  `ui/plugins/host_services.py`: `PendingResult` (a `concurrent.futures.Future`, callbacks
+  through the dispatcher, guarded, none after the plugin stopped), `write_setting`
+  (`PluginHost.settings_writer` = `services/settings_writer.SettingsWriter`: an asyncio lock
+  per file, I/O in the executor, the layer read back in the same worker and applied on the
+  GUI thread — see [settings-themes](settings-themes.md#editing-jsonc-files-in-place-corejsonc_editpy))
+  and `file_dialog` (`os.path.isdir` of the start in a worker, then
+  `dialogs.ask_file_paths` from the dispatcher; parent: a dialog open over the frame, else
+  the frame). `PluginHost.storages` = `services/plugin_storage.PluginStorages` (one
+  `PluginStore` per file, shared by every activation; read once, one writer job at a time
+  per store through `runtime.run_blocking`, atomic writes; `flush()` in
+  `PluginHost.shutdown`, `remove_plugin` from `remove_user_plugin`). `WxView.window` /
+  `project_root` look the editor up in every window's shown and warm workspaces.
+  Backend paths: `Launch.paths` (`core/plugin_backend.BackendPaths`) from each launch,
+  kept by `PluginBackend.paths` (env `"plugin"`: set when the handle is made). Blobs:
+  `ui/plugins/web._Base.on_blob` / `_blob_event` over `core/webview.BlobAssembler` (one per
+  page).
+- File watching (API 1.3.0): `api/watching.py`; the pure rules (targets, base folders,
+  matching, coalescing, debounce) in `core/plugin_watch.py`. `ui/plugins/watch.py`:
+  `PluginHost.watches` (`PluginWatches`, made with the first watch) on top of
+  `app.watcher` — named files through `watch_file` (their events arrive through
+  `Application._on_disk_event` → `PluginHost.disk_event`), folders / globs through
+  `watch_tree(base, …, moves=True)` with the `Matcher` as the `ignore` predicate (runs on
+  watchdog's thread); `moves=True` also makes the tree report renames (`Moved`) and
+  replacements precisely. Setup (`stat`, `watch_tree`) runs in the executor. Each watch
+  coalesces into an `EventBatch` and drops the editor's own saves with
+  `FileWatcher.is_own_write` when the batch goes out.
+- Debug sessions (API 1.3.0): `api/debug.py`; the pure rules (configuration, `python_path`,
+  states, the stop's frame) in `core/plugin_debug.py`. `ui/plugins/debug.py`:
+  `PluginHost.debug` (`PluginDebug`, made on the first `ctx.debug`) is one of every
+  window's `DebugBridge.listeners` (called after the bridge handled a manager event;
+  `None` when the window closes) and keeps a `_Record` per session (id `"<window>:<session
+  id>"`) with a `_Session` handle per plugin; a stop fetches 20 frames once when some
+  plugin holds a handle. `start` checks the configuration, then
+  `DebugBridge.start_config` runs it like a picked one; the bridge's next `initializing`
+  session is the plugin's. Requests go to the window's `DebugManager` with the session id
+  (`PendingResult` from `host_services.py`).
+- Tree views (API 1.3.0): `ui/plugins/trees.py` — `TreeViews` (`PluginUI.trees`, made on
+  first use) holds a `PluginTreeView` per `<plugin>.<id>` (the `api.TreeView`), which owns
+  the pure `core/tree_view.TreeModel` (loaded levels per parent id, one generation per
+  load, stale levels after a refresh; shared by every window) and calls the provider: a
+  list arrives at once, an awaitable runs through `run_async`; arrivals reach the windows
+  through `dispatcher.post_latest` (never inside the call that asked). Each window has a
+  `TreePanel` (an AUI pane `plugin.<key>` added with `frame.ext.add_pane`, like a web pane:
+  a `wx.TreeCtrl` + optional `wx.SearchCtrl` + a message line) that merges an arrived level
+  into the shown rows with `core/tree_view.reconcile` (longest common subsequence of ids
+  stays, O(n log n)) and keeps its own `TreeState` (expanded / collapsed ids, selection,
+  first visible row). The states of a window are `PluginUI.tree_states[id(frame)]` while
+  the view is not live there, saved in the session as `misc.tree_views`
+  (`PluginUI.tree_session` / `restore_tree_session`). Icons: `ui/tree_icons.py` (SVG
+  drawings → `wx.BitmapBundle.FromSVG`, a dark and a light set, `TreeCtrl.SetImages`).
+  `PluginHost.declared_panes` lists declared tree views with the web panes (View menu,
+  `restore_declared_panes`); `PluginUI.toggle_pane` / `pane_titles` serve
+  `plugins.toggle_pane` for both kinds; `PluginHost.tree_menu` collects the
+  `contributes.menus` entries of `"tree/<key>"`. The web surfaces' visibility handlers are
+  the shared base `ui/plugins/web.Visibility`.
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.

@@ -1140,7 +1140,14 @@ def previews_arguments(inp: dict[str, Any]) -> Any:
     from untitled3000.core import previews
 
     check = inp["check"]
-    if check not in ("valid_provider_id", "check_debounce", "check_placement", "check_mode"):
+    if check not in (
+        "valid_provider_id",
+        "check_debounce",
+        "check_placement",
+        "check_mode",
+        "check_layout",
+        "valid_provider_key",
+    ):
         raise AssertionError(f"unknown check {check}")
     try:
         return getattr(previews, check)(inp["value"])
@@ -1148,6 +1155,33 @@ def previews_arguments(inp: dict[str, Any]) -> Any:
         return {"error": "type"}
     except ValueError:
         return {"error": "value"}
+
+
+def previews_layout_info(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.previews import layout_info
+
+    state = _preview_state(inp["state"])
+    return layout_info(state, inp["mode"], inp["default"], only=inp["only"])
+
+
+def previews_content(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import previews
+
+    op = inp["op"]
+    if op == "check":
+        try:
+            previews.check_content(inp["value"])
+        except TypeError:
+            return {"error": "type"}
+        except ValueError:
+            return {"error": "value"}
+        return True
+    limit = inp["limit"] if inp["limit"] is not None else previews.CONTENT_SCAN_BYTES
+    head = previews.head_text(inp["text"].encode("utf-8"), limit)
+    if op == "head":
+        return head
+    pattern = previews.check_content(inp["pattern"])
+    return previews.content_matches(pattern, head)
 
 
 # ------------------------------------------------------------------------------ webview
@@ -1487,6 +1521,226 @@ def secrets_index(inp: dict[str, Any]) -> Any:
     return sn.dump_index(index)
 
 
+# ------------------------------------------------------------------------------ plugin_host
+
+
+def plugin_host_setting_key(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_host import SettingKeyError, setting_path
+
+    try:
+        return {"path": setting_path(inp["plugin"], inp["key"])}
+    except TypeError:
+        return {"error": "not_a_string"}
+    except SettingKeyError as e:
+        return {"error": e.code}
+
+
+def plugin_host_setting_edit(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.jsonc import JsoncError
+    from untitled3000.core.plugin_host import edit_setting
+
+    try:
+        text = edit_setting(
+            inp["text"], inp["path"], inp["value"], scope=inp["scope"], remove=inp["remove"]
+        )
+    except JsoncError:
+        return {"error": "not_jsonc"}
+    return {"text": text}
+
+
+def plugin_host_storage(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import plugin_host as ph
+
+    op, arg = inp["op"], inp["arg"]
+    try:
+        if op == "key":
+            return {"key": ph.check_storage_key(arg)}
+        if op == "encode":
+            return {"text": ph.encode_store(arg).decode("utf-8")}
+        return {"items": ph.decode_store(arg.encode("utf-8") if arg is not None else None)}
+    except TypeError:
+        return {"error": "type"}
+    except ValueError:
+        return {"error": "value"}
+
+
+def plugin_host_file_dialog(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import plugin_host as ph
+
+    if inp["op"] == "filters":
+        try:
+            return {"wildcard": ph.file_wildcard(ph.check_filters(inp["filters"]))}
+        except TypeError:
+            return {"error": "type"}
+        except ValueError:
+            return {"error": "value"}
+    if inp["op"] == "extension":
+        return ph.with_extension(inp["name"], inp["globs"])
+    w = inp["windows"]
+    target = ph.dialog_target(inp["default_path"], inp["project_root"], home=inp["home"], windows=w)
+    start = ph.split_target(target, is_dir=inp["is_dir"], windows=w)
+    return {"target": target, "start": list(start)}
+
+
+def webview_blob(inp: dict[str, Any]) -> Any:
+    import base64
+
+    from untitled3000.core.webview import BlobAssembler, WebMessageError
+
+    assembler = BlobAssembler()
+    out: list[Any] = []
+    for chunk in inp["chunks"]:
+        try:
+            got = assembler.feed(chunk)
+        except WebMessageError as e:
+            out.append({"error": e.code})
+            continue
+        out.append(
+            None if got is None else {"name": got[0], "base64": base64.b64encode(got[1]).decode()}
+        )
+    return out
+
+
+# ------------------------------------------------------------------------------ plugin_marks
+
+
+def _pm_error(e: Exception) -> dict[str, str]:
+    return {"error": "type" if isinstance(e, TypeError) else "value"}
+
+
+def plugin_marks_check(inp: dict[str, Any]) -> Any:
+    import dataclasses
+
+    from untitled3000.core import plugin_marks as pm
+
+    kind, a = inp["kind"], inp["args"]
+    try:
+        if kind == "name":
+            return pm.check_collection_name(a["name"])
+        if kind == "color":
+            return pm.check_color(a["color"])
+        if kind == "diagnostic":
+            region = tuple(a["region"]) if a.get("region") is not None else None
+            out = pm.check_diagnostic(
+                a["message"],
+                a.get("severity", "error"),
+                region,  # pyright: ignore[reportArgumentType]
+                a.get("line"),
+                a.get("source"),
+                a.get("code"),
+            )
+        elif kind == "margin":
+            out = pm.check_margin_marker(
+                a.get("text"),
+                a.get("icon"),
+                a.get("color"),
+                a.get("tooltip"),
+                a.get("command"),
+                a.get("args"),
+            )
+        else:
+            out = pm.check_region_marker(
+                a["start_line"],
+                a["end_line"],
+                a.get("style", "band"),
+                a.get("color"),
+                a.get("label"),
+            )
+    except (TypeError, ValueError) as e:
+        return _pm_error(e)
+    d = dataclasses.asdict(out)
+    return {k: list(v) if isinstance(v, tuple) else v for k, v in d.items()}
+
+
+def plugin_marks_spans(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import DiagItem, diagnostic_spans
+
+    items = [
+        DiagItem(
+            "m", 1, tuple(it["region"]) if it.get("region") is not None else None, it.get("line")
+        )
+        for it in inp["items"]
+    ]
+    try:
+        return [list(s) for s in diagnostic_spans(inp["text"], items)]
+    except ValueError as e:
+        return _pm_error(e)
+
+
+def _pm_edit(e: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import LineEdit
+
+    return LineEdit(e["kind"], e["line"], e["col"], e["lines"])
+
+
+def plugin_marks_shift_line(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import shift_line
+
+    return [shift_line(m, _pm_edit(inp["edit"])) for m in inp["lines"]]
+
+
+def plugin_marks_shift_region(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import shift_region
+
+    out = shift_region(inp["start"], inp["end"], _pm_edit(inp["edit"]))
+    return list(out) if out is not None else None
+
+
+def _pm_regions(rows: list[dict[str, Any]]) -> dict[str, list[Any]]:
+    from untitled3000.core.plugin_marks import RegionMark
+
+    out: dict[str, list[Any]] = {}
+    for r in rows:
+        out.setdefault(r["owner"], []).append(
+            RegionMark(r["start"], r["end"], r["style"], r.get("color"), r.get("label"))
+        )
+    return out
+
+
+def plugin_backend_paths(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import BackendPaths
+
+    spec = inp["paths"]
+    paths = BackendPaths(
+        spec["kind"],
+        cwd=spec.get("cwd"),
+        windows=spec.get("windows", False),
+        distro=spec.get("distro"),
+        mounts=tuple((a, b) for a, b in spec.get("mounts", [])),
+    )
+    if inp["direction"] == "to_local":
+        return paths.to_local(inp["path"])
+    return paths.to_remote(inp["path"])
+
+
+def plugin_marks_cells(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import MarginMark, margin_cells
+
+    marks: dict[str, dict[int, MarginMark]] = {}
+    for m in inp["marks"]:
+        marks.setdefault(m["owner"], {})[m["line"]] = MarginMark(
+            m["text"], m.get("color"), m.get("tooltip")
+        )
+    cells = margin_cells(marks, _pm_regions(inp["regions"]), order=inp["order"])
+    return [
+        {
+            "line": line,
+            "text": c.text,
+            "color": c.marks[0].color if c.marks else None,
+            "band": c.band,
+            "tooltip": c.tooltip,
+        }
+        for line, c in cells.items()
+    ]
+
+
+def plugin_marks_rules(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_marks import separator_rows
+
+    rows = separator_rows(_pm_regions(inp["regions"]), order=inp["order"])
+    return [[line, r.label, r.color] for line, rs in rows.items() for r in rs]
+
+
 ADAPTERS: dict[str, Adapter] = {
     "plugin_backend/transport": plugin_backend_transport,
     "plugin_backend/copy": plugin_backend_copy,
@@ -1494,6 +1748,11 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_backend/argv": plugin_backend_argv,
     "plugin_backend/check": plugin_backend_check,
     "plugin_backend/project_python": plugin_backend_project_python,
+    "plugin_backend/paths": plugin_backend_paths,
+    "plugin_host/setting_key": plugin_host_setting_key,
+    "plugin_host/setting_edit": plugin_host_setting_edit,
+    "plugin_host/storage": plugin_host_storage,
+    "plugin_host/file_dialog": plugin_host_file_dialog,
     "jsonrpc/frames": jsonrpc_frames,
     "jsonrpc/session": jsonrpc_session,
     "patch_lines/map": patch_lines_map,
@@ -1584,6 +1843,8 @@ ADAPTERS: dict[str, Adapter] = {
     "previews/sash": previews_sash,
     "previews/choose": previews_choose,
     "previews/arguments": previews_arguments,
+    "previews/layout_info": previews_layout_info,
+    "previews/content": previews_content,
     "webview/asset_path": _webview_call("asset_path"),
     "webview/entry_path": _webview_call("entry_path"),
     "webview/uri_path": _webview_call("uri_path"),
@@ -1597,6 +1858,7 @@ ADAPTERS: dict[str, Adapter] = {
     "webview/page_message": webview_page_message,
     "webview/encode_json": webview_encode_json,
     "webview/editor_keys": webview_editor_keys,
+    "webview/blob": webview_blob,
     "pane_layout/parts": pane_layout_parts,
     "pane_layout/with_parts": pane_layout_with_parts,
     "pane_layout/shown": pane_layout_shown,
@@ -1607,6 +1869,12 @@ ADAPTERS: dict[str, Adapter] = {
     "secrets/naming": secrets_naming,
     "secrets/value": secrets_value,
     "secrets/index": secrets_index,
+    "plugin_marks/check": plugin_marks_check,
+    "plugin_marks/spans": plugin_marks_spans,
+    "plugin_marks/shift_line": plugin_marks_shift_line,
+    "plugin_marks/shift_region": plugin_marks_shift_region,
+    "plugin_marks/cells": plugin_marks_cells,
+    "plugin_marks/rules": plugin_marks_rules,
 }
 
 

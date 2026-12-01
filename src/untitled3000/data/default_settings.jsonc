@@ -114,7 +114,7 @@
     "enabled": true, // use language servers (diagnostics, completion, hover, go to definition, rename, formatting …) for the languages they handle
     "change_debounce_ms": 100, // edits are sent to the servers after this pause in typing (and always right before a completion, hover … request)
     "request_timeout_s": 10, // stop waiting for a language server's answer after this many seconds
-    "auto_complete": true, // completions pop up while you type an identifier or after a trigger character such as "."; false = only with Ctrl+Space
+    "auto_complete": true, // completions pop up while you type an identifier or after a trigger character such as "."; false = not while you type an identifier (a trigger character such as "." still opens it; Ctrl+Space always)
     "hover_delay_ms": 500, // show type / documentation when the mouse rests over code this long (0 = never; Ctrl+K Ctrl+I shows it at the caret)
     // --- language servers ---
     "servers": {

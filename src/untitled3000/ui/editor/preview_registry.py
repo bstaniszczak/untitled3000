@@ -4,9 +4,15 @@
 preview (:class:`MarkdownProvider`) first, then the plugins' (``ctx.preview_provider``,
 ``ui/plugins/previews.py``) — and every tab's preview controller
 (``ui/editor/previews.PagePreview``), so a provider that comes or goes reaches the open tabs
-at once. A provider makes one :class:`PreviewContent` per tab, the first time the preview
-of that tab is shown; the controller owns the split, the bar, the commands and the per-tab
-memory and drives the content through the small interface below (no-ops by default).
+at once. A provider may also ask for something in the tab's text (a *content condition*,
+API 1.3.0: :attr:`PreviewProvider.conditional`, :meth:`PreviewProvider.accepts`); the tab's
+controller asks, keeps the answer and asks again after edits and saves. A provider may
+open files as a **preview only** (API 1.3.0, :attr:`PreviewProvider.only`): such a tab has
+no text in its editor (:meth:`PreviewRegistry.preview_only_for` decides before the file is
+read). A provider makes
+one :class:`PreviewContent` per tab, the first time the preview of that tab is shown; the
+controller owns the split, the bar, the commands and the per-tab memory and drives the
+content through the small interface below (no-ops by default).
 
 No wx here (the Markdown content imports its widget when it is created), so the
 bookkeeping is tested without windows.
@@ -62,6 +68,12 @@ class PreviewContent:
     def saved(self) -> None:
         """The tab's file was saved."""
 
+    def layout_changed(self, info: dict[str, Any]) -> None:
+        """The tab's layout changed (``PagePreview.info()``, API 1.3.0)."""
+
+    def file_changed(self) -> None:
+        """A preview-only tab's file changed on disk (API 1.3.0)."""
+
     def apply_theme(self, theme: Theme) -> None:
         """The editor theme (or the fonts) changed."""
 
@@ -101,8 +113,10 @@ class PreviewProvider:
         placement: Placement = "side",
         mode: Mode = "toggle",
         plugin: str = "",
+        only: Selector | None = None,
     ) -> None:
         self.key = key
+        self.only = only  # files opened as a preview only (API 1.3.0)
         self.title = title
         self.selector = selector
         self.placement: Placement = placement
@@ -127,11 +141,39 @@ class PreviewProvider:
         """The editor's share of a new split."""
         return 0.5 if self.placement == "side" else 0.6
 
+    @property
+    def conditional(self) -> bool:
+        """The provider also looks at the text (:meth:`accepts`)."""
+        return False
+
+    def accepts(self, page: Any) -> bool:
+        """The content condition for ``page`` (an ``EditorPage`` the selectors match),
+        on the GUI thread; only called when :attr:`conditional`."""
+        return True
+
     def matches(self, *, syntax: str, path: Path | None, root: Path | None) -> bool:
+        """The selectors match a tab — also a preview-only file opened as text; a provider
+        with preview-only globs and no selectors of its own applies to those files only."""
+        if self.opens(path, root):
+            return True
+        if self.only is not None and self.selector == Selector():
+            return False
         return selector_matches(
             self.selector,
             syntax=syntax,
             path=str(path) if path is not None else None,
+            root=str(root) if root is not None else None,
+            case_sensitive=os.name != "nt",
+        )
+
+    def opens(self, path: Path | None, root: Path | None) -> bool:
+        """``path`` is one of the files this provider opens as a preview only."""
+        if self.only is None or path is None:
+            return False
+        return selector_matches(
+            self.only,
+            syntax="",
+            path=str(path),
             root=str(root) if root is not None else None,
             case_sensitive=os.name != "nt",
         )
@@ -230,22 +272,45 @@ class PreviewRegistry:
     def get(self, key: str | None) -> PreviewProvider | None:
         return next((p for p in self.providers if p.key == key and p.alive), None)
 
+    def preview_only_for(self, path: Path, root: Path | None) -> str | None:
+        """The key of the live provider that opens ``path`` as a preview only (the first
+        in *Choose Preview* order), or None: open it as text."""
+        found = [p for p in self.providers if p.alive and p.opens(path, root)]
+        order = order_providers([Candidate(p.key, p.plugin, p.seq) for p in found])
+        return order[0] if order else None
+
     def matching(
-        self, *, syntax: str, path: Path | None, root: Path | None
+        self,
+        *,
+        syntax: str,
+        path: Path | None,
+        root: Path | None,
+        accept: Callable[[PreviewProvider], bool] | None = None,
     ) -> list[PreviewProvider]:
         """The live providers for a tab, in the order of *Choose Preview* (built-in first,
-        then by plugin name, then registration)."""
+        then by plugin name, then registration); ``accept``: the tab's content conditions
+        (asked only for providers the selectors match)."""
         found = [
-            p for p in self.providers if p.alive and p.matches(syntax=syntax, path=path, root=root)
+            p
+            for p in self.providers
+            if p.alive
+            and p.matches(syntax=syntax, path=path, root=root)
+            and (accept is None or accept(p))
         ]
         order = order_providers([Candidate(p.key, p.plugin, p.seq) for p in found])
         by_key = {p.key: p for p in found}
         return [by_key[k] for k in order]
 
     def choose(
-        self, *, syntax: str, path: Path | None, root: Path | None, remembered: str | None
+        self,
+        *,
+        syntax: str,
+        path: Path | None,
+        root: Path | None,
+        remembered: str | None,
+        accept: Callable[[PreviewProvider], bool] | None = None,
     ) -> PreviewProvider | None:
-        found = self.matching(syntax=syntax, path=path, root=root)
+        found = self.matching(syntax=syntax, path=path, root=root, accept=accept)
         key = choose_provider([Candidate(p.key, p.plugin, p.seq) for p in found], remembered)
         return next((p for p in found if p.key == key), None)
 

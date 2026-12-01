@@ -59,6 +59,7 @@ from untitled3000.core.plugin_backend import (
     READY,
     SHUTDOWN,
     STOP_GRACE_S,
+    BackendPaths,
     BackendRequest,
     after_crash,
     project_python,
@@ -90,12 +91,14 @@ class StartError(Exception):
 @dataclass(frozen=True, slots=True)
 class Launch:
     """What runs a backend: ``argv`` (``env``: the complete environment, None = the
-    editor's), ``cwd``; ``where``: a short description for the log ("python 3.12 …")."""
+    editor's), ``cwd``; ``where``: a short description for the log ("python 3.12 …");
+    ``paths``: how the backend's paths map to the editor's (None: the same file system)."""
 
     argv: tuple[str, ...]
     cwd: str | None = None
     env: Mapping[str, str] | None = None
     where: str = ""
+    paths: BackendPaths | None = None
 
 
 type Resolve = Callable[[], Awaitable[Launch]]
@@ -134,8 +137,10 @@ class PluginBackend(Backend):
         track: Callable[[Disposable], Disposable] | None = None,
         clock: Callable[[], float] = time.monotonic,
         grace: float = STOP_GRACE_S,
+        paths: BackendPaths | None = None,
     ) -> None:
         self.key = key
+        self.paths = paths  # API 1.3: known now (env "plugin") or once it starts
         self.spec = request
         self._resolve = resolve
         self._runtime = runtime
@@ -237,6 +242,22 @@ class PluginBackend(Backend):
         else:
             await asyncio.wrap_future(self._runtime.submit(coro))
 
+    # -- API 1.3: paths
+    def local_path(self, remote: str) -> Path | None:
+        if not isinstance(remote, str):
+            raise TypeError(f"remote must be a str, not {type(remote).__name__}")
+        paths = self.paths
+        if paths is None:
+            return None
+        local = paths.to_local(remote)
+        return Path(local) if local is not None else None
+
+    def remote_path(self, local: Path | str) -> str | None:
+        if not isinstance(local, str | os.PathLike):
+            raise TypeError(f"local must be a Path, not {type(local).__name__}")
+        paths = self.paths
+        return paths.to_remote(os.fspath(local)) if paths is not None else None
+
     # == editor side ==========================================================================
     def close(self) -> concurrent.futures.Future[None] | None:
         """The plugin stopped: no more callbacks, requests fail, the process is stopped
@@ -325,6 +346,8 @@ class PluginBackend(Backend):
         except Exception as e:
             log.debug("resolving backend %s failed", self.key, exc_info=True)
             raise self._start_failed(f"{type(e).__name__}: {e}") from None
+        if launch.paths is not None:
+            self.paths = launch.paths
         try:
             proc = await process.spawn(
                 launch.argv, cwd=launch.cwd, env=launch.env, stdin=True, stdout=True, stderr=True
@@ -686,7 +709,13 @@ def local_launch(
         cwd=str(cwd) if cwd is not None else None,
         env=backend_environ(python, base_env),
         where=python,
+        paths=local_paths(cwd),
     )
+
+
+def local_paths(cwd: Path | None) -> BackendPaths:
+    """A backend on this machine: the editor's paths (relative ones: against ``cwd``)."""
+    return BackendPaths("local", cwd=str(cwd) if cwd is not None else None, windows=IS_WINDOWS)
 
 
 def project_interpreter(

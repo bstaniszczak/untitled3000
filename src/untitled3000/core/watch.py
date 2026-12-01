@@ -57,6 +57,19 @@ deleted entry was a directory) and :class:`Rescan` when events were lost (buffer
 consumer must rescan that subtree. **Remote trees are not watched** (``backend == "none"``):
 recursive polling of a share is expensive and still unreliable; the editor relies on the manual
 ``sidebar.refresh_folder`` / ``project.refresh`` commands and on polling of open files instead.
+A rename inside the tree arrives as ``Deleted`` + ``Created`` — or, for a tree watched with
+``moves=True`` (the plugins' watches), as one :class:`Moved` when nothing else happened to
+either path in the same debounce window; such a tree also reports a file that was replaced
+within the window (deleted + created, an atomic save) as ``Changed`` and drops one that came
+and went — except on macOS, where FSEvents merges a path's flags (a file created a moment
+before the window still says "created"), so the order of the kinds tells nothing: there a
+replaced file is ``Created`` and a vanished one ``Deleted`` as for other trees, and a rename
+FSEvents does not pair arrives as ``Deleted`` + ``Created``. ``recursive=False`` watches the
+root's direct entries only.
+
+:meth:`FileWatcher.is_own_write` tells a tree consumer whether a file's state is one the
+editor wrote itself (a save of a watched file, or one still being written) — tree events
+are not filtered for own writes on their own.
 """
 
 from __future__ import annotations
@@ -68,6 +81,7 @@ import fnmatch
 import logging
 import os
 import stat as stat_mod
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -83,6 +97,11 @@ from untitled3000.core.async_bridge import AsyncRuntime
 from untitled3000.core.paths import PathClass, classify_path, normalize_path, path_key
 
 log = logging.getLogger(__name__)
+
+# Whether a path's first event kind in a window says if it existed before: not with FSEvents,
+# which merges the flags of everything that happened to the path lately (watchdog then
+# reports "created" for a file that was there before the window).
+ORDERED_KINDS = sys.platform != "darwin"
 
 
 # --- events -----------------------------------------------------------------------------------
@@ -110,6 +129,18 @@ class Deleted:
 
 
 @dataclass(frozen=True, slots=True)
+class Moved:
+    """Tree watches with ``moves=True`` only: ``path`` was renamed / moved to ``dest`` inside
+    the tree (``mtime_ns`` / ``size``: ``dest``'s state)."""
+
+    path: Path
+    dest: Path
+    mtime_ns: int
+    size: int
+    is_dir: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Rescan:
     """Tree watches only: events under ``path`` were lost — rescan that subtree."""
 
@@ -117,7 +148,7 @@ class Rescan:
 
 
 type WatchEvent = Changed | Created | Deleted
-type TreeEvent = Changed | Created | Deleted | Rescan
+type TreeEvent = Changed | Created | Deleted | Moved | Rescan
 type Sink = Callable[[WatchEvent], None]
 type TreeSink = Callable[[TreeEvent], None]
 type Backend = Literal["native", "polling"]
@@ -171,6 +202,7 @@ class _FileWatch:
     known: _Stat | None = None
     baseline: bool = False  # ``known`` is valid
     writes: int = 0  # pending own writes (begin_write without expect_write yet)
+    own: _Stat | None = None  # the state our last own write left (is_own_write)
     held: bool = False  # an event arrived during an own write: re-verify afterwards
     removed: bool = False
     unreachable: bool = False
@@ -222,10 +254,19 @@ class TreeWatch:
     """Handle returned by :meth:`FileWatcher.watch_tree`."""
 
     def __init__(
-        self, watcher: FileWatcher, root: Path, sink: TreeSink, ignore: IgnorePredicate | None
+        self,
+        watcher: FileWatcher,
+        root: Path,
+        sink: TreeSink,
+        ignore: IgnorePredicate | None,
+        *,
+        moves: bool = False,
+        recursive: bool = True,
     ) -> None:
         self.root = root
         self.backend: TreeBackend = "none"
+        self.moves = moves
+        self.recursive = recursive
         self._watcher = watcher
         self._sink = sink
         self._ignore = ignore
@@ -233,6 +274,7 @@ class TreeWatch:
         self._native: tuple[ObservedWatch, FileSystemEventHandler] | None = None
         # loop-thread only: key -> (path, kinds, is_dir hint)
         self._pending: dict[str, tuple[Path, set[str], bool]] = {}
+        self._moves: list[tuple[Path, Path, bool]] = []  # moves=True: (src, dest, is_dir)
         self._timer: asyncio.TimerHandle | None = None
 
     def close(self) -> None:
@@ -264,22 +306,35 @@ class _TreeHandler(FileSystemEventHandler):
         ignore = self._tree._ignore
         if et == "moved":
             dest = _decode(event.dest_path)
+            if self._tree.moves and src and dest:
+                src_ok = not self._ignored(src, ignore)
+                dest_ok = not self._ignored(dest, ignore)
+                if src_ok and dest_ok:
+                    self._w.call_in_loop(
+                        self._w._on_tree_move, self._tree, Path(src), Path(dest), event.is_directory
+                    )
+                    return
+                src = src if src_ok else ""
+                dest = dest if dest_ok else ""
             self._forward(src, "deleted", event.is_directory, ignore)
             self._forward(dest, "created", event.is_directory, ignore)
         else:
             self._forward(src, et, event.is_directory, ignore)
 
+    @staticmethod
+    def _ignored(p: str, ignore: IgnorePredicate | None) -> bool:
+        if ignore is None:
+            return False
+        try:
+            return bool(ignore(Path(p)))
+        except Exception:
+            log.exception("tree ignore predicate failed for %s", p)
+            return False
+
     def _forward(self, p: str, kind: str, is_dir: bool, ignore: IgnorePredicate | None) -> None:
-        if not p:
+        if not p or self._ignored(p, ignore):
             return
-        path = Path(p)
-        if ignore is not None:
-            try:
-                if ignore(path):
-                    return
-            except Exception:
-                log.exception("tree ignore predicate failed for %s", p)
-        self._w.call_in_loop(self._w._on_tree_event, self._tree, path, kind, is_dir)
+        self._w.call_in_loop(self._w._on_tree_event, self._tree, Path(p), kind, is_dir)
 
 
 # --- the facade -------------------------------------------------------------------------------
@@ -476,6 +531,16 @@ class FileWatcher:
         """Record the disk state the buffer now reflects (after a load or reload)."""
         self._end_write(path, _Stat(mtime_ns, size), ending=False)
 
+    def is_own_write(self, path: str | os.PathLike[str], mtime_ns: int, size: int) -> bool:
+        """Whether ``path`` in the state ``(mtime_ns, size)`` is the editor's own doing: a
+        watched file the editor is writing right now, or the state its last own write
+        (:meth:`expect_write`) left. For tree consumers, whose events are not filtered."""
+        with self._lock:
+            fw = self._files.get(path_key(path))
+            if fw is None:
+                return False
+            return fw.writes > 0 or (fw.own is not None and fw.own.same(_Stat(mtime_ns, size)))
+
     @contextlib.contextmanager
     def writing(self, path: str | os.PathLike[str]) -> Iterator[None]:
         """``begin_write`` → body → ``stat`` → ``expect_write`` (``cancel_write`` on error).
@@ -510,6 +575,8 @@ class FileWatcher:
                 return
             if new is not None:
                 fw.known, fw.baseline = new, True
+                if ending:
+                    fw.own = new
             if ending and fw.writes > 0:
                 fw.writes -= 1
             if fw.writes == 0 and (fw.held or recheck):
@@ -528,22 +595,27 @@ class FileWatcher:
         sink: TreeSink,
         *,
         ignore: IgnorePredicate | None = None,
+        moves: bool = False,
+        recursive: bool = True,
     ) -> TreeWatch:
         """Watch a directory tree recursively (native backend only, see module docstring).
 
         ``ignore(path)`` (absolute path) returning True drops events for that path; it runs on
         watchdog's thread. Check ``handle.backend``: ``"none"`` means not watched (remote root,
         ``force_polling``, or the native watch could not be created) — use manual refresh.
+        ``moves``: report renames inside the tree as :class:`Moved` (see the module
+        docstring). ``recursive=False``: the root's direct entries only. Trees with the same
+        root and ``recursive`` share one OS watch (watchdog merges them).
         """
         p = normalize_path(root)
-        tree = TreeWatch(self, p, sink, ignore)
+        tree = TreeWatch(self, p, sink, ignore, moves=moves, recursive=recursive)
         with self._lock:
             self._check_open()
             self._trees.add(tree)
             if self.choose_backend(p) == "native":
                 handler = _TreeHandler(self, tree)
                 try:
-                    watch = self._ensure_observer().schedule(handler, str(p), recursive=True)
+                    watch = self._ensure_observer().schedule(handler, str(p), recursive=recursive)
                 except Exception as e:
                     log.warning("cannot watch tree %s natively: %s", p, e)
                 else:
@@ -566,6 +638,7 @@ class FileWatcher:
                 tree._timer.cancel()
                 tree._timer = None
             tree._pending.clear()
+            tree._moves.clear()
 
         self.call_in_loop(cancel)
 
@@ -893,14 +966,30 @@ class FileWatcher:
     def _on_tree_event(self, tree: TreeWatch, path: Path, kind: str, is_dir: bool) -> None:
         if tree.closed:
             return
+        self._add_pending(tree, path, kind, is_dir)
+        self._arm_tree(tree)
+
+    @staticmethod
+    def _add_pending(tree: TreeWatch, path: Path, kind: str, is_dir: bool) -> None:
         key = path_key(path)
         entry = tree._pending.get(key)
         if entry is None:
-            tree._pending[key] = (path, {kind}, is_dir)
+            # moves=True: "^" marks a path that existed when the window began
+            exact = tree.moves and ORDERED_KINDS
+            kinds = {kind, "^"} if exact and kind != "created" else {kind}
+            tree._pending[key] = (path, kinds, is_dir)
         else:
             entry[1].add(kind)
             if is_dir and not entry[2]:
                 tree._pending[key] = (entry[0], entry[1], True)
+
+    def _on_tree_move(self, tree: TreeWatch, src: Path, dest: Path, is_dir: bool) -> None:
+        if tree.closed:
+            return
+        tree._moves.append((src, dest, is_dir))
+        self._arm_tree(tree)
+
+    def _arm_tree(self, tree: TreeWatch) -> None:
         if tree._timer is None:
             tree._timer = self._loop.call_later(self.debounce_s, self._flush_tree_soon, tree)
 
@@ -908,24 +997,55 @@ class FileWatcher:
         tree._timer = None
         self._loop.create_task(self._flush_tree(tree))
 
+    @classmethod
+    def _split_moves(cls, tree: TreeWatch) -> list[tuple[Path, Path, bool]]:
+        """The moves to report as :class:`Moved`: those whose paths nothing else touched in
+        this window; the others become a deletion + a creation (verified by ``stat``)."""
+        moves, tree._moves = tree._moves, []
+        if not moves:
+            return []
+        uses: dict[str, int] = {}
+        for src, dest, _ in moves:
+            for p in (src, dest):
+                k = path_key(p)
+                uses[k] = uses.get(k, 0) + 1
+        clean: list[tuple[Path, Path, bool]] = []
+        for src, dest, is_dir in moves:
+            ks, kd = path_key(src), path_key(dest)
+            alone = uses[ks] == 1 and uses[kd] == 1
+            if alone and ks not in tree._pending and kd not in tree._pending:
+                clean.append((src, dest, is_dir))
+            else:
+                cls._add_pending(tree, src, "deleted", is_dir)
+                cls._add_pending(tree, dest, "created", is_dir)
+        return clean
+
     async def _flush_tree(self, tree: TreeWatch) -> None:
-        if tree.closed or not tree._pending:
+        if tree.closed:
+            return
+        moves = self._split_moves(tree)
+        if not tree._pending and not moves:
             return
         items = list(tree._pending.values())
         tree._pending = {}
+        paths = [p for p, _, _ in items]
+        for src, dest, _ in moves:
+            paths += [src, dest]
         try:
-            stats = await self._loop.run_in_executor(
-                self._pool, _stat_many, [p for p, _, _ in items]
-            )
+            stats = await self._loop.run_in_executor(self._pool, _stat_many, paths)
         except RuntimeError:
             return
-        for (path, kinds, is_dir), st in zip(items, stats, strict=True):
+        for (path, kinds, is_dir), st in zip(items, stats[: len(items)], strict=True):
             if tree.closed:
                 return
             if isinstance(st, OSError):
                 continue
             if st is None:
+                if tree.moves and ORDERED_KINDS and "^" not in kinds:
+                    continue  # created and deleted again within the window
                 event: TreeEvent = Deleted(path, is_dir=is_dir)
+            elif tree.moves and "^" in kinds and not st.is_dir:
+                event = Changed(path, st.mtime_ns, st.size)  # modified, or deleted + created
             elif kinds & {"created", "deleted"}:
                 event = Created(path, st.mtime_ns, st.size, is_dir=st.is_dir)
             elif st.is_dir:
@@ -933,6 +1053,23 @@ class FileWatcher:
             else:
                 event = Changed(path, st.mtime_ns, st.size)
             self._emit(tree._sink, event)
+        rest = stats[len(items) :]
+        for i, (src, dest, is_dir) in enumerate(moves):
+            if tree.closed:
+                return
+            st_src, st_dest = rest[2 * i], rest[2 * i + 1]
+            if isinstance(st_src, OSError) or isinstance(st_dest, OSError):
+                continue
+            if st_src is None and st_dest is not None:
+                moved = Moved(src, dest, st_dest.mtime_ns, st_dest.size, st_dest.is_dir)
+                self._emit(tree._sink, moved)
+                continue
+            # something else happened meanwhile: report what is there now
+            for p, st in ((src, st_src), (dest, st_dest)):
+                if st is None:
+                    self._emit(tree._sink, Deleted(p, is_dir=is_dir))
+                else:
+                    self._emit(tree._sink, Created(p, st.mtime_ns, st.size, is_dir=st.is_dir))
 
     def _on_tree_lost(self, tree: TreeWatch, raw: str) -> None:
         if not tree.closed:

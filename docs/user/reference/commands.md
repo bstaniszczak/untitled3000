@@ -155,6 +155,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `file.close_all` | File: Close All |  |  | window | Close all tabs (asks once about modified files). |
 | `file.new` | File: New File | `Ctrl+N` |  | window | Open a new untitled tab. |
 | `file.open` | File: Open… | `Ctrl+O` | `path`: str | None = `None` | window | Open a file (dialog if no path is given). |
+| `file.reopen_as_text` | File: Reopen as Text |  |  | window | Open a file that a plugin shows as a preview only (a waveform, a model …) in the text editor instead, in the same tab position. Opening the file again later shows the preview again. |
 | `file.reopen_closed` | File: Reopen Closed File | `Ctrl+Shift+T` |  | window | Reopen the most recently closed file. |
 | `file.reopen_with_encoding` | File: Reopen with Encoding… |  | `encoding`: str | None = `None` | window | Reload the file from disk decoded with a chosen encoding. |
 | `file.save` | File: Save | `Ctrl+S` |  | window | Save the active file (Save As for untitled files). |
@@ -272,7 +273,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
 | `lsp.code_actions` | LSP: Code Actions… | `Ctrl+.` |  | text | Quick fixes and refactorings for the caret / selection (fix a problem, add a missing import, organize imports, `noqa` …) — pick one from the list. |
-| `lsp.complete` | LSP: Show Completions | `Ctrl+Space` |  | text | Ask the language server for completions at the caret (they also pop up while you type an identifier or after a trigger character such as `.`; `lsp.auto_complete`). |
+| `lsp.complete` | LSP: Show Completions | `Ctrl+Space` |  | text | Ask the language server and the plugins' completion providers for completions at the caret, in one list (they also pop up while you type an identifier or after a trigger character such as `.`; `lsp.auto_complete`). |
 | `lsp.find_references` | LSP: Find References | `Shift+F12` |  | text | List every use of the symbol at the caret in the project (with preview). |
 | `lsp.format_document` | LSP: Format Document | `Alt+Shift+F` |  | text | Format the whole file with the language server's formatter (e.g. ruff for Python). |
 | `lsp.format_selection` | LSP: Format Selection |  |  | text | Format only the selected lines (the whole file without a selection). |
@@ -340,7 +341,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `plugins.retry_environment` | Plugins: Retry Plugin Environment… |  | `name`: str | None = `None` | window | Create the Python environment of a plugin again — one marked *environment missing* (its packages could not be installed, e.g. while offline, or the creation was cancelled). The plugin starts once its environment is ready. |
 | `plugins.show_log` | Plugins: Show Log |  |  | window | Open the Plugins log in a tab: what plugins wrote, why one could not load, the tracebacks of plugin errors. The tab follows new entries while it is open. |
 | `plugins.show_updates` | Plugins: Show Plugin Updates |  |  | window | The list of plugin updates found by the last check, `old → new` with each plugin's CHANGELOG (GitHub / GitLab repositories): *Update all* first; choosing a plugin offers update, open CHANGELOG and choose version. Checks now when no update is known. The update notice in the status bar opens this list. |
-| `plugins.toggle_pane` | Plugins: Toggle Pane… |  | `pane`: str | None = `None` | window | Show or hide a plugin's web pane — `pane` is `<plugin name>.<pane id>` (the View menu and plugins' key bindings pass it); without it, pick one from the list. A pane of a plugin that is not running yet starts the plugin first. |
+| `plugins.toggle_pane` | Plugins: Toggle Pane… |  | `pane`: str | None = `None` | window | Show or hide a plugin's pane (a web pane or a tree view) — `pane` is `<plugin name>.<pane id>` (the View menu and plugins' key bindings pass it); without it, pick one from the list. A pane of a plugin that is not running yet starts the plugin first. |
 | `plugins.uninstall` | Plugins: Uninstall Plugin… |  | `name`: str | None = `None` | window | Uninstall a plugin installed from a URL: stop it, move its folder to the Recycle Bin and remove it from the installed list (asks first). |
 | `plugins.unpin` | Plugins: Unpin Plugin… |  | `name`: str | None = `None` | window | Release a pinned plugin: its updates are offered again (the next check). |
 | `plugins.update` | Plugins: Update Plugins… |  | `name`: str | None = `None` | window | Update a plugin to its newest version tag (or its branch's newest commit); updating a pinned plugin unpins it. `name` `"*"` = every update the last check found. Without a name: the list of updates (*Plugins: Show Plugin Updates*), or check now when none is known. |

@@ -80,6 +80,14 @@ def test_pane_is_lazy_and_toggles_from_the_view_menu_command(u3k: Any, webdemo: 
     assert report["origin"] == page.site.origin
     assert frame.run_command("plugins.toggle_pane", {"pane": KEY})
     assert not frame.panes.is_shown(PANE)
+    # visibility (API 1.3.0): shown / hidden, heard once each
+    pane = webdemo.SURFACES["pane"]
+    heard: list[bool] = []
+    pane.on_visible(heard.append)
+    assert frame.run_command("plugins.toggle_pane", {"pane": KEY})
+    assert pump(lambda: heard == [True], timeout=5) and pane.visible
+    assert frame.run_command("plugins.toggle_pane", {"pane": KEY})
+    assert pump(lambda: heard == [True, False], timeout=5) and not pane.visible
     # the View menu has the entry
     bar = frame.GetMenuBar()
     view = bar.GetMenu(bar.FindMenu("View"))
@@ -108,6 +116,42 @@ def test_pane_messages_both_ways_and_state(u3k: Any, webdemo: Any) -> None:
 
     session, _b, _h = capture(frame)
     assert session.misc["web_panes"][KEY] == {"a": 1}
+
+
+BLOB_SCRIPT = """
+(async () => {
+  const big = new Uint8Array(5 * 1024 * 1024 + 123);
+  for (let i = 0; i < big.length; i++) big[i] = (i * 31) & 255;
+  await u3k.postBlob("big.bin", big);
+  const canvas = document.createElement("canvas");
+  canvas.width = 64; canvas.height = 48;
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#c00"; g.fillRect(0, 0, 64, 48);
+  const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  await u3k.postBlob("shot.png", png);
+  let tooLarge = "resolved";
+  try { await u3k.postBlob("x", new Uint8Array(64 * 1024 * 1024 + 1)); }
+  catch (e) { tooLarge = e.name; }
+  u3k.post({kind: "blobs_sent", tooLarge});
+})();
+"""
+
+
+def test_pane_blob_arrives_whole_in_chunks(u3k: Any, webdemo: Any) -> None:
+    """``u3k.postBlob`` (API 1.3.0) in a real web view: 5 MiB of bytes and a canvas PNG
+    arrive whole in ``on_blob``; a blob over 64 MiB is refused in the page."""
+    pane = webdemo.SURFACES["pane"]
+    got: list[tuple[str, bytes]] = []
+    pane.on_blob(lambda name, data: got.append((name, data)))
+    pane.focus()
+    assert pump(lambda: bool(_loaded(webdemo)), timeout=20)
+    shared.run_script(_page(u3k).web, BLOB_SCRIPT)
+    assert pump(lambda: len(got) == 2, timeout=60), [n for n, _d in got]
+    expected = bytes((i * 31) & 255 for i in range(5 * 1024 * 1024 + 123))
+    assert got[0] == ("big.bin", expected)
+    name, png = got[1]
+    assert name == "shot.png" and png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert pump(lambda: {"kind": "blobs_sent", "tooLarge": "RangeError"} in webdemo.SEEN)
 
 
 def test_pane_keeps_its_place_while_the_plugin_is_off(u3k: Any, webdemo: Any) -> None:

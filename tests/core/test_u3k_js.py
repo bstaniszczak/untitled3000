@@ -131,3 +131,59 @@ def test_bridge_in_a_pane_keeps_escape_and_forwards_nothing_without_the_flag() -
     assert r["data"] is None and not r["isDialog"]
     assert [m["data"] for m in r["sent"] if m["type"] == "close"] == [{"ok": True}]
     assert [m["key"] for m in r["sent"] if m["type"] == "key"] == ["x"]  # capture still works
+
+
+BLOB_HARNESS = r"""
+const fs = require("fs");
+const sent = [];
+global.window = {
+  __u3kBoot: {},
+  wx: { postMessage: (text) => sent.push(JSON.parse(text)) },
+  addEventListener: () => {},
+};
+global.document = {
+  documentElement: { style: { setProperty: () => {}, colorScheme: "" }, setAttribute: () => {} },
+  addEventListener: () => {},
+};
+new Function("window", fs.readFileSync(process.argv[1], "utf8"))(window);
+const u3k = window.u3k;
+const big = new Uint8Array(2.5 * 1024 * 1024);
+for (let i = 0; i < big.length; i++) big[i] = (i * 7) & 255;
+(async () => {
+  const errors = [];
+  for (const [name, data] of [["", big], [5, big], ["x".repeat(257), big], ["bad", "text"]]) {
+    try { await u3k.postBlob(name, data); errors.push(null); } catch (e) { errors.push(e.name); }
+  }
+  await u3k.postBlob("big.bin", big);
+  await u3k.postBlob("empty", new ArrayBuffer(0));
+  await u3k.postBlob("blob", new Blob(["hello"]));
+  console.log(JSON.stringify({ errors, sent: sent.filter((m) => m.type === "blob") }));
+})();
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_post_blob_sends_chunks_the_editor_puts_back_together() -> None:
+    from untitled3000.core.webview import BLOB_CHUNK_BYTES, BlobAssembler
+
+    assert NODE is not None
+    path = package_data_dir() / "webview" / "u3k.js"
+    out = subprocess.run(
+        [NODE, "-e", BLOB_HARNESS, str(path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=True,
+    )
+    r = json.loads(out.stdout)
+    assert r["errors"] == ["TypeError", "TypeError", "TypeError", "TypeError"]
+    chunks = [m["data"] for m in r["sent"]]
+    assert all(m["u3k"] == 1 for m in r["sent"])
+    big = [c for c in chunks if c["name"] == "big.bin"]
+    assert [c["seq"] for c in big] == [0, 1, 2] and {c["count"] for c in big} == {3}
+    assembler = BlobAssembler()
+    done = [got for c in chunks if (got := assembler.feed(c)) is not None]
+    expected = bytes((i * 7) & 255 for i in range(int(2.5 * BLOB_CHUNK_BYTES)))
+    assert done == [("big.bin", expected), ("empty", b""), ("blob", b"hello")]
+    assert len({c["id"] for c in chunks}) == 3  # one id per blob
