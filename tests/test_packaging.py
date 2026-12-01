@@ -11,7 +11,7 @@ from types import ModuleType
 import pytest
 
 import untitled3000
-from untitled3000.__main__ import python_module_request
+from untitled3000.__main__ import command_line_paths, python_module_request
 from untitled3000.core import paths
 from untitled3000.core.launch import LaunchError
 
@@ -179,3 +179,13 @@ def test_every_source_folder_is_a_regular_package() -> None:
         and not (d / "__init__.py").exists()
     ]
     assert missing == []
+
+
+def test_command_line_paths_are_taken_from_the_current_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``u3k .`` / ``u3k src/x.py`` from a terminal: relative to the terminal's folder."""
+    monkeypatch.chdir(tmp_path)
+    got = command_line_paths([".", "src/x.py", str(tmp_path / "abs.md")])
+    assert got == [tmp_path, tmp_path / "src" / "x.py", tmp_path / "abs.md"]
+    assert all(p.is_absolute() for p in got)
