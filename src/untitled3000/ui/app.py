@@ -238,6 +238,9 @@ class Application:
             self.project_config_changed(watched[0])
         for w in list(self.windows):
             w.handle_disk_event(ev)
+        plugins = getattr(self, "plugins", None)
+        if plugins is not None:
+            plugins.disk_event(ev)  # files the plugins watch (ctx.watch, API 1.3.0)
 
     # -- .untitled/project.json --------------------------------------------------------------
     def watch_project_config(self, root: Path) -> None:

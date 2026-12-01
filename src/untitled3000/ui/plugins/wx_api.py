@@ -993,6 +993,22 @@ class PluginRuntime(api.PluginContext):
             raise RuntimeError("the plugin has stopped")
         return self.host.diagnostics.collection(self, name)
 
+    # -- API 1.3: file watching
+    def watch(
+        self,
+        paths_or_globs: str | Path | Sequence[str | Path],
+        fn: Callable[[Sequence[api.FileEvent]], None],
+        *,
+        root: str | Path | None = None,
+        debounce_ms: int = 200,
+        recursive: bool = True,
+    ) -> Disposable:
+        if self.stopped:
+            raise RuntimeError("the plugin has stopped")
+        return self.host.watches.watch(
+            self, paths_or_globs, fn, root=root, debounce_ms=debounce_ms, recursive=recursive
+        )
+
     # -- API 1.2: backends
     def backend(
         self,

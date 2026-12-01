@@ -232,3 +232,13 @@ def test_case_insensitive_batches_fold_paths() -> None:
     b.add("created", A)
     b.add("deleted", Path(str(A).upper()))
     assert b.drain() == []
+
+
+def test_the_api_names_the_same_limit() -> None:
+    from untitled3000 import api
+    from untitled3000.core import plugin_watch
+
+    assert api.MAX_WATCHES == plugin_watch.MAX_WATCHES
+    ev = api.FileEvent(A, "moved", B)
+    assert (ev.path, ev.kind, ev.dest) == (A, "moved", B)
+    assert api.FileEvent(A, "created").dest is None

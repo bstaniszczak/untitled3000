@@ -97,6 +97,9 @@ from .previews import (
 # -- API 1.2: secrets
 from .secrets import Secrets, SecretsError
 
+# -- API 1.3: file watching
+from .watching import MAX_WATCHES, FileEvent, FileEventKind
+
 # -- API 1.2: web
 from .web import MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PanePlacement, WebDialog, WebSurface
 
@@ -105,6 +108,7 @@ __all__ = [
     "MARGIN_ICONS",
     "MAX_MESSAGE_BYTES",
     "MAX_STATE_BYTES",
+    "MAX_WATCHES",
     "VERSION",
     "Backend",
     "BackendCrashed",
@@ -125,6 +129,8 @@ __all__ = [
     "Event",
     "EventName",
     "Events",
+    "FileEvent",
+    "FileEventKind",
     "GroupDirection",
     "HighlightStyle",
     "Hover",
@@ -1239,6 +1245,54 @@ class PluginContext(abc.ABC):
           ``ValueError``.
         * Diagnostics of different collections (and plugins) for one file are shown
           together; each collection replaces only its own.
+        """
+
+    # -- API 1.3: file watching
+    @abc.abstractmethod
+    def watch(
+        self,
+        paths_or_globs: str | Path | Sequence[str | Path],
+        fn: Callable[[Sequence[FileEvent]], None],
+        *,
+        root: str | Path | None = None,
+        debounce_ms: int = 200,
+        recursive: bool = True,
+    ) -> Disposable:
+        """**Watch files on disk**: ``fn(events)`` gets the changes — a batch of
+        :class:`FileEvent` — on the GUI thread, e.g. to rebuild when a script or a module it
+        imports is edited in another program. Added to the plugin's subscriptions
+        (``dispose()`` stops it); added in API 1.3.0.
+
+        * ``paths_or_globs``: one or a list. A ``Path`` (or a string without ``* ? [ {``) is a
+          **file or folder** — a file need not exist yet (its creation is reported), a
+          folder reports everything inside it (with ``recursive=False`` only its direct
+          entries). Any other string is a **glob** (``"*.py"``, ``"src/**/*.py"``,
+          ``"models/*.{step,stl}"``): one without ``/`` matches file names in every folder
+          (``recursive=False``: only directly in the root), one with ``/`` matches the
+          path relative to the root. Relative paths and globs are relative to ``root``
+          (default: the active window's project; without one they raise ``ValueError``);
+          an absolute glob is relative to its leading folders without glob characters.
+        * Globs skip what the **project excludes** below its folder (``"exclude"`` in
+          ``project.json`` and ``.git``, ``__pycache__``, tool caches — not
+          ``.gitignore``); paths you name are always reported.
+        * ``debounce_ms`` (0..10000): changes are collected until none came for that long
+          (at the latest ``max(1 s, 4 * debounce_ms)`` after the first) and coalesced per
+          path — a file created and deleted meanwhile is not reported at all. One call of
+          ``fn`` per batch, never an empty one; at most 10 000 events per batch (the rest
+          of a flood is dropped and noted in the Plugins log).
+        * **The editor's own saves of a tab are not reported** (like the editor's own
+          reload, which ignores them; listen to ``file_saved`` for those). Everything else
+          is: other programs, your own writes, the editor's file operations (new file,
+          rename, delete in the Files pane).
+        * Watching starts a moment after the call (the paths are looked at off the GUI
+          thread). The editor shares one OS watch per folder between all its users.
+          **Network shares and WSL** (``\\\\wsl.localhost\\…``): files you name are
+          polled (``files.watch.poll_background_ms``, 5 s by default; the active tab's file
+          every second); folders and globs there are not watched at all (noted once in the
+          Plugins log).
+        * At most :data:`MAX_WATCHES` (64) watches per plugin and 256 paths / globs per
+          watch (``ValueError``); bad arguments raise ``TypeError`` / ``ValueError``.
+          An exception in ``fn`` goes to the Plugins log; the watch goes on.
         """
 
 
