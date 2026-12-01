@@ -19,6 +19,7 @@ from untitled3000.core.file_index import (
     to_rel,
 )
 from untitled3000.core.ignore import IgnoreRules
+from untitled3000.services.search.rg import list_files_rg
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="winget is Windows-only")
@@ -115,7 +116,9 @@ def test_rg_matches_walk(tree: Path, rg_exe: str) -> None:
     batches: list[list[str]] = []
 
     async def main() -> tuple[list[str], str]:
-        return await list_files(str(tree), rules, rg_path=rg_exe, on_batch=batches.append)
+        return await list_files(
+            str(tree), rules, rg_path=rg_exe, rg_lister=list_files_rg, on_batch=batches.append
+        )
 
     paths, backend = asyncio.run(main())
     assert backend == "rg"
@@ -125,7 +128,9 @@ def test_rg_matches_walk(tree: Path, rg_exe: str) -> None:
 
 def test_rg_subdir(tree: Path, rg_exe: str) -> None:
     rules = IgnoreRules.for_root(tree, EXCLUDES)
-    paths, _ = asyncio.run(list_files(str(tree), rules, rg_path=rg_exe, subdir="src"))
+    paths, _ = asyncio.run(
+        list_files(str(tree), rules, rg_path=rg_exe, rg_lister=list_files_rg, subdir="src")
+    )
     assert sorted(paths) == ["src/.gitignore", "src/app/main.py", "src/app/view.py"]
 
 
@@ -134,7 +139,9 @@ def test_missing_rg_falls_back_to_walk(tree: Path, tmp_path: Path) -> None:
     bogus = str(tmp_path / "no-such-rg.exe")
     batches: list[list[str]] = []
     paths, backend = asyncio.run(
-        list_files(str(tree), rules, rg_path=bogus, on_batch=batches.append)
+        list_files(
+            str(tree), rules, rg_path=bogus, rg_lister=list_files_rg, on_batch=batches.append
+        )
     )
     assert backend == "walk"
     assert sorted(paths) == EXPECTED

@@ -20,6 +20,7 @@ from untitled3000.core.goto import GotoMatcher
 from untitled3000.core.ignore import IgnoreRules
 from untitled3000.core.paths import path_key
 from untitled3000.core.watch import Created, Deleted, Rescan, TreeEvent
+from untitled3000.services.search.rg import list_files_rg
 
 if TYPE_CHECKING:
     from untitled3000.ui.app import Application
@@ -44,7 +45,7 @@ class ProjectIndex:
         self.app = app
         self.root = root
         self.rules = rules if rules is not None else IgnoreRules.for_root(root, excludes)
-        self.index = FileIndex(root, self.rules)
+        self.index = FileIndex(root, self.rules, rg_lister=list_files_rg)
         self.matcher = GotoMatcher(limit=60)
         self.building = False
         self._tree: Any = None  # core.watch.TreeWatch once started
