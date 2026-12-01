@@ -93,7 +93,24 @@ A repository under `\\wsl.localhost\<distro>\…` (any spelling, see `core/paths
 is run by **the distribution's own git** when `git.wsl_mode` is `"inside"` (default).
 Git for Windows over the 9P file share is ~10× slower (`git status` on a real project:
 3.6–4.0 s vs 0.3–0.4 s) and refuses the repositories anyway ("dubious ownership", see
-`git.trust_wsl_repositories`, which is now only the fallback path).
+`git.trust_wsl_repositories`, which is now only the fallback path; `core/wsl.git_trust_env`
+adds `safe.directory=<trusted folder>` and `<trusted folder>/*` — needs Git 2.46+ for the
+`/*` form — for the trusted folder that contains the repository, nothing for an untrusted
+one).
+
+### Untrusted folders
+
+`GitRunner(trust=…)` (the app passes `RepoHub.trusted_root`, backed by `app.trust`) gets
+the trusted folder of a command's cwd, or None. For an untrusted cwd the runner lists the
+repository's configuration first (`core/git_safety.LIST_ARGS`, itself run with the fixed
+overrides; cached 2 s, `forget_trust()` clears it) and runs the command with
+`core/git_safety`'s overrides — `GIT_CONFIG_COUNT` / `KEY_n` / `VALUE_n` entries (command
+scope, inherited by git's own children and by the git of `gh` / `glab`; passed into WSL
+too) plus a few flags (`--no-ext-diff --no-textconv`, `--ignore-submodules=dirty`,
+`--upload-pack` / `--receive-pack`). The module docstring lists every key and what was
+measured. `RepoHub._fetch_all` skips untrusted repositories; `RepoHub.trust_changed()`
+clears the cached lists and refreshes. `ForgeCli.set_trust` gives gh / glab the same
+environment.
 
 **argv** (`core/wsl.wsl_command`, built by `GitRunner._run_once`):
 
