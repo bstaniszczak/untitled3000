@@ -14,21 +14,30 @@ the caller: the path is mapped the way the terminal sees the file system (a WSL 
 prints Linux paths, a compose terminal container paths) and only an existing file becomes a
 link — checked off the GUI thread, cached (``ui/terminal/manager.py``).
 
+Checking a path on a network share means connecting to its server (on Windows SMB, which
+also offers the user's credentials), so :func:`host_paths` never returns a path on a share
+(``\\server\share\…``, ``file://server/…``, ``\\?\UNC\…``) or a device path
+(``\\.\pipe\…``): a program's output must not make the editor contact a server when the
+mouse passes over a line. Allowed: WSL (``\\wsl.localhost``, ``\\wsl$``) and the shares
+the terminal itself works on (``trusted``: the project's, the terminal folder's).
+
 Positions are string indices into the line (``end`` exclusive); lines / columns 1-based as
 printed (``0`` = none).
 """
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from untitled3000.core.claude_target import PathMapper, PathNotMappable
+from untitled3000.core.paths import IS_WINDOWS
 
 if TYPE_CHECKING:
     from untitled3000.core.docker import ContainerMapper
@@ -52,6 +61,8 @@ _PATH = re.compile(
 )
 _EXT = re.compile(r"\.[A-Za-z_][A-Za-z0-9_+\-]{0,11}$")
 _STRIP = ".,;:"
+#: Hosts of network paths that stay on this computer: WSL's file system.
+LOCAL_SHARE_HOSTS = ("wsl.localhost", "wsl$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +138,8 @@ def host_paths(
     cwds: Sequence[str] = (),
     container: ContainerMapper | None = None,
     container_cwd: str = "",
+    trusted: Sequence[str | os.PathLike[str]] = (),
+    windows: bool = IS_WINDOWS,
 ) -> list[Path]:
     """The editor paths a printed ``path`` may mean, most likely first (none: it cannot be
     a file the editor can open).
@@ -135,7 +148,12 @@ def host_paths(
       ``container_cwd`` — through the service's bind mounts;
     * otherwise the terminal's :class:`PathMapper` (WSL: Linux → ``\\\\wsl.localhost``
       paths; identity elsewhere), relative paths against each of ``cwds`` (as the terminal
-      sees them: its start folder, the project root)."""
+      sees them: its start folder, the project root).
+
+    Paths on a network share or a device are left out — checking them would contact the
+    server — except WSL paths and those on the share of a ``trusted`` folder
+    (:func:`may_probe`; Windows only)."""
+    out: list[Path] = []
     if container is not None:
         p = path.replace("\\", "/")
         if not p.startswith("/"):
@@ -143,16 +161,57 @@ def host_paths(
                 return []
             p = posixpath.join(container_cwd, p)
         found = container.to_editor(p)
-        return [found] if found is not None else []
-    out: list[Path] = []
-    for cwd in [*cwds] or [None]:
-        try:
-            host = mapper.to_host(path, cwd=cwd)
-        except PathNotMappable, ValueError:
-            continue
-        if host not in out:
-            out.append(host)
-    return out
+        if found is not None:
+            out.append(found)
+    else:
+        for cwd in [*cwds] or [None]:
+            try:
+                host = mapper.to_host(path, cwd=cwd)
+            except PathNotMappable, ValueError:
+                continue
+            if host not in out:
+                out.append(host)
+    shares = {s for s in (remote_share(os.fspath(t)) for t in trusted) if s}
+    return [p for p in out if may_probe(str(p), shares, windows=windows)]
+
+
+def remote_share(path: str) -> str | None:
+    r"""The share ``\\host\share`` (case-folded) a Windows path lies on, whatever its
+    spelling (``//host/share/x``, ``\\?\UNC\host\share\x``); ``""`` for a device or another
+    namespace (``\\.\pipe\x``, ``\\?\Volume{…}\x``); ``None`` for a local path (``C:\x``,
+    ``\\?\C:\x``, a relative or a POSIX path)."""
+    s = path.replace("/", "\\")
+    if not s.startswith("\\\\"):
+        return None
+    if s[2:4] in ("?\\", ".\\"):
+        rest = s[4:]
+        if len(rest) >= 2 and rest[1] == ":" and rest[0].isalpha():
+            return None
+        if rest[:4].upper() != "UNC\\":
+            return ""
+        s = "\\\\" + rest[4:]
+    host, _, tail = s[2:].partition("\\")
+    if not host:
+        return ""
+    share = tail.split("\\", 1)[0]
+    return f"\\\\{host}\\{share}".casefold()
+
+
+def may_probe(
+    path: str, trusted_shares: Collection[str] = (), *, windows: bool = IS_WINDOWS
+) -> bool:
+    r"""Whether looking at ``path`` on disk stays on this computer: anything but a network
+    or a device path (Windows only); WSL paths (``\\wsl.localhost\…``, ``\\wsl$\…``) and
+    paths on one of ``trusted_shares`` (:func:`remote_share` values) are fine too."""
+    if not windows:
+        return True
+    share = remote_share(path)
+    if share is None:
+        return True
+    if not share:
+        return False
+    host = share[2:].split("\\", 1)[0]
+    return host in LOCAL_SHARE_HOSTS or share in trusted_shares
 
 
 def _file_url(url: str) -> tuple[str, int, int]:

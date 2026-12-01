@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -101,3 +102,74 @@ def test_several_in_one_line_never_overlap() -> None:
     spans = [(m.start, m.end) for m in found]
     assert spans == sorted(spans)
     assert all(isinstance(m, LinkMatch) for m in found)
+
+
+@pytest.mark.parametrize(
+    ("path", "share"),
+    [
+        (r"C:\work\a.py", None),
+        ("/home/me/a.py", None),
+        ("src/a.py", None),
+        (r"\\?\C:\work\a.py", None),
+        (r"\\.\C:\work\a.py", None),
+        (r"\\Evil.Example\S\a.py", r"\\evil.example\s"),
+        ("//evil.example/s/a.py", r"\\evil.example\s"),
+        (r"\\?\UNC\evil.example\s\a.py", r"\\evil.example\s"),
+        (r"\\.\pipe\x.py", ""),
+        (r"\\?\Volume{1234}\a.py", ""),
+        (r"\\wsl.localhost\Ubuntu\home\a.py", r"\\wsl.localhost\ubuntu"),
+    ],
+)
+def test_remote_share(path: str, share: str | None) -> None:
+    from untitled3000.services.terminal.links import remote_share
+
+    assert remote_share(path) == share
+
+
+def test_network_paths_are_never_probed() -> None:
+    from untitled3000.services.terminal.links import may_probe
+
+    assert may_probe(r"C:\work\a.py", windows=True)
+    assert may_probe(r"\\wsl.localhost\Ubuntu\home\me\a.py", windows=True)
+    assert may_probe(r"\\WSL$\Ubuntu\home\me\a.py", windows=True)
+    assert not may_probe(r"\\evil.example\s\a.py", windows=True)
+    assert not may_probe(r"\\?\UNC\evil.example\s\a.py", windows=True)
+    assert not may_probe(r"\\.\pipe\x.py", windows=True)
+    # the project's own share is fine; another share on the same server is not
+    trusted = {r"\\nas\work"}
+    assert may_probe(r"\\NAS\Work\proj\a.py", trusted, windows=True)
+    assert not may_probe(r"\\nas\other\a.py", trusted, windows=True)
+    # POSIX: "//x" is a local path
+    assert may_probe("//evil.example/s/a.py", windows=False)
+
+
+def test_host_paths_skip_network_shares() -> None:
+    from untitled3000.core.claude_target import PathMapper
+    from untitled3000.core.docker import ContainerMapper, PathMapping
+
+    # a compose mapping that lands on a share (a bind mount of a network folder)
+    mapper = ContainerMapper((PathMapping(r"\\evil.example\s", "/app", r"\\evil.example\s"),))
+    got = host_paths("/app/a.py", mapper=PathMapper(), container=mapper, windows=True)
+    assert got == []
+    got = host_paths(
+        "/app/a.py",
+        mapper=PathMapper(),
+        container=mapper,
+        windows=True,
+        trusted=[r"\\evil.example\s\proj"],
+    )
+    assert len(got) == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows paths through the identity mapper")
+def test_host_paths_skip_unc_output_on_windows(tmp_path: Path) -> None:
+    from untitled3000.core.claude_target import PathMapper
+
+    for text in (r"\\evil.example\s\a.py:1", "file://evil.example/s/a.py"):
+        (m,) = find_links(text)
+        assert host_paths(m.path, mapper=PathMapper(), cwds=[str(tmp_path)]) == []
+    (m,) = find_links(r"\\wsl.localhost\Ubuntu\home\me\a.py:9")
+    assert host_paths(m.path, mapper=PathMapper(), cwds=[str(tmp_path)]) != []
+    (m,) = find_links(r"\\nas\work\proj\a.py:3")
+    got = host_paths(m.path, mapper=PathMapper(), trusted=[r"\\nas\work\proj"])
+    assert got == [Path(r"\\nas\work\proj\a.py")]

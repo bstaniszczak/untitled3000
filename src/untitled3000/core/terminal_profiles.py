@@ -164,6 +164,14 @@ def parse_profiles(obj: Any) -> tuple[dict[str, Profile], list[str]]:
         if not command and kind == "shell":
             errors.append(f"{where}.command: missing")
             continue
+        # unknown names stay in the tuple: a profile for "linx" alone is offered nowhere,
+        # never everywhere (an empty list means everywhere)
+        platforms = tuple(p.strip().lower() for p in _strs(raw.get("platforms")))
+        unknown = [p for p in platforms if p not in PLATFORMS]
+        if unknown:
+            errors.append(
+                f"{where}.platforms: unknown {', '.join(unknown)} (use {', '.join(PLATFORMS)})"
+            )
         out[pid] = Profile(
             id=pid,
             name=str(raw.get("name") or pid),
@@ -173,7 +181,7 @@ def parse_profiles(obj: Any) -> tuple[dict[str, Profile], list[str]]:
             cwd=str(raw.get("cwd") or ""),
             env={str(k): str(v) for k, v in env.items() if v is not None},
             icon=str(raw.get("icon") or ""),
-            platforms=tuple(p for p in _strs(raw.get("platforms")) if p in PLATFORMS),
+            platforms=platforms,
             run_in=run_in,
             distro=str(raw.get("distro") or ""),
             enabled=raw.get("enabled", True) is not False,

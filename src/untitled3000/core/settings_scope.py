@@ -45,6 +45,7 @@ MACHINE_SCOPE: tuple[str, ...] = (
     "lsp.clangd.args",  # clangd's arguments
     "lsp.clangd.query_driver",  # compilers clangd may run
     "terminal.profiles",  # what a terminal runs: program, arguments, environment, folder
+    "terminal.confirm_multiline_paste",  # a folder must not switch this safety question off
     "claude.config_dir",  # Claude Code's configuration (its hooks run programs)
 )
 
