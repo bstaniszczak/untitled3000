@@ -237,7 +237,23 @@ repo.is_state_path(path) -> bool              # filter for tree-watcher events i
 | `pull(*, rebase=None, ff_only=False, progress=None) -> str` | `rebase=None` = git config; `--no-edit` |
 | `push(remote=None, branch=None, *, set_upstream=False, force_with_lease=False, progress=None) -> PushResult` | `--porcelain` parsed; rejected → GitError |
 | `merge_state() -> MergeState` | merge / rebase (head name, onto, step/total) / am / cherry-pick / revert / bisect + conflicted paths (`ls-files -u`) |
+| `diff_is_current(fd, *, staged=False) -> bool` | `fd` (shown earlier) still equals `diff()` of its file: the pane checks this before applying a hunk / line patch |
 | `git(*args, input=None, write=False, timeout=…, ok=(0,), progress=None) -> GitOutput` | escape hatch |
+
+**Option-like values.** Revisions, branch, start point and remote names go after
+`--end-of-options` (`EOO`, git 2.24+), so a value starting with `-` (a remote's branch name,
+a typed name) is never read as an option. `blame` reads everything after it as revisions
+(the path too), so it refuses a revision starting with `-` instead.
+
+**Long path lists.** `stage` / `unstage` / `discard` pass pathspecs on the command line up to
+`ARGV_BUDGET` (8000 characters); beyond that `add` / `restore` / `reset` read them
+NUL-separated from stdin (`--pathspec-from-file=- --pathspec-file-nul`, git 2.25+), and
+`ls-files` / `clean`, which cannot, run in batches (`_chunks`). Windows limits a whole
+command line to 32 767 characters.
+
+`parse_remotes` accepts the partial clone filter git prints after the kind
+(`url (fetch) [blob:none]`). `parse_diff` skips combined diffs (`diff --cc` of an unmerged
+path) instead of reading them as header lines of the previous file.
 
 Result types (all frozen dataclasses): `Status(branch: BranchStatus, entries, stash_count)`
 with `get(path)`, `staged`, `unstaged`, `conflicted`, `untracked`, `clean`;

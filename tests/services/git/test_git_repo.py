@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -561,3 +562,23 @@ def test_whole_sections_of_thousands_of_paths(repo: GitRepo, repo_path: Path) ->
     assert st.clean
     assert all((repo_path / n).read_text() == "x\n" for n in names[:450])
     assert not any((repo_path / n).exists() for n in names[450:])
+
+
+def test_option_like_revisions_are_not_options(repo: GitRepo, repo_path: Path) -> None:
+    # a revision / branch value starting with "-" must never reach git's option parser
+    evil = "--output=" + str(repo_path / "pwned.txt")
+    with contextlib.suppress(GitError):  # "must come before non-option arguments"
+        assert run(repo.log(rev=evil)) == []
+    with pytest.raises(GitError):
+        run(repo.diff(rev=evil))
+    with pytest.raises(GitError):
+        run(repo.create_branch("x", evil))
+    with pytest.raises(GitError):
+        run(repo.checkout(evil))
+    with pytest.raises(GitError):
+        run(repo.delete_branch("--all"))
+    assert run(repo.show(evil, "a.txt")) is None
+    with pytest.raises(GitError):
+        run(repo.blame("a.txt", rev=evil))
+    assert not (repo_path / "pwned.txt").exists()
+    assert {b.name for b in run(repo.branches())} == {"main"}

@@ -56,6 +56,10 @@ from untitled3000.services.git.runner import (
 type PathArg = str | os.PathLike[str]
 type Paths = PathArg | Sequence[PathArg] | None
 
+#: placed before revision / branch / remote values: a value starting with ``-`` (from a
+#: remote's branch name, a forge, a typed name) is then never read as an option (git 2.24+)
+EOO = "--end-of-options"
+
 _STATE_NAMES = frozenset(
     {
         "index",
@@ -263,7 +267,8 @@ class GitRepo:
         there. ``filters=True`` applies the checkout conversions (``core.autocrlf``, eol /
         smudge attributes) so the bytes look like the worktree file."""
         spec = f"{rev}:{self.relpath(path)}" if rev else f":{self.relpath(path)}"
-        args = ["cat-file", "--filters", spec] if filters else ["cat-file", "blob", spec]
+        args = ["cat-file", "--filters"] if filters else ["cat-file", "blob"]
+        args += [EOO, spec]
         out = await self.git(*args, ok=(0, 128))
         if out.returncode != 0:
             return None
@@ -295,7 +300,7 @@ class GitRepo:
         if staged:
             args.append("--cached")
         if rev:
-            args.append(rev)
+            args += [EOO, rev]
         specs = self._specs(paths)
         args += ["--", *specs]
         out = await self.git(*args)
@@ -457,6 +462,9 @@ class GitRepo:
         if contents is not None:
             args += ["--contents", "-"]
         if rev:
+            # blame reads everything after --end-of-options as revisions, the path too
+            if rev.startswith("-"):
+                raise GitError(["git", "blame", rev], 128, b"", b"invalid revision")
             args.append(rev)
         args += ["--", self.relpath(path)]
         try:
@@ -480,7 +488,7 @@ class GitRepo:
         args = ["log", "-z", f"--format={LOG_FORMAT}", f"--max-count={limit}", f"--skip={skip}"]
         if follow and path is not None:
             args.append("--follow")
-        args.append(rev)
+        args += [EOO, rev]
         if path is not None:
             args += ["--", self.relpath(path)]
         try:
@@ -515,22 +523,24 @@ class GitRepo:
             args.append("--detach")
         elif track:
             args.append("--track")
-        args.append(name)
+        args += [EOO, name]
         await self.git(*args, write=True)
 
     async def create_branch(
         self, name: str, start: str | None = None, *, checkout: bool = True
     ) -> None:
-        args = ["switch", "-c", name] if checkout else ["branch", name]
+        # ``-c`` takes the next word as its value; ``--end-of-options`` keeps a start point
+        # (or a branch name) that begins with ``-`` from being read as an option
+        args = ["switch", "-c", name, EOO] if checkout else ["branch", EOO, name]
         if start:
             args.append(start)
         await self.git(*args, write=True)
 
     async def delete_branch(self, name: str, *, force: bool = False) -> None:
-        await self.git("branch", "-D" if force else "-d", name, write=True)
+        await self.git("branch", "-D" if force else "-d", EOO, name, write=True)
 
     async def rename_branch(self, old: str, new: str, *, force: bool = False) -> None:
-        await self.git("branch", "-M" if force else "-m", old, new, write=True)
+        await self.git("branch", "-M" if force else "-m", EOO, old, new, write=True)
 
     # ------------------------------------------------------------------ remotes
 
@@ -565,7 +575,7 @@ class GitRepo:
         if all_remotes:
             args.append("--all")
         elif remote:
-            args.append(remote)
+            args += [EOO, remote]
         out = await self.git(*args, write=True, timeout=timeout, progress=progress or _ignore)
         return out.stderr.decode("utf-8", "replace")
 
@@ -610,7 +620,7 @@ class GitRepo:
         if branch and not remote:
             remote = await self._default_remote(branch)
         if remote:
-            args.append(remote)
+            args += [EOO, remote]
             if branch:
                 args.append(branch)
         out = await self.git(*args, write=True, timeout=timeout, progress=progress or _ignore)

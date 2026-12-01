@@ -225,6 +225,8 @@ minor versions may still change settings, commands and the plugin API.
 - **Git: staging, unstaging or discarding a whole section of thousands of files works.**
   All paths went on one command line, which is limited to 32 767 characters on Windows:
   nothing happened. Long path lists now reach git through its standard input.
+- **Git: a revision, branch or remote name starting with `-` is never read as an option**
+  (`--end-of-options` before such values; a blame revision like that is refused).
 
 ## [0.5.0] - 2026-12-01
 
