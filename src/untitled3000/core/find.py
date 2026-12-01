@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-MAX_MATCHES = 100_000
+MAX_MATCHES = 100_000  # find / highlight; Replace All has no limit
 
 
 class FindError(ValueError):
@@ -48,9 +48,15 @@ class Match:
 
 
 def find_all(
-    text: str, query: FindQuery, *, start: int = 0, end: int | None = None, limit: int = MAX_MATCHES
+    text: str,
+    query: FindQuery,
+    *,
+    start: int = 0,
+    end: int | None = None,
+    limit: int | None = MAX_MATCHES,
 ) -> list[Match]:
-    """All matches in ``text``; ``start``/``end`` are *byte* offsets restricting the range."""
+    """All matches in ``text``; ``start``/``end`` are *byte* offsets restricting the range.
+    ``limit``: stop after that many matches (``None``: all of them)."""
     rx = query.compile()
     data = text.encode("utf-8")
     end_b = len(data) if end is None else min(end, len(data))
@@ -66,7 +72,7 @@ def find_all(
         e_b = s_b + len(m.group(0).encode("utf-8"))
         out.append(Match(s_b, e_b, m.groups(), m.group(0), m))
         prev_c, prev_b = m.end(), e_b
-        if len(out) >= limit:
+        if limit is not None and len(out) >= limit:
             break
     return out
 
@@ -127,8 +133,8 @@ def _group(m: Match, g: re.Match[str]) -> str:
 def replace_all(
     text: str, query: FindQuery, template: str, *, start: int = 0, end: int | None = None
 ) -> list[tuple[Match, str]]:
-    """``(match, replacement)`` pairs for every match (apply them in reverse order)."""
+    """``(match, replacement)`` pairs for *every* match (apply them in reverse order)."""
     return [
         (m, expand_replacement(query, m, template))
-        for m in find_all(text, query, start=start, end=end)
+        for m in find_all(text, query, start=start, end=end, limit=None)
     ]

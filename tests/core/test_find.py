@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from untitled3000.core.find import (
+    MAX_MATCHES,
     FindError,
     FindQuery,
     expand_replacement,
@@ -91,3 +92,10 @@ def test_replacement_templates() -> None:
 def test_replace_all_pairs() -> None:
     pairs = replace_all("ółw ółw", FindQuery("ółw"), "X")
     assert [(m.start, m.end, r) for m, r in pairs] == [(0, 5, "X"), (6, 11, "X")]
+
+
+def test_replace_all_has_no_match_limit() -> None:
+    text = "," * 250_000
+    assert len(replace_all(text, FindQuery(","), ";")) == 250_000
+    assert len(find_all(text, FindQuery(","))) == MAX_MATCHES  # highlighting keeps its cap
+    assert len(find_all(text, FindQuery(","), limit=None)) == 250_000

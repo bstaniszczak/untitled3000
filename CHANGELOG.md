@@ -71,6 +71,11 @@ minor versions may still change settings, commands and the plugin API.
   carry, one with a double quote or a line break, stops the start with a message — use the
   list form `["cc", "${file}"]`).
 
+### Fixed
+- **Replace All replaces every match.** It stopped silently after 100 000 matches and
+  reported "Replaced 100000" with the rest of the file untouched; only the highlighting of
+  matches keeps a limit.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added
