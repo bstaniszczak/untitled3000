@@ -1100,6 +1100,9 @@ class DebugBridge:
         self.exec_mark = self.frame_mark = None
         self._gen += 1
         self._open = True
+        # container sources of an earlier session may be stale (other image, other code)
+        self._ref_views.clear()
+        self._library_notes.clear()
 
     def _open_panes(self) -> None:
         if not self.setting("open_panes_on_start", True):

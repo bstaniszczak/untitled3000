@@ -247,6 +247,8 @@ minor versions may still change settings, commands and the plugin API.
   distribution does).
 - **Debugger: Restart keeps the debug panes open** (they were hidden by the end of the old
   session and not shown again).
+- **Debugger: a new session shows the current source of container libraries**; it reused
+  the read-only tab of an earlier session, which could show older code.
 
 ## [0.5.0] - 2026-12-01
 
