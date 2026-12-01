@@ -106,6 +106,33 @@ def confirm(parent: wx.Window | None, message: str, *, action: str) -> bool:
         dlg.Destroy()
 
 
+def ask_trust_folder(parent: wx.Window | None, folder: str, reasons: list[str]) -> bool:
+    """ "Trust this folder?" (:mod:`untitled3000.ui.trust`): what the folder would run,
+    Trust Folder / Keep Restricted (the default). True = trust it."""
+    listed = "\n".join(f"  • {r}" for r in reasons) or "  • (nothing yet)"
+    message = (
+        f"Do you trust the authors of the files in this folder?\n\n{folder}\n\n"
+        "The folder chooses programs the editor would run for it:\n"
+        f"{listed}\n\n"
+        "Trust Folder: the editor uses them, now and next time "
+        "(Project: Stop Trusting This Folder undoes it).\n"
+        "Keep Restricted: the editor runs only its own choices (programs on PATH, the tools "
+        "it brings) and lists what it ignores in the Problems pane; Project: Trust This "
+        "Folder trusts it later."
+    )
+    dlg = wx.MessageDialog(
+        parent,
+        message,
+        f"{TITLE} — Trust this folder?",
+        wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING | wx.CENTRE,
+    )
+    dlg.SetYesNoLabels("&Trust Folder", "&Keep Restricted")
+    try:
+        return dlg.ShowModal() == wx.ID_YES
+    finally:
+        dlg.Destroy()
+
+
 def ask_secret(
     parent: wx.Window | None,
     title: str,

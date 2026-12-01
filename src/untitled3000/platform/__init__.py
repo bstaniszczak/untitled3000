@@ -6,6 +6,7 @@ sensible fallback on other platforms.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 from collections.abc import Callable
@@ -54,6 +55,39 @@ def restore_child_environment() -> None:
         os.environ["LD_LIBRARY_PATH"] = original
     else:
         os.environ.pop("LD_LIBRARY_PATH", None)
+
+
+#: Environment variables the editor added for itself (:func:`leave_start_directory`); a
+#: terminal the user works in gets the environment without them (:func:`user_environment`).
+ADDED_ENV: set[str] = set()
+NO_CWD_LOOKUP = "NoDefaultCurrentDirectoryInExePath"
+
+
+def leave_start_directory(target: str | os.PathLike[str] | None = None) -> None:
+    """Windows: never run a program found in the folder the editor was started in.
+
+    ``CreateProcess`` (for a bare program name), ``cmd.exe`` and Python's ``shutil.which``
+    look in the current directory before ``PATH``; started inside a folder (``untitled3000
+    .``), a ``git.exe`` or ``rg.exe`` shipped by that folder would run. This sets
+    ``NoDefaultCurrentDirectoryInExePath`` (honoured by all three; children inherit it —
+    terminals do not, :func:`user_environment`) and changes the current directory to
+    ``target`` (default: the user's home folder). Call it after relative command-line
+    paths were made absolute. No-op elsewhere (POSIX never searches the current directory
+    unless ``PATH`` says so)."""
+    if not IS_WINDOWS:
+        return
+    if NO_CWD_LOOKUP not in os.environ:
+        os.environ[NO_CWD_LOOKUP] = "1"
+        ADDED_ENV.add(NO_CWD_LOOKUP)
+    folder = os.fspath(target) if target is not None else os.path.expanduser("~")
+    with contextlib.suppress(OSError):
+        os.chdir(folder)
+
+
+def user_environment() -> dict[str, str]:
+    """The editor's environment without the variables it added for itself — for programs
+    the user works in (terminals)."""
+    return {k: v for k, v in os.environ.items() if k not in ADDED_ENV}
 
 
 # Where user tools live on macOS / Linux (uv tool / pipx, Homebrew, cargo, ~/bin). An app
@@ -191,7 +225,9 @@ def reveal_command(path: str | os.PathLike[str]) -> list[str] | None:
     """
     p = os.fspath(path)
     if IS_WINDOWS:
-        return ["explorer", "/select,", p]
+        # an absolute path: CreateProcess would look for a bare name in the current folder
+        windir = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+        return [os.path.join(windir, "explorer.exe"), "/select,", p]
     if IS_MACOS:
         return ["open", "-R", p]
     return None

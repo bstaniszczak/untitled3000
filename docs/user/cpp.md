@@ -138,7 +138,10 @@ Launch configurations in `.untitled/launch.json` with `"type": "lldb-dap"`:
 - **`build`**: a command line (run by the shell, `cmd.exe` on Windows) or a list
   `["ninja", "-C", "build"]`. It runs before every start of that configuration in its `cwd`,
   its output appears in the Debug Console, and the debugger only starts when it succeeds.
-  **Shift+F5** while it builds stops the build.
+  **Shift+F5** while it builds stops the build. In a command line, the value of a variable
+  such as `${file}` is quoted for the shell, so a file named `a & b.c` stays one argument
+  (`"cc ${file}"` and `"cc \"${file}\""` both work); a value cmd.exe cannot carry (one
+  with a double quote) stops the start with a message — use the list form for it.
 - **Compile with debug information and without optimisation**: `-g -O0` (CMake
   `-DCMAKE_BUILD_TYPE=Debug`), MSVC `/Zi /Od`. On Windows both PDB (the default of MSVC,
   clang-cl and clang) and DWARF (`clang++ -g -gdwarf -fuse-ld=lld`) work; prefer PDB — the C

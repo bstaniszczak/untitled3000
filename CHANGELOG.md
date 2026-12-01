@@ -51,6 +51,58 @@ minor versions may still change settings, commands and the plugin API.
 - The editor process ends when its window closes even if background work hangs (e.g. on an
   unreachable network share); before, it stayed alive and the installer saw it running.
 
+### Security
+- **Trusted folders.** A folder's `.untitled/project.json` could name a program (for
+  example `search.rg_path` or `git.path`) that the editor ran as soon as the folder was
+  opened, and a `.venv` shipped inside a folder could provide the language server or the
+  Python the editor started. Now the editor uses what a folder chooses to run only when
+  you **trust** the folder:
+  - settings of the new scope *machine* — they name a program, its arguments or
+    environment, or an interpreter: `search.rg_path`, `git.path`,
+    `git.trust_wsl_repositories`, `forge.gh_path`, `forge.glab_path`,
+    `docker.docker_path`, `plugins.uv_path`, `debug.lldb_dap_path`,
+    `debug.lldb_python_dir`, `debug.gdb_path`, `lsp.servers.<name>.command` / `.env` /
+    `.settings.python.pythonPath`, `lsp.clangd.path` / `.args` / `.query_driver`,
+    `terminal.profiles`, `claude.config_dir` — are **ignored in the project settings of a
+    folder that is not trusted** (behaviour change; your user settings are not affected).
+    The Problems pane lists each ignored key;
+  - the project.json keys `"python"` and `"claude": {"config_dir"}`, the folder's
+    `.venv` / `venv` (language servers, the interpreter given to Python servers, plugin
+    backends with `env: "project"`), language server commands relative to the folder and
+    debug sessions (launch.json, its build step, the project's interpreter) need trust too;
+  - the editor asks once per folder, only when the folder names something to run
+    (**Trust Folder** / **Keep Restricted**); starting a debug session in a folder that is
+    not trusted always asks. A folder inside a trusted folder is trusted;
+  - new commands: `project.trust_folder` (*Project: Trust This Folder*),
+    `project.untrust_folder` (*Project: Stop Trusting This Folder*),
+    `project.manage_trusted_folders` (*Project: Manage Trusted Folders…*); the list is
+    kept in the data folder (`trusted_folders.json`), not in a setting;
+  - the first start of this version trusts the folders of your recent projects and
+    session once, so projects you already work in keep working.
+- **git in folders that are not trusted** runs with the repository's own configuration
+  made harmless: its hooks, `core.fsmonitor`, filters, textconv / external diff and merge
+  drivers do not run, its credential helpers, ssh command, askpass and gpg program are
+  replaced by your own (or the standard ones), local-folder and `ext::` remotes are
+  refused and submodules are not recursed into (the status shows only a submodule's new
+  commits). The background fetch (`git.fetch_interval_minutes`) skips such repositories.
+  The same applies to the git that `gh` / `glab` start. Trusting the folder lifts it.
+- **`git.trust_wsl_repositories` no longer trusts a whole WSL distribution** (behaviour
+  change): Git for Windows gets `safe.directory` for the trusted folder that holds the
+  repository only; in a WSL folder that is not trusted, Git for Windows reports "dubious
+  ownership" again (the default `git.wsl_mode` `"inside"` is not affected).
+- **Programs are never taken from the current folder.** On Windows, started inside a
+  folder (`untitled3000 .`), the editor could run a `git.exe` / `rg.exe` / `git.cmd` lying
+  in that folder instead of the one on `PATH`. Programs are now looked up on `PATH` only
+  and started by their full path; the editor sets `NoDefaultCurrentDirectoryInExePath` for
+  the programs it starts (not for terminals) and leaves its start folder after reading the
+  command line (relative paths given there still mean the folder they were typed in).
+- **launch.json `"build"` command lines quote substituted values** for the shell (cmd.exe
+  on Windows, `sh` elsewhere): a file named `a & b.c` in `${file}` stays one argument
+  instead of starting a second command (behaviour change: a value is now quoted where it
+  lands; `"cc ${file}"` and `"cc \"${file}\""` both still work; a value cmd.exe cannot
+  carry, one with a double quote or a line break, stops the start with a message — use the
+  list form `["cc", "${file}"]`).
+
 ## [0.5.0] - 2026-12-01
 
 ### Added

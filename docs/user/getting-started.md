@@ -268,6 +268,9 @@ opens the highlighted folder:
   (also when typed or passed on the command line) become `\\wsl.localhost\Ubuntu\…`, so a
   project is never listed or restored twice. Sessions saved earlier under `\\wsl$\…` are
   taken over automatically.
+- A folder whose `.untitled/project.json` or `.venv` chooses programs for the editor to
+  run asks once whether you trust it; until you do, the editor runs only its own choices.
+  See [Trusted folders](settings.md#trusted-folders).
 - WSL folders work like any other project: `.untitled/project.json` inside them, sessions,
   the file tree. File changes there are found by polling (see below), and Goto Anything's
   index needs **Refresh** after big changes made outside the editor.

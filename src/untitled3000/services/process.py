@@ -10,6 +10,9 @@
 * :func:`kill_tree` / :func:`running` guarantee the child (and its children) die when the
   awaiting task is cancelled, times out or fails.
 * :func:`run` is the simple "run to completion, collect output, with timeout" helper.
+* A bare program name (``"docker"``) is looked up on ``PATH`` by
+  :func:`untitled3000.core.programs.which` before the process starts — never in the current
+  directory, where Windows' ``CreateProcess`` would look first.
 
 Must be used on a loop that supports subprocesses (the default Proactor loop on Windows,
 which is what :class:`~untitled3000.core.async_bridge.AsyncRuntime` creates).
@@ -28,6 +31,8 @@ import weakref
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from untitled3000.core import programs
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +70,7 @@ async def spawn(
     """
     pipe, null = asyncio.subprocess.PIPE, asyncio.subprocess.DEVNULL
     proc = await asyncio.create_subprocess_exec(
-        *argv,
+        *absolute_argv(argv, env),
         cwd=cwd,
         env=dict(env) if env is not None else None,
         stdin=pipe if stdin else null,
@@ -76,6 +81,34 @@ async def spawn(
     if IS_WINDOWS:
         _attach_job(proc)
     return proc
+
+
+def absolute_argv(argv: Sequence[str], env: Mapping[str, str] | None = None) -> list[str]:
+    """``argv`` with a bare program name replaced by its absolute path on ``PATH`` (of
+    ``env`` when given). Raises ``FileNotFoundError`` when it is not there."""
+    out = list(argv)
+    if out and not os.path.dirname(out[0]):
+        search = None
+        if env is not None:
+            search = env.get("PATH") or env.get("Path")
+        found = programs.which(out[0], path=search) or (
+            programs.which(out[0]) if search is not None else None
+        )
+        if found is None:
+            raise FileNotFoundError(2, f"{out[0]}: program not found on PATH", out[0])
+        out[0] = found
+    return out
+
+
+def system_program(name: str) -> str:
+    """Windows: the program ``name`` (``taskkill.exe``, ``explorer.exe`` …) in the Windows
+    folder (``System32``, then the folder itself) when it exists, else ``name``."""
+    root = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    for sub in ("System32", ""):
+        p = os.path.join(root, sub, name) if sub else os.path.join(root, name)
+        if os.path.isfile(p):
+            return p
+    return name
 
 
 async def spawn_shell(
@@ -191,7 +224,7 @@ async def kill_tree(proc: Process, *, tree: bool = True) -> None:
 async def _taskkill(pid: int) -> None:
     try:
         tk = await asyncio.create_subprocess_exec(
-            "taskkill",
+            system_program("taskkill.exe"),
             "/F",
             "/T",
             "/PID",
