@@ -62,6 +62,17 @@ system. Relative links without a `current_file` are `unsupported`. Markdown suff
 the current file with a fragment comes out as `markdown` with that path — compare with the
 current file to treat it as an in-page jump.
 
+`directory` is only what the link claims (a trailing `/` or `\`, a last segment `.` / `..`):
+a file named `setup.exe/` comes out as `directory` too. Never hand such a path to the system
+(`wx.LaunchDefaultApplication` = ShellExecute / `open` would run it) before
+`settle_directory(target, is_dir)` — a stat, run off the GUI thread — has confirmed it; a
+target that is not a folder comes back as `file` / `markdown` (open it in the editor).
+`is_network_path(path)` tells UNC / `//server` paths; `network_prompt(target, current_file)`
+says whether a `file` / `markdown` / `directory` target must be confirmed first (`"file"` /
+`"folder"`, None = no): it is on another computer than the current document. Ask before
+any stat or read — on Windows touching `\\server` can send it NTLM credentials. All three
+are pure (`is_dir` is injected).
+
 ### What `render` produces
 
 - markdown-it-py preset `gfm-like2` (CommonMark + tables, strikethrough incl. `~x~`, linkify,
@@ -91,10 +102,15 @@ current file to treat it as an in-page jump.
   `<details>`, `<br>`, `<img width=…>`. It is filtered anyway (`filter_raw_html`): the GFM
   "disallowed raw HTML" tags and document-level tags (`script style iframe textarea title xmp
   noembed noframes plaintext base meta link object embed frame frameset applet form`) get
-  `<` → `&lt;` so they show as text; inside tags, event handlers (`onclick=` …) and remote
-  resource attributes (`src`/`srcset`/`poster`/`href`/`data` = `http(s)://` or `//`, except on
-  `<a>`) are renamed to `data-u3k-blocked-…`. The CSP is the second line of defence; the filter
-  keeps it from firing (and spamming `error` messages) for ordinary content.
+  `<` → `&lt;` so they show as text; inside tags (quoted values may contain `>`, `/`
+  separates attributes as in `<img/src=…>`), event handlers (`onclick=` …), resource
+  attributes that would load from another machine (`src`, `srcset` — any candidate —,
+  `poster`, `background`, `data`, `href` / `xlink:href` except on `<a>` / `<area>`, … judged
+  on the entity-decoded value by `_is_remote`: web URLs, `//host`, `\\host` and other
+  slash / percent-encoded UNC forms, `file://host/…`), `style` with `url(` / `image-set(` /
+  `@import` / a CSS escape, and SVG attributes with an external `url(…)` are renamed to
+  `data-u3k-blocked-…`. `preview.js` applies the same policy again to the parsed DOM (see
+  [Content Security Policy](#content-security-policy)); the CSP is the last line.
 - `javascript:` / `vbscript:` / non-image `data:` links are dropped (markdown-it's validator);
   unlike markdown-it's default, `file:` links are kept.
 
@@ -115,8 +131,10 @@ executor and drops stale results.
 Load it with `WebView.LoadURL(shell_url())` (a `file:` URL, so local images and our scripts
 load). **Register the message handler first**: `AddScriptMessageHandler("wx")` must be called
 *before* `LoadURL`, otherwise the `ready` message is lost (verified). Veto
-`EVT_WEBVIEW_NAVIGATING` for anything but the shell URL (drag-and-drop of a file onto the view
-would otherwise navigate away); the page itself never navigates.
+`EVT_WEBVIEW_NAVIGATING` for anything but **exactly** the shell URL (`is_shell_url`: fragment,
+query, percent escapes and — on Windows — case ignored; a `shell.html` anywhere else, say in a
+cloned repository, has no CSP and would get the message bridge) — drag-and-drop of a file
+onto the view would otherwise navigate away; the page itself never navigates.
 
 ### Host → page (`RunScript`, build calls with `script_call`)
 
@@ -176,7 +194,7 @@ one layout: ~200 ms for a 1.6 MB HTML page, sub-millisecond when cached.
 | `{"type": "ready"}` | `preview.js` has run (once per shell load) — start calling the API |
 | `{"type": "rendered", "chars": 1234}` | after every `setDocument`: the content's text length. Proof that a host → page call arrived (the self-test and Linux / macOS, where scripts bypass wx's `eval` wrapper, rely on it) |
 | `{"type": "scroll", "line": 41.3}` | user scrolled (throttled: ≤ 1 per 50 ms, trailing edge included); not sent for scrolls caused by `scrollToLine` / `setDocument` |
-| `{"type": "link", "href": "<absolute URL>", "raw": "<attribute>"}` | click on any link except an in-page `#anchor` that exists (those scroll inside the page). `href` is resolved against `<base>`; `raw` is the attribute as rendered (markdown-it percent-encodes it). Pass either to `classify_link`. Navigation is always prevented; middle clicks are swallowed |
+| `{"type": "link", "href": "<absolute URL>", "raw": "<attribute>"}` | click on any link — HTML `<a>` / `<area>` and SVG `<a>` with `href` or `xlink:href` — except an in-page `#anchor` that exists (those scroll inside the page). `href` is resolved against `<base>`; `raw` is the attribute as rendered (markdown-it percent-encodes it). Pass either to `classify_link`. Navigation is always prevented; middle clicks are swallowed |
 | `{"type": "toggle_task", "line": 12}` | click on a task checkbox, only with `RenderOptions(task_toggle=True)`; `line` = the list item's `data-line`. The click does not change the box — the host edits the source (`toggle_task(line_text)` gives the char index and new mark) and re-renders |
 | `{"type": "error", "kind": "script", "message", "source", "line", "column"}` | `window.onerror` |
 | `{"type": "error", "kind": "promise", "message"}` | unhandled rejection |
@@ -210,7 +228,17 @@ base-uri 'self' file:; form-action 'none'
   cannot fetch anything remote (`url()` falls under `img-src`/`font-src`).
 - `img-src 'self' file: data:` — images next to the Markdown file anywhere on disk, and
   `data:` images. Remote images are not even emitted (placeholder), and a remote `<img>`
-  created by script is blocked (verified).
+  created by script is blocked (verified). **CSP cannot say "host-less `file:`"**: `file:` is
+  a scheme source, and a host source needs a host, so `file:` also admits
+  `file://server/share/x` — on Windows an SMB connection that hands over the user's
+  credentials, without a click. That is enforced by the page instead: `parseNodes` parses the
+  HTML into an inert `<template>` and `sanitizeTree` resolves every resource URL with
+  `new URL(value, base)` (entities already decoded, backslashes turned into slashes by the
+  URL parser) and keeps only `data:` and `file:` with an empty host; `srcset` keeps all or
+  nothing; `style` loses `url(…)` / `image-set(…)` / `@import` (any CSS escape drops the
+  whole style); SVG `set` / `animate` and document-level elements are removed — all before
+  anything is inserted. The pure parts (`resourceAllowed`, `srcsetAllowed`, `cleanStyle`)
+  are tested under node (`tests/core/test_preview_js.py`).
 - `base-uri 'self' file:` — `setDocument` sets `<base href>` to the document's folder.
 
 Verified in a real WebView2 (Edge 158, wxPython 4.3.2) with a throwaway script: shell loads,
@@ -293,7 +321,11 @@ terminal and plugin pages; `ui/preview.py` re-exports those names. The preview k
 - When the preview is shown the keyboard focus goes to the bottom tabs, not into the
   WebView (another process: our key hook wouldn't see Ctrl+K, Ctrl+V there).
 - Links to other `.md` files → `MainFrame.open_markdown(path, preview=True, fragment)`
-  (a tab on Preview); Help → Documentation uses the same.
+  (a tab on Preview); Help → Documentation uses the same. Other files → `open_file`;
+  folders → `settle_directory` in the executor, then `preview.open_folder` (the file
+  manager; macOS: `open -R`, since `open` launches an `.app` bundle) only for a real
+  folder. Before any of these, a network target (`network_prompt`) →
+  `confirm_network_target` (both module-level, tests replace them).
 - WebView2's profile lives in `<data>/webview2` (`WEBVIEW2_USER_DATA_FOLDER`, set before the
   first WebView) instead of `%LOCALAPPDATA%\<exe name>`.
 - Headings feed the Outline pane / Goto `@` (`core/markdown/outline.py`).

@@ -487,12 +487,20 @@ def _check_state(run: object) -> str:
 _FILE_MARK = {"added": "A", "modified": "M", "deleted": "D", "renamed": "R", "copied": "C"}
 
 
+def action_href(nonce: str, action: str) -> str:
+    """An editor action link (``thread:0:open``…) of a details page: ``u3k:<nonce>:<action>``.
+    The pane follows only links with its own page's ``nonce`` — text written by someone else
+    (a description) can never name one, even if it got a ``u3k:`` link through."""
+    return f"u3k:{nonce}:{action}" if nonce else f"u3k:{action}"
+
+
 def files_html(
     files: Sequence[ChangedFile] | None,
     threads: Sequence[ReviewThread],
     c: Colours,
     *,
     current: bool,
+    nonce: str = "",
 ) -> list[str]:
     """The "Files changed" section: status, path, +/-, threads per file, open / diff links.
     "open" (the working-tree file, where threads show inline) only when the change request
@@ -528,8 +536,8 @@ def files_html(
             name = f"{_e(f.old_path)} → {name}"
         acts = []
         if current and f.status != "deleted":
-            acts.append(f'<a href="u3k:file:{i}:open">open</a>')
-        acts.append(f'<a href="u3k:file:{i}:diff">diff</a>')
+            acts.append(f'<a href="{action_href(nonce, f"file:{i}:open")}">open</a>')
+        acts.append(f'<a href="{action_href(nonce, f"file:{i}:diff")}">diff</a>')
         n = per_file.get(f.path, 0) + (
             per_file.get(f.old_path, 0) if f.old_path and f.old_path != f.path else 0
         )
@@ -562,11 +570,14 @@ def details_html(
     now: datetime | None = None,
     font: str = "",
     files: Sequence[ChangedFile] | None = None,
+    nonce: str = "",
 ) -> str:
-    """The details of a change request for ``wx.html.HtmlWindow``. Links: ``u3k:thread:<i>
-    :<action>`` (open / reply / resolve), ``u3k:comment:<i>:<action>`` (edit / delete),
-    ``u3k:file:<i>:<action>`` (open / diff), ``u3k:general`` (new conversation comment);
-    others open in the browser. ``files`` None = still loading."""
+    """The details of a change request for ``wx.html.HtmlWindow``. Editor actions are
+    :func:`action_href` links (``u3k:<nonce>:`` +): ``thread:<i>:<action>`` (open / reply /
+    resolve), ``comment:<i>:<action>`` (edit / delete), ``file:<i>:<action>`` (open / diff),
+    ``general`` (new conversation comment); others open in the browser (http / https /
+    mailto only). ``body_html`` must come from ``RenderOptions(untrusted=True)``. ``files``
+    None = still loading."""
     c = colours
     kind = noun(cr.provider)
     out: list[str] = [
@@ -627,7 +638,7 @@ def details_html(
     # description
     out.append("<hr>")
     out.append(body_html.strip() or f'<p><font color="{c.dim}">No description.</font></p>')
-    out.extend(files_html(files, threads, c, current=current))
+    out.extend(files_html(files, threads, c, current=current, nonce=nonce))
     # review threads
     out.append("<hr>")
     n_open = unresolved(threads)
@@ -644,13 +655,12 @@ def details_html(
         line = t.line if t.line is not None else t.original_line
         if t.path and line is not None:
             where += f":{line}"
-        acts = [f'<a href="u3k:thread:{i}:open">open</a>'] if t.path else []
+        acts = [f'<a href="{action_href(nonce, f"thread:{i}:open")}">open</a>'] if t.path else []
         if t.viewer_can_reply:
-            acts.append(f'<a href="u3k:thread:{i}:reply">reply</a>')
+            acts.append(f'<a href="{action_href(nonce, f"thread:{i}:reply")}">reply</a>')
         if t.resolvable and t.viewer_can_resolve:
-            acts.append(
-                f'<a href="u3k:thread:{i}:resolve">{"unresolve" if t.resolved else "resolve"}</a>'
-            )
+            label = "unresolve" if t.resolved else "resolve"
+            acts.append(f'<a href="{action_href(nonce, f"thread:{i}:resolve")}">{label}</a>')
         out.append(
             f'<p><font color="{colour}"><b>{_e(where)}</b>'
             f"{'  — ' + _e(', '.join(flags)) if flags else ''}</font> · {' · '.join(acts)}<br>"
@@ -666,7 +676,8 @@ def details_html(
     # conversation
     out.append("<hr>")
     out.append(
-        f'<p><b>Conversation</b> · <a href="u3k:general">add a comment to the {_e(kind)}</a></p>'
+        f'<p><b>Conversation</b> · <a href="{action_href(nonce, "general")}">'
+        f"add a comment to the {_e(kind)}</a></p>"
     )
     if not comments:
         out.append(f'<p><font color="{c.dim}">No comments.</font></p>')
@@ -675,9 +686,9 @@ def details_html(
             continue
         acts = []
         if cm.viewer_can_edit:
-            acts.append(f'<a href="u3k:comment:{i}:edit">edit</a>')
+            acts.append(f'<a href="{action_href(nonce, f"comment:{i}:edit")}">edit</a>')
         if cm.viewer_can_delete:
-            acts.append(f'<a href="u3k:comment:{i}:delete">delete</a>')
+            acts.append(f'<a href="{action_href(nonce, f"comment:{i}:delete")}">delete</a>')
         when = relative_time(cm.created, now)
         out.append(
             f'<p><font color="{c.dim}">{_e(cm.author)} · {_e(when)}</font>'

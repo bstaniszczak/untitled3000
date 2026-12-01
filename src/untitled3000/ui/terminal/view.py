@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import wx
 
 from untitled3000.core.async_bridge import Cancellable
+from untitled3000.ui.external import open_external
 
 if TYPE_CHECKING:
     from untitled3000.core.async_bridge import Dispatcher
@@ -241,4 +242,4 @@ class TerminalView(wx.Panel):
             return
         evt.Veto()  # never navigate the terminal page away
         if url.startswith(("http://", "https://")):
-            wx.LaunchDefaultBrowser(url)
+            open_external(url)

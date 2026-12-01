@@ -78,7 +78,8 @@ Every mark and status line it uses is explained in the
 - buttons for the selected one: *Browser*, *Check Out*, *Ready* / *Draft*, *Merge…*;
 - its details: state, author, branches, labels, reviewers and their verdicts, approvals
   (GitLab: "approvals: 1 of 2"), checks / pipeline jobs with links, the description
-  (Markdown), **Files changed** (see below), **every review thread** — also outdated
+  (Markdown, shown safely: no HTML or images from it, only its web and e-mail links work),
+  **Files changed** (see below), **every review thread** — also outdated
   ones — with *open* / *reply* /
   *resolve* links, and the conversation with *add a comment* and *edit* / *delete* for
   your own comments.
