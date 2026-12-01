@@ -247,6 +247,10 @@ minor versions may still change settings, commands and the plugin API.
   program and `%NAME%` was replaced by an environment variable. Every argument now reaches
   the program exactly as written (an argument with a line break stops the start with a
   message).
+- **Windows paths with `..` no longer leave their drive inside WSL.** Translating a path
+  such as `C:\..\..\etc\passwd` for Claude Code, a plugin backend or a container in WSL
+  gave the distribution's own `/etc/passwd`; a drive path whose `..` climbs above the drive
+  is now refused.
 
 ## [0.5.0] - 2026-12-01
 
