@@ -26,6 +26,9 @@ minor versions may still change settings, commands and the plugin API.
 - Closing the last file of a language (or changing the server settings) while its language
   server is still starting no longer leaves the server process running until the editor
   exits; a server whose output cannot be read is ended before it is restarted.
+- The completion list of a language server that sends incomplete lists (clangd,
+  rust-analyzer, gopls) no longer asks the server again and again while it is open without
+  typing — it asks again only after you type.
 
 ### Security
 - **Trusted folders.** A folder's `.untitled/project.json` could name a program (for

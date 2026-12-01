@@ -143,6 +143,9 @@ class _Request:
     lsp: CompletionList = field(default_factory=CompletionList)
     lsp_waiting: bool = False
     lsp_exc: BaseException | None = None
+    # (view change counter, caret column) of the last ask: an incomplete list is asked
+    # for again only when typing changed them (else every answer re-asked, forever)
+    lsp_asked: tuple[int, int] | None = None
     # provider seq → (plugin name, its items)
     plugins: dict[int, tuple[str, tuple[CompletionItem, ...]]] = field(default_factory=dict)
     run: ProviderRun | None = None  # the plugins' providers, while they work
@@ -462,6 +465,8 @@ class LspFeatures:
         )
         if incomplete:
             context = {"triggerKind": 3}
+        view = req.view
+        req.lsp_asked = (view.change_counter, caret.col)
         fut = doc.manager.completion(doc.uri, _pos(caret), context)
         self._comp_future = fut
         req.lsp_waiting = True
@@ -581,8 +586,13 @@ class LspFeatures:
         comp.counter = view.change_counter
         text = line_text(view, caret.line)
         res = comp.filter.filter(text, caret, limit=MAX_ROWS)
-        if res.rerequest and caret.col > comp.start_col:
-            # incomplete list: ask again with what was typed so far (keeps the popup open)
+        if (
+            res.rerequest
+            and caret.col > comp.start_col
+            and comp.request.lsp_asked != (view.change_counter, caret.col)
+        ):
+            # incomplete list, typed on since it was asked for: ask again with what was
+            # typed so far (keeps the popup open)
             self.complete(view, auto=True)
         if not res.matches:
             if not res.rerequest and not comp.request.waiting:
