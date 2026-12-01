@@ -417,6 +417,30 @@ def test_find_panel_incremental_next_all_and_replace(u3k) -> None:
     panel.close()
 
 
+def test_f3_searches_again_after_an_edit_or_in_another_tab(u3k) -> None:
+    view = u3k.new_file()
+    view.SetText("one foo two foo")
+    view.GotoPos(0)
+    assert u3k.run_command("find.show")
+    panel = u3k.find_panel
+    panel.find_text.ChangeValue("foo")
+    panel.refresh()
+    assert len(panel.matches) == 2
+    view.SetFocus()
+    view.InsertText(0, "żółw ")  # the old offsets now point into the middle of words
+    view.GotoPos(0)
+    assert u3k.run_command("find.next")
+    assert view.GetSelectedText() == "foo"
+    assert view.GetSelectionStart() == len("żółw one ".encode())
+    other = u3k.new_file()  # another tab: its own matches
+    other.SetText("x foo")
+    other.GotoPos(0)
+    assert u3k.active_view() is other
+    assert u3k.run_command("find.next")
+    assert (other.GetSelectionStart(), other.GetSelectedText()) == (2, "foo")
+    panel.close()
+
+
 def test_find_panel_pathological_regex_does_not_freeze(u3k) -> None:
     import time
 

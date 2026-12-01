@@ -71,6 +71,9 @@ class FindPanel(wx.Panel):
         self.query: FindQuery | None = None
         self._origin = 0
         self._scope: tuple[int, int] | None = None  # "in selection" byte range
+        self._scope_view: EditorView | None = None  # the view ``_scope`` belongs to
+        # what ``matches`` were computed for: (view, its change_counter, query, scope)
+        self._searched: tuple[EditorView, int, FindQuery, tuple[int, int] | None] | None = None
         self._highlighted: EditorView | None = None
         self._kept_active: EditorView | None = None  # see _on_child_focus
         self.replace_mode = False
@@ -205,6 +208,7 @@ class FindPanel(wx.Panel):
                 self.in_sel.SetValue(True)
             if self.in_sel.GetValue() and view.GetSelectionStart() != view.GetSelectionEnd():
                 self._scope = (view.GetSelectionStart(), view.GetSelectionEnd())
+                self._scope_view = view
         self.Show()
         self.GetParent().Layout()
         self.find_text.SetFocus()
@@ -255,6 +259,7 @@ class FindPanel(wx.Panel):
         self._clear_highlights()
         self.matches = []
         self._partial = False
+        self._searched = None
         if self.files_mode:  # searching files: Enter runs it, nothing to do in the buffer
             self._set_info("Enter: search files")
             return False
@@ -266,8 +271,8 @@ class FindPanel(wx.Panel):
         if incremental and view.GetLength() > INCREMENTAL_LIMIT:
             self._set_info("Enter to search")
             return False
-        if not self.in_sel.GetValue():
-            self._scope = None
+        if not self.in_sel.GetValue() or self._scope_view is not view:
+            self._scope = None  # (a range of another tab means nothing here)
         start, end = self._scope if self._scope else (0, None)
         try:
             if incremental:
@@ -291,6 +296,7 @@ class FindPanel(wx.Panel):
         except FindError as e:
             self._set_info(str(e).split(":")[0], error=True)
             return False
+        self._searched = (view, view.change_counter, q, self._scope)
         self._highlight(view)
         if incremental and self.matches:
             m = next_match(self.matches, self._origin)
@@ -337,12 +343,26 @@ class FindPanel(wx.Panel):
         key = "brace_bad" if error else "chrome_foreground"
         self.info.SetForegroundColour(colour(theme.color(key, theme.color("foreground"))))
 
+    def _up_to_date(self, view: EditorView) -> bool:
+        """Are ``matches`` those of the current query in ``view`` as it is now? (Not after an
+        edit or in another tab: their offsets would select shifted text, even half a
+        character.)"""
+        searched = self._searched
+        return (
+            searched is not None
+            and searched[0] is view
+            and searched[1] == view.change_counter
+            and searched[2] == self.current_query()
+            and searched[3] == (self._scope if self.in_sel.GetValue() else None)
+            and self._pending is None  # typed, but the delayed search has not run yet
+            and not self._partial  # search as you type stopped at its cap
+        )
+
     def find_next(self, *, forward: bool = True) -> None:
         view = self.get_view()
         if view is None:
             return
-        # typed, but the delayed search has not run yet; or it stopped at its cap
-        if (self._pending is not None or self._partial or not self.matches) and not self.refresh():
+        if not self._up_to_date(view) and not self.refresh():
             return
         if not self.matches:
             return
@@ -389,7 +409,8 @@ class FindPanel(wx.Panel):
         q = self.current_query()
         if view is None or q is None:
             return
-        start, end = self._scope if (self._scope and self.in_sel.GetValue()) else (0, None)
+        in_sel = self._scope and self.in_sel.GetValue() and self._scope_view is view
+        start, end = self._scope if in_sel and self._scope else (0, None)
         try:
             pairs = replace_all(
                 view.GetText(),
