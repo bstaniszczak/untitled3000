@@ -265,6 +265,52 @@ def test_plugin_reads_and_changes_the_layout_and_hears_the_user(
     assert [x.layout for x in changes] == ["split", "tabs"]
 
 
+def test_content_condition_brings_the_preview_with_the_text(
+    u3k: Any, previewdemo: Any, tmp_path: Path
+) -> None:
+    p = tmp_path / "part.py"
+    p.write_text("x = 1\n", encoding="utf-8")
+    view = _open(u3k, p)
+    page = view.page
+    pump(lambda: False, timeout=0.3)
+    previews: Any = page.previews  # (not narrowed: it changes below)
+    assert previews.provider is None and page.md_bar is None
+
+    def bar_shown() -> bool:
+        bar: Any = page.md_bar
+        return bar is not None and bar.IsShown()
+
+    messages: list[str] = []
+    real = u3k.set_status_message
+    u3k.set_status_message = lambda m, *a, **k: (messages.append(m), real(m, *a, **k))
+    try:
+        u3k.run_command("view.toggle_preview")  # no provider applies: today's message
+    finally:
+        u3k.set_status_message = real
+    assert "No preview for this tab" in messages
+    # an edit that qualifies: the provider comes once typing pauses
+    view.GotoPos(0)
+    view.AddText("import democad\n")
+    assert pump(lambda: previews.provider is not None, timeout=5)
+    provider: Any = previews.provider
+    assert provider.key == "previewdemo.cad"
+    assert pump(lambda: bar_shown(), timeout=5)
+    assert u3k.run_command("view.toggle_preview")
+    assert _calls(previewdemo, "cad.factory") == [view.buffer.id]
+    assert u3k.run_command("view.toggle_preview_layout")  # typing next to it
+    # the plugin's own condition (applies) says no: the preview goes
+    view.GotoPos(0)
+    view.AddText("# nocad\n")
+    assert pump(lambda: previews.provider is None, timeout=5)
+    assert _calls(previewdemo, "cad.dispose") == [None]
+    assert view.IsShown() and not bar_shown()
+    # saved without the import: still none after the save
+    view.SetText("print(1)\n")
+    assert u3k.save_view(view)
+    pump(lambda: False, timeout=0.7)
+    assert previews.provider is None
+
+
 def test_always_provider_waits_for_a_background_tab(
     u3k: Any, previewdemo: Any, tmp_path: Path
 ) -> None:

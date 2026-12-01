@@ -888,6 +888,8 @@ class PluginRuntime(api.PluginContext):
         mode: api.PreviewMode = "toggle",
         factory: api.PreviewFactory,
         debounce_ms: int = 300,
+        content: str | None = None,
+        applies: api.PreviewCondition | None = None,
     ) -> api.PreviewProvider:
         from untitled3000.ui.plugins.previews import ProviderHandle, make_provider
 
@@ -904,6 +906,8 @@ class PluginRuntime(api.PluginContext):
             mode=mode,
             factory=factory,
             debounce_ms=debounce_ms,
+            content=content,
+            applies=applies,
         )
         handle = ProviderHandle(provider, self.host.app.previews.add(provider))
         self.subscriptions.add(handle)

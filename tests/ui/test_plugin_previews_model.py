@@ -64,6 +64,9 @@ def _factory(view: Any, surface: Any) -> None:
     return None
 
 
+_OK: dict[str, Any] = {"factory": _factory}
+
+
 class FakeController:
     def __init__(self) -> None:
         self.synced = 0
@@ -114,6 +117,12 @@ def test_preview_provider_checks_its_arguments(plugin: Path) -> None:
         rt.preview_provider("x", debounce_ms=0.5, **ok)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="globs"):
         rt.preview_provider("x", globs="*.demo", **ok)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="content"):  # API 1.3.0
+        rt.preview_provider("x", content=["import"], **ok)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="regular expression"):
+        rt.preview_provider("x", content="(", **ok)
+    with pytest.raises(TypeError, match="applies"):
+        rt.preview_provider("x", applies=True, **ok)  # type: ignore[arg-type]
     d = rt.preview_provider("x", globs=["*.demo"], **ok)
     assert isinstance(d, api.Disposable) and isinstance(d, api.PreviewProvider)  # 1.3.0
     with pytest.raises(ValueError, match="exists already"):
@@ -151,6 +160,78 @@ def test_registry_orders_chooses_and_drops_providers(plugin: Path) -> None:
     controller.dead = True
     rt_a.dispose()
     assert controller.gone == ["zeta.md"]  # a closed tab hears nothing
+
+
+def test_content_conditions_filter_the_matching_providers(plugin: Path) -> None:
+    host = FakeHost()
+    reg: PreviewRegistry = host.app.previews
+    rt = runtime(host, plugin)
+    rt.preview_provider("cad", title="Model", globs=["*.py"], content=r"^import cad", **_OK)
+    rt.preview_provider("any", title="Any", globs=["*.py"], **_OK)
+    cad = reg.get("previewdemo.cad")
+    plain = reg.get("previewdemo.any")
+    assert cad is not None and cad.conditional and plain is not None and not plain.conditional
+    asked: list[str] = []
+
+    def accept(p: PreviewProvider) -> bool:
+        asked.append(p.key)
+        return p is not cad
+
+    found = reg.matching(syntax="python", path=Path("/p/a.py"), root=None, accept=accept)
+    assert [p.key for p in found] == ["previewdemo.any"]
+    assert asked == ["previewdemo.cad", "previewdemo.any"]
+    asked.clear()
+    reg.matching(syntax="plain", path=Path("/p/a.txt"), root=None, accept=accept)
+    assert asked == []  # never asked where the selectors rule the provider out
+
+
+def test_content_condition_reads_the_start_of_the_text(plugin: Path) -> None:
+    host = FakeHost()
+    rt = runtime(host, plugin)
+    seen: list[str] = []
+
+    def applies(view: api.View) -> bool:
+        seen.append(view.syntax)
+        return view.syntax == "python"
+
+    rt.preview_provider(
+        "cad", title="Model", globs=["*.py"], content=r"^import cad", applies=applies, **_OK
+    )
+    cad = host.app.previews.get("previewdemo.cad")
+    assert cad is not None
+
+    def page(text: str, syntax: str = "python") -> Any:
+        data = text.encode("utf-8")
+        view = SimpleNamespace(
+            GetLength=lambda: len(data),
+            GetTextRangeRaw=lambda a, b: data[a:b],
+            buffer=SimpleNamespace(syntax=syntax),
+        )
+        return SimpleNamespace(view=view)
+
+    with pytest.MonkeyPatch.context() as mp:
+        from untitled3000.ui.plugins import wx_api
+
+        class FakeView:
+            def __init__(self, ed: Any, _rt: Any) -> None:
+                self.syntax = ed.buffer.syntax
+
+        mp.setattr(wx_api, "WxView", FakeView)
+        assert cad.accepts(page("x = 1\nimport cad\n"))
+        assert not cad.accepts(page("x = 1\n"))  # content first: applies not asked
+        assert seen == ["python"]
+        assert not cad.accepts(page("import cad\n", syntax="plain"))
+        far = "#\n" * 40_000 + "import cad\n"  # beyond the first 64 KB
+        assert not cad.accepts(page(far))
+
+        def broken(view: api.View) -> bool:
+            raise RuntimeError("boom")
+
+        cad.applies = broken
+        assert not cad.accepts(page("import cad\n"))
+        assert not cad.accepts(page("import cad\n"))
+        failed = [m for m, _e in host.reports if "applies" in m]
+        assert len(failed) == 1  # logged once
 
 
 def test_saves_reach_the_tabs_once_a_plugin_provides(plugin: Path) -> None:

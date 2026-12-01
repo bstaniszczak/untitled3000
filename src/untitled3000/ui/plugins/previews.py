@@ -21,6 +21,8 @@ The layouts, the bar, the commands and the memory are the editor's
 
 from __future__ import annotations
 
+import re
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -30,14 +32,18 @@ from untitled3000.core.async_bridge import Cancellable, Dispatcher
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.previews import (
     CARET_THROTTLE_MS,
+    CONTENT_SCAN_BYTES,
     Layout,
+    check_content,
     check_debounce,
     check_layout,
     check_mode,
     check_placement,
+    content_matches,
+    head_text,
     valid_provider_id,
 )
-from untitled3000.core.providers import make_selector
+from untitled3000.core.providers import SLOW_SYNC_MS, make_selector
 from untitled3000.ui.editor.preview_registry import PreviewContent, PreviewProvider
 from untitled3000.ui.plugins.web import _Base, check_entry, theme_payload
 
@@ -167,6 +173,8 @@ class PluginPreviewProvider(PreviewProvider):
         mode: Any,
         factory: Callable[..., Any],
         debounce_ms: int,
+        content: re.Pattern[str] | None = None,
+        applies: Callable[..., Any] | None = None,
     ) -> None:
         super().__init__(
             f"{rt.name}.{provider_id}",
@@ -180,10 +188,45 @@ class PluginPreviewProvider(PreviewProvider):
         self.entry = entry
         self.factory = factory
         self.debounce_ms = debounce_ms
+        self.content = content
+        self.applies = applies
+        self._applies_noted = False  # a failing / slow `applies` is logged once
 
     @property
     def alive(self) -> bool:
         return not self.rt.stopped
+
+    @property
+    def conditional(self) -> bool:
+        return self.content is not None or self.applies is not None
+
+    def accepts(self, page: Any) -> bool:
+        view = page.view
+        if self.content is not None:
+            n = min(view.GetLength(), CONTENT_SCAN_BYTES)
+            head = head_text(bytes(view.GetTextRangeRaw(0, n)) if n > 0 else b"")
+            if not content_matches(self.content, head):
+                return False
+        if self.applies is None or self.rt.stopped:
+            return not self.rt.stopped
+        started = time.perf_counter()
+        try:
+            ok = bool(self.applies(self.rt.view(view)))
+        except Exception as e:
+            if not self._applies_noted:
+                self._applies_noted = True
+                self.rt.host.report(self.rt.record, f"{self.key} preview applies() failed", e)
+            return False
+        ms = (time.perf_counter() - started) * 1000
+        if ms > SLOW_SYNC_MS and not self._applies_noted:
+            self._applies_noted = True
+            self.rt.host.log.write(
+                self.rt.name,
+                "warning",
+                f"{self.key} preview applies() took {ms:.0f} ms on the GUI thread — keep it "
+                "under a millisecond (look at the start of the text only)",
+            )
+        return ok
 
     def default_layout(self, settings: Any) -> Layout:
         return "split" if self.mode == "always" else "tabs"
@@ -204,6 +247,8 @@ def make_provider(
     mode: Any,
     factory: Any,
     debounce_ms: Any,
+    content: Any = None,
+    applies: Any = None,
 ) -> PluginPreviewProvider:
     """``ctx.preview_provider``'s arguments, checked (``TypeError`` / ``ValueError``)."""
     if not valid_provider_id(provider_id):
@@ -212,6 +257,9 @@ def make_provider(
         raise ValueError("a preview provider needs a title")
     if not callable(factory):
         raise TypeError("factory must be a function: factory(view, surface) -> session")
+    if applies is not None and not callable(applies):
+        raise TypeError("applies must be a function: applies(view) -> bool")
+    pattern = check_content(content)
     rel = check_entry(rt.path, entry)
     return PluginPreviewProvider(
         rt,
@@ -224,6 +272,8 @@ def make_provider(
         mode=mode,
         factory=factory,
         debounce_ms=check_debounce(debounce_ms),
+        content=pattern,
+        applies=applies,
     )
 
 

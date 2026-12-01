@@ -6,6 +6,9 @@ only.
   answers each message with an ``echo``.
 * ``previewdemo.panel`` — ``*.demob`` files, ``placement="bottom"``, ``mode="always"``,
   ``debounce_ms=50``.
+* ``previewdemo.cad`` (API 1.3.0 content conditions) — ``*.py`` files that import
+  ``democad`` near the top (``content``) and do not say ``nocad`` in their first line
+  (``applies``).
 * the tab toolbar ``previewdemo.bar`` on both: a label, a choice, a Run button (enabled while
   the context key ``previewdemo.ready`` is true) and a toggle.
 
@@ -81,6 +84,19 @@ def activate(ctx: api.PluginContext) -> None:
         mode="always",
         debounce_ms=50,
         factory=lambda view, surface: Session("panel", view, surface),
+    )
+
+    def not_opted_out(view: api.View) -> bool:
+        first = view.substr(api.Region(0, min(view.length(), 200))).split("\n", 1)[0]
+        return "nocad" not in first
+
+    PROVIDERS["cad"] = ctx.preview_provider(
+        "cad",
+        title="Model",
+        globs=["*.py"],
+        content=r"^\s*(import|from)\s+democad\b",
+        applies=not_opted_out,
+        factory=lambda view, surface: Session("cad", view, surface),
     )
 
     def connections(view: api.View) -> list[str]:

@@ -71,6 +71,7 @@ from .groups import GroupDirection, TabGroup
 
 # -- API 1.2: previews (1.3: layout state, content conditions, preview-only tabs)
 from .previews import (
+    PreviewCondition,
     PreviewFactory,
     PreviewLayout,
     PreviewLayoutState,
@@ -122,6 +123,7 @@ __all__ = [
     "Logger",
     "PanePlacement",
     "PluginContext",
+    "PreviewCondition",
     "PreviewFactory",
     "PreviewLayout",
     "PreviewLayoutState",
@@ -1081,6 +1083,8 @@ class PluginContext(abc.ABC):
         mode: PreviewMode = "toggle",
         factory: PreviewFactory,
         debounce_ms: int = 300,
+        content: str | None = None,
+        applies: PreviewCondition | None = None,
     ) -> PreviewProvider:
         """A **preview** of the tabs it applies to, shown next to the editor (``placement``
         ``"side"``) or below it (``"bottom"``) — like the editor's Markdown preview: a page
@@ -1107,6 +1111,14 @@ class PluginContext(abc.ABC):
           ``caret_moved``, ``shown``, ``hidden``, ``dispose``.
         * When several providers apply to a tab it shows the one the user chose
           (*View: Choose Preview…*), else the editor's own first, then by plugin name.
+        * **Content conditions** (API 1.3.0) — only tabs whose text qualifies, on top of
+          ``syntaxes`` / ``globs``: ``content``, a regular expression (``re.MULTILINE``)
+          searched in the first 64 KB of the text, and / or ``applies(view) -> bool``
+          (called on the GUI thread: keep it well under a millisecond, look at the start
+          of the text only). Both given: both must hold; an exception counts as False
+          (logged once). They are checked when a tab is opened (or the provider is
+          added), after each save and 500 ms after the last edit — never for a tab the
+          selectors already rule out; the bar comes and goes with the answer.
         * Bad arguments raise ``TypeError`` / ``ValueError``.
         """
 

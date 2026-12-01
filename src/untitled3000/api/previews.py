@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from untitled3000.api.web import WebSurface
 
 __all__ = [
+    "PreviewCondition",
     "PreviewFactory",
     "PreviewLayout",
     "PreviewLayoutState",
@@ -166,6 +167,11 @@ class PreviewProvider(Disposable, abc.ABC):
         (a split goes back to the tabs layout). False: not this provider's tab (or a
         preview-only tab, which has no editor)."""
 
+
+type PreviewCondition = Callable[[View], bool]
+"""``applies(view) -> bool`` of :meth:`PluginContext.preview_provider` (API 1.3.0): called
+on the GUI thread — keep it well under a millisecond (read the start of the text with
+:meth:`View.substr`, never parse the whole file)."""
 
 type PreviewFactory = Callable[[View, WebSurface], PreviewSession | Any | None]
 """``factory(view, surface)``: called the first time a tab shows your preview; ``surface``

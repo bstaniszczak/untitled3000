@@ -14,7 +14,11 @@ or below the editor, implemented once for every provider:
 * **laziness**: the bar is built one dispatcher turn after the tab, the content (and its web
   view) the first time the preview is shown while the tab is on screen — never when a file
   is opened in the background;
-* the editor's text / caret / scroll / save notifications to the content, the theme.
+* the editor's text / caret / scroll / save notifications to the content, the theme;
+* **content conditions** (API 1.3.0): a provider that also looks at the text
+  (``PreviewProvider.conditional``) is asked once and the answer kept, then asked again
+  ``CONTENT_DELAY_MS`` after the last edit and after each save — only while its selectors
+  match the tab; the bar comes and goes with the answer.
 
 The transitions themselves are pure (``core/previews.py``).
 """
@@ -29,6 +33,7 @@ import wx
 
 from untitled3000.core.keymap import key_label
 from untitled3000.core.previews import (
+    CONTENT_DELAY_MS,
     Layout,
     PreviewState,
     Shown,
@@ -51,6 +56,7 @@ from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.fonts import ui_face
 
 if TYPE_CHECKING:
+    from untitled3000.core.async_bridge import Cancellable
     from untitled3000.ui.editor.page import EditorPage
     from untitled3000.ui.editor.preview_registry import (
         PreviewContent,
@@ -245,6 +251,12 @@ class PagePreview:
         self._detach: Callable[[], None] | None = None
         self._disposed = False
         self._last_info: dict[str, Any] | None = None  # what the session heard last
+        # content conditions (API 1.3.0): the providers' answers for this tab, kept until
+        # the text changes; whether any provider the selectors match asks at all
+        self._accepted: dict[PreviewProvider, bool] = {}
+        self._conditional = False
+        self._cond_version = page.view.change_counter
+        self._recheck_timer: Cancellable | None = None
         page.splitter.Bind(wx.EVT_SPLITTER_SASH_POS_CHANGED, self._on_sash)
 
     # -- the registry -----------------------------------------------------------------------
@@ -270,7 +282,36 @@ class PagePreview:
             syntax=view.buffer.syntax,
             path=view.buffer.path,
             root=getattr(self.page.frame, "project_root", None),
+            accept=self._accept,
         )
+
+    # -- content conditions ---------------------------------------------------------------------
+    def _accept(self, provider: PreviewProvider) -> bool:
+        """A provider's content condition for this tab (asked once, then kept)."""
+        if not provider.conditional:
+            return True
+        self._conditional = True
+        ok = self._accepted.get(provider)
+        if ok is None:
+            ok = self._accepted[provider] = provider.accepts(self.page)
+        return ok
+
+    def _content_changed(self) -> None:
+        """The text changed: ask the conditional providers again once typing pauses."""
+        if not self._conditional or self.page.frame is None:
+            return
+        if self._recheck_timer is not None:
+            self._recheck_timer.cancel()
+        self._recheck_timer = self.page.frame.app.dispatcher.call_later(
+            CONTENT_DELAY_MS / 1000, self._recheck
+        )
+
+    def _recheck(self) -> None:
+        self._recheck_timer = None
+        if not self.alive():
+            return
+        self._accepted.clear()
+        self.sync()
 
     def sync(self) -> None:
         """Choose the tab's provider (built, configured, its syntax changed, providers came or
@@ -284,11 +325,13 @@ class PagePreview:
             self._detach = reg.attach(self)
         view = self.page.view
         frame = self.page.frame
+        self._conditional = False  # set again by _accept when a provider asks
         provider = reg.choose(
             syntax=view.buffer.syntax,
             path=view.buffer.path,
             root=getattr(frame, "project_root", None),
             remembered=self.state.provider,
+            accept=self._accept,
         )
         if provider is not self.provider:
             self._set_provider(provider)
@@ -635,10 +678,13 @@ class PagePreview:
     # -- the editor's notifications -----------------------------------------------------------
     def update(self) -> None:
         """The editor's UI update (text or caret): tell the content what changed."""
+        view = self.page.view
+        if self._conditional and view.change_counter != self._cond_version:
+            self._cond_version = view.change_counter
+            self._content_changed()
         content = self.content
         if content is None:
             return
-        view = self.page.view
         if view.change_counter != self._version:
             self._version = view.change_counter
             content.text_changed()
@@ -652,8 +698,12 @@ class PagePreview:
             self.content.scrolled()
 
     def saved(self, buffer_id: int) -> None:
-        if self.content is not None and self.page and self.page.view.buffer.id == buffer_id:
+        if not self.page or self.page.view.buffer.id != buffer_id:
+            return
+        if self.content is not None:
             self.content.saved()
+        if self._conditional:  # the text on disk is what the conditions are about now
+            self._recheck()
 
     def apply_theme(self, theme: Theme) -> None:
         if self.bar is not None:
@@ -676,6 +726,9 @@ class PagePreview:
         if self._disposed:
             return
         self._disposed = True
+        if self._recheck_timer is not None:
+            self._recheck_timer.cancel()
+            self._recheck_timer = None
         if self._detach is not None:
             self._detach()
         content, self.content = self.content, None

@@ -4,9 +4,12 @@
 preview (:class:`MarkdownProvider`) first, then the plugins' (``ctx.preview_provider``,
 ``ui/plugins/previews.py``) — and every tab's preview controller
 (``ui/editor/previews.PagePreview``), so a provider that comes or goes reaches the open tabs
-at once. A provider makes one :class:`PreviewContent` per tab, the first time the preview
-of that tab is shown; the controller owns the split, the bar, the commands and the per-tab
-memory and drives the content through the small interface below (no-ops by default).
+at once. A provider may also ask for something in the tab's text (a *content condition*,
+API 1.3.0: :attr:`PreviewProvider.conditional`, :meth:`PreviewProvider.accepts`); the tab's
+controller asks, keeps the answer and asks again after edits and saves. A provider makes
+one :class:`PreviewContent` per tab, the first time the preview of that tab is shown; the
+controller owns the split, the bar, the commands and the per-tab memory and drives the
+content through the small interface below (no-ops by default).
 
 No wx here (the Markdown content imports its widget when it is created), so the
 bookkeeping is tested without windows.
@@ -130,6 +133,16 @@ class PreviewProvider:
         """The editor's share of a new split."""
         return 0.5 if self.placement == "side" else 0.6
 
+    @property
+    def conditional(self) -> bool:
+        """The provider also looks at the text (:meth:`accepts`)."""
+        return False
+
+    def accepts(self, page: Any) -> bool:
+        """The content condition for ``page`` (an ``EditorPage`` the selectors match),
+        on the GUI thread; only called when :attr:`conditional`."""
+        return True
+
     def matches(self, *, syntax: str, path: Path | None, root: Path | None) -> bool:
         return selector_matches(
             self.selector,
@@ -234,21 +247,37 @@ class PreviewRegistry:
         return next((p for p in self.providers if p.key == key and p.alive), None)
 
     def matching(
-        self, *, syntax: str, path: Path | None, root: Path | None
+        self,
+        *,
+        syntax: str,
+        path: Path | None,
+        root: Path | None,
+        accept: Callable[[PreviewProvider], bool] | None = None,
     ) -> list[PreviewProvider]:
         """The live providers for a tab, in the order of *Choose Preview* (built-in first,
-        then by plugin name, then registration)."""
+        then by plugin name, then registration); ``accept``: the tab's content conditions
+        (asked only for providers the selectors match)."""
         found = [
-            p for p in self.providers if p.alive and p.matches(syntax=syntax, path=path, root=root)
+            p
+            for p in self.providers
+            if p.alive
+            and p.matches(syntax=syntax, path=path, root=root)
+            and (accept is None or accept(p))
         ]
         order = order_providers([Candidate(p.key, p.plugin, p.seq) for p in found])
         by_key = {p.key: p for p in found}
         return [by_key[k] for k in order]
 
     def choose(
-        self, *, syntax: str, path: Path | None, root: Path | None, remembered: str | None
+        self,
+        *,
+        syntax: str,
+        path: Path | None,
+        root: Path | None,
+        remembered: str | None,
+        accept: Callable[[PreviewProvider], bool] | None = None,
     ) -> PreviewProvider | None:
-        found = self.matching(syntax=syntax, path=path, root=root)
+        found = self.matching(syntax=syntax, path=path, root=root, accept=accept)
         key = choose_provider([Candidate(p.key, p.plugin, p.seq) for p in found], remembered)
         return next((p for p in found if p.key == key), None)
 

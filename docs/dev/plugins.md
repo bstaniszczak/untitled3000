@@ -855,6 +855,36 @@ def activate(ctx: api.PluginContext) -> None:
         ...
 ```
 
+**Content conditions** — a provider for some files of a syntax only: a CAD preview for the
+Python files that import `cadquery` or `build123d`, a diagram for the YAML files that are
+CI pipelines. On top of `syntaxes` / `globs`:
+
+```python
+def mentions_parts(view: api.View) -> bool:      # cheap: the first 4 KB only
+    head = view.substr(api.Region(0, min(view.length(), 4096)))
+    return "show_object(" in head or "export_" in head
+
+ctx.preview_provider(
+    "model", title="Model", syntaxes=["python"], placement="side", mode="always",
+    content=r"^\s*(import|from)\s+(cadquery|build123d)\b",   # searched in the first 64 KB
+    applies=mentions_parts,                                    # optional, after `content`
+    factory=ModelView,
+)
+```
+
+- `content`: a regular expression (`str`, ≤ 1000 characters, compiled with
+  `re.MULTILINE`) searched in the first 64 KB of the text; `applies(view) -> bool`: your
+  own check. Both given: both must hold (`applies` is asked only when `content` matched).
+- **Cost rule**: both run on the GUI thread, for every tab the selectors match — keep
+  `applies` well under a millisecond (the start of the text, never a parse of the whole
+  file); a call slower than 50 ms is logged once. An exception counts as "does not apply"
+  (logged once).
+- **When**: on opening the tab (and when a provider is added or the tab's syntax changes),
+  after every save, and 500 ms after the last edit. The answer is kept in between, so
+  typing costs nothing. When it flips, the bar and the preview come or go (the session is
+  disposed of; the tab keeps its layout for when it comes back); *View: Toggle Preview*
+  in a tab where nothing applies says *No preview for this tab*, as before.
+
 ### Per-tab state (API 1.2.0)
 
 Remember something **per tab** — the connection a SQL console runs against, a Vim mark —

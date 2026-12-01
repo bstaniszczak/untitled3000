@@ -28,6 +28,15 @@ minor versions may still change settings, commands and the plugin API.
   - `PreviewSession.layout_changed(state: PreviewLayoutState)` — the tab's layout changed
     (the user's keys, menu or bar, or the plugin's `show` / `hide`; not a drag of the
     divider), after `shown()` / `hidden()`.
+- **Plugin API 1.3.0 — content conditions for preview providers** (additive):
+  `PluginContext.preview_provider(..., content: str | None = None, applies:
+  PreviewCondition | None = None)` — `content` is a regular expression (`re.MULTILINE`,
+  ≤ 1000 characters) searched in the first 64 KB of the tab's text; `applies(view: View)
+  -> bool` is called on the GUI thread (keep it under a millisecond; an exception counts
+  as False, logged once). Both must hold, on top of `syntaxes` / `globs`; checked when the
+  tab opens, after each save and 500 ms after the last edit. `PreviewCondition =
+  Callable[[View], bool]`. *View: Choose Preview…* lists only the previews whose
+  conditions hold.
 
 ### Fixed
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was
