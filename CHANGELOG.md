@@ -232,6 +232,10 @@ minor versions may still change settings, commands and the plugin API.
   `file://server/…`) made the editor check that file, which connects to the server and
   offers it your Windows login. Such paths are no longer links; WSL paths and paths on the
   share your project or the terminal's folder is on still are.
+- **Pasting into the terminal removes control characters.** Copied text could hold escape
+  sequences that end the terminal's protected (bracketed) paste early, so the rest ran as if
+  typed. Now every paste — keyboard, menu, middle click — and every prompt the editor types
+  into Claude Code keeps only text, tabs and line breaks.
 
 ## [0.5.0] - 2026-12-01
 

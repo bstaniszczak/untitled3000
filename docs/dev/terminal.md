@@ -155,7 +155,13 @@ Alt+letters, editing keys) go to xterm.js; the **first keys of all key bindings 
 own** plus `terminal.editor_keys` (`editor_keys(...)`, sent with `configure`) are posted as
 `key` messages and fed to the window's `KeyResolver` (`TerminalManager.page_key`; a pending
 chord switches the page to `capture` so the second key comes too). Copy / paste keys are
-handled in the page (Ctrl+C copies only with a selection). Key names come from `event.code`
+handled in the page (Ctrl+C copies only with a selection). **Every paste goes through the
+host**: the paste keys and the menu post `paste {id}` (the host reads the clipboard), a
+paste the browser starts itself (middle click) is caught in the capture phase and posted as
+`paste {id, text}` — xterm.js's own paste would write the text unfiltered, only wrapped in
+`ESC[200~ … ESC[201~`. `page_paste` removes control characters (`prompt.clean_paste`: C0
+except tab / CR / LF, DEL, C1), so a clipboard holding `ESC[201~` cannot end a bracketed
+paste early and have the rest run as typed, then calls `U3KT.paste`. Key names come from `event.code`
 (layout independent) with a `keyCode` fallback; AltGr characters are text. On Linux / macOS
 the frame's hook sees the keys first, so the web view carries `owns_key =
 terminal_owns_key` (the REPL pane's pattern) and the page does not forward
@@ -195,7 +201,8 @@ hooks) → `running` → `exited` / `failed`.
 
 - `sent` — idle at an **empty** prompt: `text` is written as **one bracketed paste**
   (`ESC[200~ … ESC[201~` when the program enabled mode 2004 — `ModeTracker` follows its
-  output), escape characters stripped (the text cannot end the paste or inject sequences),
+  output), control characters stripped like a user's paste (`clean_paste`: the text cannot
+  end the paste or inject sequences or keys),
   line breaks as `\r` inside the paste (Claude Code keeps them as text); a **trailing line
   break submits**: Enter (`\r`) is written as its own keystroke
   `terminal.claude.submit_delay_ms` after the paste and only once Claude Code's echo has

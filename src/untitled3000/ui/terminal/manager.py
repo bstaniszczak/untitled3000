@@ -943,15 +943,21 @@ class TerminalManager:
             finally:
                 wx.TheClipboard.Close()
 
-    def page_paste(self, tid: str) -> None:
-        text = ""
-        if wx.TheClipboard.Open():
-            try:
-                data = wx.TextDataObject()
-                if wx.TheClipboard.GetData(data):
-                    text = data.GetText()
-            finally:
-                wx.TheClipboard.Close()
+    def page_paste(self, tid: str, text: str | None = None) -> None:
+        """Paste the clipboard (or ``text``, what the page's own paste event carried) into
+        terminal ``tid``, without control characters (``prompt.clean_paste``)."""
+        from untitled3000.services.terminal.prompt import clean_paste
+
+        if text is None:
+            text = ""
+            if wx.TheClipboard.Open():
+                try:
+                    data = wx.TextDataObject()
+                    if wx.TheClipboard.GetData(data):
+                        text = data.GetText()
+                finally:
+                    wx.TheClipboard.Close()
+        text = clean_paste(text)
         if text and self.view is not None:
             self.view.call("paste", tid, text)
 

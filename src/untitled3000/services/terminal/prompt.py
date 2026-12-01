@@ -47,9 +47,9 @@ wait; ``input`` (``draft`` = the text in Claude Code's input) → ask the user; 
 
 :func:`paste_payload` turns the text into what is written to the PTY: one bracketed paste
 (``ESC[200~ … ESC[201~``, only when the program enabled mode 2004 — tracked from its output
-by :class:`ModeTracker`), escape characters removed (the text can never end the paste early
-or inject control sequences), line breaks as ``\r``; a trailing line break means "submit":
-Enter is sent separately after the paste.
+by :class:`ModeTracker`), control characters removed (:func:`clean_paste`: the text can
+never end the paste early or inject control sequences), line breaks as ``\r``; a trailing
+line break means "submit": Enter is sent separately after the paste.
 """
 
 from __future__ import annotations
@@ -88,6 +88,9 @@ SUBMIT_SETTLE_MAX = 2.0  # s
 PASTE_START = "\x1b[200~"
 PASTE_END = "\x1b[201~"
 _MODE_RE = re.compile(r"\x1b\[\?([0-9;]+)([hl])")
+#: Control characters pasted text never carries: C0 except tab / line feed / carriage
+#: return (ESC included), DEL and the C1 range (U+0080 to U+009F, e.g. U+009B = CSI).
+_PASTE_CONTROLS = re.compile("[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]")
 #: a horizontal rule of the input box (U+2500 box lines, 2.1.x), or a rounded box edge
 _RULE = re.compile(
     r"^\s*[\u256d\u2570\u251c\u250c\u2514]?\u2500{8,}[\u256e\u256f\u2524\u2510\u2518]?\s*$"
@@ -273,10 +276,18 @@ class ModeTracker:
 
 
 # == the payload =============================================================================
+def clean_paste(text: str) -> str:
+    """``text`` without control characters except tab and line breaks: no escape sequence
+    can end a bracketed paste early (``ESC[201~``) and run the rest as typed, or reach the
+    program as keys (Ctrl+C, Escape, cursor moves)."""
+    return _PASTE_CONTROLS.sub("", text)
+
+
 def paste_payload(text: str, *, bracketed: bool) -> tuple[str, bool]:
     """``(data, submit)``: what to write for ``text`` — one (bracketed) paste — and whether
-    to press Enter after it (``text`` ended with a line break)."""
-    body = text.replace("\x1b", "").replace("\r\n", "\n").replace("\r", "\n")
+    to press Enter after it (``text`` ended with a line break). Control characters are
+    removed first (:func:`clean_paste`)."""
+    body = clean_paste(text).replace("\r\n", "\n").replace("\r", "\n")
     submit = body.endswith("\n")
     body = body.rstrip("\n").replace("\n", "\r")
     if not body:

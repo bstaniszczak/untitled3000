@@ -35,7 +35,9 @@ Copy and paste:
 - **Ctrl+C** copies when text is selected, otherwise it is Ctrl+C for the program (interrupt);
   **Ctrl+Shift+C** / Ctrl+Insert always copy.
 - **Ctrl+V**, Ctrl+Shift+V, Shift+Insert paste (as one *bracketed paste* when the program
-  asked for it, so a shell or Claude Code never runs pasted lines one by one).
+  asked for it, so a shell or Claude Code never runs pasted lines one by one). Control
+  characters in the pasted text (escape sequences, Ctrl+C, Backspace …) are removed: only
+  text, tabs and line breaks reach the program, so copied text cannot press keys for you.
 - Right click: Copy, Paste, Select All, Clear, New Terminal, Kill.
 
 Colours follow the editor theme (a theme may set `terminal_red`, `terminal_bright_blue` … in

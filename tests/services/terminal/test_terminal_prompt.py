@@ -16,6 +16,7 @@ from untitled3000.services.terminal.prompt import (
     IdleTracker,
     ModeTracker,
     ScreenReport,
+    clean_paste,
     paste_payload,
 )
 from untitled3000.services.terminal.theme import xterm_theme
@@ -268,6 +269,18 @@ def test_paste_payload() -> None:
     assert data.count("\x1b") == 2 and data.endswith(PASTE_END)
     assert paste_payload("plain\n", bracketed=False) == ("plain", True)
     assert paste_payload("\n", bracketed=True) == ("", True)
+    # every control character goes, not only ESC (8-bit CSI, Ctrl+C, Ctrl+U, DEL)
+    data, _ = paste_payload("a\x9b201~b\x03c\x15d\x7fe\x00f", bracketed=True)
+    assert data == f"{PASTE_START}a201~bcdef{PASTE_END}"
+
+
+def test_clean_paste_keeps_text_tabs_and_line_breaks() -> None:
+    text = "def f():\n\treturn 'zażółć ☃'\r\n"
+    assert clean_paste(text) == text
+    assert clean_paste(f"ls{PASTE_END}\nrm -rf x\x1b[2J") == "ls[201~\nrm -rf x[2J"
+    assert clean_paste("".join(chr(c) for c in range(0x20))) == "\t\n\r"
+    assert clean_paste("\x7f\x80\x9b\x9f\xa0") == "\xa0"
+    assert clean_paste("") == ""
 
 
 @pytest.mark.parametrize(
