@@ -44,6 +44,9 @@ ChangeListener = Callable[["EditorView"], None]
 TextChangeListener = Callable[["EditorView", int, int, str, str], None]
 
 _UNDO_REDO = stc.STC_PERFORMED_UNDO | stc.STC_PERFORMED_REDO
+# Undo / Redo of an edit at more places than this (Replace All in a large file) leaves
+# Scintilla's single caret instead of a selection at every place
+MAX_RESTORED_SELECTIONS = 1000
 
 
 class _EditorDropTarget(wx.DropTarget):
@@ -543,7 +546,7 @@ class EditorView(stc.StyledTextCtrl):
 
         Scintilla collapses to one caret after undoing a multi-selection edit; we watch the
         changes the undo performs and put carets (deletions) / selections (re-inserted text)
-        at each place.
+        at each place (up to :data:`MAX_RESTORED_SELECTIONS` of them).
         """
         from untitled3000.core.selection import selections_from_changes
 
@@ -557,7 +560,7 @@ class EditorView(stc.StyledTextCtrl):
         finally:
             self._collect_changes = None
         sels = selections_from_changes(changes)
-        if len(sels) > 1:
+        if 1 < len(sels) <= MAX_RESTORED_SELECTIONS:
             self.set_selections(sels, len(sels) - 1)
             self.EnsureCaretVisible()
 

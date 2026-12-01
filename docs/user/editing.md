@@ -36,7 +36,8 @@ lines).
 
 **Ctrl+Z / Ctrl+Y keep the multi-cursor**: undoing an edit made with several carets brings all
 carets back — re-inserted text is selected again (e.g. undo after typing over 3 selected
-words reselects the 3 words). Clicking somewhere collapses to one caret as usual.
+words reselects the 3 words). Clicking somewhere collapses to one caret as usual. An edit
+made at more than 1000 places (Replace All in a large file) undoes to a single caret.
 
 Typing, Backspace/Delete and pasting go to every caret. When the clipboard has as many lines
 as there are carets, each caret gets one line (`editor.multi_paste`).

@@ -75,6 +75,10 @@ minor versions may still change settings, commands and the plugin API.
 - **Replace All replaces every match.** It stopped silently after 100 000 matches and
   reported "Replaced 100000" with the rest of the file untouched; only the highlighting of
   matches keeps a limit.
+- **Undo and Redo of an edit at many places are fast.** Bringing back the carets after
+  undoing Replace All took seconds for a few thousand replacements (10 000: about 10 s,
+  100 000: minutes with a frozen window); this part now takes milliseconds. An edit at more than 1000
+  places undoes to a single caret instead of a selection at every place.
 
 ## [0.5.0] - 2026-12-01
 
