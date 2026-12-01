@@ -604,13 +604,23 @@ class GitBridge:
         for v in self.frame.views():
             if v.git_doc is not None:
                 out.setdefault(id(v.git_doc.state), v.git_doc.state)
+        from untitled3000.ui import diffview
+
+        for tab in diffview.tabs(self.frame):
+            if tab.state is not None:
+                out.setdefault(id(tab.state), tab.state)
         return list(out.values())
 
     def current_state(self) -> RepoState | None:
-        """The repository of the active tab, else the project's."""
+        """The repository of the active tab (an editor or a diff tab), else the project's."""
         view = self.frame.active_view()
         if view is not None and view.git_doc is not None:
             return view.git_doc.state
+        from untitled3000.ui import diffview
+
+        tab = diffview.active_tab(self.frame)
+        if tab is not None and tab.state is not None:
+            return tab.state
         return self.project_state
 
     def entry(self, st: RepoState, rel: str) -> StatusEntry | None:
@@ -1049,13 +1059,37 @@ class GitBridge:
             return
         st, rel = found
         e = self.entry(st, rel)
-        self.open_diff(st, rel, staged=staged, untracked=e is not None and e.kind == "untracked")
+        line = view.GetCurrentLine() + 1 if not staged else None
+        self.open_diff(
+            st, rel, staged=staged, untracked=e is not None and e.kind == "untracked", line=line
+        )
         if view.dirty and not staged:
             self.frame.set_status_message("Diff of the saved file (unsaved changes not included)")
 
-    def open_diff(self, st: RepoState, rel: str, *, staged: bool, untracked: bool = False) -> None:
-        """Unified diff of ``rel`` (worktree vs index, or ``staged``: index vs HEAD) in a new
-        read-only tab with the diff syntax."""
+    def open_diff(
+        self,
+        st: RepoState,
+        rel: str,
+        *,
+        staged: bool,
+        untracked: bool = False,
+        line: int | None = None,
+    ) -> None:
+        """The diff of ``rel`` (worktree vs index, or ``staged``: index vs HEAD) in a diff tab
+        (``ui/diffview``; ``line``: the cursor goes there), or as text without the diff view
+        (``diff.web_view``, no web view engine)."""
+        from untitled3000.ui import diffview
+
+        if diffview.enabled(self.app):
+            kind = "staged" if staged else "untracked" if untracked else "working"
+            diffview.open_git(self.frame, st, rel, kind, line=line)
+            return
+        self.open_text_diff(st, rel, staged=staged, untracked=untracked)
+
+    def open_text_diff(
+        self, st: RepoState, rel: str, *, staged: bool, untracked: bool = False
+    ) -> None:
+        """Unified diff of ``rel`` in a new read-only tab with the diff syntax."""
         repo = st.repo
         name = rel.rsplit("/", 1)[-1]
 

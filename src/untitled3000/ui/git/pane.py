@@ -118,7 +118,7 @@ class GitPane(wx.Panel):
             | wx.BORDER_NONE,
         )
         self.tree.Bind(wx.EVT_TREE_ITEM_EXPANDING, self._on_expanding)
-        self.tree.Bind(wx.EVT_TREE_ITEM_ACTIVATED, lambda e: self.activate(e.GetItem()))
+        self.tree.Bind(wx.EVT_TREE_ITEM_ACTIVATED, lambda e: self.activate(e.GetItem(), diff=True))
         self.tree.Bind(wx.EVT_TREE_ITEM_MENU, self._on_menu)
         self.tree.Bind(wx.EVT_TREE_KEY_DOWN, self._on_tree_key)
         self.message = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_PROCESS_ENTER, size=(-1, 64))
@@ -554,14 +554,21 @@ class GitPane(wx.Panel):
             action="Stage",
         )
 
-    def activate(self, item: wx.TreeItemId) -> None:
-        """Enter / double-click: open the file (at the hunk / line)."""
+    def activate(self, item: wx.TreeItemId, *, diff: bool = False) -> None:
+        """Open the file (at the hunk / line). Enter / double-click (``diff``) on a file:
+        its diff in the diff view (``ui/diffview``) when that is on."""
         d = self._data(item)
         st = self.state
         if d is None or d.rel is None or st is None:
             if d is not None and d.kind == "section":
                 self.tree.Toggle(item)
             return
+        if diff and d.kind == "file" and d.section != "conflicts":
+            from untitled3000.ui import diffview
+
+            if diffview.enabled(self.frame.app):
+                self.open_diff(d)
+                return
         path = st.repo.abspath(d.rel)
         line = None
         if d.fd is not None and d.hunk >= 0:

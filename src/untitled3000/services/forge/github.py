@@ -15,10 +15,12 @@ Every GraphQL document is a named operation (``query ForgePullRequest …``): th
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime
 from typing import Any, cast
+from urllib.parse import quote
 
 from untitled3000.core.paths import is_wsl_path
 from untitled3000.services.forge.errors import ForgeException, ForgeUnsupported
@@ -47,10 +49,11 @@ from untitled3000.services.forge.models import (
     ReviewThread,
     Side,
     Verdict,
+    ViewedState,
 )
 from untitled3000.services.forge.provider import ForgeRepo
 from untitled3000.services.forge.runner import NETWORK_TIMEOUT
-from untitled3000.services.forge.suggestions import parse_suggestions
+from untitled3000.services.forge.suggestions import apply_to_text, parse_suggestions
 
 # ----------------------------------------------------------------------------- GraphQL
 
@@ -58,7 +61,7 @@ PR_CORE = """
 fragment ForgePRCore on PullRequest {
   id number title body state isDraft url createdAt updatedAt
   author { login }
-  headRefName baseRefName headRefOid baseRefOid isCrossRepository
+  headRefName baseRefName headRefOid baseRefOid isCrossRepository maintainerCanModify
   headRepository { nameWithOwner }
   additions deletions changedFiles mergeable mergeStateStatus reviewDecision
   labels(first: 30) { nodes { name } }
@@ -265,6 +268,37 @@ mutation ForgeConvertToDraft($id: ID!) {
 """
 )
 
+Q_VIEWED = """
+query ForgeViewedFiles($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      files(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { path viewerViewedState }
+      }
+    }
+  }
+}
+"""
+
+M_MARK_VIEWED = """
+mutation ForgeMarkFileViewed($pr: ID!, $path: String!) {
+  markFileAsViewed(input: {pullRequestId: $pr, path: $path}) { pullRequest { id } }
+}
+"""
+
+M_UNMARK_VIEWED = """
+mutation ForgeUnmarkFileViewed($pr: ID!, $path: String!) {
+  unmarkFileAsViewed(input: {pullRequestId: $pr, path: $path}) { pullRequest { id } }
+}
+"""
+
+_VIEWED: dict[str, ViewedState] = {
+    "VIEWED": "viewed",
+    "UNVIEWED": "unviewed",
+    "DISMISSED": "changed",
+}
+
 _VERDICT_EVENT: dict[str, str] = {
     "approve": "APPROVE",
     "request_changes": "REQUEST_CHANGES",
@@ -452,6 +486,7 @@ def parse_pull_request(node: Mapping[str, Any]) -> ChangeRequest:
         deletions=_int(node.get("deletions")),
         changed_files=_int(node.get("changedFiles")),
         cross_repository=bool(node.get("isCrossRepository")),
+        maintainer_can_modify=bool(node.get("maintainerCanModify")),
         source_repository=_str(cast(dict[str, Any], head_repo).get("nameWithOwner"))
         if isinstance(head_repo, dict)
         else "",
@@ -1006,3 +1041,93 @@ class GitHubRepo(ForgeRepo):
         raise ForgeUnsupported(
             "GitHub has no un-approve; submit a new review requesting changes instead"
         )
+
+    # ------------------------------------------------------------------ the diff view
+
+    def _fetch_refspecs(self, cr: ChangeRequest) -> list[str]:
+        specs = [f"refs/pull/{cr.number}/head"]
+        if cr.target_branch:
+            specs.append(f"refs/heads/{cr.target_branch}")
+        return specs
+
+    async def viewed_files(self, cr: ChangeRequest) -> dict[str, ViewedState]:
+        """``PullRequest.files { path viewerViewedState }`` (all pages)."""
+        out: dict[str, ViewedState] = {}
+        after: str | None = None
+        while True:
+            data = await self._gql(Q_VIEWED, {**self._vars, "number": cr.number, "after": after})
+            repo = cast(dict[str, Any], data.get("repository") or {})
+            pr = cast(dict[str, Any], repo.get("pullRequest") or {})
+            conn = cast(dict[str, Any], pr.get("files") or {})
+            for n in _nodes(conn):
+                path = _str(n.get("path"))
+                if path:
+                    out[path] = _VIEWED.get(_str(n.get("viewerViewedState")).upper(), "unviewed")
+            info = cast(dict[str, Any], conn.get("pageInfo") or {})
+            if not info.get("hasNextPage") or not info.get("endCursor"):
+                return out
+            after = _str(info.get("endCursor"))
+
+    async def set_viewed(self, cr: ChangeRequest, path: str, viewed: bool) -> None:
+        """``markFileAsViewed`` / ``unmarkFileAsViewed``."""
+        if not cr.node_id:
+            raise ForgeException(f"{cr.ref} has no node id (reload it)")
+        doc = M_MARK_VIEWED if viewed else M_UNMARK_VIEWED
+        await self._gql(doc, {"pr": cr.node_id, "path": path}, write=True)
+
+    def _head_repo(self, cr: ChangeRequest) -> str:
+        return cr.source_repository or self.ref.path
+
+    async def commit_suggestion(
+        self,
+        cr: ChangeRequest,
+        thread: ReviewThread,
+        comment: Comment,
+        index: int,
+        message: str,
+    ) -> str:
+        """There is no "apply suggestion" API: the file at the head commit gets the
+        suggestion and is written back with the contents API (``PUT …/contents/{path}``
+        with the blob's sha, on the head repository's branch) — GitHub refuses it when the
+        file changed on the branch meanwhile. A fork's branch only with "maintainers can
+        edit" (or as its owner)."""
+        if not cr.is_open:
+            raise ForgeException(f"{cr.ref} is {cr.state}")
+        edit = self.suggestion_at_head(cr, thread, comment, index)
+        head_repo = self._head_repo(cr)
+        if cr.cross_repository and not cr.maintainer_can_modify:
+            owner = head_repo.split("/", 1)[0].lower()
+            if owner != (await self.viewer()).lower():
+                raise ForgeException(
+                    f"{cr.ref} comes from the fork {head_repo}, which does not allow edits "
+                    "by maintainers — ask its author to apply the suggestion"
+                )
+        if not cr.source_branch:
+            raise ForgeException(f"{cr.ref} has no source branch")
+        path = quote(edit.path, safe="/")
+        data = await self._api(f"repos/{head_repo}/contents/{path}?ref={cr.head_sha}")
+        info = cast(dict[str, Any], data) if isinstance(data, dict) else {}
+        blob = _str(info.get("sha"))
+        raw = info.get("content")
+        if not blob or info.get("encoding") != "base64" or not isinstance(raw, str):
+            raise ForgeException(f"{edit.path} is too large to change through the API")
+        try:
+            text = base64.b64decode(raw).decode("utf-8")
+        except ValueError as e:  # binascii.Error and UnicodeDecodeError are ValueErrors
+            raise ForgeException(f"{edit.path} is not UTF-8 text") from e
+        try:
+            new_text = apply_to_text(text, edit)
+        except ValueError as e:
+            raise ForgeException(f"cannot apply the suggestion: {e}") from e
+        body = {
+            "message": message,
+            "content": base64.b64encode(new_text.encode("utf-8")).decode("ascii"),
+            "sha": blob,
+            "branch": cr.source_branch,
+        }
+        out = await self._api(f"repos/{head_repo}/contents/{path}", method="PUT", body=body)
+        commit = cast(dict[str, Any], out).get("commit") if isinstance(out, dict) else None
+        sha = _str(cast(dict[str, Any], commit).get("sha")) if isinstance(commit, dict) else ""
+        if not sha:
+            raise ForgeException("GitHub did not return the new commit")
+        return sha

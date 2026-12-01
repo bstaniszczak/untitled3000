@@ -86,3 +86,34 @@ def suggestion_edit(
 def apply_line_edit(lines: Sequence[str], edit: LineEdit) -> list[str]:
     """``lines`` (without terminators) with ``edit`` applied — for tests / previews."""
     return [*lines[: edit.start - 1], *edit.lines, *lines[edit.end :]]
+
+
+_LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")
+
+
+def _ending(line: str) -> str:
+    if line.endswith("\r\n"):
+        return "\r\n"
+    return "\n" if line.endswith("\n") else ""
+
+
+def apply_to_text(text: str, edit: LineEdit) -> str:
+    """``text`` with ``edit`` applied, keeping its line endings (lines end at ``\n`` like
+    git counts them): the replacement lines get the ending of the last replaced line (of
+    the file's first line when that has none), and a last line without an ending keeps
+    having none — what committing a suggestion through a host's API writes. Raises
+    ``ValueError`` when the lines are not in the text."""
+    parts: list[str] = _LINE_RE.findall(text)
+    if edit.start < 1 or edit.end < edit.start or edit.end > len(parts):
+        raise ValueError(f"lines {edit.start}-{edit.end} are not in the file")
+    before, tail = parts[: edit.start - 1], parts[edit.end :]
+    ending = _ending(parts[edit.end - 1])
+    if not edit.lines:
+        if not tail and not ending and before:  # the last lines go: no end after the rest
+            before[-1] = before[-1].removesuffix(_ending(before[-1]))
+        return "".join([*before, *tail])
+    eol = ending or next((e for e in map(_ending, parts) if e), "\n")
+    new = [ln + eol for ln in edit.lines]
+    if not ending:
+        new[-1] = edit.lines[-1]
+    return "".join([*before, *new, *tail])

@@ -242,12 +242,22 @@ def github(tmp_path: Path, **kw: Any) -> tuple[Repo, FakeForgeCli]:
 
 
 def start(
-    frame: Any, r: Repo, *, gh: FakeForgeCli | None = None, glab: FakeForgeCli | None = None
+    frame: Any,
+    r: Repo,
+    *,
+    gh: FakeForgeCli | None = None,
+    glab: FakeForgeCli | None = None,
+    diff_view: bool = False,
 ) -> Any:
-    """Open the repository as the project and wait for the forge state."""
+    """Open the repository as the project and wait for the forge state. The pane's *diff*
+    opens the text tab here (``diff.web_view`` off) unless ``diff_view`` (the diff view:
+    ``tests/ui/diffview/test_review_tab.py``)."""
     from untitled3000.core.settings import parse_settings_object
 
-    frame.app.settings.set_layer("user", parse_settings_object({"git": {"status_debounce_ms": 20}}))
+    frame.app.settings.set_layer(
+        "user",
+        parse_settings_object({"git": {"status_debounce_ms": 20}, "diff": {"web_view": diff_view}}),
+    )
     # the CLI a test does not script fails at once: never the real gh / glab (the review
     # inbox polls both, whatever the repository's host)
     frame.app.forge.use_cli(
@@ -899,7 +909,10 @@ def inbox_settings(frame: Any, **forge: Any) -> None:
     from untitled3000.core.settings import parse_settings_object
 
     frame.app.settings.set_layer(
-        "user", parse_settings_object({"git": {"status_debounce_ms": 20}, "forge": forge})
+        "user",
+        parse_settings_object(
+            {"git": {"status_debounce_ms": 20}, "forge": forge, "diff": {"web_view": False}}
+        ),
     )
 
 

@@ -73,6 +73,27 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `debug.toggle_breakpoint` | Debug: Toggle Breakpoint | `F9` |  | window | Add or remove a breakpoint on the caret's line (also: click in the margin left of the line numbers). |
 | `debug.toggle_breakpoint_enabled` | Debug: Enable / Disable Breakpoint |  |  | window | Disable the breakpoint on the caret's line (it stays, grey) or enable it again. |
 
+## `diff.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `diff.as_text` | Diff: Show as Text |  |  | window | Show the active diff tab's diff as a unified diff in a read-only text tab (the view of earlier versions; copy it, save it as a patch). |
+| `diff.comment_selection` | Diff: Comment on Selection |  |  | window | Open the comment box under the selected lines of a pull / merge request diff (else the cursor line) — the `c` key inside the diff does the same. Send it as a single comment or add it to your pending review. |
+| `diff.compare_with_branch` | Diff: Compare File with Branch… |  | `branch`: str | None = `None` | window | Pick a branch and show what the current branch changed in this file since it left that branch (`git diff <branch>...HEAD`, like a pull request: from the merge base). `branch`: compare with this one without asking. |
+| `diff.discard_selection` | Diff: Discard Selection… | `Ctrl+K, Ctrl+Z` |  | window | Throw away the selected changed lines in the file (asks first); without a selection the hunk at the cursor. |
+| `diff.next_change` | Diff: Next Change | `Alt+F5` |  | window | Move the diff tab's cursor to the next change block and centre it (the status bar says which one: *Change 3 of 7*). |
+| `diff.next_comment` | Diff: Next Comment |  |  | window | Move the diff tab's cursor to the next review comment thread (pull / merge request diffs). |
+| `diff.open_in_editor` | Diff: Open in Editor | `F12` |  | window | Open the diff's file in the editor at the cursor line (a removed line goes to the nearest line of the new version); the old version of a deleted file opens read-only. Double-click / Enter on a line does the same. |
+| `diff.prev_change` | Diff: Previous Change | `Alt+Shift+F5` |  | window | Move the diff tab's cursor to the previous change block. |
+| `diff.prev_comment` | Diff: Previous Comment |  |  | window | Move the diff tab's cursor to the previous review comment thread. |
+| `diff.refresh` | Diff: Refresh |  |  | window | Load the active diff tab again (it also refreshes by itself when the repository changes or the file is saved). |
+| `diff.show_commit_file` | Diff: Show Commit Diff of This Line |  |  | window | Blame the caret line and show what its commit changed in this file, with the cursor on that line (the commit's version of the file: lines may have moved since). |
+| `diff.stage_selection` | Diff: Stage Selection | `Ctrl+K, Ctrl+S` |  | window | Stage the selected lines of the diff tab (select them in the line-number gutter); without a selection the hunk at the cursor. |
+| `diff.toggle_ignore_whitespace` | Diff: Toggle Ignore Whitespace |  |  | window | Hide changes that only add, remove or change whitespace (also line endings) in the active diff tab. While it is on, single lines and hunks cannot be staged (the whole file still can). New tabs start with `diff.ignore_whitespace`. |
+| `diff.toggle_layout` | Diff: Toggle Layout (Unified / Split) |  | `layout`: str | None = `None` | window | Switch the active diff tab between the unified view (one column, removed lines above the added ones) and the split view (old file left, new file right). `layout`: `"unified"` / `"split"`. New tabs start with `diff.layout`. |
+| `diff.toggle_viewed` | Diff: Toggle Viewed |  |  | window | Mark the file of a pull / merge request diff as viewed, or as not viewed (the `v` key inside the diff). GitHub keeps the mark on the pull request; GitLab marks are kept by the editor for this project and show as changed when the file's diff changes. |
+| `diff.unstage_selection` | Diff: Unstage Selection | `Ctrl+K, Ctrl+Shift+S` |  | window | Unstage the selected lines of a staged diff (*Diff File (Staged)*); without a selection the hunk at the cursor. |
+
 ## `docker.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
@@ -153,7 +174,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
-| `file.close` | File: Close | `Ctrl+W`<br>`Ctrl+F4` |  | window | Close the active tab (asks to save if modified). |
+| `file.close` | File: Close | `Ctrl+W`<br>`Ctrl+F4` |  | window | Close the active tab (asks to save if modified); also a diff tab or the documentation viewer. |
 | `file.close_all` | File: Close All |  |  | window | Close all tabs (asks once about modified files). |
 | `file.new` | File: New File | `Ctrl+N` |  | window | Open a new untitled tab. |
 | `file.open` | File: Open… | `Ctrl+O` | `path`: str | None = `None` | window | Open a file (dialog if no path is given). |

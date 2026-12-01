@@ -380,6 +380,8 @@ GitHub checkout through git. Deselect with `-m "not wsl_integration"`.
 | `ui/git/model.py` | pure helpers, no wx (unit-tested in `tests/ui/test_git_model.py`): relative dates, blame text, status → tree marks (folders: most important child), sections, hunk at a line, worktree → index line mapping, change navigation, conflict block replacement |
 | `ui/git/dialogs.py` | the modal questions (confirm discard, branch name) — tests monkeypatch them |
 | `ui/commands/git_cmds.py` | the `git.*` commands + `view.toggle_git` |
+| `ui/diffview/` | the diff view's host ([diffview](diffview.md)): `DiffTab`, the git sources (working / staged / untracked / commit / compare), syntax colours, staging from rows; `git.diff_file`, `git.diff_file_staged` and the pane's file activation open it (`GitBridge.open_diff` → `diffview.open_git`); `open_text_diff` is the text fallback (`diff.web_view: false`, no web view engine) |
+| `ui/commands/diff_cmds.py` | the `diff.*` commands |
 | `ui/editor/git_decor.py` | painting only: change bars (markers 14–16, margin `MARGIN_GIT`), blame EOL annotation (style 200), conflict line backgrounds (markers 17–19, 21) |
 
 **Startup.** Nothing git-related runs on the startup path: `GitBridge` schedules `start()`
@@ -450,7 +452,8 @@ diff (`model.worktree_to_index_line`). Cancelling (`RepoHub.cancel`) cancels the
 hub runs the clean-up itself.
 
 **Decisions.** Untracked files: no gutter (VS Code's choice; the tree shows them). Diff tabs
-and hunk commands use the *saved* file (git's view); the gutter and blame use the *buffer*.
+(the diff view and the text fallback) and hunk commands use the *saved* file (git's view);
+the gutter and blame use the *buffer*.
 Saving a conflicted file stages it (`git.stage_resolved_on_save`) only for a text conflict
 (`both_modified` / `both_added`) whose tab had conflict markers (`GitDoc.had_markers`) and has
 none left: binary and modify/delete conflicts never have markers. Commit is allowed with

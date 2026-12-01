@@ -61,10 +61,26 @@ def save_all(ctx: CommandContext) -> None:
     ctx.window.save_all()
 
 
-@commands.command("file.close", title="File: Close", is_enabled=_has_view)
+def _active_page(ctx: CommandContext) -> object | None:
+    nb = ctx.window.notebook
+    idx = nb.GetSelection()
+    return nb.GetPage(idx) if idx >= 0 else None
+
+
+@commands.command(
+    "file.close", title="File: Close", is_enabled=lambda c: _active_page(c) is not None
+)
 def close(ctx: CommandContext) -> None:
-    """Close the active tab (asks to save if modified)."""
-    ctx.window.close_view(ctx.view)
+    """Close the active tab (asks to save if modified); also a diff tab or the
+    documentation viewer."""
+    if ctx.view is not None:
+        ctx.window.close_view(ctx.view)
+        return
+    page = _active_page(ctx)
+    if page is not None:
+        from untitled3000.ui import tab_ops
+
+        tab_ops.close_pages(ctx.window, [page])  # type: ignore[list-item]
 
 
 @commands.command("file.close_all", title="File: Close All")

@@ -182,6 +182,14 @@
     "wsl_mode": "inside", // projects inside WSL (\\wsl.localhost\<distro>\…): "inside" = run the distribution's own git through wsl.exe (much faster than over the file share; its git config, SSH keys, credential helper and hooks apply, like in a WSL terminal), falling back to Git for Windows with a notice when git is not installed there; "windows" = always Git for Windows over \\wsl.localhost
   },
 
+  "diff": {
+    "web_view": true, // show diffs (Git: Diff File, the Changes pane, Compare with Branch, a commit of a blame line) in the diff view: whole file, unified or side by side, word changes, syntax colours, staging single lines; false = as unified diff text in a read-only tab (also without a web view engine)
+    "layout": "unified", // how a new diff tab starts: "unified" (one column, removed lines above the added ones) or "split" (old file left, new file right); Diff: Toggle Layout switches a tab
+    "ignore_whitespace": false, // new diff tabs hide changes that only touch whitespace or line endings (lines and hunks cannot be staged one by one then; Diff: Toggle Ignore Whitespace)
+    "word_diff": true, // highlight the changed words inside a changed line
+    "max_lines": 50000, // a side with more lines than this shows only the changed parts (hunks) and no syntax colours
+  },
+
   "debug": {
     // --- running ---
     "just_my_code": true, // step only through your own code and stop only on its exceptions (not inside the standard library or installed packages); a launch configuration's "justMyCode" wins
