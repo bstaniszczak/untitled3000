@@ -120,7 +120,7 @@ def open_in(frame: MainFrame, folders: list[Path], files: list[Path]) -> None:
             log.info("only the first folder is opened: %s", folders[0])
         frame.open_folder(folders[0])
     if files:
-        frame.open_files(files)
+        frame.open_files(files, create_missing=True)
 
 
 def bring_forward(frame: MainFrame) -> None:

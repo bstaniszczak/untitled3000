@@ -30,10 +30,17 @@ use their own folders ([Installing and updating](install.md)).
 u3k .                     # the current folder as the project
 u3k notes.md src/app.py   # files (relative paths: from the terminal's folder)
 u3k ~/projects/site       # a folder
+u3k new.py                # a file that does not exist yet: an empty tab
 u3k                       # just the editor (with the last project)
 ```
 
-It returns to the prompt at once. When the editor is already running, the files and folders
+A file that does not exist yet opens as an empty tab with that name (and its syntax), as in
+Sublime Text or VS Code; nothing is created until you save, and the first Save writes the
+file there. Its folder must exist, otherwise you get "File not found". This applies to paths
+from the command line, from a second start and from the system's "Open with" — not to Goto
+Anything or the file tree.
+
+`u3k` returns to the prompt at once. When the editor is already running, the files and folders
 open in its window (see [One editor at a time](#one-editor-at-a-time)); otherwise the editor
 starts with them.
 
