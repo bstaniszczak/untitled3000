@@ -44,6 +44,10 @@ minor versions may still change settings, commands and the plugin API.
   "opens files and folders in the editor (the running one, if any)".
 
 ### Fixed
+- Debugging a Python project from an installed editor no longer writes bytecode into the
+  application: on macOS that could make the app "damaged" at its next start; from the
+  AppImage debugpy was compiled again on every start. It now goes to the editor's cache
+  folder (`PYTHONPYCACHEPREFIX`, unless you set your own).
 - A terminal profile whose `platforms` list only misspelled names (`["linx"]`) is no longer
   offered on every system; unknown names are reported in the log, and names are accepted in
   any case (`"Linux"`).

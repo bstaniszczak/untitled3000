@@ -35,7 +35,11 @@ hand. The tests have their own workflow (`.github/workflows/tests.yml`,
   the bundle). `sys.executable` is the editor itself, so:
   - the debugger's `sys.executable -m debugpy.adapter` is answered by the app
     (`__main__.python_module_request`, allow-list `debugpy.adapter`); the adapter starts the
-    debuggee's own Python with debugpy's launcher from `_internal/debugpy`;
+    debuggee's own Python with debugpy's launcher from `_internal/debugpy`; the adapter's
+    environment sets `PYTHONPYCACHEPREFIX=<cache>/pycache` (unless the user has one), so
+    that Python never writes `__pycache__` into the bundle (a broken seal of the signed
+    `.app`; a recompile on every debug start from the read-only AppImage) —
+    `services/dap/adapters.bundle_pycache_env`;
   - the debuggee interpreter lookup never falls back to the editor's executable in a
     frozen build (a clear "no Python interpreter found" instead).
 - **Linux, frozen**: the PyInstaller bootloader sets `LD_LIBRARY_PATH` to the bundle;
