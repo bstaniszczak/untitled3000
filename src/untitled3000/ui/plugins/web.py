@@ -102,6 +102,8 @@ class _Base:
         self.rt = rt
         self.key = key
         self._handlers: list[Callable[[Any], None]] = []
+        self._blob_handlers: list[Callable[[str, bytes], None]] = []  # API 1.3.0
+        self._blobs = rules.BlobAssembler()  # u3k.postBlob chunks of the (single) page
         self._visible_handlers: list[Callable[[bool], None]] = []
         self._last_visible = False  # what the visibility handlers heard last
         self._noted = False
@@ -166,10 +168,42 @@ class _Base:
         self._handlers.append(handler)
         return self.rt.subscriptions.add(Disposable(remove))
 
+    def on_blob(self, handler: Callable[[str, bytes], None]) -> Disposable:
+        if not callable(handler):
+            raise TypeError("a blob handler must be a function")
+
+        def remove() -> None:
+            if handler in self._blob_handlers:
+                self._blob_handlers.remove(handler)
+
+        self._blob_handlers.append(handler)
+        return self.rt.subscriptions.add(Disposable(remove))
+
+    def _blob_event(self, msg: rules.PageMessage, blobs: rules.BlobAssembler) -> None:
+        """A ``ready`` (the page (re)loaded: transfers in progress are void) or a chunk of
+        ``u3k.postBlob`` of the page whose chunks ``blobs`` collects."""
+        if msg.type == "ready":
+            blobs.reset()
+            return
+        try:
+            done = blobs.feed(msg.data)
+        except rules.WebMessageError as e:
+            name = msg.data.get("name") if isinstance(msg.data, dict) else None
+            text = f"{self.key}: blob {name!r} from the page dropped ({e.code})"
+            self.rt.host.log.write(self.rt.name, "warning", text)
+            return
+        if done is None or self.disposed or self.rt.stopped:
+            return
+        name, data = done
+        for handler in list(self._blob_handlers):
+            self.rt.guard(f"{self.key} blob handler", handler, name, data)
+
     def _page_event(self, msg: rules.PageMessage) -> None:
         if self.disposed or self.rt.stopped:
             return
-        if msg.type == "message":
+        if msg.type in ("blob", "ready"):
+            self._blob_event(msg, self._blobs)
+        elif msg.type == "message":
             for handler in list(self._handlers):
                 self.rt.guard(f"{self.key} message handler", handler, msg.data)
         elif msg.type == "error":
@@ -213,13 +247,21 @@ class PaneSurface(_Base, api.WebSurface):
         if self.disposed or any(f is frame for f, _p, _d in self._pages):
             return
         rt = self.rt
+        blobs = rules.BlobAssembler()  # this window's page sends its own chunks
+
+        def on_event(msg: rules.PageMessage) -> None:
+            if msg.type in ("blob", "ready") and not (self.disposed or rt.stopped):
+                self._blob_event(msg, blobs)
+                return
+            self._page_event(msg)
+
         page = WebPage(
             frame,
             root=rt.path / rules.WEB_FOLDER,
             entry=self.entry,
             label=rules.host_label(rt.name),
             boot=self._boot,
-            on_event=self._page_event,
+            on_event=on_event,
             wasm=self.wasm,
             what=f"This pane ({self.title})",
             dev_tools=bool(rt.host.app.settings.get("plugins.web_dev_tools", False)),

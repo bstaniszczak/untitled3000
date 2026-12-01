@@ -1,5 +1,6 @@
 """Plugin backends (API 1.2.0), the pure part: restart policy, the runner's command line,
-``ctx.backend(...)`` arguments against ``plugin.json``, the project's interpreter.
+``ctx.backend(...)`` arguments against ``plugin.json``, the project's interpreter, and how
+the backend's paths map to the editor's (:class:`BackendPaths`, API 1.3.0).
 
 The process side (``api/backend_runtime``), the protocol and the lifecycle are described in
 ``docs/dev/plugin-backends.md``; ``services/plugin_backend.py`` runs it. Test vectors:
@@ -9,11 +10,15 @@ The process side (``api/backend_runtime``), the protocol and the lifecycle are d
 from __future__ import annotations
 
 import hashlib
+import ntpath
+import posixpath
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from untitled3000.core.claude_target import PathMapper, PathNotMappable
+from untitled3000.core.paths import wsl_parts
 from untitled3000.core.plugin_manifest import NAME_RE, BackendContribution
 
 # protocol (JSON-RPC 2.0 notifications besides the plugin's own methods)
@@ -254,3 +259,113 @@ def copy_target(plugin: str, digest: str) -> str:
     ``/tmp/u3k-plugins/<plugin>/<hash>`` (``backend_runtime/``, ``plugin/<package>``,
     :data:`COMPLETE_MARKER`)."""
     return f"{COPY_ROOT}/{plugin}/{digest}"
+
+
+# -- paths: the editor's side ↔ the backend's side (API 1.3.0) --------------------------------
+@dataclass(frozen=True, slots=True)
+class BackendPaths:
+    r"""How a backend sees the editor's files (``Backend.local_path`` / ``remote_path``).
+
+    * ``"local"``: the same file system — paths are only normalised;
+    * ``"wsl"``: inside WSL distribution ``distro`` — ``\\wsl.localhost\<distro>\home\me``
+      ↔ ``/home/me``, ``C:\Work`` ↔ ``/mnt/c/Work`` (``mount_root`` when ``/etc/wsl.conf``
+      moves the drives);
+    * ``"docker"``: in a container, through its bind ``mounts`` — ``(editor folder,
+      container folder)`` pairs; the most specific one wins, paths outside every mount have
+      no counterpart.
+
+    ``windows``: the editor's paths follow Windows rules (``\`` separators, drive letters,
+    case-insensitive). ``cwd``: the backend's working directory in its own spelling —
+    relative paths it reports are taken relative to it. Pure string work, no file system
+    access."""
+
+    kind: str = "local"
+    cwd: str | None = None
+    windows: bool = False
+    distro: str | None = None
+    mount_root: str = "/mnt"
+    mounts: tuple[tuple[str, str], ...] = ()
+
+    def to_local(self, remote: str) -> str | None:
+        """The editor's path of a path the backend uses (None: no counterpart)."""
+        if not _plain(remote):
+            return None
+        if self.kind == "wsl":
+            try:
+                return str(PathMapper(self.distro, self.mount_root).to_host(remote, cwd=self.cwd))
+            except PathNotMappable:
+                return None
+        if self.kind == "docker":
+            p = remote if remote.startswith("/") else posixpath.join(self.cwd or "/", remote)
+            p = posixpath.normpath(p)
+            best: tuple[int, str] | None = None
+            for local, container in self.mounts:
+                rest = _under(p, posixpath.normpath(container), posixpath, fold=False)
+                if rest is not None and (best is None or len(container) > best[0]):
+                    best = (len(container), self._join(local, rest))
+            return best[1] if best else None
+        return self._editor(remote)
+
+    def to_remote(self, local: str) -> str | None:
+        """The backend's path of an editor path (None: the backend cannot reach it)."""
+        if not _plain(local):
+            return None
+        if self.kind == "wsl":
+            try:
+                return PathMapper(self.distro, self.mount_root).to_target(local)
+            except PathNotMappable:
+                return None
+        if self.kind == "docker":
+            path = self._editor(local)
+            if path is None:
+                return None
+            best: tuple[int, str] | None = None
+            for host, container in self.mounts:
+                root = self._editor(host)
+                rest = _under(path, root, self._mod, fold=self.windows) if root else None
+                if rest is not None and (best is None or len(root or "") > best[0]):
+                    joined = posixpath.join(container, rest) if rest else container
+                    best = (len(root or ""), posixpath.normpath(joined))
+            return best[1] if best else None
+        return self._editor(local)
+
+    @property
+    def _mod(self) -> Any:
+        return ntpath if self.windows else posixpath
+
+    def _editor(self, path: str) -> str | None:
+        """An editor path, absolute (relative: against ``cwd``) and normalised."""
+        mod = self._mod
+        parts = wsl_parts(path) if self.windows else None
+        if parts is not None:  # one spelling: \\wsl.localhost\<distro>\…
+            return "\\\\wsl.localhost\\" + parts[0] + "\\" + parts[1].strip("/").replace("/", "\\")
+        absolute = mod.isabs(path) and (not self.windows or bool(ntpath.splitdrive(path)[0]))
+        if not absolute:
+            if self.cwd is None:
+                return None
+            path = mod.join(self.cwd, path)
+        return mod.normpath(path)
+
+    def _join(self, root: str, rest: str) -> str:
+        if not rest:
+            return root
+        if self.windows:
+            return ntpath.join(root, rest.replace("/", "\\"))
+        return posixpath.join(root, rest)
+
+
+def _plain(path: object) -> bool:
+    return isinstance(path, str) and bool(path) and "\0" not in path
+
+
+def _under(path: str, root: str, mod: Any, *, fold: bool) -> str | None:
+    """``path`` relative to ``root`` (POSIX separators; "" = the root itself), None when it
+    is not inside."""
+    sep = "\\" if mod is ntpath else "/"
+    key_p = path.casefold() if fold else path
+    key_r = (root.casefold() if fold else root).rstrip(sep)
+    if key_p == key_r or (not key_r and key_p == sep):
+        return ""
+    if key_p.startswith(key_r + sep):
+        return path[len(key_r) + 1 :].replace("\\", "/")
+    return None

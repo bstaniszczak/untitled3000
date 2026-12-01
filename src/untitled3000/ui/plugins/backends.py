@@ -26,6 +26,7 @@ from untitled3000.services.plugin_backend import (
     PluginBackend,
     PluginBackends,
     local_launch,
+    local_paths,
     plugin_interpreter,
 )
 from untitled3000.services.plugin_backend_transports import project_launch
@@ -92,6 +93,8 @@ class PluginBackendsUI:
             log_fn=write_log,
             on_gave_up=gave_up,
             track=rt.subscriptions.add,
+            # env "plugin" runs on this machine: its paths are known before it starts
+            paths=local_paths(root or Path.home()) if req.env == "plugin" else None,
         )
         self.service.add(backend)
 

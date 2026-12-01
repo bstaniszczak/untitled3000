@@ -326,31 +326,51 @@ class SettingsLoader:
         data = layer.data if layer is not None else None
         return self.settings.set_layer("project", data or LayerData())
 
-    def _read(self, path: Path) -> Any:
+    def read_user_layer(self) -> tuple[LayerData | None, list[SettingsError]]:
+        """The user layer read from its files (the settings file and ``syntax/*.jsonc``)
+        and its errors, without touching this loader's state — safe in a worker thread;
+        the GUI applies it with :meth:`set_user_layer`. None: a file is broken (the layer
+        keeps its values)."""
+        errors: list[SettingsError] = []
+        return self._load_layer("user", errors), errors
+
+    def set_user_layer(self, data: LayerData | None, errors: list[SettingsError]) -> set[str]:
+        """Apply what :meth:`read_user_layer` read: the user files' earlier errors are
+        replaced by ``errors``; ``data`` None keeps the layer as it was."""
+        self.errors = [e for e in self.errors if not self._user_file(e.path)] + list(errors)
+        return self.settings.set_layer("user", data) if data is not None else set()
+
+    def _user_file(self, path: Path) -> bool:
+        return path == self.user_file or path.parent == self.user_syntax_dir
+
+    def _read(self, path: Path, errors: list[SettingsError]) -> Any:
         try:
             return jsonc.load(path)
         except FileNotFoundError:
             return None
         except (jsonc.JsoncError, OSError, UnicodeDecodeError) as e:
-            self.errors.append(SettingsError(path, str(e)))
+            errors.append(SettingsError(path, str(e)))
             log.warning("settings: %s", e)
             raise _LoadFailed from None
 
-    def _load_layer(self, name: str) -> LayerData | None:
+    def _load_layer(self, name: str, errors: list[SettingsError] | None = None) -> LayerData | None:
+        errors = self.errors if errors is None else errors
         try:
             if name == "default":
                 return parse_settings_object(
-                    self._read(self.default_file), source=str(self.default_file)
+                    self._read(self.default_file, errors), source=str(self.default_file)
                 )
             if name == "user":
-                data = parse_settings_object(self._read(self.user_file), source=str(self.user_file))
+                data = parse_settings_object(
+                    self._read(self.user_file, errors), source=str(self.user_file)
+                )
                 if self.user_syntax_dir.is_dir():
                     for f in sorted(self.user_syntax_dir.glob("*.jsonc")):
-                        obj = self._read(f)
+                        obj = self._read(f, errors)
                         if obj is None:
                             continue
                         if not isinstance(obj, dict):
-                            self.errors.append(SettingsError(f, "must contain an object"))
+                            errors.append(SettingsError(f, "must contain an object"))
                             raise _LoadFailed
                         deep_merge(data.syntax.setdefault(f.stem, {}), normalize_tree(obj))
                 return data
@@ -358,13 +378,13 @@ class SettingsLoader:
             if self.project_file is None:
                 return LayerData()
             layer = read_project_layer(self.project_file)
-            self.errors.extend(layer.errors)
+            errors.extend(layer.errors)
             return layer.data
         except _LoadFailed:
             return None
         except jsonc.JsoncError as e:
             path = Path(e.source) if e.source else Path("?")
-            self.errors.append(SettingsError(path, str(e)))
+            errors.append(SettingsError(path, str(e)))
             return None
 
 
