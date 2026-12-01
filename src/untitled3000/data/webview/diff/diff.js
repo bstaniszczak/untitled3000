@@ -75,7 +75,8 @@
     side: null, // split: the side the user works on ("old" / "new"), null: either
     sel: null, // {a, b, side}: an explicit row range (lines)
     drag: null,
-    reqSeq: 0,
+    // random start: after a page reload an old answer must not match a new request
+    reqSeq: Math.floor(Math.random() * 1e9),
     pending: {}, // req -> {kind, ...}
     busy: null,
     nav: null, // cached targets
