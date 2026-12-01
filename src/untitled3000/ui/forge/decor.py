@@ -26,7 +26,7 @@ from untitled3000.ui.plugins import decor as plugin_decor
 THREAD_MARKER = 23
 ANCHOR_MARKER = 24
 MARKER_MASK = 1 << THREAD_MARKER
-N_STYLES = 8  # extended styles allocated per view (relative 1..6 used; 7 = plugin notes)
+N_STYLES = 16  # extended styles per view (relative 1..6; 7 + 8-15: plugins, ui/plugins/decor.py)
 MARGIN_WIDTH = 14
 SAMPLES = 4
 

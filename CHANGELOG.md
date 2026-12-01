@@ -55,6 +55,47 @@ minor versions may still change settings, commands and the plugin API.
   minimised; a preview's tab switched, the preview collapsed or on *Edit*; a dialog
   closed), once the change has settled; added to `ctx.subscriptions`.
 
+- **Plugins report problems like a language server**: squiggles, the gutter dot, the hover
+  tip, F8 / Shift+F8, the Problems pane (the plugin's check as the source) and the counts
+  in the status bar — merged with the language server's in the same file, and also in files
+  without one and in untitled tabs. They follow your edits until the plugin checks again
+  ([Plugins](https://github.com/mstaniszczak/untitled3000/blob/main/docs/user/plugins.md#what-plugins-show-in-the-editor)).
+- **A gutter column for plugins** (between the line numbers and the problem dots, shown
+  only while a plugin uses it): a short text or an icon per line with a tooltip — a click
+  runs the plugin's action for that line — and coloured bars along regions of lines;
+  plugins can also draw full-width rules with a title between blocks of lines (e.g. the
+  `# %%` cells of a script). All of it follows your edits.
+- **Plugin API 1.3.0 — diagnostics, margin markers and region markers** (additive; new
+  modules `api/diagnostics.py` and `api/markers.py`, re-exported):
+  - `PluginContext.diagnostics(name: str) -> DiagnosticCollection` — one collection per
+    name (letters, digits, `_`, `.`, `-`; asking again returns it), added to
+    `ctx.subscriptions`. `DiagnosticCollection`: `name`, `set(target: View | Path | str,
+    items: Sequence[Diagnostic]) -> None` (a view — untitled too — or an absolute path,
+    open or not; regions are offsets into the tab's text, else the file read in the
+    background; `[]` clears), `clear(target: View | Path | str | None = None) -> None`,
+    `dispose() -> None`.
+  - `Diagnostic(message: str, severity: DiagnosticSeverity = "error", region: Region |
+    None = None, line: int | None = None, source: str | None = None, code: str | int |
+    None = None)` — frozen dataclass, a `region` (character offsets) or a whole `line`
+    (0-based); `source` defaults to the collection's name. `DiagnosticSeverity =
+    Literal["error", "warning", "info", "hint"]`.
+  - `View.set_margin_markers(key: str, markers: Mapping[int, MarginMarker]) -> None`,
+    `View.clear_margin_markers(key: str | None = None) -> None`; `MarginMarker(text: str |
+    None = None, icon: MarginIcon | None = None, color: str | None = None, tooltip: str |
+    None = None, command: str | None = None, args: Mapping[str, Any] | None = None)` —
+    1 to 3 characters or an icon of `MARGIN_ICONS` (`MarginIcon`: `"dot"`, `"circle"`,
+    `"square"`, `"diamond"`, `"play"`, `"check"`, `"cross"`, `"warning"`, `"info"`,
+    `"star"`, `"arrow"`, `"refresh"`); a click runs `command` with `args` plus `line`
+    (`CommandContext.source == "gutter"`).
+  - `View.set_region_markers(key: str, regions: Sequence[RegionMarker]) -> None`,
+    `View.clear_region_markers(key: str | None = None) -> None`; `RegionMarker(start_line:
+    int, end_line: int, style: RegionStyle = "band", color: str | None = None, label: str |
+    None = None)`, `RegionStyle = Literal["band", "box", "separator"]` (a gutter bar, a rule
+    above / below, a rule above).
+  - Markers and regions follow edits; `View.clear_decorations(key)` removes them too.
+    Invalid arguments raise `TypeError` / `ValueError`.
+
+
 ### Changed
 - Plugin API: `WebSurface.visible` is now false for a pane whose window is minimised or
   that is hidden behind another tab of its dock, and for a preview whose tab is in the
@@ -62,8 +103,14 @@ minor versions may still change settings, commands and the plugin API.
 - Session format: a tab in `session.json` may carry `"preview_only": "<plugin>.<provider
   id>"` (a preview-only tab; written only for those, older sessions read as before, older
   editors open the file as text).
+- **F8 / Shift+F8 also walk the problems of settings files and plugins**, and work in files
+  without a language server; resting the mouse on such a problem in a file without a
+  language server shows it (before: only *Ctrl+K, Ctrl+I*).
 
 ### Fixed
+- A plugin's note below a line (`View.annotate`) now stays with its line when lines are
+  inserted or deleted above it; before, it could show twice after the next change of the
+  plugin's notes or of review threads.
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was
   opened while the editor was briefly busy in a nested event loop (e.g. while another web
   view was being set up). The dialog stays modal as before.

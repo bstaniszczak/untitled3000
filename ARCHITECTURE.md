@@ -521,6 +521,17 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   (`ui/plugins/previews.py`). Tab toolbars: `app.tab_toolbars` + native panels above the
   editor (`ui/editor/tab_toolbar.py`). Pure rules: `core/previews.py`. Details:
   `docs/dev/markdown-preview.md`, `docs/dev/plugins.md`.
+- Margin markers and region markers (API 1.3.0, `View.set_margin_markers` /
+  `set_region_markers`): a text margin of their own between the line numbers and the
+  diagnostics' dots (`MARGIN_PLUGIN`, `ui/plugins/margins.py`) for the markers and the
+  region bars; region rules are annotation rows (`ui/plugins/decor.py`). Their lines follow
+  edits with the semantics of Scintilla's own per-line data. Pure rules:
+  `core/plugin_marks.py`.
+- Diagnostics (API 1.3.0, `ctx.diagnostics`): one app-wide `DiagnosticStore` for every
+  plugin (a server per collection, `ui/plugins/diagnostics.py`), watched by every window
+  like the settings problems — an *extra store* of the LSP bridge (squiggles, gutter dots,
+  hover, edits shift the ranges, status counts) and of the Problems pane; F8 walks a merged
+  snapshot of the stores (`DiagnosticStore.merged`).
 
 ### Plugin manager (designed 2026-11-28 — minimal, git as the mechanism, no marketplace)
 

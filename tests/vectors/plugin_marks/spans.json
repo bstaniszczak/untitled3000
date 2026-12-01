@@ -1,0 +1,311 @@
+{
+  "description": "diagnostic_spans(text, items): a plugin's diagnostics (region = [begin, end] code point offsets into text, or a 0-based line) as [start_line, start_col_utf8, end_line, end_col_utf8]. Lines break at \\r\\n, \\r, \\n; offsets past the end are clamped, one inside a \\r\\n stays at the line end. A whole line covers its text from the first non-blank character (a blank line: all of it); a line past the end is the last line. text null (a file not read): a line spans [line, 0, line, 1073741824] (2**30: past every line end), a region is {\"error\": \"value\"}.",
+  "cases": [
+    {
+      "id": "two_lines",
+      "input": {
+        "text": "ab\ncd",
+        "items": [
+          {
+            "region": [
+              1,
+              4
+            ],
+            "line": null
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          1,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "utf8_columns",
+      "input": {
+        "text": "zé😀x\n",
+        "items": [
+          {
+            "region": [
+              1,
+              4
+            ],
+            "line": null
+          },
+          {
+            "region": [
+              2,
+              3
+            ],
+            "line": null
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          1,
+          0,
+          8
+        ],
+        [
+          0,
+          3,
+          0,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "crlf",
+      "input": {
+        "text": "a\r\nb",
+        "items": [
+          {
+            "region": [
+              3,
+              4
+            ],
+            "line": null
+          }
+        ]
+      },
+      "expected": [
+        [
+          1,
+          0,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "inside_crlf",
+      "input": {
+        "text": "a\r\nb",
+        "items": [
+          {
+            "region": [
+              2,
+              2
+            ],
+            "line": null
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          1,
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "cr_only",
+      "input": {
+        "text": "a\rbc",
+        "items": [
+          {
+            "region": [
+              2,
+              4
+            ],
+            "line": null
+          }
+        ]
+      },
+      "expected": [
+        [
+          1,
+          0,
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "clamped",
+      "input": {
+        "text": "abc",
+        "items": [
+          {
+            "region": [
+              1,
+              99
+            ],
+            "line": null
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          1,
+          0,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "line_indented",
+      "input": {
+        "text": "x\n    foo bar\n",
+        "items": [
+          {
+            "region": null,
+            "line": 1
+          }
+        ]
+      },
+      "expected": [
+        [
+          1,
+          4,
+          1,
+          11
+        ]
+      ]
+    },
+    {
+      "id": "line_utf8",
+      "input": {
+        "text": "\tżółw\n",
+        "items": [
+          {
+            "region": null,
+            "line": 0
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          1,
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "line_blank",
+      "input": {
+        "text": "a\n   \nb",
+        "items": [
+          {
+            "region": null,
+            "line": 1
+          }
+        ]
+      },
+      "expected": [
+        [
+          1,
+          0,
+          1,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "line_past_end",
+      "input": {
+        "text": "a\nb",
+        "items": [
+          {
+            "region": null,
+            "line": 9
+          }
+        ]
+      },
+      "expected": [
+        [
+          1,
+          0,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "empty_text",
+      "input": {
+        "text": "",
+        "items": [
+          {
+            "region": null,
+            "line": 0
+          },
+          {
+            "region": [
+              0,
+              5
+            ],
+            "line": null
+          }
+        ]
+      },
+      "expected": [
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "no_text_line",
+      "input": {
+        "text": null,
+        "items": [
+          {
+            "region": null,
+            "line": 4
+          }
+        ]
+      },
+      "expected": [
+        [
+          4,
+          0,
+          4,
+          1073741824
+        ]
+      ]
+    },
+    {
+      "id": "no_text_region",
+      "input": {
+        "text": null,
+        "items": [
+          {
+            "region": null,
+            "line": 4
+          },
+          {
+            "region": [
+              0,
+              1
+            ],
+            "line": null
+          }
+        ]
+      },
+      "expected": {
+        "error": "value"
+      }
+    }
+  ]
+}

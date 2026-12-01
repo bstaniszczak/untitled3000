@@ -1,7 +1,8 @@
 """Problems pane: every diagnostic of the project (dockable AUI pane ``problems``).
 
 A virtual list over ``core.diagnostics.DiagnosticStore`` (filled by the LSP bridge) plus
-the app-wide *extra* stores (:meth:`ProblemsPane.add_store`: the settings problems):
+the app-wide *extra* stores (:meth:`ProblemsPane.add_store`: the settings problems, the
+plugins' diagnostics — an untitled tab's are listed under its title):
 severity, message, source/code, file and line. Severity toggles filter it, "current file"
 limits it to the active tab. Enter / double-click opens the location; F8 / Shift+F8 walk
 the problems in the editor (``lsp.next_problem`` / ``lsp.prev_problem``).
@@ -22,6 +23,7 @@ from untitled3000.core.theme import Theme
 from untitled3000.core.uris import uri_key
 from untitled3000.ui.editor.decorations import severity_colour
 from untitled3000.ui.editor.styling import colour
+from untitled3000.ui.lsp.bridge import UNTITLED
 
 if TYPE_CHECKING:
     from untitled3000.ui.main_frame import MainFrame
@@ -194,13 +196,18 @@ class ProblemsPane(wx.Panel):
 
     def _active_key(self) -> str | None:
         view = self.frame.active_view()
-        if view is None or view.buffer.path is None:
+        if view is None:
             return None
+        if view.buffer.path is None:
+            return f"{UNTITLED}{view.buffer.id}"  # a plugin's diagnostics of an untitled tab
         from untitled3000.core.uris import path_to_uri
 
         return uri_key(path_to_uri(str(view.buffer.path)))
 
     def display_path(self, row: ProblemRow) -> str:
+        if row.uri.startswith(UNTITLED):
+            view = self.frame.lsp.untitled_view(row.uri)
+            return view.buffer.display_name if view is not None else row.uri
         path = row.path
         if self.root and path.lower().startswith(self.root.lower()):
             rel = path[len(self.root) :].lstrip("\\/")
@@ -213,6 +220,9 @@ class ProblemsPane(wx.Panel):
             return
         r = self.rows[index]
         d = r.diagnostic
+        if r.uri.startswith(UNTITLED):
+            self.frame.lsp.open_uri(r.uri, d.range.start, d.range.end, focus=focus)
+            return
         self.frame.open_at(r.path, d.range.start, d.range.end, focus=focus)
 
     def on_active_view_changed(self) -> None:

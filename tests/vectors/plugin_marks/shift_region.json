@@ -1,0 +1,288 @@
+{
+  "description": "shift_region(start, end, edit): a region of lines start..end (0-based, inclusive) after an edit (edit as in shift_line.json); null: every line of it was deleted. Lines inserted inside the region or at the end of its last line join it; text inserted at column 0 of its first line pushes it down.",
+  "cases": [
+    {
+      "id": "insert_after",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "insert",
+          "line": 10,
+          "col": 3,
+          "lines": 2
+        }
+      },
+      "expected": [
+        2,
+        5
+      ]
+    },
+    {
+      "id": "insert_before",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "insert",
+          "line": 0,
+          "col": 0,
+          "lines": 1
+        }
+      },
+      "expected": [
+        3,
+        6
+      ]
+    },
+    {
+      "id": "insert_inside",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "insert",
+          "line": 3,
+          "col": 4,
+          "lines": 2
+        }
+      },
+      "expected": [
+        2,
+        7
+      ]
+    },
+    {
+      "id": "insert_start_col0",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "insert",
+          "line": 2,
+          "col": 0,
+          "lines": 1
+        }
+      },
+      "expected": [
+        3,
+        6
+      ]
+    },
+    {
+      "id": "insert_start_mid",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "insert",
+          "line": 2,
+          "col": 5,
+          "lines": 1
+        }
+      },
+      "expected": [
+        2,
+        6
+      ]
+    },
+    {
+      "id": "enter_at_end",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "insert",
+          "line": 5,
+          "col": 7,
+          "lines": 1
+        }
+      },
+      "expected": [
+        2,
+        6
+      ]
+    },
+    {
+      "id": "insert_end_col0",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "insert",
+          "line": 5,
+          "col": 0,
+          "lines": 1
+        }
+      },
+      "expected": [
+        2,
+        6
+      ]
+    },
+    {
+      "id": "delete_region",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "delete",
+          "line": 2,
+          "col": 0,
+          "lines": 4
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "delete_region_from_above",
+      "input": {
+        "start": 2,
+        "end": 3,
+        "edit": {
+          "kind": "delete",
+          "line": 1,
+          "col": 0,
+          "lines": 3
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "delete_into_region",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "delete",
+          "line": 1,
+          "col": 3,
+          "lines": 4
+        }
+      },
+      "expected": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "delete_inside",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "delete",
+          "line": 3,
+          "col": 0,
+          "lines": 2
+        }
+      },
+      "expected": [
+        2,
+        3
+      ]
+    },
+    {
+      "id": "delete_tail_mid",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "delete",
+          "line": 4,
+          "col": 2,
+          "lines": 2
+        }
+      },
+      "expected": [
+        2,
+        4
+      ]
+    },
+    {
+      "id": "delete_tail_col0",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "delete",
+          "line": 4,
+          "col": 0,
+          "lines": 2
+        }
+      },
+      "expected": [
+        2,
+        3
+      ]
+    },
+    {
+      "id": "delete_above",
+      "input": {
+        "start": 5,
+        "end": 7,
+        "edit": {
+          "kind": "delete",
+          "line": 0,
+          "col": 0,
+          "lines": 2
+        }
+      },
+      "expected": [
+        3,
+        5
+      ]
+    },
+    {
+      "id": "delete_below",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "delete",
+          "line": 7,
+          "col": 0,
+          "lines": 1
+        }
+      },
+      "expected": [
+        2,
+        5
+      ]
+    },
+    {
+      "id": "join_single_line",
+      "input": {
+        "start": 2,
+        "end": 2,
+        "edit": {
+          "kind": "delete",
+          "line": 2,
+          "col": 3,
+          "lines": 1
+        }
+      },
+      "expected": [
+        2,
+        2
+      ]
+    },
+    {
+      "id": "delete_no_break",
+      "input": {
+        "start": 2,
+        "end": 5,
+        "edit": {
+          "kind": "delete",
+          "line": 2,
+          "col": 0,
+          "lines": 0
+        }
+      },
+      "expected": [
+        2,
+        5
+      ]
+    }
+  ]
+}

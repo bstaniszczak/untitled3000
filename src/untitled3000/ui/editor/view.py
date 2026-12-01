@@ -153,11 +153,15 @@ class EditorView(stc.StyledTextCtrl):
         self.SetIndentationGuides(stc.STC_IV_LOOKBOTH)
 
         # explicit masks: Scintilla's defaults show every non-fold marker in margin 1
+        self.SetMarginCount(styling.MARGIN_COUNT)
         self.SetMarginType(styling.MARGIN_DEBUG, stc.STC_MARGIN_SYMBOL)
         self.SetMarginWidth(styling.MARGIN_DEBUG, 0)
         self.SetMarginMask(styling.MARGIN_DEBUG, 0)
         self.SetMarginType(styling.MARGIN_NUMBERS, stc.STC_MARGIN_NUMBER)
         self.SetMarginMask(styling.MARGIN_NUMBERS, 0)
+        self.SetMarginType(styling.MARGIN_PLUGIN, stc.STC_MARGIN_RTEXT)
+        self.SetMarginWidth(styling.MARGIN_PLUGIN, 0)
+        self.SetMarginMask(styling.MARGIN_PLUGIN, 0)
         self.SetMarginType(styling.MARGIN_SYMBOLS, stc.STC_MARGIN_SYMBOL)
         self.SetMarginWidth(styling.MARGIN_SYMBOLS, 0)
         self.SetMarginMask(styling.MARGIN_SYMBOLS, 0)

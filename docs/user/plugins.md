@@ -286,6 +286,26 @@ plugin finds them again). You can also delete the entries in the tools above. Th
 remembers only the *names* of saved entries (in `plugin-secrets.json` in its data folder),
 never the values.
 
+## What plugins show in the editor
+
+Besides commands, panes and previews, a plugin can mark up the text of a tab:
+
+- **Problems** — squiggles, gutter dots, hover text, F8 / Shift+F8 and Problems pane rows,
+  exactly like a language server's ([Code intelligence](language-servers.md)); the
+  *Source* column names the plugin's check.
+- **The plugin column** — a narrow column in the gutter, between the line numbers and the
+  problem dots, appears when a plugin puts something there: a short text such as an
+  execution counter (`12`) or an icon (✓, ✕, ▶, ●, ↻ …), with a tooltip when the mouse
+  rests on it; clicking it runs the plugin's action for that line (e.g. *run this cell*).
+  Coloured bars along several lines mark a region, e.g. the cell the caret is in.
+- **Rules between regions** — a thin full-width row above a block of lines (e.g. each
+  `# %%` cell of a script), with the block's title in it. Nothing can be typed in it;
+  the text above and below is unchanged.
+- **Highlights and notes** — boxes or underlines over text, and notes below a line.
+
+All of it follows your typing (lines inserted above move it down) and disappears when the
+plugin is disabled.
+
 ## When a plugin misbehaves
 
 Errors in a plugin never break the editor: the failing command / plugin is stopped, the
