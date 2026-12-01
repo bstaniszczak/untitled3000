@@ -59,10 +59,10 @@ class _Job:
         self.timer: Cancellable | None = None
 
     def cancel(self) -> None:
+        # The pending slice (``timer``) stays scheduled: when this job is the Styler's
+        # current one, that ``_step`` sees ``cancelled`` and releases the control for the
+        # next job. Cancelling the timer here would leave the job current for ever.
         self.cancelled = True
-        if self.timer is not None:
-            self.timer.cancel()
-            self.timer = None
 
 
 class Styler:
@@ -98,7 +98,8 @@ class Styler:
         return job
 
     def _next(self) -> None:
-        while self._queue:
+        # ``_current`` set: a job's done callback started the next one already
+        while self._current is None and self._queue:
             job = self._queue.popleft()
             if job.cancelled:
                 continue
@@ -110,7 +111,6 @@ class Styler:
             self._load(job)
             self._step(job)
             return
-        self._current = None
 
     def _configure(self, job: _Job) -> bool:
         from untitled3000.ui.editor import styling

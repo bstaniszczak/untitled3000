@@ -198,7 +198,9 @@ no runs. The per-line runs are made off the GUI thread (`asyncio.to_thread`):
 runs to UTF-16 (`core.textoffsets.utf8_runs_to_utf16`). `core.diffview.runs_for_rows`: removed
 rows take the old text's line, every other row the new text's (context rows show the new
 side). Jobs are queued per window (the control holds one text at a time); a cancelled job
-(the tab refreshed or closed) is skipped.
+(the tab refreshed or closed) is skipped, and one cancelled while it colours releases the
+control at its next slice (its scheduled slice is not cancelled, it sees the flag), so the
+queue always moves on; a cancelled job never calls its `done`.
 
 The controller starts the job when the document is built and arms a **150 ms** timer
 (`controller.STYLE_WAIT`): runs ready before it go into the `init` (`apply_runs` writes row
