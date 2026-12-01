@@ -285,6 +285,13 @@
     sendSelection();
   }
 
+  /** The code a new comment hangs on (to see whether it is still there after a refresh). */
+  function anchorText(a, b) {
+    var out = [];
+    for (var r = a; r <= b && r < a + 200; r++) out.push(S.rows[r] ? String(S.rows[r][TEXT]) : "");
+    return out.join("\n");
+  }
+
   function saveDrafts() {
     var out = [];
     Object.keys(S.composers).forEach(function (k) {
@@ -303,6 +310,7 @@
   function restoreDrafts(drafts) {
     if (!drafts) return;
     var lost = 0;
+    var changed = 0;
     drafts.forEach(function (d) {
       var c = d.c; // c.req stays: its result may still come (the composer is found by it)
       if (c.kind === "new") {
@@ -314,6 +322,11 @@
         }
         c.startRow = a;
         c.endRow = b;
+        // line numbers followed the draft, not its code: say so, never move it silently
+        if (c.anchor != null && anchorText(a, b) !== c.anchor) {
+          c.moved = true;
+          changed++;
+        }
         var key = newKey(a, b, c.side);
         c.key = key;
         S.composers[key] = c;
@@ -323,6 +336,7 @@
         lost++;
       }
     });
+    if (changed) toast(changed === 1 ? "A draft comment now sits on different code." : changed + " draft comments now sit on different code.");
     if (lost) toast(lost === 1 ? "A draft comment was dropped: its lines are gone." : lost + " draft comments were dropped: their lines are gone.");
   }
 
@@ -958,6 +972,7 @@
       var body = c.html == null ? '<p class="muted">Loading preview\u2026</p>' : c.html || '<p class="muted">Nothing to preview</p>';
       h += '<div class="cp-prev md">' + body + "</div>";
     }
+    if (c.moved) h += '<div class="cp-warn">The lines changed since you started this comment.</div>';
     if (c.err) h += '<div class="cp-err">' + esc(c.err) + "</div>";
     h += '<div class="cp-acts">';
     if (suggestionRows(c) && !prev) h += '<button type="button" data-a="cp-suggest" title="Insert the lines as a suggested change">Insert suggestion</button>';
@@ -1010,6 +1025,8 @@
       html: null,
       err: null,
       req: null,
+      anchor: anchorText(range.startRow, range.endRow),
+      moved: false,
     });
     var line = S.L.lineOf(c.endRow, c.side);
     if (line >= 0) scrollToLine(line, "nearest");

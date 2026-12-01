@@ -567,6 +567,35 @@ def test_result_after_a_refresh_still_finds_the_composer(diff: DiffPage) -> None
     diff.until("diffview.stats().composers.length", lambda n: n == 0)
 
 
+def test_draft_on_changed_code_is_marked_not_moved(diff: DiffPage) -> None:
+    msg = docs.pr_init()
+    diff.init(msg)
+    first = docs.row_of(msg["doc"], "new", 10)
+    diff.js(
+        f"document.querySelector('.ln[data-l=\"{first}\"]').scrollIntoView({{block: 'center'}});"
+    )
+    diff.until(f"!!document.querySelector('.ln[data-l=\"{first}\"] .plus')", lambda v: v is True)
+    diff.js(
+        MOUSE + f"var p = document.querySelector('.ln[data-l=\"{first}\"] .plus');"
+        " __mouse(p, 'mousedown'); __mouse(p, 'mouseup');"
+        " var t = document.querySelector('.composer textarea'); t.value = 'Keep';"
+        " t.dispatchEvent(new Event('input', {bubbles: true}));"
+    )
+    diff.until("diffview.stats().composers.length", lambda n: n == 1)
+    # the same document: no warning
+    diff.init(dict(msg, version=2, keepPosition=True))
+    diff.probe("1")
+    assert diff.probe("!!document.querySelector('.cp-warn')") is False
+    # the text of that row changed (same numbers)
+    changed = json.loads(json.dumps(msg))
+    changed["version"] = 3
+    changed["keepPosition"] = True
+    changed["doc"]["rows"][first][5] = "something else entirely"
+    diff.init(changed)
+    diff.until("!!document.querySelector('.cp-warn')", lambda v: v is True)
+    assert diff.probe("diffview.stats().composers.length") == 1
+
+
 def test_reply_with_a_suggestion_and_edit(diff: DiffPage) -> None:
     msg = docs.pr_init()
     diff.init(msg)

@@ -674,6 +674,10 @@ html.busy .act {
   margin-top: 4px;
   color: var(--dv-error);
 }
+.cp-warn {
+  margin-top: 4px;
+  color: var(--dv-warning);
+}
 .cp-acts {
   display: flex;
   align-items: center;
