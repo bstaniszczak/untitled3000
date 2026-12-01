@@ -847,6 +847,12 @@ class LspManager:
                 c.notify("workspace/didChangeWatchedFiles", params)
 
     def _watch_match(self, w: T.FileSystemWatcher, uri: str, typ: int) -> bool:
+        try:
+            return self._watch_match_unsafe(w, uri, typ)
+        except (KeyError, TypeError, AttributeError, ValueError):
+            return False  # a malformed watcher from the server matches nothing
+
+    def _watch_match_unsafe(self, w: T.FileSystemWatcher, uri: str, typ: int) -> bool:
         kind = w.get("kind", T.WatchKind.Create | T.WatchKind.Change | T.WatchKind.Delete)
         bit = {
             T.FileChangeType.Created: T.WatchKind.Create,

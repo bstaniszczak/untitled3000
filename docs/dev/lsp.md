@@ -15,7 +15,8 @@ Everything lives in `src/untitled3000/services/lsp/` and is wx-free.
 | `uris.py` | `file:` URI ↔ path, `uri_key` (one key for every spelling) | — |
 | `documents.py` | `DocumentMirror`: text copy fed with Scintilla edits; `Change.range(encoding)` | positions |
 | `convert.py` | position (and URI) conversion of every shape we use, normalisation of results | types, positions |
-| `globs.py` | LSP glob patterns (watched files), case-insensitive on Windows | `core/globs.py` (the pattern syntax) |
+| `globs.py` | LSP glob patterns (watched files), case-insensitive on Windows; a pattern that does not compile matches nothing (logged once) | `core/globs.py` (the pattern syntax) |
+| `watched.py` | file watcher tree events → `(uri, FileChangeType)` (a move: deleted + created), `coalesce` (one change per file) | `core/watch.py` events |
 | `servers.py` | `ServerSpec`, command resolution, `specs_from_settings`, `workspace/configuration` lookup, clangd options / `effective_command`, `wire_language_id` | `core/toolchain.py`, `core/cpp.py` |
 | `client.py` | `LanguageClient`: one server process (spawn, initialize, read loop, stderr drain, built-in server requests, shutdown) | jsonrpc, capabilities |
 | `events.py` | event dataclasses for the UI sink | types |
@@ -151,6 +152,13 @@ routing), `window/workDoneProgress/create`, `workspace/workspaceFolders`; anythi
   desynced (further edits ignored) and `ResyncNeededEvent` is emitted.
 - A server that becomes ready (first start or restart) gets `didOpen` with the current text
   of every open document of its languages.
+- **Watched files**: the project's tree watch (`ui/project_index.py`, the same events as the
+  file index; ignored paths and remote roots send none) calls `LspHub.tree_event`, which
+  queues `watched.file_changes(ev)` per project and sends them after `FS_EVENTS_DELAY`
+  (0.3 s, one timer) through `watched.coalesce` to `manager.files_changed`. The manager
+  sends each server the changes its `workspace/didChangeWatchedFiles` registrations match
+  (glob + `kind`); a malformed watcher matches nothing. `Rescan` events (lost events) are
+  not forwarded — the servers cannot be told what changed.
 
 ## Routing
 

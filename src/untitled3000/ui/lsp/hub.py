@@ -28,6 +28,7 @@ from untitled3000.services.lsp.uris import uri_key
 
 if TYPE_CHECKING:
     from untitled3000.core.diagnostics import DiagnosticStore
+    from untitled3000.core.watch import TreeEvent
     from untitled3000.services.lsp import events as E
     from untitled3000.services.lsp.manager import LspManager
     from untitled3000.services.lsp.servers import ServerSpec
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 STOP_TIMEOUT = 3.0  # s for all servers together at app exit
+FS_EVENTS_DELAY = 0.3  # s — file changes on disk are sent to the servers in batches
 LOG_LINES = 30  # recent log / message lines kept per server (details view)
 # The LSP stack is imported on first use (~150 ms): not on the startup path. ``warm_up``
 # imports it in a background thread shortly after the window is shown.
@@ -78,6 +80,9 @@ class ProjectLsp:
     progress: dict[tuple[str, int | str], E.ProgressEvent] = field(default_factory=dict)
     ready_at: float | None = None  # monotonic time every server was up ("LSP: ready")
     logs: dict[str, deque[str]] = field(default_factory=dict)  # server → recent lines
+    # files changed on disk, not yet sent (workspace/didChangeWatchedFiles), and the timer
+    fs_pending: list[tuple[str, int]] = field(default_factory=list)
+    fs_timer: Any = None
 
     def status(self, now: float | None = None, tick: int = 0) -> Any:
         """``ui.lsp.status.StatusText`` for the status bar field."""
@@ -249,6 +254,32 @@ class LspHub:
     def project_of(self, root: Path | None) -> ProjectLsp | None:
         return self.projects.get(str(root).casefold()) if root is not None else None
 
+    def tree_event(self, root: Path, ev: TreeEvent) -> None:
+        """The project ``root``'s file watcher saw ``ev`` (``ui/project_index.py``, GUI
+        thread): its servers hear of it as ``workspace/didChangeWatchedFiles`` — batched,
+        and only the files their registered watchers ask for (``LspManager.files_changed``)."""
+        proj = self.project_of(root)
+        if proj is None:
+            return  # no server runs for that project
+        from untitled3000.services.lsp.watched import file_changes
+
+        changes = file_changes(ev)
+        if not changes:
+            return
+        proj.fs_pending.extend(changes)
+        if proj.fs_timer is None:
+            proj.fs_timer = self.app.dispatcher.call_later(
+                FS_EVENTS_DELAY, lambda: self._send_file_changes(proj)
+            )
+
+    def _send_file_changes(self, proj: ProjectLsp) -> None:
+        from untitled3000.services.lsp.watched import coalesce
+
+        proj.fs_timer = None
+        changes, proj.fs_pending = coalesce(proj.fs_pending), []
+        if changes and self.projects.get(str(proj.root).casefold()) is proj:
+            proj.manager.files_changed(changes)
+
     def doc_opened(self, proj: ProjectLsp, uri: str, view: EditorView) -> None:
         proj.docs[uri_key(uri)] = view
 
@@ -262,6 +293,9 @@ class LspHub:
         key = str(proj.root).casefold()
         if self.projects.get(key) is proj:
             del self.projects[key]
+        if proj.fs_timer is not None:
+            proj.fs_timer.cancel()
+            proj.fs_timer = None
         proj.store.clear()
         try:
             proj.manager.stop()

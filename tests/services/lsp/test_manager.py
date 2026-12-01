@@ -487,6 +487,8 @@ def test_watched_files_are_filtered_by_registered_globs(
     m = make_manager(fake_spec())
     m.open(doc_uri(tmp_path), "python", "")
     watchers = [
+        {"globPattern": "**/*.[z-a]"},  # cannot be compiled: matches nothing, breaks nothing
+        {"globPattern": {"pattern": "*.py"}},  # malformed (no baseUri): the same
         {"globPattern": "**/*.toml"},
         {"globPattern": {"baseUri": path_to_uri(tmp_path / "sub"), "pattern": "*.py"}, "kind": 4},
     ]

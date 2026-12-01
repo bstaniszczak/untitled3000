@@ -197,5 +197,14 @@ copy has to be refreshed when the packages change — automatically after a rebu
 after a `pip install` into a running container. Details, disk space and where the cache
 lives: [Docker → Language servers and container packages](docker.md#language-servers-and-container-packages).
 
+## Files changed outside the editor
+
+The servers hear about files that change on disk — a `git checkout` or `git pull`, a new
+module, an edited `pyproject.toml` or `compile_commands.json` — the moment the editor's
+file watcher sees them (each server gets the files it asked to watch), so their problems
+and completions follow without a restart. Not reported: files the project ignores
+(`.gitignore`, `exclude` — for example packages installed into an ignored `.venv`) and
+projects on WSL or network drives, where the operating system sends no change events.
+
 **LSP: Restart Language Servers** restarts the current project's servers (after installing
-packages or changing their configuration files).
+packages into an ignored folder or when a server got confused).
