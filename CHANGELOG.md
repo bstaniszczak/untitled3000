@@ -74,6 +74,11 @@ minor versions may still change settings, commands and the plugin API.
   `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
+- **Debugger (performance).** Debug Console output is written in batches about 16 times a
+  second (a `print` loop or a long traceback no longer costs one editor update per chunk) and
+  trimmed to `debug.console_max_lines` with 10 % headroom (one deletion per 100+ lines, not
+  per append); the Call Stack is rebuilt once per stop; closing the window waits at most 2 s
+  (was 6 s) for the debuggee to stop.
 - **Plugin margin painting (performance).** After an edit that adds or removes lines only the
   gutter lines whose text or style changed are written (Scintilla moves the rest), styles are
   redefined only when a new look appears or the theme / font / zoom changes, and markers that

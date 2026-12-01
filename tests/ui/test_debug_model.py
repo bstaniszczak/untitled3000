@@ -11,6 +11,7 @@ from untitled3000.ui.debug.model import (
     ProjectDebug,
     breakpoint_detail,
     chunks,
+    coalesce_runs,
     frame_label,
     hover_expression,
     hoverable_selection,
@@ -195,3 +196,13 @@ def test_hover_evaluates_only_names_attributes_and_simple_indexes() -> None:
         "[x]",
     ):
         assert not hoverable_selection(bad), bad
+
+
+def test_lines_to_drop_with_headroom() -> None:
+    assert lines_to_drop(1050, 1000, 100) == 0  # within the headroom: keep
+    assert lines_to_drop(1101, 1000, 100) == 101  # over it: cut back to the limit
+
+
+def test_coalesce_runs_joins_neighbours_of_one_style() -> None:
+    runs = [("a", 0), ("b", 0), ("c", 1), ("d", 0)]
+    assert coalesce_runs(runs) == [("ab", 0), ("c", 1), ("d", 0)]

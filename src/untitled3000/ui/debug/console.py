@@ -17,7 +17,7 @@ import wx
 import wx.stc as stc
 
 from untitled3000.core.theme import Theme
-from untitled3000.ui.debug.model import History, lines_to_drop
+from untitled3000.ui.debug.model import History, coalesce_runs, lines_to_drop
 from untitled3000.ui.editor.styling import apply_selection_colours, colour
 from untitled3000.ui.fonts import mono_face
 
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.debug.bridge import DebugBridge
 
 STDOUT, STDERR, CONSOLE, IMPORTANT, ECHO, RESULT, ERROR, INFO = range(8)
+FLUSH_DELAY = 0.06  # s between console writes (about 16 Hz)
 _CATEGORY = {"stdout": STDOUT, "stderr": STDERR, "console": CONSOLE, "important": IMPORTANT}
 _COLOURS = {  # style → (theme key, default)
     STDERR: ("debug_console_stderr", "#f48771"),
@@ -44,6 +45,8 @@ class ConsolePane(wx.Panel):
         self._theme: Theme | None = None
         self._pending: list[tuple[str, int]] = []
         self._pending_lines = 0
+        self._batch: list[tuple[str, int]] = []  # output waiting for the next flush
+        self._flush_timer: Any = None
         self.history = History()
         self._completing: tuple[str, int] | None = None
 
@@ -85,8 +88,8 @@ class ConsolePane(wx.Panel):
         self.Layout()
         pending, self._pending = self._pending, []
         self._pending_lines = 0
-        for text, style in pending:
-            self._append(text, style)
+        self._batch = [*pending, *self._batch]
+        self.flush()
 
     def refresh(self) -> None:
         pass  # output is pushed; nothing to re-read
@@ -146,7 +149,7 @@ class ConsolePane(wx.Panel):
 
     def begin(self, name: str) -> None:
         """A session starts: a separator line (the output of earlier runs stays)."""
-        if self.text() and not self.text().endswith("\n"):
+        if self._last_char() not in ("", "\n"):
             self._write("\n", INFO)
         self._write(f"── {name} ──\n", INFO)
 
@@ -161,18 +164,36 @@ class ConsolePane(wx.Panel):
                 old, _ = self._pending.pop(0)
                 self._pending_lines -= old.count("\n")
             return
-        self._append(text, style)
+        # batched (10-20 Hz): a print loop is one GUI update per tick, not one per line
+        self._batch.append((text, style))
+        if self._flush_timer is None:
+            self._flush_timer = self.bridge.app.dispatcher.call_later(FLUSH_DELAY, self.flush)
 
-    def _append(self, text: str, style: int) -> None:
+    def _last_char(self) -> str:
+        """The last character shown or waiting ("" = nothing yet)."""
+        for text, _ in reversed(self._batch if self.built else self._pending):
+            if text:
+                return text[-1]
+        if not self.built or not self.out.GetLength():
+            return ""
+        return chr(self.out.GetCharAt(self.out.GetLength() - 1))
+
+    def flush(self) -> None:
+        """Write the output gathered since the last flush (one edit, one scroll)."""
+        timer, self._flush_timer = self._flush_timer, None
+        if timer is not None:
+            timer.cancel()
+        batch, self._batch = self._batch, []
+        if not batch or not self.built:
+            return
         out = self.out
         at_end = out.GetCurrentPos() >= out.GetLength() or out.GetLength() == 0
         last_visible = out.GetFirstVisibleLine() + out.LinesOnScreen() >= out.GetLineCount() - 1
         out.SetReadOnly(False)
-        start = out.GetLength()
-        out.AppendText(text)
-        out.StartStyling(start)
-        out.SetStyling(out.GetLength() - start, style)
-        drop = lines_to_drop(out.GetLineCount() - 1, self.max_lines())
+        for text, style in coalesce_runs(batch):
+            self._append(text, style)
+        limit = self.max_lines()
+        drop = lines_to_drop(out.GetLineCount() - 1, limit, max(100, limit // 10))
         if drop:
             out.DeleteRange(0, out.PositionFromLine(drop))
         out.SetReadOnly(True)
@@ -180,13 +201,22 @@ class ConsolePane(wx.Panel):
             out.GotoPos(out.GetLength())
             out.ScrollToEnd()
 
+    def _append(self, text: str, style: int) -> None:
+        out = self.out
+        start = out.GetLength()
+        out.AppendText(text)
+        out.StartStyling(start)
+        out.SetStyling(out.GetLength() - start, style)
+
     def text(self) -> str:
         """Everything shown (tests); includes output buffered before the pane was built."""
         if not self.built:
             return "".join(t for t, _ in self._pending)
+        self.flush()
         return self.out.GetText()
 
     def clear(self) -> None:
+        self._batch = []
         if not self.built:
             self._pending = []
             self._pending_lines = 0

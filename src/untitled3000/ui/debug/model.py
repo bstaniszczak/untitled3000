@@ -294,11 +294,25 @@ class History:
         return self.entries[self._pos]
 
 
-def lines_to_drop(line_count: int, max_lines: int) -> int:
-    """How many lines to remove from the top of the console (0 = keep everything)."""
-    if max_lines <= 0 or line_count <= max_lines:
+def lines_to_drop(line_count: int, max_lines: int, headroom: int = 0) -> int:
+    """How many lines to remove from the top of the console (0 = keep everything). With
+    ``headroom`` nothing is dropped until the console is ``headroom`` lines over the limit,
+    then it is cut back to the limit at once (one deletion per ``headroom`` lines of output,
+    not one per append)."""
+    if max_lines <= 0 or line_count <= max_lines + max(headroom, 0):
         return 0
     return line_count - max_lines
+
+
+def coalesce_runs(runs: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    """Neighbouring ``(text, style)`` runs of the same style joined into one."""
+    out: list[tuple[str, int]] = []
+    for text, style in runs:
+        if out and out[-1][1] == style:
+            out[-1] = (out[-1][0] + text, style)
+        else:
+            out.append((text, style))
+    return out
 
 
 def exception_text(type_name: str, message: str, description: str = "") -> str:

@@ -83,6 +83,7 @@ DEBUG_SYNTAXES = frozenset({"python", "cpp"})  # files that get the breakpoint m
 SEND_DELAY = 0.3  # s: breakpoints moved by typing are re-sent to the session after this
 STALE_DELAY = 0.25  # s after "running" before the stack / variables are cleared (steps)
 STACK_PAGE = 20
+CLOSE_WAIT = 2.0  # s the closing window waits for the debuggee to stop (was 6)
 STATUS_FIELD = "debug"  # the session field of the status bar (ui/extensions.py)
 DOCKER_KEY = "docker"  # = core.docker_debug.DOCKER_KEY (not imported at startup)
 
@@ -1942,7 +1943,7 @@ class DebugBridge:
                 self.repaint(v)
 
     def close(self) -> None:
-        """The window closes: end the session (waits briefly for the debuggee to stop)."""
+        """The window closes: end the session (waits up to ``CLOSE_WAIT`` s for the debuggee)."""
         self._tell_listeners(None)
         self.listeners = []
         self.closed = True
@@ -1956,7 +1957,7 @@ class DebugBridge:
         fut = m.shutdown()
         if live:
             try:
-                fut.result(timeout=6)
+                fut.result(timeout=CLOSE_WAIT)
             except Exception:
                 log.debug("debug manager shutdown", exc_info=True)
 

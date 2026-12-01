@@ -913,7 +913,13 @@ class DebugPanes:
                 pane.refresh()
 
     def stack_changed(self) -> None:
+        """The call stack changed: rebuilt once however many changes a stop brings (the
+        frame, the threads, the selection) — they are folded into one refresh."""
         if self.stack.built:
+            self.frame.app.dispatcher.post_latest(("debug-stack", id(self)), self._refresh_stack)
+
+    def _refresh_stack(self) -> None:
+        if self.stack.built and self.stack:
             self.stack.refresh()
 
     def watches_changed(self) -> None:
