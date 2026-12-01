@@ -555,7 +555,22 @@ class SessionStore:
             data = (bdir / f"{bid}.txt").read_bytes()
         except OSError:
             return None
-        text = data.decode("utf-8", errors="surrogatepass")
+        try:
+            text = data.decode("utf-8", errors="surrogatepass")
+        except UnicodeDecodeError as e:
+            # not what we wrote (a disk error, another program): keep the exact bytes in a
+            # backup outside buffers/ (never collected) and restore what can be decoded —
+            # one bad file must not keep the project from opening
+            text = data.decode("utf-8", errors="replace")
+            bak = bdir.parent / f"{bid}.txt.bak"
+            try:
+                atomic_write_bytes(bak, data)
+            except OSError as err:
+                log.error("hot-exit buffer %s is not UTF-8 (%s); no backup: %s", bid, e, err)
+            else:
+                log.warning(
+                    "hot-exit buffer %s is not UTF-8 (%s); original kept in %s", bid, e, bak
+                )
         meta = load_json(bdir / f"{bid}.json")
         m = _obj(meta)
         fmt = TextFormat(

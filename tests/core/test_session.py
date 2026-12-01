@@ -160,6 +160,18 @@ def test_corrupt_session_is_backed_up_and_buffers_recovered(tmp_path: Path) -> N
     assert all(v.dirty and v.path is None for v in recovered)
 
 
+def test_buffer_that_is_not_utf8_is_restored_and_backed_up(tmp_path: Path) -> None:
+    # D-30: a byte that UTF-8 cannot decode made load() raise and the project never opened
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    store.save(sample_session(root), {"b2": ("a", TextFormat()), "u1": ("b", TextFormat())})
+    (store.dir_for(root) / "buffers" / "b2.txt").write_bytes(b"caf\xe9 \xff ok")
+    s, buffers = SessionStore(tmp_path / "sessions").load(root)
+    assert buffers["b2"][0] == "caf� � ok"
+    assert s.views()[1].dirty and buffers["u1"][0] == "b"
+    assert (store.dir_for(root) / "b2.txt.bak").read_bytes() == b"caf\xe9 \xff ok"
+
+
 @pytest.mark.parametrize(
     "content", ['"just a string"', '{"version": 99, "groups": []}', "[]", "\xff\xfe"]
 )
