@@ -81,10 +81,10 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `diff.compare_with_branch` | Diff: Compare File with Branch… |  | `branch`: str | None = `None` | window | Pick a branch and show what the current branch changed in this file since it left that branch (`git diff <branch>...HEAD`, like a pull request: from the merge base). `branch`: compare with this one without asking. |
 | `diff.discard_selection` | Diff: Discard Selection… | `Ctrl+K, Ctrl+Z` |  | window | Throw away the selected changed lines in the file (asks first); without a selection the hunk at the cursor. |
 | `diff.next_change` | Diff: Next Change | `Alt+F5` |  | window | Move the diff tab's cursor to the next change block and centre it (the status bar says which one: *Change 3 of 7*). |
-| `diff.next_comment` | Diff: Next Comment | `Ctrl+Alt+N` |  | window | Move the diff tab's cursor to the next review comment thread (pull / merge request diffs). |
+| `diff.next_comment` | Diff: Next Comment |  |  | window | Move the diff tab's cursor to the next review comment thread (pull / merge request diffs). |
 | `diff.open_in_editor` | Diff: Open in Editor | `F12` |  | window | Open the diff's file in the editor at the cursor line (a removed line goes to the nearest line of the new version); the old version of a deleted file opens read-only. Double-click / Enter on a line does the same. |
 | `diff.prev_change` | Diff: Previous Change | `Alt+Shift+F5` |  | window | Move the diff tab's cursor to the previous change block. |
-| `diff.prev_comment` | Diff: Previous Comment | `Ctrl+Alt+Shift+N` |  | window | Move the diff tab's cursor to the previous review comment thread. |
+| `diff.prev_comment` | Diff: Previous Comment |  |  | window | Move the diff tab's cursor to the previous review comment thread. |
 | `diff.refresh` | Diff: Refresh |  |  | window | Load the active diff tab again (it also refreshes by itself when the repository changes or the file is saved). |
 | `diff.show_commit_file` | Diff: Show Commit Diff of This Line |  |  | window | Blame the caret line and show what its commit changed in this file, with the cursor on that line (the commit's version of the file: lines may have moved since). |
 | `diff.stage_selection` | Diff: Stage Selection | `Ctrl+K, Ctrl+S` |  | window | Stage the selected lines of the diff tab (select them in the line-number gutter); without a selection the hunk at the cursor. |

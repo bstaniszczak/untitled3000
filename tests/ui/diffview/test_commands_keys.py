@@ -45,8 +45,6 @@ def test_keys_resolve_while_the_diff_page_has_focus() -> None:
         ("ctrl+k", "ctrl+shift+s"): "diff.unstage_selection",
         ("ctrl+k", "ctrl+z"): "diff.discard_selection",
         ("f12",): "diff.open_in_editor",
-        ("ctrl+alt+n",): "diff.next_comment",
-        ("ctrl+alt+shift+n",): "diff.prev_comment",
     }
     for focused, editor in ((True, False), (False, True)):
         ctx = {"diff_focus": focused, "editor_focus": editor, "has_open_views": True}
@@ -64,5 +62,14 @@ def test_keys_resolve_while_the_diff_page_has_focus() -> None:
 
 
 def test_the_page_hands_these_keys_back() -> None:
-    for key in ("alt+f5", "alt+shift+f5", "ctrl+k", "f12", "ctrl+alt+n", "ctrl+alt+shift+n"):
+    for key in ("alt+f5", "alt+shift+f5", "ctrl+k", "f12"):
         assert not rules.page_owns_key(key), key
+
+
+def test_no_ctrl_alt_letters() -> None:
+    """Ctrl+Alt+letter is AltGr on Polish (and other) keyboards: a diff page hands bound keys
+    back to the editor, so such a binding would eat "ń" typed into a comment."""
+    for b in load_bindings(package_data_dir() / "default_keymap.jsonc", source="d"):
+        if b.command.startswith("diff."):
+            first = b.keys[0]
+            assert not ("ctrl+alt+" in first and len(first.rsplit("+", 1)[-1]) == 1), b

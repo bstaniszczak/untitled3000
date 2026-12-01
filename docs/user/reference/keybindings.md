@@ -127,8 +127,6 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `Ctrl+K, Ctrl+Shift+S` | Diff: Unstage Selection (`diff.unstage_selection`) |  | `diff_focus` |
 | `Ctrl+K, Ctrl+Z` | Diff: Discard Selection… (`diff.discard_selection`) |  | `diff_focus` |
 | `F12` | Diff: Open in Editor (`diff.open_in_editor`) |  | `diff_focus` |
-| `Ctrl+Alt+N` | Diff: Next Comment (`diff.next_comment`) |  | `diff_focus` |
-| `Ctrl+Alt+Shift+N` | Diff: Previous Comment (`diff.prev_comment`) |  | `diff_focus` |
 | `Ctrl+K, Ctrl+P` | Code Review: Toggle Pull Requests Pane (`forge.toggle_pane`) |  |  |
 | `Ctrl+K, Ctrl+C` | Code Review: Comment on Line / Selection… (`forge.add_comment`) |  | `editor_focus` |
 | `Alt+F6` | Code Review: Next Thread (`forge.next_thread`) |  |  |
