@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from untitled3000.core.claude_target import PathMapper, PathNotMappable
-from untitled3000.core.paths import wsl_parts
+from untitled3000.core.paths import safe_join, wsl_parts
 from untitled3000.core.wsl import wsl_command
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
@@ -722,11 +722,12 @@ class ContainerMapper:
         return None
 
     def to_editor(self, container_path: str) -> Path | None:
-        """The editor path of a container path; ``None`` outside every bind mount."""
+        r"""The editor path of a container path; ``None`` outside every bind mount, and for a
+        name the editor's system would read as another place (``\\host\share``, ``C:``,
+        a Windows device name: :func:`~untitled3000.core.paths.safe_join`)."""
         p = posixpath.normpath(container_path)
         for m in sorted(self.mappings, key=lambda m: len(m.remote_root), reverse=True):
             rest = _split_under(p, m.remote_root)
             if rest is not None:
-                base = Path(m.local_root)
-                return base.joinpath(*rest.split("/")) if rest else base
+                return safe_join(m.local_root, rest)
         return None

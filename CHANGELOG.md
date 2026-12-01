@@ -70,6 +70,14 @@ minor versions may still change settings, commands and the plugin API.
   lands; `"cc ${file}"` and `"cc \"${file}\""` both still work; a value cmd.exe cannot
   carry, one with a double quote or a line break, stops the start with a message — use the
   list form `["cc", "${file}"]`).
+- **File names from a container, a board, a plugin backend or a debug adapter stay inside
+  their folder.** A name such as `\\evil\share\x.py`, `C:x.py` or `con.py` reported by a
+  container (debugger, its copied packages), a MicroPython board (tracebacks) or a plugin
+  backend in Docker could make the editor open a file on another computer — connecting to
+  it with your Windows credentials — or a device, instead of a file in the mounted folder.
+  Such names are now refused. The debugger also no longer opens a network path that a
+  debug adapter reports for a stack frame unless it is inside the project or the
+  configuration's folders (a line in the Debug Console instead).
 
 ## [0.5.0] - 2026-12-01
 

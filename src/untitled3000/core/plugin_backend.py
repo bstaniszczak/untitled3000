@@ -18,7 +18,7 @@ from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from untitled3000.core.claude_target import PathMapper, PathNotMappable
-from untitled3000.core.paths import wsl_parts
+from untitled3000.core.paths import safe_parts, wsl_parts
 from untitled3000.core.plugin_manifest import NAME_RE, BackendContribution
 
 # protocol (JSON-RPC 2.0 notifications besides the plugin's own methods)
@@ -298,12 +298,12 @@ class BackendPaths:
         if self.kind == "docker":
             p = remote if remote.startswith("/") else posixpath.join(self.cwd or "/", remote)
             p = posixpath.normpath(p)
-            best: tuple[int, str] | None = None
+            best: tuple[int, str | None] | None = None
             for local, container in self.mounts:
                 rest = _under(p, posixpath.normpath(container), posixpath, fold=False)
                 if rest is not None and (best is None or len(container) > best[0]):
                     best = (len(container), self._join(local, rest))
-            return best[1] if best else None
+            return best[1] if best else None  # best[1] None: an unsafe name (see _join)
         return self._editor(remote)
 
     def to_remote(self, local: str) -> str | None:
@@ -346,12 +346,18 @@ class BackendPaths:
             path = mod.join(self.cwd, path)
         return mod.normpath(path)
 
-    def _join(self, root: str, rest: str) -> str:
-        if not rest:
+    def _join(self, root: str, rest: str) -> str | None:
+        r"""``root`` + a container's relative path; ``None`` when a segment would leave
+        ``root`` (``..``; on Windows a drive, ``\\host\share``, a device name: see
+        :func:`~untitled3000.core.paths.safe_parts`)."""
+        parts = safe_parts(rest, windows=self.windows)
+        if parts is None:
+            return None
+        if not parts:
             return root
         if self.windows:
-            return ntpath.join(root, rest.replace("/", "\\"))
-        return posixpath.join(root, rest)
+            return ntpath.join(root, "\\".join(parts))
+        return posixpath.join(root, *parts)
 
 
 def _plain(path: object) -> bool:

@@ -483,6 +483,12 @@ during that cancels it, `restart()` of such a session and the end of it (`_ended
 optional `frame.ext.get("docker_sitepackages").local_source(root, container_path)` (a local
 copy), else `DebugManager.source()` into a reused read-only tab.
 
+**Paths from the adapter are not trusted** (it may run in a container the user does not
+control): `_reveal` opens a frame's file only when `core.paths.openable_from_remote` allows
+it — a UNC or device path (`\\host\share\…`, `\\.\pipe\…`; WSL paths are fine) only inside
+the project, the configuration's `cwd` or a `pathMappings` `localRoot`. Otherwise the
+console gets a line and nothing is opened (no SMB connection with the user's credentials).
+
 **Tests**: `tests/ui/test_debug_ui.py` — no session (margin clicks, F9, edits move
 breakpoints, dialogs, persistence across a restart, keys, launch.json problems, picker);
 the fake adapter (panes auto-show / hidden, variable paging, Set Value, re-send after an

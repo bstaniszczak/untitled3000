@@ -39,7 +39,7 @@ import wx.aui as aui
 import wx.stc as stc
 
 from untitled3000.core.async_bridge import Cancellable, run_async
-from untitled3000.core.paths import path_key
+from untitled3000.core.paths import openable_from_remote, path_key
 from untitled3000.core.session import session_key
 from untitled3000.ui.debug import dialogs, gutter
 from untitled3000.ui.debug.model import (
@@ -1440,7 +1440,28 @@ class DebugBridge:
     def _reveal(self, path: str, line: int) -> None:
         from untitled3000.core.textpos import Pos
 
+        if not openable_from_remote(path, self._local_roots()):
+            # the adapter (maybe in a container the user does not control) named a file on
+            # another computer: opening it would connect there with the user's credentials
+            self.panes.console.error(f"{path}: not opened (a network path from the debugger)\n")
+            return
         self.frame.open_at(path, Pos(line, 0), focus=True)
+
+    def _local_roots(self) -> list[str]:
+        """Folders the session's files may come from: the project and the configuration's
+        ``cwd`` and ``pathMappings`` local roots (a project on a network share)."""
+        root = self.frame.project_root
+        roots = [str(root)] if root is not None else []
+        cfg = self.sconfig
+        if cfg is not None:
+            if cfg.cwd:
+                roots.append(cfg.cwd)
+            maps = cfg.extra.get("pathMappings")
+            for mp in maps if isinstance(maps, list) else ():
+                local = mp.get("localRoot") if isinstance(mp, dict) else None
+                if isinstance(local, str) and local and "${" not in local:
+                    roots.append(local)
+        return roots
 
     def _reveal_frame(self, frame: StackFrame) -> None:
         """Show a frame's line: its file; for a source the adapter holds (``sourceReference``

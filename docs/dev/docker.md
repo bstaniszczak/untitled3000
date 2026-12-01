@@ -62,7 +62,11 @@ Shared by the pane, debugging and the language-server work; extend it additively
 - **Paths** — `ContainerMapper.for_service(service, place)`: editor path ↔ container path
   from the bind mounts, composed with the WSL `PathMapper` (UNC → Linux → container);
   identity for Windows / Linux / macOS (`/Users/…` bind sources). `to_container`,
-  `to_editor`, `path_mappings()` (debugpy).
+  `to_editor`, `path_mappings()` (debugpy). `to_editor`, like every container → editor
+  join (`docker_packages.local_path`, `plugin_backend.BackendPaths.to_local`,
+  `mpy_paths.DevicePathMapper.to_local`), goes through `core.paths.safe_join`: a name that
+  Windows reads as another place (`\\evil\share\x.py`, `C:x`, `con.py`) or a `..` gives
+  `None` instead of a path outside the mount.
 - **project.json** — `project_docker(raw)` → `ProjectDocker(service, compose_files,
   profiles, test_command, project_directory, env_files, project_name)` (paths as written;
   `PROJECT_DOCKER_KEYS` lists the keys for the template and the docs);
