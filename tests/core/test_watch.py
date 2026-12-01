@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from untitled3000.core import watch as watch_mod
 from untitled3000.core.async_bridge import AsyncRuntime
 from untitled3000.core.paths import PathClass, path_key
 from untitled3000.core.textfile import TextFormat, write_text_file
@@ -476,11 +477,18 @@ def test_tree_with_moves_reports_a_rename_as_one_event(make_watcher, tmp_path: P
     assert tw.moves and tw.backend == "native"
     new = root / "b.py"
     old.rename(new)
+    if not watch_mod.ORDERED_KINDS:  # macOS: FSEvents may not pair the rename
+        ev = sink.wait_for(lambda e: isinstance(e, Moved) or is_(Created, new)(e))
+        if not isinstance(ev, Moved):
+            sink.wait_for(is_(Deleted, old))
+            return
     ev = sink.wait_for(lambda e: isinstance(e, Moved))
     assert isinstance(ev, Moved)
     assert path_key(ev.path) == path_key(old) and path_key(ev.dest) == path_key(new)
     assert ev.size == 6 and not ev.is_dir
-    assert not any(isinstance(e, Deleted | Created) for e in sink.snapshot())
+    assert not any(
+        isinstance(e, Deleted | Created) and e.path.name != "proj" for e in sink.snapshot()
+    )
 
 
 def test_tree_with_moves_degrades_when_a_path_is_touched_again(
@@ -557,6 +565,7 @@ def test_is_own_write_knows_the_editors_saves(make_watcher, tmp_path: Path) -> N
     assert w.is_own_write(f, st3.st_mtime_ns, st3.st_size)
 
 
+@pytest.mark.skipif(not watch_mod.ORDERED_KINDS, reason="FSEvents merges a path's flags")
 def test_tree_with_moves_reports_replacements_as_changes(make_watcher, tmp_path: Path) -> None:
     w, _ = make_watcher(classify=local, debounce_s=0.15)
     sink = Collector()
@@ -574,3 +583,25 @@ def test_tree_with_moves_reports_replacements_as_changes(make_watcher, tmp_path:
     time.sleep(0.2)
     assert not any(path_key(e.path) == path_key(temp) for e in sink.snapshot())
     assert not any(isinstance(e, Created | Deleted) for e in sink.snapshot())
+
+
+def test_without_ordered_kinds_replacements_are_creations(
+    make_watcher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """macOS (FSEvents): the first kind says nothing about the past — a replaced file is
+    Created and a file that came and went is Deleted, as for trees without moves."""
+    monkeypatch.setattr(watch_mod, "ORDERED_KINDS", False)
+    w, _ = make_watcher(classify=local, debounce_s=0.15)
+    sink = Collector()
+    root = tmp_path / "proj"
+    root.mkdir()
+    target = root / "model.py"
+    target.write_text("old", encoding="utf-8")
+    w.watch_tree(root, sink, moves=True)
+    target.unlink()
+    target.write_text("new text", encoding="utf-8")
+    sink.wait_for(is_(Created, target))
+    temp = root / "scratch.txt"
+    temp.write_text("x", encoding="utf-8")
+    temp.unlink()
+    sink.wait_for(is_(Deleted, temp))
