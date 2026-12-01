@@ -56,6 +56,16 @@ with a comment saying why. None is marked so far: `SetFocus` / `FindFocus` are e
 work inside the test process without the window taking the desktop's focus, and the Windows
 CI job runs every GUI test with quiet windows to show it.
 
+**Memory cap** (`U3K_TEST_MEMORY_LIMIT_GB`, default `16`; `0` / `off` disables it): on
+Windows every pytest process puts itself into a Job Object at start (`tests/_memory_guard.py`,
+imported by `tests/conftest.py`): each process of the job — pytest and every program it
+starts — may commit at most that much, the whole job twice that. Above it an allocation
+fails, so a runaway test ends with `MemoryError` instead of exhausting the machine (a test
+feeding an unbounded range into a loop once reached 150 GB and crashed a workstation). The
+pytest header shows the cap. Not set on Linux / macOS (`RLIMIT_AS` would break WebKit, which
+reserves a huge address range up front). Benchmarks (`bench/`) and scripts run outside
+pytest are not capped — never run them unattended with untested inputs.
+
 **`needs_webview`**: the test needs a web view runtime (WebView2 / WebKitGTK / WKWebView);
 it is skipped without one, and is an error instead when `U3K_TEST_REQUIRE_WEBVIEW=1` (CI).
 
