@@ -71,6 +71,11 @@ needs, that its code is there) and only then moves it to
 reason in the status bar and nothing is left behind. Without git, GitHub and GitLab
 repositories are downloaded as a zip archive of the tag instead.
 
+Zip archives are downloaded over **HTTPS only** (an `http://` or `ftp://` address, or a
+redirect from HTTPS to one of them, is refused); a zip archive on your own disk can be
+installed with its `file:///D:/…/plugin.zip` address. An archive may be at most 50 MB,
+unpack to at most 200 MB and hold at most 20,000 files and folders.
+
 **Repositories of several plugins** (a *monorepo*, like ours): each plugin is a folder named
 after the plugin, with its own version tags `<folder>/vX.Y.Z`. The editor fetches only that
 plugin's folder at that plugin's tag (a separate, minimal clone per plugin) and puts its

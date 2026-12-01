@@ -4,6 +4,7 @@ real plugins repository only with ``U3K_TEST_NETWORK_PLUGINS=1``)."""
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 from collections.abc import Coroutine, Iterator
@@ -280,6 +281,85 @@ def test_unpack_zip_refuses_escaping_paths(tmp_path: Path) -> None:
     assert not (tmp_path / "evil.txt").exists()
     with pytest.raises(PluginInstallError, match="not a zip"):
         pm.unpack_zip(b"nope", tmp_path / "out2")
+
+
+def _zip(files: dict[str, bytes]) -> bytes:
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_unpack_zip_limits_the_unpacked_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pm, "MAX_UNPACKED_BYTES", 1000)
+    bomb = _zip({"top/plugin.json": b"{}", "top/big.bin": b"z" * 5000})
+    assert len(bomb) < 1000  # small download, big content
+    with pytest.raises(PluginInstallError, match="unpacks to more than"):
+        pm.unpack_zip(bomb, tmp_path / "out")
+    assert not (tmp_path / "out" / "big.bin").exists()
+    pm.unpack_zip(_zip({"top/plugin.json": b"{}", "top/a.bin": b"x" * 900}), tmp_path / "ok")
+    assert (tmp_path / "ok" / "a.bin").stat().st_size == 900
+
+
+def test_unpack_zip_limits_the_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pm, "MAX_ARCHIVE_ENTRIES", 10)
+    many = _zip({f"top/f{i}.txt": b"" for i in range(11)})
+    with pytest.raises(PluginInstallError, match="more than 10 entries"):
+        pm.unpack_zip(many, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com/p.zip",
+        "ftp://example.com/p.zip",
+        "file:///C:/p.zip",
+        "HTTP://example.com/p.zip",
+    ],
+)
+def test_default_fetch_requires_https(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    import urllib.request
+
+    def no_network(*_a: object, **_k: object) -> object:
+        raise AssertionError("no request may be made")
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", no_network)
+    with pytest.raises(PluginInstallError, match="only https"):
+        pm.default_fetch(url)
+
+
+def test_redirects_only_to_https() -> None:
+    import urllib.request
+    from http.client import HTTPMessage
+
+    handler = pm._HttpsOnlyRedirects()  # pyright: ignore[reportPrivateUsage]
+    req = urllib.request.Request("https://github.com/a/b.zip")
+    fp = io.BytesIO()
+    for target in ("http://example.com/b.zip", "ftp://example.com/b.zip", "file:///etc/x"):
+        with pytest.raises(PluginInstallError, match="non-HTTPS"):
+            handler.redirect_request(req, fp, 302, "Found", HTTPMessage(), target)
+    nxt = handler.redirect_request(req, fp, 302, "Found", HTTPMessage(), "https://x.example/b.zip")
+    assert nxt is not None and nxt.full_url == "https://x.example/b.zip"
+
+
+def test_local_archive_is_read_from_disk_with_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big = tmp_path / "big.zip"
+    big.write_bytes(b"x" * 2000)
+    monkeypatch.setattr(pm, "MAX_ARCHIVE_BYTES", 1000)
+    with pytest.raises(PluginInstallError, match="larger than"):
+        pm.read_local_archive(big.as_uri())
+    with pytest.raises(PluginInstallError, match="not a local file"):
+        pm.read_local_archive("file://server/share/p.zip")
+    with pytest.raises(PluginInstallError, match="cannot read"):
+        pm.read_local_archive((tmp_path / "missing.zip").as_uri())
 
 
 def test_url_helpers() -> None:

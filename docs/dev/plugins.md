@@ -2033,6 +2033,11 @@ untitled3000-plugins/
   `core/plugin_manifest.merge_menu`, used by `MainFrame.build_menu`; the window's
   subsystems contribute menu entries the same way — [extension points](extensions.md)). `on_startup` plugins and the background update check run after
   the first idle.
+- Install safety (`services/plugin_manager.py`): `default_fetch` downloads `https://`
+  only and follows redirects only to `https://` (`_HttpsOnlyRedirects`); a `file:` archive
+  is read by `read_local_archive`; both stop at `MAX_ARCHIVE_BYTES`. `unpack_zip` refuses
+  more than `MAX_ARCHIVE_ENTRIES` entries or `MAX_UNPACKED_BYTES` (the declared sizes
+  first, then the bytes really written).
 - A stub runs `_run_contributed`: activate if needed, then call the implementation with an
   `api.CommandContext` built from the core one; the registry already wraps `text` commands
   in an undo group.

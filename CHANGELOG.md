@@ -151,6 +151,11 @@ minor versions may still change settings, commands and the plugin API.
   `https://github.com:@evil.example/a/b` (the host is `evil.example`) was shown as a GitHub
   repository; it is now shown as `evil.example/a/b`, and user names / passwords in a URL are
   no longer shown.
+- **Plugin archives are downloaded over HTTPS only and unpacked with limits.** A `.zip`
+  plugin URL could be `http://` or `ftp://`, and an HTTPS download could be redirected to
+  plain HTTP; now only HTTPS is used (a zip on your own disk still installs from its
+  `file:///…` address). The 50 MB limit covered only the download: a small archive could
+  unpack to gigabytes. An archive may now unpack to at most 200 MB and 20,000 entries.
 
 ### Fixed
 - **Regular expressions work on files with Windows line ends (CRLF).** `foo  $`,

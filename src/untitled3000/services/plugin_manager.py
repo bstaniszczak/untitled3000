@@ -6,7 +6,9 @@ Git is the mechanism, there is no marketplace:
   ``<user data>/plugins/``; ``ref`` = the **newest semver tag** by default (``v1.2.3`` /
   ``1.2.3``, pre-releases skipped), an explicit tag or branch only when asked for — never
   the moving HEAD of the default branch. Without git: the tag / branch **zip archive** of a
-  GitHub / GitLab repository (or a direct ``….zip`` URL) is downloaded and unpacked. The
+  GitHub / GitLab repository (or a direct ``….zip`` URL) is downloaded (``https://`` only,
+  :func:`default_fetch`; a ``file:`` archive is read from disk) and unpacked (size and
+  entry limits, :func:`unpack_zip`). The
   staging folder is validated (manifest, name, ``min_editor_version``, entry module) and
   only then renamed to ``plugins/<name>``; on any failure it is deleted — nothing is left
   behind.
@@ -48,7 +50,9 @@ import urllib.request
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from http.client import HTTPMessage
 from pathlib import Path, PurePosixPath
+from typing import IO
 
 from untitled3000.core.plugin_env import requirement_modules
 from untitled3000.core.plugin_imports import ForbiddenImport, scan_plugin
@@ -70,10 +74,13 @@ log = logging.getLogger(__name__)
 
 STAGING_PREFIX = ".staging-"
 OLD_PREFIX = ".old-"
-MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 50 * 1024 * 1024  # a downloaded / local archive
+MAX_UNPACKED_BYTES = 200 * 1024 * 1024  # all files of an archive, unpacked
+MAX_ARCHIVE_ENTRIES = 20_000  # entries (files and folders) of an archive
 HTTP_TIMEOUT = 60.0
 API_PAGE_SIZE = 100  # tags per page of the GitHub / GitLab API
 API_PAGES = 10  # pages read at most (1000 tags)
+_CHUNK = 1024 * 1024
 
 
 class PluginInstallError(Exception):
@@ -144,13 +151,60 @@ def is_direct_archive(url: str) -> bool:
     return urllib.parse.urlparse(url).path.lower().endswith(".zip")
 
 
+def is_local_archive(url: str) -> bool:
+    """``url`` is a ``file:`` URI (an archive the user chose on their own disk)."""
+    return url.strip().lower().startswith("file:")
+
+
+def _too_big() -> PluginInstallError:
+    return PluginInstallError(f"archive larger than {MAX_ARCHIVE_BYTES // 2**20} MB")
+
+
+class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to another ``https://`` address (never down to ``http``)."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        if urllib.parse.urlsplit(newurl).scheme.lower() != "https":
+            raise PluginInstallError(f"refused a redirect to a non-HTTPS address: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def default_fetch(url: str) -> bytes:
-    """Download ``url`` (http(s) or file://); refuses more than :data:`MAX_ARCHIVE_BYTES`."""
+    """Download ``url`` — ``https://`` only, redirects only to ``https://`` too; refuses
+    more than :data:`MAX_ARCHIVE_BYTES`."""
+    if urllib.parse.urlsplit(url).scheme.lower() != "https":
+        raise PluginInstallError(f"only https:// downloads are allowed: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "untitled3000-plugin-manager"})
-    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+    opener = urllib.request.build_opener(_HttpsOnlyRedirects)
+    with opener.open(req, timeout=HTTP_TIMEOUT) as resp:
         data = resp.read(MAX_ARCHIVE_BYTES + 1)
     if len(data) > MAX_ARCHIVE_BYTES:
-        raise PluginInstallError(f"download larger than {MAX_ARCHIVE_BYTES // 2**20} MB")
+        raise _too_big()
+    return data
+
+
+def read_local_archive(url: str) -> bytes:
+    """The bytes of a ``file:`` archive (blocking); refuses more than
+    :data:`MAX_ARCHIVE_BYTES`."""
+    parts = urllib.parse.urlsplit(url.strip())
+    if parts.netloc not in ("", "localhost"):
+        raise PluginInstallError(f"not a local file: {url}")
+    path = Path(urllib.request.url2pathname(parts.path))
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_ARCHIVE_BYTES + 1)
+    except OSError as e:
+        raise PluginInstallError(f"cannot read {path}: {e.strerror or e}") from None
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise _too_big()
     return data
 
 
@@ -190,11 +244,20 @@ def _staging(plugins_dir: Path) -> Path:
 
 def unpack_zip(data: bytes, dest: Path) -> None:
     """Unpack an archive into ``dest``; a single top folder (``repo-1.2.3/``, as GitHub /
-    GitLab archives have) is stripped. Paths escaping ``dest`` are refused."""
+    GitLab archives have) is stripped. Paths escaping ``dest`` are refused, and so are
+    archives of more than :data:`MAX_ARCHIVE_ENTRIES` entries or
+    :data:`MAX_UNPACKED_BYTES` unpacked (the declared sizes are checked first, the bytes
+    really written while copying)."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as e:
         raise PluginInstallError(f"not a zip archive: {e}") from None
+    infos = zf.infolist()
+    if len(infos) > MAX_ARCHIVE_ENTRIES:
+        raise PluginInstallError(f"the archive has more than {MAX_ARCHIVE_ENTRIES} entries")
+    too_big = f"the archive unpacks to more than {MAX_UNPACKED_BYTES // 2**20} MB"
+    if sum(i.file_size for i in infos) > MAX_UNPACKED_BYTES:
+        raise PluginInstallError(too_big)
     names = [n for n in zf.namelist() if n and not n.endswith("/")]
     if not names:
         raise PluginInstallError("the archive is empty")
@@ -202,7 +265,8 @@ def unpack_zip(data: bytes, dest: Path) -> None:
     strip = len(tops) == 1 and not any(len(PurePosixPath(n).parts) == 1 for n in names)
     dest.mkdir(parents=True, exist_ok=True)
     root = dest.resolve()
-    for info in zf.infolist():
+    budget = MAX_UNPACKED_BYTES
+    for info in infos:
         parts = PurePosixPath(info.filename).parts
         if strip:
             parts = parts[1:]
@@ -215,7 +279,11 @@ def unpack_zip(data: bytes, dest: Path) -> None:
             raise PluginInstallError(f"unsafe path in the archive: {info.filename}")
         target.parent.mkdir(parents=True, exist_ok=True)
         with zf.open(info) as src, open(target, "wb") as out:
-            shutil.copyfileobj(src, out)
+            while chunk := src.read(min(_CHUNK, budget + 1)):
+                budget -= len(chunk)
+                if budget < 0:  # the header lied about the size
+                    raise PluginInstallError(too_big)
+                out.write(chunk)
 
 
 def _finish(
@@ -519,8 +587,9 @@ class PluginManager:
         expected_name: str | None,
         replace_existing: bool,
     ) -> InstallResult:
+        read = read_local_archive if is_local_archive(zurl) else self.fetch
         try:
-            data = await self._blocking(self.fetch, zurl)
+            data = await self._blocking(read, zurl)
         except PluginInstallError:
             raise
         except Exception as e:
