@@ -88,8 +88,12 @@ release builds restore it, so only `main`'s code may write it; `setup-uv`'s cach
 nothing, so a branch that changes wxPython builds it on each run until it is merged. macOS runs only on release tags because its runners are
 slower and limited to five at a time; it does not hold the release back (`release.yml`
 builds the tag independently), so check its result next to the release run. Every test job
-sets `U3K_HOME` to a temp folder (the fixtures do anyway), `-o faulthandler_timeout=600`
-(tracebacks of a hanging test) and `-ra` (every skip with its reason in the log). A new
+sets `U3K_HOME` to a temp folder (the fixtures do anyway), `-o faulthandler_timeout=600
+-o faulthandler_exit_on_timeout=true` (a test hanging for 10 minutes prints every thread's
+traceback and ends its pytest process — on Linux and macOS the GUI tests run one process
+per file, so only that file is lost) and `-ra` (every skip with its reason in the log); each
+test step also has its own timeout, a few times its usual length, for a hang outside a
+test. A new
 run on the same branch cancels the older one. Pull requests from first-time contributors
 run only after a maintainer approves the workflow run in the Actions tab.
 

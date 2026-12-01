@@ -39,8 +39,9 @@ env:
   UV_PYTHON_PREFERENCE: only-managed
   # a test that needs a web view fails instead of skipping (tests/ui/conftest.py)
   U3K_TEST_REQUIRE_WEBVIEW: "1"
-  # hang diagnostics: tracebacks of every thread when a test runs longer than this (seconds)
-  PYTEST_ADDOPTS: "-o faulthandler_timeout=600 -ra --durations=20"
+  # a hanging test: tracebacks of every thread after this many seconds, then the pytest
+  # process exits (a hang costs 10 minutes, not the job's whole timeout)
+  PYTEST_ADDOPTS: "-o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true -ra --durations=20"
   # Caches are saved only by runs of trusted code: a push to main or of a tag. A tag's
   # release build (release.yml) restores what main saved; a branch or pull request run
   # restores too but never writes (docs/dev/packaging.md, "Caches").
@@ -129,6 +130,7 @@ jobs:
             "$(cygpath -u "$dir")/rg" --version | head -n 1
           fi
       - name: All tests (GUI included; quiet windows, the local default on Windows)
+        timeout-minutes: 45  # ~15 min
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
           # plugin secrets against the real Credential Manager (throwaway names, removed)
@@ -229,6 +231,7 @@ jobs:
       # two runs, as on WSL (docs/dev/packaging.md): one run of everything once ended silently
       # after ~200 GUI windows
       - name: Logic tests
+        timeout-minutes: 30  # ~3 min
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
           # plugin backends in a real container (the runner has Docker)
@@ -236,7 +239,7 @@ jobs:
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m "not gui"
       - name: GUI tests (Xvfb, one process per file)
         if: ${{ !cancelled() }}
-        timeout-minutes: 60
+        timeout-minutes: 45  # ~6 min
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
         # a native crash stays in its file (see the script)
@@ -263,6 +266,7 @@ jobs:
         run: command -v rg || brew install ripgrep
       - run: uv sync --locked
       - name: Logic tests
+        timeout-minutes: 30
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
           # plugin secrets against the real Keychain (throwaway names, removed)
@@ -270,6 +274,7 @@ jobs:
         run: uv run pytest -m "not gui"
       - name: GUI tests (one process per file)
         if: ${{ !cancelled() }}
+        timeout-minutes: 45
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
         # one process crashed (SIGSEGV in DispatchTimeout) at 71 % and lost the rest
