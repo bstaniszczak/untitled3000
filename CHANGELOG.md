@@ -234,6 +234,10 @@ minor versions may still change settings, commands and the plugin API.
   session file even when nothing had changed. Folds are now read fold by fold, an
   unchanged tab's text is not copied (or hashed) again, and nothing is written while the
   session is unchanged.
+- **Language servers and files from outside the project.** A file from outside the
+  window's project (a search result, a file next to the project folder) started a whole
+  set of servers for its folder and stopped them with its tab; it now uses the project's
+  servers. Without a project, a folder's servers stay 45 s after its last file closes.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

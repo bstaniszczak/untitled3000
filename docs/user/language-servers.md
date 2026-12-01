@@ -115,6 +115,11 @@ the file until the server's symbols arrive. Switching back to a project that is 
 in the background (`projects.keep_warm`) does not restart its servers — the field shows
 them running at once.
 
+A file from outside the project (a search result, a file next to the project folder) uses
+the project's servers. Without a project, a file's folder gets its own servers; they keep
+running for 45 s after the last such file closes, so going through files one by one does
+not start them again for every file.
+
 **Click the LSP field** for a menu: **Language Servers…** (*LSP: Show Language Servers*)
 opens a read-only tab with every configured server of the project — state, process id,
 command line, server name and version, position encoding, progress, recent log messages

@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 STOP_TIMEOUT = 3.0  # s for all servers together at app exit
 FS_EVENTS_DELAY = 0.3  # s — file changes on disk are sent to the servers in batches
 LOG_LINES = 30  # recent log / message lines kept per server (details view)
+LOOSE_RELEASE_S = 45.0  # s the servers of a file opened without a project outlive its tab
 # The LSP stack is imported on first use (~150 ms): not on the startup path. ``warm_up``
 # imports it in a background thread shortly after the window is shown.
 _LAZY_MODULES = (
@@ -86,6 +87,11 @@ class ProjectLsp:
     # files changed on disk, not yet sent (workspace/didChangeWatchedFiles), and the timer
     fs_pending: list[tuple[str, int]] = field(default_factory=list)
     fs_timer: Any = None
+    # the folder of a file opened without a project (not a project): its servers stay
+    # LOOSE_RELEASE_S after the last document closes (browsing loose files one by one
+    # started and killed a whole set of servers per file)
+    loose: bool = False
+    release_timer: Any = None
 
     def status(self, now: float | None = None, tick: int = 0) -> Any:
         """``ui.lsp.status.StatusText`` for the status bar field."""
@@ -172,9 +178,13 @@ class LspHub:
             proj.manager.configure(change_debounce=debounce, request_timeout=timeout)
 
     # -- projects ---------------------------------------------------------------------------
-    def project(self, root: Path) -> ProjectLsp:
+    def project(self, root: Path, *, loose: bool = False) -> ProjectLsp:
+        """The servers of ``root`` (created on first use). ``loose``: ``root`` is the
+        folder of a file opened without a project (delayed release)."""
         key = str(root).casefold()
         proj = self.projects.get(key)
+        if proj is not None and not loose:
+            proj.loose = False  # opened as a project now: released at once again
         if proj is None:
             from untitled3000.services.lsp.manager import LspManager
 
@@ -194,7 +204,7 @@ class LspHub:
                 request_timeout=timeout,
                 trusted=self.app.trust.is_trusted(root),
             )
-            proj = ProjectLsp(root, manager)
+            proj = ProjectLsp(root, manager, loose=loose)
             holder.append(proj)
             self.projects[key] = proj
             for name, (language, tree) in self._overlays.get(key, {}).items():
@@ -282,6 +292,9 @@ class LspHub:
             proj.manager.files_changed(changes)
 
     def doc_opened(self, proj: ProjectLsp, uri: str, view: EditorView) -> None:
+        if proj.release_timer is not None:
+            proj.release_timer.cancel()
+            proj.release_timer = None
         key = uri_key(uri)
         views = proj.views.setdefault(key, [])
         if view not in views:
@@ -302,9 +315,23 @@ class LspHub:
         proj.manager.close(uri)
         if not proj.docs:
             # last document of the project closed (or its workspace was freed): stop servers
+            if proj.loose:
+                if proj.release_timer is None:
+                    proj.release_timer = self.app.dispatcher.call_later(
+                        LOOSE_RELEASE_S, lambda: self._release_idle(proj)
+                    )
+            else:
+                self.release(proj)
+
+    def _release_idle(self, proj: ProjectLsp) -> None:
+        proj.release_timer = None
+        if not proj.docs and self.projects.get(str(proj.root).casefold()) is proj:
             self.release(proj)
 
     def release(self, proj: ProjectLsp) -> None:
+        if proj.release_timer is not None:
+            proj.release_timer.cancel()
+            proj.release_timer = None
         key = str(proj.root).casefold()
         if self.projects.get(key) is proj:
             del self.projects[key]
