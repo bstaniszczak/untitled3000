@@ -46,6 +46,13 @@ minor versions may still change settings, commands and the plugin API.
   any spelling of its path, so it is edited in its tab rather than on disk.
 
 ### Security
+- **Language servers can no longer write files anywhere on disk.** An edit a server sends
+  by itself (`workspace/applyEdit`) could change any file the `file:` URI named, also closed
+  files outside the project, without asking. Now files that are not open in a tab are
+  changed only inside the project folder (for any edit: rename and code actions too), a
+  server's own edit writes on disk only in a **trusted** folder, and a server's edit of
+  several files — or one the server marks as needing confirmation — asks first and lists
+  the files. Refused edits are logged.
 - **Trusted folders.** A folder's `.untitled/project.json` could name a program (for
   example `search.rg_path` or `git.path`) that the editor ran as soon as the folder was
   opened, and a `.venv` shipped inside a folder could provide the language server or the

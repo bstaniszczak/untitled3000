@@ -33,7 +33,7 @@ or into the project's `.venv`), or point `lsp.servers.<name>.command` at it.
 | Hover | rest the mouse over a name (`lsp.hover_delay_ms`) or **Ctrl+K, Ctrl+I**: type, documentation and any problem there |
 | Go to definition | **F12**; **Ctrl+F12** implementation; *Code* menu: declaration, type definition. Several targets → a list with preview (Esc returns) |
 | Find references | **Shift+F12** — a list of every use, previewed as you move through it |
-| Rename | **F2** — renames everywhere; each open tab changes in one undo step, other files are edited on disk (see [edits from the servers](#edits-from-the-servers)) |
+| Rename | **F2** — renames everywhere; each open tab changes in one undo step, other files of the project are edited on disk (see [edits from the servers](#edits-from-the-servers)) |
 | Format | **Shift+Alt+F** whole file (ruff); *LSP: Format Selection* for the selected lines |
 | Code actions | **Ctrl+.** — quick fixes, organize imports, `noqa` … |
 | Symbols | the Outline pane and `@` in Goto Anything use the server; `#` (**Ctrl+Shift+R**) searches symbols in the whole project |
@@ -211,6 +211,12 @@ all**:
   endings; when one of them cannot be written, the ones already written get their old
   content back. A file whose encoding would not survive (a non-UTF-8 file read with a
   fallback that loses bytes) is not edited — open it in a tab.
+- **Only inside the project.** A file outside the project folder is edited only when it is
+  open in a tab; otherwise the whole edit is refused.
+- **Edits a server starts by itself** (`workspace/applyEdit`) may write files on disk only
+  in a [trusted folder](settings.md#trusted-folders); one that changes several files — or that the
+  server marks as needing confirmation — asks first and lists the files. Rename and the
+  code action you picked do not ask.
 
 ## Files changed outside the editor
 

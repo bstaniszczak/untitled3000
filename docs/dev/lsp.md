@@ -301,6 +301,10 @@ Measured (Windows 11, clangd 21.1.4, the 3-file project of `test_real_clangd.py`
 | `tests/services/lsp/test_units.py` | globs, specs, command resolution, conversion shapes, URIs, default settings |
 | `tests/services/lsp/test_manager.py` | the manager against `fake_server.py` (subprocess): lifecycle (incl. the `starting → initializing → running` phases and `describe()`), sync, every request, server requests, crash/restart/give-up, cancel/timeout, routing with two servers, `update_specs` |
 | `tests/ui/test_lsp_status.py` | status field texts (phases, progress with / without %, ready → usual, crash) and the details text |
+| `tests/core/test_workspace_edit.py` | edit grouping, the policy (project root, trust, confirmation), encoding round trip, links out of the project, atomic writes with restore |
+| `tests/services/lsp/test_client.py` | `LanguageClient`: stop while spawning, reader failure kills the process |
+| `tests/services/lsp/test_watched.py`, `tests/ui/test_lsp_hub_files.py` | watched files (events, coalescing, the hub's batching) |
+| `tests/ui/test_lsp_workspace_edit.py`, `tests/ui/test_lsp_completion_requests.py` (GUI) | applying edits in the editor; incomplete completion lists, accepting after Backspace |
 | `tests/services/lsp/test_real_servers.py` | `basedpyright-langserver --stdio` and `ruff server` from the environment, marker `lsp_integration` (`-m "not lsp_integration"` to skip) |
 | `tests/services/lsp/test_real_clangd.py` | real clangd on a temp C++ project with `build/debug/compile_commands.json` (found by the discovery): utf-8, diagnostics, hover / definition / declaration / references with Polish identifiers, completion, symbols, rename, formatting, switch header/source, a C file; marker `lsp_integration`, skipped without clangd |
 | `tests/core/test_cpp.py`, `tests/core/test_toolchain.py` | compile_commands discovery, header/source pairs, LLVM / program lookup |
@@ -314,9 +318,36 @@ see its docstring for the config keys (encoding, sync kind, crash-on-start count
 |---|---|
 | `ui/lsp/hub.py` | `LspHub` (`Application.lsp`): one `ProjectLsp` per project root = `LspManager` + `DiagnosticStore` + open documents + server states / progress. Manager events arrive here on the GUI thread. A project's servers stop when its last document closes (tab closed, or its parked workspace freed by `projects.keep_warm`, ARCHITECTURE §7). The LSP stack is imported lazily (`warm_up` imports it in a background thread 1 s after the window shows) — it costs ~150 ms. |
 | `ui/lsp/bridge.py` | `LspBridge` (`MainFrame.lsp`): `attach` / `detach` / `saved` / `reconfigured` called by the frame on open, restore, save, settings/syntax change, close, workspace free; forwards `EditorView.on_text_changed` (line, UTF-8 col, deleted, inserted) to `manager.change`; repaints diagnostics (`ui/editor/decorations.py`) per view — the project's and the *extra stores'* (`watch_store`: settings problems, plugins' diagnostics `ui/plugins/diagnostics.py`; untitled tabs as `untitled:<buffer id>`, `view_uri`); Problems pane store; status field `SB_LSP` (counts include the plugins' store); `problem_store()` = what F8 walks (a `DiagnosticStore.merged` snapshot when there are several). |
-| `ui/lsp/features.py` | `LspFeatures` (`bridge.features`, created on first use): completion (popup `ui/completion_popup.py`, client-side filter `core/completion.py`, resolve for docs; a `_Request` asks the server and the plugins' completion providers side by side — every tab's typed characters reach `char_typed` through `LspBridge.char_typed` — and shows each answer as it arrives, merged by `core/plugin_completion.py`; leaving the word cancels what is still open), signature help + hover (call tips `ui/editor/tips.py`, `core/markup.py`), definition / references (quick panel with preview), rename, formatting, code actions, F8 problems, workspace symbols for Goto `#`, and `apply_workspace_edit` (all or nothing, `core/workspace_edit.py`: only while the touched tabs still hold the text the edit was made for — `snapshot()` taken when a rename / code action request starts, the manager's `stamps` for `workspace/applyEdit`; open tabs: one undo group each via `core/text_edits.to_replacements` on the view as `LineLookup`; closed files: read, edited and written in the executor keeping encoding / EOL, refused when the decode would not round-trip, written atomically with a restore of the files already written when one fails; create / rename / delete file operations are refused for now). |
+| `ui/lsp/features.py` | `LspFeatures` (`bridge.features`, created on first use): completion (popup `ui/completion_popup.py`, client-side filter `core/completion.py`, resolve for docs; a `_Request` asks the server and the plugins' completion providers side by side — every tab's typed characters reach `char_typed` through `LspBridge.char_typed` — and shows each answer as it arrives, merged by `core/plugin_completion.py`; leaving the word cancels what is still open), signature help + hover (call tips `ui/editor/tips.py`, `core/markup.py`), definition / references (quick panel with preview), rename, formatting, code actions, F8 problems, workspace symbols for Goto `#`, and `apply_workspace_edit` (see *Workspace edits* below). |
 | `ui/lsp/status.py` | Pure: the status field text (`status()` → `StatusText(text, refresh_in)`) and the "Language Servers" tab (`details_text()`, plus `extra` lines). |
 | `ui/commands/lsp_cmds.py` | `lsp.*` commands + `completion.*` keys (bound with the `completion_visible` context key at the end of the default keymap so they win while the list is open). |
+
+### Workspace edits
+
+`LspFeatures.apply_workspace_edit(edit, origin=, root=, snapshot=, stamps=, on_done=)`
+applies a rename, a code action's edit or a server's `workspace/applyEdit` as a whole or
+not at all; `on_done(ok, failure, files)` runs on the GUI thread. The wx-free parts are in
+`core/workspace_edit.py`:
+
+1. `file_targets(plan)` — the `TextDocumentEdit`s per file (`path_key`, so every URI
+   spelling of one file is one target; several edits of one file apply in order). File
+   create / rename / delete → refused.
+2. Policy (`refusal`): a closed file outside the project `root` → refused; a
+   server-started edit (`origin="server"`) writes on disk only when `root` is trusted.
+   Open tabs (any window, `_open_views`) are edited wherever they are. `needs_confirmation`:
+   a server-started edit of several files, or any `changeAnnotations` entry with
+   `needsConfirmation` → `dialogs.confirm` listing the files.
+3. Freshness (`_stale_views`): user-started requests take `features.snapshot()` (`path_key`
+   → `(buffer id, change counter)` of every open file) when they start; server-started ones
+   carry the manager's `stamps`. A touched tab that changed since → refused with
+   `workspace_edit.STALE` (a status message, not a dialog); a tab opened later must be
+   unmodified.
+4. Closed files: `prepare_disk_edits` in the executor reads them, refuses binary data, a
+   decode that would not round-trip (lossy fallback), a symlink leading out of the
+   resolved root and overlapping edits; `write_disk_edits` (executor) writes atomically one
+   by one, checks each file's mtime / size against the read, and restores the files already
+   written when one fails. Then (still on the same text) the tabs change, one undo group
+   each; a tab that changed during the writes puts the files back (`restore_disk_edits`).
 
 ### Start model and the status field
 

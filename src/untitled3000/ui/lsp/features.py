@@ -71,7 +71,9 @@ from untitled3000.core.workspace_edit import (
     FileTarget,
     Origin,
     file_targets,
+    needs_confirmation,
     prepare_disk_edits,
+    refusal,
     restore_disk_edits,
     write_disk_edits,
 )
@@ -1503,13 +1505,14 @@ class LspFeatures:
         on_done: Callable[[bool, str | None, int], None] | None = None,
     ) -> None:
         """Apply a ``WorkspaceEdit`` as a whole or not at all (``core/workspace_edit.py``):
-        open files get one undo step each, closed files are edited on disk (read and written
-        off the GUI thread, keeping their encoding and line endings; written files are
-        restored when a later one fails).
+        open files get one undo step each, closed files inside the project ``root`` are
+        edited on disk (read and written off the GUI thread, keeping their encoding and line
+        endings; written files are restored when a later one fails).
 
         ``origin="user"``: rename / a code action the user picked — ``snapshot`` (taken when
         the request started) must still match the touched tabs. ``origin="server"``:
-        ``workspace/applyEdit`` — ``stamps`` (from the manager) must match. ``on_done(ok,
+        ``workspace/applyEdit`` — ``stamps`` (from the manager) must match; disk writes need
+        a trusted folder; several files or ``needsConfirmation`` ask first. ``on_done(ok,
         failure, files)`` runs on the GUI thread, maybe before this returns."""
 
         def finish(ok: bool, failure: str | None = None, files: int = 0) -> None:
@@ -1526,6 +1529,24 @@ class LspFeatures:
             finish(True)
             return
         views = self._open_views()
+        trusted = root is not None and self.frame.app.trust.is_trusted(root)
+        reason = refusal(targets, views, root, origin=origin, trusted=trusted)
+        if reason is not None:
+            log.warning("workspace edit refused (%s): %s", origin, reason)
+            finish(False, reason)
+            return
+        if needs_confirmation(plan, targets, origin):
+            from untitled3000.ui import dialogs
+
+            names = "\n".join(f"  {self._rel(t.path)}" for t in targets[:15])
+            more = f"\n  … and {len(targets) - 15} more" if len(targets) > 15 else ""
+            who = f"{title}: " if title else ""
+            notes = [a.label for a in plan.annotations.values() if a.needs_confirmation]
+            note = f"\n\n{'; '.join(n for n in notes if n)}" if any(notes) else ""
+            question = f"{who}change {len(targets)} file(s)?\n\n{names}{more}{note}"
+            if not dialogs.confirm(self.frame, question, action="Apply"):
+                finish(False, "declined by the user")
+                return
         stale = self._stale_views(targets, views, snapshot, stamps)
         if stale is not None:
             finish(False, stale)
@@ -1543,7 +1564,10 @@ class LspFeatures:
             failure = self._apply_to_views(opened)
             finish(failure is None, failure, len(targets))
             return
-        self._edit_closed_files(closed, opened, taken, finish, len(targets))
+        if root is None:  # refusal() keeps closed files inside a root
+            finish(False, "files that are not open are edited only inside a project")
+            return
+        self._edit_closed_files(closed, root, opened, taken, finish, len(targets))
 
     def _stale_views(
         self,
@@ -1595,6 +1619,7 @@ class LspFeatures:
     def _edit_closed_files(
         self,
         closed: list[FileTarget],
+        root: Path,
         opened: list[tuple[FileTarget, EditorView]],
         taken: dict[str, tuple[EditorView, int, int]],
         finish: Callable[..., None],
@@ -1620,7 +1645,7 @@ class LspFeatures:
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(
                 None,
-                functools.partial(prepare_disk_edits, closed, fallback_encoding=fallback),
+                functools.partial(prepare_disk_edits, closed, root, fallback_encoding=fallback),
             )
 
         async def write(disk: list[DiskEdit]) -> None:

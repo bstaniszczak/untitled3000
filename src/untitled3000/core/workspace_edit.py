@@ -5,19 +5,26 @@ module decides *whether* and does the part on disk:
 
 * :func:`file_targets` — the plan's text edits grouped per file (``path_key``), in order;
   file create / rename / delete are refused (not supported yet).
+* :func:`refusal` — the policy. A file that is not open in a tab is written on disk only
+  inside the project root; an edit the *server* started (``workspace/applyEdit``) writes
+  on disk only when the project folder is trusted. Files open in tabs are edited there
+  (one undo step each), wherever they are.
+* :func:`needs_confirmation` — ask first: a server-started edit of several files, and any
+  edit whose change annotations say ``needsConfirmation``.
 * :func:`prepare_disk_edits` (worker thread) reads every closed file, refuses files whose
   bytes would not survive a decode / encode round trip (a lossy fallback decode, binary
-  data) and overlapping edits — all before anything is written. :func:`write_disk_edits`
-  (worker thread) then writes them atomically one by one, checking that each file is
-  unchanged since it was read; on any failure the files already written get their original
-  bytes back (:func:`restore_disk_edits`).
+  data), symlinks leading out of the project, and overlapping edits — all before anything
+  is written. :func:`write_disk_edits` (worker thread) then writes them atomically one by
+  one, checking that each file is unchanged since it was read; on any failure the files
+  already written get their original bytes back (:func:`restore_disk_edits`).
 
 Every failure is an :class:`EditRefused` whose message is meant for the user.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import os
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -81,6 +88,49 @@ def file_targets(plan: WorkspaceEditPlan) -> list[FileTarget]:
     ]
 
 
+def is_under(path: Path, root: Path) -> bool:
+    """``path`` is ``root`` or inside it (lexically, ``path_key`` spelling)."""
+    p, r = path_key(path), path_key(root)
+    return p == r or p.startswith(r.rstrip("\\/") + os.sep)
+
+
+def refusal(
+    targets: Sequence[FileTarget],
+    open_keys: Iterable[str],
+    root: Path | None,
+    *,
+    origin: Origin,
+    trusted: bool,
+) -> str | None:
+    """Why the edit must not be applied (None: it may). ``open_keys``: ``path_key``\\ s of
+    the files open in tabs (edited there, undoable)."""
+    open_set = set(open_keys)
+    closed = [t for t in targets if t.key not in open_set]
+    if not closed:
+        return None
+    outside = [t for t in closed if root is None or not is_under(t.path, root)]
+    if outside:
+        names = ", ".join(str(t.path) for t in outside[:3])
+        more = f" and {len(outside) - 3} more" if len(outside) > 3 else ""
+        return f"it would change files outside the project that are not open: {names}{more}"
+    if origin == "server" and not trusted:
+        return (
+            "the project folder is not trusted: a language server may not change files "
+            "on disk (open them in tabs, or trust the folder)"
+        )
+    return None
+
+
+def needs_confirmation(
+    plan: WorkspaceEditPlan, targets: Sequence[FileTarget], origin: Origin
+) -> bool:
+    """A server-started edit of several files, or any edit with an annotation that asks
+    for confirmation."""
+    if any(a.needs_confirmation for a in plan.annotations.values()):
+        return True
+    return origin == "server" and len(targets) > 1
+
+
 @dataclass(frozen=True, slots=True)
 class DiskEdit:
     """A closed file's planned write: its bytes before and after, and its stat when read
@@ -94,13 +144,16 @@ class DiskEdit:
 
 
 def prepare_disk_edits(
-    targets: Sequence[FileTarget], *, fallback_encoding: str = "system"
+    targets: Sequence[FileTarget], root: Path, *, fallback_encoding: str = "system"
 ) -> list[DiskEdit]:
     """Worker thread: read and edit every target in memory; nothing is written. Raises
     :class:`EditRefused` for the first file that cannot be edited safely."""
+    real_root = _real(root)
     out: list[DiskEdit] = []
     for t in targets:
         name = t.path.name
+        if not is_under(_real(t.path), real_root):
+            raise EditRefused(f"{name}: leads outside the project (a link) — not changed")
         try:
             data = t.path.read_bytes()
             st = t.path.stat()
@@ -161,6 +214,13 @@ def restore_disk_edits(edits: Sequence[DiskEdit]) -> list[Path]:
         except OSError:
             failed.append(e.path)
     return failed
+
+
+def _real(path: Path) -> Path:
+    try:
+        return Path(os.path.realpath(path))
+    except OSError, ValueError:
+        return path
 
 
 def _name(exc: OSError) -> str:

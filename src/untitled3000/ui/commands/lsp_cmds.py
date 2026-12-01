@@ -89,7 +89,8 @@ def switch_header_source(ctx: CommandContext) -> None:
 @commands.command("lsp.rename", title="LSP: Rename Symbol…", kind="text")
 def rename(ctx: CommandContext) -> None:
     """Rename the symbol at the caret everywhere it is used: open tabs change as one undo
-    step each, other files are edited on disk."""
+    step each, other files of the project are edited on disk — all of them or none, and
+    not when the text changed since the rename was asked for."""
     if ctx.view is not None:
         _features(ctx).rename(ctx.view)
 
