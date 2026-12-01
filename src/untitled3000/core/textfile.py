@@ -9,11 +9,19 @@ from __future__ import annotations
 
 import codecs
 import locale
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from untitled3000.core.safe_write import atomic_write, link_target, write_in_place
+from untitled3000.core.safe_write import (
+    atomic_write,
+    in_place_fallback_ok,
+    link_target,
+    write_in_place,
+)
+
+log = logging.getLogger(__name__)
 
 EOLS = ("\r\n", "\n", "\r")
 _BOMS: tuple[tuple[bytes, str], ...] = (
@@ -148,16 +156,21 @@ def write_text_file(
     temp file in the same dir + replace (:mod:`~untitled3000.core.safe_write`).
 
     Symlinks are followed (the link stays a link) and the file's permission bits are kept.
-    If the atomic replace is not possible (permissions, locked file, odd network
-    filesystems) it falls back to an in-place write.
+    Only when the atomic way is refused for permission / sharing reasons (no right to
+    create a file in the folder, a locked target, a cross-device replace) is the file
+    written in place. Any other failure (disk full, I/O error) raises and leaves the file
+    on disk as it was: an in-place write would truncate it before failing the same way.
     """
     data = encode_text(text, fmt)
     target = link_target(path)
     if atomic:
         try:
             atomic_write(target, data, follow_links=False)
+        except OSError as e:
+            if not in_place_fallback_ok(e):
+                raise
+            log.info("atomic save of %s refused (%s): writing in place", target, e)
+        else:
             return target.stat()
-        except OSError:
-            pass
     write_in_place(target, data)
     return target.stat()

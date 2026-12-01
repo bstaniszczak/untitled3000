@@ -104,7 +104,10 @@ Every pane can be docked elsewhere, floated or hidden (see *Panes* below).
 - Encodings are detected on open (UTF-8, BOM, UTF-16; otherwise the fallback encoding, by
   default the Windows code page, e.g. cp1250). Line endings are kept as they are. See
   [Editing → encodings](editing.md#encodings-and-line-endings).
-- Saving is atomic (temporary file + rename) unless `files.atomic_save` is off.
+- Saving is atomic (temporary file + rename) unless `files.atomic_save` is off. Only when
+  the folder or a locked file refuses the rename is the file written directly. A save that
+  fails for any other reason (disk full, I/O error) shows the error and leaves the file on
+  disk as it was.
 - A tab with unsaved changes shows **●**. Closing it (or the window) asks to save.
 - Plugins can format a file as it is saved (e.g. black, isort) — in one undo step, and the
   file is saved even when a formatter fails or is slow

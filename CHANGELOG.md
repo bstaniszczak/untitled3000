@@ -19,6 +19,12 @@ minor versions may still change settings, commands and the plugin API.
   PATH**) write / remove the launcher (`%LOCALAPPDATA%\Untitled3000\bin` on the user PATH,
   or `~/.local/bin/u3k`). The Python package also installs a `u3k` script.
 
+### Fixed
+- A save that failed because the disk was full (or another write error) emptied the file:
+  the editor then retried by writing the file directly, which truncated it first. Now only
+  permission and "file in use" errors are retried that way; any other failure shows the
+  error and the file on disk stays as it was.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added

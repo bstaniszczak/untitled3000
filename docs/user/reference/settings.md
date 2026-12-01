@@ -46,7 +46,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `files.default_encoding` | `"utf-8"` | *editing.* encoding of new files |
 | `files.fallback_encoding` | `"system"` | *editing.* used to open files that are not valid UTF-8 ("system" = Windows ANSI code page, e.g. cp1250) |
 | `files.default_eol` | `"\n"` | *editing.* line ending for new files: "\n" (LF) or "\r\n" (CRLF); existing files keep theirs |
-| `files.atomic_save` | `true` | *editing.* save via a temporary file + rename (safer on crash); falls back to direct write if not possible |
+| `files.atomic_save` | `true` | *editing.* save via a temporary file + rename (safer on crash); writes the file directly only when the folder or a locked file refuses the rename, never after a failed write (disk full) |
 | `files.show_hidden` | `true` | *editing.* show hidden files and folders (dot-files, Windows "hidden" attribute) in the Files pane; .git & caches are always hidden |
 | `files.tree_ignored` | `"dim"` | *editing.* files and folders ignored by the project (.gitignore, .ignore / .rgignore, .git/info/exclude, the project's "exclude") in the Files pane: "dim" = shown greyed out, "hide" = left out, "show" = shown normally; .git & caches are always hidden, Goto Anything and Find in Files always skip ignored files |
 | `files.large_file_threshold_mb` | `5` | *editing.* above this size the minimap is disabled (and later LSP) to keep editing fast |

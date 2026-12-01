@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import codecs
+import errno
+import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from untitled3000.core import safe_write, textfile
 from untitled3000.core.textfile import (
     BinaryFileError,
     TextFormat,
@@ -105,3 +109,96 @@ def test_decode_with_forced_encoding(tmp_path: Path) -> None:
 def test_format_labels() -> None:
     assert TextFormat("utf-8", True, "\r\n").encoding_label == "UTF-8 with BOM"
     assert TextFormat("utf-8", True, "\r\n").eol_name == "CRLF"
+
+
+# -- a failed save never truncates the file (D-2) ------------------------------------------------
+def _fail_after(n: int, err: int) -> Callable[[int, bytes], None]:
+    """A fake ``safe_write._write_fd``: writes ``n`` bytes, then fails with ``err``."""
+
+    def write(fd: int, data: bytes) -> None:
+        os.write(fd, data[:n])
+        raise OSError(err, os.strerror(err))
+
+    return write
+
+
+@pytest.mark.parametrize("err", [errno.ENOSPC, errno.EIO, errno.EDQUOT])
+def test_failed_data_write_keeps_the_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, err: int
+) -> None:
+    p = tmp_path / "x.txt"
+    p.write_bytes(b"precious original")
+    monkeypatch.setattr(safe_write, "_write_fd", _fail_after(4, err))
+    with pytest.raises(OSError) as info:
+        write_text_file(p, "new text that does not fit", TextFormat())
+    assert info.value.errno == err
+    assert p.read_bytes() == b"precious original"
+    assert [f.name for f in tmp_path.iterdir()] == ["x.txt"]
+
+
+def test_failed_fsync_keeps_the_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    p = tmp_path / "x.txt"
+    p.write_bytes(b"precious original")
+
+    def fsync(_fd: int) -> None:
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(safe_write.os, "fsync", fsync)
+    with pytest.raises(OSError):
+        write_text_file(p, "new", TextFormat())
+    monkeypatch.undo()
+    assert p.read_bytes() == b"precious original"
+    assert [f.name for f in tmp_path.iterdir()] == ["x.txt"]
+
+
+def test_no_folder_write_permission_falls_back_to_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = tmp_path / "x.txt"
+    p.write_bytes(b"old")
+
+    def denied(_directory: Path, _name: str, **_kw: object) -> tuple[int, Path]:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(safe_write, "create_temp", denied)
+    st = write_text_file(p, "new", TextFormat())
+    assert p.read_bytes() == b"new"
+    assert st.st_size == 3
+
+
+def test_locked_target_falls_back_to_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows: the target is open in another program without delete sharing."""
+    p = tmp_path / "x.txt"
+    p.write_bytes(b"old")
+
+    def locked(_src: object, _dst: object) -> None:
+        e = PermissionError(errno.EACCES, "used by another process")
+        setattr(e, "winerror", 32)  # noqa: B010 - not an attribute outside Windows
+        raise e
+
+    monkeypatch.setattr(safe_write.os, "replace", locked)
+    write_text_file(p, "new", TextFormat())
+    monkeypatch.undo()
+    assert p.read_bytes() == b"new"
+    assert [f.name for f in tmp_path.iterdir()] == ["x.txt"]
+
+
+def test_failed_replace_with_io_error_does_not_write_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = tmp_path / "x.txt"
+    p.write_bytes(b"old")
+    in_place: list[Path] = []
+
+    def replace(_src: object, _dst: object) -> None:
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(safe_write.os, "replace", replace)
+    monkeypatch.setattr(textfile, "write_in_place", lambda path, _data: in_place.append(path))
+    with pytest.raises(OSError):
+        write_text_file(p, "new", TextFormat())
+    assert in_place == []
+    monkeypatch.undo()
+    assert p.read_bytes() == b"old"
