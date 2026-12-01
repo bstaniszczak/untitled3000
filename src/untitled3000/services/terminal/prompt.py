@@ -283,6 +283,37 @@ def clean_paste(text: str) -> str:
     return _PASTE_CONTROLS.sub("", text)
 
 
+def _lines(text: str) -> list[str]:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def has_line_break(text: str) -> bool:
+    """Whether pasting ``text`` outside a bracketed paste presses Enter at least once."""
+    return "\n" in text or "\r" in text
+
+
+def paste_question(text: str, *, preview: int = 5, width: int = 80) -> str:
+    """The question before ``text`` (with a line break) is pasted into a program that did
+    not ask for bracketed paste: how many lines, the first ``preview`` of them (cut at
+    ``width``), what happens, how to turn the question off."""
+    lines = _lines(text)
+    n = len(lines)
+    shown = [line if len(line) <= width else line[: width - 1] + "…" for line in lines[:preview]]
+    body = "\n".join(f"    {line}" for line in shown)
+    if n > preview:
+        body += f"\n    … ({n - preview} more)"
+    what = "1 line" if n == 1 else f"{n} lines"
+    return (
+        f"Paste {what} into the terminal?\n\n{body}\n\n"
+        "The program in this terminal did not ask for a protected (bracketed) paste: every "
+        "line break presses Enter, so each line runs as a command as soon as it arrives.\n\n"
+        'Setting "terminal": {"confirm_multiline_paste": false} turns this question off.'
+    )
+
+
 def paste_payload(text: str, *, bracketed: bool) -> tuple[str, bool]:
     """``(data, submit)``: what to write for ``text`` — one (bracketed) paste — and whether
     to press Enter after it (``text`` ended with a line break). Control characters are

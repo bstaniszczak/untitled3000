@@ -945,8 +945,10 @@ class TerminalManager:
 
     def page_paste(self, tid: str, text: str | None = None) -> None:
         """Paste the clipboard (or ``text``, what the page's own paste event carried) into
-        terminal ``tid``, without control characters (``prompt.clean_paste``)."""
-        from untitled3000.services.terminal.prompt import clean_paste
+        terminal ``tid``, without control characters (``prompt.clean_paste``). Text with a
+        line break asks first when the program did not switch bracketed paste on (each line
+        would run at once; ``terminal.confirm_multiline_paste``)."""
+        from untitled3000.services.terminal.prompt import clean_paste, has_line_break
 
         if text is None:
             text = ""
@@ -958,8 +960,33 @@ class TerminalManager:
                 finally:
                     wx.TheClipboard.Close()
         text = clean_paste(text)
-        if text and self.view is not None:
-            self.view.call("paste", tid, text)
+        t = self.terminals.get(tid)
+        if not text or t is None or self.view is None:
+            return
+        if (
+            not t.modes.bracketed_paste
+            and has_line_break(text)
+            and bool(self.setting("confirm_multiline_paste", True))
+        ):
+            pasted = text
+            # after the page's message handler unwinds (a modal dialog)
+            self.dispatcher.post(lambda: self._confirm_paste(tid, pasted))
+            return
+        self.view.call("paste", tid, text)
+
+    def _confirm_paste(self, tid: str, text: str) -> None:
+        from untitled3000.services.terminal.prompt import paste_question
+        from untitled3000.ui.dialogs import confirm
+
+        if self.closed or tid not in self.terminals:
+            return
+        ok = confirm(self.frame, paste_question(text), action="&Paste")
+        view = self.view
+        if self.closed or view is None or tid not in self.terminals:
+            return
+        if ok:
+            view.call("paste", tid, text)
+        view.call("focus", tid)
 
     def page_menu(self, tid: str, has_selection: bool) -> None:
         t = self.terminals.get(tid)

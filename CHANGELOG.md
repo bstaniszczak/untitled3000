@@ -21,6 +21,11 @@ minor versions may still change settings, commands and the plugin API.
 - **`--new-instance`** command-line flag: start a separate editor even when one is running.
   It opens only what it is given and does not use the session (no restore of the last
   project, no hot exit: modified tabs are asked about on closing).
+- **Terminal: pasting several lines asks first** when the program in the terminal did not
+  ask for bracketed paste (for example cmd.exe or Windows PowerShell), where every line
+  would run as a command at once. The question shows the first lines; the new setting
+  `terminal.confirm_multiline_paste` (default `true`; a project can change it only in a
+  trusted folder) turns it off.
 
 ### Changed
 - **One editor at a time** (behaviour change): starting the editor while it is already

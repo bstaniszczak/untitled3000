@@ -161,7 +161,11 @@ paste the browser starts itself (middle click) is caught in the capture phase an
 `paste {id, text}` — xterm.js's own paste would write the text unfiltered, only wrapped in
 `ESC[200~ … ESC[201~`. `page_paste` removes control characters (`prompt.clean_paste`: C0
 except tab / CR / LF, DEL, C1), so a clipboard holding `ESC[201~` cannot end a bracketed
-paste early and have the rest run as typed, then calls `U3KT.paste`. Key names come from `event.code`
+paste early and have the rest run as typed, then calls `U3KT.paste`. Text with a line
+break while the program has **not** enabled bracketed paste (`Terminal.modes`, the same
+`ModeTracker` as the prompt queue) is asked about first (`terminal.confirm_multiline_paste`,
+machine scope so a folder cannot switch it off; `prompt.paste_question` shows the line count
+and the first lines; the dialog runs from `dispatcher.post`, after the message handler). Key names come from `event.code`
 (layout independent) with a `keyCode` fallback; AltGr characters are text. On Linux / macOS
 the frame's hook sees the keys first, so the web view carries `owns_key =
 terminal_owns_key` (the REPL pane's pattern) and the page does not forward

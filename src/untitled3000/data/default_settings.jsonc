@@ -328,6 +328,7 @@
     "start_on_show": true, // showing the Terminal pane in a project without a terminal starts one with the project's default profile
     "close_on_exit": "clean", // close a terminal's tab when its program ends: "clean" = only with exit code 0, "always", "never" (an ended terminal keeps its output until you close it)
     "editor_keys": [], // keys that stay editor shortcuts even while the terminal has the focus, e.g. ["ctrl+p"] (by default the terminal keeps typing, Ctrl+letters, Alt+letters, Escape, arrows and Tab; every other bound key is a shortcut)
+    "confirm_multiline_paste": true, // ask before pasting text with line breaks into a program that did not ask for bracketed paste (there every line break presses Enter, so each line runs as a command at once; shows the first lines); false = paste without asking (a project's settings can turn it off only in a trusted folder)
     // --- appearance ---
     "font_face": "", // terminal font; empty = editor.font_face
     "font_size": 0, // terminal font size in points; 0 = editor.font_size

@@ -17,7 +17,9 @@ from untitled3000.services.terminal.prompt import (
     ModeTracker,
     ScreenReport,
     clean_paste,
+    has_line_break,
     paste_payload,
+    paste_question,
 )
 from untitled3000.services.terminal.theme import xterm_theme
 
@@ -281,6 +283,19 @@ def test_clean_paste_keeps_text_tabs_and_line_breaks() -> None:
     assert clean_paste("".join(chr(c) for c in range(0x20))) == "\t\n\r"
     assert clean_paste("\x7f\x80\x9b\x9f\xa0") == "\xa0"
     assert clean_paste("") == ""
+
+
+def test_multiline_paste_question() -> None:
+    assert has_line_break("a\rb") and has_line_break("a\n") and not has_line_break("a\tb")
+    q = paste_question("ls\n")
+    assert q.startswith("Paste 1 line into the terminal?") and "    ls\n" in q
+    assert "confirm_multiline_paste" in q
+    text = "\r\n".join(f"echo {i}" for i in range(8)) + "\r\n"
+    q = paste_question(text)
+    assert q.startswith("Paste 8 lines")
+    assert "    echo 4\n" in q and "echo 5" not in q and "… (3 more)" in q
+    long = paste_question("x" * 200 + "\ny", width=10)
+    assert "    xxxxxxxxx…\n    y\n" in long
 
 
 @pytest.mark.parametrize(

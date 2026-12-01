@@ -38,6 +38,10 @@ Copy and paste:
   asked for it, so a shell or Claude Code never runs pasted lines one by one). Control
   characters in the pasted text (escape sequences, Ctrl+C, Backspace …) are removed: only
   text, tabs and line breaks reach the program, so copied text cannot press keys for you.
+- Pasting **several lines** into a program that did *not* ask for bracketed paste (for
+  example cmd.exe or Windows PowerShell) asks first and shows the first lines: there every
+  line break presses Enter, so each line would run as a command at once. Turn the question
+  off with `"terminal": {"confirm_multiline_paste": false}` in your settings.
 - Right click: Copy, Paste, Select All, Clear, New Terminal, Kill.
 
 Colours follow the editor theme (a theme may set `terminal_red`, `terminal_bright_blue` … in

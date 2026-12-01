@@ -287,6 +287,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `terminal.start_on_show` | `true` | *behaviour.* showing the Terminal pane in a project without a terminal starts one with the project's default profile |
 | `terminal.close_on_exit` | `"clean"` | *behaviour.* close a terminal's tab when its program ends: "clean" = only with exit code 0, "always", "never" (an ended terminal keeps its output until you close it) |
 | `terminal.editor_keys` | `[]` | *behaviour.* keys that stay editor shortcuts even while the terminal has the focus, e.g. ["ctrl+p"] (by default the terminal keeps typing, Ctrl+letters, Alt+letters, Escape, arrows and Tab; every other bound key is a shortcut) |
+| `terminal.confirm_multiline_paste` | `true` | *behaviour.* ask before pasting text with line breaks into a program that did not ask for bracketed paste (there every line break presses Enter, so each line runs as a command at once; shows the first lines); false = paste without asking (a project's settings can turn it off only in a trusted folder) |
 | `terminal.font_face` | `""` | *appearance.* terminal font; empty = editor.font_face |
 | `terminal.font_size` | `0` | *appearance.* terminal font size in points; 0 = editor.font_size |
 | `terminal.line_height` | `1.0` | *appearance.* line height as a multiple of the font size |
