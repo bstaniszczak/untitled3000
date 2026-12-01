@@ -335,21 +335,31 @@ class RepoHub:
         state._inflight = True
         repo = state.repo
 
-        async def work() -> tuple[Status, MergeState]:
+        root = state.root
+
+        async def work() -> tuple[Status, MergeState, TreeMarks | None]:
+            import asyncio
+
             status = await repo.status(ignored=True)
             merge = await repo.merge_state()
-            return status, merge
+            # the file tree's marks walk every entry (100 000 entries: ~0.8 s): in a
+            # worker, and only for a status that changed (the poll mostly finds none)
+            marks = None
+            if status != state.status:
+                marks = await asyncio.to_thread(tree_marks, status, root)
+            return status, merge, marks
 
-        def done(result: tuple[Status, MergeState]) -> None:
+        def done(result: tuple[Status, MergeState, TreeMarks | None]) -> None:
             from untitled3000.core import startup_trace as trace
 
             trace.mark("git_first_status")
             state._inflight = False
             state.last_refresh = time.monotonic()
-            status, merge = result
+            status, merge, marks = result
             if status != state.status or merge != state.merge:
+                if status != state.status:
+                    state.marks = marks if marks is not None else tree_marks(status, root)
                 state.status, state.merge = status, merge
-                state.marks = tree_marks(status, state.root)
                 state.version += 1
                 self._notify(state)
             if state._again:
