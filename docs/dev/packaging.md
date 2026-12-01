@@ -169,7 +169,8 @@ after the build, then the installer smoke test below.
 
 `build_windows.ps1`: `uv sync --locked` → PyInstaller → bundled tools into
 `_internal\tools` (+ their check) → `--bench-startup` self-check of the built exe
-(temporary `U3K_HOME`) → portable zip (one folder `Untitled 3000`) → `ISCC` (≈ 3 min with
+(temporary `U3K_HOME`; the first idle must come within `U3K_STARTUP_LIMIT_MS`, default
+4500 ms) → portable zip (one folder `Untitled 3000`) → `ISCC` (≈ 3 min with
 the tools). Switches: `-SkipInstaller`, `-SkipSelfTest`, `-NoTools`.
 
 The installer (`packaging/windows/untitled3000.iss`): per-user (`PrivilegesRequired=lowest`,
@@ -231,7 +232,8 @@ editor is already installed for the user; the release workflow runs it on a fres
 silent per-user install into a temp folder with `/U3KSELFTEST=1` → the setup log shows
 Setup did not enable RedirectionGuard and the self-test Setup started passed
 (`SELFTEST redirection_guard ok`, `SELFTEST RESULT ok`) → uninstall entry, Start-menu
-shortcut, `--bench-startup`, `--self-test`, and `--self-test` once more with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
+shortcut, `--bench-startup` (first idle within `U3K_STARTUP_LIMIT_MS`, default 4500 ms),
+`--self-test`, and `--self-test` once more with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
 ruff `(bundled)`, the git gutter with `git: bundled`) → `bin\u3k.cmd` and `bin` on the user
 `PATH`; `u3k .` returns at once and starts the installed editor (temporary `U3K_HOME`) → (with
 `-UpgradeSetup`) update without `/DIR` lands in the same folder, stale files gone, one
@@ -337,7 +339,8 @@ The script: checks (arch, Rosetta, Command Line Tools, uv) → `uv sync --locked
 PyInstaller (`Untitled 3000.app`: `CFBundleIdentifier com.mstaniszczak.untitled3000`,
 versions from `versions.py`, `.icns`, "Open With" for text files, dark mode allowed) →
 ad-hoc code signature (`codesign --sign -`; Apple silicon refuses unsigned code;
-`U3K_SIGN_IDENTITY` takes a Developer ID) → `--bench-startup` and `--self-test` of the app →
+`U3K_SIGN_IDENTITY` takes a Developer ID) → `--bench-startup` (first idle within
+`U3K_STARTUP_LIMIT_MS`, default 4500 ms) and `--self-test` of the app →
 the **final signature** → `hdiutil` `.dmg` with the app and an Applications link → the dmg
 checked. With the tools (before signing): they go to `Contents/Resources/tools`; every
 Mach-O file in there (node, ruff, rg, the Python interpreter, `libpython3.12.dylib` and its

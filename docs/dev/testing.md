@@ -107,6 +107,12 @@ prints them, `fnmatch` patterns allowed, e.g.
 `continue-on-error: true` from the job, so a gated value over budget fails it. Adjust
 `U3K_BENCH_FACTOR` rather than the budgets in the scripts when the runners are the problem.
 
+The release builds check the built app's start as well (`packaging/build_windows.ps1`,
+`smoke_windows.ps1`, `build_macos.sh`): its `--bench-startup` must report a first idle
+within `U3K_STARTUP_LIMIT_MS` (default 4500 ms, three times the budget: a cold, freshly
+built app on a CI runner; ~0.6-0.75 s measured for 0.5.0), or the build fails. The
+AppImage is not timed: on the runner it unpacks itself on every start.
+
 ## GUI test tips
 
 - `u3k` fixture = a shown (quiet) `MainFrame` with built-in commands; `pump(lambda: cond)` runs the
