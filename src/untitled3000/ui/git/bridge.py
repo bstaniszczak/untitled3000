@@ -1045,6 +1045,9 @@ class GitBridge:
             self.show_output("Type a commit message first.", error=True)
             self.frame.set_status_message("Commit: the message is empty")
             return
+        if st.running("Committing…"):
+            self.frame.set_status_message("Commit: already committing")
+            return
         status = st.status
         if not amend and status is not None and not status.staged:
             self.show_output("Nothing is staged: stage files or hunks first.", error=True)

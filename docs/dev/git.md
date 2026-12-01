@@ -367,7 +367,7 @@ GitHub checkout through git. Deselect with `-m "not wsl_integration"`.
 
 | Module | Role |
 |---|---|
-| `ui/git/hub.py` | `RepoHub` (`Application.git`, app level): one `RepoState` per repository (`GitRepo` + cached `Status` / `MergeState` / file-tree marks, `version`), one shared `GitRunner`; discovery cache per folder; debounced status refresh; `run()` for operations (busy label, error report, refresh afterwards, cancellation); optional periodic fetch |
+| `ui/git/hub.py` | `RepoHub` (`Application.git`, app level): one `RepoState` per repository (`GitRepo` + cached `Status` / `MergeState` / file-tree marks, `version`), one shared `GitRunner`; discovery cache per folder ("no repository" for `NEGATIVE_TTL` = 10 s, then a cheap look for a `.git` above the folder, from the bridge's poll / window activation: a later `git init` is noticed); debounced status refresh; `run()` for operations (each running one is a `RunningOp` in `RepoState.ops`: `busy` = the newest label, `op_future` = the newest cancellable one; an operation clears only its own entry), error report, refresh afterwards, cancellation; optional periodic fetch |
 | `ui/git/bridge.py` | `GitBridge` (`MainFrame.git`, per window): `GitDoc` per attached view (`view.git_doc`), gutter + conflict blocks, inline blame, file tree colours, status bar branch field, and the operations behind the commands and the pane |
 | `ui/git/pane.py` | `GitPane` — the dockable `git` pane ("Changes"), built on first show |
 | `ui/git/model.py` | pure helpers, no wx (unit-tested in `tests/ui/test_git_model.py`): relative dates, blame text, status → tree marks (folders: most important child), sections, hunk at a line, worktree → index line mapping, change navigation, conflict block replacement |

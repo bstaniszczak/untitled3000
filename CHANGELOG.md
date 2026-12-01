@@ -234,6 +234,10 @@ minor versions may still change settings, commands and the plugin API.
   further edit of a modified file *Stage Hunk* could stage text that was no longer in the
   file. Now the diff is compared first; a changed one is not applied, and the file's diff
   is reloaded.
+- **Git: operations running side by side keep their own progress.** When a commit
+  finished during a fetch, the fetch's "Fetching…" label disappeared and *Cancel* could hit
+  the wrong operation; a second click on Commit while committing no longer starts another
+  commit.
 - **Git: a revision, branch or remote name starting with `-` is never read as an option**
   (`--end-of-options` before such values; a blame revision like that is refused).
 

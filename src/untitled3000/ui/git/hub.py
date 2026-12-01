@@ -58,10 +58,10 @@ class RepoState:
         self.merge: MergeState | None = None
         self.marks = TreeMarks()
         self.version = 0  # grows whenever status / merge state changed
-        self.busy: str | None = None  # label of a running operation ("Pushing…")
+        # running labelled operations, oldest first: (label, future or None, finish);
+        # several can run at once (a fetch and a commit), each clears only its own entry
+        self.ops: list[RunningOp] = []
         self.progress: str = ""  # last progress line of a network operation
-        self.op_future: concurrent.futures.Future[Any] | None = None  # cancellable op
-        self.op_finish: Callable[[], None] | None = None  # cleanup of the cancellable op
         self.last_refresh = 0.0  # time.monotonic() of the last finished refresh
         self._timer: Cancellable | None = None
         self._inflight = False
@@ -72,6 +72,28 @@ class RepoState:
         return f"RepoState({str(self.root)!r}, v{self.version})"
 
     @property
+    def busy(self) -> str | None:
+        """Label of the newest running operation ("Pushing…"), None when idle."""
+        return self.ops[-1].label if self.ops else None
+
+    def running(self, label: str) -> bool:
+        return any(op.label == label for op in self.ops)
+
+    def _cancellable(self) -> RunningOp | None:
+        return next((op for op in reversed(self.ops) if op.future is not None), None)
+
+    @property
+    def op_future(self) -> concurrent.futures.Future[Any] | None:
+        """The newest running cancellable operation (fetch / pull / push)."""
+        op = self._cancellable()
+        return op.future if op is not None else None
+
+    @property
+    def op_finish(self) -> Callable[[], None] | None:
+        op = self._cancellable()
+        return op.finish if op is not None else None
+
+    @property
     def name(self) -> str:
         return self.root.name or str(self.root)
 
@@ -80,6 +102,22 @@ class RepoState:
             return self.repo.relpath(path)
         except ValueError:
             return None
+
+
+class RunningOp:
+    """One labelled operation of :meth:`RepoHub.run` while it runs."""
+
+    __slots__ = ("finish", "future", "label")
+
+    def __init__(
+        self,
+        label: str,
+        future: concurrent.futures.Future[Any] | None,
+        finish: Callable[[], None],
+    ) -> None:
+        self.label = label
+        self.future = future
+        self.finish = finish
 
 
 class RepoHub:
@@ -367,18 +405,17 @@ class RepoHub:
             coro.close()
             return None
         finished = False
+        entry: list[RunningOp] = []
 
         def finish() -> None:
             nonlocal finished
             if finished:
                 return
             finished = True
-            if label:
-                state.busy = None
-                state.progress = ""
-            if cancellable:
-                state.op_future = None
-                state.op_finish = None
+            if entry and entry[0] in state.ops:
+                state.ops.remove(entry[0])
+                if not state.ops:
+                    state.progress = ""
             if refresh:
                 self.refresh(state, delay=0)
             if label:
@@ -393,24 +430,21 @@ class RepoHub:
             finish()
             (on_error or self.report)(exc)
 
-        if label:
-            state.busy = label
-            state.progress = ""
         fut = run_async(self.app.runtime, self.app.dispatcher, coro, on_done=done, on_error=failed)
-        if cancellable:
-            state.op_future = fut
-            state.op_finish = finish
+        if label or cancellable:
+            entry.append(RunningOp(label, fut if cancellable else None, finish))
+            state.ops.append(entry[0])
+            state.progress = ""
         if label:
             self._notify(state)  # results arrive through the dispatcher: always after this
         return fut
 
     def cancel(self, state: RepoState) -> None:
         """Cancel the running fetch / pull / push (kills git's process tree)."""
-        fut, finish = state.op_future, state.op_finish
-        if fut is not None and fut.cancel():
-            label = (state.busy or "git").rstrip("…")
-            if finish is not None:
-                finish()  # run_async is silent about cancellation
+        op = state._cancellable()
+        if op is not None and op.future is not None and op.future.cancel():
+            label = (op.label or "git").rstrip("…")
+            op.finish()  # run_async is silent about cancellation
             self.app.flash(f"{label} cancelled")
 
     def report(self, exc: BaseException) -> None:
