@@ -5,17 +5,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from untitled3000.core.commands import CommandContext, CommandSet
+from untitled3000.core.commands import CommandContext, CommandSet, has_view
 
 commands = CommandSet(owner="builtin")
 
 
 def _git(ctx: CommandContext) -> Any:  # ui.git.bridge.GitBridge
     return ctx.window.git
-
-
-def _has_view(ctx: CommandContext) -> bool:
-    return ctx.view is not None
 
 
 def _show_pane(ctx: CommandContext) -> Any:  # GitPane
@@ -39,7 +35,7 @@ def toggle_git(ctx: CommandContext) -> None:
 
 
 # -- files ---------------------------------------------------------------------------------
-@commands.command("git.stage_file", title="Git: Stage File", is_enabled=_has_view)
+@commands.command("git.stage_file", title="Git: Stage File", is_enabled=has_view)
 def stage_file(ctx: CommandContext) -> None:
     """Stage the active tab's file as saved on disk (`git add`; also marks a conflicted file
     resolved)."""
@@ -49,7 +45,7 @@ def stage_file(ctx: CommandContext) -> None:
         git.stage(found[0], [found[1]])
 
 
-@commands.command("git.unstage_file", title="Git: Unstage File", is_enabled=_has_view)
+@commands.command("git.unstage_file", title="Git: Unstage File", is_enabled=has_view)
 def unstage_file(ctx: CommandContext) -> None:
     """Take the active tab's file out of the index (back to the committed version; the file
     itself is not touched)."""
@@ -59,7 +55,7 @@ def unstage_file(ctx: CommandContext) -> None:
         git.unstage(found[0], [found[1]])
 
 
-@commands.command("git.discard_file", title="Git: Discard File Changes…", is_enabled=_has_view)
+@commands.command("git.discard_file", title="Git: Discard File Changes…", is_enabled=has_view)
 def discard_file(ctx: CommandContext) -> None:
     """Throw away the unstaged changes of the active tab's file (back to the staged version;
     asks first; an untracked file is deleted only after an explicit confirmation)."""
@@ -70,45 +66,45 @@ def discard_file(ctx: CommandContext) -> None:
 
 
 # -- hunks at the caret ----------------------------------------------------------------------
-@commands.command("git.stage_hunk", title="Git: Stage Hunk at Caret", is_enabled=_has_view)
+@commands.command("git.stage_hunk", title="Git: Stage Hunk at Caret", is_enabled=has_view)
 def stage_hunk(ctx: CommandContext) -> None:
     """Stage the change (hunk) under the caret — the saved file's version of it."""
     _git(ctx).hunk_at_caret(ctx.view, "stage")
 
 
-@commands.command("git.unstage_hunk", title="Git: Unstage Hunk at Caret", is_enabled=_has_view)
+@commands.command("git.unstage_hunk", title="Git: Unstage Hunk at Caret", is_enabled=has_view)
 def unstage_hunk(ctx: CommandContext) -> None:
     """Unstage the staged change (hunk) at the caret's line."""
     _git(ctx).hunk_at_caret(ctx.view, "unstage")
 
 
-@commands.command("git.discard_hunk", title="Git: Discard Hunk at Caret…", is_enabled=_has_view)
+@commands.command("git.discard_hunk", title="Git: Discard Hunk at Caret…", is_enabled=has_view)
 def discard_hunk(ctx: CommandContext) -> None:
     """Revert the unstaged change (hunk) under the caret in the file (asks first)."""
     _git(ctx).hunk_at_caret(ctx.view, "discard")
 
 
-@commands.command("git.next_change", title="Git: Next Change", is_enabled=_has_view)
+@commands.command("git.next_change", title="Git: Next Change", is_enabled=has_view)
 def next_change(ctx: CommandContext) -> None:
     """Move the caret to the next changed block marked in the gutter (wraps around)."""
     _git(ctx).next_change(ctx.view, True)
 
 
-@commands.command("git.prev_change", title="Git: Previous Change", is_enabled=_has_view)
+@commands.command("git.prev_change", title="Git: Previous Change", is_enabled=has_view)
 def prev_change(ctx: CommandContext) -> None:
     """Move the caret to the previous changed block marked in the gutter (wraps around)."""
     _git(ctx).next_change(ctx.view, False)
 
 
 # -- diffs ----------------------------------------------------------------------------------
-@commands.command("git.diff_file", title="Git: Diff File", is_enabled=_has_view)
+@commands.command("git.diff_file", title="Git: Diff File", is_enabled=has_view)
 def diff_file(ctx: CommandContext, staged: bool = False) -> None:
     """Open the unified diff of the active tab's file (unstaged changes: index → saved file)
     in a read-only tab; `staged: true` shows the staged changes instead."""
     _git(ctx).diff_file(ctx.view, staged=staged)
 
 
-@commands.command("git.diff_file_staged", title="Git: Diff File (Staged)", is_enabled=_has_view)
+@commands.command("git.diff_file_staged", title="Git: Diff File (Staged)", is_enabled=has_view)
 def diff_file_staged(ctx: CommandContext) -> None:
     """Open the diff of the active tab's staged changes (last commit → index) in a tab."""
     _git(ctx).diff_file(ctx.view, staged=True)
@@ -305,13 +301,13 @@ def blame_toggle(ctx: CommandContext) -> None:
 
 
 # -- conflicts --------------------------------------------------------------------------------
-@commands.command("git.next_conflict", title="Git: Next Merge Conflict", is_enabled=_has_view)
+@commands.command("git.next_conflict", title="Git: Next Merge Conflict", is_enabled=has_view)
 def next_conflict(ctx: CommandContext) -> None:
     """Move to the next `<<<<<<<` conflict block in this file (wraps around)."""
     _git(ctx).next_conflict(ctx.view, True)
 
 
-@commands.command("git.prev_conflict", title="Git: Previous Merge Conflict", is_enabled=_has_view)
+@commands.command("git.prev_conflict", title="Git: Previous Merge Conflict", is_enabled=has_view)
 def prev_conflict(ctx: CommandContext) -> None:
     """Move to the previous conflict block in this file (wraps around)."""
     _git(ctx).next_conflict(ctx.view, False)

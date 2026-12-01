@@ -3,22 +3,18 @@
 from __future__ import annotations
 
 from untitled3000.core import selection
-from untitled3000.core.commands import CommandContext, CommandSet
+from untitled3000.core.commands import CommandContext, CommandSet, has_view
 
 commands = CommandSet(owner="builtin")
 
 
-def _has_view(ctx: CommandContext) -> bool:
-    return ctx.view is not None
-
-
-@commands.command("find.show", title="Find: Find…", is_enabled=_has_view)
+@commands.command("find.show", title="Find: Find…", is_enabled=has_view)
 def show(ctx: CommandContext, replace: bool = False) -> None:
     """Open the find panel (with the selection as the query)."""
     ctx.window.find_panel.open(replace=replace)
 
 
-@commands.command("find.show_replace", title="Find: Replace…", is_enabled=_has_view)
+@commands.command("find.show_replace", title="Find: Replace…", is_enabled=has_view)
 def show_replace(ctx: CommandContext) -> None:
     """Open the find panel with the replace field."""
     ctx.window.find_panel.open(replace=True)
@@ -55,13 +51,13 @@ def toggle_find_results(ctx: CommandContext) -> None:
     ctx.window.panes.toggle("find_results")
 
 
-@commands.command("find.next", title="Find: Find Next", is_enabled=_has_view)
+@commands.command("find.next", title="Find: Find Next", is_enabled=has_view)
 def find_next(ctx: CommandContext) -> None:
     """F3: go to the next match of the find panel's query."""
     ctx.window.find_panel.find_next(forward=True)
 
 
-@commands.command("find.prev", title="Find: Find Previous", is_enabled=_has_view)
+@commands.command("find.prev", title="Find: Find Previous", is_enabled=has_view)
 def find_prev(ctx: CommandContext) -> None:
     """Shift+F3: go to the previous match of the find panel's query."""
     ctx.window.find_panel.find_next(forward=False)

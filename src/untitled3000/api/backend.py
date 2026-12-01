@@ -5,8 +5,8 @@ A backend runs a module of the plugin (``backend/server.py`` …) in its **own P
 process** — the plugin's private environment (``env="plugin"``) or the project's
 interpreter (``env="project"``). A driver or library that hangs or crashes there never
 freezes or kills the editor: a request times out, the process is restarted. The process
-side is ``untitled3000/api/backend_runtime.py`` (standard library only), whose module
-defines ``setup(server)``. Author guide: ``docs/dev/plugin-backends.md``.
+side is the package ``untitled3000/api/backend_runtime/`` (standard library only), run
+with ``-m``; the plugin's module defines ``setup(server)``. Author guide: ``docs/dev/plugin-backends.md``.
 
 This module is part of the plugin API contract (it imports only the standard library).
 """

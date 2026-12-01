@@ -5,17 +5,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from untitled3000.core.commands import CommandContext, CommandSet
+from untitled3000.core.commands import CommandContext, CommandSet, has_view
 
 commands = CommandSet(owner="builtin")
 
 
 def _forge(ctx: CommandContext) -> Any:  # ui.forge.bridge.ForgeBridge
     return ctx.window.forge
-
-
-def _has_view(ctx: CommandContext) -> bool:
-    return ctx.view is not None
 
 
 # -- pane / change requests ----------------------------------------------------------------
@@ -128,7 +124,7 @@ def add_general_comment(ctx: CommandContext) -> None:
 
 # -- comments in the editor ----------------------------------------------------------------
 @commands.command(
-    "forge.add_comment", title="Code Review: Comment on Line / Selection…", is_enabled=_has_view
+    "forge.add_comment", title="Code Review: Comment on Line / Selection…", is_enabled=has_view
 )
 def add_comment(ctx: CommandContext) -> None:
     """Comment on the caret's line, or on the selected lines (a multi-line comment), of a
@@ -143,7 +139,7 @@ def add_comment(ctx: CommandContext) -> None:
     _forge(ctx).add_comment(ctx.view)
 
 
-@commands.command("forge.reply", title="Code Review: Reply to Thread…", is_enabled=_has_view)
+@commands.command("forge.reply", title="Code Review: Reply to Thread…", is_enabled=has_view)
 def reply(ctx: CommandContext) -> None:
     """Reply to the review thread on the caret's line (as a single comment, or into your
     pending review)."""
@@ -155,7 +151,7 @@ def reply(ctx: CommandContext) -> None:
 
 
 @commands.command(
-    "forge.resolve", title="Code Review: Resolve / Unresolve Thread", is_enabled=_has_view
+    "forge.resolve", title="Code Review: Resolve / Unresolve Thread", is_enabled=has_view
 )
 def resolve(ctx: CommandContext) -> None:
     """Resolve the review thread on the caret's line (or unresolve it when it is resolved —
@@ -180,9 +176,7 @@ def apply_suggestion(ctx: CommandContext) -> None:
         f.apply_suggestion(ctx.view, item)
 
 
-@commands.command(
-    "forge.thread_actions", title="Code Review: Thread Actions…", is_enabled=_has_view
-)
+@commands.command("forge.thread_actions", title="Code Review: Thread Actions…", is_enabled=has_view)
 def thread_actions(ctx: CommandContext) -> None:
     """The actions of the review thread(s) on the caret's line as a menu (reply, resolve,
     apply suggestion, edit / delete your comment, open in the browser) — the same menu as
@@ -198,7 +192,7 @@ def thread_actions(ctx: CommandContext) -> None:
     f.thread_menu(view, items)
 
 
-@commands.command("forge.edit_comment", title="Code Review: Edit My Comment…", is_enabled=_has_view)
+@commands.command("forge.edit_comment", title="Code Review: Edit My Comment…", is_enabled=has_view)
 def edit_comment(ctx: CommandContext) -> None:
     """Edit your (last) comment in the review thread on the caret's line."""
     f = _forge(ctx)
@@ -214,7 +208,7 @@ def edit_comment(ctx: CommandContext) -> None:
 
 
 @commands.command(
-    "forge.delete_comment", title="Code Review: Delete My Comment…", is_enabled=_has_view
+    "forge.delete_comment", title="Code Review: Delete My Comment…", is_enabled=has_view
 )
 def delete_comment(ctx: CommandContext) -> None:
     """Delete your (last) comment in the review thread on the caret's line (asks first)."""

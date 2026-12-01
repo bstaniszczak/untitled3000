@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from untitled3000.core.commands import CommandContext, CommandSet
+from untitled3000.core.commands import CommandContext, CommandSet, has_view
 from untitled3000.ui.debug import PANES
 
 commands = CommandSet(owner="builtin")
@@ -15,10 +15,6 @@ commands = CommandSet(owner="builtin")
 
 def _dbg(ctx: CommandContext) -> Any:  # ui.debug.bridge.DebugBridge
     return ctx.window.debug
-
-
-def _has_view(ctx: CommandContext) -> bool:
-    return ctx.view is not None
 
 
 def _alive(ctx: CommandContext) -> bool:
@@ -112,7 +108,7 @@ def step_out(ctx: CommandContext) -> None:
 @commands.command(
     "debug.run_to_cursor",
     title="Debug: Run to Cursor",
-    is_enabled=lambda c: _stopped(c) and _has_view(c),
+    is_enabled=lambda c: _stopped(c) and has_view(c),
 )
 def run_to_cursor(ctx: CommandContext) -> None:
     """Continue until the program reaches the caret's line (a temporary breakpoint)."""
@@ -120,14 +116,14 @@ def run_to_cursor(ctx: CommandContext) -> None:
 
 
 # -- breakpoints -----------------------------------------------------------------------------
-@commands.command("debug.toggle_breakpoint", title="Debug: Toggle Breakpoint", is_enabled=_has_view)
+@commands.command("debug.toggle_breakpoint", title="Debug: Toggle Breakpoint", is_enabled=has_view)
 def toggle_breakpoint(ctx: CommandContext) -> None:
     """Add or remove a breakpoint on the caret's line (also: click in the margin left of the
     line numbers)."""
     _dbg(ctx).toggle_breakpoint(ctx.view)
 
 
-@commands.command("debug.edit_breakpoint", title="Debug: Edit Breakpoint…", is_enabled=_has_view)
+@commands.command("debug.edit_breakpoint", title="Debug: Edit Breakpoint…", is_enabled=has_view)
 def edit_breakpoint(ctx: CommandContext, field: str = "condition") -> None:
     """Set the condition, hit count or log message of the breakpoint on the caret's line
     (adds one if there is none). `field`: which box gets the cursor (`condition`,
@@ -136,7 +132,7 @@ def edit_breakpoint(ctx: CommandContext, field: str = "condition") -> None:
     _dbg(ctx).edit_breakpoint(ctx.view, focus=focus)
 
 
-@commands.command("debug.add_logpoint", title="Debug: Add Logpoint…", is_enabled=_has_view)
+@commands.command("debug.add_logpoint", title="Debug: Add Logpoint…", is_enabled=has_view)
 def add_logpoint(ctx: CommandContext) -> None:
     """A breakpoint that prints a message (`x = {x}`: the braces are evaluated) to the Debug
     Console instead of stopping."""
@@ -146,7 +142,7 @@ def add_logpoint(ctx: CommandContext) -> None:
 @commands.command(
     "debug.toggle_breakpoint_enabled",
     title="Debug: Enable / Disable Breakpoint",
-    is_enabled=_has_view,
+    is_enabled=has_view,
 )
 def toggle_breakpoint_enabled(ctx: CommandContext) -> None:
     """Disable the breakpoint on the caret's line (it stays, grey) or enable it again."""
