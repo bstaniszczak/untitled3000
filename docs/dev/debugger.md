@@ -561,3 +561,13 @@ Plugins start and follow sessions through `ctx.debug` (guide: [plugins](plugins.
   there); breakpoints do not follow a reload from
   disk (only edits); hover evaluates names / selections, not arbitrary expressions under the
   mouse.
+
+## Console output and stack refresh (performance)
+
+`ConsolePane._write` only queues `(text, style)` runs; `flush()` (a `Dispatcher.call_later` of
+`FLUSH_DELAY` = 60 ms, also run by `text()` and when the pane is built) joins neighbouring runs of
+one style (`model.coalesce_runs`), appends them in one edit and trims with headroom
+(`lines_to_drop(..., headroom)`: nothing until 10 % / 100 lines over `console_max_lines`, then back
+to the limit). `DebugPanes.stack_changed` is folded with `post_latest`, so the frame, thread and
+selection updates of one stop rebuild the Call Stack once. `DebugBridge.close` waits `CLOSE_WAIT`
+(2 s) for the debuggee. Still synchronous: `save_before_start` saves dirty tabs on the GUI thread.

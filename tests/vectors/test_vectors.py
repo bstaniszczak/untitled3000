@@ -1724,7 +1724,11 @@ def plugin_marks_cells(inp: dict[str, Any]) -> Any:
         marks.setdefault(m["owner"], {})[m["line"]] = MarginMark(
             m["text"], m.get("color"), m.get("tooltip")
         )
-    cells = margin_cells(marks, _pm_regions(inp["regions"]), order=inp["order"])
+    regions = _pm_regions(inp["regions"])
+    bound = max(
+        [m["line"] for m in inp["marks"]] + [r.end for rs in regions.values() for r in rs] + [0]
+    )
+    cells = margin_cells(marks, regions, order=inp["order"], last_line=bound)
     return [
         {
             "line": line,

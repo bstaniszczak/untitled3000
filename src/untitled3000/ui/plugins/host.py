@@ -598,16 +598,7 @@ class PluginHost:
         assert rec.manifest is not None
         importlib.invalidate_caches()
         if not rec.builtin:
-            from untitled3000.core.plugin_imports import scan_plugin  # ast: only when needed
-
-            backends = [b.package for b in rec.manifest.backends]
-            for f in scan_plugin(rec.path, own=self._env_modules(rec), skip=backends):
-                self.log.write(
-                    rec.name,
-                    "warning",
-                    f"{f} — v1 plugins may import only the standard library and "
-                    "untitled3000.api (this may break with a future editor version)",
-                )
+            self._scan_imports(rec)
             if USER_PACKAGE not in sys.modules:
                 root = types.ModuleType(USER_PACKAGE)
                 root.__path__ = []
@@ -631,6 +622,47 @@ class PluginHost:
                 pkg.__package__ = rec.package
                 sys.modules[rec.package] = pkg
         return importlib.import_module(f"{rec.package}.{rec.manifest.entry_module}")
+
+    def _scan_imports(self, rec: PluginRecord) -> None:
+        """Warn (in the plugin's log) about imports outside the v1 API. Advisory, so the scan
+        — reading and parsing every ``*.py`` of the folder, listing its environment — runs in
+        the background and the warnings arrive a moment after the activation (W-26)."""
+        from untitled3000.core.plugin_env import importable_names, requirement_modules
+        from untitled3000.core.plugin_imports import scan_plugin  # ast: only when needed
+
+        if rec.manifest is None:
+            return
+        names = requirement_modules(rec.manifest.requires)
+        sp = self.envs.environment(rec, None).site_packages
+        backends = [b.package for b in rec.manifest.backends]
+        path, name = rec.path, rec.name
+
+        def work() -> list[Any]:
+            own = set(names)
+            if sp is not None:
+                with contextlib.suppress(OSError):
+                    own |= importable_names(p.name for p in sp.iterdir())
+            return scan_plugin(path, own=own, skip=backends)
+
+        def report(found: list[Any]) -> None:
+            for f in found:
+                self.log.write(
+                    name,
+                    "warning",
+                    f"{f} — v1 plugins may import only the standard library and "
+                    "untitled3000.api (this may break with a future editor version)",
+                )
+
+        def done(fut: Any) -> None:
+            try:
+                found = fut.result()
+            except Exception:
+                log.debug("import scan of %s failed", name, exc_info=True)
+                return
+            if found:
+                self.app.dispatcher.post(lambda: report(found))
+
+        self.app.runtime.run_blocking(work).add_done_callback(done)
 
     def _env_modules(self, rec: PluginRecord) -> set[str]:
         """Import names the plugin's environment provides (allowed by the import check)."""
@@ -774,8 +806,8 @@ class PluginHost:
     def emit_view_event(self, name: str, ed: EditorView) -> None:
         """``text_changed`` / ``caret_moved`` of ``ed`` (from ``ui/plugins/view_events.py``,
         debounced / throttled there); ``caret_moved`` carries the caret's character offset."""
-        if not ed:
-            return
+        if not ed or not self._handlers.get(name):
+            return  # nobody listens: do not count characters to the caret
         pos = None
         if name == "caret_moved":
             from untitled3000.ui.plugins.wx_api import to_char

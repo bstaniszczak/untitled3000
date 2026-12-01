@@ -74,6 +74,23 @@ minor versions may still change settings, commands and the plugin API.
   `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
+- **Plugin activation (performance).** The check for imports outside the v1 API (read + parse
+  every `*.py` of a user plugin, list its environment) runs in the background; its warnings reach
+  the plugin log a moment after the plugin started instead of delaying it on the GUI thread.
+- **Plugin API positions (performance).** Character / byte conversion of several positions at
+  once (`highlight` with many regions, `selections`, `set_selections`, `substr`, `replace`,
+  `line_region`) is one pass over the text instead of one scan from the start per position;
+  `caret_moved` no longer converts the caret when no plugin listens. Same values as before.
+- **Debugger (performance).** Debug Console output is written in batches about 16 times a
+  second (a `print` loop or a long traceback no longer costs one editor update per chunk) and
+  trimmed to `debug.console_max_lines` with 10 % headroom (one deletion per 100+ lines, not
+  per append); the Call Stack is rebuilt once per stop; closing the window waits at most 2 s
+  (was 6 s) for the debuggee to stop.
+- **Plugin margin painting (performance).** After an edit that adds or removes lines only the
+  gutter lines whose text or style changed are written (Scintilla moves the rest), styles are
+  redefined only when a new look appears or the theme / font / zoom changes, and markers that
+  lie before an edit are not touched when the marks are shifted. `core.plugin_marks.margin_cells`
+  now requires `last_line`. No change to what plugins see.
 - **Code Review pane → *diff*** (behaviour change): opens the diff view instead of the
   read-only text tab; the text tab with its margin comments is still there as **Diff: Show
   as Text** and whenever the diff view is off (`diff.web_view: false`) or unavailable.
