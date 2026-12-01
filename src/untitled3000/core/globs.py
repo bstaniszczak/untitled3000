@@ -77,7 +77,11 @@ def _alternatives(pat: str, start: int) -> tuple[int, list[str]]:
 @lru_cache(maxsize=256)
 def compile_glob(pattern: str, *, case_sensitive: bool = True) -> re.Pattern[str]:
     flags = 0 if case_sensitive else re.IGNORECASE
-    return re.compile(_translate(pattern.replace("\\", "/")), flags)
+    try:
+        return re.compile(_translate(pattern.replace("\\", "/")), flags)
+    except re.PatternError, RecursionError:
+        # a bad character class ("[z-a]"), absurd nesting: the pattern then means its own text
+        return re.compile(re.escape(pattern.replace("\\", "/")), flags)
 
 
 def glob_match(pattern: str, path: str, *, case_sensitive: bool = True) -> bool:

@@ -162,7 +162,7 @@ def test_project_layer_read_off_thread_then_applied(tmp_path: Path) -> None:
     loader = SettingsLoader(s, default_file=d, user_file=u, user_syntax_dir=tmp_path / "syntax")
     loader.load_all()
     layer = read_project_layer(p)  # pure: no loader / settings state touched
-    assert layer.errors == [] and layer.excludes == ["node_modules", "3"]
+    assert layer.errors == [] and layer.excludes == ["node_modules"]
     assert s.get("a") == 1
     changed = loader.set_project_layer(layer)
     assert "a" in changed and s.get("a") == 3 and s.get("t", syntax="python") == 8
@@ -301,3 +301,12 @@ def test_deeply_nested_settings_are_a_settings_error(tmp_path: Path) -> None:
         loader.load_all()
         assert any("nested too deeply" in e.message for e in loader.errors)
         assert s.get("a") == 1
+
+
+def test_get_returns_copies_of_lists_and_objects() -> None:
+    s = Settings()
+    s.set_layer("default", LayerData({"rulers": [80, 100], "o": {"a": [1]}}, {}))
+    s.get("rulers").append(120)
+    s.get("o")["a"].append(2)
+    assert s.get("rulers") == [80, 100]
+    assert s.get("o") == {"a": [1]}

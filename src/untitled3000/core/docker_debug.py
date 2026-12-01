@@ -30,7 +30,6 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-import ntpath
 import os
 import posixpath
 import re
@@ -46,7 +45,7 @@ from untitled3000.core.docker import (
     PortBinding,
     valid_service_name,
 )
-from untitled3000.core.paths import cache_dir, path_key, wsl_parts
+from untitled3000.core.paths import cache_dir, path_key, rel_under
 
 DEBUGPY_PORT = 5678  # debugpy's port inside the container (and the default host port)
 LISTEN_HOST = "0.0.0.0"  # inside: the published port arrives from the bridge network
@@ -446,37 +445,7 @@ def listening(proc_net_tcp: str, port: int) -> bool:
 
 
 # ---------------------------------------------------------------------------- mapping
-def _windowsy(p: str) -> bool:
-    return (len(p) >= 2 and p[1] == ":") or p.startswith(("\\\\", "//"))
-
-
-def _posix_rel(path: str, root: str) -> str | None:
-    p, r = posixpath.normpath(path), posixpath.normpath(root).rstrip("/")
-    if p == (r or "/"):
-        return ""
-    if p.startswith(r + "/"):
-        return p[len(r) + 1 :]
-    return None
-
-
-def relative_to(path: str, root: str) -> str | None:
-    r"""``path`` relative to ``root`` with ``/`` ("" = the root), ``None`` outside it.
-    Windows paths compare case-insensitively; WSL UNC paths (``\\wsl.localhost\…``,
-    ``\\wsl$\…``, any slashes) by distribution + Linux path; POSIX paths exactly."""
-    wp, wr = wsl_parts(path), wsl_parts(root)
-    if wp is not None or wr is not None:
-        if wp is None or wr is None or wp[0].casefold() != wr[0].casefold():
-            return None
-        return _posix_rel(wp[1], wr[1])
-    if _windowsy(root) or _windowsy(path):
-        np_, nr = ntpath.normpath(path), ntpath.normpath(root).rstrip("\\")
-        kp, kr = ntpath.normcase(np_), ntpath.normcase(nr)
-        if kp == kr:
-            return ""
-        if kp.startswith(kr + "\\"):
-            return np_[len(nr) + 1 :].replace("\\", "/")
-        return None
-    return _posix_rel(path, root)
+relative_to = rel_under  # ``path`` relative to ``root`` ("" = the root), None outside it
 
 
 def workspace_relative(local_root: str, project_root: str | None) -> str:
@@ -545,7 +514,11 @@ def propose_mappings(
             "breakpoints there cannot bind"
         )
     wd = service.working_dir
-    if kept and wd and not any(_posix_rel(wd, m.remote_root) is not None for m in kept):
+    if (
+        kept
+        and wd
+        and not any(rel_under(wd, m.remote_root, windows=False) is not None for m in kept)
+    ):
         problems.append(
             f"the working folder {wd} is not bind-mounted: the code that runs there may not "
             "be the editor's"

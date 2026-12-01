@@ -38,21 +38,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from untitled3000.core.jsonstore import atomic_write_json, load_json
-from untitled3000.core.paths import normalize_path, path_key
+from untitled3000.core.paths import key_inside, normalize_path, path_key
 
 log = logging.getLogger(__name__)
 
 TRUST_FILE = "trusted_folders.json"
 VERSION = 1
-
-
-def _inside(key: str, root_key: str) -> bool:
-    """``key`` is ``root_key`` or below it (both :func:`path_key` values)."""
-    if key == root_key:
-        return True
-    sep = "\\" if "\\" in root_key else "/"
-    base = root_key if root_key.endswith(sep) else root_key + sep
-    return key.startswith(base)
 
 
 def real_path(path: str | os.PathLike[str]) -> str | None:
@@ -118,7 +109,7 @@ class TrustStore:
                 continue
             k = path_key(candidate)
             for root, rk in zip(roots, keys, strict=True):
-                if _inside(k, rk) and (best is None or len(rk) > best[0]):
+                if key_inside(k, rk) and (best is None or len(rk) > best[0]):
                     best = (len(rk), root)
         return best[1] if best is not None else None
 
@@ -143,7 +134,7 @@ class TrustStore:
         removed = [
             r
             for r, rk in zip(self._roots, self._keys, strict=True)
-            if any(_inside(k, rk) for k in keys)
+            if any(key_inside(k, rk) for k in keys)
         ]
         if removed:
             gone = {path_key(r) for r in removed}

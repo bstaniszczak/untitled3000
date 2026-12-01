@@ -9,14 +9,10 @@ from pathlib import Path
 import wx
 import wx.stc as stc
 
-from untitled3000.core.commands import CommandContext, CommandSet
+from untitled3000.core.commands import CommandContext, CommandSet, has_view
 from untitled3000.ui.palette import QuickItem
 
 commands = CommandSet(owner="builtin")
-
-
-def _has_view(ctx: CommandContext) -> bool:
-    return ctx.view is not None
 
 
 @commands.command("file.new", title="File: New File")
@@ -43,13 +39,13 @@ def open_file(ctx: CommandContext, path: str | None = None) -> None:
             ctx.window.open_files([Path(p) for p in dlg.GetPaths()])
 
 
-@commands.command("file.save", title="File: Save", is_enabled=_has_view)
+@commands.command("file.save", title="File: Save", is_enabled=has_view)
 def save(ctx: CommandContext) -> None:
     """Save the active file (Save As for untitled files)."""
     ctx.window.save_view(ctx.view)
 
 
-@commands.command("file.save_as", title="File: Save As…", is_enabled=_has_view)
+@commands.command("file.save_as", title="File: Save As…", is_enabled=has_view)
 def save_as(ctx: CommandContext) -> None:
     """Save the active file under a new name."""
     ctx.window.save_view(ctx.view, save_as=True)
@@ -114,9 +110,7 @@ def _pick(ctx: CommandContext, items: list[QuickItem], on_pick, placeholder: str
     ctx.window.quick_panel().show(items, on_pick, placeholder=placeholder)
 
 
-@commands.command(
-    "file.save_with_encoding", title="File: Save with Encoding…", is_enabled=_has_view
-)
+@commands.command("file.save_with_encoding", title="File: Save with Encoding…", is_enabled=has_view)
 def save_with_encoding(
     ctx: CommandContext, encoding: str | None = None, bom: bool | None = None
 ) -> None:

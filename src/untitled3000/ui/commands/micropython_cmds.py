@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from untitled3000.core.commands import CommandContext, CommandSet
+from untitled3000.core.commands import CommandContext, CommandSet, has_view
 
 commands = CommandSet(owner="builtin")
 
@@ -16,10 +16,6 @@ def _mpy(ctx: CommandContext) -> Any:  # ui.micropython.bridge.DeviceBridge
 
 def _connected(ctx: CommandContext) -> bool:
     return bool(_mpy(ctx).connected)
-
-
-def _has_view(ctx: CommandContext) -> bool:
-    return ctx.view is not None
 
 
 # -- connection ------------------------------------------------------------------------------
@@ -84,7 +80,7 @@ def toggle_device_files(ctx: CommandContext) -> None:
 @commands.command(
     "micropython.run_current_file",
     title="MicroPython: Run Current File on the Board",
-    is_enabled=_has_view,
+    is_enabled=has_view,
 )
 def run_current_file(ctx: CommandContext) -> None:
     """Run the active tab's text on the board without copying it (like `mpremote run`;
@@ -128,7 +124,7 @@ def sync(ctx: CommandContext) -> None:
 @commands.command(
     "micropython.upload_current_file",
     title="MicroPython: Upload Current File",
-    is_enabled=_has_view,
+    is_enabled=has_view,
 )
 def upload_current_file(ctx: CommandContext) -> None:
     """Write the active tab's text (saved or not) to the board: to its place under

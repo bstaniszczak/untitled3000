@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from untitled3000 import platform
-from untitled3000.core.paths import classify_path, path_key
+from untitled3000.core.paths import classify_path, is_inside, path_key
 from untitled3000.platform import DriveType
 
 log = logging.getLogger(__name__)
@@ -77,12 +77,6 @@ def validate_name(name: str, existing: Iterable[str] = (), *, current: str | Non
     if any(e.casefold() == folded for e in existing):
         return f'"{name}" already exists here'
     return ""
-
-
-def is_inside(path: Path, folder: Path) -> bool:
-    """``path`` is ``folder`` or lies below it (case-insensitive on Windows)."""
-    p, f = path_key(path), path_key(folder)
-    return p == f or p.startswith(f.rstrip("\\/") + os.sep)
 
 
 def remap_path(path: Path, old: Path, new: Path) -> Path | None:

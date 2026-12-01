@@ -78,10 +78,6 @@ class ViewDoc:
         return self.project.manager
 
 
-def lsp_position(pos: Pos) -> dict[str, int]:
-    return {"line": pos.line, "character": pos.col}
-
-
 class LspBridge:
     def __init__(self, frame: MainFrame) -> None:
         self.frame = frame

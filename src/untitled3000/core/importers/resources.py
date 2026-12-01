@@ -22,7 +22,6 @@ Scanning touches the disk (many folders, zip directories) — run it off the GUI
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 import zipfile
@@ -46,17 +45,9 @@ class ImportSourceError(ValueError):
 
 
 def loads(text: str, *, source: str | None = None) -> Any:
-    """Parse Sublime's JSON: comments, trailing commas and raw control characters (tabs)
-    inside strings, which Sublime accepts and strict JSON does not."""
-    if text.startswith("\ufeff"):
-        text = text[1:]
-    cleaned = jsonc.strip_jsonc(text)
-    if not cleaned.strip():
-        return None
-    try:
-        return json.loads(cleaned, strict=False)
-    except json.JSONDecodeError as e:
-        raise jsonc.JsoncError(e.msg, e.lineno, e.colno, source) from None
+    """Parse Sublime's JSON: the editor's JSONC grammar (:func:`jsonc.loads`), which accepts
+    comments, trailing commas and raw control characters (tabs) inside strings."""
+    return jsonc.loads(text, source=source)
 
 
 @dataclass(frozen=True)

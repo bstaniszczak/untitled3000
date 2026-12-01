@@ -133,6 +133,26 @@ minor versions may still change settings, commands and the plugin API.
   settings read just their own key.
 
 ### Fixed
+- **Hostile input no longer raises where the code promised not to.** A `:` followed by
+  thousands of digits in Go to Anything, a glob with a bad character class (`[z-a]`; now
+  taken literally), deeply nested JSON from a web page or a container, and a malformed
+  number in an imported colour function.
+- **One reader for JSONC files.** Settings, keymaps, launch files, project files, the span
+  parser behind the settings checker and the Sublime importers now accept the same text:
+  JSON with `//` and `/* */` comments, trailing commas and raw tabs inside strings (the
+  importers and the editing code accepted tabs already; the settings reader did not). A file
+  that contains `NaN` / `Infinity` (not JSON; it could not be written back) is now rejected
+  everywhere instead of by some readers only. The project `"exclude"` key is read one way
+  everywhere: a list of strings or one string; non-string list items are ignored (the file
+  tree and index used to turn them into patterns and ignore a lone string).
+- **One "is this path inside that folder" rule.** Provider / watch globs matched against the
+  project folder cut the relative path at the wrong place when the folder name changed
+  length under case folding (`Straße` / `STRASSE`), and a watch whose base was `/` matched
+  nothing; Docker path mapping now also treats `//host/share` as a Windows path. All the
+  folder checks share `core/paths.py` (`rel_under`, `is_inside`, `is_windows_path`).
+- **`ctx.settings.get` returns a copy.** Changing the list or object it returned (for
+  example `get("editor.rulers").append(...)`) used to change that setting for the whole
+  process; lists and objects are now deep copies.
 - **Crafted Markdown no longer freezes the preview or the hover text.** A document of
   thousands of identical headings, a front-matter line of 100 000 spaces, or a line of
   unbalanced `[` / `](` used to take seconds to minutes (quadratic scans); they now take

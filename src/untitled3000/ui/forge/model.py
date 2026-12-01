@@ -164,14 +164,6 @@ def _cli_name(tool: str) -> str:
     return "GitLab CLI" if tool == "glab" else "GitHub CLI"
 
 
-def error_summary(exc: BaseException) -> str:
-    from untitled3000.services.forge import ForgeError
-
-    if isinstance(exc, ForgeError):
-        return exc.summary
-    return str(exc) or type(exc).__name__
-
-
 def unresolved(threads: Iterable[ReviewThread]) -> int:
     return sum(1 for t in threads if not t.resolved and t.resolvable)
 

@@ -56,6 +56,11 @@ class CommandContext:
     source: str = "api"  # "key" | "palette" | "menu" | "api"
 
 
+def has_view(ctx: CommandContext) -> bool:
+    """``is_enabled`` of the commands that act on the active editor view."""
+    return ctx.view is not None
+
+
 @dataclass(frozen=True)
 class CommandInfo:
     id: str

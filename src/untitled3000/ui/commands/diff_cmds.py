@@ -298,7 +298,7 @@ def show_commit_file(ctx: CommandContext) -> None:
         show(doc.blame.get(line))
         return
     fmt = view.buffer.fmt
-    contents = encode_text(("﻿" if fmt.bom else "") + view.GetText(), fmt.encoding)
+    contents = encode_text(("\ufeff" if fmt.bom else "") + view.GetText(), fmt.encoding)
 
     def blamed(lines: list[Any]) -> None:
         show(next((b for b in lines if b.line == line), None))

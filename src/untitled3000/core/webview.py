@@ -304,7 +304,7 @@ def parse_page_message(text: str, *, max_bytes: int = MAX_PAGE_MESSAGE_BYTES) ->
         raise WebMessageError("too_large")
     try:
         obj = json.loads(text)
-    except ValueError:
+    except ValueError, RecursionError:
         raise WebMessageError("not_json") from None
     if not isinstance(obj, dict):
         raise WebMessageError("not_an_object")

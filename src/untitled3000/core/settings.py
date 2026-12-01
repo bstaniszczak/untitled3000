@@ -50,6 +50,7 @@ from typing import Any
 
 from untitled3000.core import jsonc
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.project import exclude_patterns
 from untitled3000.core.settings_scope import split_tree
 
 log = logging.getLogger(__name__)
@@ -206,9 +207,12 @@ class Settings:
 
     def get(self, key: str, default: Any = None, *, syntax: str | None = None) -> Any:
         """The value at ``key`` in :meth:`effective` (``default`` when missing): objects are
-        deep-merged over the layers (a fresh copy), any other value is the highest layer's."""
+        deep-merged over the layers, any other value is the highest layer's. Lists and objects
+        are deep copies, so a caller can mutate the result without changing the setting."""
         v = self._resolve(key, syntax)
-        return default if v is _MISSING else v
+        if v is _MISSING:
+            return default
+        return copy.deepcopy(v) if isinstance(v, list | dict) else v
 
     def has(self, key: str, *, syntax: str | None = None) -> bool:
         return self._resolve(key, syntax) is not _MISSING
@@ -483,8 +487,7 @@ class ProjectLayer:
     @property
     def excludes(self) -> list[str]:
         """``exclude`` patterns (names or globs) of the project file."""
-        ex = self.raw.get("exclude", []) if isinstance(self.raw, dict) else []
-        return [str(x) for x in ex] if isinstance(ex, list) else []
+        return exclude_patterns(self.raw.get("exclude") if isinstance(self.raw, dict) else None)
 
 
 def read_project_layer(project_file: Path) -> ProjectLayer:

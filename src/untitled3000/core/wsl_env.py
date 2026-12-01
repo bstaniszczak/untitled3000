@@ -97,7 +97,7 @@ def parse_wslconfig_mode(text: str) -> NetworkingMode | None:
     section = ""
     found: NetworkingMode | None = None
     for raw in text.splitlines():
-        line = raw.strip().lstrip("﻿")
+        line = raw.strip().lstrip("\ufeff")
         if not line or line[0] in "#;":
             continue
         m = _SECTION.match(line)

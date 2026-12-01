@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from untitled3000.core.paths import normalize_path, path_key
+from untitled3000.core.paths import is_inside, normalize_path, path_key
 from untitled3000.core.text_edits import (
     TextEdit,
     TextFileEdit,
@@ -88,12 +88,6 @@ def file_targets(plan: WorkspaceEditPlan) -> list[FileTarget]:
     ]
 
 
-def is_under(path: Path, root: Path) -> bool:
-    """``path`` is ``root`` or inside it (lexically, ``path_key`` spelling)."""
-    p, r = path_key(path), path_key(root)
-    return p == r or p.startswith(r.rstrip("\\/") + os.sep)
-
-
 def refusal(
     targets: Sequence[FileTarget],
     open_keys: Iterable[str],
@@ -108,7 +102,7 @@ def refusal(
     closed = [t for t in targets if t.key not in open_set]
     if not closed:
         return None
-    outside = [t for t in closed if root is None or not is_under(t.path, root)]
+    outside = [t for t in closed if root is None or not is_inside(t.path, root)]
     if outside:
         names = ", ".join(str(t.path) for t in outside[:3])
         more = f" and {len(outside) - 3} more" if len(outside) > 3 else ""
@@ -152,7 +146,7 @@ def prepare_disk_edits(
     out: list[DiskEdit] = []
     for t in targets:
         name = t.path.name
-        if not is_under(_real(t.path), real_root):
+        if not is_inside(_real(t.path), real_root):
             raise EditRefused(f"{name}: leads outside the project (a link) — not changed")
         try:
             data = t.path.read_bytes()

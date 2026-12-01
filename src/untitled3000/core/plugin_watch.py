@@ -35,6 +35,7 @@ from typing import Any, Literal
 
 from untitled3000.core.globs import compile_glob
 from untitled3000.core.ignore import IgnoreRules
+from untitled3000.core.paths import rel_under
 
 __all__ = [
     "MAX_BATCH",
@@ -206,14 +207,12 @@ def _split_glob(s: str, root: Path | None) -> tuple[Path, str]:
 def relative_to(path: str, base: str, *, case_sensitive: bool) -> str | None:
     """``path`` relative to ``base`` with ``/`` separators; ``""`` for the base itself, None
     outside it."""
-    p = path.replace("\\", "/").rstrip("/")
-    b = base.replace("\\", "/").rstrip("/")
-    a, c = (p, b) if case_sensitive else (p.casefold(), b.casefold())
-    if a == c:
-        return ""
-    if c and a.startswith(c + "/"):
-        return p[len(b) + 1 :]
-    return None
+    return rel_under(
+        path.replace("\\", "/"),
+        base.replace("\\", "/"),
+        windows=False,
+        case_sensitive=case_sensitive,
+    )
 
 
 class Matcher:

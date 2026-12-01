@@ -23,7 +23,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, TypeGuard
 
-from untitled3000.core.paths import normalize_path, path_key
+from untitled3000.core.paths import key_inside, normalize_path, path_key
 
 type BreakpointKind = Literal["line", "conditional", "hit_count", "logpoint"]
 
@@ -259,7 +259,7 @@ class BreakpointStore:
             key = path_key(path)
             if key == old_key:
                 target = new
-            elif key.startswith(old_key + os.sep):
+            elif key_inside(key, old_key):
                 target = os.path.join(new, os.path.relpath(path, old))
             else:
                 continue
@@ -274,7 +274,7 @@ class BreakpointStore:
         gone: list[str] = []
         for p in self.paths():
             key = path_key(p)
-            if (key == key0 or key.startswith(key0 + os.sep)) and self.remove_path(p):
+            if key_inside(key, key0) and self.remove_path(p):
                 gone.append(p)
         return gone
 

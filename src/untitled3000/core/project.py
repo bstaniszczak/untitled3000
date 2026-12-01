@@ -33,6 +33,15 @@ CONFIG_FILE = "project.json"
 LAUNCH_FILE = "launch.json"
 
 
+def exclude_patterns(value: Any) -> list[str]:
+    """The patterns of a project's ``"exclude"`` value: a list of strings (other items are
+    ignored) or one string; anything else means none. The one reading of the key — the
+    sidebar, the index, search, MicroPython sync and plugin watches all use it."""
+    if isinstance(value, str):
+        return [value]
+    return [x for x in value if isinstance(x, str)] if isinstance(value, list) else []
+
+
 @dataclass(slots=True)
 class ProjectConfig:
     raw: dict[str, Any] = field(default_factory=dict)
@@ -44,10 +53,7 @@ class ProjectConfig:
 
     @property
     def exclude(self) -> list[str]:
-        v = self.raw.get("exclude")
-        if isinstance(v, str):
-            return [v]
-        return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+        return exclude_patterns(self.raw.get("exclude"))
 
     @property
     def python(self) -> Any:
