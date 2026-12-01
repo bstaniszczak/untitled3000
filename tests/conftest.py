@@ -6,9 +6,19 @@ import shutil
 
 import pytest
 
+from tests import _memory_guard
+
 #: Fixtures that open wx windows (``tests/ui/conftest.py``); a test using one of them — or a
 #: fixture that depends on one — is a ``gui`` test (``item.fixturenames`` is the closure).
 GUI_FIXTURES = frozenset({"wx_app", "u3k"})
+
+#: before any test can allocate: a runaway test fails with MemoryError instead of
+#: exhausting the machine's memory (tests/_memory_guard.py)
+_MEMORY_CAP = _memory_guard.install()
+
+
+def pytest_report_header() -> str | None:
+    return _MEMORY_CAP
 
 
 def pytest_configure(config: pytest.Config) -> None:
