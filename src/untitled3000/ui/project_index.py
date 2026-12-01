@@ -12,7 +12,7 @@ import logging
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.async_bridge import Cancellable, run_async
 from untitled3000.core.file_index import FileIndex, resolve_rg
@@ -47,7 +47,7 @@ class ProjectIndex:
         self.index = FileIndex(root, self.rules)
         self.matcher = GotoMatcher(limit=60)
         self.building = False
-        self._tree = None
+        self._tree: Any = None  # core.watch.TreeWatch once started
         self._rebuild_timer: Cancellable | None = None
         # tree events from the watcher thread, handled in one GUI turn per burst (W-11)
         self._events: list[TreeEvent] = []
@@ -57,11 +57,36 @@ class ProjectIndex:
         self._refresh_timer: Cancellable | None = None
         # other consumers of the tree events (git status refresh), called on the GUI thread
         self.listeners: list[Callable[[TreeEvent], None]] = []
+        self._closed = False
+        self.watch_started = False  # the tree watch is set up (or failed)
         self.build()
-        try:
-            self._tree = app.watcher.watch_tree(root, self._queue_event, ignore=self._ignored_abs)
-        except Exception:
-            log.exception("tree watch failed for %s", root)
+        self._start_watch()
+
+    def _start_watch(self) -> None:
+        """Set up the tree watch in the executor: a native recursive watch walks the whole
+        tree first (inotify on Linux: one watch per folder, ``node_modules`` included), which
+        held the GUI thread while a project opened (W-33)."""
+        app, root = self.app, self.root
+
+        async def start() -> Any:
+            loop = asyncio.get_running_loop()
+            return await loop.run_in_executor(
+                None,
+                lambda: app.watcher.watch_tree(root, self._queue_event, ignore=self._ignored_abs),
+            )
+
+        def done(tree: Any) -> None:
+            self.watch_started = True
+            if self._closed:
+                tree.close()
+            else:
+                self._tree = tree
+
+        def failed(exc: BaseException) -> None:
+            self.watch_started = True
+            log.error("tree watch failed for %s: %s", root, exc)
+
+        run_async(app.runtime, app.dispatcher, start(), on_done=done, on_error=failed)
 
     @property
     def tree_watched(self) -> bool:
@@ -135,7 +160,7 @@ class ProjectIndex:
 
         def run() -> None:
             self._rebuild_timer = None
-            if self._tree is not None:  # not closed meanwhile
+            if not self._closed:
                 self.build()
 
         self._rebuild_timer = self.app.dispatcher.call_later(REBUILD_DELAY, run)
@@ -152,7 +177,7 @@ class ProjectIndex:
     def _refresh_new_dirs(self) -> None:
         self._refresh_timer = None
         dirs, self._new_dirs = self._new_dirs, set()
-        if self._tree is None or self._rebuild_timer is not None:
+        if self._closed or self._rebuild_timer is not None:
             return  # closed, or a full rebuild follows anyway
         keys = {path_key(d): d for d in dirs}
         for _key, folder in sorted(keys.items()):
@@ -222,6 +247,7 @@ class ProjectIndex:
         return self.matcher
 
     def close(self) -> None:
+        self._closed = True
         if self._rebuild_timer is not None:
             self._rebuild_timer.cancel()
             self._rebuild_timer = None

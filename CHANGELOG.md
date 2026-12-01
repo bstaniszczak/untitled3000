@@ -50,6 +50,9 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- Opening a big project no longer holds the window while the file watcher is set up: on
+  Linux that walks every folder of the project (`node_modules` included) to add one
+  inotify watch each; it now happens in the background.
 - A hidden Changes pane is no longer rebuilt on every git status change; it catches up
   when shown.
 - The git status poll (`git.status_poll_seconds`, every 5 s while the window is active) no

@@ -4,6 +4,7 @@ burst, deleted folders are removed in one pass, new folders rescanned once per b
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -52,6 +53,13 @@ class Recorder:
 def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     builds: list[Path | None] = []
     monkeypatch.setattr(ProjectIndex, "build", lambda self, subdir=None: builds.append(subdir))
+
+    def start_watch(self: ProjectIndex) -> None:  # at once (the app starts it in the executor)
+        self._tree = self.app.watcher.watch_tree(
+            self.root, self._queue_event, ignore=self._ignored_abs
+        )
+
+    monkeypatch.setattr(ProjectIndex, "_start_watch", start_watch)
     rec = Recorder()
     app = SimpleNamespace(
         dispatcher=ManualDispatcher(),
@@ -187,3 +195,46 @@ def test_close_cancels_a_pending_refresh(setup) -> None:
     s.idx.close()
     s.app.dispatcher.advance(1.0)
     assert s.builds == [] and tree.closed
+
+
+def test_the_tree_watch_starts_off_the_gui_thread(tmp_path: Path) -> None:
+    """W-33: a native recursive watch walks the whole tree (inotify) before it returns."""
+    from untitled3000.core.async_bridge import AsyncRuntime
+
+    rt = AsyncRuntime("test-project-index").start()
+    try:
+        threads: list[int] = []
+        watcher = FakeWatcher()
+        real = watcher.watch_tree
+
+        def watch_tree(root: Path, sink: Any, *, ignore: Any = None) -> FakeTree:
+            threads.append(threading.get_ident())
+            return real(root, sink, ignore=ignore)
+
+        watcher.watch_tree = watch_tree  # type: ignore[method-assign]
+        disp = ManualDispatcher()
+        app = SimpleNamespace(
+            dispatcher=disp,
+            runtime=rt,
+            watcher=watcher,
+            settings=SimpleNamespace(get=lambda k, d=None: d),
+            windows=[],
+            show_error=lambda m: None,
+        )
+        idx = ProjectIndex(app, tmp_path, [])  # type: ignore[arg-type]
+        deadline = time.monotonic() + 5
+        while not idx.watch_started and time.monotonic() < deadline:
+            disp.run_pending()
+            time.sleep(0.002)
+        assert idx.watch_started and idx._tree is watcher.tree
+        assert threads and threads[0] != threading.get_ident()
+        # closed before the watch was up: the late watch is closed at once
+        idx2 = ProjectIndex(app, tmp_path, [])  # type: ignore[arg-type]
+        idx2.close()
+        deadline = time.monotonic() + 5
+        while not idx2.watch_started and time.monotonic() < deadline:
+            disp.run_pending()
+            time.sleep(0.002)
+        assert idx2._tree is None and watcher.tree is not None and watcher.tree.closed
+    finally:
+        rt.shutdown()

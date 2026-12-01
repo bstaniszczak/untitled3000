@@ -70,7 +70,9 @@ burst is handled in one GUI turn: `ProjectIndex._queue_event` / `_drain_events`.
 deleted folders of a burst are removed from the file index in one pass
 (`FileIndex.remove_prefixes`; 300 folders out of 100 000 files: 475 → 20 ms) and new folders
 / watcher overflows are rescanned once, `REFRESH_DELAY` (0.2 s) after the last one, skipping
-folders inside another new one.
+folders inside another new one. The project's tree watch itself is set up in the executor
+(`ProjectIndex._start_watch`, `watch_started`): a native recursive watch walks the whole
+tree first on Linux (one inotify watch per folder).
 
 `run_pending()` (`WxDispatcher` and `ManualDispatcher`) drains the queue right away. It is
 for the rare code that must wait for a background result *before returning* — a save
