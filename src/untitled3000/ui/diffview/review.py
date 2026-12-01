@@ -169,7 +169,9 @@ class ChangeRequestFile:
         if self.fetch_first:
             self.fetch_first = False
             await repo.fetch_change_request(cr)
-        if self.loads:  # the change request again: a newer head is shown
+        if not self.loads and not (cr.base_sha and cr.head_sha):
+            cr = await repo.get(cr.number)  # a list item (GitLab): the diff refs
+        elif self.loads:  # the change request again: a newer head is shown
             cr = await repo.get(cr.number)
             files = await repo.files(cr)
             found = next((x for x in files if self.path in (x.path, x.old_path)), None)

@@ -741,3 +741,19 @@ def test_gitlab_suggestion_local_with_an_open_buffer(
     [(_p, edit, expect)] = h.host.applied
     assert expect == buffer and (edit.start, edit.end) == (4, 4)  # moved by the buffer's line
     assert not fake.calls("PUT")
+
+
+def test_gitlab_list_item_gets_its_diff_refs_first(
+    gl: tuple[FakeForgeCli, Scenario, H, Any], runtime: AsyncRuntime
+) -> None:
+    from dataclasses import replace
+
+    _fake, _s, h, _store = gl
+    h.init()
+    bare = replace(h.source.cr, base_sha="", start_sha="")  # as the merge request list has it
+    h2 = H(runtime, h.source.repo, bare, h.source.file)
+    h2.ctl.refresh(keep=False)
+    init = h2.init()
+    assert init["doc"]["complete"] is True and "notice" not in init
+    assert h2.source.cr.base_sha == h.source.cr.base_sha
+    h2.ctl.close()
