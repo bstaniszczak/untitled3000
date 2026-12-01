@@ -162,6 +162,17 @@ def test_details_html() -> None:
     assert 'href="u3k:comment:0:edit"' in html and 'href="u3k:general"' in html
     assert "x &lt;b&gt;" in html and "<p>Desc</p>" in html
     assert "https://gitlab.com/p/-/pipelines/1" in html
+    keyed = model.details_html(
+        c, [t], [own], body_html="", colours=model.Colours(), nonce="k3y", files=[]
+    )
+    assert 'href="u3k:k3y:thread:0:resolve"' in keyed and 'href="u3k:k3y:general"' in keyed
+    assert 'href="u3k:k3y:comment:0:delete"' in keyed
+    assert 'href="u3k:thread' not in keyed  # every action carries the page's key
+
+
+def test_action_href() -> None:
+    assert model.action_href("abc", "thread:1:open") == "u3k:abc:thread:1:open"
+    assert model.action_href("", "general") == "u3k:general"
 
 
 @pytest.mark.parametrize(

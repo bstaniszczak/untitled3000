@@ -645,7 +645,9 @@ def test_discard_pending_review(u3k, tmp_path: Path, dlg: Dlg) -> None:
 # ------------------------------------------------------------------------------- pane
 
 
-def test_pane_lists_filters_and_details(u3k, tmp_path: Path, dlg: Dlg) -> None:
+def test_pane_lists_filters_and_details(
+    u3k, tmp_path: Path, dlg: Dlg, monkeypatch: pytest.MonkeyPatch
+) -> None:
     r, fake = github(tmp_path)
     loaded(u3k, r, gh=fake)
     u3k.run_command("forge.toggle_pane")
@@ -668,9 +670,9 @@ def test_pane_lists_filters_and_details(u3k, tmp_path: Path, dlg: Dlg) -> None:
     assert pump(lambda: pane.files is not None, timeout=TIMEOUT)
     assert "Files changed" in pane.html and "src/app.py" in pane.html
     fi = next(i for i, f in enumerate(pane.files or []) if f.path == "src/app.py")
-    assert f'href="u3k:file:{fi}:open"' in pane.html
+    assert f'href="u3k:{pane.nonce}:file:{fi}:open"' in pane.html
     before = len(u3k.views())
-    pane.click_link(f"u3k:file:{fi}:diff")
+    pane.click_link(f"u3k:{pane.nonce}:file:{fi}:diff")
     assert pump(lambda: len(u3k.views()) == before + 1, timeout=TIMEOUT)
     diff_view = u3k.views()[-1]
     assert diff_view.GetText().startswith("diff --git a/src/app.py b/src/app.py")
@@ -682,7 +684,7 @@ def test_pane_lists_filters_and_details(u3k, tmp_path: Path, dlg: Dlg) -> None:
     assert pump(lambda: [c.number for c in pane.rows] == [7], timeout=TIMEOUT)
     # outdated thread from the pane: opened at the line it was made on, with a note
     idx = next(i for i, t in enumerate(pane.threads) if t.id == "T-outdated")
-    pane.click_link(f"u3k:thread:{idx}:open")
+    pane.click_link(f"u3k:{pane.nonce}:thread:{idx}:open")
     path = r.root / "src" / "app.py"
     assert pump(lambda: u3k.find_view(path) is not None, timeout=TIMEOUT)
     view = u3k.find_view(path)
@@ -691,10 +693,27 @@ def test_pane_lists_filters_and_details(u3k, tmp_path: Path, dlg: Dlg) -> None:
     # open in browser goes through dialogs.open_url (never a real browser in tests)
     pane.on_button("browser")
     assert dlg.urls == ["https://github.com/acme/widgets/pull/7"]
+    # links someone else could have written: no editor action without this page's key, and
+    # only http / https / mailto reach the browser
+    resolved: list[object] = []
+    monkeypatch.setattr(pane.bridge, "set_resolved", lambda *a: resolved.append(a))
+    for forged in (
+        "u3k:thread:0:resolve",
+        "u3k:not-the-key:thread:0:resolve",
+        "u3k:comment:0:delete",
+        "file://evil/share/x.exe",
+        "tools/setup.bat",
+        "ms-msdt:/id",
+        "#fn1",
+    ):
+        pane.click_link(forged)
+    pane.click_link("https://example.com/x")
+    assert dlg.urls[1:] == ["https://example.com/x"]
+    assert resolved == [] and not any(k == "confirm" for k in dlg.kinds())
     # conversation comment
     fake.rest("POST", f"{GH}/issues/7/comments", rest_comment(77, body="Thanks"))
     dlg.texts.append("Thanks")
-    pane.click_link("u3k:general")
+    pane.click_link(f"u3k:{pane.nonce}:general")
     (call,) = wait_calls(fake, f"POST {GH}/issues/7/comments")
     assert call["body"] == {"body": "Thanks"}
 
@@ -1148,7 +1167,7 @@ def open_diff(frame: Any, number: int = 7, path: str = "src/app.py") -> Any:
         timeout=TIMEOUT,
     )
     fi = next(i for i, f in enumerate(pane.files or []) if f.path == path)
-    pane.click_link(f"u3k:file:{fi}:diff")
+    pane.click_link(f"u3k:{pane.nonce}:file:{fi}:diff")
     assert pump(lambda: frame.forge.patch_tab(frame.active_view()) is not None, timeout=TIMEOUT)
     view = frame.active_view()
     assert pump(

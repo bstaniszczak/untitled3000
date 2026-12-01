@@ -21,6 +21,9 @@ minor versions may still change settings, commands and the plugin API.
   requests, plugin pages, the terminal and the Markdown preview are opened only when they
   are `http`, `https` or `mailto` links; anything else (a local program, a network path,
   an unusual link type that Windows would hand to some other application) is refused.
+- **Pull / merge request descriptions are shown as untrusted text.** HTML and images in a
+  description are no longer rendered or loaded, only its web and e-mail links work, and a
+  link in it can no longer act like the review pane's own *resolve* / *delete* links.
 
 ## [0.5.0] - 2026-12-01
 

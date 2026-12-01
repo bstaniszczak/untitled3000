@@ -9,6 +9,11 @@ Raw HTML is allowed (local, trusted content: ``<kbd>``, ``<details>``, ``<br>`` 
 GFM "disallowed raw HTML" tags plus a few document-level tags are neutralised (``<`` →
 ``&lt;``) and remote ``src``/``srcset`` attributes are renamed so nothing loads from the
 network. The shell's CSP (no inline scripts, no remote anything) is the second line.
+
+``RenderOptions(untrusted=True)`` is for text written by someone else (a pull request
+description): no raw HTML, links only to ``http`` / ``https`` / ``mailto``
+(``core.external_urls``; anything else stays plain text) and images are never loaded (their
+alt text and a link instead).
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 
+from untitled3000.core.external_urls import is_external_url
 from untitled3000.core.markdown.highlight import fence_language, highlight_code
 
 MERMAID_LANG = "mermaid"
@@ -52,6 +58,9 @@ class RenderOptions:
     """YAML front matter: a small muted table (``key: value`` pairs, else raw) or hidden."""
     task_toggle: bool = False
     """Task-list checkboxes are clickable (``preview.js`` posts ``toggle_task``); else disabled."""
+    untrusted: bool = False
+    """Someone else's text (a pull request description): raw HTML escaped whatever ``html``
+    says, links only ``http`` / ``https`` / ``mailto`` (others stay text), no image loads."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +173,12 @@ def _validate_link(url: str) -> bool:
     if _BAD_PROTO_RE.match(url):
         return False
     return not (url.lower().startswith("data:") and not _GOOD_DATA_RE.match(url))
+
+
+def _validate_untrusted_link(url: str) -> bool:
+    """Links (and images) in someone else's text: the web and e-mail only — never a local
+    file, a network share, an editor action (``u3k:``) or another scheme."""
+    return is_external_url(url)
 
 
 def _is_remote(src: str) -> bool:
@@ -293,7 +308,7 @@ def _render_image(self: Any, tokens: Sequence[Token], idx: int, options: Any, en
     token = tokens[idx]
     alt = self.renderInlineAsText(token.children or [], options, env)
     src = str(token.attrGet("src") or "")
-    if _is_remote(src):
+    if _is_remote(src) or env["u3k_options"].untrusted:
         url = escapeHtml(src)
         label = escapeHtml(alt) or "image"
         return (
@@ -342,7 +357,7 @@ def _build(options: RenderOptions) -> MarkdownIt:
     md = MarkdownIt(
         "gfm-like2",
         {
-            "html": options.html,
+            "html": options.html and not options.untrusted,
             "linkify": options.linkify,
             "breaks": options.breaks,
             "typographer": options.typographer,
@@ -352,7 +367,9 @@ def _build(options: RenderOptions) -> MarkdownIt:
     if options.typographer:
         md.enable(["replacements", "smartquotes"])
     md.use(footnote_plugin, inline=False).use(front_matter_plugin)
-    md.validateLink = _validate_link  # type: ignore[method-assign]
+    md.validateLink = (  # type: ignore[method-assign]
+        _validate_untrusted_link if options.untrusted else _validate_link
+    )
     md.core.ruler.push("u3k_blocks", _core_rule)
     md.add_render_rule("fence", _render_fence)
     md.add_render_rule("code_block", _render_fence)

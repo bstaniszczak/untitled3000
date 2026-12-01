@@ -334,6 +334,55 @@ def test_javascript_links_dropped_file_links_kept() -> None:
     assert '<a href="file:///C:/docs/y.md">c</a>' in r.html
 
 
+UNTRUSTED = RenderOptions(untrusted=True)
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "[CI](u3k:thread:0:resolve)",
+        "[x](u3k:abc:comment:0:delete)",
+        "<u3k:general>",
+        "[logs](tools/setup.bat)",
+        "[x](file://host/share/payload.exe)",
+        "[x](file:///C:/Windows/System32/calc.exe)",
+        "[x](C:\\Windows\\notepad.exe)",
+        "[y](ms-msdt:/id)",
+        "[y](search-ms:query=x)",
+        "[x](//evil/share/run.bat)",
+        "[x](\\\\evil\\share\\run.bat)",
+        "[x](javascript:alert(1))",
+        "[x](data:text/html,hi)",
+    ],
+)
+def test_untrusted_text_has_no_non_web_links(src: str) -> None:
+    html = render(src + "\n", options=UNTRUSTED).html
+    assert "<a " not in html, html
+
+
+def test_untrusted_text_has_no_raw_html_and_loads_no_images() -> None:
+    src = (
+        '<img src="//host/x.png"> <a href="u3k:general">g</a> <b>bold</b>\n\n'
+        "![p](https://evil.example/p.png) ![f](file://host/share/p.png) "
+        "![d](data:image/png;base64,AAAA) ![l](img/local.png)\n"
+    )
+    for opts in (UNTRUSTED, RenderOptions(untrusted=True, html=True)):  # html can't undo it
+        html = render(src, options=opts).html
+        assert "<img" not in html and "<b>" not in html and 'href="u3k' not in html
+        assert "&lt;img" in html
+        assert '<a href="https://evil.example/p.png">' in html  # shown as a link, not loaded
+
+
+def test_untrusted_text_keeps_web_and_mail_links() -> None:
+    html = render(
+        "[ok](https://x.org/a) <https://y.org> www.z.org a@b.co [m](mailto:a@b.c)\n",
+        options=UNTRUSTED,
+    ).html
+    for href in ("https://x.org/a", "https://y.org", "http://www.z.org", "mailto:a@b.co"):
+        assert f'<a href="{href}">' in html, href
+    assert '<a href="mailto:a@b.c">m</a>' in html
+
+
 # --------------------------------------------------------------------------- shell / assets
 
 
