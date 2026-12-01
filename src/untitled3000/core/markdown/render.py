@@ -482,6 +482,16 @@ def base_url_for(base_dir: Path | None) -> str:
     return url if url.endswith("/") else url + "/"
 
 
+def headings(text: str) -> tuple[Heading, ...]:
+    """The headings :func:`render` would collect, from parsing alone: no HTML and no
+    Pygments highlighting of fenced code (the outline of a file with 400 code blocks
+    rendered all of it after every pause in typing, W-32)."""
+    opts = RenderOptions(highlight=False)
+    env: dict[str, Any] = {"u3k_options": opts}
+    _parser(opts).parse(text, env)
+    return tuple(env.get("u3k_headings", []))
+
+
 def render(
     text: str, *, base_dir: Path | None = None, options: RenderOptions | None = None
 ) -> Rendered:

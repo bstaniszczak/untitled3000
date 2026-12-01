@@ -86,7 +86,8 @@ are pure (`is_dir` is injected).
 - **Headings**: GitHub slugs — lower case, letters/marks/digits/`_`/`-` kept (Polish letters
   stay: `## Kodowanie i końce linii` → `kodowanie-i-końce-linii`), spaces → `-`, duplicates
   `-1`, `-2`. An empty `<a class="header-anchor" href="#slug">` is prepended (CSS draws `#` on
-  hover). `Rendered.headings` feeds an outline / "Go to heading".
+  hover). `Rendered.headings` feeds an outline / "Go to heading"; `render.headings(text)`
+  gives the same list from parsing alone (no HTML, no Pygments: the Outline pane uses it).
 - **Code**: `<pre class="highlight" data-lang="py"><code class="language-py">` with Pygments
   CSS classes (never inline styles). Unknown language → escaped plain text. Aliases: `jsonc` →
   JSON5, `cmd` → batch, `shell`/`zsh` → bash. Colours: `data/preview/pygments.css`, generated

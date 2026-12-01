@@ -50,6 +50,9 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- The Outline of a Markdown file no longer renders the whole document (with code
+  highlighting) after every pause in typing just to find its headings (400 code blocks:
+  125 ms, now 27 ms).
 - Opening a big project no longer holds the window while the file watcher is set up: on
   Linux that walks every folder of the project (`node_modules` included) to add one
   inotify watch each; it now happens in the background.

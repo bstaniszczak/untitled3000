@@ -16,3 +16,15 @@ def test_headings_nest_by_level_with_utf8_columns() -> None:
 
 def test_code_blocks_are_not_headings() -> None:
     assert [s.name for s in markdown_outline("```\n# not a heading\n```\n# Real\n")] == ["Real"]
+
+
+def test_headings_from_parsing_match_the_render() -> None:
+    """W-32: the outline parses only; the headings are those of the full render."""
+    from untitled3000.core.markdown.render import headings, render
+
+    text = (
+        "---\ntitle: T\n---\n# Top\n\nSetext\n======\n\n```python\n# not a heading\nx = 1\n```\n"
+        "## Zażółć *bold*\n\n> ### quoted\n\n- item\n  #### in a list\n\n## Top\n"
+    )
+    assert headings(text) == render(text).headings
+    assert [h.slug for h in headings(text)][-1] == "top-1"  # unique slugs as in the render
