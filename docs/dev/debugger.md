@@ -464,7 +464,8 @@ board; [extension points](extensions.md)), `collapse_when_empty` — width 0 unt
 session; click → Call Stack.
 
 **Hover** (`debug.hover`): while stopped, the bridge sets a dwell time on views that have
-none (no language server) and evaluates the selection / dotted name under the mouse
+none (no language server) and evaluates the selection (only names, attributes and simple
+indexes: `model.hoverable_selection`; never a call) / dotted name under the mouse
 (`model.hover_expression`) with `context="hover"`. With LSP: `LspFeatures._show_hover`
 prefixes `bridge.hover_prefix(view)` and the bridge appends `features.hover_text_for(view)`
 when its answer comes second — the debugger value is on top, the server's text below.

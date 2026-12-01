@@ -85,6 +85,10 @@ minor versions may still change settings, commands and the plugin API.
   user of the computer can create that folder, so a DLL placed there would have run inside
   the debugger as you. A Python installed there can still be used through
   `debug.lldb_python_dir`.
+- **Debugger hover no longer runs selected code.** Resting the mouse on a selection while
+  the program was paused evaluated the selected text, so a selected call such as
+  `items.pop()` or `os.remove(path)` ran in the program. Now only names, attributes and
+  simple indexes (`rows[0].name`, `d["key"]`) are evaluated on hover.
 
 ### Fixed
 - **Debugger: Stop during the start no longer leaves the program running.** Pressing Stop

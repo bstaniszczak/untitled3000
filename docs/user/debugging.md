@@ -106,8 +106,10 @@ The status bar shows the session (`‖ Python: Current File · stopped (breakpoi
 to show the Call Stack.
 
 **Hover**: while the program is paused, rest the mouse on a name (`total`, `self.items`) or
-on a selection to see its value. With a language server the value is shown first and the
-server's information below it (setting `debug.hover`).
+on a selection to see its value. A selection is evaluated only when it is a name with
+attributes and simple indexes (`rows[0].name`, `d["key"]`): hovering never runs a call such
+as `items.pop()` — type it in the Debug Console when you mean it. With a language server
+the value is shown first and the server's information below it (setting `debug.hover`).
 
 When the program stops on an exception, its type and message are printed in the Debug
 Console and shown in the status bar. The window comes to the front when the program pauses

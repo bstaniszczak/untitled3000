@@ -48,6 +48,7 @@ from untitled3000.ui.debug.model import (
     ProjectDebug,
     exception_text,
     hover_expression,
+    hoverable_selection,
     launch_error_text,
     order_configs,
     start_error_text,
@@ -1739,11 +1740,14 @@ class DebugBridge:
         )
 
     def expression_at(self, view: EditorView, pos: int) -> tuple[str, int] | None:
-        """The selection under ``pos``, else the dotted name there → (text, byte offset)."""
+        """The selection under ``pos``, else the dotted name there → (text, byte offset).
+        A selection counts only when it is a name with attributes / simple indexes
+        (:func:`~.model.hoverable_selection`): a hover never evaluates a call."""
         for a, c in view.selections():
             lo, hi = min(a, c), max(a, c)
             if lo <= pos < hi and view.LineFromPosition(lo) == view.LineFromPosition(hi):
-                return view.GetTextRange(lo, hi).strip(), lo
+                text = view.GetTextRange(lo, hi).strip()
+                return (text, lo) if hoverable_selection(text) else None
         line = view.LineFromPosition(pos)
         start = view.PositionFromLine(line)
         text = view.GetLine(line).rstrip("\r\n")
