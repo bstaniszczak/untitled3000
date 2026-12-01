@@ -245,6 +245,8 @@ minor versions may still change settings, commands and the plugin API.
   set in Windows was applied to a project inside WSL, and a list in its `.env` was split on
   `;`; now only the project's `.env` counts there, split on `:` (as the docker CLI in the
   distribution does).
+- **Debugger: Restart keeps the debug panes open** (they were hidden by the end of the old
+  session and not shown again).
 
 ## [0.5.0] - 2026-12-01
 

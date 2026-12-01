@@ -922,6 +922,7 @@ class DebugBridge:
         if no_debug:
             config = dataclasses.replace(config, extra={**config.extra, "noDebug": True})
         self.sconfig = config
+        self._restarting = False  # (a Docker restart starts its session here)
         self._spd, self._sroot = self._state_for(root), root
         if self._start_waiter is None:  # a plugin's configuration is not "the last used"
             self._spd.last_config = config.name
@@ -1349,8 +1350,9 @@ class DebugBridge:
         self.repaint_all()
         self.panes.refresh_all()
         self._update_status()
-        # a run that failed keeps the console up to show why
-        self._hide_panes(keep_console=self.exit_code not in (None, 0))
+        # a run that failed keeps the console up to show why; a restart keeps them all
+        if not self._restarting:
+            self._hide_panes(keep_console=self.exit_code not in (None, 0))
         docker = self.docker_debug
         if docker is not None:
             docker.session_ended(self.sname)

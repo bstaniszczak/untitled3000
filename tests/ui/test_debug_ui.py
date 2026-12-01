@@ -339,6 +339,8 @@ def test_fake_session_panes_paging_and_set_value(u3k, tmp_path: Path) -> None:
     sid = dbg.sid
     assert u3k.run_command("debug.restart")
     assert pump(lambda: dbg.sid != sid and dbg.stopped, timeout=TIMEOUT)
+    # a restart keeps the panes (they used to be hidden by the old session's end)
+    assert u3k.panes.is_shown("debug_stack") and u3k.panes.is_shown("debug_console")
     stack_dock = u3k.panes.pane("debug_stack").dock_direction
     assert u3k.run_command("debug.stop")
     assert pump(lambda: dbg.sstate == "terminated", timeout=TIMEOUT)
