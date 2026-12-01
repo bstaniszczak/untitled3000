@@ -74,6 +74,7 @@ class TerminalProcess:
         self._pending: list[str] = []
         self._pending_chars = 0
         self._scheduled = False
+        self._held = False  # the GUI asked for no more output until it caught up
         self._killed = False
         self._writes: queue.SimpleQueue[tuple[Any, ...] | None] = queue.SimpleQueue()
         self._transcript: deque[str] = deque()
@@ -121,7 +122,18 @@ class TerminalProcess:
         """The most recent output (at most ``transcript_chars``)."""
         return "".join(self._transcript)
 
-    def _deliver(self) -> None:  # GUI thread
+    def hold(self, held: bool) -> None:  # GUI thread
+        """Stop (``True``) / resume delivering output: the reader then blocks at
+        :data:`HIGH_WATER` while the GUI still has a backlog of its own (W-22)."""
+        if held == self._held:
+            return
+        self._held = held
+        if not held:
+            self._deliver()
+
+    def _deliver(self, force: bool = False) -> None:  # GUI thread
+        if self._held and not force:
+            return  # stays pending (and _scheduled): resumed by hold(False)
         with self._cond:
             chunks, self._pending = self._pending, []
             self._pending_chars = 0
@@ -189,7 +201,7 @@ class TerminalProcess:
         self._writes.put(None)
 
         def done() -> None:
-            self._deliver()  # whatever is still pending comes first
+            self._deliver(force=True)  # whatever is still pending comes first
             self.exit_code = code
             self.error = error
             self.state = "exited"

@@ -56,6 +56,9 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- A terminal whose output the window cannot paint fast enough (`yes`, `cat` of a huge
+  file) no longer piles the backlog up in memory: once about 4 million characters wait
+  for the page, the program is paused (its output blocks) and resumes below 1 million.
 - **Opening and saving big UTF-8 files** copies them less: a valid UTF-8 file is checked
   in 1 MB steps and handed to the editor as the bytes that were read (no Python string and
   no UTF-16 detour), and saving a UTF-8 tab writes the editor's bytes as they are instead
