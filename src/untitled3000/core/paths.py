@@ -102,6 +102,19 @@ def cache_dir() -> Path:
     return Path(platformdirs.user_cache_dir(APP_NAME, appauthor=False))
 
 
+def shell_command_dir() -> Path:
+    r"""Where **Application: Install 'u3k' Command in PATH** writes the ``u3k`` launcher:
+    ``<U3K_HOME>/bin``, else ``%LOCALAPPDATA%\Untitled3000\bin`` on Windows (added to the
+    user ``PATH``) and ``~/.local/bin`` on Linux / macOS (the usual folder for user
+    commands; the user's shell must have it on ``PATH``)."""
+    home = os.environ.get("U3K_HOME")
+    if home:
+        return Path(home) / "bin"
+    if IS_WINDOWS:
+        return Path(platformdirs.user_data_dir(APP_NAME, appauthor=False, roaming=False)) / "bin"
+    return Path.home() / ".local" / "bin"
+
+
 def package_data_dir() -> Path:
     """Directory with shipped defaults (settings, keymap, menus, themes).
 

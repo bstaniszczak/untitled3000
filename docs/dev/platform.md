@@ -21,12 +21,13 @@ Rules:
 
 | Module | OS | What |
 |---|---|---|
-| `__init__.py` | all | portable helpers: the installer's mutex, child environment of frozen builds, tool `PATH`, dark mode, folder picker, AltGr, drive types, `pid_alive`, reveal in file manager, directory links, window capture |
+| `__init__.py` | all | portable helpers: the installer's mutex, child environment of frozen builds, tool `PATH`, dark mode, folder picker, AltGr, drive types, `pid_alive`, reveal in file manager, directory links, window capture, the user `PATH` of the `u3k` command (`user_path()`, `inherited_path()`) |
 | `windows.py` | Windows | small Win32 helpers (mutex, drive type, keyboard state …) |
 | `winjob.py` | Windows | job objects: kill a whole process tree at once |
 | `winfolder.py` | Windows | `IFileOpenDialog` folder picker through hand-written COM vtable calls |
 | `windark.py` | Windows | live dark / light switch of native controls |
 | `wincapture.py` | Windows | `PrintWindow`, popup menus, WebView2 capture (documentation screenshots) |
+| `winenv.py` | Windows | the user environment: `Path` in `HKCU\Environment` (`winreg`, written as `REG_EXPAND_SZ`) and the `WM_SETTINGCHANGE` broadcast |
 | `winquiet.py` | Windows | windows without a taskbar button (quiet GUI tests only) |
 | `posixfs.py` | Linux, macOS | network file system detection (`drive_type`) |
 | `posixpty.py` | Linux, macOS | pseudo-terminal `termios` / `fcntl` calls |

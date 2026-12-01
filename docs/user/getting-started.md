@@ -21,6 +21,40 @@ Your configuration lives in `%APPDATA%\Untitled3000\` (settings, key bindings, t
 sessions and plugins in the same data folder (**Help: Open Data Folder**). Linux and macOS
 use their own folders ([Installing and updating](install.md)).
 
+### From a terminal: `u3k`
+
+`u3k` opens files and folders from any terminal (PowerShell, cmd, bash, zsh), like VS Code's
+`code`:
+
+```
+u3k .                     # the current folder as the project
+u3k notes.md src/app.py   # files (relative paths: from the terminal's folder)
+u3k ~/projects/site       # a folder
+u3k                       # just the editor (with the last project)
+```
+
+Each call starts a new editor window and returns to the prompt at once.
+
+- **Windows installer**: the setup's task *Add the "u3k" command to PATH* (on by default)
+  puts `u3k.cmd` into `%LOCALAPPDATA%\Programs\Untitled 3000\bin` and that folder on your
+  user PATH. Untick it when you run a later setup, or uninstall, to remove it.
+- **Portable zip, Linux (AppImage), macOS, a source checkout**: run **Application: Install
+  'u3k' Command in PATH** from the command palette.
+  - Windows: `u3k.cmd` goes into `%LOCALAPPDATA%\Untitled3000\bin`, which is added to your
+    user PATH.
+  - Linux / macOS: `~/.local/bin/u3k`; it starts the AppImage, the app, or — from source —
+    this checkout's Python with `-m untitled3000`. If that folder is not on your PATH, the
+    editor says so: add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` / `~/.zshrc`.
+  - Run it again after moving the AppImage or the portable folder.
+  - **Application: Uninstall 'u3k' Command from PATH** removes what it added, nothing else.
+  - From source there is also the project's own script: `uv tool install .` installs `u3k`
+    (and `untitled3000`) — that one keeps the terminal busy until the editor closes.
+
+Open a **new** terminal afterwards: running ones keep their old PATH. The editor never
+replaces a `u3k` that something else put there. On Windows, `u3k .` cannot open the current
+folder when it is a network share or a WSL folder (`\\wsl.localhost\…`): `u3k.cmd` runs in
+cmd.exe, which has no such current folder — give the full path instead.
+
 ## The window
 
 ```

@@ -8,6 +8,17 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **`u3k` terminal command**: `u3k .`, `u3k file.py`, `u3k some/folder` open files and
+  folders in a new editor window from PowerShell, cmd, bash or zsh (relative paths from the
+  terminal's folder; the prompt returns at once). The Windows installer has a new task
+  *Add the "u3k" command to PATH* (on by default: `{app}\bin\u3k.cmd`, `{app}\bin` on the
+  user PATH, removed on uninstall). For the portable zip, the AppImage, macOS and source
+  runs, the new commands `app.install_shell_command` (**Application: Install 'u3k' Command
+  in PATH**) and `app.uninstall_shell_command` (**Application: Uninstall 'u3k' Command from
+  PATH**) write / remove the launcher (`%LOCALAPPDATA%\Untitled3000\bin` on the user PATH,
+  or `~/.local/bin/u3k`). The Python package also installs a `u3k` script.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added
