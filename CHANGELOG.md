@@ -50,6 +50,9 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- **Claude Code integration**: the diff Claude proposes (`openDiff`) is computed off the
+  window's thread (a 50 000-line file froze the window for 1.4 s), and `getDiagnostics`
+  looks the open tabs up once instead of once per file with diagnostics.
 - A terminal flooded with output (`yes`, `cat` of a big file) no longer slows the
   window down more and more: each paint step copied all the output still waiting
   (100 MB queued: 31 ms per step, now 0.3 ms).

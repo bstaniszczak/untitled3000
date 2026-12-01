@@ -266,6 +266,9 @@ class EditorTools:
         if uri:
             wanted = path_key(call.host_path(str(uri)))
         files: list[dict[str, Any]] = []
+        by_path = {  # one pass over the tabs, not one per diagnosed file (W-28)
+            path_key(v.buffer.path): v for v in self.views(bridge) if v.buffer.path
+        }
         for u in store.uris() if store is not None else []:
             if not is_file_uri(u):
                 continue
@@ -277,7 +280,7 @@ class EditorTools:
             except PathNotMappable:
                 continue
             assert store is not None
-            view = self.find_view(bridge, host)
+            view = by_path.get(path_key(normalize_path(host)))
             items = [_diagnostic(d, view) for d in store.get(u)]
             if items:
                 files.append({"uri": P.file_uri(target), "diagnostics": items})

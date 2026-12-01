@@ -188,17 +188,19 @@ class DiffController:
             fallback_encoding=str(settings.get("files.fallback_encoding", "system")),
         )
 
-        def read() -> tuple[str, bool]:
+        def read() -> tuple[str, bool, tuple[str, int, int]]:
             try:
-                return reader().text, False
+                old, is_new = reader().text, False
             except FileNotFoundError:
-                return "", True
+                old, is_new = "", True
+            # difflib of a big file takes seconds: off the GUI thread (W-28)
+            return old, is_new, unified(old, new_text, new_path.name, is_new=is_new)
 
-        async def work() -> tuple[str, bool]:
+        async def work() -> tuple[str, bool, tuple[str, int, int]]:
             return await asyncio.get_running_loop().run_in_executor(None, read)
 
-        def loaded(result: tuple[str, bool]) -> None:
-            old_text, is_new = result
+        def loaded(result: tuple[str, bool, tuple[str, int, int]]) -> None:
+            old_text, is_new, diffed = result
             s = DiffSession(
                 bridge,
                 call.client.id,
@@ -210,9 +212,7 @@ class DiffController:
                 is_new,
                 reply,
             )
-            s.diff_text, s.added, s.removed = unified(
-                old_text, new_text, new_path.name, is_new=is_new
-            )
+            s.diff_text, s.added, s.removed = diffed
             if self.service.bridge_of(bridge.project_root) is not bridge:
                 reply(P.ToolError("the bridge was stopped"))
                 return
