@@ -77,8 +77,8 @@ minor versions may still change settings, commands and the plugin API.
   matches keeps a limit.
 - **Undo and Redo of an edit at many places are fast.** Bringing back the carets after
   undoing Replace All took seconds for a few thousand replacements (10 000: about 10 s,
-  100 000: minutes with a frozen window); this part now takes milliseconds. An edit at more than 1000
-  places undoes to a single caret instead of a selection at every place.
+  100 000: minutes with a frozen window); this part now takes milliseconds. An edit at
+  more than 1000 places undoes to a single caret instead of a selection at every place.
 - **Find in Files on minified files.** A long line with many matches and one non-ASCII
   character (a minified script) took seconds to minutes to process (400 kB with 133 000
   matches: 45 s), and meanwhile language servers, git and the other background work
@@ -93,6 +93,12 @@ minor versions may still change settings, commands and the plugin API.
 - **Find in Files results appear faster**: a batch of 1000 result lines took 50-90 ms of
   the window's time (a few calls per line and match), now about 8 ms; a match outside the
   shown part of a very long line no longer highlights text on the following lines.
+- **A runaway regular expression no longer freezes the editor.** The find panel ran
+  patterns in Python's `re`, which cannot be interrupted: `(a+)+$` on a line of 26 `a`s
+  froze the window for 6 s, a few more characters for good, with unsaved work at risk.
+  Patterns now run in the `regex` engine (same syntax and behaviour) with a time limit per
+  search step and stop with *regular expression took too long*. New dependency: `regex`
+  (Apache-2.0 AND CNRI-Python).
 
 ## [0.5.0] - 2026-12-01
 

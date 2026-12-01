@@ -60,6 +60,9 @@ multi-line selection turns on *in selection*). **Ctrl+H** opens it with the repl
 - **Replace** replaces the current match and moves to the next; **Replace All** replaces
   every match (in the selection if *in selection* is on) as **one undo step**.
 - In regex mode the replacement can use groups: `\1`, `\g<name>`, or `$1`, `${name}`.
+- Regular expressions use Python's syntax. A pattern that would search practically forever
+  (catastrophic backtracking, like `(a|aa)+$` on a long run of `a`s) stops after about a
+  second with *regular expression took too long* instead of freezing the editor.
 - **Ctrl+F3** / **Ctrl+Shift+F3** — find the next/previous occurrence of the word under the
   caret (whole word, case-sensitive) without opening the panel.
 - **Escape** in the panel closes it and returns to the editor.

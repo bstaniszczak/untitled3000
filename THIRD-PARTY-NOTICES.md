@@ -29,6 +29,7 @@ frozen into the installers.
 | Send2Trash | 2.2.0 | BSD-3-Clause | https://github.com/arsenetar/send2trash |
 | pywinpty (Windows only; bundles `conpty.dll` / `OpenConsole.exe` from Microsoft's Windows Terminal, MIT, and winpty, MIT) | 3.1.2 | MIT | https://github.com/andfoy/pywinpty |
 | websockets (the Claude Code bridge's WebSocket server) | 17.4 | BSD-3-Clause | https://github.com/python-websockets/websockets |
+| regex (the find panel's search engine: Python's `re` syntax with a timeout) | 2026.11.30 | Apache-2.0 AND CNRI-Python | https://github.com/mrabarnett/mrab-regex |
 
 ## Shipped inside the editor
 

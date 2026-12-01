@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from untitled3000.core.find import (
     MAX_MATCHES,
     FindError,
     FindQuery,
+    FindTimeout,
     expand_replacement,
     find_all,
     next_match,
@@ -99,3 +102,40 @@ def test_replace_all_has_no_match_limit() -> None:
     assert len(replace_all(text, FindQuery(","), ";")) == 250_000
     assert len(find_all(text, FindQuery(","))) == MAX_MATCHES  # highlighting keeps its cap
     assert len(find_all(text, FindQuery(","), limit=None)) == 250_000
+
+
+# -- time budget (W-7) ------------------------------------------------------------------------
+def rx(pattern: str) -> FindQuery:
+    return FindQuery(pattern, regex=True, case_sensitive=True)
+
+
+def test_pathological_regex_gives_up_instead_of_hanging() -> None:
+    t0 = time.monotonic()
+    with pytest.raises(FindTimeout):
+        find_all("a" * 60 + "b", rx("(a|aa)+$"), timeout=0.2)
+    with pytest.raises(FindTimeout):
+        replace_all("a" * 60 + "b", rx("(a|aa)+$"), "", timeout=0.2)
+    assert time.monotonic() - t0 < 3.0
+
+
+def test_deadline_bounds_the_whole_search() -> None:
+    with pytest.raises(FindTimeout):
+        find_all("x" * 100, FindQuery("x"), deadline=time.monotonic() - 1)
+
+
+def test_many_quick_matches_are_not_a_timeout() -> None:
+    # each step's timeout starts again after a chunk: a long run of cheap matches is fine
+    text = "ab " * 300_000
+    ms = find_all(text, rx(r"\w+"), limit=None, timeout=0.5)
+    assert len(ms) == 300_000
+    assert ms[-1].end == len(text) - 1
+
+
+def test_chunk_restart_keeps_empty_match_semantics(monkeypatch: pytest.MonkeyPatch) -> None:
+    import untitled3000.core.find as find_mod
+
+    text = "ab\n\ncd x\n" * 50
+    q = rx(r"\b|^$|x*")
+    full = spans(find_all(text, q, limit=None))
+    monkeypatch.setattr(find_mod, "_CHUNK", 3)
+    assert spans(find_all(text, q, limit=None)) == full
