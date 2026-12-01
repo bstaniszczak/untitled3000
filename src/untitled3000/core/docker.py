@@ -584,16 +584,21 @@ def default_compose_files(
     the caller passes these first: ``COMPOSE_FILE`` (environment, else the project's
     ``.env``; separated by ``COMPOSE_PATH_SEPARATOR``, default ``;`` on Windows and ``:``
     elsewhere — ``separator`` overrides it) wins; else the first of :data:`COMPOSE_FILES`
-    plus its ``*.override.*`` file when one exists. Empty when there is no compose file."""
+    plus its ``*.override.*`` file when one exists. Empty when there is no compose file.
+
+    A project inside WSL (a ``wsl.localhost`` path): the CLI runs in the distribution, so
+    the editor's own (Windows) environment does not apply — only the project's ``.env`` —
+    and the default separator is ``:``."""
     base = Path(root)
-    environ = os.environ if env is None else env
+    in_wsl = wsl_parts(root) is not None
+    environ = ({} if in_wsl else os.environ) if env is None else env
     listed = environ.get("COMPOSE_FILE") or _dotenv_value(base, "COMPOSE_FILE")
     if listed:
         sep = (
             separator
             or environ.get("COMPOSE_PATH_SEPARATOR")
             or _dotenv_value(base, "COMPOSE_PATH_SEPARATOR")
-            or (";" if os.name == "nt" else ":")
+            or (";" if os.name == "nt" and not in_wsl else ":")
         )
         return [f for f in (p.strip() for p in listed.split(sep)) if f]
     found = find_compose_file(base)

@@ -241,6 +241,10 @@ minor versions may still change settings, commands and the plugin API.
   shown. The session now stays with the project it was started in.
 - **launch.json: `${env:NAME}` ignores the case of the name on Windows**, like Windows
   does: `${env:Path}` was empty.
+- **Docker in WSL projects: the compose files are chosen as inside WSL.** A `COMPOSE_FILE`
+  set in Windows was applied to a project inside WSL, and a list in its `.env` was split on
+  `;`; now only the project's `.env` counts there, split on `:` (as the docker CLI in the
+  distribution does).
 
 ## [0.5.0] - 2026-12-01
 

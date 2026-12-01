@@ -222,7 +222,8 @@ sees it. `connect.port` is the **host** port; `docker.port` debugpy's port in th
    - `"service"`: `override_path(cache_root(), root, svc)` ← `override_text(...)`;
      `docker compose -f <base files> -f <override> up -d <svc>`. **Base files**:
      `DockerCli.compose_files` or `core.docker.default_compose_files(root)` — an own `-f`
-     turns compose's discovery off, so `COMPOSE_FILE` (env / `.env`) or `compose.yaml` +
+     turns compose's discovery off, so `COMPOSE_FILE` (env / `.env`; for a WSL project
+     only its `.env`, split on `:`) or `compose.yaml` +
      `compose.override.yaml` are passed explicitly. In WSL the override path is handed over
      as `/mnt/<drive>/…` (`DockerPlace.host_mapper.to_target`).
    - `"run"`: `compose run -d --name u3k-debug-<project>-<svc>-<token> --label … -p
