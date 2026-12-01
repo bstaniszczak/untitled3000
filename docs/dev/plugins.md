@@ -183,7 +183,10 @@ loaded), `new_file(text="", *, title=None, syntax=None, state=None) -> View` (`s
 `quick_panel(items: [QuickItem], on_select, *, placeholder="", on_cancel=None)`,
 `web_dialog(entry, *, title, size=(640, 480), data=None) -> WebDialog` (1.2.0,
 [web views](#web-views-api-120)), `groups() -> [TabGroup]`, `active_group() -> int`,
-`focus_group(target) -> bool` (1.2.0, [tab groups](#tab-groups-api-120)).
+`focus_group(target) -> bool` (1.2.0, [tab groups](#tab-groups-api-120)),
+`save_file_dialog(*, title="Save As", default_path=None, filters=None) -> Pending[Path |
+None]`, `open_file_dialog(*, title="Open", default_path=None, filters=None,
+multiple=False) -> Pending[Path | list[Path] | None]` (1.3.0, [file dialogs](#file-dialogs)).
 
 **`View`** — `id`, `path`, `syntax`, `is_dirty`, `is_alive`; `text()`,
 `substr(region)`, `length()`, `line_count()`, `line_of(pos)`, `line_region(line)`;
@@ -1009,6 +1012,35 @@ def remember(conn: dict) -> None:
 - Settings are for what the user chooses and may edit by hand; keep other data in
   [storage](#storage), passwords in [secrets](#secrets-api-120). Declare your keys in
   `contributes.settings` so the settings check knows them.
+
+#### File dialogs
+
+`window.save_file_dialog(*, title="Save As", default_path=None, filters=None)` and
+`window.open_file_dialog(*, title="Open", default_path=None, filters=None, multiple=False)`
+show the system's Save / Open dialog over `window` and return a `Pending` at once — the
+dialog opens after your code has returned to the editor, never inside your call:
+
+```python
+@ctx.command("cad.export_step", title="CAD: Export STEP…")
+def export_step(c: api.CommandContext) -> None:
+    assert c.window is not None
+    pending = c.window.save_file_dialog(
+        title="Export STEP", default_path="out/model.step",
+        filters=[("STEP", "*.step;*.stp"), ("All files", "*")],
+    )
+    pending.then(lambda path: path and backend.notify("export", {"path": backend.remote_path(path)}))
+```
+
+- The result: a `Path`, a `list[Path]` with `multiple=True`, or `None` (cancelled, or your
+  plugin stopped). The save dialog asks before replacing a file; writing it is up to you.
+- `default_path`: a file (its folder opens, its name is filled in) or a folder; relative to
+  the window's project folder (else the home folder) — also the start without one. In a
+  project inside WSL a Linux path (`/home/me/out`) is the distribution's.
+- `filters`: `(label, pattern)` pairs (`api.FileFilter`), a pattern `"*.a;*.b"` or a list;
+  the first is selected; none = every file. A save name typed without an extension gets
+  the chosen filter's when it has a single `*.<ext>` pattern.
+- Modal to the window — or to a plugin dialog open over it. Bad arguments raise
+  `TypeError` / `ValueError` at once.
 
 ## Imports (v1)
 

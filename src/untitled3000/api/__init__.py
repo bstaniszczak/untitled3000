@@ -70,7 +70,7 @@ from untitled3000.core.disposable import Disposable
 from .groups import GroupDirection, TabGroup
 
 # -- API 1.3: host services
-from .host import Pending, SettingScope
+from .host import FileFilter, Pending, SettingScope
 
 # -- API 1.2: previews
 from .previews import (
@@ -113,6 +113,7 @@ __all__ = [
     "Event",
     "EventName",
     "Events",
+    "FileFilter",
     "GroupDirection",
     "HighlightStyle",
     "Hover",
@@ -628,6 +629,45 @@ class Window(abc.ABC):
           before: ``Ctrl-W p``).
         * A bad direction raises ``ValueError``, a target of another type ``TypeError``.
         * The active group itself: True (the focus goes into its tab)."""
+
+    # -- API 1.3: file dialogs
+    @abc.abstractmethod
+    def save_file_dialog(
+        self,
+        *,
+        title: str = "Save As",
+        default_path: str | Path | None = None,
+        filters: Sequence[FileFilter] | None = None,
+    ) -> Pending[Path | None]:
+        """Ask the user where to save a file — the system's **Save** dialog over this window
+        — and return at once; the result is a :class:`Pending`: the chosen path, or None
+        when the user cancelled (or the plugin stopped). The dialog asks before replacing
+        an existing file; nothing is written — that is up to you. Added in API 1.3.0.
+
+        * ``default_path``: where it starts — a file (its folder opens with its name filled
+          in) or a folder; relative to the window's project folder (else the home folder),
+          which is also the start without one. In a project inside WSL a Linux path
+          (``/home/me/out.step``) is that distribution's.
+        * ``filters``: ``[("STEP", "*.step;*.stp"), ("All files", "*")]`` (:data:`FileFilter`;
+          the first is chosen; none = every file). A name typed without an extension gets
+          the chosen filter's when it has a single ``*.<ext>`` pattern.
+        * The dialog opens once your code has returned to the editor (never inside your
+          call), modal to this window — or to a plugin dialog open over it.
+        * Bad arguments raise ``TypeError`` / ``ValueError`` at once."""
+
+    @abc.abstractmethod
+    def open_file_dialog(
+        self,
+        *,
+        title: str = "Open",
+        default_path: str | Path | None = None,
+        filters: Sequence[FileFilter] | None = None,
+        multiple: bool = False,
+    ) -> Pending[Path | list[Path] | None]:
+        """Ask the user for an existing file — the system's **Open** dialog — like
+        :meth:`save_file_dialog`. The result: the path, a list of paths with
+        ``multiple=True`` (one or more), or None when the user cancelled. Added in API
+        1.3.0."""
 
 
 class Commands(abc.ABC):

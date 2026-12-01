@@ -425,6 +425,40 @@ class WxWindow(api.Window):
             raise ValueError(f"unknown direction {target!r} (one of {', '.join(DIRECTIONS)})")
         return focus_group(self.frame, target)
 
+    # -- API 1.3: file dialogs
+    def save_file_dialog(
+        self,
+        *,
+        title: str = "Save As",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+    ) -> api.Pending[Path | None]:
+        from untitled3000.ui.plugins.host_services import file_dialog
+
+        return file_dialog(
+            self._rt, self.frame, "save", title=title, default_path=default_path, filters=filters
+        )
+
+    def open_file_dialog(
+        self,
+        *,
+        title: str = "Open",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+        multiple: bool = False,
+    ) -> api.Pending[Path | list[Path] | None]:
+        from untitled3000.ui.plugins.host_services import file_dialog
+
+        return file_dialog(
+            self._rt,
+            self.frame,
+            "open",
+            title=title,
+            default_path=default_path,
+            filters=filters,
+            multiple=multiple,
+        )
+
 
 # -- the rest of the context -----------------------------------------------------------------
 class _Commands(api.Commands):

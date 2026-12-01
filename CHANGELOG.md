@@ -30,6 +30,14 @@ minor versions may still change settings, commands and the plugin API.
     `scope="project"` without a project, a value over 256 KB), `TypeError` (not JSON data);
     later: the `Pending` fails (`JsoncError`: the file is broken; `OSError`).
     `SettingScope = Literal["user", "project"]`.
+  - `Window.save_file_dialog(*, title: str = "Save As", default_path: str | Path | None =
+    None, filters: Sequence[FileFilter] | None = None) -> Pending[Path | None]` and
+    `Window.open_file_dialog(*, title: str = "Open", default_path=None, filters=None,
+    multiple: bool = False) -> Pending[Path | list[Path] | None]` — the native dialog,
+    opened after the call returned, modal to the window (or a plugin dialog over it);
+    `default_path` relative to the project folder (a Linux path in a WSL project is the
+    distribution's); `FileFilter = tuple[str, str | Sequence[str]]` (`("STEP",
+    "*.step;*.stp")`); None = cancelled.
   - `Pending[T]` (abstract): `done`, `result()`, `then(fn, on_error=None)` (GUI thread;
     never after the plugin stopped), `future() -> concurrent.futures.Future[T]`,
     awaitable.

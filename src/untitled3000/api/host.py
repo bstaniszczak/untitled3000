@@ -2,7 +2,9 @@
 :mod:`untitled3000.api`; author guide: ``docs/dev/plugins.md``, "Host services (API
 1.3.0)".
 
-Where they are used: :meth:`~untitled3000.api.Settings.set` / ``unset`` return a :class:`Pending`.
+Where they are used: :meth:`~untitled3000.api.Settings.set` / ``unset`` and the file dialogs
+(:meth:`~untitled3000.api.Window.save_file_dialog`, ``open_file_dialog``) return a
+:class:`Pending`.
 
 This module is part of the plugin API contract (it imports only the standard library).
 """
@@ -11,18 +13,22 @@ from __future__ import annotations
 
 import abc
 import concurrent.futures
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from typing import Any, Literal
 
-__all__ = ["Pending", "SettingScope"]
+__all__ = ["FileFilter", "Pending", "SettingScope"]
 
 type SettingScope = Literal["user", "project"]
 """Where :meth:`~untitled3000.api.Settings.set` writes: the user settings file or the
 active project's ``.untitled/project.json`` (its ``"settings"`` object)."""
 
+type FileFilter = tuple[str, str | Sequence[str]]
+"""A file dialog filter: ``(label, pattern)`` — ``("STEP", "*.step;*.stp")`` or
+``("Images", ["*.png", "*.jpg"])``; ``("All files", "*")`` matches everything."""
+
 
 class Pending[T](abc.ABC):
-    """A result that arrives later — a setting written to disk.
+    """A result that arrives later — a file the user picks, a setting written to disk.
     Added in API 1.3.0.
 
     The call that returns it never waits: the work goes on in the background or in a

@@ -1,5 +1,6 @@
 """Host services of Plugin API 1.3.0, GUI side: :class:`PendingResult` (``api.Pending``),
-``ctx.settings.set`` / ``unset`` (:func:`write_setting`).
+``ctx.settings.set`` / ``unset`` (:func:`write_setting`) and the native file dialogs
+(:func:`file_dialog`).
 
 * **Settings**: checked at once (``core.plugin_host``), written in the background
   (``services/settings_writer``), then the layer read back in the same worker is applied on
@@ -7,20 +8,29 @@
   (every window showing it, and the features with their own section of ``project.json``)
   plus directly when it is the loaded project layer — so :meth:`api.Settings.get` sees the
   value when the :class:`PendingResult` is done.
+* **File dialogs**: the arguments are checked at once; whether ``default_path`` is a folder
+  is asked in a worker (a ``\\wsl.localhost`` path may wake WSL); the dialog opens from the
+  dispatcher, never inside the plugin's call (``ui/dialogs.ask_file_paths``, modal to the
+  window or to a plugin dialog open over it).
 """
 
 from __future__ import annotations
 
 import concurrent.futures
-from collections.abc import Callable
+import os
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
+
+import wx
 
 from untitled3000 import api
 from untitled3000.core import plugin_host as rules
+from untitled3000.core.async_bridge import run_async
 from untitled3000.core.paths import path_key
 
 if TYPE_CHECKING:
+    from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.wx_api import PluginRuntime
 
 
@@ -146,3 +156,105 @@ def write_setting(
 
     fut.add_done_callback(done)
     return pending
+
+
+# == file dialogs ===============================================================================
+type DialogMode = Literal["save", "open"]
+
+
+def _check_str(what: str, value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{what} must be a str, not {type(value).__name__}")
+    return value
+
+
+def file_dialog(
+    rt: PluginRuntime,
+    frame: MainFrame,
+    mode: DialogMode,
+    *,
+    title: Any,
+    default_path: Any,
+    filters: Any,
+    multiple: Any = False,
+) -> PendingResult[Any]:
+    """``window.save_file_dialog`` / ``open_file_dialog``."""
+    from untitled3000.ui import dialogs
+
+    if rt.stopped:
+        raise RuntimeError("the plugin has stopped")
+    _check_str("title", title)
+    if default_path is not None and not isinstance(default_path, str | os.PathLike):
+        raise TypeError(f"default_path must be a str or a Path, not {type(default_path).__name__}")
+    if not isinstance(multiple, bool):
+        raise TypeError(f"multiple must be a bool, not {type(multiple).__name__}")
+    checked = rules.check_filters(filters)  # TypeError / ValueError
+    wildcard = rules.file_wildcard(checked)
+    root = frame.project_root
+    target = rules.dialog_target(
+        os.fspath(default_path) if default_path is not None else None,
+        str(root) if root is not None else None,
+        home=str(Path.home()),
+        windows=os.name == "nt",
+    )
+    pending: PendingResult[Any] = PendingResult(rt, f"{mode}_file_dialog")
+    app = rt.host.app
+
+    def show(is_dir: bool) -> None:
+        if rt.stopped or not frame:
+            pending.set_result(None)
+            return
+        folder, name = rules.split_target(target, is_dir=is_dir, windows=os.name == "nt")
+        parent = dialog_parent(frame)
+        try:
+            got = dialogs.ask_file_paths(
+                parent,
+                title=title,
+                mode=mode,
+                folder=folder,
+                name=name,
+                wildcard=wildcard,
+                multiple=multiple and mode == "open",
+            )
+        except Exception as e:
+            pending.set_exception(e)
+            return
+        pending.set_result(_result(got, mode, multiple, checked))
+
+    async def look() -> bool:
+        import asyncio
+
+        return await asyncio.get_running_loop().run_in_executor(None, os.path.isdir, target)
+
+    run_async(app.runtime, app.dispatcher, look(), on_done=show, on_error=lambda _e: show(False))
+    return pending
+
+
+def _result(
+    got: tuple[list[str], int] | None,
+    mode: DialogMode,
+    multiple: bool,
+    filters: Sequence[tuple[str, Sequence[str]]],
+) -> Any:
+    if not got or not got[0]:
+        return None
+    paths, index = got
+    if mode == "save":
+        globs = filters[index][1] if 0 <= index < len(filters) else ()
+        return Path(rules.with_extension(paths[0], globs))
+    if multiple:
+        return [Path(p) for p in paths]
+    return Path(paths[0])
+
+
+def dialog_parent(frame: MainFrame) -> wx.Window:
+    """The window a dialog of ``frame`` belongs to: a plugin dialog open over it (its other
+    windows are disabled then), else the frame."""
+    active = wx.GetActiveWindow()
+    if isinstance(active, wx.Dialog) and active.IsShown():
+        top = active.GetParent()
+        while top is not None and top is not frame:
+            top = top.GetParent()
+        if top is frame:
+            return active
+    return frame
