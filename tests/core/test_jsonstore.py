@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,7 @@ from untitled3000.core import jsonstore
 from untitled3000.core.jsonstore import (
     atomic_write_bytes,
     atomic_write_json,
+    atomic_write_text,
     load_json,
     remove_stale_temp_files,
 )
@@ -77,3 +80,31 @@ def test_remove_stale_temp_files(tmp_path: Path) -> None:
     assert remove_stale_temp_files(tmp_path) == 1
     assert [p.name for p in tmp_path.iterdir()] == ["keep.json"]
     assert remove_stale_temp_files(tmp_path / "missing") == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_app_state_is_private_user_files_keep_their_mode(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    atomic_write_json(state, {"a": 1})
+    assert stat.S_IMODE(state.stat().st_mode) == 0o600
+    user = tmp_path / "settings.jsonc"
+    user.write_text("{}", encoding="utf-8")
+    user.chmod(0o644)
+    atomic_write_text(user, '{"a": 1}', user_file=True)
+    assert stat.S_IMODE(user.stat().st_mode) == 0o644
+
+
+def test_user_file_symlink_stays_a_link(tmp_path: Path) -> None:
+    real = tmp_path / "real.jsonc"
+    real.write_text("{}", encoding="utf-8")
+    link = tmp_path / "settings.jsonc"
+    try:
+        link.symlink_to(real)
+    except OSError as e:  # Windows without Developer Mode
+        pytest.skip(f"cannot create symlinks here: {e}")
+    atomic_write_text(link, '{"a": 1}', user_file=True)
+    assert link.is_symlink()
+    assert real.read_text(encoding="utf-8") == '{"a": 1}'
+    atomic_write_text(link, '{"b": 2}')  # app state: the link is replaced
+    assert not link.is_symlink()
+    assert real.read_text(encoding="utf-8") == '{"a": 1}'

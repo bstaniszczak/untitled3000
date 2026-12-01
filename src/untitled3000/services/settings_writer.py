@@ -45,7 +45,7 @@ def write_setting(
         return False
     if not text.strip() and not new.endswith("\n"):
         new += "\n"
-    atomic_write_bytes(file, new.encode("utf-8"))
+    atomic_write_bytes(file, new.encode("utf-8"), user_file=True)  # may be a dotfiles link
     return True
 
 

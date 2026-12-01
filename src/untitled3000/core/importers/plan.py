@@ -511,7 +511,7 @@ def apply_plan(plan: ImportPlan, *, now: datetime | None = None) -> ApplyResult:
             bak.write_bytes(ch.path.read_bytes())
             result.backups.append(bak)
         ch.path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(ch.path, ch.after)
+        atomic_write_text(ch.path, ch.after, user_file=True)  # a link stays a link
         result.written.append(ch.path)
     return result
 
