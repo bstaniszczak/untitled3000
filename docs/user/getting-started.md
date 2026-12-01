@@ -108,6 +108,9 @@ Every pane can be docked elsewhere, floated or hidden (see *Panes* below).
   the folder or a locked file refuses the rename is the file written directly. A save that
   fails for any other reason (disk full, I/O error) shows the error and leaves the file on
   disk as it was.
+- Saving a tab again while its previous save is still running (a slow share, a large file)
+  waits for it, then writes the newest text, so the file always ends up with your latest
+  version.
 - A tab with unsaved changes shows **●**. Closing it (or the window) asks to save.
 - Plugins can format a file as it is saved (e.g. black, isort) — in one undo step, and the
   file is saved even when a formatter fails or is slow

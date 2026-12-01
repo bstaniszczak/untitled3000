@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextlib
 import difflib
 import functools
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -91,6 +94,20 @@ REVIEW_SEPARATOR = "  ·  "  # between the git branch and the pull / merge reque
 
 # a polite status notice waits this long after another message before replacing it
 POLITE_WAIT_S = 3.0
+# a save while closing waits at most this long for a background save of the same tab
+WRITE_WAIT_S = 30.0
+
+
+@dataclass(eq=False, slots=True)
+class _WriteSlot:
+    """A background write of one buffer (D-19: one at a time per buffer). A save asked for
+    meanwhile is ``queued`` (the newest one wins) and runs with the text of that moment
+    when this one ends; ``stale``: a sync save (closing) wrote after it, its result is
+    not applied."""
+
+    future: concurrent.futures.Future[Any] | None = None
+    queued: tuple[Path, str] | None = None  # (target, note)
+    stale: bool = False
 
 
 def _stat_only(path: Path) -> LoadedText:
@@ -113,6 +130,7 @@ class MainFrame(wx.Frame):
         self._status_action: tuple[str, Callable[[], object]] | None = None  # clickable message
         self._closing = False
         self._save_runs: dict[int, SaveRun] = {}  # buffer id -> save participants running
+        self._writes: dict[int, _WriteSlot] = {}  # buffer id -> its background write
         self._close_deadline: float | None = None  # time.monotonic(): saves while closing
         self._bulk = False  # True while adding/removing many tabs at once
         self._preview_view: EditorView | None = None  # Goto Anything preview tab
@@ -1349,7 +1367,23 @@ class MainFrame(wx.Frame):
     def _write_view(
         self, view: EditorView, target: Path, *, sync: bool = False, note: str = ""
     ) -> bool:
-        """Write the view's current text to ``target`` (the second half of :meth:`save_view`)."""
+        """Write the view's current text to ``target`` (the second half of :meth:`save_view`).
+
+        One write per buffer at a time: a save while one is in flight is queued and written
+        (with the text of that moment) when it ends, so writes land in order and a slower
+        older write never replaces newer text on disk. A ``sync`` save waits for it first."""
+        bid = view.buffer.id
+        busy = self._writes.get(bid)
+        if busy is not None:
+            if not sync:
+                busy.queued = (target, note)
+                self.set_status_message(f"Saving {target.name}…", timeout=0)
+                return True
+            if busy.future is not None:  # closing: the GUI waits for this save anyway
+                with contextlib.suppress(Exception):
+                    busy.future.result(timeout=WRITE_WAIT_S)
+            busy.stale, busy.queued = True, None
+            del self._writes[bid]
         text = view.get_text()
         snapshot = view.change_counter
         fmt = view.buffer.fmt
@@ -1357,8 +1391,19 @@ class MainFrame(wx.Frame):
         watcher = self.app.watcher
         old_path = view.buffer.path
         watcher.begin_write(target)  # our own write must not look like an external change
+        slot = _WriteSlot()
+
+        def end_slot() -> tuple[Path, str] | None:
+            """This write is over: free the buffer's slot; the save queued meanwhile."""
+            if self._writes.get(bid) is slot:
+                del self._writes[bid]
+            return slot.queued
 
         def finished(st: Any) -> None:
+            queued = end_slot()
+            if slot.stale:  # a sync save wrote after this one: its state is the newer one
+                watcher.cancel_write(target)
+                return
             watcher.expect_write(target, st.st_mtime_ns, st.st_size)
             if not view:
                 return
@@ -1392,9 +1437,14 @@ class MainFrame(wx.Frame):
             self.git.saved(view)
             self.debug.saved(view, old_path)
             self.app.on_file_saved(target)
+            if queued is not None:  # saved again while this write ran: the newest text
+                self._write_view(view, queued[0], note=queued[1])
 
         def failed(exc: BaseException) -> None:
+            queued = end_slot()
             watcher.cancel_write(target)
+            if slot.stale:
+                return
             if isinstance(exc, UnicodeEncodeError):
                 self.show_error(
                     f"Cannot save {target.name} as {fmt.encoding_label}: "
@@ -1402,6 +1452,8 @@ class MainFrame(wx.Frame):
                 )
             else:
                 self.show_error(f"Cannot save {target}: {exc}")
+            if queued is not None and view:
+                self._write_view(view, queued[0], note=queued[1])
 
         if sync:
             try:
@@ -1417,7 +1469,10 @@ class MainFrame(wx.Frame):
                 None, functools.partial(write_text_file, target, text, fmt, atomic=atomic)
             )
 
-        run_async(self.app.runtime, self.app.dispatcher, write(), on_done=finished, on_error=failed)
+        self._writes[bid] = slot
+        slot.future = run_async(
+            self.app.runtime, self.app.dispatcher, write(), on_done=finished, on_error=failed
+        )
         return True
 
     def _apply_save_edits(self, view: EditorView) -> None:

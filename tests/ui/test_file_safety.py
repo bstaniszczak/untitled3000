@@ -80,3 +80,62 @@ def test_typing_during_a_silent_reload_goes_to_the_conflict_bar(
     assert view.page.conflict_bar.IsShown()
     view.page.conflict_bar.on_reload()  # the user decides
     assert pump(lambda: view.GetText() == "disk v2 from git pull\n")
+
+
+# -- D-19: overlapping saves of one tab ------------------------------------------------------
+def _gated_writes(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], threading.Event]:
+    """main_frame.write_text_file recording each text; the first write waits for the gate."""
+    from untitled3000.ui import main_frame
+
+    started: list[str] = []
+    gate = threading.Event()
+    real = main_frame.write_text_file
+
+    def slow(path: Path, text: str, fmt: Any, **kwargs: Any) -> Any:
+        started.append(text)
+        if len(started) == 1:
+            gate.wait(10)
+        return real(path, text, fmt, **kwargs)
+
+    monkeypatch.setattr(main_frame, "write_text_file", slow)
+    return started, gate
+
+
+def test_overlapping_saves_of_one_tab_write_in_order(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = tmp_path / "s.txt"
+    p.write_bytes(b"v0\n")
+    view = _open(u3k, p)
+    started, gate = _gated_writes(monkeypatch)
+    view.SetText("v1\n")
+    assert u3k.save_view(view)
+    assert pump(lambda: len(started) == 1)
+    view.SetText("v2\n")
+    assert u3k.save_view(view)
+    pump(lambda: False, timeout=0.3)
+    assert started == ["v1\n"]  # the second save waits for the first one
+    gate.set()
+    assert pump(lambda: started == ["v1\n", "v2\n"] and not view.dirty, timeout=5)
+    assert p.read_bytes() == b"v2\n"
+    pump(lambda: False, timeout=0.6)  # the watcher must not see our own writes as a change
+    assert not view.buffer.conflict and view.GetText() == "v2\n"
+
+
+def test_closing_save_waits_for_a_background_save(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = tmp_path / "s.txt"
+    p.write_bytes(b"v0\n")
+    view = _open(u3k, p)
+    started, gate = _gated_writes(monkeypatch)
+    view.SetText("v1\n")
+    assert u3k.save_view(view)
+    assert pump(lambda: len(started) == 1)
+    view.SetText("v2\n")
+    threading.Timer(0.3, gate.set).start()
+    assert u3k.save_view(view, sync=True)  # as when closing: waits, then writes the newest
+    assert started == ["v1\n", "v2\n"]
+    assert p.read_bytes() == b"v2\n"
+    pump(lambda: False, timeout=0.6)  # the older write's result arrives: not applied
+    assert not view.dirty and not view.buffer.conflict

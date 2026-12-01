@@ -40,6 +40,9 @@ minor versions may still change settings, commands and the plugin API.
 - Text typed right after switching back to the editor (e.g. after a `git pull`) could be
   lost: the automatic reload of an unmodified tab replaced it when the file read finished.
   Now the typed text stays and the "changed on disk" bar offers the new version.
+- Saving a tab again while its previous save was still running (a slow network share, a
+  large file) could leave the older text on disk while the tab showed as saved. Saves of
+  one tab now run one after another and the newest text is written last.
 
 ## [0.5.0] - 2026-12-01
 
