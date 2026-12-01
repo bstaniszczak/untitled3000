@@ -1109,7 +1109,7 @@
       renderReview();
       return;
     }
-    if (!ok) toast(error);
+    if (!ok && !msg.cancelled) toast(error); // cancelled: the user said no to a question
   }
 
   // -- the top bars -----------------------------------------------------------------------------
