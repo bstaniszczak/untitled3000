@@ -94,7 +94,9 @@ traceback and ends its pytest process — on Linux and macOS the GUI tests run o
 per file, so only that file is lost) and `-ra` (every skip with its reason in the log); each
 test step also has its own timeout, a few times its usual length, for a hang outside a
 test. A new
-run on the same branch cancels the older one. Pull requests from first-time contributors
+run on the same branch cancels the older one. A pull request from a branch of this
+repository runs no job of its own (they all show *skipped*): the push of the branch runs
+them, so they do not run twice; a pull request from a fork runs them all. Pull requests from first-time contributors
 run only after a maintainer approves the workflow run in the Actions tab.
 
 ### Benchmarks on CI

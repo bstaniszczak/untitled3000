@@ -1,7 +1,8 @@
 # Tests: the whole suite, GUI tests included, on GitHub-hosted runners.
 #
 # * push of a branch, pull request: lint (ruff, basedpyright), Windows, Linux (Xvfb), and
-#   the benchmarks on Windows (report only, bench/run_ci.py);
+#   the benchmarks on Windows (report only, bench/run_ci.py). A pull request from a branch
+#   of this repository skips them all: the push of that branch already runs them (once);
 # * push of a tag v*: macOS only (slower runners, at most 5 at a time; Windows and Linux
 #   already ran on the tagged commit when it was pushed);
 # * workflow_dispatch: Windows and Linux, plus macOS when asked for.
@@ -54,7 +55,8 @@ defaults:
 jobs:
   lint:
     name: Lint (ruff, basedpyright)
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # (not for a pull request from a branch of this repository: its push runs the same)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) }}
     # Windows: wxPython wheels (Linux would build it from source) and the platform the
     # type checker runs on locally
     runs-on: windows-latest
@@ -83,7 +85,8 @@ jobs:
 
   windows:
     name: Tests (Windows)
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # (not for a pull request from a branch of this repository: its push runs the same)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) }}
     runs-on: windows-latest
     # the logic tests alone take ~9 min on a desktop; the GUI tests come on top
     timeout-minutes: 90
@@ -139,7 +142,8 @@ jobs:
 
   bench:
     name: Benchmarks (Windows, report only)
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # (not for a pull request from a branch of this repository: its push runs the same)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) }}
     runs-on: windows-latest
     timeout-minutes: 45
     # Report only for now: shared runners are noisy and many changes are landing. Over-budget
@@ -177,7 +181,8 @@ jobs:
 
   linux:
     name: Tests (Linux, Xvfb)
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # (not for a pull request from a branch of this repository: its push runs the same)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) }}
     # the release builds' system (release.yml): Ubuntu 22.04, wxPython built from its sdist
     runs-on: ubuntu-22.04
     # a cold cache builds wxPython first (tens of minutes on 4 cores)
