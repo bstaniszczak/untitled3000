@@ -1148,8 +1148,11 @@
     }
     if (info.kind === "viewed") {
       if (!ok) {
-        S.viewed = info.prev;
-        renderViewed();
+        // only undo what this request showed: a newer click or a refresh has the say otherwise
+        if (S.viewed === info.shown) {
+          S.viewed = info.prev;
+          renderViewed();
+        }
         toast(error);
       }
       return;
@@ -1245,7 +1248,7 @@
     var value = prev.value !== "viewed";
     S.viewed = { value: value ? "viewed" : "unviewed", local: prev.local };
     renderViewed();
-    request({ op: "viewed", value: value }, { kind: "viewed", prev: prev });
+    request({ op: "viewed", value: value }, { kind: "viewed", prev: prev, shown: S.viewed });
   }
 
   var VERDICTS = { comment: "Comment", approve: "Approve", request_changes: "Request changes" };
