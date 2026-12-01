@@ -74,6 +74,9 @@ minor versions may still change settings, commands and the plugin API.
   `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
+- **Plugin workers (performance).** `ctx.run_async` of a plain function and the secret-store calls
+  (`ctx.secrets`) run in a pool of their own (8 daemon threads) instead of the editor's default pool,
+  so a plugin function that hangs, or a key-ring prompt that waits, no longer stalls git, LSP or search.
 - **Plugins log (performance).** Lines written off the GUI thread (a plugin's `ctx.log` from a worker,
   a backend's stderr) reach the log tab in batches: one GUI call per burst instead of one per line, and
   the tab no longer reads its whole text back for every entry.

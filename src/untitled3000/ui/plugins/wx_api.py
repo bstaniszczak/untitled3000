@@ -942,7 +942,9 @@ class PluginRuntime(api.PluginContext):
             fn = work
 
             async def in_thread() -> T:
-                return await asyncio.get_running_loop().run_in_executor(None, fn)
+                return await asyncio.get_running_loop().run_in_executor(
+                    app.runtime.plugin_executor, fn
+                )
 
             coro = in_thread()
         else:
