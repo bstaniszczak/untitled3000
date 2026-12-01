@@ -250,6 +250,8 @@ minor versions may still change settings, commands and the plugin API.
 - **A git status with many entries no longer stalls the window.** The file tree's colours
   were worked out from the whole status on the window's thread whenever it changed
   (100 000 untracked or ignored entries: about 0.45 s); this now happens in the background.
+- **Switching branches that change many `.gitignore` files rebuilds the file index once**
+  (after the burst of changes), not once per changed ignore file.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
