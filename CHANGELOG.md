@@ -211,6 +211,9 @@ minor versions may still change settings, commands and the plugin API.
 - **A `keymap.jsonc` that is not UTF-8 or cannot be read no longer stops the editor from
   starting.** It is reported as a keymap error, like a syntax error in the file, and the
   default key bindings stay.
+- **`"settings": []` (or `null`, a string, a number) in `.untitled/project.json`, or a
+  settings file nested hundreds of levels deep, is reported as a settings problem**
+  instead of failing with an internal error while the project opens.
 
 ## [0.5.0] - 2026-12-01
 
