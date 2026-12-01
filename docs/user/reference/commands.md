@@ -379,7 +379,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
-| `sidebar.delete` | Sidebar: Delete… | `Delete` | `path`: str | None = `None` | window | Delete a file or folder (in the tree: Delete) after a confirmation: to the Recycle Bin on local disks; WSL / network locations have none, so they ask again before deleting permanently. Open unmodified tabs close; modified ones ask (Save As / Close / Keep). |
+| `sidebar.delete` | Sidebar: Delete… | `Delete` | `path`: str | None = `None` | window | Delete a file or folder (in the tree: Delete) after a confirmation: to the Recycle Bin on local fixed disks; WSL / network locations and removable drives (USB sticks, memory cards) have none, so they ask again before deleting permanently. Open unmodified tabs close; modified ones ask (Save As / Close / Keep). |
 | `sidebar.find_in_folder` | Sidebar: Find in Folder… |  | `path`: str | None = `None` | window | Open Find in Files searching only this folder (on a file: its folder). |
 | `sidebar.focus` | View: Focus Files Pane |  |  | window | Show the Files pane and move keyboard focus to the file tree. |
 | `sidebar.new_file` | Sidebar: New File… |  | `path`: str | None = `None` | window | Create a file in the folder (on a file: next to it). The name is typed in the file tree (a dialog when the folder isn't shown there); the new file opens. |

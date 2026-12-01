@@ -28,6 +28,10 @@ minor versions may still change settings, commands and the plugin API.
   replaced a symlinked `settings.jsonc` (e.g. one kept in a dotfiles repository) with a
   plain file readable only by you. The link now stays a link to the rewritten file, and the
   file keeps its permissions.
+- Deleting a file or folder on a USB stick or memory card asked "Move to the Recycle Bin?"
+  but Windows deleted it permanently (removable drives have no Recycle Bin). These drives
+  now get the same second question as network locations: *"This location has no Recycle
+  Bin — delete permanently?"*.
 
 ## [0.5.0] - 2026-12-01
 

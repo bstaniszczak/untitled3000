@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import errno
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from untitled3000.core import fileops
+from untitled3000.platform import DriveType
 
 
 @pytest.mark.parametrize(
@@ -120,11 +122,45 @@ def test_delete_permanently(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
+def _kind(kind: DriveType) -> Callable[[str], DriveType]:
+    return lambda _root: kind
+
+
 def test_has_recycle_bin_uses_path_class(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(fileops, "classify_path", lambda p: "remote")
-    assert not fileops.has_recycle_bin(Path(r"\\wsl.localhost\Ubuntu\home"))
-    monkeypatch.setattr(fileops, "classify_path", lambda p: "local")
-    assert fileops.has_recycle_bin(Path("C:/x"))
+    wsl = Path(r"\\wsl.localhost\Ubuntu\home")
+    monkeypatch.setattr(fileops, "classify_path", lambda p, **_kw: "remote")
+    assert not fileops.has_recycle_bin(wsl, drive_type=_kind("local"))
+    monkeypatch.setattr(fileops, "classify_path", lambda p, **_kw: "local")
+    assert fileops.has_recycle_bin(Path("C:/x"), drive_type=_kind("local"))
+
+
+@pytest.mark.parametrize(
+    ("kind", "trash"),
+    [("local", True), ("removable", False), ("unknown", False), ("remote", False)],
+)
+def test_only_fixed_drives_have_a_recycle_bin(kind: DriveType, trash: bool) -> None:
+    """A USB stick has no Recycle Bin: Windows would delete permanently (D-36)."""
+    asked: list[str] = []
+
+    def drive_type(root: str) -> DriveType:
+        asked.append(root)
+        return kind
+
+    for p in (r"E:\photos\a.jpg", "e:/photos", r"\\?\E:\photos\a.jpg"):
+        assert fileops.has_recycle_bin(Path(p), drive_type=drive_type) is trash
+    assert set(asked) == {"E:\\"}
+
+
+def test_posix_paths_have_a_trash_unless_on_a_network_fs() -> None:
+    usb = Path("/media/usb/a.txt")
+    assert fileops.has_recycle_bin(usb, drive_type=_kind("local"))
+    assert fileops.has_recycle_bin(usb, drive_type=_kind("unknown"))
+    assert not fileops.has_recycle_bin(Path("/mnt/nfs/a.txt"), drive_type=_kind("remote"))
+
+
+def test_volume_guid_paths_ask_before_a_permanent_delete() -> None:
+    p = Path(r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\a.txt")
+    assert not fileops.has_recycle_bin(p, drive_type=_kind("local"))
 
 
 def test_has_recycle_bin_real_classification() -> None:

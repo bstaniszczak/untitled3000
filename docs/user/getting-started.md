@@ -330,8 +330,8 @@ The project root itself can't be renamed or deleted here.
   moves the item to the **Windows Recycle Bin** — restore it from there. Open tabs of deleted
   files close; tabs with unsaved changes ask: **Save As…**, **Close Without Saving** or
   **Keep Open** (marked *(deleted)*; saving recreates the file).
-- **WSL, network shares and mapped network drives have no Recycle Bin** (Windows would delete
-  such files permanently, without asking). There a second warning — *"This location has no
+- **WSL, network shares, mapped network drives and removable drives (USB sticks, memory
+  cards) have no Recycle Bin** (Windows would delete such files permanently, without asking). There a second warning — *"This location has no
   Recycle Bin — delete permanently?"*, default **Cancel** — must be confirmed, and the item
   is then deleted for good.
 - From the palette (*Sidebar: …*) the commands act on the selected tree item when the tree
