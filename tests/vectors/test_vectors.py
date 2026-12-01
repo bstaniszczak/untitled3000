@@ -1521,6 +1521,86 @@ def secrets_index(inp: dict[str, Any]) -> Any:
     return sn.dump_index(index)
 
 
+# ------------------------------------------------------------------------------ plugin_host
+
+
+def plugin_host_setting_key(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_host import SettingKeyError, setting_path
+
+    try:
+        return {"path": setting_path(inp["plugin"], inp["key"])}
+    except TypeError:
+        return {"error": "not_a_string"}
+    except SettingKeyError as e:
+        return {"error": e.code}
+
+
+def plugin_host_setting_edit(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.jsonc import JsoncError
+    from untitled3000.core.plugin_host import edit_setting
+
+    try:
+        text = edit_setting(
+            inp["text"], inp["path"], inp["value"], scope=inp["scope"], remove=inp["remove"]
+        )
+    except JsoncError:
+        return {"error": "not_jsonc"}
+    return {"text": text}
+
+
+def plugin_host_storage(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import plugin_host as ph
+
+    op, arg = inp["op"], inp["arg"]
+    try:
+        if op == "key":
+            return {"key": ph.check_storage_key(arg)}
+        if op == "encode":
+            return {"text": ph.encode_store(arg).decode("utf-8")}
+        return {"items": ph.decode_store(arg.encode("utf-8") if arg is not None else None)}
+    except TypeError:
+        return {"error": "type"}
+    except ValueError:
+        return {"error": "value"}
+
+
+def plugin_host_file_dialog(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import plugin_host as ph
+
+    if inp["op"] == "filters":
+        try:
+            return {"wildcard": ph.file_wildcard(ph.check_filters(inp["filters"]))}
+        except TypeError:
+            return {"error": "type"}
+        except ValueError:
+            return {"error": "value"}
+    if inp["op"] == "extension":
+        return ph.with_extension(inp["name"], inp["globs"])
+    w = inp["windows"]
+    target = ph.dialog_target(inp["default_path"], inp["project_root"], home=inp["home"], windows=w)
+    start = ph.split_target(target, is_dir=inp["is_dir"], windows=w)
+    return {"target": target, "start": list(start)}
+
+
+def webview_blob(inp: dict[str, Any]) -> Any:
+    import base64
+
+    from untitled3000.core.webview import BlobAssembler, WebMessageError
+
+    assembler = BlobAssembler()
+    out: list[Any] = []
+    for chunk in inp["chunks"]:
+        try:
+            got = assembler.feed(chunk)
+        except WebMessageError as e:
+            out.append({"error": e.code})
+            continue
+        out.append(
+            None if got is None else {"name": got[0], "base64": base64.b64encode(got[1]).decode()}
+        )
+    return out
+
+
 # ------------------------------------------------------------------------------ plugin_marks
 
 
@@ -1617,6 +1697,22 @@ def _pm_regions(rows: list[dict[str, Any]]) -> dict[str, list[Any]]:
     return out
 
 
+def plugin_backend_paths(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import BackendPaths
+
+    spec = inp["paths"]
+    paths = BackendPaths(
+        spec["kind"],
+        cwd=spec.get("cwd"),
+        windows=spec.get("windows", False),
+        distro=spec.get("distro"),
+        mounts=tuple((a, b) for a, b in spec.get("mounts", [])),
+    )
+    if inp["direction"] == "to_local":
+        return paths.to_local(inp["path"])
+    return paths.to_remote(inp["path"])
+
+
 def plugin_marks_cells(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_marks import MarginMark, margin_cells
 
@@ -1652,6 +1748,11 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_backend/argv": plugin_backend_argv,
     "plugin_backend/check": plugin_backend_check,
     "plugin_backend/project_python": plugin_backend_project_python,
+    "plugin_backend/paths": plugin_backend_paths,
+    "plugin_host/setting_key": plugin_host_setting_key,
+    "plugin_host/setting_edit": plugin_host_setting_edit,
+    "plugin_host/storage": plugin_host_storage,
+    "plugin_host/file_dialog": plugin_host_file_dialog,
     "jsonrpc/frames": jsonrpc_frames,
     "jsonrpc/session": jsonrpc_session,
     "patch_lines/map": patch_lines_map,
@@ -1757,6 +1858,7 @@ ADAPTERS: dict[str, Adapter] = {
     "webview/page_message": webview_page_message,
     "webview/encode_json": webview_encode_json,
     "webview/editor_keys": webview_editor_keys,
+    "webview/blob": webview_blob,
     "pane_layout/parts": pane_layout_parts,
     "pane_layout/with_parts": pane_layout_with_parts,
     "pane_layout/shown": pane_layout_shown,

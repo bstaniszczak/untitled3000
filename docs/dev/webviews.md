@@ -135,6 +135,7 @@ Injected first, so `window.u3k` exists for classic scripts and ES modules alike:
 | Page | |
 |---|---|
 | `u3k.post(msg)` | → the plugin's `on_message` handlers (JSON value; ≤ 4 MB as JSON) |
+| `u3k.postBlob(name, blob)` → Promise | (API 1.3.0) binary data — a `Blob`, `ArrayBuffer` or typed array, ≤ 64 MiB — → the plugin's `on_blob(fn(name, bytes))` handlers; resolves once every chunk is sent, rejects (`TypeError` / `RangeError`) for a bad name, type or size |
 | `u3k.onMessage(fn)` → unsubscribe | `surface.post(msg)` arrives as `fn(msg)`; messages that arrive before the first handler wait for it |
 | `u3k.state`, `u3k.setState(obj)` | the saved state (panes: kept in the session; ≤ 512 KB) |
 | `u3k.data` | dialogs: the `data` of `web_dialog`; else `null` |
@@ -158,7 +159,21 @@ Page → editor: `window.wx.postMessage(JSON.stringify({u3k: 1, type, …}))`, v
 `core.webview.parse_page_message` (size, envelope, type, fields; refused ones are logged):
 `ready` · `message {data}` · `state {data}` · `close {data}` · `key {key}` ·
 `focus {data: bool}` · `error {data: {message, source, line}}` (uncaught errors, unhandled
-rejections and CSP violations — at most 20 per page load, written to the Plugins log).
+rejections and CSP violations — at most 20 per page load, written to the Plugins log) ·
+`blob {data: {id, name, seq, count, size, chunk}}` (API 1.3.0).
+
+**Blobs** (`u3k.postBlob`). A page message is at most 4 MB, so larger binary data travels
+in **chunks over the same bridge**: 1 MiB of the blob per `blob` message, base64
+(`FileReader.readAsDataURL` of a `Blob.slice`; `arrayBuffer` + `btoa` where there is no
+`FileReader`), one after another, the next read only after the previous one was sent. Each
+transfer has an id (random per page, so the pages of a pane in several windows never
+clash); `count` = ceil(size / 1 MiB), at least 1. `core.webview.BlobAssembler` puts them
+back together — one per page; `ready` (the page reloaded) drops unfinished transfers —
+and checks order, sizes, base64 and limits (64 MiB, 8 transfers at once); a broken
+transfer is dropped and noted in the Plugins log, a finished one goes to the surface's
+`on_blob` handlers as `bytes` on the GUI thread. A `POST` to a per-page upload route of the
+custom scheme would avoid base64, but wxPython's `WebViewHandler` exposes only `GetFile(uri)`
+(no request method, no body), so the bridge it is: no network, the CSP is unchanged.
 
 ### Theme variables
 
@@ -211,7 +226,8 @@ hand-back; None in dialogs).
   pane `plugin.<plugin>.<id>` whose window is a `WebPage`, a *View* menu entry
   (`plugins.toggle_pane` with `{"pane": key}`) and a theme hook. The web view is created when
   the pane is first shown (also right after the plugin starts when the saved layout shows
-  it). `post` goes to every window's page, `on_message` hears all of them.
+  it). `post` goes to every window's page, `on_message` / `on_blob` hear all of them (each
+  window's page has its own `BlobAssembler`).
   - **Layout**: a plugin's pane exists only while the plugin runs. `PaneManager` keeps the
     perspective part of an absent pane (from a loaded layout, or when it is removed) and
     writes it back into every saved layout, so its dock / row / size / floating position
@@ -273,4 +289,4 @@ hand-back; None in dialogs).
   bookkeeping over a fake host: `tests/ui/test_plugin_web_model.py`.
 - Real web views (GUI, CI on Windows / Linux / macOS): `tests/ui/test_webview_assets.py`
   (modules, fetch, wasm, CSP, two views at once), `tests/ui/test_plugin_web.py` (the fixture
-  plugin `tests/plugin_fixtures/webdemo`: pane, dialog, state, layout, keys).
+  plugin `tests/plugin_fixtures/webdemo`: pane, dialog, state, layout, keys, blobs).

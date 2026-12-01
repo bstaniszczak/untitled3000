@@ -53,6 +53,37 @@ def ask_save_path(parent: wx.Window | None, default_name: str, default_dir: str)
         return Path(dlg.GetPath())
 
 
+def ask_file_paths(
+    parent: wx.Window | None,
+    *,
+    title: str,
+    mode: Literal["save", "open"],
+    folder: str,
+    name: str,
+    wildcard: str,
+    multiple: bool,
+) -> tuple[list[str], int] | None:
+    """A plugin's file dialog (``window.save_file_dialog`` / ``open_file_dialog``): the
+    chosen paths and the index of the chosen filter, or None = cancelled. ``wildcard`` ""
+    = every file."""
+    if mode == "save":
+        style = wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT
+    else:
+        style = wx.FD_OPEN | wx.FD_FILE_MUST_EXIST | (wx.FD_MULTIPLE if multiple else 0)
+    with wx.FileDialog(
+        parent,
+        title,
+        defaultDir=folder,
+        defaultFile=name,
+        wildcard=wildcard or "*",
+        style=style,
+    ) as dlg:
+        if dlg.ShowModal() != wx.ID_OK:
+            return None
+        paths = list(dlg.GetPaths()) if mode == "open" else [dlg.GetPath()]
+        return paths, dlg.GetFilterIndex()
+
+
 def confirm(parent: wx.Window | None, message: str, *, action: str) -> bool:
     """Yes/No question with ``action`` on the Yes button; the default button is Cancel."""
     dlg = wx.MessageDialog(

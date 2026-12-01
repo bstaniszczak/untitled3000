@@ -17,9 +17,14 @@
  *   u3k.theme                  {name, dark, vars}; CSS variables --u3k-* are set on <html>,
  *                              <html data-theme="dark|light">
  *   u3k.onTheme(fn)            fn(theme) after the editor's theme changed
+ *   u3k.postBlob(name, blob)   binary data (Blob / ArrayBuffer / typed array, up to 64 MiB)
+ *                              → the plugin's on_blob handlers; a Promise, resolved once
+ *                              every chunk is sent (API 1.3.0)
  * Editor side (RunScript): u3k._receive(msg), u3k._theme(theme), u3k._capture(on)
  * To the editor: window.wx.postMessage(JSON.stringify({u3k: 1, type, data | key}))
- *   types: ready, message, state, close, key, focus, error
+ *   types: ready, message, state, close, key, focus, error, blob
+ *   blob: data {id, name, seq, count, size, chunk} — chunks of 1 MiB, base64, in order
+ *   (core/webview.py BlobAssembler)
  */
 (function (root) {
   "use strict";
@@ -41,6 +46,42 @@
   var capture = false;
   var closed = false;
   var errors = 0;
+
+  // -- blobs (API 1.3.0): limits as in core/webview.py ------------------------------------------
+  var BLOB_CHUNK = 1024 * 1024;
+  var MAX_BLOB = 64 * 1024 * 1024;
+  var MAX_BLOB_NAME = 256;
+  var blobIds = Math.floor(Math.random() * 1e9) * 1e3; // ids differ between pages of a surface
+
+  function asBlob(data) {
+    if (typeof Blob !== "undefined" && data instanceof Blob) return data;
+    if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) return new Blob([data]);
+    return null;
+  }
+
+  function base64Of(part) {
+    if (typeof FileReader !== "undefined") {
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function () {
+          var url = String(reader.result);
+          resolve(url.slice(url.indexOf(",") + 1));
+        };
+        reader.onerror = function () {
+          reject(reader.error || new Error("u3k.postBlob: the blob could not be read"));
+        };
+        reader.readAsDataURL(part);
+      });
+    }
+    return part.arrayBuffer().then(function (buffer) {
+      var bytes = new Uint8Array(buffer);
+      var text = "";
+      for (var i = 0; i < bytes.length; i += 0x8000) {
+        text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      }
+      return btoa(text);
+    });
+  }
 
   function send(type, fields) {
     var msg = { u3k: 1, type: type };
@@ -144,6 +185,34 @@
       if (closed) return;
       closed = true;
       send("close", { data: clone(result) });
+    },
+
+    postBlob: function (name, data) {
+      if (typeof name !== "string" || !name || name.length > MAX_BLOB_NAME) {
+        return Promise.reject(new TypeError("u3k.postBlob: name: a string of 1 to 256 characters"));
+      }
+      var blob = asBlob(data);
+      if (!blob) {
+        return Promise.reject(new TypeError("u3k.postBlob: a Blob, an ArrayBuffer or a typed array"));
+      }
+      if (blob.size > MAX_BLOB) {
+        return Promise.reject(new RangeError("u3k.postBlob: larger than 64 MiB"));
+      }
+      var id = ++blobIds;
+      var size = blob.size;
+      var count = Math.max(1, Math.ceil(size / BLOB_CHUNK));
+      var seq = 0;
+      function next() {
+        if (seq >= count) return Promise.resolve();
+        var part = blob.slice(seq * BLOB_CHUNK, Math.min(size, (seq + 1) * BLOB_CHUNK));
+        return base64Of(part).then(function (chunk) {
+          var fields = { id: id, name: name, seq: seq, count: count, size: size, chunk: chunk };
+          send("blob", { data: fields });
+          seq += 1;
+          return next();
+        });
+      }
+      return next();
     },
 
     onTheme: function (fn) {
