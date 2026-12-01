@@ -219,6 +219,11 @@ minor versions may still change settings, commands and the plugin API.
   (`--end-of-options` before such values; a blame revision like that is refused).
 - **Remote URLs with credentials** (`https://user:token@host/…`) are no longer written to
   the log or shown in code review messages; the secret part is replaced by `***`.
+- **Reloading a big file changed on disk no longer freezes the window.** Keeping the
+  carets and the scroll position on their lines compared the old and new text on the
+  window's thread with a slow line diff: about 1 s for a 1 MB file, 38 s for 5 MB (every
+  open big tab after a branch switch). It now runs in the background with the faster diff
+  of the change gutter (1 MB: 25 ms, 5 MB: 0.12 s).
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
