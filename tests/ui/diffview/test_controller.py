@@ -511,3 +511,19 @@ def test_init_forgets_the_cursor_and_selection_of_the_old_document(
     h.ctl.refresh(keep=True)
     h.init(2)
     assert h.ctl.cursor is None and h.ctl.selection is None
+
+
+def test_untracked_discard_refused_once_the_file_is_tracked(
+    tmp_path: Path, runtime: AsyncRuntime
+) -> None:
+    root, repo = make_repo(tmp_path)
+    write(root / "new.txt", "hello\n")
+    h = Harness(runtime, sources.Untracked(repo, "new.txt"))
+    h.ctl.refresh(keep=False)
+    init = h.init()
+    assert init["file"]["status"] == "?"
+    sh(root, "add", "new.txt")  # staged outside the editor, no refresh yet
+    h.page({"op": "discard", "req": 1, "file": True})
+    res = h.result(1)
+    assert res["ok"] is False and "tracked now" in res["error"]
+    assert (root / "new.txt").read_text() == "hello\n"

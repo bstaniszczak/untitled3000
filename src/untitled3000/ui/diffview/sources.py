@@ -392,6 +392,12 @@ class Untracked(GitSource):
     async def apply(
         self, op: str, selection: dict[int, Collection[int] | None] | None, fd: FileDiff | None
     ) -> str:
+        # the state of the last load decided what was shown (and asked: "DELETE …"); git
+        # may have changed it since — never delete a file that is tracked by now
+        if await self._is_tracked() != self._tracked:
+            name = self.path.rsplit("/", 1)[-1]
+            state = "untracked" if self._tracked else "tracked"
+            raise ValueError(f"{name} is {state} now — nothing done, try again")
         if self._tracked:
             return await WorkingChanges(self.repo, self.path).apply(op, selection, fd)
         if selection is not None:
