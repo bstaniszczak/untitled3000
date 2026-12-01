@@ -207,6 +207,22 @@ def test_breakpoints_and_watches_survive_a_restart(u3k, tmp_path: Path) -> None:
     assert pump(lambda: gutter.markers_on(v2, 2) == {gutter.CONDITIONAL}, timeout=2)
 
 
+def test_breakpoints_follow_renames_and_deletes_in_the_file_tree(u3k, tmp_path: Path) -> None:
+    """Review: only open tabs carried their breakpoints along (BreakpointStore.remove_path
+    had no caller)."""
+    root = _project(u3k, tmp_path, {"pkg/a.py": GREET, "other.py": GREET})
+    view = _open(u3k, root / "other.py")
+    _margin_click(view, 1)
+    u3k.debug.store.add(str(root / "pkg" / "a.py"), 2)  # a file without a tab
+    u3k.debug.files_renamed(root / "pkg", root / "lib")
+    assert {Path(b.path).relative_to(root) for b in u3k.debug.store.all()} == {
+        Path("other.py"),
+        Path("lib") / "a.py",
+    }
+    u3k.debug.files_deleted(root / "lib")
+    assert [Path(b.path).name for b in u3k.debug.store.all()] == ["other.py"]
+
+
 def test_keys_f11_is_full_screen_without_a_session(u3k) -> None:
     r = KeyResolver(u3k.app.keymap)
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, TypeGuard
@@ -248,6 +249,34 @@ class BreakpointStore:
     def set_all_enabled(self, enabled: bool) -> None:
         for bp_id in list(self._by_id):
             self.update(bp_id, enabled=enabled)
+
+    def rename_under(self, old: str, new: str) -> list[tuple[str, str]]:
+        """``old`` (a file or a folder) was renamed to ``new``: move the breakpoints of every
+        file at or below it. Returns ``(old path, new path)`` per moved file."""
+        old_key = path_key(old).rstrip("\\/")
+        moved: list[tuple[str, str]] = []
+        for path in self.paths():
+            key = path_key(path)
+            if key == old_key:
+                target = new
+            elif key.startswith(old_key + os.sep):
+                target = os.path.join(new, os.path.relpath(path, old))
+            else:
+                continue
+            if self.rename_path(path, target):
+                moved.append((path, str(normalize_path(target))))
+        return moved
+
+    def remove_under(self, path: str) -> list[str]:
+        """``path`` (a file or a folder) was deleted: drop the breakpoints of every file at or
+        below it. Returns the files that had some."""
+        key0 = path_key(path).rstrip("\\/")
+        gone: list[str] = []
+        for p in self.paths():
+            key = path_key(p)
+            if (key == key0 or key.startswith(key0 + os.sep)) and self.remove_path(p):
+                gone.append(p)
+        return gone
 
     def rename_path(self, old: str, new: str) -> int:
         """A file was renamed / saved under another name: move its breakpoints."""

@@ -424,7 +424,10 @@ the shown project. A Docker restart relaunches with `root=` its own project
 
 **Views.** The frame calls `attach(view)` after the text is loaded / restored (replaying a
 hot-exit undo history must not move breakpoints), `detach`, `reconfigured`, `saved(view,
-old_path)` (Save As moves breakpoints: `rename_path`). `attach` binds on the view:
+old_path)` (Save As moves breakpoints: `rename_path`); renames and deletes in the file
+tree (`ui/file_ops.py`) call `files_renamed(old, new)` / `files_deleted(path)` on every
+window's bridge (`BreakpointStore.rename_under` / `remove_under`, a file or a folder, in every
+project's store — also files without a tab). `attach` binds on the view:
 `EVT_STC_MODIFIED` (only modifications that add / remove lines → `BreakpointStore.shift`;
 a whole-text replacement — load, reload, restore — is ignored), `EVT_STC_MARGINCLICK` /
 `EVT_STC_MARGIN_RIGHT_CLICK` on `MARGIN_DEBUG`, `EVT_STC_ZOOM` (icon size), dwell start /

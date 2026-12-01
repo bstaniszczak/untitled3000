@@ -417,6 +417,35 @@ class DebugBridge:
             self.panes.breakpoints_changed()
         self.repaint(view)
 
+    def files_renamed(self, old: Path, new: Path) -> None:
+        """A file or folder was renamed in the file tree: breakpoints of every file below it
+        move along — also files without an open tab and projects in the background."""
+        for st in self._parsed_states():
+            moved = st.store.rename_under(str(old), str(new))
+            if moved and st is self.state:
+                for a, b in moved:
+                    self._send(a, now=True)
+                    self._send(b, now=True)
+                self.panes.breakpoints_changed()
+
+    def files_deleted(self, path: Path) -> None:
+        """A file or folder was deleted in the file tree: its breakpoints go too."""
+        for st in self._parsed_states():
+            gone = st.store.remove_under(str(path))
+            if gone and st is self.state:
+                for p in gone:
+                    self._send(p, now=True)
+                self.panes.breakpoints_changed()
+
+    def _parsed_states(self) -> list[ProjectDebug]:
+        """Every project's state, parsing the ones still raw (rename / delete must reach
+        projects in the background too)."""
+        for key in list(self._raw):
+            raw = self._raw.pop(key)
+            if key not in self._projects:
+                self._projects[key] = ProjectDebug.from_json(raw)
+        return list(self._projects.values())
+
     def _views_of(self, path: str) -> list[EditorView]:
         key = path_key(path)
         return [v for v in self.frame.views() if v.buffer.path and path_key(v.buffer.path) == key]

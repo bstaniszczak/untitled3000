@@ -249,6 +249,9 @@ minor versions may still change settings, commands and the plugin API.
   session and not shown again).
 - **Debugger: a new session shows the current source of container libraries**; it reused
   the read-only tab of an earlier session, which could show older code.
+- **Breakpoints move with files and folders renamed in the file tree, and go away with
+  deleted ones**, also for files without an open tab (before, only open tabs took their
+  breakpoints along).
 
 ## [0.5.0] - 2026-12-01
 
