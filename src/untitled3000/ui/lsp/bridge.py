@@ -6,9 +6,13 @@
   The frame calls these on open / restore / save / syntax change / close / workspace free.
 * Diagnostics from the project's ``DiagnosticStore`` become squiggles + gutter markers
   (``ui/editor/decorations.py``), repainted per view shortly after a change. *Extra* stores
-  (:meth:`LspBridge.watch_store`: the settings problems, ``ui/settings_problems.py``) are
-  painted the same way on any view of their files — with or without a language server —
-  and their ranges follow the view's edits until the next check.
+  (:meth:`LspBridge.watch_store`: the settings problems, ``ui/settings_problems.py``; the
+  plugins' diagnostics, ``ui/plugins/diagnostics.py``) are painted the same way on any view
+  of their files — with or without a language server, untitled tabs too
+  (:func:`view_uri`: ``untitled:<buffer id>``) — their ranges follow the view's edits until
+  the next check, the mouse shows them in a tab without a server, F8 / Shift+F8 walk them
+  with the server's (:meth:`LspBridge.problem_store`) and the plugins' are counted in the
+  status field.
 * The status bar field ``SB_LSP`` shows the active project's servers through their start
   (starting → initializing → ``$/progress`` → ready, ``ui/lsp/status.py``); clicking it
   offers the server details (``show_details``), Problems and a restart.
@@ -32,7 +36,7 @@ from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.textpos import Pos
-from untitled3000.services.lsp.uris import path_to_uri, uri_key
+from untitled3000.services.lsp.uris import path_to_uri, uri_key, uri_to_path
 from untitled3000.ui.editor import decorations, tips
 
 if TYPE_CHECKING:
@@ -45,6 +49,13 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 REPAINT_DELAY = 0.12  # s — coalesce diagnostics bursts per view
+UNTITLED = "untitled:"  # URI of an untitled tab in the extra stores: untitled:<buffer id>
+
+
+def view_uri(view: EditorView) -> str:
+    """The URI of ``view``'s text in the extra stores: its file, or ``untitled:<id>``."""
+    path = view.buffer.path
+    return path_to_uri(path) if path is not None else f"{UNTITLED}{view.buffer.id}"
 
 
 @dataclass
@@ -70,7 +81,8 @@ class LspBridge:
         self.frame = frame
         self.hub: LspHub = frame.app.lsp
         self._store_subs: dict[int, Disposable] = {}  # id(project) → subscription
-        self.extra_stores: list[DiagnosticStore] = []  # not per project (settings problems)
+        self.extra_stores: list[DiagnosticStore] = []  # not per project (settings, plugins)
+        self.counted_stores: list[DiagnosticStore] = []  # extra stores in the status counts
         self._extra_subs: list[Disposable] = []
         self.hub.listeners.append(self._on_project_state)
         self._features: LspFeatures | None = None
@@ -193,10 +205,11 @@ class LspBridge:
 
     def sync_plugin_hover(self, view: EditorView) -> None:
         """A tab without a language server watches the mouse only while a plugin's hover
-        provider applies to it (no dwell events otherwise)."""
+        provider applies to it or it shows an extra store's diagnostics (no dwell events
+        otherwise)."""
         if not view or view.lsp_doc is not None:
             return
-        if self.plugin_providers("hover", view):
+        if self.plugin_providers("hover", view) or self._extra_diagnostics(view):
             self.features.bind_hover(view)
         elif view.hover_bound and self._features is not None:
             self._features.unbind_hover(view)
@@ -286,12 +299,15 @@ class LspBridge:
         self.update_status()
 
     # -- extra stores (settings problems) ---------------------------------------------------
-    def watch_store(self, store: DiagnosticStore) -> None:
+    def watch_store(self, store: DiagnosticStore, *, counted: bool = False) -> None:
         """Paint ``store``'s diagnostics on the views of its files (any view, attached to a
-        language server or not)."""
+        language server or not); ``counted``: its errors / warnings join the status field's
+        counts (the plugins' diagnostics)."""
         if any(s is store for s in self.extra_stores):
             return
         self.extra_stores.append(store)
+        if counted:
+            self.counted_stores.append(store)
         self._extra_subs.append(store.subscribe(self._extra_changed))
 
         def paint() -> None:  # a turn later: also called while the window is being built
@@ -302,10 +318,10 @@ class LspBridge:
         self.frame.app.dispatcher.post(paint)
 
     def _extra_uri(self, view: EditorView) -> str | None:
-        if not self.extra_stores or view.buffer.path is None:
+        if not self.extra_stores:
             return None
         doc: ViewDoc | None = view.lsp_doc
-        return doc.uri if doc is not None else path_to_uri(view.buffer.path)
+        return doc.uri if doc is not None else view_uri(view)
 
     def _extra_diagnostics(self, view: EditorView) -> list[Diagnostic]:
         uri = self._extra_uri(view)
@@ -318,9 +334,13 @@ class LspBridge:
         for view in self.frame.all_views():
             uri = self._extra_uri(view)
             if uri is not None and uri_key(uri) in keys:
+                if view.on_text_changed is None:
+                    view.on_text_changed = self._on_text_changed  # edits move them from now
                 self.frame.app.dispatcher.post_latest(
                     ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
                 )
+        if self.counted_stores:
+            self.update_status()
 
     def repaint(self, view: EditorView) -> None:
         if not view:
@@ -334,7 +354,9 @@ class LspBridge:
             if extra and not view.extra_marks:
                 decorations.define(view, self.frame.app.theme)
                 tips.define(view, self.frame.app.theme)
-            view.extra_marks = bool(extra)
+            if view.extra_marks != bool(extra):
+                view.extra_marks = bool(extra)
+                self.sync_plugin_hover(view)  # the mouse shows them (or stops)
             if extra and view.on_text_changed is None:
                 view.on_text_changed = self._on_text_changed  # edits move the squiggles
         marks = [
@@ -356,6 +378,52 @@ class LspBridge:
             for store in self.extra_stores:
                 out += store.at(uri, pos)
         return out
+
+    def problem_store(self) -> DiagnosticStore | None:
+        """What F8 / Shift+F8 walk: the active project's diagnostics and the extra stores'
+        (one merged snapshot when there are several); None: no store at all."""
+        from untitled3000.core.diagnostics import DiagnosticStore
+
+        proj = self.active_project()
+        stores = [proj.store] if proj is not None else []
+        stores += [s for s in self.extra_stores if len(s)]
+        if not stores:
+            return None
+        return stores[0] if len(stores) == 1 else DiagnosticStore.merged(stores)
+
+    def problem_uri(self, view: EditorView) -> str | None:
+        """``view``'s URI in :meth:`problem_store` (None: it can have no problems)."""
+        doc: ViewDoc | None = view.lsp_doc
+        if doc is not None:
+            return doc.uri
+        return self._extra_uri(view)
+
+    def open_uri(self, uri: str, start: Pos, end: Pos | None = None, *, focus: bool = True) -> None:
+        """Show a problem's place: a file (opened when needed) or an untitled tab."""
+        if not uri.startswith(UNTITLED):
+            path = uri_to_path(uri)
+            if path is not None:
+                self.frame.open_at(path, start, end, focus=focus)
+            return
+        view = self.untitled_view(uri)
+        if view is None:
+            return
+        if focus:
+            self.frame.focus_view(view)
+        else:
+            self.frame.notebook.SetSelection(self.frame.page_index(view))
+        a = view.offset_of(start)
+        b = view.offset_of(end) if end is not None else a
+        view.EnsureVisibleEnforcePolicy(view.LineFromPosition(a))
+        view.set_selections([(a, b)])
+        view.VerticalCentreCaret()
+
+    def untitled_view(self, uri: str) -> EditorView | None:
+        """This window's untitled tab of ``untitled:<buffer id>``."""
+        for view in self.frame.all_views():
+            if view.buffer.path is None and view_uri(view) == uri:
+                return view
+        return None
 
     def active_project(self) -> ProjectLsp | None:
         view = self.frame.active_view()
@@ -401,8 +469,10 @@ class LspBridge:
         proj = self.active_project()
         st = proj.status(tick=self._tick) if proj is not None else None
         text = st.text if st is not None else ""
-        if proj is not None:
-            c = proj.store.counts()
+        counts = [proj.store.counts()] if proj is not None else []
+        counts += [s.counts() for s in self.counted_stores]
+        if counts:
+            c = sum(counts[1:], counts[0])
             if c.errors or c.warnings:
                 text = f"✕ {c.errors}  ⚠ {c.warnings}   {text}".rstrip()
         frame.set_lsp_status(text)

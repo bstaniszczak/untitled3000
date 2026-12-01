@@ -13,6 +13,10 @@ minor versions may still change settings, commands and the plugin API.
   `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
   with `args`, e.g. `{"direction": "left"}` or `{"group": 0}`.
+### Changed
+- **F8 / Shift+F8 also walk the problems of settings files**, and work in files
+  without a language server; resting the mouse on such a problem in a file without a
+  language server shows it (before: only *Ctrl+K, Ctrl+I*).
 
 ### Fixed
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was
