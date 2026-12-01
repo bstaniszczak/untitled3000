@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeGuard
 
 from untitled3000.core import jsonc
+from untitled3000.core.cmd_quote import cmd_arg, cmd_segment
 
 type Request = Literal["launch", "attach"]
 
@@ -768,7 +769,9 @@ def substitute(
     return _VAR.sub(one, text)
 
 
-_CMD_UNSAFE = re.compile(r'["\r\n]')  # what cmd.exe cannot carry inside an argument
+#: What a value in a "build" line cannot hold: the line goes to any program, and only the
+#: C runtime's parser reads ``""`` (core/cmd_quote.py) as a quote.
+_CMD_UNSAFE = re.compile(r'["\r\n\x00]')
 
 
 # == shell command lines ("build": "…") ===========================================================
@@ -799,15 +802,6 @@ def _shell_state(text: str, end: int, *, windows: bool) -> str | None:
     return state
 
 
-def _cmd_segment(seg: str, *, before_quote: bool) -> str:
-    """``seg`` inside a cmd.exe double-quoted string: backslashes right before a ``"`` are
-    doubled (the program's argument parser would read ``\\"`` as a quote)."""
-    if before_quote:
-        stripped = seg.rstrip("\\")
-        seg = stripped + "\\" * (2 * (len(seg) - len(stripped)))
-    return seg
-
-
 def quote_for_shell(value: str, state: str | None, *, windows: bool, next_char: str = "") -> str:
     """``value`` written so that the shell (``cmd.exe`` on Windows, POSIX ``sh`` elsewhere)
     passes it on as one unchanged piece of text, in the quoting ``state`` it appears in
@@ -823,14 +817,14 @@ def quote_for_shell(value: str, state: str | None, *, windows: bool, next_char: 
         raise LaunchError(
             f"{value!r} cannot be passed to cmd.exe safely (it holds a quote or a line break)"
         )
+    if state is None:
+        return cmd_arg(value)
     # %NAME% expands even inside quotes: leave the quotes around each % and escape it (^%)
     parts = value.split("%")
-    if state is None:
-        return "^%".join(f'"{_cmd_segment(p, before_quote=True)}"' for p in parts)
     out = []
     for i, p in enumerate(parts):
         last = i == len(parts) - 1
-        out.append(_cmd_segment(p, before_quote=not last or next_char == '"'))
+        out.append(cmd_segment(p, before_quote=not last or next_char == '"'))
     return '"^%"'.join(out)
 
 

@@ -35,7 +35,13 @@ Copy and paste:
 - **Ctrl+C** copies when text is selected, otherwise it is Ctrl+C for the program (interrupt);
   **Ctrl+Shift+C** / Ctrl+Insert always copy.
 - **Ctrl+V**, Ctrl+Shift+V, Shift+Insert paste (as one *bracketed paste* when the program
-  asked for it, so a shell or Claude Code never runs pasted lines one by one).
+  asked for it, so a shell or Claude Code never runs pasted lines one by one). Control
+  characters in the pasted text (escape sequences, Ctrl+C, Backspace …) are removed: only
+  text, tabs and line breaks reach the program, so copied text cannot press keys for you.
+- Pasting **several lines** into a program that did *not* ask for bracketed paste (for
+  example cmd.exe or Windows PowerShell) asks first and shows the first lines: there every
+  line break presses Enter, so each line would run as a command at once. Turn the question
+  off with `"terminal": {"confirm_multiline_paste": false}` in your settings.
 - Right click: Copy, Paste, Select All, Clear, New Terminal, Kill.
 
 Colours follow the editor theme (a theme may set `terminal_red`, `terminal_bright_blue` … in
@@ -162,6 +168,11 @@ own paths: a WSL terminal prints Linux paths (`/home/me/proj/x.py` opens
 container (`/app/x.py` opens the project file the service's bind mount puts there — files
 only in the image, such as installed packages, are not links). Web addresses are not
 opened from the terminal.
+
+On Windows, paths on a network share (`\\server\share\x.py`, `file://server/…`) are not
+links: checking whether such a file exists would connect to that server (and offer it your
+Windows login) just because the mouse passed over a line. WSL paths stay links, and so do
+paths on the share your project or the terminal's folder is on.
 
 ## Terminals keep running when you switch projects
 

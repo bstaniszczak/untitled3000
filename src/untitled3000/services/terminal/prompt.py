@@ -47,9 +47,9 @@ wait; ``input`` (``draft`` = the text in Claude Code's input) → ask the user; 
 
 :func:`paste_payload` turns the text into what is written to the PTY: one bracketed paste
 (``ESC[200~ … ESC[201~``, only when the program enabled mode 2004 — tracked from its output
-by :class:`ModeTracker`), escape characters removed (the text can never end the paste early
-or inject control sequences), line breaks as ``\r``; a trailing line break means "submit":
-Enter is sent separately after the paste.
+by :class:`ModeTracker`), control characters removed (:func:`clean_paste`: the text can
+never end the paste early or inject control sequences), line breaks as ``\r``; a trailing
+line break means "submit": Enter is sent separately after the paste.
 """
 
 from __future__ import annotations
@@ -88,6 +88,9 @@ SUBMIT_SETTLE_MAX = 2.0  # s
 PASTE_START = "\x1b[200~"
 PASTE_END = "\x1b[201~"
 _MODE_RE = re.compile(r"\x1b\[\?([0-9;]+)([hl])")
+#: Control characters pasted text never carries: C0 except tab / line feed / carriage
+#: return (ESC included), DEL and the C1 range (U+0080 to U+009F, e.g. U+009B = CSI).
+_PASTE_CONTROLS = re.compile("[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]")
 #: a horizontal rule of the input box (U+2500 box lines, 2.1.x), or a rounded box edge
 _RULE = re.compile(
     r"^\s*[\u256d\u2570\u251c\u250c\u2514]?\u2500{8,}[\u256e\u256f\u2524\u2510\u2518]?\s*$"
@@ -273,10 +276,49 @@ class ModeTracker:
 
 
 # == the payload =============================================================================
+def clean_paste(text: str) -> str:
+    """``text`` without control characters except tab and line breaks: no escape sequence
+    can end a bracketed paste early (``ESC[201~``) and run the rest as typed, or reach the
+    program as keys (Ctrl+C, Escape, cursor moves)."""
+    return _PASTE_CONTROLS.sub("", text)
+
+
+def _lines(text: str) -> list[str]:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def has_line_break(text: str) -> bool:
+    """Whether pasting ``text`` outside a bracketed paste presses Enter at least once."""
+    return "\n" in text or "\r" in text
+
+
+def paste_question(text: str, *, preview: int = 5, width: int = 80) -> str:
+    """The question before ``text`` (with a line break) is pasted into a program that did
+    not ask for bracketed paste: how many lines, the first ``preview`` of them (cut at
+    ``width``), what happens, how to turn the question off."""
+    lines = _lines(text)
+    n = len(lines)
+    shown = [line if len(line) <= width else line[: width - 1] + "…" for line in lines[:preview]]
+    body = "\n".join(f"    {line}" for line in shown)
+    if n > preview:
+        body += f"\n    … ({n - preview} more)"
+    what = "1 line" if n == 1 else f"{n} lines"
+    return (
+        f"Paste {what} into the terminal?\n\n{body}\n\n"
+        "The program in this terminal did not ask for a protected (bracketed) paste: every "
+        "line break presses Enter, so each line runs as a command as soon as it arrives.\n\n"
+        'Setting "terminal": {"confirm_multiline_paste": false} turns this question off.'
+    )
+
+
 def paste_payload(text: str, *, bracketed: bool) -> tuple[str, bool]:
     """``(data, submit)``: what to write for ``text`` — one (bracketed) paste — and whether
-    to press Enter after it (``text`` ended with a line break)."""
-    body = text.replace("\x1b", "").replace("\r\n", "\n").replace("\r", "\n")
+    to press Enter after it (``text`` ended with a line break). Control characters are
+    removed first (:func:`clean_paste`)."""
+    body = clean_paste(text).replace("\r\n", "\n").replace("\r", "\n")
     submit = body.endswith("\n")
     body = body.rstrip("\n").replace("\n", "\r")
     if not body:

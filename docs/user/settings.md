@@ -91,7 +91,8 @@ those choices only in a **trusted** folder.
   `forge.glab_path`, `docker.docker_path`, `plugins.uv_path`, `debug.lldb_dap_path`,
   `debug.lldb_python_dir`, `debug.gdb_path`, `lsp.servers.<name>.command` / `env` /
   `settings.python.pythonPath`, `lsp.clangd.path` / `args` / `query_driver`,
-  `terminal.profiles`, `claude.config_dir`) and the project keys `"python"` and
+  `terminal.profiles`, `claude.config_dir`), safety questions a folder must not switch off
+  (`terminal.confirm_multiline_paste`) and the project keys `"python"` and
   `"claude": {"config_dir"}`. Your own settings file is never affected.
 - **In a folder that is not trusted** the editor runs its own choices only: programs on
   `PATH` and the tools it brings. It ignores those settings (the Problems pane lists each
