@@ -56,7 +56,8 @@ layout of a tab's preview, content conditions and preview-only tabs
 (:attr:`PluginContext.debug`, :class:`DebugSession`) and these host services: writing your
 own settings (:meth:`Settings.set`,
 :meth:`Settings.unset`) and reading them layer by layer (:meth:`Settings.inspect`,
-:class:`SettingLayers`), native file dialogs (:meth:`Window.save_file_dialog`,
+:class:`SettingLayers`), the clipboard (:attr:`PluginContext.clipboard`,
+:class:`Clipboard`), native file dialogs (:meth:`Window.save_file_dialog`,
 :meth:`Window.open_file_dialog`, :class:`Pending`), a view's window and project
 (:attr:`View.window`, :attr:`View.project_root`), persistent storage
 (:attr:`PluginContext.storage`, :attr:`PluginContext.project_storage`, :class:`Storage`),
@@ -109,7 +110,9 @@ from .groups import GroupDirection, TabGroup
 
 # -- API 1.3: host services
 from .host import (
+    MAX_CLIPBOARD_BYTES,
     MAX_STORAGE_BYTES,
+    Clipboard,
     FileFilter,
     Pending,
     SettingLayer,
@@ -164,6 +167,7 @@ __all__ = [
     "EVENTS",
     "MARGIN_ICONS",
     "MAX_BLOB_BYTES",
+    "MAX_CLIPBOARD_BYTES",
     "MAX_MESSAGE_BYTES",
     "MAX_STATE_BYTES",
     "MAX_STORAGE_BYTES",
@@ -176,6 +180,7 @@ __all__ = [
     "BackendError",
     "BackendState",
     "CaretStyle",
+    "Clipboard",
     "CommandContext",
     "CommandKind",
     "Commands",
@@ -1476,6 +1481,14 @@ class PluginContext(abc.ABC):
         """Your plugin's storage for the project at ``project_root`` (e.g.
         :attr:`View.project_root`, :attr:`WillSave.project_root`) — the same object for
         every spelling of the folder. Added in API 1.3.0."""
+
+    # -- API 1.3: clipboard
+    @property
+    @abc.abstractmethod
+    def clipboard(self) -> Clipboard:
+        """The **system clipboard** as text: ``ctx.clipboard.set_text(sql)``,
+        ``ctx.clipboard.get_text() -> str | None`` — GUI thread only. See
+        :class:`Clipboard`; added in API 1.3.0."""
 
     # -- API 1.3: diagnostics
     @abc.abstractmethod

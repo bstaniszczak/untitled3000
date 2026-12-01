@@ -196,6 +196,12 @@ minor versions may still change settings, commands and the plugin API.
     `null` has `has_user=True, user=None`), `value` what `get` returns; property `source
     -> SettingLayer | None` (the highest layer that sets it). `SettingLayer =
     Literal["default", "user", "project"]`. Copies; per-syntax sections are not layers.
+  - `PluginContext.clipboard -> Clipboard` — the system clipboard as text:
+    `Clipboard.get_text() -> str | None` (None: no text there) and
+    `Clipboard.set_text(text: str) -> None`; GUI thread only (`RuntimeError`), a non-str
+    `TypeError`, more than `MAX_CLIPBOARD_BYTES` (16 MiB as UTF-8) `ValueError`, a clipboard
+    another program keeps busy (retried for up to ~0.25 s) `OSError`. On Windows the text
+    is flushed to the clipboard at once (it outlives the editor).
   - `Window.save_file_dialog(*, title: str = "Save As", default_path: str | Path | None =
     None, filters: Sequence[FileFilter] | None = None) -> Pending[Path | None]` and
     `Window.open_file_dialog(*, title: str = "Open", default_path=None, filters=None,

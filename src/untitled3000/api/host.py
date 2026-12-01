@@ -1,6 +1,6 @@
 """Host services (Plugin API 1.3.0): results that arrive later (:class:`Pending`), a
-plugin's persistent key / value storage (:class:`Storage`) and one of its settings layer by
-layer (:class:`SettingLayers`). Re-exported by
+plugin's persistent key / value storage (:class:`Storage`), one of its settings layer by
+layer (:class:`SettingLayers`) and the system clipboard (:class:`Clipboard`). Re-exported by
 :mod:`untitled3000.api`; author guide: ``docs/dev/plugins.md``, "Host services (API
 1.3.0)".
 
@@ -8,7 +8,8 @@ Where they are used: :meth:`~untitled3000.api.Settings.set` / ``unset`` and the 
 (:meth:`~untitled3000.api.Window.save_file_dialog`, ``open_file_dialog``) return a
 :class:`Pending`; :attr:`~untitled3000.api.PluginContext.storage` and
 :attr:`~untitled3000.api.PluginContext.project_storage` are :class:`Storage`;
-:meth:`~untitled3000.api.Settings.inspect` returns :class:`SettingLayers`.
+:meth:`~untitled3000.api.Settings.inspect` returns :class:`SettingLayers`;
+:attr:`~untitled3000.api.PluginContext.clipboard` is a :class:`Clipboard`.
 
 This module is part of the plugin API contract (it imports only the standard library).
 """
@@ -22,7 +23,9 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 __all__ = [
+    "MAX_CLIPBOARD_BYTES",
     "MAX_STORAGE_BYTES",
+    "Clipboard",
     "FileFilter",
     "Pending",
     "SettingLayer",
@@ -45,6 +48,9 @@ type FileFilter = tuple[str, str | Sequence[str]]
 
 MAX_STORAGE_BYTES = 1024 * 1024
 """The largest :class:`Storage` (all its items as compact JSON, UTF-8)."""
+
+MAX_CLIPBOARD_BYTES = 16 * 1024 * 1024
+"""The largest text :meth:`Clipboard.set_text` takes (UTF-8)."""
 
 
 class Pending[T](abc.ABC):
@@ -160,3 +166,27 @@ class SettingLayers:
         if self.has_user:
             return "user"
         return "default" if self.has_default else None
+
+
+class Clipboard(abc.ABC):
+    """The **system clipboard**, as text (:attr:`~untitled3000.api.PluginContext.clipboard`)
+    — e.g. *Copy as INSERT statements*, *Copy connection URL*. Added in API 1.3.0.
+
+    * GUI thread only (``RuntimeError`` elsewhere). Both calls are quick; while another
+      program holds the clipboard (a clipboard history reading the last change) they try
+      again for up to a quarter of a second, then raise ``OSError``.
+    * The editor's own copy / paste and other programs share it; what you put there stays
+      until something else replaces it — or, on some systems, until the editor exits.
+      Text only (other formats are neither read nor kept)."""
+
+    @abc.abstractmethod
+    def get_text(self) -> str | None:
+        """The clipboard's text, None when it holds no text (empty, an image, files …).
+        ``OSError`` when another program keeps the clipboard busy."""
+
+    @abc.abstractmethod
+    def set_text(self, text: str) -> None:
+        """Put ``text`` on the clipboard, replacing what is there (``""`` empties it as far
+        as text goes). A non-str raises ``TypeError``, more than
+        :data:`MAX_CLIPBOARD_BYTES` (16 MiB as UTF-8) ``ValueError``, a clipboard another
+        program keeps busy ``OSError``."""

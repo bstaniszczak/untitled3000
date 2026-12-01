@@ -159,6 +159,7 @@ placement="side", mode="toggle", factory, debounce_ms=300) -> PreviewProvider` (
 [diagnostics](#diagnostics-api-130)),
 `storage -> Storage`, `project_storage -> Storage | None`,
 `project_storage_for(project_root) -> Storage` (1.3.0, [storage](#storage)),
+`clipboard -> Clipboard` (1.3.0, [the clipboard](#the-clipboard)),
 `watch(paths_or_globs, fn, *, root=None, debounce_ms=200, recursive=True) -> Disposable`
 (1.3.0, [file watching](#file-watching-api-130)), `debug -> Debug` (1.3.0,
 [debug sessions](#debug-sessions-api-130)),
@@ -245,7 +246,7 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `"hint"`), `MarginMarker`, `MarginIcon`, `MARGIN_ICONS`, `RegionMarker`, `RegionStyle`
 (`"band"` / `"box"` / `"separator"`), `Pending`, `Storage`, `MAX_STORAGE_BYTES`,
 `SettingScope` (`"user"` / `"project"`), `SettingLayers`, `SettingLayer` (`"default"` /
-`"user"` / `"project"`), `FileFilter`, `MAX_BLOB_BYTES`,
+`"user"` / `"project"`), `Clipboard`, `MAX_CLIPBOARD_BYTES`, `FileFilter`, `MAX_BLOB_BYTES`,
 `WebSurface.on_blob`, `Backend.local_path` / `remote_path`
 ([host services](#host-services-api-130)), `FileEvent`, `FileEventKind`, `MAX_WATCHES`
 ([file watching](#file-watching-api-130)), `Debug`, `DebugSession`, `DebugSessionState`,
@@ -1511,8 +1512,8 @@ conflicts, review threads, folding.
 
 ### Host services (API 1.3.0)
 
-Services plugins used to build themselves: writing their settings, native file dialogs,
-a view's window and project, persistent storage, a backend's paths and large binary data
+Services plugins used to build themselves: writing (and inspecting) their settings, the
+clipboard, native file dialogs, a view's window and project, persistent storage, a backend's paths and large binary data
 from a page. A plugin that also runs on older editors checks `hasattr(ctx, "storage")` (or
 `api.VERSION`) first.
 
@@ -1586,6 +1587,29 @@ def save(entry: dict, scope: api.SettingScope) -> None:
   `source`: the highest layer that sets it (`"project"`, `"user"`, `"default"`) or None.
 - Instant (the loaded settings); after `set` the new value is there once its `Pending`
   is done. The values are copies. Per-syntax sections are not layers here.
+
+#### The clipboard
+
+`ctx.clipboard` is the system clipboard as text — shared with the editor's copy / paste
+and other programs:
+
+```python
+@ctx.command("sql_client.copy_as_insert", title="SQL: Copy Rows as INSERT")
+def copy_as_insert(c: api.CommandContext) -> None:
+    ctx.clipboard.set_text(render_inserts(current_rows()))
+
+pasted = ctx.clipboard.get_text()  # None: no text there (empty, an image, files …)
+```
+
+- `set_text(text)` replaces what is there; `get_text() -> str | None`. GUI thread only
+  (`RuntimeError` elsewhere).
+- `TypeError` for a non-str, `ValueError` for more than `api.MAX_CLIPBOARD_BYTES` (16 MiB
+  as UTF-8). Another program may hold the clipboard for a moment after each change (a
+  clipboard history, WSLg's clipboard sync): both calls try again for up to a quarter of a
+  second, then raise `OSError` — report it, the user can try again.
+- On Windows the text is rendered into the clipboard at once (it outlives the editor and
+  no program waits for the editor to hand it over); elsewhere it may be gone when the
+  editor exits, as with any program's copy without a clipboard manager.
 
 #### File dialogs
 

@@ -1190,6 +1190,13 @@ class PluginRuntime(api.PluginContext):
             raise TypeError(f"project_root must be a Path, not {type(project_root).__name__}")
         return self.host.storages.project_store(self.name, Path(project_root))
 
+    # -- API 1.3: clipboard
+    @property
+    def clipboard(self) -> api.Clipboard:
+        from untitled3000.ui.plugins.host_services import WxClipboard
+
+        return WxClipboard()
+
     # -- editor side -------------------------------------------------------------------------
     def add_site_packages(self, info: EnvInfo) -> None:
         """A ready private environment's site-packages (and its ``.pth`` entries) on
