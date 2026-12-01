@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any, Protocol
 
-from untitled3000.core.fuzzy import Prepared, match_prepared, prepare
+from untitled3000.core.fuzzy import Prepared, fold_case, match_prepared, prepare
 from untitled3000.core.textpos import LineIndex, Pos, Span, span_from_lsp
 
 
@@ -497,11 +497,18 @@ def python_outline(text: str) -> list[Symbol]:
     """Outline of Python source (``ast``; regex scan when the source does not parse)."""
     try:
         tree = ast.parse(text)
-    except SyntaxError, ValueError:  # ValueError: source contains null bytes
-        nodes = _regex_outline(text)
-    else:
         nodes = _Outline(text).body(tree.body, "module")
+    except SyntaxError, ValueError, RecursionError, MemoryError:
+        # ValueError: null bytes; RecursionError / MemoryError: nested too deeply for ast
+        nodes = _regex_outline(text)
     return [n.freeze("") for n in nodes]
+
+
+def outline_shape(symbols: Sequence[Symbol]) -> tuple[Any, ...]:
+    """What an outline tree shows of ``symbols``: names, kinds, details and nesting, without
+    positions. Equal shapes = the same tree (only the ranges moved): the Outline pane then
+    keeps its items and swaps their data instead of rebuilding."""
+    return tuple((s.name, s.kind, s.detail, outline_shape(s.children)) for s in symbols)
 
 
 # -- Goto @ / # matcher ----------------------------------------------------------------------
@@ -550,8 +557,8 @@ class SymbolMatcher[T: Matchable]:
     def set_items(self, items: Sequence[T]) -> None:
         self._items = items
         self._names = [it.name for it in items]
-        self._name_lows = [n.lower() for n in self._names]
-        self._qual_lows = [it.qualified.lower() for it in items]
+        self._name_lows = [fold_case(n) for n in self._names]
+        self._qual_lows = [fold_case(it.qualified) for it in items]
         self._prep_name: dict[int, Prepared] = {}
         self._prep_qual: dict[int, Prepared] = {}
         self._last_q = ""
@@ -569,7 +576,7 @@ class SymbolMatcher[T: Matchable]:
             self._last_q, self._last_survivors = "", None
             items = self._items if lim is None else self._items[:lim]
             return [SymbolMatch(it, 0) for it in items]
-        ql = q.lower()
+        ql = fold_case(q)
         survivors = self._filter(ql)
         self._last_q, self._last_survivors = ql, survivors
         scored: list[tuple[int, int, int, SymbolMatch[T]]] = []

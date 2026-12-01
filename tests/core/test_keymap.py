@@ -213,3 +213,17 @@ def test_shortcut_uses_the_bound_keys() -> None:
     assert shortcut(km, "project.switch", fallback=("ctrl+alt+p",), mac=True) == "⌥⌘P"
     assert shortcut(km, "project.switch", mac=True) == ""
     assert shortcut(None, "x", fallback=("f5",), mac=False) == "F5"
+
+
+def test_unreadable_keymap_file_is_a_keymap_error(tmp_path) -> None:
+    from untitled3000.core.keymap import load_bindings
+
+    bad = tmp_path / "keymap.jsonc"
+    bad.write_bytes(b'[{"keys": ["ctrl+k"], "command": "caf\xe9"}]')  # cp1252, not UTF-8
+    with pytest.raises(KeymapError, match="not UTF-8"):
+        load_bindings(bad, source="user")
+    folder = tmp_path / "dir.jsonc"
+    folder.mkdir()  # reading a folder raises an OSError other than FileNotFoundError
+    with pytest.raises(KeymapError, match="cannot read"):
+        load_bindings(folder, source="user")
+    assert load_bindings(tmp_path / "missing.jsonc", source="user") == []

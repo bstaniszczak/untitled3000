@@ -643,22 +643,36 @@ class FileWatcher:
         self.call_in_loop(cancel)
 
     def _release_tree_watch(self, watch: ObservedWatch, handler: FileSystemEventHandler) -> None:
-        """Remove one tree's handler; unschedule only when no other tree shares the watch
-        (watchdog merges equal ``(path, recursive)`` watches into one emitter)."""
+        """Remove one tree's handler (see :meth:`_release_native`), in the pool."""
 
         def job() -> None:
             with self._lock:
-                obs = self._observer
-                if obs is None:
-                    return
-                shared = any(t._native is not None and t._native[0] == watch for t in self._trees)
-                with contextlib.suppress(Exception):
-                    if shared:
-                        obs.remove_handler_for_watch(handler, watch)
-                    else:
-                        obs.unschedule(watch)
+                self._release_native(watch, handler)
 
         self._in_pool(job)
+
+    def _watch_shared(self, watch: ObservedWatch) -> bool:
+        """Whether a tree or a directory watch still uses ``watch`` (lock held).
+
+        watchdog merges equal ``(path, recursive)`` watches into one emitter: a
+        non-recursive tree watch of a folder and the directory watch of a file in it share
+        one, so neither may unschedule it while the other lives."""
+        if any(t._native is not None and t._native[0] == watch for t in self._trees):
+            return True
+        return any(nw.watch == watch for nw in self._dirs.values())
+
+    def _release_native(self, watch: ObservedWatch, handler: FileSystemEventHandler) -> None:
+        """Drop one user's handler; unschedule the watch only when nobody else uses it.
+        The caller has already removed that user from ``_trees`` / ``_dirs``. Lock held;
+        ``unschedule`` joins the emitter thread, so call it off the GUI thread."""
+        obs = self._observer
+        if obs is None:
+            return
+        with contextlib.suppress(Exception):
+            if self._watch_shared(watch):
+                obs.remove_handler_for_watch(handler, watch)
+            else:
+                obs.unschedule(watch)
 
     def _in_pool(self, job: Callable[[], None]) -> None:
         """Run observer housekeeping off the caller's thread: ``unschedule`` joins watchdog's
@@ -754,9 +768,7 @@ class FileWatcher:
                 if self._dirs.get(dkey) is not nw or nw.files:
                     return
                 del self._dirs[dkey]
-                if self._observer is not None:
-                    with contextlib.suppress(Exception):
-                        self._observer.unschedule(nw.watch)
+                self._release_native(nw.watch, nw.handler)
 
         self._in_pool(job)
 
@@ -777,11 +789,16 @@ class FileWatcher:
                         fw.dir_key = None
                         fw.backend = "polling"
                         fw.next_due = time.monotonic() + self._interval(fw)
+            # decide under the lock, unschedule (joins emitter threads) outside it
+            drops = [(nw, self._watch_shared(nw.watch)) for _, nw in gone]
             observer = self._observer
-        for _, nw in gone:
+        for nw, shared in drops:
             if observer is not None:
                 with contextlib.suppress(Exception):
-                    observer.unschedule(nw.watch)
+                    if shared:
+                        observer.remove_handler_for_watch(nw.handler, nw.watch)
+                    else:
+                        observer.unschedule(nw.watch)
         if gone:
             self._wake_poller()
 
@@ -830,9 +847,12 @@ class FileWatcher:
             if kind != "events_lost":
                 # the emitter stopped: move its files to polling so re-creation is noticed
                 del self._dirs[dkey]
-                obs = self._observer
-                if obs is not None:
-                    self._in_pool(lambda: obs.unschedule(nw.watch))
+
+                def job() -> None:
+                    with self._lock:
+                        self._release_native(nw.watch, nw.handler)
+
+                self._in_pool(job)
                 for k in keys:
                     fw = self._files.get(k)
                     if fw is not None:

@@ -365,9 +365,11 @@ class SessionStore:
     def __init__(self, sessions_dir: Path) -> None:
         self.sessions_dir = sessions_dir
         self._lock = threading.Lock()
-        # (key, buffer id) -> (content hash, format) already on disk: skip rewriting
-        # unchanged buffers (the format alone can change: encoding, BOM, line endings)
-        self._written: dict[tuple[str, str], tuple[bytes, TextFormat]] = {}
+        # (key, buffer id) -> (content hash, format, text, encoded size) already on disk:
+        # skip rewriting unchanged buffers (the format alone can change: encoding, BOM, line
+        # endings); the same text object again (the editor reuses it while the tab is
+        # unchanged) is not even encoded and hashed again
+        self._written: dict[tuple[str, str], tuple[bytes, TextFormat, str, int]] = {}
         # (key, buffer id) -> (text hash, journal revision) of the .undo file on disk
         self._written_undo: dict[tuple[str, str], tuple[bytes, tuple[int, int]]] = {}
         # key -> buffer ids this store wrote or loaded: the only files it may delete
@@ -402,11 +404,16 @@ class SessionStore:
             if buffers:
                 bdir.mkdir(parents=True, exist_ok=True)
             for bid, (text, fmt) in buffers.items():
-                data = text.encode("utf-8", errors="surrogatepass")
-                digest = hashlib.blake2b(data, digest_size=16).digest()
                 txt = bdir / f"{bid}.txt"
                 written = self._written.get((key, bid))
-                new_text = written is None or written[0] != digest or not txt.exists()
+                if written is not None and written[2] is text:
+                    digest, size = written[0], written[3]
+                    new_text = not txt.exists()
+                    data = text.encode("utf-8", errors="surrogatepass") if new_text else b""
+                else:
+                    data = text.encode("utf-8", errors="surrogatepass")
+                    digest, size = hashlib.blake2b(data, digest_size=16).digest(), len(data)
+                    new_text = written is None or written[0] != digest or not txt.exists()
                 if new_text:
                     atomic_write_bytes(txt, data)
                 if new_text or written is None or written[1] != fmt:
@@ -419,9 +426,9 @@ class SessionStore:
                             "saved_at": time.time(),
                         },
                     )
-                self._written[(key, bid)] = (digest, fmt)
+                self._written[(key, bid)] = (digest, fmt, text, size)
                 self._known.setdefault(key, set()).add(bid)
-                self._save_history(key, bdir, bid, digest, len(data), histories.get(bid))
+                self._save_history(key, bdir, bid, digest, size, histories.get(bid))
             doc = session.to_json()
             doc["saved_at"] = time.time()
             atomic_write_json(d / SESSION_FILE, doc)

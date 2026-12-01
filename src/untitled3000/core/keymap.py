@@ -210,6 +210,10 @@ def load_bindings(path: Path, *, source: str) -> list[Binding]:
         return []
     except jsonc.JsoncError as e:
         raise KeymapError(str(e)) from None
+    except UnicodeDecodeError as e:  # a ValueError: not UTF-8
+        raise KeymapError(f"{path}: not UTF-8 text ({e.reason} at byte {e.start})") from None
+    except OSError as e:  # locked, a folder, no permission
+        raise KeymapError(f"{path}: cannot read ({e.strerror or e})") from None
     bindings = parse_bindings(obj, source=str(path))
     return [Binding(b.keys, b.command, b.args, b.when, source) for b in bindings]
 

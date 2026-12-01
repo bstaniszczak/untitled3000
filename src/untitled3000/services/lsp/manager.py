@@ -40,6 +40,7 @@ import concurrent.futures
 import contextlib
 import functools
 import logging
+import threading
 import time
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
@@ -1524,14 +1525,42 @@ def _commands_of(c: LanguageClient) -> set[str]:
     return out
 
 
+#: line texts of recently converted closed files: path → (mtime_ns, size, lines). A server
+#: answering in UTF-16 names the same closed files in answer after answer (references,
+#: workspace symbols): they are read again only when they changed on disk
+_LINES_CACHE: OrderedDict[str, tuple[int, int, list[str]]] = OrderedDict()
+_LINES_CACHE_SIZE = 64
+_LINES_LOCK = threading.Lock()
+
+
 def _read_lines(uris: list[str]) -> dict[str, list[str] | None]:
     """Executor: line texts of files that are not open (for position conversion)."""
     out: dict[str, list[str] | None] = {}
     for uri in uris:
         path = uri_to_path(uri)
-        try:
-            data = path.read_bytes() if path is not None else None
-        except OSError:
-            data = None
-        out[uri] = split_lines(decode_bytes(data)[0]) if data is not None else None
+        out[uri] = _file_lines(path) if path is not None else None
     return out
+
+
+def _file_lines(path: Path) -> list[str] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = str(path)
+    with _LINES_LOCK:
+        hit = _LINES_CACHE.get(key)
+        if hit is not None and hit[:2] == (st.st_mtime_ns, st.st_size):
+            _LINES_CACHE.move_to_end(key)
+            return hit[2]
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    lines = split_lines(decode_bytes(data)[0])
+    with _LINES_LOCK:
+        _LINES_CACHE[key] = (st.st_mtime_ns, st.st_size, lines)
+        _LINES_CACHE.move_to_end(key)
+        while len(_LINES_CACHE) > _LINES_CACHE_SIZE:
+            _LINES_CACHE.popitem(last=False)
+    return lines

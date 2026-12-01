@@ -45,6 +45,19 @@ class Prepared:
     stem_end: int = -1  # path mode: end of the file name stem (first '.' after its 1st char)
 
 
+def fold_case(s: str) -> str:
+    """Lowercase ``s`` without changing its length.
+
+    ``str.lower()`` may grow a string (``"İ".lower()`` is ``"i̇"``, two code points), which
+    breaks every index shared between a candidate and its lowercase form. Characters whose
+    lowercase form is longer keep only its first code point.
+    """
+    low = s.lower()
+    if len(low) == len(s):
+        return low
+    return "".join(c.lower()[:1] or c for c in s)
+
+
 def _boundaries(s: str) -> bytes:
     out = bytearray(len(s))
     prev = ""
@@ -69,7 +82,7 @@ def prepare(candidate: str, *, path: bool = False) -> Prepared:
     if path:
         dot = candidate.find(".", base_start + 1)
         stem_end = dot if dot >= 0 else len(candidate)
-    return Prepared(candidate, candidate.lower(), _boundaries(candidate), base_start, stem_end)
+    return Prepared(candidate, fold_case(candidate), _boundaries(candidate), base_start, stem_end)
 
 
 def _tight(q: str, low: str) -> list[int] | None:
@@ -192,7 +205,7 @@ def _score(pos: Sequence[int], cand: str, query: str, bounds: bytes, base_start:
 
 def match_prepared(query: str, prep: Prepared, q_low: str | None = None) -> Match | None:
     """Match a query (spaces already handled by the caller) against a prepared candidate."""
-    q = query.lower() if q_low is None else q_low
+    q = fold_case(query) if q_low is None else q_low
     if not q:
         return Match(0, ())
     low = prep.low

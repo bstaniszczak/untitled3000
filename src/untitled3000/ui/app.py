@@ -191,7 +191,7 @@ class Application:
         self.load_settings()
         self.load_keymap()
         self.load_theme()
-        self.indexes: dict[str, Any] = {}  # casefolded project root -> ProjectIndex
+        self.indexes: dict[str, Any] = {}  # path_key(project root) -> ProjectIndex
         from untitled3000.ui.lsp.hub import LspHub
 
         self.lsp = LspHub(self)  # language servers + diagnostics per project
@@ -443,14 +443,44 @@ class Application:
 
     def project_index(self, root: Path, excludes: list[str], rules: Any = None) -> Any:
         """The (cached) ProjectIndex for ``root``; built in the background on first use.
-        ``rules``: its IgnoreRules when already built off the GUI thread."""
+        ``rules``: its IgnoreRules when already built off the GUI thread (they are built
+        here otherwise, reading the ignore files). A cached index whose project
+        ``exclude`` list differs takes the new rules and rebuilds."""
+        from untitled3000.core.ignore import IgnoreRules, clean_excludes
         from untitled3000.ui.project_index import ProjectIndex
 
-        key = str(root).casefold()
+        key = path_key(root)
         idx = self.indexes.get(key)
         if idx is None:
             idx = self.indexes[key] = ProjectIndex(self, root, excludes, rules)
+        elif idx.rules.excludes != clean_excludes(excludes):
+            if rules is None or rules.excludes != clean_excludes(excludes):
+                rules = IgnoreRules.for_root(root, excludes)
+            idx.set_rules(rules)
         return idx
+
+    def index_of(self, root: Path | None) -> Any:
+        """The cached ProjectIndex of ``root`` (None: no project / not built)."""
+        return None if root is None else self.indexes.get(path_key(root))
+
+    def prune_indexes(self) -> None:
+        """Close the indexes (and their tree watches) of projects no window has open any
+        more, shown or parked."""
+        used: set[str] = set()
+        for w in self.windows:
+            if not w:
+                continue
+            if w.project_root is not None:
+                used.add(path_key(w.project_root))
+            for ws in w.workspace.warm.values():
+                if ws.root is not None:
+                    used.add(path_key(ws.root))
+        for key in [k for k in self.indexes if k not in used]:
+            idx = self.indexes.pop(key)
+            try:
+                idx.close()
+            except Exception:
+                log.exception("index close failed")
 
     def remember_window(self, frame: MainFrame) -> None:
         """Persist global state when a window closes: project, geometry, palette MRU."""

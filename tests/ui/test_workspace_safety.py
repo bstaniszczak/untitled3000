@@ -130,3 +130,34 @@ def test_failed_background_save_keeps_the_parked_project(
     answers.save = "discard"
     assert u3k.Close()
     assert answers.calls == [("save", ["fa.txt"])]
+
+
+def test_autosave_skips_an_unchanged_session_and_reuses_texts(u3k: Any, tmp_path: Path) -> None:
+    # W-6: the 15 s autosave copied every modified tab and rewrote session.json each time
+    from untitled3000.ui.workspace import folded_lines
+
+    (a,) = _projects(tmp_path, "pa")
+    src = a / "code.py"
+    src.write_bytes(b"def f():\n    x = 1\n    return x\n\n\ndef g():\n    pass\n")
+    u3k.workspace.load(a)
+    wait_project(u3k)
+    view = _open(u3k, src)
+    view.AppendText("# edited\n")
+    ws = u3k.workspace
+    done: list[object] = []
+    assert ws.save_async(lambda e: done.append(e), only_if_changed=True)
+    assert pump(lambda: done == [None])
+    session_file = next(ws.store.dir_for(a).glob("session.json"))
+    stamp = session_file.stat().st_mtime_ns
+    texts = dict(ws._texts)
+    assert ws.save_async(lambda e: done.append(e), only_if_changed=True)
+    assert done == [None, None]  # answered at once: nothing to write
+    assert session_file.stat().st_mtime_ns == stamp
+    assert all(ws._texts[k][1] is texts[k][1] for k in texts)  # not copied out again
+    view.AppendText("# more\n")
+    assert ws.save_async(lambda e: done.append(e), only_if_changed=True)
+    assert pump(lambda: len(done) == 3)
+    assert "# more" in next(ws.store.dir_for(a).glob("buffers/*.txt")).read_text("utf-8")
+    view.FoldLine(0, 0)  # wx.stc.STC_FOLDACTION_CONTRACT
+    assert folded_lines(view) == [0] or not view.GetFoldLevel(0) & 0x2000
+    view.SetSavePoint()

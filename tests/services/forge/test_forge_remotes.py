@@ -213,3 +213,34 @@ def test_suggestion_ranges_and_edits() -> None:
     assert apply_line_edit(["1", "2", "3"], d) == ["1", "3"]
     clamped = suggestion_edit("a.py", Suggestion("x", 0, 5), None, 2, line_count=3)
     assert (clamped.start, clamped.end) == (2, 3)
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://user:s3cret@github.com/o/r.git", "https://user:***@github.com/o/r.git"),
+        ("https://ghp_abc123@github.com/o/r", "https://***@github.com/o/r"),
+        (
+            "http://x-access-token:t@git.example.com/o/r",
+            "http://x-access-token:***@git.example.com/o/r",
+        ),
+        ("ssh://git@github.com/o/r.git", "ssh://git@github.com/o/r.git"),
+        ("ssh://me:pw@host/o/r", "ssh://me:***@host/o/r"),
+        ("git@github.com:o/r.git", "git@github.com:o/r.git"),
+        ("D:/repos/r.git", "D:/repos/r.git"),
+        ("a https://t@h/x and https://u:p@h/y", "a https://***@h/x and https://u:***@h/y"),
+    ],
+)
+def test_redact_url_hides_credentials(url: str, shown: str) -> None:
+    from untitled3000.services.forge.remotes import redact_url
+
+    assert redact_url(url) == shown
+
+
+def test_credentials_of_remotes_stay_out_of_refs_and_errors() -> None:
+    from untitled3000.services.forge.errors import NoForgeRemote
+
+    ref = detect_repo([("origin", "https://me:tok@github.com/o/r.git")])
+    assert ref is not None and "tok" not in ref.url and ref.url.startswith("https://")
+    err = NoForgeRemote(["origin https://me:tok@example.org/o/r.git"])
+    assert "tok" not in str(err) and "tok" not in "".join(err.remotes)

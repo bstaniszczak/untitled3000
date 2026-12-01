@@ -41,6 +41,10 @@ log = logging.getLogger(__name__)
 
 Listener = Callable[["RepoState"], None]
 
+#: s a "no repository here" answer is trusted; after that the folder is looked at again
+#: (``git init`` in a terminal, a clone into the project folder)
+NEGATIVE_TTL = 10.0
+
 
 class RepoState:
     """One repository (worktree) and what the UI knows about it."""
@@ -54,10 +58,10 @@ class RepoState:
         self.merge: MergeState | None = None
         self.marks = TreeMarks()
         self.version = 0  # grows whenever status / merge state changed
-        self.busy: str | None = None  # label of a running operation ("Pushing…")
+        # running labelled operations, oldest first: (label, future or None, finish);
+        # several can run at once (a fetch and a commit), each clears only its own entry
+        self.ops: list[RunningOp] = []
         self.progress: str = ""  # last progress line of a network operation
-        self.op_future: concurrent.futures.Future[Any] | None = None  # cancellable op
-        self.op_finish: Callable[[], None] | None = None  # cleanup of the cancellable op
         self.last_refresh = 0.0  # time.monotonic() of the last finished refresh
         self._timer: Cancellable | None = None
         self._inflight = False
@@ -66,6 +70,28 @@ class RepoState:
 
     def __repr__(self) -> str:
         return f"RepoState({str(self.root)!r}, v{self.version})"
+
+    @property
+    def busy(self) -> str | None:
+        """Label of the newest running operation ("Pushing…"), None when idle."""
+        return self.ops[-1].label if self.ops else None
+
+    def running(self, label: str) -> bool:
+        return any(op.label == label for op in self.ops)
+
+    def _cancellable(self) -> RunningOp | None:
+        return next((op for op in reversed(self.ops) if op.future is not None), None)
+
+    @property
+    def op_future(self) -> concurrent.futures.Future[Any] | None:
+        """The newest running cancellable operation (fetch / pull / push)."""
+        op = self._cancellable()
+        return op.future if op is not None else None
+
+    @property
+    def op_finish(self) -> Callable[[], None] | None:
+        op = self._cancellable()
+        return op.finish if op is not None else None
 
     @property
     def name(self) -> str:
@@ -78,11 +104,28 @@ class RepoState:
             return None
 
 
+class RunningOp:
+    """One labelled operation of :meth:`RepoHub.run` while it runs."""
+
+    __slots__ = ("finish", "future", "label")
+
+    def __init__(
+        self,
+        label: str,
+        future: concurrent.futures.Future[Any] | None,
+        finish: Callable[[], None],
+    ) -> None:
+        self.label = label
+        self.future = future
+        self.finish = finish
+
+
 class RepoHub:
     def __init__(self, app: Application) -> None:
         self.app = app
         self.repos: dict[str, RepoState] = {}  # path_key(root) → state
         self._dirs: dict[str, str | None] = {}  # path_key(folder) → repo key (None = none)
+        self._missed: dict[str, float] = {}  # path_key(folder) → monotonic time of a None
         self._pending: dict[str, list[Callable[[RepoState | None], None]]] = {}
         self.listeners: list[Listener] = []
         self._runner: GitRunner | None = None
@@ -176,16 +219,24 @@ class RepoHub:
     ) -> None:
         """Find the repository containing ``path`` (a file, or a folder with ``folder``) and
         call ``callback`` with it (None outside a repository / git disabled). Cached per
-        folder; no file-system access on the GUI thread."""
+        folder — "no repository" only for :data:`NEGATIVE_TTL`, then a cheap look for a
+        ``.git`` above the folder decides whether git runs again; no file-system access
+        on the GUI thread."""
         if not self.enabled():
             callback(None)
             return
         where = path if folder else path.parent
         dkey = path_key(where)
+        recheck = False
         if dkey in self._dirs:
             rkey = self._dirs[dkey]
-            callback(self.repos.get(rkey) if rkey is not None else None)
-            return
+            if rkey is not None:
+                callback(self.repos.get(rkey))
+                return
+            if time.monotonic() - self._missed.get(dkey, 0.0) < NEGATIVE_TTL:
+                callback(None)
+                return
+            recheck = True
         waiting = self._pending.get(dkey)
         if waiting is not None:
             waiting.append(callback)
@@ -194,8 +245,12 @@ class RepoHub:
         runner = self.runner
 
         async def find() -> Any:
+            import asyncio
+
             from untitled3000.services.git import discover
 
+            if recheck and not await asyncio.to_thread(_dotgit_above, where):
+                return None
             return await discover(where, runner)
 
         def done(loc: Any) -> None:
@@ -203,6 +258,8 @@ class RepoHub:
             if loc is not None and not self.closed:
                 state = self._state_for(loc)
             self._dirs[dkey] = state.key if state is not None else None
+            if state is None:
+                self._missed[dkey] = time.monotonic()
             for cb in self._pending.pop(dkey, []):
                 try:
                     cb(state)
@@ -215,6 +272,14 @@ class RepoHub:
                 cb(None)
 
         run_async(self.app.runtime, self.app.dispatcher, find(), on_done=done, on_error=failed)
+
+    def missing_expired(self, path: Path, *, folder: bool = False) -> bool:
+        """``path``'s folder was found outside a repository longer than
+        :data:`NEGATIVE_TTL` ago (:meth:`locate` would look again)."""
+        dkey = path_key(path if folder else path.parent)
+        if dkey not in self._dirs or self._dirs[dkey] is not None or dkey in self._pending:
+            return False
+        return time.monotonic() - self._missed.get(dkey, 0.0) >= NEGATIVE_TTL
 
     def _state_for(self, loc: Any) -> RepoState:
         key = path_key(loc.root)
@@ -270,21 +335,31 @@ class RepoHub:
         state._inflight = True
         repo = state.repo
 
-        async def work() -> tuple[Status, MergeState]:
+        root = state.root
+
+        async def work() -> tuple[Status, MergeState, TreeMarks | None]:
+            import asyncio
+
             status = await repo.status(ignored=True)
             merge = await repo.merge_state()
-            return status, merge
+            # the file tree's marks walk every entry (100 000 entries: ~0.8 s): in a
+            # worker, and only for a status that changed (the poll mostly finds none)
+            marks = None
+            if status != state.status:
+                marks = await asyncio.to_thread(tree_marks, status, root)
+            return status, merge, marks
 
-        def done(result: tuple[Status, MergeState]) -> None:
+        def done(result: tuple[Status, MergeState, TreeMarks | None]) -> None:
             from untitled3000.core import startup_trace as trace
 
             trace.mark("git_first_status")
             state._inflight = False
             state.last_refresh = time.monotonic()
-            status, merge = result
+            status, merge, marks = result
             if status != state.status or merge != state.merge:
+                if status != state.status:
+                    state.marks = marks if marks is not None else tree_marks(status, root)
                 state.status, state.merge = status, merge
-                state.marks = tree_marks(status, state.root)
                 state.version += 1
                 self._notify(state)
             if state._again:
@@ -340,18 +415,17 @@ class RepoHub:
             coro.close()
             return None
         finished = False
+        entry: list[RunningOp] = []
 
         def finish() -> None:
             nonlocal finished
             if finished:
                 return
             finished = True
-            if label:
-                state.busy = None
-                state.progress = ""
-            if cancellable:
-                state.op_future = None
-                state.op_finish = None
+            if entry and entry[0] in state.ops:
+                state.ops.remove(entry[0])
+                if not state.ops:
+                    state.progress = ""
             if refresh:
                 self.refresh(state, delay=0)
             if label:
@@ -366,24 +440,21 @@ class RepoHub:
             finish()
             (on_error or self.report)(exc)
 
-        if label:
-            state.busy = label
-            state.progress = ""
         fut = run_async(self.app.runtime, self.app.dispatcher, coro, on_done=done, on_error=failed)
-        if cancellable:
-            state.op_future = fut
-            state.op_finish = finish
+        if label or cancellable:
+            entry.append(RunningOp(label, fut if cancellable else None, finish))
+            state.ops.append(entry[0])
+            state.progress = ""
         if label:
             self._notify(state)  # results arrive through the dispatcher: always after this
         return fut
 
     def cancel(self, state: RepoState) -> None:
         """Cancel the running fetch / pull / push (kills git's process tree)."""
-        fut, finish = state.op_future, state.op_finish
-        if fut is not None and fut.cancel():
-            label = (state.busy or "git").rstrip("…")
-            if finish is not None:
-                finish()  # run_async is silent about cancellation
+        op = state._cancellable()
+        if op is not None and op.future is not None and op.future.cancel():
+            label = (op.label or "git").rstrip("…")
+            op.finish()  # run_async is silent about cancellation
             self.app.flash(f"{label} cancelled")
 
     def report(self, exc: BaseException) -> None:
@@ -444,3 +515,14 @@ class RepoHub:
                 st._timer.cancel()
             if st.op_future is not None:
                 st.op_future.cancel()
+
+
+def _dotgit_above(folder: Path) -> bool:
+    """A ``.git`` (folder or file) in ``folder`` or one of its parents (blocking)."""
+    p = Path(os.path.abspath(folder))
+    while True:
+        if os.path.lexists(p / ".git"):
+            return True
+        if p.parent == p:
+            return False
+        p = p.parent

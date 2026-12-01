@@ -43,7 +43,9 @@ class NoForgeRemote(ForgeException):
     """No remote of the repository points at a known GitHub / GitLab host."""
 
     def __init__(self, remotes: Sequence[str] = ()) -> None:
-        self.remotes = tuple(remotes)
+        from untitled3000.services.forge.remotes import redact_url
+
+        self.remotes = tuple(redact_url(r) for r in remotes)  # logged and shown
         self.hint = (
             "Add the host to forge.github_hosts or forge.gitlab_hosts in the settings if it "
             "is a GitHub Enterprise or self-hosted GitLab server."

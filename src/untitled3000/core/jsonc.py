@@ -99,6 +99,8 @@ def loads(text: str, *, source: str | None = None) -> Any:
         return json.loads(cleaned)
     except json.JSONDecodeError as e:
         raise JsoncError(e.msg, e.lineno, e.colno, source) from None
+    except RecursionError:
+        raise JsoncError("nested too deeply", 1, 1, source) from None
 
 
 def load(path: Path) -> Any:
