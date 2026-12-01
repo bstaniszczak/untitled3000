@@ -159,6 +159,7 @@ placement="side", mode="toggle", factory, debounce_ms=300) -> PreviewProvider` (
 [diagnostics](#diagnostics-api-130)),
 `storage -> Storage`, `project_storage -> Storage | None`,
 `project_storage_for(project_root) -> Storage` (1.3.0, [storage](#storage)),
+`clipboard -> Clipboard` (1.3.0, [the clipboard](#the-clipboard)),
 `watch(paths_or_globs, fn, *, root=None, debounce_ms=200, recursive=True) -> Disposable`
 (1.3.0, [file watching](#file-watching-api-130)), `debug -> Debug` (1.3.0,
 [debug sessions](#debug-sessions-api-130)),
@@ -188,8 +189,8 @@ unknown args are reported as a configuration error.
 **`Settings`** — `get(key, default=None, *, syntax=None)` (any setting, as the user sees
 it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest);
 `set(key, value, *, scope="user") -> Pending[None]`, `unset(key, *, scope="user") ->
-Pending[None]` (1.3.0, your own settings only — [writing your own
-settings](#writing-your-own-settings)).
+Pending[None]`, `inspect(key) -> SettingLayers` (1.3.0, your own settings only — [writing your own
+settings](#writing-your-own-settings), [layer by layer](#your-settings-layer-by-layer)).
 
 **`Window`** — `project_root`, `active_view()`, `views()`,
 `open_file(path, *, line=None, column=0, then=None)` (asynchronous: `then(view)` once it is
@@ -225,7 +226,8 @@ color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text
 `clear_region_markers(key=None)` (1.3.0,
 [margin and region markers](#margin-markers-and-region-markers-api-130)); `window ->
 Window | None`, `project_root -> Path | None` (1.3.0, [the view's window and
-project](#a-views-window-and-project)).
+project](#a-views-window-and-project)); `activate(*, focus=True) -> bool` (1.3.0,
+[bringing a tab to the front](#bringing-a-tab-to-the-front)).
 
 **Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
@@ -244,7 +246,8 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `DiagnosticCollection`, `DiagnosticSeverity` (`"error"` / `"warning"` / `"info"` /
 `"hint"`), `MarginMarker`, `MarginIcon`, `MARGIN_ICONS`, `RegionMarker`, `RegionStyle`
 (`"band"` / `"box"` / `"separator"`), `Pending`, `Storage`, `MAX_STORAGE_BYTES`,
-`SettingScope` (`"user"` / `"project"`), `FileFilter`, `MAX_BLOB_BYTES`,
+`SettingScope` (`"user"` / `"project"`), `SettingLayers`, `SettingLayer` (`"default"` /
+`"user"` / `"project"`), `Clipboard`, `MAX_CLIPBOARD_BYTES`, `FileFilter`, `MAX_BLOB_BYTES`,
 `WebSurface.on_blob`, `Backend.local_path` / `remote_path`
 ([host services](#host-services-api-130)), `FileEvent`, `FileEventKind`, `MAX_WATCHES`
 ([file watching](#file-watching-api-130)), `Debug`, `DebugSession`, `DebugSessionState`,
@@ -1510,8 +1513,8 @@ conflicts, review threads, folding.
 
 ### Host services (API 1.3.0)
 
-Services plugins used to build themselves: writing their settings, native file dialogs,
-a view's window and project, persistent storage, a backend's paths and large binary data
+Services plugins used to build themselves: writing (and inspecting) their settings, the
+clipboard, native file dialogs, a view's window and project, bringing a tab to the front, persistent storage, a backend's paths and large binary data
 from a page. A plugin that also runs on older editors checks `hasattr(ctx, "storage")` (or
 `api.VERSION`) first.
 
@@ -1558,6 +1561,57 @@ def remember(conn: dict) -> None:
   [storage](#storage), passwords in [secrets](#secrets-api-120). Declare your keys in
   `contributes.settings` so the settings check knows them.
 
+#### Your settings layer by layer
+
+`ctx.settings.inspect(key) -> api.SettingLayers` shows one of your settings in each layer
+(`key` as for `set`: full or short; another namespace raises `ValueError`) — for a form
+that edits a list the user may keep in either file. `get` cannot tell: it returns the
+project's list alone when the project sets one, and an object merged over the layers.
+
+```python
+layers = ctx.settings.inspect("connections")
+# SettingLayers(key="sql_client.connections", value=[...], default=[], user=[...],
+#               project=[...], has_default=True, has_user=True, has_project=True)
+
+def save(entry: dict, scope: api.SettingScope) -> None:
+    layers = ctx.settings.inspect("connections")
+    mine = (layers.project if scope == "project" else layers.user) or []
+    others = [c for c in mine if c["name"] != entry["name"]]
+    ctx.settings.set("connections", [*others, entry], scope=scope)  # that file's list
+```
+
+- `default` (your `contributes.settings` default), `user` (the user settings file) and
+  `project` (the active window's `project.json`, `"settings"`) are **that layer's own
+  value** — an object is not merged with the layers below. `value` is what `get` returns.
+- `has_default` / `has_user` / `has_project`: whether the layer sets the key at all — a
+  key set to `null` in a file is `has_user=True, user=None`, a missing one `False, None`.
+  `source`: the highest layer that sets it (`"project"`, `"user"`, `"default"`) or None.
+- Instant (the loaded settings); after `set` the new value is there once its `Pending`
+  is done. The values are copies. Per-syntax sections are not layers here.
+
+#### The clipboard
+
+`ctx.clipboard` is the system clipboard as text — shared with the editor's copy / paste
+and other programs:
+
+```python
+@ctx.command("sql_client.copy_as_insert", title="SQL: Copy Rows as INSERT")
+def copy_as_insert(c: api.CommandContext) -> None:
+    ctx.clipboard.set_text(render_inserts(current_rows()))
+
+pasted = ctx.clipboard.get_text()  # None: no text there (empty, an image, files …)
+```
+
+- `set_text(text)` replaces what is there; `get_text() -> str | None`. GUI thread only
+  (`RuntimeError` elsewhere).
+- `TypeError` for a non-str, `ValueError` for more than `api.MAX_CLIPBOARD_BYTES` (16 MiB
+  as UTF-8). Another program may hold the clipboard for a moment after each change (a
+  clipboard history, WSLg's clipboard sync): both calls try again for up to a quarter of a
+  second, then raise `OSError` — report it, the user can try again.
+- On Windows the text is rendered into the clipboard at once (it outlives the editor and
+  no program waits for the editor to hand it over); elsewhere it may be gone when the
+  editor exits, as with any program's copy without a clipboard manager.
+
 #### File dialogs
 
 `window.save_file_dialog(*, title="Save As", default_path=None, filters=None)` and
@@ -1593,6 +1647,26 @@ def export_step(c: api.CommandContext) -> None:
 (the folder of the tab's project — also for a tab of a project the window keeps ready
 in the background while it shows another) — e.g. a formatter that looks for its
 configuration, or `ctx.project_storage_for(view.project_root)`.
+
+#### Bringing a tab to the front
+
+`view.activate(*, focus=True) -> bool` selects the tab in its tab group and makes that
+group the active one — e.g. the console of the connection the user double-clicked in your
+tree view, an untitled tab as well as a file:
+
+```python
+def on_activate(item: api.TreeItem) -> None:
+    console = consoles.get(item.id)
+    if console is None or not console.activate():  # closed meanwhile: open a new one
+        consoles[item.id] = ctx.window.new_file(title=item.label, syntax="sql")
+```
+
+- `focus=True` (default) also raises the tab's window (restored when minimised) and puts
+  the keyboard focus into the tab; `focus=False` only shows it — the window is not brought
+  up and the focus stays where it was (a tree, a pane), unless it was in that window's
+  editor area.
+- False when the tab was closed, or it belongs to a project its window keeps ready in the
+  background while it shows another one (nothing changes then); True otherwise.
 
 #### Storage
 

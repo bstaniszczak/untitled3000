@@ -1,6 +1,6 @@
 """Host services of Plugin API 1.3.0, GUI side: :class:`PendingResult` (``api.Pending``),
-``ctx.settings.set`` / ``unset`` (:func:`write_setting`) and the native file dialogs
-(:func:`file_dialog`).
+``ctx.settings.set`` / ``unset`` (:func:`write_setting`), the native file dialogs
+(:func:`file_dialog`) and ``ctx.clipboard`` (:class:`WxClipboard`).
 
 * **Settings**: checked at once (``core.plugin_host``), written in the background
   (``services/settings_writer``), then the layer read back in the same worker is applied on
@@ -12,6 +12,11 @@
   is asked in a worker (a ``\\wsl.localhost`` path may wake WSL); the dialog opens from the
   dispatcher, never inside the plugin's call (``ui/dialogs.ask_file_paths``, modal to the
   window or to a plugin dialog open over it).
+* **Clipboard**: ``wx.TheClipboard`` opened and closed around each call, text as
+  ``wx.TextDataObject`` (Unicode text on every platform). ``set_text`` retries briefly
+  while another program holds the clipboard; on Windows it then flushes (the text is
+  rendered at once, so clipboard viewers never wait for the editor's message loop and the
+  text outlives the editor).
 """
 
 from __future__ import annotations
@@ -156,6 +161,77 @@ def write_setting(
 
     fut.add_done_callback(done)
     return pending
+
+
+# == clipboard ==================================================================================
+# another program (a clipboard history or viewer reading the last change) may hold the
+# clipboard for a moment: try again after these pauses — at most ~0.25 s on the GUI thread
+CLIPBOARD_RETRY_MS = (5, 10, 20, 40, 80, 100)
+BUSY = "the clipboard is busy (another program has it open)"
+
+
+class WxClipboard(api.Clipboard):
+    """``ctx.clipboard``: the system clipboard through ``wx.TheClipboard`` (one per process,
+    shared by every plugin)."""
+
+    def get_text(self) -> str | None:
+        _gui_thread("clipboard.get_text")
+        cb = wx.TheClipboard
+        for pause in (0, *CLIPBOARD_RETRY_MS):
+            wx.MilliSleep(pause)
+            with wx.LogNull():  # a busy clipboard is retried, not shown in a message box
+                if not cb.Open():
+                    continue
+                try:
+                    # asking for the formats needs no access (Windows: no OpenClipboard), so a
+                    # clipboard without text is told at once; reading it may find it busy
+                    if not cb.IsSupported(wx.DataFormat(wx.DF_UNICODETEXT)) and not (
+                        cb.IsSupported(wx.DataFormat(wx.DF_TEXT))
+                    ):
+                        return None
+                    data = wx.TextDataObject()
+                    if cb.GetData(data):
+                        return data.GetText()
+                finally:
+                    cb.Close()
+        raise OSError(BUSY)
+
+    def set_text(self, text: str) -> None:
+        _gui_thread("clipboard.set_text")
+        if not isinstance(text, str):
+            raise TypeError(f"set_text needs a str, not {type(text).__name__}")
+        size = len(text.encode("utf-8", "surrogatepass"))
+        if size > api.MAX_CLIPBOARD_BYTES:
+            raise ValueError(
+                f"the text is {size} bytes as UTF-8, more than the clipboard's limit "
+                f"({api.MAX_CLIPBOARD_BYTES})"
+            )
+        cb = wx.TheClipboard
+        placed = False
+        for pause in (0, *CLIPBOARD_RETRY_MS):
+            wx.MilliSleep(pause)
+            with wx.LogNull():
+                if not cb.Open():
+                    continue
+                try:
+                    ok = cb.SetData(wx.TextDataObject(text))
+                finally:
+                    cb.Close()
+                # Windows: render the text into the clipboard now, so other programs
+                # (clipboard history, viewers, WSLg's sync) never wait for this process
+                # to hand it over — which it only does from its event loop — and it
+                # outlives the editor; a failed flush is retried with a new placing
+                if ok and (wx.Platform != "__WXMSW__" or cb.Flush()):
+                    return
+                placed = placed or ok
+        if not placed:
+            raise OSError(BUSY)
+        # placed but not flushed: other programs get the text from the event loop
+
+
+def _gui_thread(what: str) -> None:
+    if not wx.IsMainThread():
+        raise RuntimeError(f"{what} must be called on the GUI thread")
 
 
 # == file dialogs ===============================================================================

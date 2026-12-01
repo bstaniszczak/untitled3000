@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import copy
 import inspect
 import re
 import site
@@ -336,6 +337,23 @@ class WxView(api.View):
         found = _place_of(self._rt.host.app, self.editor)
         return found[1] if found is not None else None
 
+    def activate(self, *, focus: bool = True) -> bool:
+        if not isinstance(focus, bool):
+            raise TypeError(f"focus must be a bool, not {type(focus).__name__}")
+        ed = self._ed
+        if not ed or self._rt.stopped:
+            return False
+        for frame in list(self._rt.host.app.windows):
+            if not frame or not any(v is ed for v in frame.views()):
+                continue  # elsewhere, or parked with a project the window does not show
+            if focus:
+                if frame.IsIconized():
+                    frame.Iconize(False)
+                frame.Raise()
+            frame.notebook.select_page(ed.page or ed.GetParent(), focus=focus)
+            return True
+        return False
+
 
 def _place_of(app: Any, ed: EditorView) -> tuple[MainFrame, Path | None] | None:
     """The window ``ed`` is in and its project's folder — the shown project's, or that of
@@ -612,6 +630,23 @@ class _Settings(api.Settings):
         from untitled3000.ui.plugins.host_services import write_setting
 
         return write_setting(self._rt, key, None, scope=scope, remove=True)
+
+    def inspect(self, key: str) -> api.SettingLayers:
+        from untitled3000.core.plugin_host import setting_path
+
+        full = ".".join(setting_path(self._rt.name, key))  # TypeError / ValueError
+        settings = self._rt.host.app.settings
+        layers = settings.layer_values(full)
+        return api.SettingLayers(
+            full,
+            value=copy.deepcopy(settings.get(full)),
+            default=layers.get("default"),
+            user=layers.get("user"),
+            project=layers.get("project"),
+            has_default="default" in layers,
+            has_user="user" in layers,
+            has_project="project" in layers,
+        )
 
 
 class _Logger(api.Logger):
@@ -1171,6 +1206,13 @@ class PluginRuntime(api.PluginContext):
         if not isinstance(project_root, str | Path):
             raise TypeError(f"project_root must be a Path, not {type(project_root).__name__}")
         return self.host.storages.project_store(self.name, Path(project_root))
+
+    # -- API 1.3: clipboard
+    @property
+    def clipboard(self) -> api.Clipboard:
+        from untitled3000.ui.plugins.host_services import WxClipboard
+
+        return WxClipboard()
 
     # -- editor side -------------------------------------------------------------------------
     def add_site_packages(self, info: EnvInfo) -> None:

@@ -31,6 +31,7 @@ File formats
 
 from __future__ import annotations
 
+import copy
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -146,6 +147,32 @@ def _changed_keys(old: LayerData, new: LayerData) -> set[str]:
     return changed
 
 
+def _resolve_chain(chain: list[Tree], parts: list[str]) -> Any:
+    """The value at the key path ``parts`` seen through ``chain`` (lowest priority first),
+    ``_MISSING`` when no layer has it."""
+    # Highest layer first; stop at the first value that is not an object (it replaces
+    # everything below) or at a layer whose value at a prefix of the path is not an object
+    # (it replaces the whole namespace there, as in :meth:`effective`).
+    found: list[Tree] = []
+    for layer in reversed(chain):
+        v = _lookup_parts(layer, parts)
+        if v is _MISSING:
+            continue
+        if v is _SHADOWED:
+            break
+        if not isinstance(v, dict):
+            if not found:
+                return v
+            break
+        found.append(v)
+    if not found:
+        return _MISSING
+    out: Tree = {}
+    for v in reversed(found):
+        deep_merge(out, v)
+    return out
+
+
 class Settings:
     def __init__(self) -> None:
         self._layers: dict[str, LayerData] = {name: LayerData() for name in LAYERS}
@@ -176,27 +203,25 @@ class Settings:
         return self._resolve(key, syntax) is not _MISSING
 
     def _resolve(self, key: str, syntax: str | None) -> Any:
-        # Highest layer first; stop at the first value that is not an object (it replaces
-        # everything below) or at a layer whose value at a prefix of ``key`` is not an object
-        # (it replaces the whole namespace there, as in :meth:`effective`).
+        return _resolve_chain(self._chain(syntax), key.split("."))
+
+    def layer_values(self, key: str) -> dict[str, Any]:
+        """``key`` layer by layer, without the syntax sections (Plugin API
+        ``Settings.inspect``): ``"default"`` — the defaults merged with the plugins'
+        defaults, what :meth:`get` returns when no file sets the key —, ``"user"`` and
+        ``"project"`` — that layer's own value, not merged with the layers below. A layer
+        that does not set the key is left out (also when a prefix of the key holds a value
+        that is not an object there); a key set to ``null`` is there as None. Deep copies."""
         parts = key.split(".")
-        found: list[Tree] = []
-        for layer in reversed(self._chain(syntax)):
-            v = _lookup_parts(layer, parts)
-            if v is _MISSING:
-                continue
-            if v is _SHADOWED:
-                break
-            if not isinstance(v, dict):
-                if not found:
-                    return v
-                break
-            found.append(v)
-        if not found:
-            return _MISSING
-        out: Tree = {}
-        for v in reversed(found):
-            deep_merge(out, v)
+        d, pl, u, p = (self._layers[n] for n in LAYERS)
+        out: dict[str, Any] = {}
+        default = _resolve_chain([d.general, pl.general], parts)
+        if default is not _MISSING:
+            out["default"] = copy.deepcopy(default)
+        for name, layer in (("user", u), ("project", p)):
+            v = _lookup_parts(layer.general, parts)
+            if v is not _MISSING and v is not _SHADOWED:
+                out[name] = copy.deepcopy(v)
         return out
 
     def effective(self, *, syntax: str | None = None) -> Tree:

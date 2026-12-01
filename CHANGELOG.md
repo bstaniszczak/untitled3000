@@ -12,8 +12,9 @@ minor versions may still change settings, commands and the plugin API.
 - **Plugin API 1.3.0** (`api.VERSION` `"1.2.0"` → `"1.3.0"`, additive; plugins for 1.0–1.2
   run unchanged): diagnostics, margin / region markers, preview layout / content conditions /
   preview-only tabs, page visibility, completion providers, native tree views, file
-  watching, debug sessions and host services (settings writer, file dialogs, a view's
-  window / project, storage, backend paths, large page data) — each listed below.
+  watching, debug sessions and host services (settings writer and inspection, the
+  clipboard, file dialogs, a view's window / project, bringing a tab to the front, storage,
+  backend paths, large page data) — each listed below.
 - **`view.focus_group`**: focus another tab group from the keyboard. `direction` is
   `left`, `right`, `up`, `down`, `next` or `previous` (the same groups as the plugin API's
   `Window.focus_group`), or `group` an index in display order. No default key; bind it
@@ -186,6 +187,22 @@ minor versions may still change settings, commands and the plugin API.
     `scope="project"` without a project, a value over 256 KB), `TypeError` (not JSON data);
     later: the `Pending` fails (`JsoncError`: the file is broken; `OSError`).
     `SettingScope = Literal["user", "project"]`.
+  - `Settings.inspect(key: str) -> SettingLayers` — one of the plugin's own settings
+    (full or short key, as for `set`; another namespace raises `ValueError`) layer by
+    layer: `SettingLayers(key: str, value: Any = None, default: Any = None, user: Any =
+    None, project: Any = None, has_default: bool = False, has_user: bool = False,
+    has_project: bool = False)` (frozen) — `default` from `contributes.settings`, `user` /
+    `project` the user settings file's / the active project's own value (an object not
+    merged with the layers below), `has_*` whether that layer sets the key (a key set to
+    `null` has `has_user=True, user=None`), `value` what `get` returns; property `source
+    -> SettingLayer | None` (the highest layer that sets it). `SettingLayer =
+    Literal["default", "user", "project"]`. Copies; per-syntax sections are not layers.
+  - `PluginContext.clipboard -> Clipboard` — the system clipboard as text:
+    `Clipboard.get_text() -> str | None` (None: no text there) and
+    `Clipboard.set_text(text: str) -> None`; GUI thread only (`RuntimeError`), a non-str
+    `TypeError`, more than `MAX_CLIPBOARD_BYTES` (16 MiB as UTF-8) `ValueError`, a clipboard
+    another program keeps busy (retried for up to ~0.25 s) `OSError`. On Windows the text
+    is flushed to the clipboard at once (it outlives the editor).
   - `Window.save_file_dialog(*, title: str = "Save As", default_path: str | Path | None =
     None, filters: Sequence[FileFilter] | None = None) -> Pending[Path | None]` and
     `Window.open_file_dialog(*, title: str = "Open", default_path=None, filters=None,
@@ -199,6 +216,11 @@ minor versions may still change settings, commands and the plugin API.
     awaitable.
   - `View.window -> Window | None`, `View.project_root -> Path | None` (also for a tab of a
     project the window keeps ready in the background).
+  - `View.activate(*, focus: bool = True) -> bool` — select the tab in its group and make
+    that group active; `focus=True` also raises its window (restored when minimised) and
+    focuses the tab, `focus=False` leaves the window and the focus alone (unless the focus
+    was in that window's editor area). False for a closed tab or one of a project its
+    window keeps in the background; a non-bool `focus` raises `TypeError`.
   - `PluginContext.storage -> Storage`, `PluginContext.project_storage -> Storage | None`
     (the active window's project), `PluginContext.project_storage_for(project_root: Path)
     -> Storage`; `Storage`: `get(key, default=None)`, `set(key, value)`, `delete(key) ->
