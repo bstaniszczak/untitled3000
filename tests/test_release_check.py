@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -203,3 +205,32 @@ def test_this_repository_version_is_a_release_or_a_development_version(rc: Modul
     parsed = semver.parse_tag(version)  # what the update check compares
     assert parsed is not None, version
     assert parsed.is_development == (rc.dev_release(version) is not None)
+
+
+def _git(cwd: Path, *args: str) -> str:
+    ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath="]
+    out = subprocess.run(
+        ["git", *ident, *args], cwd=cwd, capture_output=True, text=True, check=True
+    )
+    return out.stdout.strip()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_require_on_refuses_a_tag_off_the_branch(rc: ModuleType, tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+    (tmp_path / "CHANGELOG.md").write_text(RELEASED, encoding="utf-8")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "one")
+    _git(tmp_path, "tag", "v0.2.0")
+    assert rc.ancestor_problem("v0.2.0", "main", tmp_path) is None
+    assert rc.main(["v0.2.0", "--require-on", "main"], root=tmp_path) == 0
+    _git(tmp_path, "switch", "-q", "-c", "side")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "side")
+    _git(tmp_path, "tag", "-f", "v0.2.0")
+    problem = rc.ancestor_problem("v0.2.0", "main", tmp_path)
+    assert problem is not None and "not on main" in problem
+    assert rc.main(["v0.2.0", "--require-on", "main"], root=tmp_path) == 1
+    assert rc.main(["v0.2.0"], root=tmp_path) == 0  # only with --require-on
+    missing = rc.ancestor_problem("v9.9.9", "main", tmp_path)
+    assert missing is not None and "not found" in missing

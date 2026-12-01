@@ -21,6 +21,8 @@
 #
 # Environment:
 #   U3K_SKIP_SELFTEST=1   do not start the built app
+#   U3K_STARTUP_LIMIT_MS  the built app's first idle (--bench-startup) must come within this
+#                         (default 4500: three times the 1.5 s budget, a cold CI start)
 #   U3K_NO_TOOLS=1        leave the bundled tools out (quick test build)
 #   U3K_SIGN_IDENTITY     a "Developer ID Application: ..." identity instead of ad-hoc ("-")
 set -euo pipefail
@@ -151,7 +153,15 @@ fi
 if [ "${U3K_SKIP_SELFTEST:-}" != 1 ]; then
     step "Self-test of the built app (temporary U3K_HOME)"
     HOME3K="$(mktemp -d)"
-    env "${NOWRITE[@]}" U3K_HOME="$HOME3K" "$APP/Contents/MacOS/untitled3000" --bench-startup
+    START_OUT="$(env "${NOWRITE[@]}" U3K_HOME="$HOME3K" "$APP/Contents/MacOS/untitled3000" --bench-startup)" \
+        || die "--bench-startup of the built app failed"
+    printf '%s\n' "$START_OUT"
+    START_MS="$(printf '%s\n' "$START_OUT" | sed -n 's/^startup_to_idle_ms \([0-9][0-9]*\).*/\1/p' | head -n 1)"
+    [ -n "$START_MS" ] || die "--bench-startup printed no startup_to_idle_ms"
+    LIMIT_MS="${U3K_STARTUP_LIMIT_MS:-4500}"
+    [ "$START_MS" -le "$LIMIT_MS" ] \
+        || die "the built app took $START_MS ms to its first idle (limit $LIMIT_MS ms, U3K_STARTUP_LIMIT_MS)"
+    echo "started in $START_MS ms (limit $LIMIT_MS ms)"
     env "${NOWRITE[@]}" U3K_HOME="$HOME3K" "$APP/Contents/MacOS/untitled3000" --self-test \
         || die "self-test failed"
     rm -rf "$HOME3K"

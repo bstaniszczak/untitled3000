@@ -8,10 +8,11 @@
 | API purity guard | `tests/test_api_purity.py` | the plugin API stays dependency-free and self-contained: `api/**` and `core/disposable.py` (plus the package `__init__`s on the way) import only the standard library and each other — every import read with `ast`, nested and relative ones included |
 | GUI smoke | `tests/ui/test_smoke.py` | real `MainFrame` via the `u3k` fixture (isolated `U3K_HOME`) |
 | Browser guard | `tests/test_external_guard.py` | only `ui/external.py` calls `wx.LaunchDefaultBrowser`; everything else uses `open_external` (http / https / mailto) |
+| Workflow guard | `tests/test_workflows.py` | only the three allowed workflows, `contents: read` by default, no `pull_request_target` / secrets, every action pinned to one SHA; the facts kept in several files agree (uv + Python versions, Linux build packages, the wxPython cache key, the WebView2 check inline in `release.yml`) |
 | Docs guard | `tests/ui/test_docs.py` | commands/settings/context keys documented; generated docs current |
 | Manual e2e | `tests/manual/*.py` | real OS input (needs a focused window); run by hand |
 | Doc screenshots | `tools/gen_screenshots.py` | regenerates `docs/user/images/`; run by hand ([screenshots](screenshots.md)) |
-| Benchmarks | `bench/*.py` | print measured values vs budgets; exit code 2 when over budget |
+| Benchmarks | `bench/*.py` | print measured values vs budgets; exit code 2 when over budget; `bench/run_ci.py` runs them all (below) |
 
 ## Running the tests
 
@@ -65,8 +66,9 @@ it is skipped without one, and is an error instead when `U3K_TEST_REQUIRE_WEBVIE
 | job | runner | when | runs |
 |---|---|---|---|
 | Lint | `windows-latest` | push of a branch, pull request | `ruff check .`, `ruff format --check .`, `basedpyright` |
-| Windows | `windows-latest` | push of a branch, pull request | `pytest -m "gui or not gui"` (quiet windows), WebView2 and ripgrep ensured |
-| Linux | `ubuntu-22.04` | push of a branch, pull request | `pytest -m "not gui"`, then `-m gui` **one process per test file** (`.github/scripts/gui-tests-per-file.sh`), each under `dbus-run-session -- xvfb-run -a` |
+| Windows | `windows-latest` | push of a branch, pull request | `pytest -m "gui or not gui"` (quiet windows), WebView2 ensured, ripgrep = the release's pinned build (`bundle_tools.py --fetch-rg`) |
+| Linux | `ubuntu-22.04` | push of a branch, pull request | `pytest -m "not gui"` (with `U3K_REAL_SECRETS=require`: the plugin secrets against gnome-keyring, unlocked in the job's D-Bus session), then `-m gui` **one process per test file** (`.github/scripts/gui-tests-per-file.sh`), each under `dbus-run-session -- xvfb-run -a` |
+| Benchmarks | `windows-latest` | push of a branch, pull request | `bench/run_ci.py` with budgets × 2, report only ([below](#benchmarks-on-ci)) |
 | macOS | `macos-latest` | push of a tag `v*`, or *Run workflow* with "macOS" ticked | `pytest -m "not gui"`, then `-m gui` one process per test file (the same script) |
 
 All jobs can also be started by hand (*Actions → Tests → Run workflow*). A native crash
@@ -81,13 +83,45 @@ wxPython from its sdist (no Linux wheels on PyPI) as the release builds do; the 
 is kept in the Actions cache under a key of the wxPython version (from `uv.lock`), the
 Python version and the uv version, so only a change of one of them builds it again (tens of
 minutes on the runner's 4 cores). The cache is saved right after `uv sync`, before the
-tests, so a red test run keeps it. macOS runs only on release tags because its runners are
+tests, so a red test run keeps it — and only by a push to `main` (`U3K_SAVE_CACHE`): the
+release builds restore it, so only `main`'s code may write it; `setup-uv`'s caches likewise
+(a push to `main` or of a tag). A branch or pull request restores `main`'s caches and saves
+nothing, so a branch that changes wxPython builds it on each run until it is merged. macOS runs only on release tags because its runners are
 slower and limited to five at a time; it does not hold the release back (`release.yml`
 builds the tag independently), so check its result next to the release run. Every test job
-sets `U3K_HOME` to a temp folder (the fixtures do anyway), `-o faulthandler_timeout=600`
-(tracebacks of a hanging test) and `-ra` (every skip with its reason in the log). A new
-run on the same branch cancels the older one. Pull requests from first-time contributors
+sets `U3K_HOME` to a temp folder (the fixtures do anyway), `-o faulthandler_timeout=600
+-o faulthandler_exit_on_timeout=true` (a test hanging for 10 minutes prints every thread's
+traceback and ends its pytest process — on Linux and macOS the GUI tests run one process
+per file, so only that file is lost) and `-ra` (every skip with its reason in the log); each
+test step also has its own timeout, a few times its usual length, for a hang outside a
+test. A new
+run on the same branch cancels the older one. A pull request from a branch of this
+repository runs no job of its own (they all show *skipped*): the push of the branch runs
+them, so they do not run twice; a pull request from a fork runs them all. Pull requests from first-time contributors
 run only after a maintainer approves the workflow run in the Actions tab.
+
+### Benchmarks on CI
+
+The *Benchmarks* job runs `uv run python bench/run_ci.py` on a fresh `windows-latest`
+runner with `U3K_BENCH_FACTOR=2` (every budget doubled: the runners are shared, slower than
+a desktop and noisy). It is **report only** for now: the table goes to the run's summary
+page, each value over its doubled budget becomes a warning annotation, the raw values are
+kept as the `bench-results` artifact (30 days), and the job has `continue-on-error: true`,
+so it never turns a run red. Compare the table between runs before blaming a change: one
+slow run on a shared runner means little.
+
+**Turning a gate on**, once a value has been stable for a while: in `tests.yml`, job
+`bench`, put its id into `U3K_BENCH_GATE` (comma-separated `label/metric` as the table
+prints them, `fnmatch` patterns allowed, e.g.
+`U3K_BENCH_GATE: "startup/startup_to_idle_ms,keystroke-*/keystroke_p95_ms"`) and remove
+`continue-on-error: true` from the job, so a gated value over budget fails it. Adjust
+`U3K_BENCH_FACTOR` rather than the budgets in the scripts when the runners are the problem.
+
+The release builds check the built app's start as well (`packaging/build_windows.ps1`,
+`smoke_windows.ps1`, `build_macos.sh`): its `--bench-startup` must report a first idle
+within `U3K_STARTUP_LIMIT_MS` (default 4500 ms, three times the budget: a cold, freshly
+built app on a CI runner; ~0.6-0.75 s measured for 0.5.0), or the build fails. The
+AppImage is not timed: on the runner it unpacks itself on every start.
 
 ## GUI test tips
 
@@ -120,10 +154,30 @@ run only after a maintainer approves the workflow run in the Actions tab.
 
 | Budget | Script | Target |
 |---|---|---|
-| Cold start → first idle | `bench/startup.py` | < 1.5 s |
-| Keystroke → paint (1 MB / 5 MB file) | `bench/keystroke.py [MB]` | p95 < 16 ms |
+| Cold start → first idle (README, empty home) | `bench/startup.py` | < 1.5 s |
+| Restored session: a generated project (~100 files, git) with 30 tabs and expanded folders → the active tab editable (`editable_ms`) and first idle | `bench/startup.py 3 --session 30` | < 1.5 s each |
+| Keystroke → paint (1 MB / 5 MB file): lines typed through the editor's real key path (`EVT_CHAR_HOOK` key bindings → `EVT_KEY_DOWN` → `EVT_CHAR`) with the main loop and its timers running, a pause after each line; also prints the longest GUI stall (`gui_stall_ms`, typing and pauses) | `bench/keystroke.py [MB]` | p95 < 16 ms; stall < 100 ms (reported, not in the exit code) |
 | Goto Anything per keystroke (50k files) | `bench/goto_anything.py` | < 50 ms |
 | Project switch (warm) | `bench/project_switch.py` | < 200 ms |
 | Replace All / Undo / Redo of 10 000 replacements (also prints 100 000) | `bench/replace_all.py [N ...]` | < 1 s each |
 | Find panel search as you type (2 MB file); Enter on a runaway regex; Find in Files parsing of a minified line | `bench/find_search.py` | < 150 ms; < 1.5 s |
+| `python_outline` of 5000 lines; Symbol Matcher cold match over 5000 symbols | `bench/lsp_models.py` | < 50 ms; < 10 ms |
 | Reload line map (1 MB / 5 MB, many repeated lines); LSP conversion of 1000 positions on a 500 000-character line; Python outline (printed only) | `bench/big_files.py` | < 100 ms / < 500 ms; < 100 ms |
+
+Every script prints its own lines (above) and, when `U3K_BENCH_RESULTS` names a file,
+appends one JSON line per measured value to it (`bench/_results.py`: label, metric, value,
+budget). **`uv run python bench/run_ci.py`** runs them all, one process each (the list is
+its `SUITE`), and prints one table of every value against its budget:
+
+```
+uv run python bench/run_ci.py [--factor F] [--gate IDS] [--only LABELS] [--json FILE]
+```
+
+- `--factor` (env `U3K_BENCH_FACTOR`) multiplies every budget: shared CI runners are slower
+  and far noisier than a desktop;
+- `--gate` (env `U3K_BENCH_GATE`) lists the values that fail the run (exit code 1) when over
+  their scaled budget: comma-separated ids `label/metric` as the table prints them, with
+  `fnmatch` patterns (`startup/*`, `keystroke-*/keystroke_p95_ms`) or `all`. Everything
+  else over budget is only reported (a `::warning` annotation on GitHub), and so is a
+  benchmark that crashes, times out or records nothing — unless one of its ids is gated;
+- `--only startup,keystroke-1mb` runs a subset; `--json FILE` keeps the raw results.

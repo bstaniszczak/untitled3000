@@ -25,7 +25,22 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The guard (script + pattern file) comes from the pull request's base commit, or from
+      # main on a push, never from the commits it checks: a pull request could otherwise
+      # change the check to let itself pass. A change to the guard takes effect once merged.
+      - name: Check out the guard from the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          path: .guard
+          sparse-checkout: |
+            .github/scripts
+            .githooks
+          persist-credentials: false
       - name: Scan commit messages, identities and the PR description
+        working-directory: .guard
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          # the trusted script runs here and reads the checked commits' repository
+          GIT_DIR: ${{ github.workspace }}/.git
         run: bash .github/scripts/history-guard.sh

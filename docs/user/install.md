@@ -32,7 +32,10 @@ The packages are built from the tagged source by GitHub Actions. They are **not 
 with a paid code-signing certificate, which is why Windows SmartScreen asks before the first
 start and macOS needs one Terminal command (see below). To check a download, compare its
 checksum with `SHA256SUMS.txt` (Windows: `Get-FileHash <file>`, Linux: `sha256sum <file>`,
-macOS: `shasum -a 256 <file>`).
+macOS: `shasum -a 256 <file>`). Every file also carries a signed **build provenance**
+attestation (from the next release on): with the [GitHub CLI](https://cli.github.com/),
+`gh attestation verify <file> --repo mstaniszczak/untitled3000` confirms that the file was
+built by this repository's release workflow.
 
 The editor tells you in the status bar when a newer version is published, and what changed
 after you updated — see [Update notices and what's new](updates.md) (and how to turn the

@@ -96,6 +96,28 @@ def normalize_path_mappings(mappings: list[Any]) -> list[Any]:
     return out
 
 
+def bundle_pycache_env(
+    base: Mapping[str, str], *, frozen: bool | None = None
+) -> dict[str, str] | None:
+    """The adapter's environment in an installed build, ``None`` (the editor's) otherwise.
+
+    The adapter starts debugpy's launcher, and that the debuggee, with the *project's*
+    Python, importing debugpy and its pydevd from the bundle's plain ``.py`` files. Left
+    alone, that Python writes ``__pycache__`` folders into the bundle: inside the signed
+    macOS ``.app`` they break its signature seal ("damaged" on the next start); the AppImage
+    is read-only, so the files are compiled again on every debug start. Both processes
+    inherit the adapter's environment, so ``PYTHONPYCACHEPREFIX`` there sends their bytecode
+    (the debugged project's too) to ``<cache>/pycache``. A prefix the user set is kept."""
+    if not (getattr(sys, "frozen", False) if frozen is None else frozen):
+        return None
+    env = dict(base)
+    if not env.get("PYTHONPYCACHEPREFIX"):
+        from untitled3000.core.paths import cache_dir
+
+        env["PYTHONPYCACHEPREFIX"] = str(cache_dir() / "pycache")
+    return env
+
+
 class PythonAdapter:
     type = "python"
     adapter_id = "debugpy"
@@ -109,7 +131,8 @@ class PythonAdapter:
         # debugpy as plain files): see ``untitled3000.__main__.python_module_request``.
         if self.adapter_python == sys.executable and importlib.util.find_spec("debugpy") is None:
             raise LaunchError("debugpy is not installed in the editor's environment")
-        return AdapterCommand((self.adapter_python, "-m", "debugpy.adapter"))
+        argv = (self.adapter_python, "-m", "debugpy.adapter")
+        return AdapterCommand(argv, env=bundle_pycache_env(os.environ))
 
     def prepare(
         self, config: LaunchConfig, settings: DebugSettings, project: ProjectContext
