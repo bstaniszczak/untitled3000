@@ -17,7 +17,7 @@ from untitled3000.services.forge.github import GitHubRepo
 from untitled3000.services.forge.gitlab import GitLabRepo
 from untitled3000.services.forge.models import AuthStatus
 from untitled3000.services.forge.provider import ForgeRepo
-from untitled3000.services.forge.remotes import RepoRef, detect_repo
+from untitled3000.services.forge.remotes import RepoRef, detect_repo, redact_url
 from untitled3000.services.forge.runner import ForgeCli
 from untitled3000.services.git.commandlog import CommandLog
 from untitled3000.services.git.repo import GitRepo
@@ -97,7 +97,7 @@ class ForgeService:
             gitlab_hosts=self.settings.gitlab_hosts,
         )
         if ref is None:
-            raise NoForgeRemote([f"{n} {u}" for n, u in pairs])
+            raise NoForgeRemote([f"{n} {redact_url(u)}" for n, u in pairs])
         return ref
 
     def repo_for(self, ref: RepoRef, git: GitRepo) -> ForgeRepo:

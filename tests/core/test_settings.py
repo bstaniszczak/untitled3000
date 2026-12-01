@@ -274,3 +274,30 @@ def test_layer_values_are_copies() -> None:
     s.layer_values("p.colors")["default"]["bg"] = "red"
     assert s.layer_values("p.conns")["user"] == [{"name": "a"}]
     assert s.layer_values("p.colors")["default"]["bg"] == "black"
+
+
+def test_project_settings_of_the_wrong_type_are_a_settings_error(tmp_path: Path) -> None:
+    from untitled3000.core.settings import read_project_layer
+
+    for value in ("[]", "null", '"dark"', "3"):
+        p = _write(tmp_path / "project.json", '{"settings": ' + value + "}")
+        layer = read_project_layer(p)
+        assert layer.data is None, value
+        assert len(layer.errors) == 1 and '"settings" must be an object' in layer.errors[0].message
+
+
+def test_deeply_nested_settings_are_a_settings_error(tmp_path: Path) -> None:
+    from untitled3000.core.settings import read_project_layer
+
+    for depth in (600, 100_000):
+        nested = '{"a":' * depth + "1" + "}" * depth
+        p = _write(tmp_path / "project.json", '{"settings": ' + nested + "}")
+        layer = read_project_layer(p)
+        assert layer.data is None and "nested too deeply" in layer.errors[0].message
+        u = _write(tmp_path / "settings.jsonc", nested)
+        d = _write(tmp_path / "default.jsonc", '{"a": 1}')
+        s = Settings()
+        loader = SettingsLoader(s, default_file=d, user_file=u, user_syntax_dir=tmp_path / "syntax")
+        loader.load_all()
+        assert any("nested too deeply" in e.message for e in loader.errors)
+        assert s.get("a") == 1

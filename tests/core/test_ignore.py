@@ -204,3 +204,43 @@ def test_tree_visibility_modes(mode: str, ignored: bool, want: str | None) -> No
 def test_always_hidden_entries_stay_hidden_in_every_mode(mode: str) -> None:
     assert tree_visibility(mode, always_hidden=True, ignored=True) is None
     assert tree_visibility(mode, always_hidden=True, ignored=False) is None
+
+
+BAD_LINES = "*.log\n!\nbin\\\n[z-a]\nbuild/\n"
+
+
+def test_invalid_ignore_lines_are_skipped_not_fatal(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # One line pathspec rejects used to raise on every query of the whole project.
+    write(tmp_path, ".gitignore", BAD_LINES)
+    write(tmp_path, "sub/.ignore", "[z-a]\n*.tmp\n")
+    git = tmp_path / ".git" / "info"
+    git.mkdir(parents=True)
+    (git / "exclude").write_text("!\n*.bak\n", encoding="utf-8")
+    with caplog.at_level("WARNING", logger="untitled3000.core.ignore"):
+        r = IgnoreRules.for_root(tmp_path, ["[z-a]", "dist"])
+        assert r.is_ignored("x.log", False)
+        assert r.is_ignored("build", True)
+        assert r.is_ignored("sub/a.tmp", False)
+        assert r.is_ignored("a.bak", False)
+        assert r.is_ignored("dist/a.js", False)
+        assert not r.is_ignored("main.py", False)
+        assert not r.is_ignored_entry("", "main.py", False)
+        assert not r.is_ignored("sub/main.py", False)
+    warned = [m for m in caplog.messages if "invalid pattern" in m]
+    # each bad line is reported once: the result is cached, not recompiled per query
+    assert len(warned) == 6
+    r.is_ignored("sub/b.tmp", False)
+    assert len([m for m in caplog.messages if "invalid pattern" in m]) == 6
+
+
+def test_compile_lines_keeps_order_of_valid_lines() -> None:
+    from untitled3000.core.ignore import compile_lines, valid_lines
+
+    lines = ["*.txt", "!", "!keep.txt"]
+    assert list(valid_lines(lines)) == ["*.txt", "!keep.txt"]
+    spec = compile_lines(lines)
+    assert spec.match_file("a.txt")
+    assert not spec.match_file("keep.txt")
+    assert valid_lines(["a", "b"]) == ["a", "b"]

@@ -134,6 +134,28 @@ def test_parse_garbage_and_empty() -> None:
     assert fd.path == "my file.txt"
 
 
+def test_combined_diff_sections_are_skipped() -> None:
+    # "git diff" of an unmerged path prints a combined diff; it used to be glued onto the
+    # previous file as header lines
+    cc = (
+        b"diff --cc conflicted.txt\n"
+        b"index 1111111,2222222..0000000\n"
+        b"--- a/conflicted.txt\n"
+        b"+++ b/conflicted.txt\n"
+        b"@@@ -1,1 -1,1 +1,5 @@@\n"
+        b"++<<<<<<< HEAD\n"
+        b" +ours\n"
+        b"++=======\n"
+        b"+ theirs\n"
+        b"++>>>>>>> other\n"
+    )
+    only = parse_diff(MODIFY)
+    files = parse_diff(MODIFY + cc)
+    assert files == only
+    files = parse_diff(cc + MODIFY)
+    assert files == only
+
+
 # ------------------------------------------------------------------ patch building
 
 

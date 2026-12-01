@@ -14,7 +14,7 @@ import wx
 
 from untitled3000.core.async_bridge import Cancellable
 from untitled3000.core.fuzzy import match_prepared, prepare
-from untitled3000.core.symbols import Symbol, symbol_at
+from untitled3000.core.symbols import Symbol, outline_shape, symbol_at
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.kind_icons import KindImages
@@ -23,7 +23,17 @@ if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
 
-REFRESH_DELAY = 0.4  # s after the last edit
+REFRESH_DELAY = 0.4  # s after the last edit (small files)
+# Python's own outline holds the GIL while it parses (~0.5 s for 1 MB): the bigger the
+# file, the longer typing has to pause before the outline follows
+REFRESH_DELAY_PER_MB = 1.5  # s added per MB of text
+REFRESH_DELAY_MAX = 3.0
+
+
+def refresh_delay(length: int) -> float:
+    """Seconds after the last edit of a ``length``-byte document before the outline is
+    computed again."""
+    return min(REFRESH_DELAY_MAX, REFRESH_DELAY + REFRESH_DELAY_PER_MB * length / 1_000_000)
 
 
 class OutlinePane(wx.Panel):
@@ -118,7 +128,7 @@ class OutlinePane(wx.Panel):
         if view is not self.view or not self.IsShownOnScreen():
             return
         if view.change_counter != self._version:
-            self._schedule(REFRESH_DELAY)
+            self._schedule(refresh_delay(view.GetLength()))
         else:
             self._follow_caret()
 
@@ -152,9 +162,33 @@ class OutlinePane(wx.Panel):
     def _show(self, view: EditorView, symbols: list[Symbol]) -> None:
         self._version = view.change_counter
         if symbols != self.symbols or not self._items:
-            self.symbols = symbols
-            self._rebuild()
+            if self._can_relink(symbols):
+                self._relink(self.symbols, symbols)  # same tree, moved ranges: no rebuild
+                self.symbols = symbols
+            else:
+                self.symbols = symbols
+                self._rebuild()
         self._follow_caret()
+
+    def _can_relink(self, symbols: list[Symbol]) -> bool:
+        return (
+            self._built
+            and bool(self._items)
+            and bool(self.symbols)
+            and not self.filter.GetValue().strip()
+            and outline_shape(symbols) == outline_shape(self.symbols)
+        )
+
+    def _relink(
+        self, old: tuple[Symbol, ...] | list[Symbol], new: tuple[Symbol, ...] | list[Symbol]
+    ) -> None:
+        """Point the existing tree items at the new symbols (same shape, new ranges)."""
+        for o, n in zip(old, new, strict=True):
+            item = self._items.pop(id(o), None)
+            if item is not None and item.IsOk():
+                self.tree.SetItemData(item, n)
+                self._items[id(n)] = item
+            self._relink(o.children, n.children)
 
     # -- tree -------------------------------------------------------------------------------
     def _rebuild(self) -> None:

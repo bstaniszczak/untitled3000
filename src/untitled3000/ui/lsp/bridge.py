@@ -142,14 +142,11 @@ class LspBridge:
 
     # -- documents --------------------------------------------------------------------------
     def root_for(self, path: Path) -> Path:
+        """The servers a file talks to: the window's project's — also for a file from
+        outside it (a search result, a file next to the project), instead of a set of
+        servers per folder — and without a project the file's own folder."""
         root = self.frame.project_root
-        if root is not None:
-            try:
-                path.relative_to(root)
-                return root
-            except ValueError:
-                pass
-        return path.parent
+        return root if root is not None else path.parent
 
     def wants(self, view: EditorView) -> bool:
         path = view.buffer.path
@@ -174,7 +171,7 @@ class LspBridge:
                 self.sync_plugin_hover(view)
             return
         assert path is not None
-        proj = self.hub.project(self.root_for(path))
+        proj = self.hub.project(self.root_for(path), loose=self.frame.project_root is None)
         uri = path_to_uri(path)
         doc = ViewDoc(proj, uri, view.buffer.syntax, path)
         view.lsp_doc = doc

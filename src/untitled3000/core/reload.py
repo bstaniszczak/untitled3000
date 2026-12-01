@@ -13,20 +13,21 @@ Pure functions, no I/O except :func:`file_hash`:
   then keeps :func:`content_hash` of the loaded bytes (``LoadedText.digest``) and the editor,
   once the tick is over, compares it with :func:`file_hash` of the disk file, passing both to
   :func:`decide` (``MainFrame._recheck_fresh_load``).
-* :class:`LineMap` / :func:`map_line` — map line numbers of the old text to the new text with
-  :mod:`difflib` so carets, selections, the first visible line and folds stay on the "same"
-  line after a reload.
+* :class:`LineMap` / :func:`map_line` — map line numbers of the old text to the new text
+  (:func:`untitled3000.core.line_changes.diff_blocks`, the gutter's line diff) so carets,
+  selections, the first visible line and folds stay on the "same" line after a reload.
+  Build it off the GUI thread for big files: :func:`line_map_for` takes the two texts.
 """
 
 from __future__ import annotations
 
 import bisect
-import difflib
 import hashlib
 from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 
+from untitled3000.core.line_changes import diff_blocks
 from untitled3000.core.textfile import COARSE_MTIME_NS, content_hash, mtime_ambiguous
 from untitled3000.core.watch import Changed, Created, Deleted, WatchEvent
 
@@ -37,6 +38,7 @@ __all__ = [
     "content_hash",
     "decide",
     "file_hash",
+    "line_map_for",
     "map_line",
     "mtime_ambiguous",
 ]
@@ -100,30 +102,21 @@ class LineMap:
     def __init__(self, old_lines: Sequence[str], new_lines: Sequence[str]) -> None:
         self._old_len = len(old_lines)
         self._new_len = len(new_lines)
-        # Trim the common prefix/suffix first: cheap, and keeps difflib's quadratic worst case
-        # confined to the region that actually changed.
-        n = min(len(old_lines), len(new_lines))
-        pre = 0
-        while pre < n and old_lines[pre] == new_lines[pre]:
-            pre += 1
-        suf = 0
-        while suf < n - pre and old_lines[-1 - suf] == new_lines[-1 - suf]:
-            suf += 1
-        old_mid = old_lines[pre : len(old_lines) - suf]
-        new_mid = new_lines[pre : len(new_lines) - suf]
+        # diff_blocks (unique-line anchors, common prefix / suffix first) instead of
+        # difflib.SequenceMatcher: near-linear on real files, where difflib took seconds
+        # for a 1 MB file with many repeated lines (blank lines, "return", braces)
         blocks: list[tuple[str, int, int, int, int]] = []
-        if pre:
-            blocks.append(("equal", 0, pre, 0, pre))
-        if old_mid or new_mid:
-            sm = difflib.SequenceMatcher(None, old_mid, new_mid, autojunk=len(old_mid) > 2000)
-            for tag, i1, i2, j1, j2 in sm.get_opcodes():
-                blocks.append((tag, i1 + pre, i2 + pre, j1 + pre, j2 + pre))
-        if suf:
-            o, w = len(old_lines) - suf, len(new_lines) - suf
-            blocks.append(("equal", o, o + suf, w, w + suf))
-        # only blocks that cover old lines can contain a queried line
-        self._blocks = [b for b in blocks if b[2] > b[1]]
-        self._starts = [b[1] for b in self._blocks]
+        i = j = 0
+        for i1, i2, j1, j2 in diff_blocks(old_lines, new_lines):
+            if i1 > i:
+                blocks.append(("equal", i, i1, j, j1))
+            if i2 > i1:  # pure inserts cover no old line: never queried
+                blocks.append(("replace" if j2 > j1 else "delete", i1, i2, j1, j2))
+            i, j = i2, j2
+        if i < self._old_len:
+            blocks.append(("equal", i, self._old_len, j, self._new_len))
+        self._blocks = blocks
+        self._starts = [b[1] for b in blocks]
 
     def __call__(self, line: int) -> int:
         if self._new_len == 0:
@@ -140,6 +133,12 @@ class LineMap:
         else:  # delete: the line now following the removed block
             out = j1
         return max(0, min(out, self._new_len - 1))
+
+
+def line_map_for(old_text: str, new_text: str) -> LineMap:
+    """:class:`LineMap` of two whole texts (``\\n``-separated, as the editor holds them);
+    pure, safe in a worker thread."""
+    return LineMap(old_text.split("\n"), new_text.split("\n"))
 
 
 def map_line(old_lines: Sequence[str], new_lines: Sequence[str], line: int) -> int:

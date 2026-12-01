@@ -83,9 +83,13 @@ the base of a `diff3` block (grey) and the marker lines.
 - *Git: Next / Previous Merge Conflict* (**Ctrl+K, Ctrl+N** = next) jumps between blocks.
 - *Git: Accept Ours (Current)*, *Accept Theirs (Incoming)*, *Accept Both* resolve the block
   at the caret — one undo step each.
-- When a file has no conflict markers left, **saving it stages it** (marks it resolved;
-  `git.stage_resolved_on_save`). From the pane, *Mark as Resolved (Stage)* does the same and
-  asks if the open tab still has markers.
+- When you remove the last conflict markers of a file and save it, **saving stages it**
+  (marks it resolved; `git.stage_resolved_on_save`). Only files that had markers in the
+  tab count: a conflict without markers — a binary file, or a file changed on one side and
+  deleted on the other — is never staged by saving; use *Mark as Resolved (Stage)* in the
+  pane, which also asks if the open tab still has markers.
+- When every conflict is resolved, **Commit** concludes the merge even if the result has no
+  changes against the current branch (nothing staged).
 
 ## Which git commands ran?
 

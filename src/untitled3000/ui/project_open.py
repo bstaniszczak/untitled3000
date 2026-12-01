@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 
 from untitled3000.core import startup_trace as trace
 from untitled3000.core.async_bridge import run_async
-from untitled3000.core.ignore import IgnoreRules
+from untitled3000.core.ignore import IgnoreRules, clean_excludes
 from untitled3000.core.paths import display_name, path_key
 from untitled3000.core.settings import ProjectLayer, read_project_layer
 from untitled3000.core.trust import real_path, venv_programs
@@ -158,6 +158,7 @@ class ProjectOpener:
             if frame and frame.project_root == root:
                 self._layers[path_key(root)] = layer
                 loader.set_project_layer(layer)  # notifies only if something changed
+                self.sync_excludes(root, layer)
                 app.trust.check(frame, root)
 
         run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=lambda e: None)
@@ -208,9 +209,35 @@ class ProjectOpener:
                 self._layers[path_key(root)] = layer
                 app.settings_loader.set_project_layer(layer)  # notifies only if it changed
                 app.settings_problems.project_changed()  # ignored keys of an untrusted folder
+                self.sync_excludes(root, layer)
                 app.trust.check(frame, root)
 
         run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=lambda e: None)
+
+    def sync_excludes(self, root: Path, layer: ProjectLayer) -> None:
+        """project.json's ``exclude`` list changed: the project's file index takes new
+        ignore rules (built in the background: reading the ignore files is slow on WSL /
+        network shares) and rebuilds; the file tree follows."""
+        app = self.frame.app
+        idx = app.index_of(root)
+        if idx is None or layer.data is None:
+            return  # no index yet, or an unreadable project.json (keep the last rules)
+        excludes = layer.excludes
+        if idx.rules.excludes == clean_excludes(excludes):
+            return
+
+        async def work() -> IgnoreRules:
+            loop = asyncio.get_running_loop()
+            return await loop.run_in_executor(None, IgnoreRules.for_root, root, excludes)
+
+        def done(rules: IgnoreRules) -> None:
+            if app.index_of(root) is idx:
+                app.project_index(root, excludes, rules=rules)
+
+        def failed(exc: BaseException) -> None:
+            log.warning("reading the ignore rules of %s failed: %s", root, exc)
+
+        run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=failed)
 
     def expand_when_ready(self, root: Path | None, rels: list[str]) -> None:
         """Folders to expand in ``root``'s tree (now if the tree exists, else once ready)."""

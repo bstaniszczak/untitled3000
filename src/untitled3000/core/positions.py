@@ -15,6 +15,7 @@ Line terminators follow LSP and Scintilla: ``\\r\\n``, ``\\r`` and ``\\n`` — n
 
 from __future__ import annotations
 
+import bisect
 import re
 from typing import Literal
 
@@ -124,3 +125,54 @@ def strip_eol(line: str) -> str:
     if line.endswith(("\n", "\r")):
         return line[:-1]
     return line
+
+
+class LineColumns:
+    """Column conversions for one line, prepared once: O(len) to build, then O(log len)
+    per :meth:`convert` — for many positions on one long line (a minified file with a
+    thousand diagnostics), where :func:`convert` re-encodes the line every time.
+    Same results as :func:`convert` (clamped, rounded down)."""
+
+    __slots__ = ("_len", "_offsets")
+
+    def __init__(self, line: str) -> None:
+        self._len = len(line)
+        self._offsets: dict[Encoding, list[int]] | None = None
+        if line.isascii():
+            return
+        u8 = [0] * (len(line) + 1)
+        u16 = [0] * (len(line) + 1)
+        a = b = 0
+        for i, ch in enumerate(line, 1):
+            o = ord(ch)
+            if o < 0x80:
+                a += 1
+                b += 1
+            elif o < 0x800:
+                a += 2
+                b += 1
+            elif o < 0x10000:
+                a += 3
+                b += 1
+            else:
+                a += 4
+                b += 2
+            u8[i] = a
+            u16[i] = b
+        self._offsets = {"utf-8": u8, "utf-16": u16}
+
+    def _index(self, col: int, src: Encoding) -> int:
+        if col <= 0:
+            return 0
+        offs = self._offsets
+        if offs is None or src == "utf-32":
+            return min(col, self._len)
+        return bisect.bisect_right(offs[src], col) - 1
+
+    def convert(self, col: int, src: Encoding, dst: Encoding) -> int:
+        """Column in ``src`` units → column in ``dst`` units."""
+        index = self._index(col, src)
+        offs = self._offsets
+        if offs is None or dst == "utf-32":
+            return index
+        return offs[dst][index]
