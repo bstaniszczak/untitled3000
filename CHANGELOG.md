@@ -269,7 +269,11 @@ minor versions may still change settings, commands and the plugin API.
   named in answers are no longer read again for every answer while unchanged.
 - **The git change bars of big files update faster** after a pause in typing: the unchanged
   start and end of the file are skipped before comparing (100 000 lines: 70 → 37 ms,
-  500 000 lines: 0.5 → 0.17 s). Reloading a file changed on disk benefits too.
+  500 000 lines: 0.5 → 0.17 s). Reloading a file changed on disk benefits too. Only the
+  bars that changed are repainted (before, every bar was removed and added again), and the
+  inline blame of a file longer than 400 lines asks git only for the lines around the caret
+  (50 000 lines: 0.44 → 0.29 s of git and ~55 ms → under 1 ms of the editor's time per
+  typing pause).
 - **Goto Anything in big projects**: every keystroke re-indexed the recently opened files
   against all project files (300 000 files: 10 ms per key); now only when that list changes.
 - **A git status with many entries no longer stalls the window.** The file tree's colours

@@ -332,3 +332,18 @@ def test_marker_runs_diff_touches_only_changed_lines() -> None:
     big = m.marker_runs([("added", 0, 100_000)], 100_001)
     grown = m.marker_runs([("added", 0, 100_000), ("modified", 100_000, 1)], 100_001)
     assert m.marker_runs_diff(big, grown) == ([], [("modified", 100_000, 100_001)])
+
+
+def test_blame_window_around_the_caret_in_long_files() -> None:
+    short = "x\n" * 401
+    assert m.blame_window(short, 200) is None  # whole file
+    text = "x\n" * 1000  # git: 1000 lines; the editor shows an empty line 1000 after them
+    assert m.blame_window(text, 500) == (300, 700)
+    assert m.blame_window(text, 10) == (0, 400)
+    end = m.blame_window(text, 1000)
+    assert end == (599, m.END_OF_FILE)
+    assert m.git_lines(end, text) == (599, 999)
+    assert m.git_lines((300, 700), text) == (300, 700)
+    assert m.git_lines(None, text) is None
+    no_eol = text + "last"  # 1001 lines for git
+    assert m.git_lines(m.blame_window(no_eol, 1000), no_eol) == (600, 1000)

@@ -488,14 +488,26 @@ class GitRepo:
         return out.text.strip() or None
 
     async def blame(
-        self, path: PathArg, *, contents: bytes | None = None, rev: str | None = None
+        self,
+        path: PathArg,
+        *,
+        contents: bytes | None = None,
+        rev: str | None = None,
+        lines: tuple[int, int] | None = None,
     ) -> list[BlameLine]:
         """Line-by-line blame. ``contents`` = the unsaved buffer (``--contents -``): lines
         that differ from ``rev`` / HEAD get the all-zero oid (``uncommitted``). Returns []
-        when the file is not in ``rev`` / HEAD (new or untracked file)."""
+        when the file is not in ``rev`` / HEAD (new or untracked file). ``lines``: only
+        these lines (0-based, first and last included; ``-L``) — much cheaper in long files.
+        """
         args = ["blame", "--porcelain"]
         if contents is not None:
             args += ["--contents", "-"]
+        if lines is not None:
+            first, last = lines
+            if first < 0 or last < first:
+                raise ValueError(f"bad blame line range {lines}")
+            args.append(f"-L{first + 1},{last + 1}")
         if rev:
             # blame reads everything after --end-of-options as revisions, the path too
             if rev.startswith("-"):

@@ -345,6 +345,39 @@ def marker_runs_diff(
     return removed, added
 
 
+BLAME_WINDOW = 200  # lines blamed on each side of the caret in long files
+
+
+END_OF_FILE = 1 << 62  # "every line after it" in a blame window
+
+
+def _git_line_count(text: str) -> int:
+    return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+
+
+def blame_window(text: str, line: int, pad: int = BLAME_WINDOW) -> tuple[int, int] | None:
+    """The 0-based lines (first, last) to blame around the caret ``line`` of ``text``, or
+    None for the whole file when it is short. Blaming a long file whole after every typing
+    pause cost git ~0.4 s and the event loop ~55 ms of parsing at 50 000 lines (W-17).
+    A window reaching the file's last line ends at :data:`END_OF_FILE` (the editor's empty
+    line after a final line break is no line for git); :func:`git_lines` gives git's range.
+    """
+    n = _git_line_count(text)
+    if n <= 2 * pad + 1:
+        return None
+    hi = min(n - 1, max(0, min(line, n - 1)) + pad)
+    lo = max(0, hi - 2 * pad)
+    hi = min(n - 1, lo + 2 * pad)
+    return lo, END_OF_FILE if hi == n - 1 else hi
+
+
+def git_lines(window: tuple[int, int] | None, text: str) -> tuple[int, int] | None:
+    """A :func:`blame_window` as the line range to pass to git (``-L``)."""
+    if window is None or window[1] != END_OF_FILE:
+        return window
+    return window[0], _git_line_count(text) - 1
+
+
 def next_change_line(changes: Sequence[LineChange], line: int, forward: bool) -> int | None:
     """First line of the next / previous change relative to the caret ``line`` (0-based),
     wrapping around; None without changes."""

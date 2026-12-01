@@ -251,6 +251,27 @@ def test_inline_blame_for_committed_and_edited_lines(u3k, repo: Path) -> None:
     assert not u3k.git.blame_on()
 
 
+def test_inline_blame_of_a_long_file_asks_for_the_lines_around_the_caret(u3k, repo: Path) -> None:
+    """W-17: a long file is blamed ±200 lines around the caret, again when it leaves them."""
+    write(repo / "long.txt", "".join(f"row {i}\n" for i in range(1000)))
+    sh(repo, "add", "-A")
+    sh(repo, "commit", "-q", "-m", "long file")
+    view = open_doc(u3k, repo / "long.txt")
+    doc = view.git_doc
+    view.GotoLine(100)
+    u3k._on_caret_moved(view)
+    assert pump(lambda: "long file" in view.EOLAnnotationGetText(100), timeout=10)
+    assert doc.blame_range == (0, 400) and max(doc.blame) == 400
+    view.GotoLine(999)  # outside: blamed again, to the end of the file
+    u3k._on_caret_moved(view)
+    assert pump(lambda: "long file" in view.EOLAnnotationGetText(999), timeout=10)
+    assert doc.blame_range[0] == 599 and min(doc.blame) == 599 and max(doc.blame) == 999
+    view.GotoLine(1000)  # the empty line after the last line break: no new blame
+    u3k._on_caret_moved(view)
+    pump(lambda: False, timeout=0.5)
+    assert not doc.blame_running and doc.blame_range[0] == 599
+
+
 # ------------------------------------------------------------------------------- file tree
 
 

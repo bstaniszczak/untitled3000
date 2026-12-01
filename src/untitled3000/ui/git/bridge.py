@@ -33,10 +33,12 @@ from untitled3000.ui.git import dialogs
 from untitled3000.ui.git.model import (
     TreeMarks,
     blame_text,
+    blame_window,
     block_replacement,
     branch_text,
     decode_blob,
     encode_text,
+    git_lines,
     gutter_marks,
     hunk_at,
     next_change_line,
@@ -102,6 +104,7 @@ class GitDoc:
         self.edit_time = 0.0
         self.gutter_timer: Cancellable | None = None
         self.blame: dict[int, BlameLine] | None = None
+        self.blame_range: tuple[int, int] | None = None  # lines in blame (None: all of them)
         self.blame_counter = -1
         self.blame_head: str | None = None
         self.blame_timer: Cancellable | None = None
@@ -458,10 +461,18 @@ class GitBridge:
             return
         if doc.blame_line is not None:
             self._set_blame(view, doc, None)
-        if doc.blame is not None and doc.blame_counter == view.change_counter:
+        if self._has_blame(view, doc, line):
             self._show_blame(view, doc)
         else:
             self._schedule_blame(view, doc, BLAME_CARET_DELAY)
+
+    @staticmethod
+    def _has_blame(view: EditorView, doc: GitDoc, line: int) -> bool:
+        """The blame of ``line`` in the current text is known."""
+        if doc.blame is None or doc.blame_counter != view.change_counter:
+            return False
+        rng = doc.blame_range
+        return rng is None or rng[0] <= line <= rng[1]
 
     def _hide_blame(self, view: EditorView) -> None:
         doc: GitDoc | None = view.git_doc if view else None
@@ -484,7 +495,8 @@ class GitBridge:
             return
         if view is not self.frame.active_view() or view.is_large():
             return
-        if doc.blame is not None and doc.blame_counter == view.change_counter:
+        caret = view.GetCurrentLine()
+        if self._has_blame(view, doc, caret):
             self._show_blame(view, doc)
             return
         idle = time.monotonic() - doc.edit_time
@@ -495,12 +507,14 @@ class GitBridge:
             return  # its completion re-checks the version
         e = self.entry(doc.state, doc.rel)
         if e is not None and e.kind in ("untracked", "ignored"):
-            doc.blame, doc.blame_counter = {}, view.change_counter
+            doc.blame, doc.blame_range, doc.blame_counter = {}, None, view.change_counter
             return
         text = view.GetText()
         fmt = view.buffer.fmt
         contents = encode_text(("﻿" if fmt.bom else "") + text, fmt.encoding)
         counter = view.change_counter
+        # long files: only the lines around the caret (W-17); moving out of them asks again
+        window = blame_window(text, caret)
         doc.blame_running = True
         head = doc.state.status.branch.oid if doc.state.status is not None else None
 
@@ -509,22 +523,25 @@ class GitBridge:
             if not view or view.git_doc is not doc:
                 return
             doc.blame = {bl.line: bl for bl in lines}
+            doc.blame_range = window
             doc.blame_counter = counter
             doc.blame_head = head
-            if counter == view.change_counter:
+            if self._has_blame(view, doc, view.GetCurrentLine()):
                 self._show_blame(view, doc)
             else:
-                self._schedule_blame(view, doc, BLAME_IDLE)
+                delay = BLAME_IDLE if counter != view.change_counter else BLAME_CARET_DELAY
+                self._schedule_blame(view, doc, delay)
 
         def failed(exc: BaseException) -> None:
             doc.blame_running = False
-            doc.blame, doc.blame_counter = {}, counter  # don't retry until the text changes
+            # don't retry until the text changes
+            doc.blame, doc.blame_range, doc.blame_counter = {}, None, counter
             log.info("git blame failed: %s", exc)
 
         run_async(
             self.app.runtime,
             self.app.dispatcher,
-            doc.state.repo.blame(doc.rel, contents=contents),
+            doc.state.repo.blame(doc.rel, contents=contents, lines=git_lines(window, text)),
             on_done=done,
             on_error=failed,
         )
