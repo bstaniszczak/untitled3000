@@ -90,10 +90,18 @@ from .previews import (
 from .secrets import Secrets, SecretsError
 
 # -- API 1.2: web
-from .web import MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PanePlacement, WebDialog, WebSurface
+from .web import (
+    MAX_BLOB_BYTES,
+    MAX_MESSAGE_BYTES,
+    MAX_STATE_BYTES,
+    PanePlacement,
+    WebDialog,
+    WebSurface,
+)
 
 __all__ = [
     "EVENTS",
+    "MAX_BLOB_BYTES",
     "MAX_MESSAGE_BYTES",
     "MAX_STATE_BYTES",
     "MAX_STORAGE_BYTES",

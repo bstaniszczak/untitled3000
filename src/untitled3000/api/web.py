@@ -10,8 +10,10 @@ modules and ``fetch`` of local files work), with no network access. In the page 
     u3k.post({run: "select 1"});           // → surface.on_message(fn)
     u3k.setState({tab: 2});                // → surface.state (panes: kept in the session)
     u3k.close({ok: true});                 // dialogs: the result
+    await u3k.postBlob("shot.png", blob);  // → surface.on_blob(fn) (API 1.3.0)
 
-Messages are JSON values (dict / list / str / int / float / bool / None).
+Messages are JSON values (dict / list / str / int / float / bool / None); binary data
+larger than a message goes with ``u3k.postBlob``.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from typing import Any, Literal
 from untitled3000.core.disposable import Disposable
 
 __all__ = [
+    "MAX_BLOB_BYTES",
     "MAX_MESSAGE_BYTES",
     "MAX_STATE_BYTES",
     "PanePlacement",
@@ -37,6 +40,8 @@ MAX_MESSAGE_BYTES = 4 * 1024 * 1024
 """The largest message a page may send (JSON text, UTF-8); bigger ones are dropped."""
 MAX_STATE_BYTES = 512 * 1024
 """The largest state (:meth:`WebSurface.set_state` / ``u3k.setState``)."""
+MAX_BLOB_BYTES = 64 * 1024 * 1024
+"""The largest ``u3k.postBlob`` (bytes; API 1.3.0)."""
 
 
 class WebSurface(abc.ABC):
@@ -65,6 +70,23 @@ class WebSurface(abc.ABC):
         """``handler(message)`` for every ``u3k.post(message)`` of the page (on the GUI
         thread; an exception goes to the Plugins log). Added to the plugin's subscriptions;
         ``dispose()`` removes the handler."""
+
+    # -- API 1.3: blobs
+    @abc.abstractmethod
+    def on_blob(self, handler: Callable[[str, bytes], None]) -> Disposable:
+        """``handler(name, data)`` for every ``u3k.postBlob(name, blob)`` of the page — binary
+        data larger than a message can carry (a screenshot of a big 3D view, an exported
+        file), up to :data:`MAX_BLOB_BYTES`. Added in API 1.3.0.
+
+        * In the page: ``await u3k.postBlob(name, blob)`` — ``blob`` a ``Blob`` (a canvas's
+          ``toBlob``, a ``File``), an ``ArrayBuffer`` or a typed array; ``name`` a str of 1
+          to 256 characters, yours to choose (it tells blobs apart). The promise resolves
+          once everything is sent and rejects for a bigger blob or a bad name.
+        * The data travels in chunks over the page's bridge (no network, the page's CSP
+          stays as it is); ``handler`` gets it whole, as ``bytes``, on the GUI thread —
+          once per blob, after its last chunk. A blob that arrives broken (the page
+          reloaded meanwhile) is dropped and noted in the Plugins log.
+        * Added to the plugin's subscriptions; ``dispose()`` removes the handler."""
 
     @property
     @abc.abstractmethod

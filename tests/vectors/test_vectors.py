@@ -1548,6 +1548,25 @@ def plugin_host_file_dialog(inp: dict[str, Any]) -> Any:
     return {"target": target, "start": list(start)}
 
 
+def webview_blob(inp: dict[str, Any]) -> Any:
+    import base64
+
+    from untitled3000.core.webview import BlobAssembler, WebMessageError
+
+    assembler = BlobAssembler()
+    out: list[Any] = []
+    for chunk in inp["chunks"]:
+        try:
+            got = assembler.feed(chunk)
+        except WebMessageError as e:
+            out.append({"error": e.code})
+            continue
+        out.append(
+            None if got is None else {"name": got[0], "base64": base64.b64encode(got[1]).decode()}
+        )
+    return out
+
+
 def plugin_backend_paths(inp: dict[str, Any]) -> Any:
     from untitled3000.core.plugin_backend import BackendPaths
 
@@ -1679,6 +1698,7 @@ ADAPTERS: dict[str, Adapter] = {
     "webview/page_message": webview_page_message,
     "webview/encode_json": webview_encode_json,
     "webview/editor_keys": webview_editor_keys,
+    "webview/blob": webview_blob,
     "pane_layout/parts": pane_layout_parts,
     "pane_layout/with_parts": pane_layout_with_parts,
     "pane_layout/shown": pane_layout_shown,

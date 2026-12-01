@@ -651,12 +651,16 @@ form.onsubmit = () => u3k.close({ host: form.host.value });   // Escape → null
   `on_message(fn) -> Disposable`, `state` / `set_state(obj)` (JSON, ≤ 512 KB; a pane's is saved in the
   window's session — the page reads it as `u3k.state`), `reload()`, `focus()` (show the pane
   and put the keyboard into the page), `visible`. Messages from a page are limited to 4 MB
-  (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged.
+  (`api.MAX_MESSAGE_BYTES`); bigger ones are dropped and logged — binary data up to 64 MB
+  goes with `u3k.postBlob(name, blob)` → `on_blob(fn(name, data: bytes)) -> Disposable`
+  (1.3.0: a screenshot of a big 3D view, an exported file; sent in chunks over the bridge).
 - **The page** (`window.u3k`): `post(msg)`, `onMessage(fn)` (returns an unsubscribe
   function; messages wait for the first handler, which gets them at once, inside the
   `onMessage` call — register it after the document is parsed: a module script, `defer`,
   or `DOMContentLoaded`), `state`, `setState(obj)`, `data`,
-  `close(result)`, `isDialog`, `theme` (`{name, dark, vars}`) and `onTheme(fn)`. Style with
+  `close(result)`, `isDialog`, `theme` (`{name, dark, vars}`), `onTheme(fn)` and (1.3.0)
+  `postBlob(name, blob)` (a `Blob`, `ArrayBuffer` or typed array; a promise that resolves
+  once it is sent, rejects over 64 MiB or for a bad name). Style with
   the CSS variables the editor sets on `<html>` and keeps in step with its theme:
   `--u3k-bg`, `--u3k-fg`, `--u3k-muted`, `--u3k-border`, `--u3k-accent`,
   `--u3k-selection`, `--u3k-hover`, `--u3k-panel-bg` / `-fg`, `--u3k-input-bg` / `-fg`,

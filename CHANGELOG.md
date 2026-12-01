@@ -57,6 +57,10 @@ minor versions may still change settings, commands and the plugin API.
     `\\wsl.localhost\<distro>\…` ↔ Linux paths (drives ↔ `/mnt/<letter>`) in WSL, the bind
     mounts of a Docker service; relative paths against the backend's working directory;
     None before an `env="project"` backend has started or without a counterpart.
+  - `WebSurface.on_blob(handler: Callable[[str, bytes], None]) -> Disposable` with
+    `u3k.postBlob(name, blob) -> Promise` in the page (a `Blob`, `ArrayBuffer` or typed
+    array up to `MAX_BLOB_BYTES` = 64 MiB, sent in 1 MiB chunks over the bridge; the page
+    message type `blob`); the CSP is unchanged.
 
 ### Fixed
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was
