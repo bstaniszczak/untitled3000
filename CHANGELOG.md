@@ -256,6 +256,15 @@ minor versions may still change settings, commands and the plugin API.
   zip install: a new `tree` hash of its files in `plugins.json`) is now compared: if the
   code changed, the editor shows the old → new commit and asks before installing. The
   Plugins log shows the old and new commit of every update.
+- **Plugin backends in WSL and Docker are copied to a private folder.** The code of an
+  `env: "project"` backend was copied to a shared `/tmp/u3k-plugins/<plugin>/<hash>` and
+  reused whenever a `.complete` file was there; the Docker copy was world-writable and owned
+  by root, so another user of the distribution or container could replace the code the
+  editor then ran. Copies now go to `~/.cache/u3k-plugins` of the user the backend runs as
+  (a folder only that user may write; `/tmp/u3k-plugins-<uid>` without a home), files are
+  0644 / folders 0755, and a copy is reused only after checking its owner, permissions and
+  content hash — otherwise it is made again. A shared folder the editor cannot trust stops
+  the backend with a message instead.
 
 ## [0.5.0] - 2026-12-01
 
