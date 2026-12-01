@@ -98,7 +98,14 @@ def _ident_key(ident: str) -> tuple[int, int, str]:
     return (1, 0, ident)
 
 
+#: longer texts are not versions: a hostile tag of thousands of digits would make ``int()``
+#: raise ValueError (Python's limit on digits) instead of SemverError
+MAX_LENGTH = 256
+
+
 def parse(text: str) -> Version:
+    if len(text) > MAX_LENGTH:
+        raise SemverError(f"not a semantic version (longer than {MAX_LENGTH} characters)")
     m = _RE.match(text.strip())
     if m is None:
         d = _PEP440_DEV.match(text.strip())

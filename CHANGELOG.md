@@ -202,6 +202,8 @@ minor versions may still change settings, commands and the plugin API.
 - Uninstalling a plugin: it can no longer be started (by opening a file of its language)
   while its folder is being deleted, and when deleting fails the plugin is read again from
   what is left (shown as broken if needed) instead of staying in a half-removed state.
+- One tag with thousands of digits in a plugin's repository (or in the editor's own update
+  check) no longer makes the update check fail: such a tag is simply not a version.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
