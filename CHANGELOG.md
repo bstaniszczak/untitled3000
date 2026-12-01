@@ -19,6 +19,11 @@ minor versions may still change settings, commands and the plugin API.
   PATH**) write / remove the launcher (`%LOCALAPPDATA%\Untitled3000\bin` on the user PATH,
   or `~/.local/bin/u3k`). The Python package also installs a `u3k` script.
 
+### Fixed
+- Language servers / debug adapters that print a stray line before their first message no
+  longer break the connection for good (every later message was lost); a message claiming
+  to be larger than 512 MiB is refused instead of filling memory.
+
 ### Security
 - **Trusted folders.** A folder's `.untitled/project.json` could name a program (for
   example `search.rg_path` or `git.path`) that the editor ran as soon as the folder was
