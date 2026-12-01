@@ -513,7 +513,7 @@ repository; never "larger runners"). Jobs:
 | `build-windows` | `windows-latest` | Inno Setup from the runner image (Chocolatey install of a pinned version if missing; `U3K_ISCC`), checks the Edge WebView2 runtime (installs it if missing), `build_windows.ps1` (bundled tools), `selftest_windows.ps1` on the portable zip → `setup.exe` + `portable.zip` |
 | `build-linux` | `ubuntu-22.04` | apt packages, `build_linux.sh` under `xvfb-run` (see [Linux](#linux-appimage-built-on-ubuntu-2204)) → `.AppImage` + `.zsync` |
 | `build-macos` | `macos-latest` (arm64) | `build_macos.sh` (self-tests, then the final ad-hoc signature; the dmg mounted read-only and the app in it verified) → `.dmg` |
-| `release` | `ubuntu-latest` | tag pushes only, after all three builds: `release_check.py <tag> --notes-file …`, downloads the packages, writes `SHA256SUMS.txt`, `gh release create <tag> --verify-tag [--prerelease] --title "Untitled 3000 X.Y.Z" --notes-file …` with the five packages + checksums; a re-run of an already published tag replaces the assets (`gh release upload --clobber`) |
+| `release` | `ubuntu-latest` | tag pushes only, after all three builds: `release_check.py <tag> --notes-file …`, downloads the packages, writes `SHA256SUMS.txt`, attests the build provenance of every file listed in it (`actions/attest-build-provenance`, below), `gh release create <tag> --verify-tag [--prerelease] --title "Untitled 3000 X.Y.Z" --notes-file …` with the five packages + checksums; a re-run of an already published tag uploads only the missing assets and **fails** when a published asset differs from the rebuilt one (never `--clobber`: people may have downloaded and checked it) |
 
 Details: `permissions: contents: read` for everything, `contents: write` only for the
 `release` job (`GITHUB_TOKEN`, no other secrets). Every action is pinned to a commit SHA
@@ -547,6 +547,31 @@ signature. Users can compare the files with `SHA256SUMS.txt` of the release. The
 [install guide](../user/install.md) explains all of this to users, and so does the
 *Installing* footer of every release's notes.
 
+**Build provenance**: the `release` job attests every file of `SHA256SUMS.txt` with
+`actions/attest-build-provenance` (job permissions `id-token: write` for the Sigstore
+signing certificate of the run, `attestations: write` to store it; free for public
+repositories). Each attestation is a signed SLSA provenance statement: this file (its
+SHA-256) was built by the `release.yml` workflow of this repository, at this tag and
+commit, in this run. It is listed under the repository's *Attestations* (Actions tab) and
+checked with the GitHub CLI, without any key to manage:
+
+```
+gh attestation verify untitled3000-X.Y.Z-win-x64-setup.exe --repo mstaniszczak/untitled3000
+# stricter: only this workflow, on a tag
+gh attestation verify untitled3000-X.Y.Z-win-x64-setup.exe --repo mstaniszczak/untitled3000 \
+    --signer-workflow mstaniszczak/untitled3000/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z
+```
+
+A rebuilt or edited file has another digest and no attestation, so `verify` fails for it. A
+package built by hand (the fallback below) has none either. Provenance says *where* a file
+was built, not that the source is harmless; it complements the checksums, it does not
+replace a code signature.
+
+**Published assets are never replaced** by the workflow (see the `release` job above). A
+release made immutable (repository setting *Releases → Immutable releases*: assets and the
+tag of a published release can no longer change) would enforce this on GitHub's side too;
+it is a setting, not part of the workflow.
+
 **Manual fallback** (Actions unavailable, or a package needs a local build): build the
 packages with the scripts above, then
 
@@ -558,8 +583,10 @@ gh release create vX.Y.Z --verify-tag --title "Untitled 3000 X.Y.Z" --notes-file
     dist/untitled3000-X.Y.Z-macos-arm64.dmg
 ```
 
-(`--prerelease` for a pre-release; `gh release upload vX.Y.Z <file> --clobber` replaces
-one asset of an existing release, e.g. after a failed build job.)
+(`--prerelease` for a pre-release; `gh release upload vX.Y.Z <file>` adds a missing asset
+to an existing release, e.g. after a failed build job. Replacing a published asset
+(`--clobber`) changes what people may already have downloaded and checked: do it only for a
+broken file, and say so in the release notes.)
 
 `CHANGELOG.md` is also shipped inside every build (the spec's `datas`, next to `docs/`) for
 **Help: What's New** — the spec prints a warning when it is missing.

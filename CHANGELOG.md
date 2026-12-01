@@ -9,6 +9,10 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Build provenance for release downloads**: every file of a release (the installers,
+  the portable zip, the AppImage, the dmg) now carries a signed provenance attestation;
+  `gh attestation verify <file> --repo mstaniszczak/untitled3000` checks that it was built
+  by the project's release workflow from the tagged source (see the install guide).
 - **`u3k` terminal command**: `u3k .`, `u3k file.py`, `u3k some/folder` open files and
   folders in a new editor window from PowerShell, cmd, bash or zsh (relative paths from the
   terminal's folder; the prompt returns at once). The Windows installer has a new task
