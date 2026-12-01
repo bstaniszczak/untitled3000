@@ -44,6 +44,8 @@ minor versions may still change settings, commands and the plugin API.
   "opens files and folders in the editor (the running one, if any)".
 
 ### Fixed
+- Windows: **Reveal in File Explorer** selects the right file when its path has a comma
+  (Explorer split the path at the comma).
 - Debugging a Python project from an installed editor no longer writes bytecode into the
   application: on macOS that could make the app "damaged" at its next start; from the
   AppImage debugpy was compiled again on every start. It now goes to the editor's cache
