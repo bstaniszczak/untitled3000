@@ -222,7 +222,10 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `PreviewMode` (`"toggle"` / `"always"`), `TabToolbar`, `ToolbarButton`, `ToolbarChoice`,
 `ToolbarLabel`, `ToolbarToggle`, `ToolbarItem`,
 `TabGroup(index, views, active_view, rect)`, `GroupDirection` (`"left"` / `"right"` /
-`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`.
+`"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`; 1.3.0: `Pending`, `Storage`,
+`MAX_STORAGE_BYTES`, `SettingScope` (`"user"` / `"project"`), `FileFilter`,
+`MAX_BLOB_BYTES`, `WebSurface.on_blob`, `Backend.local_path` / `remote_path`
+([host services](#host-services-api-130)).
 
 ### Rules worth knowing
 
@@ -976,8 +979,10 @@ ctx.run_async(backend.request("query", {"sql": sql}, timeout=60), on_done=show_r
 
 ### Host services (API 1.3.0)
 
-Services plugins used to build themselves. A plugin that also runs on older editors
-checks `api.VERSION` (or `hasattr`) first.
+Services plugins used to build themselves: writing their settings, native file dialogs,
+a view's window and project, persistent storage, a backend's paths and large binary data
+from a page. A plugin that also runs on older editors checks `hasattr(ctx, "storage")` (or
+`api.VERSION`) first.
 
 **`api.Pending[T]`** — what the calls that finish later return (settings writes, file
 dialogs). The call itself never waits; take the result on the GUI thread with
@@ -1079,6 +1084,16 @@ if ctx.project_storage is not None:
 - Where: `<data folder>/plugin-storage/<plugin>.json`, a project's in
   `<data folder>/sessions/<project>/plugin-storage/<plugin>.json` — never inside the
   project. **Uninstalling** the plugin deletes them; disabling or updating does not.
+
+#### A backend's paths, a page's large data
+
+- `backend.local_path(remote) -> Path | None` and `backend.remote_path(local) -> str | None`
+  map paths between the editor and a [backend](plugin-backends.md#paths-api-130) running in
+  WSL or a Docker container (bind mounts) — no more guessing for tracebacks or "go to".
+- `surface.on_blob(fn(name, data: bytes))` receives `await u3k.postBlob(name, blob)` from a
+  page — up to `api.MAX_BLOB_BYTES` (64 MiB), sent in chunks over the bridge (no network,
+  the CSP stays). See [web views](#web-views-api-120) and
+  [webviews.md](webviews.md#the-bridge-datawebviewu3kjs).
 
 ## Imports (v1)
 
@@ -1306,6 +1321,25 @@ untitled3000-plugins/
   operations are the pure `core/secrets_naming.py` (vectors `tests/vectors/secrets/`).
   `plugins.forget_secrets` and the question after `plugins.uninstall` use
   `secrets.forget` / `offer_forget_after_uninstall`.
+- Host services (API 1.3.0): `api/host.py` (`Pending`, `Storage`); the pure rules in
+  `core/plugin_host.py` (setting keys and the file edit, storage keys / format / limit,
+  dialog filters / start / extension; vectors `tests/vectors/plugin_host/`).
+  `ui/plugins/host_services.py`: `PendingResult` (a `concurrent.futures.Future`, callbacks
+  through the dispatcher, guarded, none after the plugin stopped), `write_setting`
+  (`PluginHost.settings_writer` = `services/settings_writer.SettingsWriter`: an asyncio lock
+  per file, I/O in the executor, the layer read back in the same worker and applied on the
+  GUI thread — see [settings-themes](settings-themes.md#editing-jsonc-files-in-place-corejsonc_editpy))
+  and `file_dialog` (`os.path.isdir` of the start in a worker, then
+  `dialogs.ask_file_paths` from the dispatcher; parent: a dialog open over the frame, else
+  the frame). `PluginHost.storages` = `services/plugin_storage.PluginStorages` (one
+  `PluginStore` per file, shared by every activation; read once, one writer job at a time
+  per store through `runtime.run_blocking`, atomic writes; `flush()` in
+  `PluginHost.shutdown`, `remove_plugin` from `remove_user_plugin`). `WxView.window` /
+  `project_root` look the editor up in every window's shown and warm workspaces.
+  Backend paths: `Launch.paths` (`core/plugin_backend.BackendPaths`) from each launch,
+  kept by `PluginBackend.paths` (env `"plugin"`: set when the handle is made). Blobs:
+  `ui/plugins/web._Base.on_blob` / `_blob_event` over `core/webview.BlobAssembler` (one per
+  page).
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.

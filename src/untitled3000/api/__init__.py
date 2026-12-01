@@ -44,6 +44,14 @@ the events ``text_changed`` / ``caret_moved`` (:attr:`Event.pos`) and tab groups
 (:meth:`Window.groups`, :meth:`Window.focus_group`, :class:`TabGroup`). A plugin
 that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
 :data:`VERSION`) before using them.
+
+1.3.0 host services: writing your own settings (:meth:`Settings.set`,
+:meth:`Settings.unset`), native file dialogs (:meth:`Window.save_file_dialog`,
+:meth:`Window.open_file_dialog`, :class:`Pending`), a view's window and project
+(:attr:`View.window`, :attr:`View.project_root`), persistent storage
+(:attr:`PluginContext.storage`, :attr:`PluginContext.project_storage`, :class:`Storage`),
+a backend's paths (:meth:`Backend.local_path`, :meth:`Backend.remote_path`) and large
+binary data from a page (``u3k.postBlob`` → :meth:`WebSurface.on_blob`).
 """
 
 from __future__ import annotations

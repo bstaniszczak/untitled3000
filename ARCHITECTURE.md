@@ -521,6 +521,15 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   (`ui/plugins/previews.py`). Tab toolbars: `app.tab_toolbars` + native panels above the
   editor (`ui/editor/tab_toolbar.py`). Pure rules: `core/previews.py`. Details:
   `docs/dev/markdown-preview.md`, `docs/dev/plugins.md`.
+- Host services (API 1.3.0): what plugins used to build themselves goes through the
+  editor — their own settings written into the user file / `project.json` in place
+  (`core/jsonc_edit`, `services/settings_writer.py`, applied like a save), native file
+  dialogs opened after the call returns (`api.Pending`), persistent key / value storage
+  outside the projects (`services/plugin_storage.py`: read once, written atomically in
+  the background, deleted on uninstall), a backend's paths ↔ the editor's
+  (`core/plugin_backend.BackendPaths`: WSL, Docker bind mounts) and binary data from a
+  page in chunks over the bridge (`u3k.postBlob`, `core/webview.BlobAssembler`). Pure
+  rules: `core/plugin_host.py`; GUI glue: `ui/plugins/host_services.py`.
 
 ### Plugin manager (designed 2026-11-28 — minimal, git as the mechanism, no marketplace)
 
