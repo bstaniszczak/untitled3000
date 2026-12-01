@@ -195,6 +195,46 @@ def test_refresh_subtree(tree: Path) -> None:
         asyncio.run(idx.refresh(tree.parent))
 
 
+def test_changes_during_a_build_survive_it(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The scan's result used to replace the index wholesale, dropping events that arrived
+    # while it ran (a file created / deleted during a rebuild).
+    real = _fi.list_files
+
+    async def main() -> None:
+        idx = FileIndex(tree, IgnoreRules.for_root(tree, EXCLUDES))
+        await idx.build()
+        gate = asyncio.Event()
+
+        async def slow(*args: object, **kw: object) -> tuple[list[str], str]:
+            got = await real(*args, **kw)  # pyright: ignore[reportArgumentType]
+            await gate.wait()
+            return got
+
+        monkeypatch.setattr(_fi, "list_files", slow)
+        build = asyncio.create_task(idx.build())
+        sub = asyncio.create_task(idx.refresh("src"))
+        await asyncio.sleep(0.05)
+        write(tree, "src/app/during.py")
+        assert idx.add(["src/app/during.py"]) == 1
+        (tree / "README.md").unlink()
+        idx.remove(["README.md"])
+        idx.remove(["src/app/view.py"])  # deleted after the scan listed it
+        idx.add(["web/tmp.js"])
+        idx.remove(["web/tmp.js"])
+        gate.set()
+        await asyncio.gather(build, sub)
+        paths = set(idx.paths())
+        assert "src/app/during.py" in paths
+        assert "README.md" not in paths
+        assert "src/app/view.py" not in paths
+        assert "web/tmp.js" not in paths
+        assert idx._journals == []
+        idx.add(["after.py"])  # no scan running: nothing recorded
+        assert idx._journals == []
+
+    asyncio.run(main())
+
+
 def test_build_cancel(tree: Path) -> None:
     async def main() -> None:
         idx = FileIndex(tree)

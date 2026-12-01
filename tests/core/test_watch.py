@@ -430,6 +430,39 @@ def test_two_trees_on_same_root_are_independent(make_watcher, tmp_path: Path) ->
     assert s1.snapshot() == []
 
 
+def test_closing_a_flat_tree_keeps_the_file_watch_in_that_folder(
+    make_watcher, tmp_path: Path
+) -> None:
+    # A non-recursive tree watch and a file's directory watch share one watchdog emitter.
+    w, sink = make_watcher(classify=local)
+    f = tmp_path / "a.txt"
+    write(f, "one")
+    watch_known(w, f)
+    tree_sink = Collector()
+    tw = w.watch_tree(tmp_path, tree_sink, recursive=False)
+    assert tw.backend == "native" and w.backend_of(f) == "native"
+    tw.close()
+    time.sleep(0.2)  # the release runs in the pool
+    write(f, "two!")
+    sink.wait_for(is_(Changed, f))
+
+
+def test_reaping_a_directory_watch_keeps_the_flat_tree_on_that_folder(
+    make_watcher, tmp_path: Path
+) -> None:
+    w, _ = make_watcher(classify=local, reap_delay_s=0.01)
+    f = tmp_path / "a.txt"
+    write(f, "one")
+    tree_sink = Collector()
+    w.watch_tree(tmp_path, tree_sink, recursive=False)
+    watch_known(w, f)
+    w.unwatch_file(f)
+    time.sleep(0.3)  # past the reap delay
+    g = tmp_path / "b.txt"
+    write(g, "x")
+    tree_sink.wait_for(is_(Created, g))
+
+
 def test_rescan_event_type_is_exported() -> None:
     assert Rescan(Path("x")).path == Path("x")
 

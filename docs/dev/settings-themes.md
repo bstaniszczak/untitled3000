@@ -23,7 +23,12 @@ value is the highest layer's, as is (don't mutate a list you got). Chain:
 default → user → default[syntax] → user[syntax] → project → project[syntax]
 (+ view overrides in `EditorView.overrides`). `SettingsLoader` knows the files and reloads the
 right layer when one of them is saved (`Application.on_file_saved`). A parse error keeps the
-previous layer and is reported.
+previous layer and is reported. Every malformed input is a `SettingsError` (never an
+exception out of the loader): unreadable or non-UTF-8 files, a project's `"settings"` that is
+not an object, and nesting too deep for Python's recursion limit (`jsonc.loads` and
+`parse_settings_object` turn `RecursionError` into `JsoncError`). `keymap.load_bindings`
+likewise turns `OSError` / `UnicodeDecodeError` into `KeymapError`, so a broken
+`keymap.jsonc` never stops the start.
 
 ## Settings validation
 

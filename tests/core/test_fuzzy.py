@@ -76,3 +76,19 @@ def test_prepared_matches_fuzzy_match() -> None:
     for q, c in [("view", "ui/views/x/view.py"), ("mf", "MainFrame.py"), ("ab", "x/b/a")]:
         for path in (False, True):
             assert match_prepared(q, prepare(c, path=path)) == fuzzy_match(q, c, path=path)
+
+
+def test_length_changing_lowercase_does_not_break_matching() -> None:
+    # "İ".lower() is two code points; positions must still index the candidate.
+    from untitled3000.core.fuzzy import fold_case
+
+    assert fold_case("İstanbul.py") == "istanbul.py"
+    assert len(fold_case("aİbİc")) == 5
+    for path in (False, True):
+        for q in ("ist", "İst", "py", "İ", "x"):
+            m = fuzzy_match(q, "dir/İstanbul_İzmir.py", path=path)
+            if m is not None:
+                assert all(0 <= p < len("dir/İstanbul_İzmir.py") for p in m.positions)
+    m = fuzzy_match("iz", "İzmir")
+    assert m is not None and m.positions == (0, 1)
+    assert [it for it, _ in fuzzy_filter("st", ["İstanbul", "x"])] == ["İstanbul"]

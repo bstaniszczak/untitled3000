@@ -98,3 +98,23 @@ def test_strip_eol() -> None:
     assert P.strip_eol("a\r") == "a"
     assert P.strip_eol("a\n") == "a"
     assert P.strip_eol("a") == "a"
+
+
+def test_line_columns_agree_with_convert() -> None:
+    import random
+
+    rnd = random.Random(7)
+    alphabet = ["a", " ", "ż", "ó", "€", "中", "😀", "𝄞"]
+    for _ in range(200):
+        line = "".join(rnd.choice(alphabet) for _ in range(rnd.randrange(0, 40)))
+        cols = P.LineColumns(line)
+        for src in P.ENCODINGS:
+            top = P.length(line, src) + 3
+            for col in range(-1, top):
+                for dst in P.ENCODINGS:
+                    assert cols.convert(col, src, dst) == P.convert(line, col, src, dst), (
+                        line,
+                        col,
+                        src,
+                        dst,
+                    )

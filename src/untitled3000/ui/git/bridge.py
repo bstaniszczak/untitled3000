@@ -89,6 +89,9 @@ class GitDoc:
         self.base_gen = 0
         self.changes: list[LineChange] = []
         self.conflicts: list[Conflict] = []
+        # the buffer had conflict markers while open: removing them all and saving means
+        # "resolved" (a binary or modify/delete conflict never has markers)
+        self.had_markers = False
         self.computed = -1  # view.change_counter the changes belong to
         self.computing = False
         self.recompute = False
@@ -218,6 +221,7 @@ class GitBridge:
         doc.handler = on_modified
         view.Bind(stc.EVT_STC_MODIFIED, on_modified)
         view.git_doc = doc
+        doc.had_markers = has_conflict_markers(view.GetText())
         git_decor.define(view, self.app.theme)
         if st.status is not None:
             self._load_base(view, doc)
@@ -263,11 +267,15 @@ class GitBridge:
         st = doc.state
         self.hub.refresh(st)
         entry = self.entry(st, doc.rel)
+        if not doc.had_markers and has_conflict_markers(view.GetText()):
+            doc.had_markers = True
         if (
             entry is not None
             and entry.conflicted
+            and entry.conflict in TEXT_CONFLICTS
+            and doc.had_markers
             and bool(self.app.settings.get("git.stage_resolved_on_save", True))
-            and "<<<<<<<" not in view.GetText()
+            and not has_conflict_markers(view.GetText())
         ):
             name = doc.path.name
             self.hub.run(
@@ -368,6 +376,8 @@ class GitBridge:
             if conflicts != doc.conflicts:
                 doc.conflicts = conflicts
                 git_decor.show_conflicts(view, conflicts)
+            if conflicts:
+                doc.had_markers = True
 
         def failed(exc: BaseException) -> None:
             doc.computing = False
@@ -592,14 +602,33 @@ class GitBridge:
             return
         self._poll_timer = self.app.dispatcher.call_later(POLL_TICK, self._poll)
         interval = float(self.app.settings.get("git.status_poll_seconds", 5) or 0)
-        if interval <= 0 or not self.enabled() or not self.frame.IsActive():
+        if not self.enabled() or not self.frame.IsActive():
             return
-        self.hub.poll(self.states(), interval)
+        self._look_again()
+        if interval > 0:
+            self.hub.poll(self.states(), interval)
 
     def activated(self, active: bool) -> None:
         if active and self.enabled():
+            self._look_again()
             for st in self.states():
                 self.hub.refresh(st)
+
+    def _look_again(self) -> None:
+        """The project or a tab found outside a repository a while ago: look again (a
+        ``git init`` or clone since then makes the Changes pane and the gutter appear)."""
+        root = self.frame.project_root
+        if (
+            root is not None
+            and self.project_state is None
+            and self.hub.missing_expired(root, folder=True)
+        ):
+            self._locate_project(root)
+        for view in self.frame.views():
+            # attach() asks the hub's cache: cheap, and it also catches a tab whose folder
+            # became known as a repository through the project (same folder)
+            if view.git_doc is None and view.buffer.path is not None:
+                self.attach(view)
 
     def active_changed(self) -> None:
         """Another tab became active (or another workspace was shown)."""
@@ -630,7 +659,10 @@ class GitBridge:
             self.update_status()
             self.pane.sync()
             return
+        self._locate_project(root)
+        self.revalidate()
 
+    def _locate_project(self, root: Path) -> None:
         def found(st: RepoState | None) -> None:
             if self.frame.project_root != root:
                 return
@@ -641,7 +673,6 @@ class GitBridge:
             self.pane.sync()
 
         self.hub.locate(root, found, folder=True)
-        self.revalidate()
 
     def _on_tree_event(self, ev: TreeEvent) -> None:
         if self.enabled():
@@ -837,11 +868,33 @@ class GitBridge:
             if not dialogs.confirm(self.frame, msg, action="Discard"):
                 return
         past = {"stage": "Staged", "unstage": "Unstaged", "discard": "Discarded"}[action]
-        self.run(
-            st,
-            st.repo.apply(patch, cached=action != "discard"),
-            done=f"{past} {what} in {fd.path.rsplit('/', 1)[-1]}",
-        )
+        repo = st.repo
+        name = fd.path.rsplit("/", 1)[-1]
+
+        async def op() -> bool:
+            # the diff shown may be older than the file (the tree is rebuilt only when the
+            # status changes): never stage / discard hunks that are not there any more;
+            # the patch is built from the current diff (other hunks may have moved)
+            fresh = await repo.current_selection(fd, selection, staged=action == "unstage")
+            if fresh is None:
+                return False
+            now_fd, now_sel = fresh
+            now_patch = build_patch(now_fd, now_sel, reverse=reverse)
+            if now_patch is not None:
+                await repo.apply(now_patch, cached=action != "discard")
+            return True
+
+        def done(applied: bool) -> None:
+            if applied:
+                self.frame.set_status_message(f"{past} {what} in {name}")
+                return
+            self.frame.set_status_message(
+                f"{name} changed since its changes were shown: nothing was {past.lower()}; "
+                "the list was refreshed, select again"
+            )
+            self.pane.reload_file(fd.path)
+
+        self.run(st, op(), done=done)
 
     def hunk_at_caret(self, view: EditorView, action: str, *, confirm: bool = True) -> None:
         """``git.stage_hunk`` / ``unstage_hunk`` / ``discard_hunk``: the hunk at the caret."""
@@ -1008,8 +1061,14 @@ class GitBridge:
             self.show_output("Type a commit message first.", error=True)
             self.frame.set_status_message("Commit: the message is empty")
             return
+        if st.running("Committing…"):
+            self.frame.set_status_message("Commit: already committing")
+            return
         status = st.status
-        if not amend and status is not None and not status.staged:
+        merging = st.merge is not None and st.merge.operation == "merge" and not st.merge.conflicted
+        # concluding a merge whose result equals HEAD (all "theirs" changes dropped) is a
+        # real commit: it records the merged branch
+        if not amend and status is not None and not status.staged and not merging:
             self.show_output("Nothing is staged: stage files or hunks first.", error=True)
             self.frame.set_status_message("Commit: nothing staged")
             return
@@ -1127,6 +1186,18 @@ def _import_service() -> None:
     import untitled3000.core.conflicts
     import untitled3000.core.line_changes
     import untitled3000.services.git  # noqa: F401  (warm the imports off the GUI thread)
+
+
+#: conflicts whose file holds conflict markers (modify/delete, added-by-one-side and
+#: both-deleted conflicts have none; neither have binary files)
+TEXT_CONFLICTS = frozenset({"both_modified", "both_added"})
+
+
+def has_conflict_markers(text: str) -> bool:
+    """Conflict blocks (``<<<<<<<`` to ``>>>>>>>``) in ``text``."""
+    from untitled3000.core.conflicts import find_conflicts
+
+    return "<<<<<<<" in text and bool(find_conflicts(text))
 
 
 def _first(fds: list[FileDiff]) -> FileDiff | None:

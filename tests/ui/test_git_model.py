@@ -272,3 +272,25 @@ def test_abbreviate_path() -> None:
     assert abbreviate_path(r"\\wsl.localhost\Ubuntu\home\me\p") == r"\\wsl.localhost\…\p"
     assert abbreviate_path("a/b/c/d") == "…/c/d"
     assert abbreviate_path("") == ""
+
+
+def test_dotgit_above_finds_a_repository_created_later(tmp_path: Path) -> None:
+    from untitled3000.ui.git.hub import _dotgit_above
+
+    sub = tmp_path / "p" / "src"
+    sub.mkdir(parents=True)
+    assert not _dotgit_above(sub) or (tmp_path / ".git").exists() or _dotgit_above(tmp_path)
+    (tmp_path / "p" / ".git").mkdir()  # git init
+    assert _dotgit_above(sub) and _dotgit_above(tmp_path / "p")
+    (tmp_path / "w").mkdir()
+    (tmp_path / "w" / ".git").write_text("gitdir: ../p/.git/worktrees/w\n")  # a worktree
+    assert _dotgit_above(tmp_path / "w")
+
+
+def test_only_text_conflicts_with_markers_count_as_resolvable_by_saving() -> None:
+    from untitled3000.ui.git.bridge import TEXT_CONFLICTS, has_conflict_markers
+
+    assert has_conflict_markers("a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> b\n")
+    assert not has_conflict_markers("a\nb\n")
+    assert not has_conflict_markers("text mentioning <<<<<<< inline\n")
+    assert {"both_modified", "both_added"} == TEXT_CONFLICTS

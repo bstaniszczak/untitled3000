@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from untitled3000.core.gitdiff import decode_path, unquote_c
@@ -223,21 +224,23 @@ def parse_branches(data: bytes) -> list[Branch]:
     return out
 
 
+_REMOTE_LINE = re.compile(r"^(.*) \((fetch|push)\)(?: \[[^\]]*\])?$")
+
+
 def parse_remotes(text: str) -> list[Remote]:
-    """``git remote -v``: ``name<TAB>url (fetch|push)`` lines."""
+    """``git remote -v``: ``name<TAB>url (fetch|push)`` lines; a partial clone adds its
+    filter after the kind (``url (fetch) [blob:none]``)."""
     found: dict[str, dict[str, str]] = {}
     for line in text.splitlines():
         name, _, rest = line.partition("\t")
         if not name:
             continue
-        url, _, kind = rest.rpartition(" ")
         d = found.setdefault(name, {})
-        if kind == "(fetch)":
-            d["fetch"] = url
-        elif kind == "(push)":
-            d["push"] = url
-        else:
+        m = _REMOTE_LINE.match(rest)
+        if m is None:
             d.setdefault("fetch", rest)
+        else:
+            d[m.group(2)] = m.group(1)
     return [
         Remote(n, d.get("fetch", ""), d.get("push", d.get("fetch", ""))) for n, d in found.items()
     ]

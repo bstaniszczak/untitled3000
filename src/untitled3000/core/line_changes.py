@@ -95,18 +95,31 @@ def diff_blocks(a: Sequence[str], b: Sequence[str]) -> list[tuple[int, int, int,
     Like the non-``equal`` opcodes of :class:`difflib.SequenceMatcher` (``replace`` blocks
     merged with adjacent inserts / deletes), computed with unique-line anchors first.
     """
+    # The common prefix / suffix first, on the strings: a typical edit leaves almost the
+    # whole file around it unchanged, and interning, pairing and sorting it line by line
+    # was most of the cost.
+    n = min(len(a), len(b))
+    pre = 0
+    while pre < n and a[pre] == b[pre]:
+        pre += 1
+    suf = 0
+    while suf < n - pre and a[len(a) - 1 - suf] == b[len(b) - 1 - suf]:
+        suf += 1
+    a_mid, b_mid = a[pre : len(a) - suf], b[pre : len(b) - suf]
+    if not a_mid and not b_mid:
+        return []
     ids: dict[str, int] = {}
-    ia = [ids.setdefault(x, len(ids)) for x in a]
-    ib = [ids.setdefault(x, len(ids)) for x in b]
+    ia = [ids.setdefault(x, len(ids)) for x in a_mid]
+    ib = [ids.setdefault(x, len(ids)) for x in b_mid]
     matches = _matching_blocks(ia, ib)
     out: list[tuple[int, int, int, int]] = []
     i = j = 0
     for mi, mj, size in matches:
         if i < mi or j < mj:
-            out.append((i, mi, j, mj))
+            out.append((i + pre, mi + pre, j + pre, mj + pre))
         i, j = mi + size, mj + size
     if i < len(ia) or j < len(ib):
-        out.append((i, len(ia), j, len(ib)))
+        out.append((i + pre, len(ia) + pre, j + pre, len(ib) + pre))
     return out
 
 

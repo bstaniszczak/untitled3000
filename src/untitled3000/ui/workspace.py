@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -57,21 +58,41 @@ def _buffer_id(view: EditorView) -> str:
     return view.buffer.session_id
 
 
+#: session_id → (change_counter, text, undo history) of a tab's last capture: a tab not
+#: edited since is not copied out of Scintilla again (GetText of every modified tab every
+#: 15 s); see :class:`WorkspaceManager`
+type TextCache = dict[str, tuple[int, str, JournalSnapshot | None]]
+
+
+def folded_lines(view: EditorView) -> list[int]:
+    """Header lines of the collapsed folds (``ContractedFoldNext``: one call per fold, not
+    a Python loop over every line)."""
+    out: list[int] = []
+    line = view.ContractedFoldNext(0)
+    while line >= 0:
+        out.append(line)
+        line = view.ContractedFoldNext(line + 1)
+    return out
+
+
+def _text_of(view: EditorView, cache: TextCache | None) -> tuple[str, JournalSnapshot | None]:
+    sid = view.buffer.session_id
+    hit = cache.get(sid) if cache is not None else None
+    if hit is not None and hit[0] == view.change_counter:
+        return hit[1], hit[2]
+    text, history = view.GetText(), view.history_snapshot()
+    if cache is not None:
+        cache[sid] = (view.change_counter, text, history)
+    return text, history
+
+
 def _view_state(
-    view: EditorView, *, discard: bool = False
-) -> tuple[ViewState, tuple[str, TextFormat] | None]:
-    """``discard``: the user chose not to save this tab's changes — no text is kept."""
+    view: EditorView, *, discard: bool = False, cache: TextCache | None = None
+) -> tuple[ViewState, tuple[str, TextFormat] | None, JournalSnapshot | None]:
+    """``discard``: the user chose not to save this tab's changes — no text is kept.
+    Returns the state, the text to keep (with its format) and its undo history."""
     b = view.buffer
-    folded = (
-        [
-            line
-            for line in range(view.GetLineCount())
-            if view.GetFoldLevel(line) & stc.STC_FOLDLEVELHEADERFLAG
-            and not view.GetFoldExpanded(line)
-        ]
-        if view.GetLineCount() < 200_000
-        else []
-    )
+    folded = folded_lines(view)
     unsaved = not discard and (view.dirty or (b.is_untitled and view.GetLength() > 0))
     # an empty untitled tab is kept too while a plugin keeps state for it (a SQL console)
     keep_text = unsaved or (not discard and b.is_untitled and bool(b.plugin_state))
@@ -95,14 +116,18 @@ def _view_state(
         preview_only=b.preview_only,
         plugin_state=dict(b.plugin_state),
     )
-    return state, ((view.GetText(), b.fmt) if keep_text else None)
+    if not keep_text:
+        return state, None, None
+    text, history = _text_of(view, cache)
+    return state, (text, b.fmt), history
 
 
 def capture(
-    frame: MainFrame, discard: frozenset[str] = frozenset()
+    frame: MainFrame, discard: frozenset[str] = frozenset(), cache: TextCache | None = None
 ) -> tuple[Session, DirtyBuffers, Histories]:
     """The shown workspace as a session. ``discard``: ``Buffer.session_id`` of tabs whose
-    changes the user chose not to save (file tabs are kept clean, untitled ones dropped)."""
+    changes the user chose not to save (file tabs are kept clean, untitled ones dropped).
+    ``cache``: texts of earlier captures, reused for tabs not edited since (updated)."""
     from untitled3000.ui.editor.page import EditorPage
     from untitled3000.ui.lazy_tabs import TabPlaceholder
 
@@ -132,11 +157,10 @@ def capture(
             dropped = view.buffer.session_id in discard
             if dropped and view.buffer.is_untitled:
                 continue
-            state, text = _view_state(view, discard=dropped)
+            state, text, history = _view_state(view, discard=dropped, cache=cache)
             tabs.append(state)
             if text is not None and state.buffer_id:
                 buffers[state.buffer_id] = text
-                history = view.history_snapshot()
                 if history is not None:
                     histories[state.buffer_id] = history
         if not tabs:
@@ -272,12 +296,36 @@ def restore(
     lazy.after_restore()  # load the active tab, then the hot-exit buffers
 
 
+@dataclass(slots=True)
+class Saved:
+    """What one session save wrote (:meth:`WorkspaceManager._fingerprint`)."""
+
+    doc: str  # the session document (JSON)
+    texts: DirtyBuffers
+    histories: Histories
+
+    def same_as(self, other: Saved | None) -> bool:
+        if other is None or self.doc != other.doc:
+            return False
+        if self.texts.keys() != other.texts.keys():
+            return False
+        if self.histories.keys() != other.histories.keys():
+            return False
+        for bid, (text, fmt) in self.texts.items():
+            old_text, old_fmt = other.texts[bid]
+            if text is not old_text or fmt != old_fmt:
+                return False
+        return all(h is other.histories[bid] for bid, h in self.histories.items())
+
+
 class WorkspaceManager:
     def __init__(self, frame: MainFrame, store: SessionStore) -> None:
         self.frame = frame
         self.store = store
         self._saving = False
         self._pending: list[concurrent.futures.Future[None]] = []  # background saves
+        self._texts: TextCache = {}  # texts of modified tabs at the last capture
+        self._last_saved: Saved | None = None  # what the last save wrote
         self._timer = wx.Timer(frame)
         frame.Bind(wx.EVT_TIMER, self._on_timer, self._timer)
 
@@ -288,7 +336,25 @@ class WorkspaceManager:
             self._timer.Stop()
 
     def _on_timer(self, _evt: wx.TimerEvent) -> None:
-        self.save_async()
+        self.save_async(only_if_changed=True)
+
+    def _capture(
+        self, discard: frozenset[str] = frozenset()
+    ) -> tuple[Session, DirtyBuffers, Histories]:
+        cache = self._texts
+        session, buffers, histories = capture(self.frame, discard, cache)
+        live = {v.buffer.session_id for v in self.frame.views()}
+        for sid in [s for s in cache if s not in live]:
+            del cache[sid]  # closed or saved tabs: drop their text
+        return session, buffers, histories
+
+    @staticmethod
+    def _fingerprint(session: Session, buffers: DirtyBuffers, histories: Histories) -> Saved:
+        """What a save writes: the session document and the kept texts / histories (as
+        objects: unchanged tabs reuse the same ones, compared with ``is``; holding them
+        keeps an address from being reused by a new text)."""
+        doc = json.dumps(session.to_json(), sort_keys=True, default=str)
+        return Saved(doc, dict(buffers), dict(histories))
 
     # -- saving -------------------------------------------------------------------------------
     def hot_exit(self) -> bool:
@@ -299,12 +365,24 @@ class WorkspaceManager:
             return False
         return bool(app.settings.get("session.hot_exit", True))
 
-    def save_async(self, then: Callable[[BaseException | None], None] | None = None) -> bool:
+    def save_async(
+        self,
+        then: Callable[[BaseException | None], None] | None = None,
+        *,
+        only_if_changed: bool = False,
+    ) -> bool:
         """Save the shown workspace in the background; ``then(error | None)`` runs on the
-        GUI thread when done. False (and no ``then``) when a save is still running."""
+        GUI thread when done. False (and no ``then``) when a save is still running.
+        ``only_if_changed`` (the autosave timer): nothing is written when the session is
+        what the last save wrote."""
         if self._saving:
             return False
-        session, buffers, histories = capture(self.frame)
+        session, buffers, histories = self._capture()
+        fingerprint = self._fingerprint(session, buffers, histories)
+        if only_if_changed and fingerprint.same_as(self._last_saved):
+            if then is not None:
+                then(None)
+            return True
         self._saving = True
         store = self.store
 
@@ -315,6 +393,7 @@ class WorkspaceManager:
 
         def done(_: None) -> None:
             self._saving = False
+            self._last_saved = fingerprint
             if then is not None:
                 then(None)
 
@@ -338,11 +417,12 @@ class WorkspaceManager:
 
     def try_save_sync(self, discard: frozenset[str] = frozenset()) -> Exception | None:
         """Save the shown workspace now (``discard``: see :func:`capture`); the error."""
-        session, buffers, histories = capture(self.frame, discard)
+        session, buffers, histories = self._capture(discard)
         try:
             self.store.save(session, buffers, histories)
         except (OSError, ValueError) as e:
             return e
+        self._last_saved = self._fingerprint(session, buffers, histories)
         return None
 
     def finish_saves(self, timeout: float = 5.0) -> None:

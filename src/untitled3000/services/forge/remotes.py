@@ -85,6 +85,27 @@ class RepoRef:
         return f"https://{self.host}/{self.path}"
 
 
+_USERINFO_RE = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)(?P<info>[^/@\s]*)@")
+
+
+def redact_url(text: str) -> str:
+    """``text`` (a remote URL, or a message holding URLs) without credentials, for logs
+    and messages: ``https://user:token@host`` → ``https://user:***@host``; a user part
+    alone in an HTTP(S) URL is usually a token too (``https://ghp_x@github.com``) →
+    ``https://***@github.com``. SSH users (``ssh://git@host``) stay."""
+
+    def one(m: re.Match[str]) -> str:
+        scheme, info = m.group("scheme"), m.group("info")
+        user, sep, _secret = info.partition(":")
+        if sep:
+            info = f"{user}:***"
+        elif scheme.lower().startswith(("http", "git+http")):
+            info = "***"
+        return f"{scheme}{info}@"
+
+    return _USERINFO_RE.sub(one, text)
+
+
 def _clean_path(path: str) -> str:
     p = path.strip().strip("/")
     p = p.removesuffix(".git").rstrip("/")
@@ -216,5 +237,5 @@ def detect_repo(
         host = _HOST_ALIASES.get(parsed.host, parsed.host)
         if parsed.scheme in ("https", "http") and host == parsed.host:
             host = parsed.web_host
-        return RepoRef(kind, host, parsed.path, name, url)
+        return RepoRef(kind, host, parsed.path, name, redact_url(url))
     return None

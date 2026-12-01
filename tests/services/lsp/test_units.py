@@ -616,3 +616,33 @@ def test_switch_source_header_is_a_valid_disabled_feature(caplog: pytest.LogCapt
     specs = specs_from_settings(raw)
     assert specs[0].disabled_features == frozenset({"switch_source_header"})
     assert "unknown" not in caplog.text
+
+
+def test_many_positions_on_one_long_line_convert_like_one() -> None:
+    # a table per line is built once (W-21); results equal the direct conversion
+    from untitled3000.core import positions as P
+
+    line = "ż😀 " + "abc, " * 2000
+    m = convert.PositionMapper("utf-16", to_utf8=True, lines=lambda _u, _n: line)
+    for ch in (0, 1, 2, 3, 4, 7, 5000, 10_005, 99_999):
+        got = m.pos("file:///x", {"line": 0, "character": ch})
+        assert got == {"line": 0, "character": P.convert(line, ch, "utf-16", "utf-8")}
+    back = convert.PositionMapper("utf-16", to_utf8=False, lines=lambda _u, _n: line)
+    for ch in (0, 2, 6, 7, 700, 10_008):
+        got = back.pos("file:///x", {"line": 0, "character": ch})
+        assert got["character"] == P.convert(line, ch, "utf-8", "utf-16")
+
+
+def test_closed_file_lines_are_cached_until_the_file_changes(tmp_path: Path) -> None:
+    from untitled3000.services.lsp import manager as M
+
+    f = tmp_path / "closed.py"
+    f.write_bytes(b"a = 1\nb = 2\n")
+    first = M._file_lines(f)  # pyright: ignore[reportPrivateUsage]
+    assert first is not None and first[:2] == ["a = 1", "b = 2"]
+    assert M._file_lines(f) is first  # pyright: ignore[reportPrivateUsage]
+    f.write_bytes(b"changed = True\n")
+    os.utime(f, ns=(1, 1))
+    again = M._file_lines(f)  # pyright: ignore[reportPrivateUsage]
+    assert again is not first and again is not None and again[0] == "changed = True"
+    assert M._file_lines(tmp_path / "missing.py") is None  # pyright: ignore[reportPrivateUsage]

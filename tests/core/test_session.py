@@ -558,3 +558,35 @@ def test_separate_editor_never_touches_the_sessions(tmp_path: Path) -> None:
     assert null.adopt_legacy_keys([root]) == []
     after = {p: p.read_bytes() for p in (tmp_path / "sessions").rglob("*") if p.is_file()}
     assert after == before
+
+
+def test_the_same_text_object_is_not_encoded_or_hashed_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # W-6: the editor hands the same str for a tab not edited since the last autosave
+    from untitled3000.core import session as session_mod
+
+    store = SessionStore(tmp_path / "sessions")
+    root = tmp_path / "proj"
+    s = sample_session(root)
+    text = "x" * 1000 + "ż"
+    store.save(s, {"b2": (text, TextFormat()), "u1": ("u", TextFormat())})
+    real = session_mod.hashlib.blake2b
+    calls: list[int] = []
+
+    def counting(data: bytes = b"", **kw: object) -> object:
+        calls.append(len(data))
+        return real(data, **kw)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr(session_mod.hashlib, "blake2b", counting)
+    u = "u"
+    store.save(s, {"b2": (text, TextFormat()), "u1": (u, TextFormat())})
+    assert len(text.encode()) not in calls  # b2 reused; "u" is an interned constant too
+    equal_copy = text[:500] + text[500:]
+    store.save(s, {"b2": (equal_copy, TextFormat()), "u1": (u, TextFormat())})
+    assert len(text.encode()) in calls  # a new object (equal or not) is hashed
+    assert SessionStore(tmp_path / "sessions").load(root)[1]["b2"][0] == text
+    # a deleted buffer file is written again even for the same object
+    (store.dir_for(root) / "buffers" / "b2.txt").unlink()
+    store.save(s, {"b2": (equal_copy, TextFormat()), "u1": (u, TextFormat())})
+    assert SessionStore(tmp_path / "sessions").load(root)[1]["b2"][0] == text

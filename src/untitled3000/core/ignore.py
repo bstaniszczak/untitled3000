@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Iterable, Sequence
 
 from pathspec import GitIgnoreSpec
@@ -134,6 +135,35 @@ def _read_lines(path: str) -> list[str] | None:
     return data.decode("utf-8", errors="replace").splitlines()
 
 
+def compile_lines(lines: Sequence[str], source: str = "") -> GitIgnoreSpec:
+    """Compile gitignore lines, skipping (and logging) the ones ``pathspec`` rejects.
+
+    A single bad line (a lone ``!``, a trailing backslash as in a Windows-style ``bin\\``,
+    a reversed range ``[z-a]``) made ``GitIgnoreSpec.from_lines`` raise, and with it every
+    file-list and index query of the whole project. Git itself skips such lines.
+    """
+    return GitIgnoreSpec.from_lines(valid_lines(lines, source))
+
+
+def valid_lines(lines: Sequence[str], source: str = "") -> Sequence[str]:
+    """``lines`` without the ones :func:`compile_lines` would skip (each one logged)."""
+    try:
+        GitIgnoreSpec.from_lines(lines)
+    except ValueError, re.error:
+        pass
+    else:
+        return lines
+    good: list[str] = []
+    for n, line in enumerate(lines, 1):
+        try:
+            GitIgnoreSpec.from_lines([line])
+        except (ValueError, re.error) as e:
+            log.warning("ignoring invalid pattern %r (%s line %d): %s", line, source or "?", n, e)
+            continue
+        good.append(line)
+    return good
+
+
 class IgnoreRules:
     def __init__(
         self,
@@ -148,7 +178,9 @@ class IgnoreRules:
         self.builtin = frozenset(builtin)
         self.excludes = clean_excludes(excludes)
         self.use_ignore_files = use_ignore_files
-        self._exclude_spec = GitIgnoreSpec.from_lines(self.excludes) if self.excludes else None
+        self._exclude_spec = (
+            compile_lines(self.excludes, "project exclude") if self.excludes else None
+        )
         # (prefix to prepend to root-relative paths, spec) for ignore files *above* the root,
         # deepest first, then .git/info/exclude
         self._outer: list[tuple[str, GitIgnoreSpec]] = []
@@ -189,9 +221,10 @@ class IgnoreRules:
             if spec is not None:
                 prefix = "/".join(parts[depth:]) + "/"
                 self._outer.append((prefix, spec))
-        lines = _read_lines(os.path.join(common, "info", "exclude"))
+        exclude = os.path.join(common, "info", "exclude")
+        lines = _read_lines(exclude)
         if lines:
-            spec = GitIgnoreSpec.from_lines(lines)
+            spec = compile_lines(lines, exclude)
             if spec.patterns:
                 self._outer.append((rel_root + "/" if rel_root else "", spec))
 
@@ -199,9 +232,10 @@ class IgnoreRules:
     def _read_dir_spec(abs_dir: str) -> GitIgnoreSpec | None:
         lines: list[str] = []
         for name in IGNORE_FILES:
-            got = _read_lines(os.path.join(abs_dir, name))
+            path = os.path.join(abs_dir, name)
+            got = _read_lines(path)
             if got:
-                lines.extend(got)
+                lines.extend(valid_lines(got, path))
         if not lines:
             return None
         spec = GitIgnoreSpec.from_lines(lines)

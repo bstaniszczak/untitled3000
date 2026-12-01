@@ -366,6 +366,14 @@ def parse_diff(data: bytes) -> list[FileDiff]:
             cur.header.append(line)
             i += 1
             continue
+        if line.startswith((b"diff --cc ", b"diff --combined ")):
+            # a combined diff (unmerged path) has no two-sided form: skip its section
+            # instead of reading it as more header lines of the previous file
+            if cur is not None:
+                files.append(cur.build())
+            cur = None
+            i += 1
+            continue
         if cur is None:
             i += 1  # garbage before the first file (e.g. a warning)
             continue
