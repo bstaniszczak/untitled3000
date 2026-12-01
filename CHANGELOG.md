@@ -229,6 +229,11 @@ minor versions may still change settings, commands and the plugin API.
   after every pause in typing. The pause it waits for now grows with the file (0.4 s for
   small files, up to 3 s from 2 MB), the same text is not parsed twice, and when only
   positions moved (a line inserted above) the tree keeps its items.
+- **The session autosave does less every 15 s.** It went through every line of every
+  tab for folds, copied the text of every modified tab out of the editor and rewrote the
+  session file even when nothing had changed. Folds are now read fold by fold, an
+  unchanged tab's text is not copied (or hashed) again, and nothing is written while the
+  session is unchanged.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
