@@ -10,7 +10,7 @@ import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 IS_WINDOWS = sys.platform == "win32"
 IS_MACOS = sys.platform == "darwin"
@@ -356,3 +356,92 @@ def capture_web_view(native: object, done: Callable[[bytes | None], None]) -> bo
         return wincapture.capture_webview2(handle, done)
     except OSError:
         return False
+
+
+# -- single instance (core/instance.py, services/single_instance.py) ----------------------------
+class InstanceServer(Protocol):
+    """The endpoint of the editor that owns the instance (from :func:`claim_instance`)."""
+
+    def serve(self, handler: Callable[[bytes], bytes]) -> None:
+        """Answer requests from now on: ``handler(request) -> reply`` runs on a listener
+        thread (never the GUI thread), once per connection. Connections made before
+        ``serve`` wait (the owner is still starting)."""
+        ...
+
+    def close(self) -> None: ...
+
+
+class InstanceUnavailable(OSError):
+    """No editor owns the instance (it exited meanwhile): the caller may claim it."""
+
+
+def claim_instance(
+    instance: str, *, max_bytes: int, runtime_dir: Path | None = None
+) -> InstanceServer | None:
+    r"""Become the editor that owns ``instance`` (an id from ``core.instance.instance_id``);
+    ``None`` when another process of this user owns it. Only the current user can reach
+    the endpoint: Windows — a named pipe ``\.\pipe\Untitled3000-<SID>-<session>-<id>``
+    with a DACL for this user only (:mod:`untitled3000.platform.wininstance`); Linux /
+    macOS — a Unix socket in a 0700 folder of this user, ownership by ``flock``
+    (:mod:`untitled3000.platform.posixinstance`). ``runtime_dir``: that folder (tests;
+    ignored on Windows). Raises ``OSError`` when no endpoint can be made at all."""
+    if IS_WINDOWS:
+        from untitled3000.platform import wininstance
+
+        return wininstance.PipeServer.claim(wininstance.pipe_name(instance), max_bytes)
+    from untitled3000.platform import posixinstance
+
+    return posixinstance.SocketServer.claim(instance, max_bytes, runtime_dir)
+
+
+def send_to_instance(
+    instance: str,
+    data: bytes,
+    *,
+    max_bytes: int,
+    connect_timeout: float,
+    reply_timeout: float,
+    runtime_dir: Path | None = None,
+) -> bytes:
+    """Send ``data`` to the editor owning ``instance``; its reply. On Windows the owner is
+    also allowed to take the foreground (``AllowSetForegroundWindow``). Raises
+    :class:`InstanceUnavailable` (nobody owns it), ``TimeoutError`` (no answer in time:
+    the owner hangs), ``PermissionError`` (an endpoint of another user) or ``OSError``."""
+    if IS_WINDOWS:
+        from untitled3000.platform import wininstance
+
+        try:
+            return wininstance.send(
+                wininstance.pipe_name(instance),
+                data,
+                max_bytes=max_bytes,
+                connect_timeout=connect_timeout,
+                reply_timeout=reply_timeout,
+            )
+        except wininstance.NoServer as e:
+            raise InstanceUnavailable(str(e)) from None
+    from untitled3000.platform import posixinstance
+
+    try:
+        return posixinstance.send(
+            instance,
+            data,
+            max_bytes=max_bytes,
+            connect_timeout=connect_timeout,
+            reply_timeout=reply_timeout,
+            base=runtime_dir,
+        )
+    except posixinstance.NoServer as e:
+        raise InstanceUnavailable(str(e)) from None
+
+
+def bring_to_front(hwnd: int) -> bool:
+    """Windows: restore the top-level window ``hwnd`` if minimised and make it the
+    foreground window (works when the process that asked for it allowed us — see
+    :func:`send_to_instance`). False elsewhere or when Windows refused: the caller uses
+    the toolkit's ``Raise`` / ``RequestUserAttention``."""
+    if not IS_WINDOWS or not hwnd:
+        return False
+    from untitled3000.platform import wininstance
+
+    return wininstance.bring_to_front(hwnd)
