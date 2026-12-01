@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import wx
 
 from untitled3000.core.async_bridge import Cancellable
+from untitled3000.core.textops import take_chunks
 from untitled3000.ui.external import open_external
 
 if TYPE_CHECKING:
@@ -168,13 +169,9 @@ class TerminalView(wx.Panel):
         self._last_flush = time.monotonic()
         batch: dict[str, list[Any]] = {}
         for tid, chunks in list(self._out.items()):
-            text = "".join(chunks)
-            if len(text) > MAX_FLUSH:
-                cut = MAX_FLUSH
-                if "\ud800" <= text[cut - 1] <= "\udbff":
-                    cut -= 1  # never split a surrogate pair
-                self._out[tid] = [text[cut:]]
-                text = text[:cut]
+            text, rest = take_chunks(chunks, MAX_FLUSH)
+            if rest:
+                self._out[tid] = rest
             else:
                 del self._out[tid]
             batch[tid] = [text, self._seq.get(tid, 0)]

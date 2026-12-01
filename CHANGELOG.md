@@ -50,6 +50,9 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- A terminal flooded with output (`yes`, `cat` of a big file) no longer slows the
+  window down more and more: each paint step copied all the output still waiting
+  (100 MB queued: 31 ms per step, now 0.3 ms).
 - **Convert to Upper / Lower Case** with thousands of selections no longer freezes the
   window: placing the selections again was quadratic (5000 selections: 2.3 s, now 4 ms).
 - **Ctrl+D** (add the next occurrence) in a big file searches forward from the last

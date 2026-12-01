@@ -75,3 +75,24 @@ def test_join_lines() -> None:
     assert join_lines("foo(  ", "    bar)") == "foo( bar)"
     assert join_lines("", "  x") == "x"
     assert join_lines("x", "") == "x"
+
+
+def test_take_chunks_joins_only_what_it_sends() -> None:
+    """W-22: a flush sends MAX_FLUSH characters without joining the whole backlog."""
+    from untitled3000.core.textops import take_chunks
+
+    assert take_chunks(["ab", "cd", "ef"], 3) == ("abc", ["d", "ef"])
+    assert take_chunks(["ab", "cd"], 4) == ("abcd", [])
+    assert take_chunks(["ab"], 10) == ("ab", [])
+    assert take_chunks([], 10) == ("", [])
+    emoji = chr(0x1F600)  # one character in a Python str
+    assert take_chunks(["a" + emoji + "b"], 2) == ("a" + emoji, ["b"])
+    high, low = (
+        chr(0xD83D),
+        chr(0xDE00),
+    )  # a surrogate pair (as text from the PTY decoder may carry)
+    assert take_chunks(["a" + high + low + "b"], 2) == ("a", [high + low + "b"])  # never split
+    backlog = ["x" * 1000] * 10_000  # 10 MB queued: the rest stays as it was
+    text, rest = take_chunks(backlog, 512 * 1024)
+    assert len(text) == 512 * 1024 and sum(map(len, rest)) == 10_000_000 - 512 * 1024
+    assert rest[1:] == backlog[525:]

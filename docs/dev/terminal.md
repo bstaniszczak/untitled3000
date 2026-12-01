@@ -153,7 +153,9 @@ of that row (a request unanswered after 3 s yields none). `activate` with Ctrl /
 `open {path, line, col}` → `page_open` → `frame.open_at`.
 
 Output is batched per terminal and flushed at most ~60×/s, ≤ 512 K characters per terminal
-per script. xterm.js answers the terminal queries ConPTY / programs send (DA1 `ESC[c`,
+per script (`core.textops.take_chunks` joins only the queued chunks it sends, not the
+whole backlog). There is no back-pressure to the PTY yet: a flood keeps queueing.
+xterm.js answers the terminal queries ConPTY / programs send (DA1 `ESC[c`,
 DSR …) through `onData`, which goes back to the PTY like typing.
 
 **Keys.** WebView2 runs in its own process: the frame's `EVT_CHAR_HOOK` never sees a key

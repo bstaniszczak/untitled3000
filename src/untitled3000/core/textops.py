@@ -109,3 +109,23 @@ def join_lines(first: str, second: str) -> str:
     if not a or not b:
         return a + b
     return f"{a} {b}"
+
+
+def take_chunks(chunks: list[str], limit: int) -> tuple[str, list[str]]:
+    """``(text, rest)``: the first ``limit`` characters of the queued ``chunks`` joined, and
+    what is left (never splitting a surrogate pair). Only the chunks taken are joined —
+    joining a whole backlog to send a slice of it copied it again on every flush (a
+    terminal flooded by ``yes``: quadratic, review W-22)."""
+    n = size = 0
+    while n < len(chunks) and size < limit:
+        size += len(chunks[n])
+        n += 1
+    text = "".join(chunks[:n])
+    rest = chunks[n:]
+    if len(text) > limit:
+        cut = limit
+        if "\ud800" <= text[cut - 1] <= "\udbff":
+            cut -= 1  # never split a surrogate pair
+        rest.insert(0, text[cut:])
+        text = text[:cut]
+    return text, rest
