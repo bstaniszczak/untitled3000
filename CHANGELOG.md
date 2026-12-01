@@ -109,7 +109,7 @@ minor versions may still change settings, commands and the plugin API.
   (Apache-2.0 AND CNRI-Python).
 - **Typing in the find panel stays smooth in large files.** Every keystroke searched the
   whole buffer at once (2 MB: 150-280 ms per key). The search now runs when typing pauses
-  (120 ms), stops at 20 000 matches and after 150 ms (~40 ms for 2 MB); **Enter** / **F3**
+  (120 ms), stops at 20 000 matches and after 100 ms (~40 ms for 2 MB); **Enter** / **F3**
   still search everything.
 - **F3 finds the right text after an edit or in another tab.** It reused the matches of
   the last search, so after typing (or in another tab) it selected shifted ranges,

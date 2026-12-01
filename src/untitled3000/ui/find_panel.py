@@ -35,7 +35,7 @@ MAX_HIGHLIGHTS = 20_000  # also where search as you type stops collecting matche
 INCREMENTAL_LIMIT = 2 * 1024 * 1024  # above this size, search only on Enter
 SEARCH_DELAY = 0.12  # s after the last keystroke before searching as you type
 # s one search as you type may take: longer (a slow pattern, a huge buffer) → Enter searches
-INCREMENTAL_BUDGET = 0.15
+INCREMENTAL_BUDGET = 0.1
 
 
 def define_find_indicator(ed: stc.StyledTextCtrl, theme: Theme, *, minimap: bool = False) -> None:
