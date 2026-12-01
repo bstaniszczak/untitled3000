@@ -204,6 +204,10 @@ minor versions may still change settings, commands and the plugin API.
   `.gitignore`, `.ignore`, `.rgignore`, `.git/info/exclude` or the project's `"exclude"`
   made every file listing of the project fail; such a line is now skipped (as git does)
   and named once in the log.
+- **Open files keep noticing outside changes when a folder watch next to them closes.**
+  A file's folder watch and a watch of that same folder's entries (used by plugins) shared
+  one system watch, and closing either silenced the other: an open file stopped being
+  reloaded, or a plugin's folder watch went quiet 10 s after the last file there closed.
 
 ## [0.5.0] - 2026-12-01
 
