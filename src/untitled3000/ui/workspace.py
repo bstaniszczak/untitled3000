@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -413,6 +413,8 @@ class WarmWorkspace:
     sidebar: Any  # Sidebar | None
     layout: str
     notebook: Any = None  # the workspace's own AuiNotebook (hidden while parked)
+    # settings keys changed while parked: its pages are configured when shown again
+    stale_keys: set[str] = field(default_factory=set)
 
 
 def _wkey(root: Path | None) -> str:

@@ -44,3 +44,19 @@ def test_freed_workspace_tells_plugins_its_tabs_closed(u3k: Any, tmp_path: Path)
     u3k.workspace.switch(c)  # pa falls out of the warm set
     wait_project(u3k)
     assert pump(lambda: "pa.txt" in closed)
+
+
+def test_parked_workspace_catches_up_with_settings(u3k: Any, tmp_path: Path) -> None:
+    # D-26: a project parked during a settings change came back with the old font / tabs
+    a, b = _projects(tmp_path, "sa", "sb")
+    u3k.workspace.load(a)
+    wait_project(u3k)
+    view = _open(u3k, a / "sa.txt")
+    u3k.workspace.switch(b)
+    wait_project(u3k)
+    _settings(u3k, {"editor": {"tab_size": 7}})
+    assert view.GetTabWidth() != 7  # parked: not configured yet
+    u3k.workspace.switch(a)
+    wait_project(u3k)
+    assert u3k.views() == [view]
+    assert view.GetTabWidth() == 7

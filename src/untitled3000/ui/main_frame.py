@@ -957,6 +957,8 @@ class MainFrame(wx.Frame):
             empty.Destroy()
         else:  # pragma: no cover - callers park before resuming
             self.workspace.adopt_orphan_notebook(empty)
+        if ws.stale_keys:  # settings / theme changed while it was parked
+            self._catch_up(ws)
         for page in self.pages():  # tab titles may have changed (reload, conflict) while parked
             self._update_tab(page.view)
         if ws.layout != self.panes.save():
@@ -975,6 +977,18 @@ class MainFrame(wx.Frame):
         if view is not None:
             view.SetFocus()
         self.app.watcher.poll_all_now()
+
+    def _catch_up(self, ws: Any) -> None:
+        """Apply the settings and theme changes a parked workspace missed (its pages,
+        tab bar and file tree) — cheaper than configuring hidden tabs at every change."""
+        keys, ws.stale_keys = ws.stale_keys, set()
+        for page in self.pages():
+            page.configure(self.app.settings, self.app.theme)
+        if ws.sidebar is not None:
+            if "theme" in keys:
+                ws.sidebar.apply_theme(self.app.theme)
+            if keys & {"files.tree_ignored", "files.show_hidden"}:
+                ws.sidebar.refresh_all()
 
     def discard_workspace(self, ws: Any) -> None:
         """Free a parked workspace that fell out of the warm set (its session is on disk)."""
@@ -2010,6 +2024,8 @@ class MainFrame(wx.Frame):
     def _on_settings_changed(self, evt: SettingsChanged) -> None:
         for page in self.pages():
             page.configure(self.app.settings, self.app.theme)
+        for ws in self.workspace.warm.values():  # parked: configured when shown again
+            ws.stale_keys |= evt.keys
         if "theme" in evt.keys:
             self.apply_chrome_theme()
         if self.sidebar is not None and evt.keys & {"files.tree_ignored", "files.show_hidden"}:
