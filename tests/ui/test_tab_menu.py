@@ -162,3 +162,54 @@ def test_tab_menu_lists_the_tab_commands(u3k, monkeypatch) -> None:
     assert labels["Close Tab"] and labels["Close Other Tabs"]
     assert not labels["Close Tabs to the Right"]  # clicked tab is the last one
     assert not labels["Close Tabs With Deleted Files"]
+    assert not labels["Copy File Name"] and not labels["Copy Full Path"]  # untitled: no file
+
+
+def test_copy_text_model() -> None:
+    path = Path("folder") / "name.tar.gz"
+    assert tab_ops.copy_text("name", path) == "name.tar.gz"
+    assert tab_ops.copy_text("path", path) == str(path)
+
+
+class _Clipboard:
+    def __init__(self) -> None:
+        self.text: str | None = None
+
+    def Open(self) -> bool:
+        return True
+
+    def Close(self) -> None:
+        pass
+
+    def SetData(self, data: Any) -> bool:
+        self.text = data.GetText()
+        return True
+
+
+def test_copy_file_name_and_path_of_clicked_tab(u3k, monkeypatch, tmp_path: Path) -> None:
+    clip = _Clipboard()
+    monkeypatch.setattr(wx, "TheClipboard", clip)
+    first = tmp_path / "first.py"
+    second = tmp_path / "second.txt"
+    first.write_text("a\n", encoding="utf-8")
+    second.write_text("b\n", encoding="utf-8")
+    _open(u3k, first)
+    view = _open(u3k, second)
+    index = u3k.notebook.GetPageIndex(view.page or view.GetParent())
+    u3k.focus_view(u3k.find_view(normalize_path(first)))  # the active tab is another one
+    assert u3k.run_command("tab.copy_file_name", {"index": index}, "context_menu")
+    assert pump(lambda: clip.text == "second.txt")
+    assert u3k.run_command("tab.copy_path", {"index": index}, "context_menu")
+    assert pump(lambda: clip.text == str(normalize_path(second)))
+    assert u3k.run_command("tab.copy_file_name")  # palette: the active tab
+    assert pump(lambda: clip.text == "first.py")
+    seen: list[tuple[str, bool]] = []
+
+    def popup(self: Any, menu: wx.Menu, *args: Any) -> bool:
+        seen.extend((i.GetItemLabelText(), i.IsEnabled()) for i in menu.GetMenuItems())
+        return True
+
+    monkeypatch.setattr(type(u3k), "PopupMenu", popup)
+    tab_ops.show_tab_menu(u3k, index)
+    labels = dict(seen)
+    assert labels["Copy File Name"] and labels["Copy Full Path"]
