@@ -558,3 +558,76 @@ def lines_patch(
 ) -> bytes | None:
     """Patch for the selected ``+``/``-`` lines (indices into ``fd.hunks[hunk].lines``)."""
     return build_patch(fd, {hunk: frozenset(lines)}, reverse=reverse)
+
+
+# ------------------------------------------------------------------------ apply in Python
+
+_LINE_RE = re.compile(rb"[^\n]*\n|[^\n]+")
+
+
+class PatchMismatch(ValueError):
+    """The text a patch is applied to does not contain the lines the patch expects."""
+
+
+def apply_to_bytes(data: bytes, fd: FileDiff) -> bytes:
+    """Apply the hunks of ``fd`` (a forward patch, see the module docstring) to ``data``.
+
+    Unlike ``git apply`` this does no line-ending conversion: every line the patch keeps
+    or does not touch stays byte-for-byte. Old-side lines are compared ignoring a
+    trailing ``\r`` (the patch is in the index's LF form, the file may be CRLF) and
+    inserted lines take the ending of their neighbour (CRLF when it is CRLF). A hunk is
+    looked for at its recorded position first, then at the nearest place where its old
+    side matches exactly; no match raises :class:`PatchMismatch` (nothing is changed
+    then — the result is only returned). Does not create or delete files.
+    """
+    lines = _LINE_RE.findall(data)
+
+    def bare(line: bytes) -> bytes:
+        return line.removesuffix(b"\n").removesuffix(b"\r")
+
+    def fits(pos: int, old: list[DiffLine]) -> bool:
+        if pos < 0 or pos + len(old) > len(lines):
+            return False
+        for k, want in enumerate(old):
+            have = lines[pos + k]
+            if bare(have) != want.content.removesuffix(b"\r"):
+                return False
+            if have.endswith(b"\n") == want.no_newline:
+                return False
+        return True
+
+    out: list[bytes] = []
+    done = 0  # lines[:done] are in ``out``
+    shift = 0
+    for hunk in fd.hunks:
+        old = [ln for ln in hunk.lines if ln.kind != "+"]
+        guess = (hunk.old_start - 1 if hunk.old_count else hunk.old_start) + shift
+        pos = None
+        for dist in range(len(lines) + 1):
+            for cand in (guess - dist, guess + dist):
+                if cand >= done and fits(cand, old):
+                    pos = cand
+                    break
+            if pos is not None:
+                break
+        if pos is None:
+            raise PatchMismatch(f"{fd.path}: the lines changed since the diff was made")
+        shift = pos - (hunk.old_start - 1 if hunk.old_count else hunk.old_start)
+        out.extend(lines[done:pos])
+        p = pos
+        for ln in hunk.lines:
+            if ln.kind == " ":
+                out.append(lines[p])
+                p += 1
+            elif ln.kind == "-":
+                p += 1
+            else:
+                ref = out[-1] if out else (lines[p] if p < len(lines) else b"")
+                if ln.no_newline:
+                    out.append(ln.content)
+                else:
+                    crlf = ref.endswith(b"\r\n") and not ln.content.endswith(b"\r")
+                    out.append(ln.content + (b"\r\n" if crlf else b"\n"))
+        done = p
+    out.extend(lines[done:])
+    return b"".join(out)

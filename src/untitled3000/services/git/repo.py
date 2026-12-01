@@ -21,7 +21,8 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-from untitled3000.core.gitdiff import FileDiff, build_patch, parse_diff
+from untitled3000.core.gitdiff import FileDiff, apply_to_bytes, build_patch, parse_diff
+from untitled3000.core.jsonstore import atomic_write_bytes
 from untitled3000.core.wsl import host_path
 from untitled3000.services.git.errors import GitError, NotARepository
 from untitled3000.services.git.models import (
@@ -394,6 +395,8 @@ class GitRepo:
         Patches from :mod:`untitled3000.core.gitdiff` are built for ``reverse=False``.
         ``check=True`` only verifies that it applies.
         """
+        if not (cached or reverse or check) and await self._apply_worktree_bytes(patch):
+            return
         args = ["apply", "--whitespace=nowarn"]
         if cached:
             args.append("--cached")
@@ -403,6 +406,31 @@ class GitRepo:
             args.append("--check")
         args.append("-")
         await self.git(*args, input=patch, write=not check)
+
+    async def _apply_worktree_bytes(self, patch: bytes) -> bool:
+        """Apply a one-file hunk patch to a worktree file that is CRLF while the index is LF
+        (``core.autocrlf=input`` / ``true``, ``eol=crlf``) on the file's bytes: ``git apply``
+        would first convert the whole file to the index form and write it back as LF. False:
+        not such a case (nothing was done; use ``git apply``). A patch that no longer fits
+        raises ValueError and leaves the file alone."""
+        fds = parse_diff(patch)
+        if len(fds) != 1 or fds[0].old_path is None or fds[0].new_path is None:
+            return False
+        fd = fds[0]
+        if fd.binary or not fd.hunks or fd.old_path != fd.new_path:
+            return False
+        out = await self.git("ls-files", "--eol", "--", ":(literal)" + fd.path)
+        fields = out.text.split(None, 2)
+        if len(fields) < 2 or fields[0] not in ("i/lf", "i/none"):
+            return False
+        if fields[1] not in ("w/crlf", "w/mixed"):
+            return False
+        path = self.abspath(fd.path)
+        data = await asyncio.to_thread(path.read_bytes)
+        new = apply_to_bytes(data, fd)
+        if new != data:
+            await asyncio.to_thread(atomic_write_bytes, path, new, user_file=True)
+        return True
 
     async def _apply_selection(
         self,

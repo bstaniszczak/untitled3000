@@ -9,6 +9,45 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Diff view.** Diffs open in a tab of their own, **DIFF: a.py**, that shows the whole
+  file the way GitHub / GitLab do: unified or side by side (*Diff: Toggle Layout*,
+  `diff.toggle_layout`), the changed words inside changed lines, the file's syntax colours
+  (the editor's own lexers and theme), *Ignore whitespace* (`diff.toggle_ignore_whitespace`).
+  Select lines in the number gutter and **stage, unstage or discard just those lines** —
+  or a hunk, or the whole file; double-click a line (or **F12**) to open the file there.
+  While a diff has the focus: **Alt+F5** / **Alt+Shift+F5** next / previous change,
+  **Ctrl+K Ctrl+S** / **Ctrl+K Ctrl+Shift+S** / **Ctrl+K Ctrl+Z** stage / unstage /
+  discard the selection (the hunk at the cursor without one). The tab follows the
+  repository and saves of the file. New commands `diff.toggle_layout`,
+  `diff.toggle_ignore_whitespace`, `diff.next_change`, `diff.prev_change`,
+  `diff.next_comment`, `diff.prev_comment`, `diff.stage_selection`,
+  `diff.unstage_selection`, `diff.discard_selection`, `diff.open_in_editor`, `diff.as_text`
+  (**Diff: Show as Text** — the unified text form), `diff.refresh`,
+  `diff.compare_with_branch` (**Diff: Compare File with Branch…** — what the current branch
+  changed in the file since it left a branch) and `diff.show_commit_file` (**Diff: Show
+  Commit Diff of This Line** — the commit of the blame line at the caret). New settings
+  `diff.web_view`, `diff.layout`, `diff.ignore_whitespace`, `diff.word_diff`,
+  `diff.max_lines`; new context key `diff_focus`; new theme keys
+  `diff_added_background`, `diff_removed_background`, `diff_added_word`,
+  `diff_removed_word`, `diff_filler`, `diff_hunk_background` (optional
+  `diff_added_gutter`, `diff_removed_gutter`, `diff_selection`; derived from `git_added` /
+  `git_deleted` when a theme lacks them).
+- **Pull / merge requests in the diff view.** *Files changed* → *diff* in the Code Review
+  pane opens the file as **DIFF: app.py (#12)** / **(!12)**: the whole file (merge base →
+  head) with the review threads under their lines (outdated ones in a box above, *Open in
+  Review Pane*), *Reply*, *Resolve conversation*, *Edit* / *Delete*, new comments on any
+  line the host accepts — also removed lines — from the gutter **+**, the selection or the
+  **c** key (*Add single comment*, *Start a review*, *Add review comment*, Markdown
+  *Preview*, *Insert suggestion*), the review bar (*Submit review…* with Comment / Approve
+  / Request changes, *Discard review*) and **Viewed** (**v**; GitHub's own mark, on GitLab
+  kept by the editor per project and shown as changed when the file's diff changes).
+  **Apply** on a suggestion edits the file in the editor (one undo step) when the branch is
+  checked out, else — after a confirmation naming the branch and the commit message —
+  commits it on the host (GitHub: contents API, forks only with maintainer edits; GitLab:
+  *Apply suggestion*). Missing commits: the changed parts only and **Fetch Commits**. New
+  commands `diff.comment_selection` (**Diff: Comment on Selection**) and
+  `diff.toggle_viewed` (**Diff: Toggle Viewed**), no default keys. Links in comments open
+  in the browser (web and e-mail links only).
 - **Build provenance for release downloads**: every file of a release (the installers,
   the portable zip, the AppImage, the dmg) now carries a signed provenance attestation;
   `gh attestation verify <file> --repo mstaniszczak/untitled3000` checks that it was built
@@ -35,6 +74,10 @@ minor versions may still change settings, commands and the plugin API.
   `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
+- **Code Review pane → *diff*** (behaviour change): opens the diff view instead of the
+  read-only text tab; the text tab with its margin comments is still there as **Diff: Show
+  as Text** and whenever the diff view is off (`diff.web_view: false`) or unavailable.
+  **Code Review: Refresh** also brings open pull / merge request diffs to the newest head.
 - **The window title starts with the project's folder name** (`tutor: <file> — Untitled
   3000`; before: `<file> — Untitled 3000`), so the window of a project shows which project
   it is also while a file from outside the project is active.
@@ -50,6 +93,9 @@ minor versions may still change settings, commands and the plugin API.
   "opens files and folders in the editor (the running one, if any)".
 
 ### Fixed
+- Discarding a hunk or lines in the Changes pane no longer turns every line ending of a
+  CRLF file into LF when git converts line endings (`core.autocrlf=input`): only the
+  discarded lines change, the rest of the file keeps its bytes.
 - Windows: **Reveal in File Explorer** selects the right file when its path has a comma
   (Explorer split the path at the comma).
 - Debugging a Python project from an installed editor no longer writes bytecode into the
@@ -354,6 +400,16 @@ minor versions may still change settings, commands and the plugin API.
   (100 000 untracked or ignored entries: about 0.45 s); this now happens in the background.
 - **Switching branches that change many `.gitignore` files rebuilds the file index once**
   (after the burst of changes), not once per changed ignore file.
+
+### Changed
+- **Git: Diff File** (`git.diff_file`) and **Git: Diff File (Staged)**
+  (`git.diff_file_staged`) keep their ids but open the new diff view instead of a text tab
+  with the unified diff; *Diff File* puts the cursor on the caret's line. Enter /
+  double-click on a file in the Changes pane opens its diff now (on a hunk or line: the file,
+  as before; *Open File* in its menu). With `diff.web_view: false`, or without a web view
+  engine, the text tabs open as before; *Diff: Show as Text* gives the text form of any
+  diff.
+- *File: Close* (**Ctrl+W**) also closes a diff tab or the documentation viewer.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

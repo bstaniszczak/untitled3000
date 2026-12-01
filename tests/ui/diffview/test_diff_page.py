@@ -1,0 +1,690 @@
+"""The diff view page (``data/webview/diff``) in a real web view (WebView2 / WebKitGTK /
+WKWebView): one ``WebPage`` in a plain frame, fed ``init`` messages from ``docs.py`` the
+way the diff tab will (``WebPage.send``), the page's messages collected from ``u3k.post``.
+
+GUI tests (CI; locally only with ``-m gui``). Page state is read through the page's
+``diffview.stats()`` and the DOM via small scripts that answer with ``u3k.post``. Without
+windows: ``test_model_js.py`` (the pure helpers under node), ``test_page_files.py``."""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import pytest
+import wx
+
+from tests.ui.conftest import pump, show
+from tests.ui.diffview import docs
+from untitled3000.core import webview as rules
+from untitled3000.core.paths import package_data_dir
+
+pytestmark = pytest.mark.needs_webview
+
+#: first paint of a 5000-row ``init`` — the spec's target is 200 ms on a desktop; CI
+#: runners (and WebKitGTK under Xvfb) are much slower, so this only catches a regression
+#: to "renders every row"
+FIRST_PAINT_BUDGET_MS = 3000
+
+
+class DiffPage:
+    """A diff page in a frame: ``send`` host messages, read ``got`` page messages, ``probe``
+    a JavaScript expression (its value comes back as a page message)."""
+
+    def __init__(self, wx_app: wx.App) -> None:
+        from untitled3000.ui.webview.page import WebPage
+
+        self.got: list[dict[str, Any]] = []
+        self.probes = 0
+        self.frame = wx.Frame(None, title="diff page", size=(1100, 700))
+        theme = rules.theme_vars(dark=True, ui={})
+
+        def event(msg: rules.PageMessage) -> None:
+            if msg.type == "message" and isinstance(msg.data, dict):
+                self.got.append(msg.data)
+
+        self.page = WebPage(
+            self.frame,
+            root=package_data_dir() / "webview" / "diff",
+            entry="index.html",
+            label="diff",
+            boot=lambda: {"data": None, "state": None, "theme": theme, "dialog": False},
+            on_event=event,
+        )
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self.page, 1, wx.EXPAND)
+        self.frame.SetSizer(sizer)
+        show(self.frame)
+        assert self.page.ensure_built()
+        assert pump(lambda: self.page.ready, timeout=30), "the page did not load"
+        # "ready" comes from u3k.js at the top of <head>; diff.js (end of <body>) may still
+        # be loading (WebView2): messages wait in the bridge, probes would not
+        self.until("typeof window.diffview", lambda v: v == "object", timeout=30)
+
+    def send(self, msg: dict[str, Any]) -> None:
+        assert self.page.send(json.dumps(msg))
+
+    def js(self, script: str) -> None:
+        from untitled3000.ui import webview as shared
+
+        shared.run_script(self.page.web, script)
+
+    def probe(self, expr: str, timeout: float = 10) -> Any:
+        self.probes += 1
+        n = self.probes
+        self.js(
+            "(function () { var v; try { v = (function () { return " + expr + "; })(); }"
+            " catch (e) { v = {error: String(e)}; }"
+            f" u3k.post({{probe: {n}, value: v === undefined ? null : v}}); }})();"
+        )
+        assert pump(lambda: any(m.get("probe") == n for m in self.got), timeout), expr
+        value = next(m["value"] for m in self.got if m.get("probe") == n)
+        assert not (isinstance(value, dict) and set(value) == {"error"}), value
+        return value
+
+    def until(self, expr: str, check: Callable[[Any], bool], timeout: float = 15) -> Any:
+        """Probe ``expr`` until ``check(value)`` (the page works asynchronously)."""
+        deadline = time.monotonic() + timeout
+        value = None
+        while time.monotonic() < deadline:
+            value = self.probe(expr)
+            if check(value):
+                return value
+            pump(lambda: False, timeout=0.05)
+        raise AssertionError(f"{expr}: {value!r}")
+
+    def stats(self) -> dict[str, Any]:
+        return self.probe("diffview.stats()")
+
+    def init(self, msg: dict[str, Any], timeout: float = 30) -> dict[str, Any]:
+        before = self.stats()["inits"]
+        self.send(msg)
+        return self.until("diffview.stats()", lambda s: s["inits"] == before + 1, timeout)
+
+    def ops(self, op: str) -> list[dict[str, Any]]:
+        return [m for m in self.got if m.get("op") == op]
+
+    def wait_op(
+        self, op: str, check: Callable[[dict[str, Any]], bool] = lambda m: True, timeout: float = 10
+    ) -> dict[str, Any]:
+        assert pump(lambda: any(check(m) for m in self.ops(op)), timeout), (op, self.ops(op))
+        return [m for m in self.ops(op) if check(m)][-1]
+
+    def close(self) -> None:
+        self.frame.Destroy()
+        pump(lambda: False, timeout=0.1)
+
+
+@pytest.fixture
+def diff(wx_app: wx.App) -> Iterator[DiffPage]:
+    page = DiffPage(wx_app)
+    try:
+        yield page
+    finally:
+        page.close()
+
+
+# small DOM helpers run in the page (classic script, no modules)
+MOUSE = """
+function __mouse(el, type, opts) {
+  var r = el.getBoundingClientRect();
+  var o = {bubbles: true, cancelable: true, button: 0, clientX: r.left + 4, clientY: r.top + 4};
+  for (var k in (opts || {})) o[k] = opts[k];
+  var target = type === "mousemove" || type === "mouseup" ? document : el;
+  target.dispatchEvent(new MouseEvent(type, o));
+}
+function __key(target, key, opts) {
+  var o = {key: key, bubbles: true, cancelable: true};
+  for (var k in (opts || {})) o[k] = opts[k];
+  (target || document.getElementById("scroller")).dispatchEvent(new KeyboardEvent("keydown", o));
+}
+"""
+
+
+def test_init_renders_rows_hunks_styles_and_word_spans(diff: DiffPage) -> None:
+    msg = docs.small_init()
+    rows = msg["doc"]["rows"]
+    stats = diff.init(msg)
+    assert stats["loaded"] and stats["layout"] == "unified"
+    assert stats["lines"] == len(rows)
+    assert stats["domLines"] == len(rows)  # a small file: all in one chunk
+    dom = diff.probe(
+        "{hunks: document.querySelectorAll('.hunk').length,"
+        " words: document.querySelectorAll('.ln.add .w, .ln.del .w').length,"
+        " keywords: document.querySelectorAll('.tx .s1').length,"
+        " notes: document.querySelectorAll('.note').length,"
+        " stage: document.querySelectorAll('.hunk [data-a=stage-hunk]').length,"
+        " path: document.getElementById('path').textContent,"
+        " firstOld: document.querySelector('.ln .go').textContent,"
+        " added: document.querySelectorAll('.ln.add').length,"
+        " rowH: getComputedStyle(document.querySelector('.ln')).height}"
+    )
+    assert dom["hunks"] == len(msg["doc"]["hunks"]) == dom["stage"]
+    assert dom["words"] > 0 and dom["keywords"] > 0
+    assert dom["notes"] == 3  # 2 x "line ending changed", 1 x "no newline"
+    assert dom["path"] == "src/app/greet.py"
+    assert dom["firstOld"] == "1"
+    assert dom["added"] == sum(1 for r in rows if r[0] == "+")
+    assert dom["rowH"] == f"{stats['rowHeight']}px"
+    # the page reports its (empty) cursor and selection after every init
+    assert diff.wait_op("cursor")["row"] is None
+    assert diff.wait_op("selection")["rows"] is None
+
+
+def test_text_is_escaped(diff: DiffPage) -> None:
+    msg = docs.small_init()
+    msg["doc"]["rows"][0][5] = "<img src=x onerror=\"u3k.post({op: 'pwned'})\"><b>x</b>"
+    msg["doc"]["rows"][0][6] = []
+    diff.init(msg)
+    got = diff.probe(
+        "{text: document.querySelector('.ln .tx').textContent,"
+        " imgs: document.querySelectorAll('.ln img, .ln b').length}"
+    )
+    assert got["text"].startswith("<img src=x")
+    assert got["imgs"] == 0
+    pump(lambda: False, timeout=0.3)
+    assert not diff.ops("pwned")
+
+
+def test_virtualisation_bounds_the_dom_and_follows_the_scroll(diff: DiffPage) -> None:
+    msg = docs.big_init(5000)
+    nrows = len(msg["doc"]["rows"])
+    started = time.monotonic()
+    stats = diff.init(msg)
+    wall_ms = (time.monotonic() - started) * 1000
+    assert stats["lines"] == nrows >= 5000
+    assert 0 < stats["domLines"] <= 600, stats  # a few chunks of 100, never all rows
+    assert stats["initMs"] < FIRST_PAINT_BUDGET_MS, stats
+    assert wall_ms < FIRST_PAINT_BUDGET_MS * 3, wall_ms  # + the round trips of the probes
+    if stats["paintMs"]:  # 0: no animation frame yet (an occluded window)
+        assert stats["paintMs"] < FIRST_PAINT_BUDGET_MS, stats
+    assert stats["total"] >= nrows * stats["rowHeight"]
+    # the middle: other rows, still a bounded DOM
+    diff.js("document.getElementById('scroller').scrollTop = diffview.stats().total / 2;")
+    middle = nrows // 2
+    lines = diff.until(
+        "Array.prototype.map.call(document.querySelectorAll('.ln'), function (e) {"
+        " return +e.getAttribute('data-l'); })",
+        lambda ls: bool(ls) and min(ls) <= middle <= max(ls),
+    )
+    assert len(lines) <= 600
+    # the end
+    diff.js("var s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight;")
+    diff.until(
+        "!!document.querySelector('.ln[data-l=\"" + str(nrows - 1) + "\"]')", lambda v: v is True
+    )
+    assert diff.stats()["domLines"] <= 600
+
+
+def test_fifty_thousand_rows_stay_usable(diff: DiffPage) -> None:
+    msg = docs.big_init(50_000)
+    nrows = len(msg["doc"]["rows"])
+    stats = diff.init(msg)
+    assert stats["lines"] == nrows and stats["domLines"] <= 600
+    assert stats["initMs"] < FIRST_PAINT_BUDGET_MS * 3, stats
+    diff.js(MOUSE + "__key(null, 'End');")
+    stats = diff.until("diffview.stats()", lambda s: s["cursor"] == nrows - 1)
+    assert stats["domLines"] <= 600 and stats["scrollTop"] > 0
+    diff.until(
+        "!!document.querySelector('.ln.cur[data-l=\"" + str(nrows - 1) + "\"]')",
+        lambda v: v is True,
+    )
+
+
+def test_layout_toggle_both_ways(diff: DiffPage) -> None:
+    msg = docs.small_init()
+    diff.init(msg)
+    diff.send({"op": "layout", "layout": "split"})
+    stats = diff.until("diffview.stats()", lambda s: s["layout"] == "split")
+    assert stats["lines"] == len(msg["doc"]["split"])
+    sides = diff.probe(
+        "{sides: document.querySelectorAll('.ln .side').length,"
+        " fills: document.querySelectorAll('.side.fill').length,"
+        " on: document.querySelector('#layout .on').getAttribute('data-v')}"
+    )
+    assert sides["sides"] == 2 * len(msg["doc"]["split"])
+    assert sides["fills"] == sum(1 for a, b in msg["doc"]["split"] if a < 0 or b < 0)
+    assert sides["on"] == "split"
+    assert not diff.ops("layout")  # the host's own toggle is not echoed
+    diff.js("document.querySelector('[data-a=layout][data-v=unified]').click();")
+    assert diff.wait_op("layout")["layout"] == "unified"
+    assert diff.stats()["layout"] == "unified"
+
+
+def test_gutter_selection_messages_and_stage_keys(diff: DiffPage) -> None:
+    msg = docs.small_init()
+    diff.init(msg)
+    diff.js(
+        MOUSE + "var a = document.querySelector('.ln[data-l=\"3\"] .gn');"
+        " __mouse(a, 'mousedown'); __mouse(a, 'mouseup');"
+        " var b = document.querySelector('.ln[data-l=\"6\"] .gn');"
+        " __mouse(b, 'mousedown', {shiftKey: true}); __mouse(b, 'mouseup');"
+    )
+    assert diff.wait_op("selection", lambda m: m["rows"] == [3, 6])
+    assert diff.wait_op("cursor", lambda m: m["row"] == 6)
+    bar = diff.probe(
+        "{shown: !document.getElementById('selbar').hidden,"
+        " text: document.getElementById('selbar').textContent,"
+        " sel: document.querySelectorAll('.ln.sel').length}"
+    )
+    assert bar["shown"] and "Stage lines" in bar["text"] and bar["sel"] == 4
+    diff.js(MOUSE + "__key(null, 's');")
+    stage = diff.wait_op("stage")
+    assert stage["rows"] == [3, 4, 5, 6] and isinstance(stage["req"], int)
+    diff.send({"op": "result", "req": stage["req"], "ok": False, "error": "patch failed"})
+    diff.until("document.getElementById('toast').textContent", lambda t: t == "patch failed")
+    # Escape clears the selection; without one "x" acts on the hunk at the cursor
+    diff.js(MOUSE + "__key(null, 'Escape'); __key(null, 'x');")
+    assert diff.wait_op("selection", lambda m: m["rows"] is None)
+    discard = diff.wait_op("discard")
+    assert discard == {"op": "discard", "hunk": 0, "req": discard["req"]}
+    # a hunk bar's button
+    diff.js("document.querySelectorAll('[data-a=stage-hunk]')[1].click();")
+    assert diff.wait_op("stage", lambda m: m.get("hunk") == 1)
+    # busy: the actions are dimmed
+    diff.send({"op": "busy", "text": "Staging…"})
+    diff.until("document.documentElement.classList.contains('busy')", lambda v: v is True)
+    diff.send({"op": "busy", "text": None})
+    diff.until("document.documentElement.classList.contains('busy')", lambda v: v is False)
+
+
+def test_messages_carry_the_shown_init_version(diff: DiffPage) -> None:
+    msg = docs.small_init()
+    diff.init(dict(msg, version=7))
+    diff.js(MOUSE + "__key(null, 'ArrowDown'); __key(null, 'ArrowDown');")
+    assert diff.wait_op("cursor", lambda m: m["row"] == 1 and m.get("version") == 7)
+    # a new init (same rows, position kept): cursor / selection come again with its version
+    diff.init(dict(msg, version=8, keepPosition=True))
+    assert diff.wait_op("cursor", lambda m: m["row"] == 1 and m.get("version") == 8)
+    assert diff.wait_op("selection", lambda m: m.get("version") == 8)
+    diff.js(MOUSE + "__key(null, 'x');")
+    discard = diff.wait_op("discard")
+    assert discard["version"] == 8 and discard["hunk"] == 0
+
+
+def test_keyboard_cursor_open_and_context_menu(diff: DiffPage) -> None:
+    msg = docs.small_init()
+    rows = msg["doc"]["rows"]
+    diff.init(msg)
+    diff.js(MOUSE + "__key(null, 'ArrowDown'); __key(null, 'ArrowDown'); __key(null, 'ArrowDown');")
+    assert diff.wait_op("cursor", lambda m: m["row"] == 2)
+    diff.js(MOUSE + "__key(null, 'ArrowDown', {shiftKey: true});")
+    assert diff.wait_op("selection", lambda m: m["rows"] == [2, 3])
+    diff.js(MOUSE + "__key(null, 'Enter');")
+    opened = diff.wait_op("open")
+    assert opened["side"] == "new" and opened["line"] == rows[3][2] and opened["column"] == 0
+    # double click on a removed row: the old side
+    removed = next(i for i, r in enumerate(rows) if r[0] == "-")
+    diff.js(
+        MOUSE + f"__mouse(document.querySelector('.ln[data-l=\"{removed}\"] .tx'), 'dblclick');"
+    )
+    assert diff.wait_op("open", lambda m: m["side"] == "old")["line"] == rows[removed][1]
+    diff.js(MOUSE + "__mouse(document.querySelector('.ln[data-l=\"5\"] .tx'), 'contextmenu');")
+    menu = diff.wait_op("menu")
+    assert menu["row"] == 5 and isinstance(menu["x"], int) and isinstance(menu["y"], int)
+
+
+def test_keys_on_a_focused_button_stay_with_the_button(diff: DiffPage) -> None:
+    diff.init(docs.small_init())
+    diff.js(MOUSE + "__key(null, 'ArrowDown'); __key(null, 'ArrowDown');")
+    assert diff.wait_op("cursor", lambda m: m["row"] == 1)
+    # Enter / letters on a button: no "open", no staging (the button handles Enter itself)
+    diff.js(
+        MOUSE + "var b = document.querySelector('[data-a=stage-hunk]');"
+        " b.focus(); __key(b, 'Enter'); __key(b, ' '); __key(b, 's'); __key(b, 'x');"
+    )
+    diff.probe("1")  # the page has handled the events by now
+    assert diff.ops("open") == [] and diff.ops("stage") == [] and diff.ops("discard") == []
+    # the same keys elsewhere still work
+    diff.js(MOUSE + "__key(null, 'Enter');")
+    diff.wait_op("open")
+
+
+def test_nav_and_reveal_answer_with_status(diff: DiffPage) -> None:
+    msg = docs.pr_init()
+    diff.init(msg)
+    diff.send({"op": "nav", "what": "change", "dir": 1})
+    assert diff.wait_op("status", lambda m: m["text"].startswith("Change 1 of "))
+    first_change = diff.stats()["cursorRow"]
+    assert msg["doc"]["rows"][first_change][0] in "+-"
+    diff.send({"op": "nav", "what": "change", "dir": -1})
+    assert diff.wait_op("status", lambda m: m["text"] == "No more changes")
+    diff.send({"op": "nav", "what": "comment", "dir": 1})
+    assert diff.wait_op("status", lambda m: m["text"] == f"Comment 1 of {len(msg['threads'])}")
+    diff.send({"op": "nav", "what": "hunk", "dir": -1})
+    assert diff.wait_op("status", lambda m: m["text"].startswith("Hunk 1 of "))
+    diff.send({"op": "reveal", "side": "new", "line": 100})
+    target = docs.row_of(msg["doc"], "new", 100)
+    diff.until("diffview.stats().cursorRow", lambda r: r == target)
+    diff.until(
+        "!!document.querySelector('.ln.cur[data-l=\"" + str(target) + "\"]')", lambda v: v is True
+    )
+    diff.send({"op": "reveal", "side": "new", "line": 5000})
+    assert diff.wait_op("status", lambda m: m["text"] == "Line 5000 is not in this diff")
+
+
+def test_threads_orphans_review_bar_and_viewed(diff: DiffPage) -> None:
+    msg = docs.pr_init()
+    diff.init(msg)
+    dom = diff.probe(
+        "{threads: Array.prototype.map.call(document.querySelectorAll('#vbox .thread'),"
+        " function (e) { return e.getAttribute('data-t'); }),"
+        " collapsed: document.querySelectorAll('#vbox .thread.collapsed').length,"
+        " orphans: document.querySelectorAll('#head .thread').length,"
+        " suggestions: document.querySelectorAll('.sug').length,"
+        " review: document.getElementById('review').textContent,"
+        " viewed: !document.getElementById('viewed').hidden,"
+        " scripts: document.querySelectorAll('.md script').length,"
+        " time: document.querySelector('.cm .time').getAttribute('title')}"
+    )
+    # T4 (new line 101) is in the second chunk, below the first screens
+    assert {"T1", "T2", "T3", "T5"} <= set(dom["threads"])
+    assert dom["collapsed"] == 1 and dom["orphans"] == 1 and dom["suggestions"] == 1
+    assert "1 pending comment" in dom["review"] and dom["viewed"]
+    assert dom["scripts"] == 0 and dom["time"]
+    diff.send({"op": "reveal", "side": "new", "line": 101})
+    diff.until(
+        "!!document.querySelector('.thread.outdated[data-t=T4] .badge.pend')", lambda v: v is True
+    )
+    diff.js("document.getElementById('scroller').scrollTop = 0;")
+    diff.until(
+        "!!document.querySelector('.thread[data-t=T1]')"
+        " && !!document.querySelector('#head .thread') && diffview.stats().scrollTop === 0",
+        lambda v: v is True,
+    )
+    # actions of a thread
+    diff.js("document.querySelector('[data-a=apply]').click();")
+    apply = diff.wait_op("applySuggestion")
+    assert (apply["thread"], apply["comment"], apply["index"]) == ("T2", "C3", 0)
+    diff.js("document.querySelector('.thread[data-t=T1] [data-a=resolve]').click();")
+    assert diff.wait_op("resolve") | {"req": 0} == {
+        "op": "resolve",
+        "thread": "T1",
+        "value": True,
+        "req": 0,
+    }
+    diff.js("document.querySelector('.thread[data-t=T1] .cm[data-c=C2] [data-a=delete]').click();")
+    assert diff.wait_op("delete")["comment"] == "C2"
+    diff.js("document.querySelector('#head [data-a=open-thread]').click();")
+    assert diff.wait_op("openThread")["thread"] == "T9"
+    diff.js("document.querySelector('.md a').click();")
+    assert diff.wait_op("link")["url"] == "https://example.com/doc"
+    # a resolved thread opens and closes
+    diff.js("document.querySelector('.thread.collapsed [data-a=toggle-thread]').click();")
+    diff.until("document.querySelectorAll('#vbox .thread.collapsed').length", lambda n: n == 0)
+    # new threads from the host: the blocks follow
+    threads = msg["threads"][:2]
+    diff.send({"op": "threads", "threads": threads, "orphans": []})
+    diff.until(
+        "[document.querySelectorAll('#vbox .thread').length,"
+        " document.querySelectorAll('#head .thread').length]",
+        lambda v: v == [2, 0],
+    )
+    # Viewed: optimistic, back on failure
+    diff.js("document.getElementById('viewed-box').click();")
+    viewed = diff.wait_op("viewed")
+    assert viewed["value"] is True
+    assert diff.probe("document.getElementById('viewed-box').checked") is True
+    diff.send({"op": "result", "req": viewed["req"], "ok": False, "error": "offline"})
+    diff.until("document.getElementById('viewed-box').checked", lambda v: v is False)
+    # submit the review
+    diff.js("document.querySelector('[data-a=review-open]').click();")
+    diff.until("!!document.getElementById('submit-panel')", lambda v: v is True)
+    diff.js(
+        "var t = document.getElementById('submit-body'); t.value = 'LGTM';"
+        " t.dispatchEvent(new Event('input', {bubbles: true}));"
+        " document.querySelector('input[name=verdict][value=approve]').click();"
+        " document.querySelector('[data-a=review-submit]').click();"
+    )
+    review = diff.wait_op("review")
+    assert (review["action"], review["verdict"], review["body"]) == ("submit", "approve", "LGTM")
+    diff.send({"op": "result", "req": review["req"], "ok": True})
+    diff.until("!!document.getElementById('submit-panel')", lambda v: v is False)
+    diff.send({"op": "review", "review": None})
+    diff.until("document.getElementById('review').hidden", lambda v: v is True)
+
+
+def test_composer_comment_keeps_text_on_failure(diff: DiffPage) -> None:
+    msg = docs.pr_init()
+    diff.init(msg)
+    first = docs.row_of(msg["doc"], "new", 10)
+    # drag on "+" over three lines (in view: the events find lines by their position)
+    diff.js(
+        f"document.querySelector('.ln[data-l=\"{first}\"]').scrollIntoView({{block: 'center'}});"
+    )
+    diff.until(f"!!document.querySelector('.ln[data-l=\"{first + 2}\"]')", lambda v: v is True)
+    diff.js(
+        MOUSE + f"__mouse(document.querySelector('.ln[data-l=\"{first}\"] .plus'), 'mousedown');"
+        f" __mouse(document.querySelector('.ln[data-l=\"{first + 2}\"] .tx'), 'mousemove');"
+        f" __mouse(document.querySelector('.ln[data-l=\"{first + 2}\"] .tx'), 'mouseup');"
+    )
+    composers = diff.until("diffview.stats().composers", lambda c: len(c) == 1)
+    assert composers == [f"new:{first}:{first + 2}:new"]
+    # preview through the host
+    diff.js(
+        "var t = document.querySelector('.composer textarea'); t.value = 'Looks **good**';"
+        " t.dispatchEvent(new Event('input', {bubbles: true}));"
+        " document.querySelector('.composer [data-a=cp-preview]').click();"
+    )
+    render = diff.wait_op("render")
+    assert render["body"] == "Looks **good**"
+    diff.send(
+        {"op": "rendered", "req": render["req"], "html": "<p>Looks <strong>good</strong></p>"}
+    )
+    diff.until(
+        "(document.querySelector('.cp-prev strong') || {}).textContent", lambda v: v == "good"
+    )
+    diff.js("document.querySelector('.composer [data-a=cp-write]').click();")
+    diff.until(
+        "document.querySelector('.composer textarea').value", lambda v: v == "Looks **good**"
+    )
+    # Ctrl+Enter = the primary button: a pending review → a review comment
+    diff.js(
+        MOUSE + "__key(document.querySelector('.composer textarea'), 'Enter', {ctrlKey: true});"
+    )
+    comment = diff.wait_op("comment")
+    assert comment | {"req": 0} == {
+        "op": "comment",
+        "req": 0,
+        "startRow": first,
+        "endRow": first + 2,
+        "body": "Looks **good**",
+        "mode": "review",
+    }
+    assert isinstance(comment["req"], int)
+    diff.send({"op": "result", "req": comment["req"], "ok": False, "error": "Not in the diff"})
+    got = diff.until(
+        "{err: (document.querySelector('.cp-err') || {}).textContent,"
+        " text: document.querySelector('.composer textarea').value}",
+        lambda v: v["err"] == "Not in the diff",
+    )
+    assert got["text"] == "Looks **good**"
+    # again, now it works: the composer goes
+    diff.js("document.querySelector('.composer [data-a=cp-submit][data-mode=single]').click();")
+    again = diff.wait_op("comment", lambda m: m["mode"] == "single")
+    diff.send({"op": "result", "req": again["req"], "ok": True})
+    diff.until("diffview.stats().composers.length", lambda n: n == 0)
+
+
+def test_focused_composer_stays_rendered_when_scrolled_away(diff: DiffPage) -> None:
+    msg = docs.pr_init()
+    diff.init(msg)
+    first = docs.row_of(msg["doc"], "new", 10)
+    diff.js(
+        f"document.querySelector('.ln[data-l=\"{first}\"]').scrollIntoView({{block: 'center'}});"
+    )
+    diff.until(f"!!document.querySelector('.ln[data-l=\"{first}\"] .plus')", lambda v: v is True)
+    diff.js(
+        MOUSE + f"var p = document.querySelector('.ln[data-l=\"{first}\"] .plus');"
+        " __mouse(p, 'mousedown'); __mouse(p, 'mouseup');"
+    )
+    diff.until("diffview.stats().composers.length", lambda n: n == 1)
+    diff.js(
+        "var t = document.querySelector('.composer textarea'); t.focus(); t.value = 'draft';"
+        " t.dispatchEvent(new Event('input', {bubbles: true}));"
+        " document.getElementById('scroller').scrollTop = 1e9;"
+    )
+    diff.probe("1")
+    pump(lambda: False, timeout=0.3)
+    # the focused box is still there: typing goes into it, the shortcuts stay quiet
+    got = diff.probe(
+        "{kept: document.activeElement.className === 'cp-text', text: document.activeElement.value}"
+    )
+    assert got == {"kept": True, "text": "draft"}
+    assert diff.ops("stage") == [] and diff.ops("discard") == []
+
+
+def test_result_after_a_refresh_still_finds_the_composer(diff: DiffPage) -> None:
+    msg = docs.pr_init()
+    diff.init(msg)
+    first = docs.row_of(msg["doc"], "new", 10)
+    diff.js(
+        f"document.querySelector('.ln[data-l=\"{first}\"]').scrollIntoView({{block: 'center'}});"
+    )
+    diff.until(f"!!document.querySelector('.ln[data-l=\"{first}\"] .plus')", lambda v: v is True)
+    diff.js(
+        MOUSE + f"var p = document.querySelector('.ln[data-l=\"{first}\"] .plus');"
+        " __mouse(p, 'mousedown'); __mouse(p, 'mouseup');"
+    )
+    diff.until("diffview.stats().composers.length", lambda n: n == 1)
+    diff.js(
+        "var t = document.querySelector('.composer textarea'); t.value = 'Once';"
+        " t.dispatchEvent(new Event('input', {bubbles: true}));"
+        " document.querySelector('.composer [data-a=cp-submit]').click();"
+    )
+    sent = diff.wait_op("comment")
+    # the diff is refreshed while the comment is on its way: still sending
+    diff.init(dict(msg, version=2, keepPosition=True))
+    got = diff.until(
+        "{n: diffview.stats().composers.length,"
+        " off: !!document.querySelector('.composer [data-a=cp-submit][disabled]')}",
+        lambda v: v["n"] == 1,
+    )
+    assert got["off"] is True
+    diff.send({"op": "result", "req": sent["req"], "ok": True})
+    diff.until("diffview.stats().composers.length", lambda n: n == 0)
+
+
+def test_draft_on_changed_code_is_marked_not_moved(diff: DiffPage) -> None:
+    msg = docs.pr_init()
+    diff.init(msg)
+    first = docs.row_of(msg["doc"], "new", 10)
+    diff.js(
+        f"document.querySelector('.ln[data-l=\"{first}\"]').scrollIntoView({{block: 'center'}});"
+    )
+    diff.until(f"!!document.querySelector('.ln[data-l=\"{first}\"] .plus')", lambda v: v is True)
+    diff.js(
+        MOUSE + f"var p = document.querySelector('.ln[data-l=\"{first}\"] .plus');"
+        " __mouse(p, 'mousedown'); __mouse(p, 'mouseup');"
+        " var t = document.querySelector('.composer textarea'); t.value = 'Keep';"
+        " t.dispatchEvent(new Event('input', {bubbles: true}));"
+    )
+    diff.until("diffview.stats().composers.length", lambda n: n == 1)
+    # the same document: no warning
+    diff.init(dict(msg, version=2, keepPosition=True))
+    diff.probe("1")
+    assert diff.probe("!!document.querySelector('.cp-warn')") is False
+    # the text of that row changed (same numbers)
+    changed = json.loads(json.dumps(msg))
+    changed["version"] = 3
+    changed["keepPosition"] = True
+    changed["doc"]["rows"][first][5] = "something else entirely"
+    diff.init(changed)
+    diff.until("!!document.querySelector('.cp-warn')", lambda v: v is True)
+    assert diff.probe("diffview.stats().composers.length") == 1
+
+
+def test_reply_with_a_suggestion_and_edit(diff: DiffPage) -> None:
+    msg = docs.pr_init()
+    diff.init(msg)
+    diff.js("document.querySelector('.thread[data-t=T1] [data-a=reply]').click();")
+    diff.until("diffview.stats().composers", lambda c: c == ["reply:T1"])
+    diff.js("document.querySelector('.composer.inner [data-a=cp-suggest]').click();")
+    text = diff.until("document.querySelector('.composer.inner textarea').value", lambda v: bool(v))
+    assert text.startswith("```suggestion\nvalue_9 = 90  # changed\n") and text.endswith("```\n")
+    diff.js(
+        "document.querySelector('.composer.inner [data-a=cp-submit][data-mode=single]').click();"
+    )
+    reply = diff.wait_op("reply")
+    assert reply["thread"] == "T1" and reply["body"] == text and reply["mode"] == "single"
+    diff.send({"op": "result", "req": reply["req"], "ok": True})
+    diff.until("diffview.stats().composers.length", lambda n: n == 0)
+    # Edit starts from the comment's Markdown source
+    diff.js("document.querySelector('.cm[data-c=C2] [data-a=edit]').click();")
+    diff.until(
+        "(document.querySelector('.cm[data-c=C2] textarea') || {}).value",
+        lambda v: v == "It keeps the values in one place.",
+    )
+    diff.js(
+        "var t = document.querySelector('.cm[data-c=C2] textarea'); t.value = 'Fixed';"
+        " t.dispatchEvent(new Event('input', {bubbles: true}));"
+        " document.querySelector('.cm[data-c=C2] [data-a=cp-submit]').click();"
+    )
+    edit = diff.wait_op("edit")
+    assert (edit["comment"], edit["body"]) == ("C2", "Fixed")
+
+
+def test_keep_position_on_refresh(diff: DiffPage) -> None:
+    msg = docs.big_init(5000)
+    diff.init(msg)
+    target = 3000
+    diff.send({"op": "reveal", "side": "new", "line": target})
+    row = docs.row_of(msg["doc"], "new", target)
+    diff.until("diffview.stats().cursorRow", lambda r: r == row)
+    before = diff.stats()["scrollTop"]
+    again = dict(msg, keepPosition=True)
+    stats = diff.init(again)
+    assert stats["cursorRow"] == row
+    assert abs(stats["scrollTop"] - before) <= stats["rowHeight"] * 2
+    fresh = diff.init(dict(msg, keepPosition=False))
+    assert fresh["cursor"] == -1 and fresh["scrollTop"] == 0
+
+
+def test_copy_builds_text_without_gutters(diff: DiffPage) -> None:
+    msg = docs.small_init()
+    rows = msg["doc"]["rows"]
+    diff.init(msg)
+    diff.js(
+        MOUSE + "var a = document.querySelector('.ln[data-l=\"0\"] .gn');"
+        " __mouse(a, 'mousedown'); __mouse(a, 'mouseup');"
+        " var b = document.querySelector('.ln[data-l=\"2\"] .gn');"
+        " __mouse(b, 'mousedown', {shiftKey: true}); __mouse(b, 'mouseup');"
+        " document.querySelector('[data-a=sel-copy]').click();"
+    )
+    assert diff.wait_op("copy")["text"] == "\n".join(r[5] for r in rows[:3])
+    # a text selection in the code column: the code only
+    diff.js(
+        "var s = window.getSelection(); var r = document.createRange();"
+        " r.setStartBefore(document.querySelector('.ln[data-l=\"0\"] .tx'));"
+        " r.setEndAfter(document.querySelector('.ln[data-l=\"1\"] .tx'));"
+        " s.removeAllRanges(); s.addRange(r); var ev;"
+        " try { ev = new ClipboardEvent('copy', {bubbles: true, cancelable: true,"
+        " clipboardData: new DataTransfer()}); }"
+        " catch (e) { ev = new Event('copy', {bubbles: true, cancelable: true}); }"
+        " document.dispatchEvent(ev);"
+    )
+    assert diff.wait_op("copy", lambda m: m["text"] == f"{rows[0][5]}\n{rows[1][5]}")
+
+
+def test_styles_message_and_gap_rows(diff: DiffPage) -> None:
+    msg = docs.hunks_only_init()
+    diff.init(msg)
+    gaps = diff.probe(
+        "Array.prototype.map.call(document.querySelectorAll('.ln.gap'), function (e) {"
+        " return e.textContent; })"
+    )
+    assert len(gaps) == sum(1 for r in msg["doc"]["rows"] if r[0] == "gap")
+    assert all("not loaded" in g for g in gaps)
+    assert "Only the changed parts" in diff.probe("document.getElementById('head').textContent")
+    small = docs.small_init()
+    for row in small["doc"]["rows"]:
+        row[6] = []
+    diff.init(small)
+    assert diff.probe("document.querySelectorAll('.tx .s1').length") == 0
+    runs = [[i, r[6]] for i, r in enumerate(docs.small_init()["doc"]["rows"]) if r[6]]
+    diff.send({"op": "styles", "styles": docs.STYLES, "runs": runs})
+    diff.until("document.querySelectorAll('.tx .s1').length", lambda n: n > 0)
+    css = diff.probe("document.getElementById('syntax').textContent")
+    assert ".s1{color:#569cd6;font-weight:bold}" in css

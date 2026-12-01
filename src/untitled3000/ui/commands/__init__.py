@@ -10,6 +10,7 @@ def register_builtin_commands(registry: CommandRegistry) -> Disposable:
     from untitled3000.ui.commands import (
         app_cmds,
         debug_cmds,
+        diff_cmds,
         editor_cmds,
         file_cmds,
         find_cmds,
@@ -39,6 +40,7 @@ def register_builtin_commands(registry: CommandRegistry) -> Disposable:
         goto_cmds,
         lsp_cmds,
         git_cmds,
+        diff_cmds,
         forge_cmds,
         project_cmds,
         sidebar_cmds,

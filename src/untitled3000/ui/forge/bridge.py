@@ -1322,6 +1322,25 @@ class ForgeBridge:
 
         self.frame.open_file(path, then=arrived)
 
+    def show_diff(
+        self,
+        cr: ChangeRequest,
+        f: ChangedFile,
+        *,
+        threads: list[ReviewThread] | None = None,
+    ) -> None:
+        """The file's diff in the change request in the diff view (``ui/diffview``, with
+        its review threads, comments, suggestions, the review bar and *Viewed*); without
+        the diff view (``diff.web_view`` off, no web view engine) the text tab of
+        :meth:`show_patch`."""
+        from untitled3000.ui import diffview
+
+        fs = self.fs
+        if fs is None or fs.repo is None or not diffview.enabled(self.app):
+            self.show_patch(cr, f, threads=threads)
+            return
+        diffview.open_change_request(self.frame, fs, cr, f)
+
     def show_patch(
         self,
         cr: ChangeRequest,
@@ -1480,6 +1499,11 @@ class ForgeBridge:
         for tab in list(self.patches.values()):
             if tab.view and tab.fs is fs:
                 self.refresh_patch(tab)
+        from untitled3000.ui import diffview
+
+        for dt in diffview.tabs(self.frame):  # pull / merge request diffs: the newest head
+            if dt.review is not None and dt.state is fs.git_state:
+                dt.controller.refresh(keep=True)
         self.frame.set_status_message("Code review: refreshing…")
 
     def set_draft(self, cr: ChangeRequest | None, draft: bool) -> None:

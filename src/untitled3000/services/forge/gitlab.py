@@ -64,6 +64,7 @@ from untitled3000.services.forge.models import (
     Reviewer,
     ReviewThread,
     Side,
+    Suggestion,
     Verdict,
 )
 from untitled3000.services.forge.provider import ForgeRepo
@@ -262,6 +263,18 @@ def parse_merge_request(
     )
 
 
+def _with_host_suggestions(parsed: tuple[Suggestion, ...], raw: Any) -> tuple[Suggestion, ...]:
+    """The body's suggestion blocks with GitLab's ids / applied flags (a diff note's
+    ``suggestions``, in the same order)."""
+    hosts = _dicts(raw)
+    if not hosts or len(hosts) != len(parsed):
+        return parsed
+    return tuple(
+        replace(s, host_id=_int(h.get("id")), applied=bool(h.get("applied")))
+        for s, h in zip(parsed, hosts, strict=True)
+    )
+
+
 def parse_note(n: Mapping[str, Any], *, viewer: str | None = None, kind: str = "review") -> Comment:
     body = _str(n.get("body"))
     author = _user(n.get("author"))
@@ -281,7 +294,7 @@ def parse_note(n: Mapping[str, Any], *, viewer: str | None = None, kind: str = "
         system=bool(n.get("system")),
         viewer_can_edit=mine,
         viewer_can_delete=mine,
-        suggestions=parse_suggestions(body),
+        suggestions=_with_host_suggestions(parse_suggestions(body), n.get("suggestions")),
     )
 
 
@@ -429,6 +442,7 @@ class GitLabRepo(ForgeRepo):
     comments_outside_diff = True
     can_unapprove = True
     can_request_changes = False
+    viewed_local = True  # GitLab's "viewed" checkboxes are browser-local; ours are too
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -959,6 +973,39 @@ class GitLabRepo(ForgeRepo):
 
     async def unapprove(self, cr: ChangeRequest) -> None:
         await self._api(f"{self._mr}/{cr.number}/unapprove", method="POST")
+
+    # ------------------------------------------------------------------ the diff view
+
+    def _fetch_refspecs(self, cr: ChangeRequest) -> list[str]:
+        specs = [f"refs/merge-requests/{cr.number}/head"]
+        if cr.target_branch:
+            specs.append(f"refs/heads/{cr.target_branch}")
+        return specs
+
+    async def commit_suggestion(
+        self,
+        cr: ChangeRequest,
+        thread: ReviewThread,
+        comment: Comment,
+        index: int,
+        message: str,
+    ) -> str:
+        """``PUT suggestions/:id/apply`` (GitLab commits it to the source branch), then the
+        merge request again for its new head."""
+        if not cr.is_open:
+            raise ForgeException(f"{cr.ref} is {cr.state}")
+        if comment.pending:
+            raise ForgeException("a suggestion in a pending review cannot be applied yet")
+        if not 0 <= index < len(comment.suggestions):
+            raise ForgeException("the comment has no such suggestion")
+        s = comment.suggestions[index]
+        if s.applied:
+            raise ForgeException("the suggestion is applied already")
+        if s.host_id is None:
+            raise ForgeException("GitLab did not list this suggestion (reload the threads)")
+        body = {"commit_message": message} if message.strip() else None
+        await self._api(f"suggestions/{s.host_id}/apply", method="PUT", body=body)
+        return (await self.get(cr.number)).head_sha
 
 
 def _range_end(

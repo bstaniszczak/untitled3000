@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!--
+  The diff view (docs/dev/diffview.md). Served by ui.webview.page.WebPage, which injects the
+  CSP (no network, no inline scripts, no eval) and the u3k.js bridge at the top of <head>.
+-->
+<meta name="color-scheme" content="dark light">
+<title>Diff</title>
+<link rel="stylesheet" href="diff.css">
+<style id="syntax"></style>
+</head>
+<body>
+<header id="bar">
+  <div id="file">
+    <span id="status" class="badge" hidden></span>
+    <span id="path"></span>
+    <span id="meta" class="muted"></span>
+  </div>
+  <div id="tools">
+    <span id="busy" hidden></span>
+    <span id="stats"></span>
+    <label class="chk" title="Ignore whitespace changes"><input type="checkbox" id="ws"> Ignore whitespace</label>
+    <span class="seg" id="layout">
+      <button type="button" data-a="layout" data-v="unified" title="One column">Unified</button>
+      <button type="button" data-a="layout" data-v="split" title="Old and new side by side">Split</button>
+    </span>
+    <span id="fileacts"></span>
+    <label class="chk" id="viewed" hidden title="Mark the file as viewed (v)"><input type="checkbox" id="viewed-box"> Viewed</label>
+  </div>
+</header>
+<div id="review" hidden></div>
+<div id="scroller" tabindex="0">
+  <div id="head"><div class="notice">Loading…</div></div>
+  <div id="vbox"><div id="selbar" hidden></div></div>
+</div>
+<div id="hbars"><div class="hbar" id="hbar-0" hidden><div></div></div><div class="hbar" id="hbar-1" hidden><div></div></div></div>
+<div id="toast" hidden></div>
+<script src="model.js"></script>
+<script src="diff.js"></script>
+</body>
+</html>
