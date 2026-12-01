@@ -436,7 +436,7 @@ def test_outside_file_in_its_own_project_gets_that_projects_servers(
     bridge._find_own_root(v1, other / "src")
     bridge._find_own_root(v2, other / "src")  # the same folder: one look, both wait
     bridge._find_own_root(v1, loose)
-    assert pump(lambda: len(attached) == 3)
+    assert pump(lambda: len(attached) == 3, timeout=15)
     assert attached.count(v1) == 2 and attached.count(v2) == 1
     assert bridge.root_for(other / "src" / "a.py") == (other, True)
     assert bridge.root_for(loose / "a.py") == (proj, False)

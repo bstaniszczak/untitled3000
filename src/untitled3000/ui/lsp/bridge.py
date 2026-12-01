@@ -99,6 +99,9 @@ class LspBridge:
         # and the views waiting while a folder is looked at (``root_for``)
         self._own_roots: dict[str, Path | None] = {}
         self._finding: dict[str, list[EditorView]] = {}
+        #: its own threads: a marker look-up on a slow share must not queue behind (or
+        #: starve with) the editor's other background jobs in the default pool
+        self._lookups = concurrent.futures.ThreadPoolExecutor(2, thread_name_prefix="u3k-own-root")
         frame.symbols.lsp = self.document_symbols  # Outline pane + Goto "@"
         from untitled3000.ui.lsp.hub import warm_up
 
@@ -181,7 +184,7 @@ class LspBridge:
 
         async def work() -> Path | None:
             loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(None, find_project_folder, folder)
+            return await loop.run_in_executor(self._lookups, find_project_folder, folder)
 
         def finish(own: Path | None) -> None:
             self._own_roots[key] = own
@@ -625,6 +628,7 @@ class LspBridge:
         self.update_status()
 
     def close(self) -> None:
+        self._lookups.shutdown(wait=False, cancel_futures=True)
         if self._status_timer is not None:
             self._status_timer.cancel()
             self._status_timer = None
