@@ -1,0 +1,70 @@
+"""Benchmark: small hot paths from the performance review that need no window.
+
+Each case prints its time against a budget; exit code 2 when any is over budget.
+
+* Undo journal (W-29): 20 000 inserts of 200 B joined into one undo step.
+
+Run: uv run python bench/hot_paths.py
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from collections.abc import Callable
+
+CASES: list[tuple[str, float, Callable[[], Callable[[], object]]]] = []
+
+
+def case(name: str, budget_s: float):
+    """Register ``setup`` (returns the timed callable) under ``name`` with a budget."""
+
+    def deco(setup: Callable[[], Callable[[], object]]) -> Callable[[], Callable[[], object]]:
+        CASES.append((name, budget_s, setup))
+        return setup
+
+    return deco
+
+
+def best(fn: Callable[[], object], runs: int = 3) -> float:
+    out = []
+    for _ in range(runs):
+        t = time.perf_counter()
+        fn()
+        out.append(time.perf_counter() - t)
+    return min(out)
+
+
+@case("undo journal: 20 000 inserts of 200 B in one step", 0.1)
+def undo_journal() -> Callable[[], object]:
+    from untitled3000.core.undo_journal import Op, UndoJournal
+
+    chunk = "x" * 200
+
+    def run() -> None:
+        j = UndoJournal(limit_bytes=10**9)
+        j.record(Op.insert(0, chunk), start=True)
+        for i in range(1, 20_000):
+            j.record(Op.insert(i * 200, chunk), start=False)
+        j.snapshot()
+
+    return run
+
+
+def main() -> int:
+    over = False
+    only = sys.argv[1:]
+    for name, budget, setup in CASES:
+        if only and not any(o in name for o in only):
+            continue
+        took = best(setup())
+        ok = took <= budget
+        over |= not ok
+        print(
+            f"{name}: {took * 1000:.1f} ms (budget {budget * 1000:.0f} ms){'' if ok else '  OVER'}"
+        )
+    return 2 if over else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -40,6 +40,9 @@ minor versions may still change settings, commands and the plugin API.
   "opens files and folders in the editor (the running one, if any)".
 
 ### Fixed
+- A long run of small changes inside one undo step (a plugin or tool inserting text in many
+  pieces) no longer slows down more and more: the hot-exit undo history copied the whole
+  step on every piece (20 000 pieces of 200 B: 7.9 s, now 10 ms).
 - A terminal profile whose `platforms` list only misspelled names (`["linx"]`) is no longer
   offered on every system; unknown names are reported in the log, and names are accepted in
   any case (`"Linux"`).
