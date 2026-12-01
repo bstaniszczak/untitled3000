@@ -133,6 +133,10 @@ minor versions may still change settings, commands and the plugin API.
   settings read just their own key.
 
 ### Fixed
+- **Hostile input no longer raises where the code promised not to.** A `:` followed by
+  thousands of digits in Go to Anything, a glob with a bad character class (`[z-a]`; now
+  taken literally), deeply nested JSON from a web page or a container, and a malformed
+  number in an imported colour function.
 - **One reader for JSONC files.** Settings, keymaps, launch files, project files, the span
   parser behind the settings checker and the Sublime importers now accept the same text:
   JSON with `//` and `/* */` comments, trailing commas and raw tabs inside strings (the

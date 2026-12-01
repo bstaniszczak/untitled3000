@@ -155,7 +155,7 @@ def parse_facts(text: str | bytes) -> InterpreterFacts:
         raise PackagesError("the container's python printed no interpreter information")
     try:
         data = json.loads(line)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         raise PackagesError(f"the container's python printed something else ({e})") from None
     if not isinstance(data, dict) or not isinstance(data.get("version"), list):
         raise PackagesError("the container's python printed something else")

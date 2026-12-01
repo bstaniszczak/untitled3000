@@ -63,7 +63,8 @@ def _norm_file_query(s: str) -> str:
 
 
 def _int(s: str | None) -> int | None:
-    return int(s) if s else None
+    # a hostile ":" + thousands of digits would make int() raise ValueError
+    return (int(s) if len(s) <= 18 else 10**18) if s else None
 
 
 def parse_goto_query(text: str) -> GotoQuery:

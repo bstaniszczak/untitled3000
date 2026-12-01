@@ -165,8 +165,8 @@ def _hsl(inner: str) -> Color:
     if len(parts) not in (3, 4):
         raise ColorError(f"hsl() needs 3 or 4 values: {inner!r}")
     h = _number(parts[0].removesuffix("deg")) % 360 / 360
-    s = _clamp(_number(parts[1]) if parts[1].endswith("%") else float(parts[1]), 0, 1)
-    lightness = _clamp(_number(parts[2]) if parts[2].endswith("%") else float(parts[2]), 0, 1)
+    s = _clamp(_number(parts[1]), 0, 1)
+    lightness = _clamp(_number(parts[2]), 0, 1)
     a = _number(parts[3]) if len(parts) == 4 else 1.0
     r, g, b = colorsys.hls_to_rgb(h, lightness, s)
     return Color(r * 255, g * 255, b * 255, _clamp(a, 0, 1))
@@ -256,7 +256,7 @@ class ColorParser:
                 raise ColorError("needs a colour and a percentage")
             other = self.parse(parts[0], depth + 1)
             # Sublime: the percentage is how much of the *base* colour is kept
-            keep = _number(parts[1]) if parts[1].endswith("%") else float(parts[1])
+            keep = _number(parts[1])
             out = mix(c, other, keep)
             return out if name == "blenda" else out.with_alpha(c.a)
         if name in ("lightness", "l", "saturation", "s"):
