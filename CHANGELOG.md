@@ -263,6 +263,8 @@ minor versions may still change settings, commands and the plugin API.
 - **MicroPython: a file opened for editing on the board is saved back only to that board.**
   After a restart, saving such a tab uploaded it to whatever board was on the same port;
   the board's `machine.unique_id()` is now checked as well.
+- **Docker error messages name the compose command** ("docker compose up failed: …"
+  instead of "docker compose -f failed: …").
 
 ## [0.5.0] - 2026-12-01
 
