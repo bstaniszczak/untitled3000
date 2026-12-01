@@ -84,7 +84,7 @@ class _EditorDropTarget(wx.DropTarget):
         if self.composite.GetReceivedFormat().GetType() == wx.DF_FILENAME:
             if self.view.on_files_dropped is not None:
                 paths = list(self.files.GetFilenames())
-                wx.CallAfter(self.view.on_files_dropped, paths)
+                self.view.on_files_dropped(paths)  # the owner defers it
             return wx.DragCopy
         if not self.view.DoDropText(x, y, self.text.GetText()):
             return wx.DragNone
@@ -113,7 +113,7 @@ class EditorView(stc.StyledTextCtrl):
         self.on_caret_moved: ChangeListener | None = None
         self.on_scrolled: ChangeListener | None = None  # vertical scroll / content change
         self.on_configured: ChangeListener | None = None  # settings/theme/syntax re-applied
-        self.on_files_dropped: Callable[[list[str]], None] | None = None
+        self.on_files_dropped: Callable[[list[str]], None] | None = None  # defers itself
         # right-click / menu key: (view, client point or None for the keyboard) — our own
         # menu (ui/editor_menu.py) instead of Scintilla's
         self.on_context_menu: Callable[[EditorView, wx.Point | None], None] | None = None

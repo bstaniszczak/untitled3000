@@ -192,3 +192,15 @@ uv run python bench/run_ci.py [--factor F] [--gate IDS] [--only LABELS] [--json 
   else over budget is only reported (a `::warning` annotation on GitHub), and so is a
   benchmark that crashes, times out or records nothing — unless one of its ids is gated;
 - `--only startup,keystroke-1mb` runs a subset; `--json FILE` keeps the raw results.
+
+## Architecture guards
+
+Static tests over the AST of `src/untitled3000` (they see function-level and `TYPE_CHECKING`
+imports too):
+
+- `tests/test_no_wx.py` — no `wx` import in `core/`, `services/`, `api/`, `platform/`; `core/`
+  never imports `services/` or `ui/`; OS-specific modules (`ctypes`, `winreg`, `msvcrt`,
+  `fcntl`, `termios`, `win32*`, …) only inside `platform/` (one allow-listed file with its
+  reason: the stand-alone plugin backend runtime);
+- `tests/test_no_raw_callafter.py` — no raw `wx.CallAfter` / `wx.CallLater` without a
+  `# raw wx.CallAfter: <reason>` comment (see `threading.md`).

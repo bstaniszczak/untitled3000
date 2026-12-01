@@ -129,7 +129,7 @@ class WxDispatcher:
         self.queue = DispatchQueue(self._wake)
 
     def _wake(self) -> None:
-        wx.CallAfter(self.queue.drain)
+        wx.CallAfter(self.queue.drain)  # raw wx.CallAfter: the dispatcher's own wake-up
 
     def post(self, fn: Callback) -> None:
         self.queue.post(fn)
@@ -138,6 +138,7 @@ class WxDispatcher:
         self.queue.post_latest(key, fn)
 
     def call_later(self, delay: float, fn: Callback) -> Cancellable:
+        # raw wx.CallLater: the dispatcher's own timer
         return _WxTimer(wx.CallLater(max(1, int(delay * 1000)), fn))
 
     def is_gui_thread(self) -> bool:

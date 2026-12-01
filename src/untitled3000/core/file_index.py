@@ -32,10 +32,10 @@ import sys
 import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Protocol
 
 from untitled3000.core import bundled, programs
 from untitled3000.core.ignore import IgnoreRules
-from untitled3000.services.process import iter_lines, read_capped, running
 
 log = logging.getLogger(__name__)
 
@@ -141,7 +141,7 @@ def decode_path(raw: bytes) -> str:
         return raw.decode("utf-8", "surrogateescape")
 
 
-def _norm_rel(rel: str) -> str:
+def norm_rel(rel: str) -> str:
     rel = rel.replace("\\", "/").strip("/")
     while rel.startswith("./"):
         rel = rel[2:]
@@ -155,48 +155,20 @@ class RgError(RuntimeError):
     pass
 
 
-def rg_files_argv(rg: str, rules: IgnoreRules, subdir: str = "") -> list[str]:
-    argv = [rg, "--files", *RG_COMMON_ARGS, "--path-separator", "/"]
-    if not rules.use_ignore_files:
-        argv.append("--no-ignore")
-    for g in rules.rg_globs():
-        argv += ["--glob", g]
-    if subdir:
-        argv += ["--", subdir]
-    return argv
+class RgLister(Protocol):
+    """``rg --files`` listing, provided by the layer that may run processes
+    (``services.search.rg.list_files_rg``): ``core`` must not import ``services``.
+    Raises ``OSError`` if rg cannot start, :class:`RgError` if it fails without output."""
 
-
-async def list_files_rg(
-    rg: str,
-    root: str,
-    rules: IgnoreRules,
-    *,
-    subdir: str = "",
-    on_batch: BatchCallback | None = None,
-) -> list[str]:
-    """``rg --files`` in ``root`` (or its ``subdir``). Raises ``OSError`` if rg cannot start,
-    :class:`RgError` if it fails without output."""
-    out: list[str] = []
-    async with running(rg_files_argv(rg, rules, subdir), cwd=root) as proc:
-        assert proc.stdout is not None and proc.stderr is not None
-        err_task = asyncio.ensure_future(read_capped(proc.stderr, 1 << 16))
-        try:
-            async for raw in iter_lines(proc.stdout):
-                batch = [_norm_rel(decode_path(b)) for b in raw if b]
-                out.extend(batch)
-                if on_batch is not None and batch:
-                    on_batch(batch)
-            rc = await proc.wait()
-            err = await err_task
-        finally:
-            err_task.cancel()
-    # 0 = files listed, 1 = nothing found, 2 = errors (e.g. unreadable dirs; output is partial)
-    if rc == 2:
-        msg = err.decode("utf-8", "replace").strip()
-        if not out:
-            raise RgError(msg or "rg --files failed")
-        log.warning("rg --files in %s reported errors: %s", root, msg[:500])
-    return out
+    async def __call__(
+        self,
+        rg: str,
+        root: str,
+        rules: IgnoreRules,
+        *,
+        subdir: str = "",
+        on_batch: BatchCallback | None = None,
+    ) -> list[str]: ...
 
 
 def list_files_walk(
@@ -212,7 +184,7 @@ def list_files_walk(
     rg does without ``--follow``). Stops early (returning what it has) when ``cancel`` is set."""
     out: list[str] = []
     pending: list[str] = []
-    subdir = _norm_rel(subdir)
+    subdir = norm_rel(subdir)
     if subdir and rules.is_ignored(subdir, True):
         return out
     stack: list[str] = [subdir]
@@ -260,13 +232,15 @@ async def list_files(
     rules: IgnoreRules,
     *,
     rg_path: str | None,
+    rg_lister: RgLister | None = None,
     subdir: str = "",
     on_batch: BatchCallback | None = None,
 ) -> tuple[list[str], str]:
-    """List files with rg if possible, else the walk. Returns ``(paths, backend)``."""
-    if rg_path:
+    """List files with rg (``rg_lister`` runs it) if possible, else the walk. Returns
+    ``(paths, backend)``."""
+    if rg_path and rg_lister is not None:
         try:
-            return await list_files_rg(rg_path, root, rules, subdir=subdir, on_batch=on_batch), "rg"
+            return await rg_lister(rg_path, root, rules, subdir=subdir, on_batch=on_batch), "rg"
         except (OSError, RgError) as e:
             log.warning("rg file listing failed (%s); falling back to a directory walk", e)
     loop = asyncio.get_running_loop()
@@ -295,7 +269,16 @@ async def list_files(
 
 
 class FileIndex:
-    def __init__(self, root: str | os.PathLike[str], rules: IgnoreRules | None = None) -> None:
+    def __init__(
+        self,
+        root: str | os.PathLike[str],
+        rules: IgnoreRules | None = None,
+        *,
+        rg_lister: RgLister | None = None,
+    ) -> None:
+        """``rg_lister``: how to run rg (``services.search.rg.list_files_rg``); without it the
+        index is always built by the directory walk, whatever ``rg_path`` a build is given."""
+        self._rg_lister = rg_lister
         self.root = normalize_root(root)
         self.rules = rules if rules is not None else IgnoreRules.for_root(self.root)
         self.version = 0
@@ -341,7 +324,7 @@ class FileIndex:
         s = os.fspath(p)
         if os.path.isabs(s):
             return to_rel(self.root, s)
-        return _norm_rel(s)
+        return norm_rel(s)
 
     def add(self, paths: Iterable[str | os.PathLike[str]], *, check_ignored: bool = True) -> int:
         """Add files (root-relative or absolute; outside/ignored ones are skipped)."""
@@ -413,7 +396,7 @@ class FileIndex:
         """Replace the whole index (or everything under ``prefix``) with ``paths``.
         ``journal``: changes made since the scan producing ``paths`` began (from
         :meth:`_open_journal`), applied again on top so they are not lost."""
-        prefix = _norm_rel(prefix)
+        prefix = norm_rel(prefix)
         with self._lock:
             if prefix:
                 pre = prefix + "/"
@@ -470,7 +453,11 @@ class FileIndex:
         journal = self._open_journal()
         try:
             paths, backend = await list_files(
-                self.root, self.rules, rg_path=rg_path, on_batch=on_batch
+                self.root,
+                self.rules,
+                rg_path=rg_path,
+                rg_lister=self._rg_lister,
+                on_batch=on_batch,
             )
             paths.sort()
             self.replace(paths, journal=journal)
@@ -494,7 +481,9 @@ class FileIndex:
             return
         journal = self._open_journal()
         try:
-            paths, _ = await list_files(self.root, self.rules, rg_path=rg_path, subdir=rel)
+            paths, _ = await list_files(
+                self.root, self.rules, rg_path=rg_path, rg_lister=self._rg_lister, subdir=rel
+            )
             paths.sort()
             self.replace(paths, prefix=rel, journal=journal)
         finally:

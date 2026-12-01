@@ -16,6 +16,7 @@ from untitled3000.core.async_bridge import Cancellable
 from untitled3000.core.fuzzy import match_prepared, prepare
 from untitled3000.core.symbols import Symbol, outline_shape, symbol_at
 from untitled3000.core.theme import Theme
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.kind_icons import KindImages
 
@@ -324,7 +325,7 @@ class OutlinePane(wx.Panel):
         evt.Skip()
         item, flags = self.tree.HitTest(evt.GetPosition())  # pyright: ignore[reportCallIssue]
         if item.IsOk() and flags & (wx.TREE_HITTEST_ONITEMLABEL | wx.TREE_HITTEST_ONITEMICON):
-            wx.CallAfter(self._go, item, focus=False)
+            post_alive(self.frame.app.dispatcher, self, self._go, item, focus=False)
 
     def _on_filter_key(self, evt: wx.KeyEvent) -> None:
         code = evt.GetKeyCode()

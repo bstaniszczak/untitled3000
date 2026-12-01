@@ -57,6 +57,7 @@ from untitled3000.ui.debug.model import (
     start_error_text,
     status_text,
 )
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor import tips
 from untitled3000.ui.editor.styling import MARGIN_DEBUG
 
@@ -201,7 +202,9 @@ class DebugBridge:
                 260,
                 order=20,
                 collapse_when_empty=True,
-                on_click=lambda _pos: wx.CallAfter(self.panes.show, "debug_stack", True),
+                on_click=lambda _pos: post_alive(
+                    self.app.dispatcher, frame, self.panes.show, "debug_stack", True
+                ),
             )
         )
 
@@ -357,11 +360,11 @@ class DebugBridge:
                 evt.Skip()
                 return
             line = v.LineFromPosition(evt.GetPosition())
-            wx.CallAfter(self._margin_menu, v, line)
+            post_alive(self.app.dispatcher, v, self._margin_menu, v, line)
 
         def on_zoom(evt: stc.StyledTextEvent, v: EditorView = view) -> None:
             evt.Skip()
-            wx.CallAfter(self.repaint, v)
+            post_alive(self.app.dispatcher, v, self.repaint, v)
 
         def on_dwell_start(evt: stc.StyledTextEvent, v: EditorView = view) -> None:
             evt.Skip()
@@ -816,11 +819,18 @@ class DebugBridge:
         def chosen(it: QuickItem) -> None:
             kind, payload = it.payload
             if kind == "config":
-                wx.CallAfter(self._launch, payload, python, no_debug=no_debug)
+                post_alive(
+                    self.app.dispatcher,
+                    self.frame,
+                    self._launch,
+                    payload,
+                    python,
+                    no_debug=no_debug,
+                )
             elif kind == "errors":
-                wx.CallAfter(self.show_launch_errors, payload)
+                post_alive(self.app.dispatcher, self.frame, self.show_launch_errors, payload)
             else:
-                wx.CallAfter(self.open_launch_json)
+                post_alive(self.app.dispatcher, self.frame, self.open_launch_json)
 
         verb = "run" if no_debug else "debug"
         self.frame.quick_panel().show(
@@ -1391,7 +1401,7 @@ class DebugBridge:
             docker.session_ended(self.sname)
         after, self._after_end = self._after_end, None
         if after is not None:
-            wx.CallAfter(after)
+            self.app.dispatcher.post(after)
 
     def _unbind_session(self) -> None:
         """The session ended: the manager follows the shown project again."""

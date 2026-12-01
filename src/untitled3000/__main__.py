@@ -105,10 +105,12 @@ def _create_wx_app() -> Any:
 
         def MacOpenFiles(self, fileNames: list[str]) -> None:
             self._queued.extend(fileNames)
+            # raw wx.CallAfter: the wx.App exists before the Application and its dispatcher
             wx.CallAfter(self._flush_files)
 
         def _flush_files(self) -> None:
             if self.open_files is None:
+                # raw wx.CallLater: the wx.App exists before the Application and its dispatcher
                 wx.CallLater(200, self._flush_files)
                 return
             names, self._queued = self._queued, []
@@ -268,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
         if frame and frame.notebook.GetPageCount() == 0:
             frame.new_file()
 
-    wx.CallLater(400, ensure_a_tab)  # opened files load asynchronously
+    app.dispatcher.call_later(0.4, ensure_a_tab)  # opened files load asynchronously
 
     if args.bench_startup:
         linger = int(os.environ.get("U3K_BENCH_LINGER_MS", "0") or 0)
@@ -285,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"startup_to_idle_ms {(time.perf_counter() - T0) * 1000:.0f}", flush=True)
             # U3K_BENCH_LINGER_MS: keep running so the asynchronous phases (tabs, tree,
             # index, git, language servers) show up in the trace
-            wx.CallLater(50 + linger, report)
+            app.dispatcher.call_later((50 + linger) / 1000, report)
 
         frame.Bind(wx.EVT_IDLE, on_idle)
 
