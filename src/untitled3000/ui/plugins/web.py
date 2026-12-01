@@ -94,17 +94,16 @@ def check_entry(plugin_root: Path, entry: object) -> str:
     return rel
 
 
-class _Base:
-    """What panes and dialogs share: message handlers, errors to the Plugins log, the
-    once-only "no web view" note, the visibility handlers (API 1.3.0)."""
+class Visibility:
+    """The visibility handlers of a plugin's surface (API 1.3.0) — a web page, a tree view:
+    :meth:`on_visible`, and the events that may change :attr:`visible` scheduling one check
+    per event-loop turn (:meth:`_visibility_changed`)."""
 
     def __init__(self, rt: PluginRuntime, key: str) -> None:
         self.rt = rt
         self.key = key
-        self._handlers: list[Callable[[Any], None]] = []
         self._visible_handlers: list[Callable[[bool], None]] = []
         self._last_visible = False  # what the visibility handlers heard last
-        self._noted = False
         self.disposed = False
 
     @property
@@ -147,6 +146,16 @@ class _Base:
     def _on_iconize(self, evt: wx.IconizeEvent) -> None:
         evt.Skip()
         self._visibility_changed()
+
+
+class _Base(Visibility):
+    """What panes and dialogs share: message handlers, errors to the Plugins log, the
+    once-only "no web view" note, the visibility handlers (API 1.3.0)."""
+
+    def __init__(self, rt: PluginRuntime, key: str) -> None:
+        super().__init__(rt, key)
+        self._handlers: list[Callable[[Any], None]] = []
+        self._noted = False
 
     def _note_no_engine(self) -> None:
         if not self._noted:
