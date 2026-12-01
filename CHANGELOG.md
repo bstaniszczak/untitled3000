@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-01
+
 ### Added
 - **Plugin API 1.3.0** (`api.VERSION` `"1.2.0"` → `"1.3.0"`, additive; plugins for 1.0–1.2
   run unchanged): diagnostics, margin / region markers, preview layout / content conditions /
