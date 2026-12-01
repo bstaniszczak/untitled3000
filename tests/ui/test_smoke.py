@@ -476,7 +476,7 @@ def test_speed_replace_all_10k_is_one_quick_undo_step(u3k) -> None:
     panel = u3k.find_panel
     u3k.run_command("find.show_replace")
     panel.regex.SetValue(True)
-    panel.find_text.ChangeValue(r"alpha = (\w+);\s+$")  # trailing blanks, CRLF kept
+    panel.find_text.ChangeValue(r"alpha = (\w+);[ \t]+$")  # trailing blanks, CRLF kept
     panel.replace_text.ChangeValue(r"gamma = \1;")
     t0 = time.perf_counter()
     panel.replace_everything()
