@@ -133,6 +133,9 @@ minor versions may still change settings, commands and the plugin API.
   settings read just their own key.
 
 ### Fixed
+- **`ctx.settings.get` returns a copy.** Changing the list or object it returned (for
+  example `get("editor.rulers").append(...)`) used to change that setting for the whole
+  process; lists and objects are now deep copies.
 - **Crafted Markdown no longer freezes the preview or the hover text.** A document of
   thousands of identical headings, a front-matter line of 100 000 spaces, or a line of
   unbalanced `[` / `](` used to take seconds to minutes (quadratic scans); they now take

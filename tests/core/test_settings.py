@@ -301,3 +301,12 @@ def test_deeply_nested_settings_are_a_settings_error(tmp_path: Path) -> None:
         loader.load_all()
         assert any("nested too deeply" in e.message for e in loader.errors)
         assert s.get("a") == 1
+
+
+def test_get_returns_copies_of_lists_and_objects() -> None:
+    s = Settings()
+    s.set_layer("default", LayerData({"rulers": [80, 100], "o": {"a": [1]}}, {}))
+    s.get("rulers").append(120)
+    s.get("o")["a"].append(2)
+    assert s.get("rulers") == [80, 100]
+    assert s.get("o") == {"a": [1]}

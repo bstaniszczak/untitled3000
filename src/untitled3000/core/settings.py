@@ -206,9 +206,12 @@ class Settings:
 
     def get(self, key: str, default: Any = None, *, syntax: str | None = None) -> Any:
         """The value at ``key`` in :meth:`effective` (``default`` when missing): objects are
-        deep-merged over the layers (a fresh copy), any other value is the highest layer's."""
+        deep-merged over the layers, any other value is the highest layer's. Lists and objects
+        are deep copies, so a caller can mutate the result without changing the setting."""
         v = self._resolve(key, syntax)
-        return default if v is _MISSING else v
+        if v is _MISSING:
+            return default
+        return copy.deepcopy(v) if isinstance(v, list | dict) else v
 
     def has(self, key: str, *, syntax: str | None = None) -> bool:
         return self._resolve(key, syntax) is not _MISSING
