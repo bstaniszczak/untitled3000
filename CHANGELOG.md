@@ -41,6 +41,8 @@ minor versions may still change settings, commands and the plugin API.
   - `Pending[T]` (abstract): `done`, `result()`, `then(fn, on_error=None)` (GUI thread;
     never after the plugin stopped), `future() -> concurrent.futures.Future[T]`,
     awaitable.
+  - `View.window -> Window | None`, `View.project_root -> Path | None` (also for a tab of a
+    project the window keeps ready in the background).
 
 ### Fixed
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was

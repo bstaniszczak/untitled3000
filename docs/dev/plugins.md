@@ -204,7 +204,8 @@ scrolling (1.1.0, [below](#scrolling-by-lines-api-110)): `visible_lines() -> (fi
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
 `clear_decorations(key=None)`; `get_state() -> dict`, `set_state(state)` (1.2.0,
-[per-tab state](#per-tab-state-api-120)).
+[per-tab state](#per-tab-state-api-120)); `window -> Window | None`, `project_root ->
+Path | None` (1.3.0, [the view's window and project](#a-views-window-and-project)).
 
 **Values** — `Region(a, b)` (`begin`, `end`, `empty`, `len()`), `QuickItem(text, hint,
 payload)`, `Event`, `Disposable`, `Task` (`cancel()`, `done`), `Logger`
@@ -1041,6 +1042,13 @@ def export_step(c: api.CommandContext) -> None:
   the chosen filter's when it has a single `*.<ext>` pattern.
 - Modal to the window — or to a plugin dialog open over it. Bad arguments raise
   `TypeError` / `ValueError` at once.
+
+#### A view's window and project
+
+`view.window` (the `Window` the tab is in, None while it closes) and `view.project_root`
+(the folder of the tab's project — also for a tab of a project the window keeps ready
+in the background while it shows another) — e.g. a formatter that looks for its
+configuration, or `ctx.project_storage_for(view.project_root)`.
 
 ## Imports (v1)
 

@@ -270,6 +270,35 @@ class WxView(api.View):
         if not self._rt.stopped:
             buffer.plugin_state = states
 
+    # -- API 1.3: the view's window and project
+    @property
+    def window(self) -> api.Window | None:
+        found = _place_of(self._rt.host.app, self.editor)
+        return WxWindow(found[0], self._rt) if found is not None else None
+
+    @property
+    def project_root(self) -> Path | None:
+        found = _place_of(self._rt.host.app, self.editor)
+        return found[1] if found is not None else None
+
+
+def _place_of(app: Any, ed: EditorView) -> tuple[MainFrame, Path | None] | None:
+    """The window ``ed`` is in and its project's folder — the shown project's, or that of
+    the parked (warm) project the tab belongs to."""
+    for frame in list(app.windows):
+        if not frame:
+            continue
+        if any(v is ed for v in frame.views()):
+            return frame, frame.project_root
+        manager = getattr(frame, "workspace", None)
+        for ws in list(manager.warm.values()) if manager is not None else ():
+            nb = ws.notebook
+            if nb and any(
+                getattr(nb.GetPage(i), "view", None) is ed for i in range(nb.GetPageCount())
+            ):
+                return frame, ws.root
+    return None
+
 
 # -- window ----------------------------------------------------------------------------------
 class WxWindow(api.Window):

@@ -516,6 +516,21 @@ class View(abc.ABC):
           uninstalled. Read it when your plugin starts or a tab opens (``file_opened``,
           ``view_activated``) — a restored tab has it before those events."""
 
+    # -- API 1.3: the view's window and project
+    @property
+    @abc.abstractmethod
+    def window(self) -> Window | None:
+        """The editor window the tab is in (None while it is being closed). Added in API
+        1.3.0."""
+
+    @property
+    @abc.abstractmethod
+    def project_root(self) -> Path | None:
+        """The folder of the project the tab belongs to (None: a window without a project)
+        — where tools look for their configuration. A tab of a project that is not shown
+        right now (the window switched to another project and keeps this one ready) has
+        its own project's folder, not the window's current one. Added in API 1.3.0."""
+
 
 class Window(abc.ABC):
     """An editor window."""
