@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import os
 import sys
@@ -288,7 +289,37 @@ def main(argv: list[str] | None = None) -> int:
 
         logging.shutdown()  # closes the log file inside it
         shutil.rmtree(temp_home, ignore_errors=True)
-    return self_test.exit_code if self_test is not None else 0
+    code = self_test.exit_code if self_test is not None else 0
+    _end_if_stuck(code)
+    return code
+
+
+def _end_if_stuck(code: int, grace: float = 3.0) -> None:
+    """The window is gone and the services are stopped; a non-daemon thread still blocked
+    (a library's, a plugin's — e.g. on a hung network share) would keep the windowless
+    process alive, holding the installer's mutex. Give such threads ``grace`` seconds,
+    then end the process at once (logs flushed)."""
+    import threading
+
+    def stuck() -> list[threading.Thread]:
+        main = threading.main_thread()
+        return [t for t in threading.enumerate() if t is not main and not t.daemon]
+
+    deadline = time.monotonic() + grace
+    while stuck() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    left = stuck()
+    if not left:
+        return
+    logging.getLogger("untitled3000").warning(
+        "exiting although threads still run: %s", ", ".join(t.name for t in left)
+    )
+    logging.shutdown()
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None:
+            with contextlib.suppress(Exception):
+                stream.flush()
+    os._exit(code)
 
 
 def _on_some_display(x: int, y: int, w: int, h: int) -> bool:

@@ -1,6 +1,8 @@
 """The one bridge between the GUI thread and the background asyncio loop.
 
-* :class:`AsyncRuntime` runs an asyncio loop in a dedicated daemon thread.
+* :class:`AsyncRuntime` runs an asyncio loop in a dedicated daemon thread; its default
+  executor is a :class:`DaemonThreadPool` (blocking work that never returns — a stat on a
+  dead share — cannot keep the process alive after the window closed).
 * :class:`Dispatcher` (protocol) moves callbacks onto the GUI thread. The wx implementation
   lives in ``ui/app.py``; tests use :class:`ManualDispatcher`.
 * :class:`DispatchQueue` is the thread-safe, GUI-agnostic heart of a dispatcher: callbacks are
@@ -177,12 +179,94 @@ class ManualDispatcher:
         self.run_pending()
 
 
+class DaemonThreadPool(concurrent.futures.ThreadPoolExecutor):
+    """A thread pool of *daemon* threads that is never waited for at exit.
+
+    ``concurrent.futures.ThreadPoolExecutor`` joins its workers when the interpreter exits,
+    so one blocked task (file I/O on a hung network share, a stuck pipe) kept a windowless
+    editor process alive — holding the installer's mutex — until it returned. Here
+    :meth:`shutdown` never waits for running work and the process ends regardless.
+    Threads are started on demand up to ``max_workers`` and stay for later work. (A
+    ``ThreadPoolExecutor`` only because asyncio's ``set_default_executor`` insists; none of
+    its machinery is used.)
+    """
+
+    def __init__(self, max_workers: int | None = None, name: str = "u3k-pool") -> None:
+        import os
+
+        super().__init__(max_workers=1)  # unused: submit / shutdown are our own
+        self._max = max_workers or min(32, (os.cpu_count() or 1) + 4)
+        self._name = name
+        self._queue: deque[
+            tuple[concurrent.futures.Future[Any], Callable[..., Any], tuple[Any, ...]]
+        ] = deque()
+        self._cond = threading.Condition()
+        self._workers: list[threading.Thread] = []
+        self._idle = 0
+        self._shutdown = False
+
+    def submit(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any
+    ) -> concurrent.futures.Future[Any]:
+        fut: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        call = (lambda: fn(*args, **kwargs)) if kwargs else fn
+        with self._cond:
+            if self._shutdown:
+                raise RuntimeError("cannot schedule new futures after shutdown")
+            self._queue.append((fut, call, () if kwargs else args))
+            # more queued work than idle workers (one may be woken but not have taken its
+            # task yet): start another thread, so a task never waits behind a blocked one
+            if len(self._queue) > self._idle and len(self._workers) < self._max:
+                t = threading.Thread(
+                    target=self._work, name=f"{self._name}-{len(self._workers)}", daemon=True
+                )
+                self._workers.append(t)
+                t.start()
+            else:
+                self._cond.notify()
+        return fut
+
+    def _work(self) -> None:
+        while True:
+            with self._cond:
+                self._idle += 1
+                while not self._queue and not self._shutdown:
+                    self._cond.wait()
+                self._idle -= 1
+                if not self._queue:  # shut down and nothing left
+                    return
+                fut, fn, args = self._queue.popleft()
+            if not fut.set_running_or_notify_cancel():
+                continue
+            try:
+                result = fn(*args)
+            except BaseException as e:
+                fut.set_exception(e)
+            else:
+                fut.set_result(result)
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        """Stop taking work. ``wait`` waits only for idle threads to leave — never for a
+        task still running (see the class docstring)."""
+        with self._cond:
+            self._shutdown = True
+            if cancel_futures:
+                while self._queue:
+                    self._queue.popleft()[0].cancel()
+            self._cond.notify_all()
+        if wait:
+            for t in list(self._workers):
+                t.join(0.1)
+
+
 class AsyncRuntime:
     """An asyncio event loop running forever in its own daemon thread."""
 
     def __init__(self, name: str = "u3k-async") -> None:
         self._name = name
         self.loop = asyncio.new_event_loop()
+        self.executor = DaemonThreadPool(name=f"{name}-pool")
+        self.loop.set_default_executor(self.executor)
         self._thread: threading.Thread | None = None
         self._started = threading.Event()
 
@@ -202,7 +286,8 @@ class AsyncRuntime:
         finally:
             try:
                 self.loop.run_until_complete(self.loop.shutdown_asyncgens())
-                self.loop.run_until_complete(self.loop.shutdown_default_executor())
+                # never wait for blocked work (shutdown_default_executor would)
+                self.executor.shutdown(wait=False, cancel_futures=True)
             finally:
                 self.loop.close()
 

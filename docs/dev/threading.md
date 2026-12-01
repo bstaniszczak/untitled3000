@@ -3,7 +3,10 @@
 - **GUI thread** — wx main loop: widgets, Scintilla, command execution.
 - **Async thread** (`AsyncRuntime`, `core/async_bridge.py`) — one asyncio loop for I/O,
   subprocesses (later LSP/DAP/git), directory listing, search. Blocking calls go to its
-  default executor (thread pool).
+  default executor, a `DaemonThreadPool`: daemon threads that nothing waits for at exit, so
+  a task blocked forever (a stat on a hung share) cannot keep the process alive after the
+  window closed. `__main__` ends the process hard (`_end_if_stuck`) if a non-daemon thread
+  of someone else still runs 3 s after shutdown.
 - **Never** block the GUI thread with file/network I/O or subprocesses — WSL and network paths
   can take seconds.
 
