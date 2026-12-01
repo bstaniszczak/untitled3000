@@ -119,6 +119,9 @@ class CompletionPopup(wx.PopupWindow):
         self.detail_font = wx.Font(wx.FontInfo(9).FaceName(ui_face()))
         self.badge_font = wx.Font(wx.FontInfo(9).FaceName(mono_face()).Bold())
         self.badge_w = 12
+        # text widths by (is_detail, text): the fonts never change, and the same labels come
+        # back after every key typed (the list is filtered again)
+        self._widths: dict[tuple[bool, str], int] = {}
 
         self.list = _List(self, self)
         self.doc = wx.TextCtrl(
@@ -236,13 +239,22 @@ class CompletionPopup(wx.PopupWindow):
         if view is None:
             return
         dc = wx.ClientDC(self.list)
+        widths = self._widths
+        if len(widths) > 4000:
+            widths.clear()
+
+        def width_of(text: str, detail: bool) -> int:
+            w = widths.get((detail, text))
+            if w is None:
+                dc.SetFont(self.detail_font if detail else self.font)
+                w = widths[(detail, text)] = dc.GetTextExtent(text)[0]
+            return w
+
         widest = 0
         for row in self.rows[:200]:
-            dc.SetFont(self.font)
-            w = dc.GetTextExtent(row.label)[0]
+            w = width_of(row.label, False)
             if row.detail:
-                dc.SetFont(self.detail_font)
-                w += min(dc.GetTextExtent(row.detail)[0], MAX_WIDTH // 2) + 24
+                w += min(width_of(row.detail, True), MAX_WIDTH // 2) + 24
             widest = max(widest, w)
         width = max(MIN_WIDTH, min(MAX_WIDTH, widest + self.badge_w + 40))
         rows_h = min(MAX_ROWS, len(self.rows)) * self.list.row_height()
