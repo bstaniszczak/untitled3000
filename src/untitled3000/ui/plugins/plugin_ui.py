@@ -2,7 +2,9 @@
 ``ctx.set_context``, status bar fields made with ``ctx.status_field`` and the typed-text
 hooks of ``ctx.on_text_input``; since 1.2.0 the web panes of ``ctx.web_pane``
 (:attr:`PluginUI.web`, ``ui/plugins/web.py``) and their saved states, and the editors'
-``text_changed`` / ``caret_moved`` events (:attr:`PluginUI.view_events`).
+``text_changed`` / ``caret_moved`` events (:attr:`PluginUI.view_events`); since 1.3.0 the
+tree views of ``ctx.tree_view`` (:attr:`PluginUI.trees`, ``ui/plugins/trees.py``) and their
+per-window states.
 
 One :class:`PluginUI` per :class:`~.host.PluginHost` (``host.ui``). Each window gets it
 through the subsystem ``ui/plugins/subsystem.py`` (``install(frame)``, also for windows
@@ -35,9 +37,11 @@ from untitled3000.core.plugin_context import ContextStore
 from untitled3000.ui.extensions import WorkspaceHook
 
 if TYPE_CHECKING:
+    from untitled3000.core.tree_view import TreeState
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
+    from untitled3000.ui.plugins.trees import TreeViews
     from untitled3000.ui.plugins.view_events import ViewEvents
     from untitled3000.ui.plugins.web import WebPanes
 
@@ -71,6 +75,11 @@ class PluginUI:
         # text_changed / caret_moved (API 1.2.0, ui/plugins/view_events.py): made with the
         # first listener; until then no editor is hooked
         self._view_events: ViewEvents | None = None
+        # tree views (API 1.3.0, ui/plugins/trees.py): made on first use; the states of
+        # views not shown in a window (plugin not running) per window: id(frame) -> key ->
+        # TreeState JSON, from / for the window's session ("misc.tree_views")
+        self._trees: TreeViews | None = None
+        self.tree_states: dict[int, dict[str, Any]] = {}
 
     # -- windows ---------------------------------------------------------------------------
     def install(self, frame: MainFrame) -> None:
@@ -83,6 +92,12 @@ class PluginUI:
             field.attach(frame)
         if self._web is not None:
             self._web.install(frame)
+        if self._trees is not None:
+            self._trees.install(frame)
+        frame.ext.on_close(lambda: self._forget_window(frame))
+
+    def _forget_window(self, frame: MainFrame) -> None:
+        self.tree_states.pop(id(frame), None)
 
     def _workspace_shown(self, frame: MainFrame, warm: bool) -> None:
         """A layout was loaded (startup, a project opened): declared panes it shows bring
@@ -117,6 +132,75 @@ class PluginUI:
         for key, value in raw.items():
             if isinstance(key, str) and key not in live:
                 self.web_states[key] = value
+
+    # -- panes of either kind (web panes, tree views) --------------------------------------
+    def toggle_pane(self, frame: MainFrame, key: str) -> bool:
+        """Show / hide pane ``<plugin>.<id>`` (a web pane or a tree view) in ``frame``,
+        starting its plugin when it is not running; False when there is no such pane."""
+        if self._toggle(frame, key):
+            return True
+        plugin = key.partition(".")[0]
+        if not plugin or not self.host.activate(plugin, f"on_pane:{key}"):
+            return False
+        return self._toggle(frame, key)
+
+    def _toggle(self, frame: MainFrame, key: str) -> bool:
+        if self._web is not None and key in self._web.panes:
+            self._web.panes[key].toggle(frame)
+            return True
+        return self._trees is not None and self._trees.toggle(frame, key)
+
+    def pane_titles(self) -> list[tuple[str, str]]:
+        """``(key, title)`` of every plugin pane and tree view, the declared ones of plugins
+        that are not running included."""
+        out = dict(self.web.titles())
+        if self._trees is not None:
+            out.update(self._trees.titles())
+        return sorted(out.items())
+
+    def web_pane_keys(self) -> set[str]:
+        return set(self._web.panes) if self._web is not None else set()
+
+    def has_tree_view(self, key: str) -> bool:
+        return self._trees is not None and key in self._trees.views
+
+    # -- tree views ------------------------------------------------------------------------
+    @property
+    def trees(self) -> TreeViews:
+        if self._trees is None:
+            from untitled3000.ui.plugins.trees import TreeViews
+
+            self._trees = TreeViews(self.host, self)
+        return self._trees
+
+    def tree_state(self, frame: MainFrame, key: str) -> TreeState:
+        """The state view ``key`` had in ``frame`` (its session, or before its plugin
+        stopped)."""
+        from untitled3000.core.tree_view import TreeState
+
+        return TreeState.from_json(self.tree_states.get(id(frame), {}).get(key))
+
+    def keep_tree_state(self, frame: MainFrame, key: str, state: dict[str, Any]) -> None:
+        self.tree_states.setdefault(id(frame), {})[key] = state
+
+    def tree_session(self, frame: MainFrame) -> dict[str, Any]:
+        """The tree views' states in ``frame`` for its session (``misc.tree_views``)."""
+        out = dict(self.tree_states.get(id(frame), {}))
+        if self._trees is not None:
+            out.update(self._trees.states_of(frame))
+        return out
+
+    def restore_tree_session(self, frame: MainFrame, raw: object) -> None:
+        """``frame`` shows a session: its tree views' states (the live views take them
+        at once)."""
+        states = (
+            {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)}
+            if isinstance(raw, dict)
+            else {}
+        )
+        self.tree_states[id(frame)] = states
+        if self._trees is not None:
+            self._trees.restore(frame, states)
 
     # -- editor events ---------------------------------------------------------------------
     @property

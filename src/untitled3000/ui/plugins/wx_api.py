@@ -1091,6 +1091,25 @@ class PluginRuntime(api.PluginContext):
             self, paths_or_globs, fn, root=root, debounce_ms=debounce_ms, recursive=recursive
         )
 
+    # -- API 1.3: tree views
+    def tree_view(
+        self,
+        view_id: str,
+        *,
+        title: str | None = None,
+        provider: api.TreeDataProvider,
+        placement: api.PanePlacement | None = None,
+        show_filter: bool = False,
+    ) -> api.TreeView:
+        return self.host.ui.trees.create(
+            self,
+            view_id,
+            title=title,
+            provider=provider,
+            placement=placement,
+            show_filter=show_filter,
+        )
+
     # -- API 1.2: backends
     def backend(
         self,

@@ -93,6 +93,8 @@ manifest still loads in an older editor.
 | `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`) |
 | `contributes.menu` | no | `[{menu, command, args, caption}]` — appended (after a separator) to the top-level menu with that caption (`"Edit"`, `"View"` …); an unknown caption makes a new menu before Preferences and Help (they always close the menu bar) |
 | `contributes.panes` | no | `[{id, title, entry, placement}]` — [web panes](#web-views-api-120) known before your code runs (API 1.2.0): a *View* menu entry each, `plugins.toggle_pane` starts your plugin; `entry` default `"web/index.html"`, `placement` `"right"` (default) / `"left"` / `"bottom"` |
+| `contributes.tree_views` | no | `[{id, title, placement}]` — [tree views](#tree-views-api-130) known before your code runs (API 1.3.0), like declared panes; `placement` `"left"` (default) / `"right"` / `"bottom"`; an id is a pane's or a tree view's, not both |
+| `contributes.menus` | no | `{"tree/<plugin>.<view id>": [{command, caption, args, when, group}]}` — the context menu of a [tree view](#tree-views-api-130)'s items (API 1.3.0); other menu names are warnings (ignored) |
 
 Contributions are registered **from the manifest, without importing your code**: the
 palette, menus and key bindings work before the plugin ever runs.
@@ -155,7 +157,9 @@ placement="side", mode="toggle", factory, debounce_ms=300) -> PreviewProvider` (
 `project_storage_for(project_root) -> Storage` (1.3.0, [storage](#storage)),
 `watch(paths_or_globs, fn, *, root=None, debounce_ms=200, recursive=True) -> Disposable`
 (1.3.0, [file watching](#file-watching-api-130)), `debug -> Debug` (1.3.0,
-[debug sessions](#debug-sessions-api-130)).
+[debug sessions](#debug-sessions-api-130)),
+`tree_view(view_id, *, title=None, provider, placement=None, show_filter=False) -> TreeView`
+(1.3.0, [tree views](#tree-views-api-130)).
 
 **`CommandContext`** (first argument of a command) — `window: Window | None`,
 `view: View | None` (always set for `kind="text"`), `source` (`"palette"`, `"key"`,
@@ -241,7 +245,9 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 ([host services](#host-services-api-130)), `FileEvent`, `FileEventKind`, `MAX_WATCHES`
 ([file watching](#file-watching-api-130)), `Debug`, `DebugSession`, `DebugSessionState`,
 `StoppedEvent`, `StackFrame`, `EvalResult`, `EvalContext`, `Scope`, `Variable`,
-`DebugError` ([debug sessions](#debug-sessions-api-130)).
+`DebugError` ([debug sessions](#debug-sessions-api-130)),
+`TreeItem`, `TreeDataProvider`, `TreeView`,
+`TreeIcon`, `TREE_ICONS` ([tree views](#tree-views-api-130)).
 
 ### Rules worth knowing
 
@@ -740,6 +746,125 @@ pane.on_visible(visible)
 
 Before 1.3.0 `visible` was true for a pane shown in a minimised window, and for a preview
 whose tab was in the background.
+
+### Tree views (API 1.3.0)
+
+A **native tree** in a dockable pane — a database browser (connection → schema → tables →
+columns), a list of signals, issues — drawn by the editor like its own side-bar trees
+(the same control as *Files* and *Outline*: arrow keys, Enter, theme colours,
+icons sharp at every display scale, an optional filter box). You only say what the items
+are; the editor asks for them **lazily** (a level when it is first shown) and keeps the
+expanded rows, the selection and the scroll position — across refreshes and, per window,
+in the session.
+
+```python
+class Databases(api.TreeDataProvider):
+    def children(self, parent: api.TreeItem | None):
+        if parent is None:                       # the top level
+            return [api.TreeItem(c.name, c.name, icon="database", collapsible=True,
+                                 context="connection") for c in connections()]
+        if parent.context == "connection":       # slow: a coroutine, "Loading…" meanwhile
+            return self.tables(parent)
+        return [api.TreeItem(f"{parent.id}/{c.name}", c.name, description=c.type,
+                             icon="key" if c.pk else "column") for c in columns(parent)]
+
+    async def tables(self, parent: api.TreeItem) -> list[api.TreeItem]:
+        rows = await fetch_tables(parent.id)     # on the editor's asyncio loop
+        return [api.TreeItem(f"{parent.id}/{t}", t, icon="table", collapsible=True,
+                             context="table", data={"conn": parent.id, "table": t})
+                for t in rows]
+
+    def on_activate(self, item: api.TreeItem) -> None:   # double-click / Enter
+        if item.context == "table":
+            open_select(item.data)
+
+
+def activate(ctx: api.PluginContext) -> None:
+    tree = ctx.tree_view("databases", title="Databases", provider=Databases(),
+                         show_filter=True)
+
+    @ctx.command("sql.drop_table", title="SQL: Drop Table…")
+    def drop_table(c: api.CommandContext, item: dict | None = None) -> None:
+        if item:                                 # from the tree's context menu
+            drop(item["data"]["conn"], item["data"]["table"])
+            tree.refresh(item["data"]["conn"])  # its parent: the tables again
+```
+
+```jsonc
+"contributes": {
+  "tree_views": [{"id": "databases", "title": "Databases", "placement": "left"}],
+  "menus": {
+    "tree/sql.databases": [
+      {"command": "sql.new_query", "caption": "New Query"},
+      {"command": "sql.drop_table", "caption": "Drop Table…",
+       "when": "tree_item_context == 'table'", "group": "danger"}
+    ]
+  }
+}
+```
+
+- **`ctx.tree_view(view_id, *, title=None, provider, placement=None, show_filter=False)`**
+  → `TreeView`. `view_id`: `[a-z][a-z0-9_]*`, unique among your panes and tree views (both
+  are panes: key `<plugin>.<view_id>`); `title` is required unless the view is declared in
+  `contributes.tree_views` (whose `title` / `placement` are then the defaults);
+  `placement`: `"left"` (default), `"right"` or `"bottom"` — where it docks the first time
+  (hidden at first). Like a web pane: every window gets it and a *View* menu entry,
+  **`plugins.toggle_pane`** with `{"pane": "<plugin>.<view_id>"}` shows / hides it, the
+  layout keeps its place while your plugin is off; a declared view's entry is there before
+  your plugin runs and showing it starts the plugin — **make the declared view in
+  `activate`** (the editor cannot make it without your provider; a missing one is logged).
+  The provider is first asked when the pane is first shown.
+- **`TreeItem(id, label, *, description=None, icon=None, tooltip=None, collapsible=False,
+  expanded=False, context=None, data=None)`** (frozen). `id` must be unique **in the whole
+  view** and stable across refreshes — the state, `reveal` and the session go by it (a
+  path like `"db1/public/users"` is a good id). `description` is shown after the label
+  (`users — 1,204 rows`); `icon` is a name of `api.TREE_ICONS`: `folder`, `file`,
+  `database`, `schema`, `server`, `table`, `view`, `column`, `key`, `index`, `sequence`,
+  `function`, `trigger`, `user`, `lock`, `signal`, `bus`, `issue`, `bug`, `task`,
+  `warning`, `error`, `info`, `check`, `circle`, `dot`, `star`, `play` (drawn in colours
+  that suit the theme); `collapsible`: it has (or may have) children, asked for when it is
+  first expanded; `expanded`: shown expanded the first time (afterwards the user's choice
+  wins); `context`: a string for `when` clauses of the context menu; `data`: a JSON value
+  (≤ 64 KB), given back to commands. A bad item (wrong type, unknown icon, two siblings
+  with one id) turns its level into an error row and is logged.
+- **`TreeDataProvider`** — subclass it: `children(parent) -> Sequence[TreeItem] |
+  Awaitable[...]` (None = the top level). A list is shown at once; an awaitable (a
+  coroutine) runs on the editor's asyncio loop with a *Loading…* row meanwhile — never
+  block the GUI thread here, use a coroutine (or `asyncio.to_thread` inside one) for
+  anything slow. An exception shows `Error: <message>` under the parent and goes to the
+  Plugins log; expanding the item again (after a collapse) asks again. Optional hooks, on
+  the GUI thread: `on_select(item)` (also after `reveal(select=True)`),
+  `on_activate(item)` (double-click / Enter; a collapsible item also expands / collapses),
+  `on_expand(item)` (the user expanded it — not the editor restoring the state).
+- **`TreeView`** — `id`, `title` (settable: the pane's caption), `refresh(item=None)`
+  (`item`: a `TreeItem` or its id; None: everything) asks again for the children of
+  `item` — the rows stay until the answer is there, rows with the same id keep their
+  place, expansion and selection; expanded rows below are asked again too, collapsed ones
+  when next expanded; to change an item's own label, refresh its parent. It returns a
+  [`Pending[None]`](#host-services-api-130), done once `item`'s new children are shown
+  (at once when nothing was loaded). `reveal(item, *, select=True, expand=True)` shows the
+  pane in the active window, expands the ancestors and scrolls to the item — `item` is a
+  loaded `TreeItem` / id, or the **path of ids** from the top (`["db1", "db1/public",
+  "db1/public/users"]`), whose levels are asked for on the way; it returns a
+  `Pending[TreeItem | None]`: the item once it is shown, None when it is not there (or a
+  newer reveal came first) — `tree.refresh(conn).then(lambda _: tree.reveal(path))`.
+  `selection` (the active window's selected `TreeItem` or None), `set_message(text |
+  None)` (a line above the tree: an empty state, "Not connected"), `focus()`, `visible` /
+  `on_visible(fn)` (like a [web pane](#visibility-of-a-page-api-130)), `dispose()`.
+- **Context menu** (right-click): the entries of
+  `contributes.menus` → `"tree/<plugin>.<view_id>"` — of your manifest or another
+  plugin's — whose `when` holds; `when` sees the window's keys plus `tree_view` (the
+  view's key) and `tree_item_context` (the item's `context`). `caption` defaults to the
+  command's title; entries of one `group` stand together, separators between groups. The
+  command runs with the entry's `args` plus **`item`** = `{"id", "label", "context",
+  "data", "view"}` — declare an `item` parameter (`c.source == "context_menu"`).
+- **Filter box** (`show_filter=True`): shows the loaded items whose label contains the
+  typed text (case ignored) with their ancestors, expanded; it does not load anything.
+  Down / Enter go into the tree, Escape clears it.
+- **State**: expanded ids, items collapsed by the user although `expanded=True`, the
+  selection and the first visible row, per window, by id — kept while your plugin is off
+  and in the window's session (`misc.tree_views`, up to 5000 ids per view). After a
+  restart the rows expand again as their levels arrive.
 
 ### Preview providers and tab toolbars (API 1.2.0)
 
@@ -1841,6 +1966,25 @@ untitled3000-plugins/
   `DebugBridge.start_config` runs it like a picked one; the bridge's next `initializing`
   session is the plugin's. Requests go to the window's `DebugManager` with the session id
   (`PendingResult` from `host_services.py`).
+- Tree views (API 1.3.0): `ui/plugins/trees.py` — `TreeViews` (`PluginUI.trees`, made on
+  first use) holds a `PluginTreeView` per `<plugin>.<id>` (the `api.TreeView`), which owns
+  the pure `core/tree_view.TreeModel` (loaded levels per parent id, one generation per
+  load, stale levels after a refresh; shared by every window) and calls the provider: a
+  list arrives at once, an awaitable runs through `run_async`; arrivals reach the windows
+  through `dispatcher.post_latest` (never inside the call that asked). Each window has a
+  `TreePanel` (an AUI pane `plugin.<key>` added with `frame.ext.add_pane`, like a web pane:
+  a `wx.TreeCtrl` + optional `wx.SearchCtrl` + a message line) that merges an arrived level
+  into the shown rows with `core/tree_view.reconcile` (longest common subsequence of ids
+  stays, O(n log n)) and keeps its own `TreeState` (expanded / collapsed ids, selection,
+  first visible row). The states of a window are `PluginUI.tree_states[id(frame)]` while
+  the view is not live there, saved in the session as `misc.tree_views`
+  (`PluginUI.tree_session` / `restore_tree_session`). Icons: `ui/tree_icons.py` (SVG
+  drawings → `wx.BitmapBundle.FromSVG`, a dark and a light set, `TreeCtrl.SetImages`).
+  `PluginHost.declared_panes` lists declared tree views with the web panes (View menu,
+  `restore_declared_panes`); `PluginUI.toggle_pane` / `pane_titles` serve
+  `plugins.toggle_pane` for both kinds; `PluginHost.tree_menu` collects the
+  `contributes.menus` entries of `"tree/<key>"`. The web surfaces' visibility handlers are
+  the shared base `ui/plugins/web.Visibility`.
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
   `ui/forge/decor.py` calls `reapply` after painting review threads). The number registry
   is in `ui/editor/styling.py`.

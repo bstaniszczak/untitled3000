@@ -36,6 +36,15 @@ PLUGIN_CONTEXT_KEYS: dict[str, str] = {
     "namespace `<plugin name>.` (e.g. `vim.mode`) — see the plugin's documentation",
 }
 
+#: Keys of a plugin tree view's context menu only (Plugin API 1.3.0, ``contributes.menus`` →
+#: ``"tree/<plugin>.<view id>"``): set on top of the window's keys while its entries are
+#: chosen, so not in :func:`all_context_keys` either; listed in the generated reference.
+TREE_CONTEXT_KEYS: dict[str, str] = {
+    "tree_view": "in a plugin tree view's context menu: the view, `<plugin name>.<view id>`",
+    "tree_item_context": "in a plugin tree view's context menu: the `context` string of the "
+    "item clicked (absent when the item has none), e.g. `tree_item_context == 'table'`",
+}
+
 
 def all_context_keys() -> dict[str, str]:
     """The window's keys followed by those of every subsystem."""
