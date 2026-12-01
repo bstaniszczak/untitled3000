@@ -54,8 +54,10 @@ def changelog_path() -> Path:
 
 
 def open_url(url: str) -> None:
-    """Open a link in the browser (tests replace this)."""
-    wx.LaunchDefaultBrowser(url)
+    """Open a link in the browser — http / https / mailto only (tests replace this)."""
+    from untitled3000.ui.external import open_external
+
+    open_external(url)
 
 
 def show_release_dialog(

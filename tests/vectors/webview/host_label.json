@@ -1,5 +1,5 @@
 {
-  "description": "host_label(plugin): the DNS label of a plugin's pages (lower case letters, digits, '-'; '_' becomes '-'; at most 63 characters; never empty: 'plugin').",
+  "description": "host_label(plugin): the DNS label of a plugin's pages (lower case letters, digits, '-'; at most 63 characters; never empty) and a different one for every name. A plugin name ([a-z][a-z0-9_]*, at most 63 characters, not ending with '_', no '--' at 3-4) maps by '_' -> '-'; anything else becomes '0' + the first 16 hex digits of SHA-256(name, UTF-8) + '-' + the name lower-cased with runs of other characters as '-', cut to 63, '-' stripped.",
   "cases": [
     {
       "id": "plain",
@@ -20,35 +20,77 @@
       "input": {
         "plugin": "Jira"
       },
-      "expected": "jira"
+      "expected": "08b9b0b3f792de8a6-jira"
     },
     {
       "id": "edges",
       "input": {
         "plugin": "_x_"
       },
-      "expected": "x"
+      "expected": "0f1f6bd62c1e06dac-x"
     },
     {
       "id": "empty",
       "input": {
         "plugin": ""
       },
-      "expected": "plugin"
+      "expected": "0e3b0c44298fc1c14"
     },
     {
       "id": "symbols",
       "input": {
         "plugin": "a.b c"
       },
-      "expected": "a-b-c"
+      "expected": "08640d2e22c069981-a-b-c"
     },
     {
       "id": "long",
       "input": {
         "plugin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },
+      "expected": "06bd5e5034855a112-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "trailing_underscore",
+      "input": {
+        "plugin": "abc_"
+      },
+      "expected": "0cd48d382da883b75-abc"
+    },
+    {
+      "id": "plain_abc",
+      "input": {
+        "plugin": "abc"
+      },
+      "expected": "abc"
+    },
+    {
+      "id": "len63",
+      "input": {
+        "plugin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
       "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "len64",
+      "input": {
+        "plugin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expected": "0ffe054fe7ae0cb6d-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "idna_dashes",
+      "input": {
+        "plugin": "xn__abc"
+      },
+      "expected": "0ea0110b501ee8ecd-xn--abc"
+    },
+    {
+      "id": "double_underscore",
+      "input": {
+        "plugin": "a__b"
+      },
+      "expected": "a--b"
     }
   ]
 }

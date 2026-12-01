@@ -403,10 +403,11 @@ def update(ctx: CommandContext, name: str | None = None) -> None:
 
 
 def open_link(url: str) -> None:
-    """Open a web page in the browser (module-level so tests can replace it)."""
-    import wx
+    """Open a web page in the browser — http / https / mailto only (module-level so tests
+    can replace it)."""
+    from untitled3000.ui.external import open_external
 
-    wx.LaunchDefaultBrowser(url)
+    open_external(url)
 
 
 def _update_text(u: UpdateInfo) -> str:
