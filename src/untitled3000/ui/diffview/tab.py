@@ -1,0 +1,251 @@
+"""``DiffTab``: one diff in a notebook tab — the diff page in a ``WebPage`` + its controller.
+
+Like the documentation viewer (``ui/docs_viewer.py``) it is not an ``EditorPage``: nothing to
+save, not restored with the session (0.6.0), closed by the tab bar / *File: Close*. It is the
+:class:`~.controller.DiffHost` of its :class:`~.controller.DiffController`: async work runs on
+the ``AsyncRuntime`` with results through the Dispatcher, git writes through the window's
+git bridge (status refresh, file watcher poll), questions / menus / clipboard / the editor
+through the window. Page messages are handled after the web view's callback returns
+(``Dispatcher.post``), so a confirmation or a context menu never runs inside it.
+
+Refresh: the repository's status changing (``RepoHub`` listeners, ``RepoState.version``)
+and saves of the file (``diffview.file_saved``) refresh a *live* source after
+``controller.REFRESH_DELAY``; a theme change re-sends the colours and the syntax runs.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Coroutine
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import wx
+
+from untitled3000.core import webview as rules
+from untitled3000.core.async_bridge import Cancellable, run_async
+from untitled3000.core.diffview import diff_theme_vars
+from untitled3000.core.paths import normalize_path, package_data_dir
+from untitled3000.ui.diffview.controller import DiffController, MenuItem, StyleResult
+
+if TYPE_CHECKING:
+    from untitled3000.core.theme import Theme
+    from untitled3000.ui.diffview.sources import DiffSource
+    from untitled3000.ui.git.hub import RepoState
+    from untitled3000.ui.main_frame import MainFrame
+
+log = logging.getLogger(__name__)
+
+
+def theme_payload(app: Any) -> dict[str, Any]:
+    """``u3k.theme`` of the page: the editor's ``--u3k-*`` variables + the ``--diff-*`` ones."""
+    from untitled3000.ui.plugins.web import theme_payload as base
+
+    payload = base(app)
+    payload["vars"].update(diff_theme_vars(app.theme.ui, app.theme.dark))
+    return payload
+
+
+class DiffTab(wx.Panel):
+    def __init__(
+        self, parent: wx.Window, frame: MainFrame, source: DiffSource, state: RepoState | None
+    ) -> None:
+        super().__init__(parent)
+        from untitled3000.ui.webview.page import WebPage
+
+        self.frame = frame
+        self.app = frame.app
+        self.state = state
+        self._version = state.version if state is not None else None
+        self.page = WebPage(
+            self,
+            root=package_data_dir() / "webview" / "diff",
+            entry="index.html",
+            label="diff",
+            boot=self._boot,
+            on_event=self._on_event,
+            what="The diff view",
+            key_frame=lambda: frame if frame else None,
+        )
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self.page, 1, wx.EXPAND)
+        self.SetSizer(sizer)
+        self.controller = DiffController(source, self._send, self)
+        self.app.git.listeners.append(self._on_repo)
+        self._theme = frame.ext.on_theme(self._on_theme)
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
+
+    def start(self) -> None:
+        self.page.ensure_built()
+        self.controller.refresh(keep=False)
+
+    def focus_page(self) -> None:
+        self.page.focus_page()
+
+    def _on_destroy(self, evt: wx.WindowDestroyEvent) -> None:
+        evt.Skip()
+        if evt.GetEventObject() is not self:
+            return
+        self.controller.close()
+        if self._on_repo in self.app.git.listeners:
+            self.app.git.listeners.remove(self._on_repo)
+        self._theme.dispose()
+
+    # -- page ---------------------------------------------------------------------------------
+    def _boot(self) -> dict[str, Any]:
+        return {"data": None, "state": None, "theme": theme_payload(self.app), "dialog": False}
+
+    def _send(self, msg: dict[str, Any]) -> bool:
+        if not self:
+            return False
+        try:
+            text = rules.encode_json(msg, max_bytes=rules.MAX_POST_BYTES, what="diff")
+        except (TypeError, ValueError) as e:
+            log.warning("diff view: message not sent: %s", e)
+            self.frame.set_status_message(f"The diff cannot be shown: {e}")
+            return False
+        return self.page.send(text)
+
+    def _on_event(self, msg: rules.PageMessage) -> None:
+        if msg.type == "ready":
+            self.controller.page_ready()
+        elif msg.type == "message":
+            data = msg.data
+            # after the web view's callback (a question / menu must not run inside it)
+            self.app.dispatcher.post(lambda: self.controller.on_message(data) if self else None)
+        elif msg.type == "error":
+            log.warning("diff page: %s", msg.data)
+
+    def _on_theme(self, _theme: Theme) -> None:
+        if not self or not self.page.built:
+            return
+        self.page.apply_theme(
+            rules.encode_json(theme_payload(self.app), max_bytes=rules.MAX_POST_BYTES)
+        )
+        self.controller.refresh(keep=True, reload=False)  # syntax colours of the new theme
+
+    # -- refresh ------------------------------------------------------------------------------
+    def _on_repo(self, st: RepoState) -> None:
+        if not self or st is not self.state or st.version == self._version:
+            return
+        self._version = st.version
+        if self.controller.source.live:
+            self.controller.schedule_refresh()
+
+    def file_saved(self, path: Path) -> None:
+        own = self.controller.source.worktree_path()
+        if not self.controller.source.live or own is None:
+            return
+        if normalize_path(own) == normalize_path(path):
+            self.controller.schedule_refresh()
+
+    # -- DiffHost -----------------------------------------------------------------------------
+    def run(
+        self,
+        coro: Coroutine[Any, Any, Any],
+        on_done: Callable[[Any], None],
+        on_error: Callable[[BaseException], None],
+        *,
+        write: bool = False,
+    ) -> None:
+        def done(result: Any) -> None:
+            if self:
+                on_done(result)
+
+        def failed(exc: BaseException) -> None:
+            if self:
+                on_error(exc)
+
+        st = self.state
+        if write and st is not None:
+            if not self.app.git.enabled():
+                coro.close()
+                failed(RuntimeError("Git is not available"))
+                return
+            self.frame.git.run(st, coro, done=done, on_error=failed)
+            return
+        run_async(self.app.runtime, self.app.dispatcher, coro, on_done=done, on_error=failed)
+
+    def later(self, delay: float, fn: Callable[[], None]) -> Cancellable:
+        return self.app.dispatcher.call_later(delay, lambda: fn() if self else None)
+
+    def setting(self, key: str, default: Any = None, *, syntax: str | None = None) -> Any:
+        return self.app.settings.get(key, default, syntax=syntax)
+
+    def syntax_of(self, path: str) -> str:
+        from untitled3000.core.syntax import detect_syntax
+
+        return detect_syntax(path, self.app.settings.get("files.associations") or {})
+
+    def encoding_of(self, path: Path | None) -> str | None:
+        if path is None:
+            return None
+        view = self.frame.find_view(normalize_path(path))
+        return view.buffer.fmt.encoding if view is not None else None
+
+    def confirm(self, message: str, action: str) -> bool:
+        from untitled3000.ui.git import dialogs
+
+        return dialogs.confirm(self.frame, message, action=action)
+
+    def status(self, text: str) -> None:
+        if self.frame:
+            self.frame.set_status_message(text)
+
+    def copy(self, text: str) -> None:
+        from untitled3000.ui.plugins.host_services import WxClipboard
+
+        try:
+            WxClipboard().set_text(text)
+        except (OSError, ValueError) as e:
+            self.status(f"Copy failed: {e}")
+
+    def open_file(self, path: Path, line: int, column: int) -> None:
+        from untitled3000.core.textpos import Pos
+
+        self.frame.open_at(path, Pos(max(0, line - 1), max(0, column)))
+
+    def open_text(self, title: str, text: str, syntax: str, line: int) -> None:
+        view = self.frame.git.open_text_tab(title, text, syntax=syntax)
+        target = max(0, min(line - 1, view.GetLineCount() - 1))
+        view.GotoLine(target)
+        view.EnsureVisibleEnforcePolicy(target)
+        view.VerticalCentreCaret()
+
+    def popup_menu(self, items: list[MenuItem], x: int, y: int) -> None:
+        if not items or not self:
+            return
+        menu = wx.Menu()
+        for label, fn in items:
+            if label == "-":
+                menu.AppendSeparator()
+                continue
+            mi = menu.Append(wx.ID_ANY, label)
+            if fn is None:
+                mi.Enable(False)
+            else:
+                menu.Bind(wx.EVT_MENU, lambda _e, f=fn: f(), mi)
+        pos = self.page.FromDIP(wx.Point(x, y))
+        self.PopupMenu(menu, pos)
+        menu.Destroy()
+
+    def style(
+        self,
+        syntax: str,
+        old: str | None,
+        new: str | None,
+        done: Callable[[StyleResult | None], None],
+    ) -> Cancellable | None:
+        from untitled3000.ui.diffview.styles import styler_of
+
+        return styler_of(self.frame).style(syntax, old, new, lambda r: done(r) if self else None)
+
+    def title_changed(self) -> None:
+        if not self:
+            return
+        nb = self.frame.notebook
+        idx = nb.GetPageIndex(self)
+        if idx < 0:
+            return
+        nb.SetPageText(idx, self.controller.title())
+        nb.SetPageToolTip(idx, self.controller.tooltip())
