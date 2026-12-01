@@ -330,3 +330,31 @@ def test_saving_a_lossy_buffer_asks_first(
     assert not view.buffer.lossy
     assert "(decoding errors)" not in u3k.notebook.GetPageText(u3k.page_index(view))
     assert "�".encode() in p.read_bytes()
+
+
+# -- W-31: open and save UTF-8 without the str round trip: the bytes must survive ------------
+_ROUND_TRIP = {
+    "bom.txt": b"\xef\xbb\xbfbom line\nsecond\n",
+    "polish.txt": "zażółć gęślą jaźń\nżółw\n".encode(),
+    "crlf.txt": b"one\r\ntwo\r\nthree\r\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_ROUND_TRIP))
+def test_utf8_files_round_trip_byte_for_byte(u3k: Any, tmp_path: Path, name: str) -> None:
+    original = _ROUND_TRIP[name]
+    p = tmp_path / name
+    p.write_bytes(original)
+    view = _open(u3k, p)
+    assert not view.dirty
+    # a buffer edited and edited back: saving it leaves the content as it was
+    view.InsertText(0, "X")
+    view.DeleteRange(0, 1)
+    assert view.dirty
+    assert u3k.save_view(view, sync=True)
+    assert p.read_bytes() == original
+    # an edit changes only the edit: BOM, other characters and line endings stay
+    view.InsertText(0, "X")
+    assert u3k.save_view(view, sync=True)
+    prefix = b"\xef\xbb\xbf" if original.startswith(b"\xef\xbb\xbf") else b""
+    assert p.read_bytes() == prefix + b"X" + original[len(prefix) :]

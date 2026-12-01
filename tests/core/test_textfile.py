@@ -337,13 +337,17 @@ def test_defer_text_matches_the_decoded_read(tmp_path: Path, data: bytes) -> Non
         "zażółć".encode("cp1250"),  # not UTF-8: decoded the usual way
         "x".encode("utf-16"),  # BOM of another encoding
         b"ok \xff\xfe broken",  # lossy
+        b"before\x00after\n",  # SetTextRaw would stop at the NUL
+        codecs.BOM_UTF8 + b"bom\x00\n",
     ],
 )
 def test_defer_text_falls_back_to_decoding(tmp_path: Path, data: bytes) -> None:
     p = tmp_path / "f.txt"
     p.write_bytes(data)
-    full = textfile.read_text_file(p, fallback_encoding="cp1250")
-    lazy = textfile.read_text_file(p, fallback_encoding="cp1250", defer_text=True)
+    full = textfile.read_text_file(p, fallback_encoding="cp1250", allow_binary=True)
+    lazy = textfile.read_text_file(
+        p, fallback_encoding="cp1250", allow_binary=True, defer_text=True
+    )
     assert lazy.raw is None
     assert lazy == full
 

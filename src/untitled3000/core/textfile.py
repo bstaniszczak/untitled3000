@@ -325,7 +325,8 @@ def read_text_file(
     if defer_text:
         bom = data.startswith(codecs.BOM_UTF8)
         body = data[len(codecs.BOM_UTF8) :] if bom else data
-        if _valid_utf8(body):
+        # a NUL would end SetTextRaw's string early: such a file takes the str path
+        if b"\x00" not in body and _valid_utf8(body):
             eol, mixed = detect_eol(body, default_eol)
             return LoadedText(
                 "",
