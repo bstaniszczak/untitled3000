@@ -427,7 +427,10 @@ hub runs the clean-up itself.
 
 **Decisions.** Untracked files: no gutter (VS Code's choice; the tree shows them). Diff tabs
 and hunk commands use the *saved* file (git's view); the gutter and blame use the *buffer*.
-Saving a conflicted file without markers stages it (`git.stage_resolved_on_save`). The pane
+Saving a conflicted file stages it (`git.stage_resolved_on_save`) only for a text conflict
+(`both_modified` / `both_added`) whose tab had conflict markers (`GitDoc.had_markers`) and has
+none left: binary and modify/delete conflicts never have markers. Commit is allowed with
+nothing staged while a merge without conflicts is in progress (concluding it). The pane
 docks left below Outline, hidden by default; key bindings avoid Ctrl+M (never delivered on
 Windows) and Ctrl+Alt+letter (AltGr on Polish keyboards).
 

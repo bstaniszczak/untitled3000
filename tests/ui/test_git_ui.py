@@ -496,6 +496,29 @@ def test_conflict_highlight_accept_and_stage_on_save(u3k, repo: Path) -> None:
     assert pump(lambda: pane.files("staged") == ["a.txt"] and not pane.files("conflicts"))
 
 
+def test_saving_a_conflict_without_markers_does_not_stage_it(u3k, repo: Path) -> None:
+    # modified on our side, deleted on theirs: git leaves our file without markers; saving it
+    # must not mark the conflict as resolved
+    sh(repo, "checkout", "-q", "-b", "other")
+    sh(repo, "rm", "-q", "a.txt")
+    sh(repo, "commit", "-q", "-m", "delete")
+    sh(repo, "checkout", "-q", "main")
+    write(repo / "a.txt", TEXT + "ours\n")
+    sh(repo, "commit", "-q", "-am", "ours")
+    sh(repo, "merge", "other", check=False)
+    started(u3k)
+    path = repo / "a.txt"
+    u3k.open_file(path)
+    assert pump(lambda: u3k.find_view(path) is not None and u3k.find_view(path).git_doc)
+    view = u3k.find_view(path)
+    st = wait_status(u3k, repo, lambda s: bool(s.conflicted))
+    view.AppendText("more\n")
+    assert u3k.save_view(view, sync=True)
+    u3k.app.git.refresh(st, delay=0)
+    pump(lambda: False, timeout=1.0)
+    assert st.status is not None and [e.path for e in st.status.conflicted] == ["a.txt"]
+
+
 def test_command_log_lists_what_ran(u3k, repo: Path) -> None:
     open_doc(u3k, repo / "a.txt")
     log = u3k.app.git.runner.log

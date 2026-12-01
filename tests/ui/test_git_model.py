@@ -285,3 +285,12 @@ def test_dotgit_above_finds_a_repository_created_later(tmp_path: Path) -> None:
     (tmp_path / "w").mkdir()
     (tmp_path / "w" / ".git").write_text("gitdir: ../p/.git/worktrees/w\n")  # a worktree
     assert _dotgit_above(tmp_path / "w")
+
+
+def test_only_text_conflicts_with_markers_count_as_resolvable_by_saving() -> None:
+    from untitled3000.ui.git.bridge import TEXT_CONFLICTS, has_conflict_markers
+
+    assert has_conflict_markers("a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> b\n")
+    assert not has_conflict_markers("a\nb\n")
+    assert not has_conflict_markers("text mentioning <<<<<<< inline\n")
+    assert TEXT_CONFLICTS == {"both_modified", "both_added"}

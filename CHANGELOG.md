@@ -234,6 +234,11 @@ minor versions may still change settings, commands and the plugin API.
   further edit of a modified file *Stage Hunk* could stage text that was no longer in the
   file. Now the diff is compared first; a changed one is not applied, and the file's diff
   is reloaded.
+- **Git: saving no longer marks conflicts as resolved that it cannot see.** A conflicted
+  file was staged on save whenever it had no conflict markers — also a binary file or a
+  "modified on one side, deleted on the other" conflict, which never have markers. Saving
+  now stages only files whose markers you removed in the tab. **Commit** now concludes a
+  merge whose result has no changes (it refused with "Nothing is staged").
 - **Git: operations running side by side keep their own progress.** When a commit
   finished during a fetch, the fetch's "Fetching…" label disappeared and *Cancel* could hit
   the wrong operation; a second click on Commit while committing no longer starts another

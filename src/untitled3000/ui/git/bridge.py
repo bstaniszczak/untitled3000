@@ -89,6 +89,9 @@ class GitDoc:
         self.base_gen = 0
         self.changes: list[LineChange] = []
         self.conflicts: list[Conflict] = []
+        # the buffer had conflict markers while open: removing them all and saving means
+        # "resolved" (a binary or modify/delete conflict never has markers)
+        self.had_markers = False
         self.computed = -1  # view.change_counter the changes belong to
         self.computing = False
         self.recompute = False
@@ -218,6 +221,7 @@ class GitBridge:
         doc.handler = on_modified
         view.Bind(stc.EVT_STC_MODIFIED, on_modified)
         view.git_doc = doc
+        doc.had_markers = has_conflict_markers(view.GetText())
         git_decor.define(view, self.app.theme)
         if st.status is not None:
             self._load_base(view, doc)
@@ -263,11 +267,15 @@ class GitBridge:
         st = doc.state
         self.hub.refresh(st)
         entry = self.entry(st, doc.rel)
+        if not doc.had_markers and has_conflict_markers(view.GetText()):
+            doc.had_markers = True
         if (
             entry is not None
             and entry.conflicted
+            and entry.conflict in TEXT_CONFLICTS
+            and doc.had_markers
             and bool(self.app.settings.get("git.stage_resolved_on_save", True))
-            and "<<<<<<<" not in view.GetText()
+            and not has_conflict_markers(view.GetText())
         ):
             name = doc.path.name
             self.hub.run(
@@ -368,6 +376,8 @@ class GitBridge:
             if conflicts != doc.conflicts:
                 doc.conflicts = conflicts
                 git_decor.show_conflicts(view, conflicts)
+            if conflicts:
+                doc.had_markers = True
 
         def failed(exc: BaseException) -> None:
             doc.computing = False
@@ -1049,7 +1059,10 @@ class GitBridge:
             self.frame.set_status_message("Commit: already committing")
             return
         status = st.status
-        if not amend and status is not None and not status.staged:
+        merging = st.merge is not None and st.merge.operation == "merge" and not st.merge.conflicted
+        # concluding a merge whose result equals HEAD (all "theirs" changes dropped) is a
+        # real commit: it records the merged branch
+        if not amend and status is not None and not status.staged and not merging:
             self.show_output("Nothing is staged: stage files or hunks first.", error=True)
             self.frame.set_status_message("Commit: nothing staged")
             return
@@ -1167,6 +1180,18 @@ def _import_service() -> None:
     import untitled3000.core.conflicts
     import untitled3000.core.line_changes
     import untitled3000.services.git  # noqa: F401  (warm the imports off the GUI thread)
+
+
+#: conflicts whose file holds conflict markers (modify/delete, added-by-one-side and
+#: both-deleted conflicts have none; neither have binary files)
+TEXT_CONFLICTS = frozenset({"both_modified", "both_added"})
+
+
+def has_conflict_markers(text: str) -> bool:
+    """Conflict blocks (``<<<<<<<`` to ``>>>>>>>``) in ``text``."""
+    from untitled3000.core.conflicts import find_conflicts
+
+    return "<<<<<<<" in text and bool(find_conflicts(text))
 
 
 def _first(fds: list[FileDiff]) -> FileDiff | None:
