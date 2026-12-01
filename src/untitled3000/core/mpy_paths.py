@@ -17,6 +17,8 @@ import posixpath
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from untitled3000.core.paths import safe_join
+
 PSEUDO_FILES = frozenset({"<stdin>", "<string>", "<input>"})
 
 
@@ -87,9 +89,8 @@ class DevicePathMapper:
             target = None
         else:
             rel = relative_to(normpath(name, self.device_cwd), self.device_root)
-            target = None if rel is None else self.local_root.joinpath(*rel.split("/"))
-            if rel == "":
-                target = None
+            # safe_join: a board name like "C:x" or "\\host\s" must not leave local_root
+            target = None if not rel else safe_join(self.local_root, rel)
         if target is not None and must_exist and not target.is_file():
             return None
         return target

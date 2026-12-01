@@ -186,6 +186,48 @@ minor versions may still change settings, commands and the plugin API.
   changed.
 - **The find panel's option buttons and match counter scale with the display** (they had
   fixed pixel widths and were too narrow on a display scaled to 150 % or more).
+- **Debugger: Stop during the start no longer leaves the program running.** Pressing Stop
+  while the debug adapter was still starting reported the session as ended, but the adapter
+  then started the program anyway, with nothing attached to it. Closing the window during a
+  long launch.json `"build"` step likewise started the adapter and the program afterwards,
+  without a window. Both now start nothing.
+- **MicroPython: a board that keeps printing no longer hangs the editor's operations.** A
+  program printing in a loop that ignores Ctrl+C made connecting, file operations and the
+  recovery after a cancelled operation wait forever while memory grew; they now give up
+  with "the board kept sending other output" after a bounded time. An operation whose
+  connection dropped during that recovery also never finished; it now fails with "connection
+  lost".
+- **Debugger: switching projects during a session no longer disturbs it.** Showing another
+  project in the window while a program was being debugged cleared the program's
+  breakpoints, Run to Cursor could remove a breakpoint of the other project, and Restart
+  (also a Docker restart) looked for the interpreter or the container in the project now
+  shown. The session now stays with the project it was started in.
+- **launch.json: `${env:NAME}` ignores the case of the name on Windows**, like Windows
+  does: `${env:Path}` was empty.
+- **Docker in WSL projects: the compose files are chosen as inside WSL.** A `COMPOSE_FILE`
+  set in Windows was applied to a project inside WSL, and a list in its `.env` was split on
+  `;`; now only the project's `.env` counts there, split on `:` (as the docker CLI in the
+  distribution does).
+- **Debugger: Restart keeps the debug panes open** (they were hidden by the end of the old
+  session and not shown again).
+- **Debugger: a new session shows the current source of container libraries**; it reused
+  the read-only tab of an earlier session, which could show older code.
+- **Breakpoints move with files and folders renamed in the file tree, and go away with
+  deleted ones**, also for files without an open tab (before, only open tabs took their
+  breakpoints along).
+- **MicroPython: overlapping connects no longer open the port twice**, and **Disconnect**
+  during an automatic reconnect attempt now ends up disconnected (the board used to be
+  connected again right after).
+- **MicroPython: connecting to a port given as a Windows device path** (`\\.\COM10`) no
+  longer gets stuck in "connecting".
+- **MicroPython: an interrupted upload or sync no longer leaves half a file on the board.**
+  A file is written under a temporary name and replaces the old one only when complete; a
+  cancelled transfer leaves the old file as it was.
+- **MicroPython: a file opened for editing on the board is saved back only to that board.**
+  After a restart, saving such a tab uploaded it to whatever board was on the same port;
+  the board's `machine.unique_id()` is now checked as well.
+- **Docker error messages name the compose command** ("docker compose up failed: …"
+  instead of "docker compose -f failed: …").
 - **A file name with `İ` (Turkish dotted capital I) no longer breaks fuzzy matching.**
   One such file in the project made Goto Anything, the command palette, the completion
   filter and symbol search fail with an error.
@@ -329,6 +371,35 @@ minor versions may still change settings, commands and the plugin API.
   lands; `"cc ${file}"` and `"cc \"${file}\""` both still work; a value cmd.exe cannot
   carry, one with a double quote or a line break, stops the start with a message — use the
   list form `["cc", "${file}"]`).
+- **File names from a container, a board, a plugin backend or a debug adapter stay inside
+  their folder.** A name such as `\\evil\share\x.py`, `C:x.py` or `con.py` reported by a
+  container (debugger, its copied packages), a MicroPython board (tracebacks) or a plugin
+  backend in Docker could make the editor open a file on another computer — connecting to
+  it with your Windows credentials — or a device, instead of a file in the mounted folder.
+  Such names are now refused. The debugger also no longer opens a network path that a
+  debug adapter reports for a stack frame unless it is inside the project or the
+  configuration's folders (a line in the Debug Console instead).
+- **MicroPython: "edit on device" refuses board files named like Windows devices**
+  (`nul`, `con.py`, `com3`, …): their local copy would have opened the device instead of a
+  file.
+- **C/C++ debugging no longer looks for lldb-dap's Python DLL in `C:\Python3XY`.** Any
+  user of the computer can create that folder, so a DLL placed there would have run inside
+  the debugger as you. A Python installed there can still be used through
+  `debug.lldb_python_dir`.
+- **Debugger hover no longer runs selected code.** Resting the mouse on a selection while
+  the program was paused evaluated the selected text, so a selected call such as
+  `items.pop()` or `os.remove(path)` ran in the program. Now only names, attributes and
+  simple indexes (`rows[0].name`, `d["key"]`) are evaluated on hover.
+- **Docker debugging keeps debugpy off the network with `network_mode: host`.** Such a
+  container shares your computer's network, so debugpy listening on `0.0.0.0` inside was
+  reachable from other computers (and debugpy runs any code it is sent). The generated
+  commands now listen on `127.0.0.1` there, and a configuration whose own command listens
+  on all interfaces is refused with a message. A compose file that publishes the debug
+  port on a non-loopback address (`192.168.…`) now gets the same warning as one publishing
+  it on all interfaces.
+- **Docker: a compose service name is never passed where docker reads options.** A
+  launch.json `"docker"` block or a compose file naming a service like `--privileged` could
+  have slipped an option onto a docker command line; such names are now refused.
 - **Markdown preview: a link could start a program.** Clicking a link that looked like a
   folder link in a Markdown preview (e.g. in a cloned repository's README) could run a
   program instead. Now only real folders open in the file manager (anything else opens in

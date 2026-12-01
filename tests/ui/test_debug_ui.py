@@ -42,7 +42,9 @@ print("wynik", x)
 
 
 # ------------------------------------------------------------------------------- helpers
-def _project(frame: Any, tmp_path: Path, files: dict[str, str], name: str = "proj") -> Path:
+def _project(
+    frame: Any, tmp_path: Path, files: dict[str, str], name: str = "proj", *, switch: bool = False
+) -> Path:
     root = tmp_path / name
     for rel, text in files.items():
         p = root / rel
@@ -51,7 +53,10 @@ def _project(frame: Any, tmp_path: Path, files: dict[str, str], name: str = "pro
     cfg = root / ".untitled" / "project.json"
     cfg.parent.mkdir(parents=True, exist_ok=True)
     cfg.write_text(json.dumps({"python": sys.executable}), encoding="utf-8")
-    frame.workspace.load(root)
+    if switch:  # keeps the project shown so far (warm), as the UI does
+        frame.workspace.switch(root)
+    else:
+        frame.workspace.load(root)
     wait_project(frame)
     return frame.project_root
 
@@ -207,6 +212,22 @@ def test_breakpoints_and_watches_survive_a_restart(u3k, tmp_path: Path) -> None:
     assert pump(lambda: gutter.markers_on(v2, 2) == {gutter.CONDITIONAL}, timeout=2)
 
 
+def test_breakpoints_follow_renames_and_deletes_in_the_file_tree(u3k, tmp_path: Path) -> None:
+    """Review: only open tabs carried their breakpoints along (BreakpointStore.remove_path
+    had no caller)."""
+    root = _project(u3k, tmp_path, {"pkg/a.py": GREET, "other.py": GREET})
+    view = _open(u3k, root / "other.py")
+    _margin_click(view, 1)
+    u3k.debug.store.add(str(root / "pkg" / "a.py"), 2)  # a file without a tab
+    u3k.debug.files_renamed(root / "pkg", root / "lib")
+    assert {Path(b.path).relative_to(root) for b in u3k.debug.store.all()} == {
+        Path("other.py"),
+        Path("lib") / "a.py",
+    }
+    u3k.debug.files_deleted(root / "lib")
+    assert [Path(b.path).name for b in u3k.debug.store.all()] == ["other.py"]
+
+
 def test_keys_f11_is_full_screen_without_a_session(u3k) -> None:
     r = KeyResolver(u3k.app.keymap)
 
@@ -339,6 +360,8 @@ def test_fake_session_panes_paging_and_set_value(u3k, tmp_path: Path) -> None:
     sid = dbg.sid
     assert u3k.run_command("debug.restart")
     assert pump(lambda: dbg.sid != sid and dbg.stopped, timeout=TIMEOUT)
+    # a restart keeps the panes (they used to be hidden by the old session's end)
+    assert u3k.panes.is_shown("debug_stack") and u3k.panes.is_shown("debug_console")
     stack_dock = u3k.panes.pane("debug_stack").dock_direction
     assert u3k.run_command("debug.stop")
     assert pump(lambda: dbg.sstate == "terminated", timeout=TIMEOUT)
@@ -350,6 +373,48 @@ def test_fake_session_panes_paging_and_set_value(u3k, tmp_path: Path) -> None:
     assert u3k.panes.pane("debug_stack").dock_direction == stack_dock
     assert "ended" in u3k.status.GetStatusText(u3k.ext.status.index("debug"))
     assert dbg.store.all()[0].verified is False  # session state cleared
+
+
+def test_session_keeps_its_project_when_another_is_shown(u3k, tmp_path: Path) -> None:
+    """Review D-10: switching the shown project during a session neither clears the
+    session's breakpoints nor lets its run-to-cursor breakpoint remove the other project's
+    breakpoint with the same id; the manager follows the shown project after the end."""
+    prog = "".join(f"line{i}\n" for i in range(20))
+    root_b = _project(u3k, tmp_path, {"prog.py": prog}, name="b")
+    view_b = _open(u3k, root_b / "prog.py")
+    _margin_click(view_b, 1)
+    _margin_click(view_b, 2)  # ids 1 and 2 in B's store
+    root_a = _project(u3k, tmp_path, {"prog.py": prog}, name="a", switch=True)
+    view_a = _open(u3k, root_a / "prog.py")
+    _margin_click(view_a, 4)  # id 1 in A's store
+    dbg = u3k.debug
+    log = tmp_path / "fake.jsonl"
+    dbg._launch(_fake_config(tmp_path, log=str(log)), None)
+    assert pump(lambda: dbg.stopped, timeout=TIMEOUT)
+    store_a = dbg.store
+    dbg.run_to_line(view_a, 9)  # a temporary breakpoint: id 2 in A's store
+    u3k.workspace.switch(root_b)
+    wait_project(u3k)
+    assert u3k.project_root == root_b
+    assert pump(lambda: dbg.stopped and dbg.exec_mark == ("fake.py", 9), timeout=TIMEOUT)
+    assert [b.line for b in dbg.store.all()] == [1, 2]  # B's breakpoints untouched
+    assert [b.line for b in store_a.all()] == [4]  # the temporary one left A's store
+    assert dbg._sroot == root_a
+
+    def cleared_a() -> bool:  # an empty list sent for A's file
+        for raw in log.read_text(encoding="utf-8").splitlines():
+            msg = json.loads(raw)
+            if msg.get("command") == "setBreakpoints":
+                args = msg["arguments"]
+                if Path(args["source"]["path"]) == root_a / "prog.py" and not args["breakpoints"]:
+                    return True
+        return False
+
+    assert not cleared_a()
+    assert u3k.run_command("debug.stop")
+    assert pump(lambda: dbg.sstate == "terminated", timeout=TIMEOUT)
+    assert dbg._spd is None and dbg._sroot is None
+    assert [b.line for b in dbg.store.all()] == [1, 2]
 
 
 def _iter(tree: wx.TreeCtrl, item: wx.TreeItemId | None = None) -> list[wx.TreeItemId]:

@@ -351,9 +351,11 @@ class DebugManager:
             sid = next(self._ids)
             if resolved.build:
                 await self._build(sid, resolved)
+                self._check_open(config)
             prepared = await asyncio.to_thread(
                 adapter.prepare, resolved, self._settings, self._project
             )
+            self._check_open(config)
             session = DebugSession(
                 sid,
                 resolved,
@@ -376,6 +378,12 @@ class DebugManager:
             log.info("debug session %s (%s): %s", sid, config.name, note)
         await session.start()
         return sid
+
+    def _check_open(self, config: LaunchConfig) -> None:
+        """The window closed (:meth:`shutdown`) while a start was on its way (a long
+        ``"build"``, finding the interpreter): start nothing without a UI."""
+        if self._closed:
+            raise LaunchError("the window was closed", config=config.name)
 
     async def _build(self, sid: int, config: LaunchConfig) -> None:
         """Run the configuration's ``"build"`` command (``build.py``); raise
@@ -425,6 +433,8 @@ class DebugManager:
         return await self._start(config, variables)
 
     async def _shutdown(self) -> None:
+        for stop in list(self._build_stops):  # a start still building: stop it (_check_open)
+            stop.set()
         live = self._live()
         if not live:
             return

@@ -147,6 +147,9 @@ class DeviceSession:
         self.info: DeviceInfo | None = None
 
         self._lock = threading.Lock()
+        # connect / disconnect one at a time (a reconnect attempt and a click must not open
+        # the port twice, nor a disconnect slip in while a connect is half done)
+        self._conn_lock = asyncio.Lock()
         self._ops: queue.Queue[_Op] = queue.Queue()
         self._input: collections.deque[bytes] = collections.deque()
         self._thread: threading.Thread | None = None
@@ -234,7 +237,12 @@ class DeviceSession:
     async def connect(self) -> DeviceInfo | None:
         """Open the port and start the device thread; probe the board when
         ``interrupt_on_connect``. Raises :class:`PortError` / :class:`DeviceTimeout`
-        (not a MicroPython board / wrong port). Connected already → the current info."""
+        (not a MicroPython board / wrong port). Connected already → the current info; a
+        connect already under way is waited for (one port, one device thread)."""
+        async with self._conn_lock:
+            return await self._connect()
+
+    async def _connect(self) -> DeviceInfo | None:
         if self.connected:
             return self.info
         self._loop = asyncio.get_running_loop()
@@ -260,14 +268,18 @@ class DeviceSession:
             try:
                 await self._submit("connect", self._op_connect_probe)
             except BaseException:
-                await self.disconnect()
+                await self._disconnect()
                 raise
         self._set_state("connected", info=self.info)
         return self.info
 
     async def disconnect(self) -> None:
         """Stop the running operation (Ctrl+C), leave the board in its friendly REPL and
-        close the port. Idempotent."""
+        close the port. Idempotent; waits for a connect under way first."""
+        async with self._conn_lock:
+            await self._disconnect()
+
+    async def _disconnect(self) -> None:
         thread = self._thread
         if thread is None:
             return
@@ -375,7 +387,11 @@ class DeviceSession:
             raise
         except (OperationCancelled, DeviceTimeout, ProtocolError) as e:
             error = e
-            self._recover()
+            try:
+                self._recover()
+            except DeviceDisconnected as lost:  # the link died while recovering
+                self._fail_disconnected(op, lost)
+                raise
         except BaseException as e:
             error = e
         repl.cancel = None
@@ -405,7 +421,9 @@ class DeviceSession:
         op.fut.set_exception(error)
 
     def _recover(self) -> None:
-        """After a cancelled / timed-out operation: interrupt and re-enter the raw REPL."""
+        """After a cancelled / timed-out operation: interrupt and re-enter the raw REPL
+        (bounded: :meth:`RawRepl.enter` gives up on a board that keeps printing). Raises
+        :class:`DeviceDisconnected` when the link is gone."""
         repl = self._repl
         assert repl is not None
         repl.cancel = None

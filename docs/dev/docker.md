@@ -62,7 +62,11 @@ Shared by the pane, debugging and the language-server work; extend it additively
 - **Paths** — `ContainerMapper.for_service(service, place)`: editor path ↔ container path
   from the bind mounts, composed with the WSL `PathMapper` (UNC → Linux → container);
   identity for Windows / Linux / macOS (`/Users/…` bind sources). `to_container`,
-  `to_editor`, `path_mappings()` (debugpy).
+  `to_editor`, `path_mappings()` (debugpy). `to_editor`, like every container → editor
+  join (`docker_packages.local_path`, `plugin_backend.BackendPaths.to_local`,
+  `mpy_paths.DevicePathMapper.to_local`), goes through `core.paths.safe_join`: a name that
+  Windows reads as another place (`\\evil\share\x.py`, `C:x`, `con.py`) or a `..` gives
+  `None` instead of a path outside the mount.
 - **project.json** — `project_docker(raw)` → `ProjectDocker(service, compose_files,
   profiles, test_command, project_directory, env_files, project_name)` (paths as written;
   `PROJECT_DOCKER_KEYS` lists the keys for the template and the docs);
@@ -218,7 +222,8 @@ sees it. `connect.port` is the **host** port; `docker.port` debugpy's port in th
    - `"service"`: `override_path(cache_root(), root, svc)` ← `override_text(...)`;
      `docker compose -f <base files> -f <override> up -d <svc>`. **Base files**:
      `DockerCli.compose_files` or `core.docker.default_compose_files(root)` — an own `-f`
-     turns compose's discovery off, so `COMPOSE_FILE` (env / `.env`) or `compose.yaml` +
+     turns compose's discovery off, so `COMPOSE_FILE` (env / `.env`; for a WSL project
+     only its `.env`, split on `:`) or `compose.yaml` +
      `compose.override.yaml` are passed explicitly. In WSL the override path is handed over
      as `/mnt/<drive>/…` (`DockerPlace.host_mapper.to_target`).
    - `"run"`: `compose run -d --name u3k-debug-<project>-<svc>-<token> --label … -p
@@ -291,8 +296,20 @@ POSIX exactly.
 ### Security
 
 The debug port is published as `127.0.0.1:<port>:<port>` only (override and one-off `-p`).
-A compose file that publishes the debug port on all interfaces is used as is, with a
-warning (`plan_port`). debugpy = remote code execution for whoever reaches the port.
+A compose file that publishes the debug port on all interfaces or on a non-loopback
+address is used as is, with a warning (`plan_port`). debugpy = remote code execution for
+whoever reaches the port. `network_mode: host` (`ComposeService.network_mode`,
+`host_network`): nothing can be published and `0.0.0.0` inside is every interface of the
+computer, so `listen_host` gives `127.0.0.1` for the generated commands (`template_command`,
+`wrap_command(host=…)`), `plan_port` connects to the container port itself, the one-off
+run attaches to the container port too, and `DockerDebugRunner.start` refuses a command
+whose `--listen` is not loopback (`exposed_listen`).
+Service names land where docker parses options (`up -d <service>`, `exec -T <service>`,
+`restart`, `run`); docker has no `--end-of-options`, so names are validated instead:
+`core.docker.valid_service_name` (compose's `[a-zA-Z0-9][a-zA-Z0-9_.-]*`) —
+`parse_compose_config` skips other names, `spec_from_extra` rejects them, and
+`DockerDebugRunner.restart_service` / `restore` and `sitepackages.discover` refuse them
+before calling docker.
 
 ### Tests
 

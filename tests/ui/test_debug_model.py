@@ -13,6 +13,7 @@ from untitled3000.ui.debug.model import (
     chunks,
     frame_label,
     hover_expression,
+    hoverable_selection,
     launch_error_text,
     lines_to_drop,
     one_line,
@@ -158,3 +159,39 @@ def test_breakpoint_icon_has_the_letter_b_cut_out() -> None:
     stem_x = int((1 - 0.27) / 2 * size)  # x = -0.27 in the unit square: the B's stem
     assert alpha(stem_x, size // 2) == 0  # cut out → the background shows the letter
     assert alpha(size - 4, size // 2) > 0  # filled right of the bowls
+
+
+def test_hover_evaluates_only_names_attributes_and_simple_indexes() -> None:
+    """Review B-8: a selected call must not run in the debuggee because the mouse rested on
+    it."""
+    for ok in (
+        "x",
+        "self.items",
+        "self.items[0]",
+        "rows[-1].name",
+        'd["key"]',
+        "d['k'][i]",
+        "p->next->value",
+        "zażółć",
+        " total ",
+    ):
+        assert hoverable_selection(ok), ok
+    for bad in (
+        "os.remove(path)",
+        "q.pop()",
+        "a + b",
+        "x = 1",
+        "items[len(x)]",
+        "d[k()]",
+        'd["a\\"]',
+        "import os",
+        "lambda: 0",
+        "not x",
+        "",
+        "for",
+        "x;y",
+        "a.b if c else d",
+        "f'{x}'",
+        "[x]",
+    ):
+        assert not hoverable_selection(bad), bad

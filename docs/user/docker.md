@@ -256,6 +256,11 @@ Service* — restarts the service with the new code and attaches again.
   (`python -m debugpy --listen 0.0.0.0:5678 manage.py runserver 0.0.0.0:8000 --noreload`)
   and publishes the debug port **on 127.0.0.1 only** — never on all network interfaces:
   whoever reaches the debug port can run any code in the container;
+  a service with `network_mode: host` shares your computer's network, so there debugpy
+  listens on `127.0.0.1:5678` instead (nothing is published; a configuration whose own
+  command listens on `0.0.0.0` is refused with a message). A compose file that publishes
+  the debug port on all interfaces or on another computer-visible address (`192.168.…`)
+  gets a warning in the Debug Console;
 - starts it with `docker compose -f <your compose files> -f <override> up -d <service>`;
 - waits until debugpy listens inside the container (the first start may build the image),
   then attaches.

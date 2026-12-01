@@ -27,6 +27,7 @@ HASH_BATCH = 32  # files hashed per exec
 type Progress = Callable[[int, int], None]  # (done bytes, total bytes)
 
 _OS = "try:\n import os as _u3k_os\nexcept ImportError:\n import uos as _u3k_os\n"
+PART_SUFFIX = ".u3k-part"  # an upload in progress (renamed over the target when complete)
 
 PROBE = (
     "import sys as _u3k_sys\n"
@@ -47,18 +48,25 @@ except Exception:
   _u3k_h=1
  except Exception:
   _u3k_h=0
+try:
+ import machine as _u3k_m
+ _u3k_id=''.join('%02x'%_u3k_b for _u3k_b in _u3k_m.unique_id())
+except Exception:
+ _u3k_id=''
 _u3k_i=_u3k_sys.implementation
-print(repr((_u3k_i.name,tuple(_u3k_i.version),getattr(_u3k_i,'_machine',''),_u3k_sys.platform,_u3k_sys.version,_u3k_u,_u3k_h,getattr(_u3k_i,'_mpy',None))))
+print(repr((_u3k_i.name,tuple(_u3k_i.version),getattr(_u3k_i,'_machine',''),_u3k_sys.platform,_u3k_sys.version,_u3k_u,_u3k_h,getattr(_u3k_i,'_mpy',None),_u3k_id)))
 """
 )
 
 
 def probe(repl: RawRepl) -> DeviceInfo:
-    """``sys.implementation``, ``os.uname()`` and whether ``hashlib.sha256`` exists."""
+    """``sys.implementation``, ``os.uname()``, whether ``hashlib.sha256`` exists and
+    ``machine.unique_id()`` (hex; "" without one)."""
     out = repl.exec(PROBE, context="probe")
-    name, version, machine, platform, sys_version, uname, has_hash, mpy = ast.literal_eval(
+    name, version, machine, platform, sys_version, uname, has_hash, mpy, *rest = ast.literal_eval(
         out.decode("utf-8", "replace").strip()
     )
+    uid = rest[0] if rest and isinstance(rest[0], str) else ""
     v = tuple(int(x) for x in list(version)[:3] if isinstance(x, int))
     v3 = (*v, 0, 0, 0)[:3]
     un = tuple(uname) if uname else ("", "", "", "", "")
@@ -74,6 +82,7 @@ def probe(repl: RawRepl) -> DeviceInfo:
         uname_version=str(un[3]),
         has_hashlib=bool(has_hash),
         mpy=mpy if isinstance(mpy, int) else None,
+        unique_id=uid,
     )
 
 
@@ -216,11 +225,13 @@ def write_file(
     progress: Progress | None = None,
     cancel_check: Callable[[], None] | None = None,
 ) -> None:
-    """Upload ``data`` to ``path`` (overwrites). Cancellation closes the file (it stays
-    partially written)."""
+    """Upload ``data`` to ``path`` (overwrites). The data goes to ``<path>`` +
+    :data:`PART_SUFFIX` first and replaces ``path`` only when complete: a cancelled or
+    broken upload leaves the old file as it was (the partial copy is removed)."""
     p = mpy_paths.normpath(path)
+    part = p + PART_SUFFIX
     total = len(data)
-    repl.exec(f"_u3k_fh=open({p!r},'wb')\n_u3k_w=_u3k_fh.write", context=f"write {p}")
+    repl.exec(f"_u3k_fh=open({part!r},'wb')\n_u3k_w=_u3k_fh.write", context=f"write {p}")
     try:
         done = 0
         if progress is not None:
@@ -234,17 +245,27 @@ def write_file(
             if progress is not None:
                 progress(done, total)
     except Exception:
-        _close_quietly(repl)
+        _close_quietly(repl, part)
         raise
-    repl.exec("_u3k_fh.close()\ndel _u3k_fh,_u3k_w", context=f"write {p}")
+    # FAT's rename does not replace an existing file; littlefs' does
+    repl.exec(
+        f"_u3k_fh.close()\ndel _u3k_fh,_u3k_w\n{_OS}"
+        f"try:\n _u3k_os.rename({part!r},{p!r})\nexcept OSError:\n"
+        f" _u3k_os.remove({p!r})\n _u3k_os.rename({part!r},{p!r})",
+        context=f"write {p}",
+    )
 
 
-def _close_quietly(repl: RawRepl) -> None:
-    """After a failed / cancelled upload: interrupt, re-enter the raw REPL, close the file."""
+def _close_quietly(repl: RawRepl, part: str) -> None:
+    """After a failed / cancelled upload: interrupt, re-enter the raw REPL, close and remove
+    the partial copy (the target file is untouched)."""
     saved, repl.cancel = repl.cancel, None
     try:
         repl.enter()
-        repl.exec("try:\n _u3k_fh.close()\nexcept Exception:\n pass")
+        repl.exec(
+            f"try:\n _u3k_fh.close()\nexcept Exception:\n pass\n{_OS}"
+            f"try:\n _u3k_os.remove({part!r})\nexcept OSError:\n pass"
+        )
     except Exception:
         pass
     finally:

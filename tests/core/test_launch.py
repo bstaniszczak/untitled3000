@@ -251,3 +251,18 @@ def test_cpp_project_defaults_and_starter(tmp_path: Path) -> None:
     plain.mkdir()
     assert default_configs(plain)[0].name == "Python: Current File"
     assert "lldb-dap" not in starter_text(plain)
+
+
+def test_env_variables_ignore_case_on_windows() -> None:
+    """Review: ``${env:Path}`` was empty on Windows (os.environ's keys are upper case)."""
+    from untitled3000.core.launch import env_value
+
+    env = {"PATH": r"C:\bin", "Home": "x"}
+    assert env_value(env, "Path", case_insensitive=True) == r"C:\bin"
+    assert env_value(env, "HOME", case_insensitive=True) == "x"
+    assert env_value(env, "Path", case_insensitive=False) == ""
+    assert env_value(env, "PATH", case_insensitive=False) == r"C:\bin"
+    assert env_value(env, "missing", case_insensitive=True) == ""
+    variables = LaunchVariables(env=env)
+    expect = r"C:\bin" if os.name == "nt" else ""
+    assert substitute("${env:Path}", variables) == expect

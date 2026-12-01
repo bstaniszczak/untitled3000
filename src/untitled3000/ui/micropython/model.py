@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.jsonstore import atomic_write_json, load_json
-from untitled3000.core.paths import path_key
+from untitled3000.core.paths import path_key, windows_safe
 
 if TYPE_CHECKING:
     from untitled3000.core.mpy_sync import SyncPlan
@@ -187,30 +187,46 @@ _QUIET_OPS = frozenset({"ls", "stat", "probe", "exec", "eval", "hash", "connect"
 
 # ------------------------------------------------------------------- edit on device
 
-_BAD_NAME = re.compile(r'[<>:"\\|?*\x00-\x1f]')
-
 
 def port_slug(port: str) -> str:
     """A folder name for a port: ``COM5`` → ``COM5``, ``fake:demo`` → ``fake_demo``."""
     return re.sub(r"[^A-Za-z0-9._-]+", "_", port).strip("_.") or "board"
 
 
+def board_key(port: str, unique_id: str = "") -> str:
+    """The edit-on-device cache folder of a board: the port, plus the board's
+    ``machine.unique_id()`` when it has one — another board on the same port after a
+    restart must not receive a tab saved for the first one."""
+    slug = port_slug(port)
+    uid = re.sub(r"[^0-9a-f]+", "", unique_id.lower())[:32]
+    return f"{slug}-{uid}" if uid else slug
+
+
+def same_board(key: str, port: str, unique_id: str = "") -> bool:
+    """An edit-on-device copy under ``key`` belongs to the board connected on ``port``
+    (with ``unique_id``). A copy made without an id matches by port only when the
+    connected board has no id either."""
+    return key == board_key(port, unique_id)
+
+
 def cache_path(root: Path, port: str, device_path: str) -> Path:
-    """Local copy of board file ``device_path`` for editing: ``<root>/<port>/<path>``.
-    Raises ValueError for board names Windows cannot store."""
+    r"""Local copy of board file ``device_path`` for editing: ``<root>/<port>/<path>``.
+    Raises ValueError for board names Windows cannot store (on every system, so a copy
+    behaves the same everywhere): ``<>:"\|?*``, trailing dots / spaces and device names
+    such as ``nul``, ``con.py``, ``com3`` (opening one would open the device)."""
     from untitled3000.core.mpy_paths import normpath
 
     parts = [p for p in normpath(device_path).split("/") if p]
     if not parts:
         raise ValueError("not a file: /")
     for p in parts:
-        if _BAD_NAME.search(p) or p in (".", "..") or p.endswith((" ", ".")):
+        if p in (".", "..") or not windows_safe(p):
             raise ValueError(f"cannot store {device_path!r} as a local file (name {p!r})")
     return root.joinpath(port_slug(port), *parts)
 
 
 def cache_device_path(root: Path, local: str | os.PathLike[str]) -> tuple[str, str] | None:
-    """``(port_slug, device_path)`` when ``local`` is an edit-on-device copy, else None."""
+    """``(board key, device_path)`` when ``local`` is an edit-on-device copy, else None."""
     try:
         rel = os.path.relpath(os.path.abspath(local), os.path.abspath(root))
     except ValueError:  # another drive
