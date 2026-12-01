@@ -97,7 +97,8 @@ Where the work lives:
 
 - `core/fileops.py` — pure / blocking helpers: name validation (Windows rules), path
   remapping for renamed folders, create / rename without overwriting, `count_tree`,
-  `has_recycle_bin` (via `classify_path`), Send2Trash / permanent delete, readable errors.
+  `has_recycle_bin` (`classify_path`, then `platform.drive_type` of the drive: only
+  `local` fixed disks), Send2Trash / permanent delete, readable errors.
 - `ui/file_ops.py` (`frame.file_ops`) — orchestration: runs the disk work on the async
   runtime, then moves open buffers (watcher, LSP `attach` re-opens the new URI, git,
   breakpoints via `debug.saved`), the file index, the tree and git status along.
@@ -110,7 +111,9 @@ Where the work lives:
 
 Send2Trash on a UNC path (`\\localhost\c$\…` tested on Windows 11) returns success but the
 file is **gone, not in the Recycle Bin** — hence the remote-path branch with a second,
-explicit permanent-delete confirmation.
+explicit permanent-delete confirmation. Removable drives (USB sticks, memory cards) have no
+Recycle Bin either, and drives whose kind is unknown are treated the same way; Linux / macOS
+trash on removable media works (`.Trash-<uid>`), there only network file systems ask.
 
 ## Checklist for a new command
 

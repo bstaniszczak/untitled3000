@@ -9,9 +9,10 @@ Pure functions, no I/O except :func:`file_hash`:
   (e.g. our own save).
 * Content-hash tie-breaker: on file systems with coarse mtime (FAT/exFAT: 2 s, some SMB
   servers) a rewrite of the same size within the same tick is invisible to ``mtime + size``.
-  :func:`mtime_ambiguous` tells when the known snapshot is too fresh to trust; then compare
-  :func:`content_hash` of the loaded bytes with :func:`file_hash` of the disk file and pass both
-  to :func:`decide`.
+  :func:`mtime_ambiguous` tells when the known snapshot is too fresh to trust; the loader
+  then keeps :func:`content_hash` of the loaded bytes (``LoadedText.digest``) and the editor,
+  once the tick is over, compares it with :func:`file_hash` of the disk file, passing both to
+  :func:`decide` (``MainFrame._recheck_fresh_load``).
 * :class:`LineMap` / :func:`map_line` — map line numbers of the old text to the new text with
   :mod:`difflib` so carets, selections, the first visible line and folds stay on the "same"
   line after a reload.
@@ -26,9 +27,19 @@ from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 
+from untitled3000.core.textfile import COARSE_MTIME_NS, content_hash, mtime_ambiguous
 from untitled3000.core.watch import Changed, Created, Deleted, WatchEvent
 
-COARSE_MTIME_NS = 2_000_000_000  # FAT/exFAT write-time resolution
+__all__ = [
+    "COARSE_MTIME_NS",
+    "LineMap",
+    "ReloadAction",
+    "content_hash",
+    "decide",
+    "file_hash",
+    "map_line",
+    "mtime_ambiguous",
+]
 
 
 class ReloadAction(StrEnum):
@@ -64,22 +75,6 @@ def decide(
     if not changed:
         return ReloadAction.NONE
     return ReloadAction.CONFLICT if dirty else ReloadAction.RELOAD
-
-
-def mtime_ambiguous(
-    mtime_ns: int, observed_at_ns: int, *, granularity_ns: int = COARSE_MTIME_NS
-) -> bool:
-    """True if a snapshot taken at ``observed_at_ns`` (``time.time_ns()``) of a file with
-    ``mtime_ns`` could miss a later same-size write that keeps the same mtime tick.
-
-    That is the case when the file was modified within ``granularity_ns`` before the snapshot
-    (or the clocks disagree and the mtime lies in the future).
-    """
-    return observed_at_ns - mtime_ns < granularity_ns
-
-
-def content_hash(data: bytes) -> bytes:
-    return hashlib.blake2b(data, digest_size=16).digest()
 
 
 def file_hash(path: Path, *, chunk: int = 1 << 20) -> bytes:

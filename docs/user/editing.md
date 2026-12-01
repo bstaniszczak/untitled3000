@@ -118,6 +118,14 @@ Auto-indent keeps the previous indentation; in Python it indents after `:` and d
   Endings…**). New lines always use the file's line ending.
 - Saving fails with a clear message if the text contains characters the encoding can't store
   (e.g. an emoji in cp1250) — the file on disk is untouched.
+- **Bytes that are not valid in the file's encoding** (a cp1250 file read as UTF-8, or a
+  wrong choice in *Reopen with Encoding*) show as **�**. The tab says *(decoding
+  errors)*, the encoding field in the status bar gets a **⚠** and a status message names an
+  encoding that reads the file without errors, if one is known (click it to reopen). In
+  **Reopen with Encoding…** those encodings say *reads without errors*. Saving such a tab
+  asks first: **Save Anyway** (the � characters are written and the original bytes
+  are gone), **Reopen with Encoding…** or **Cancel** (the default). After a save, or a
+  reopen that decodes cleanly, the marks disappear.
 
 ## Markdown preview
 

@@ -159,7 +159,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `file.open` | File: Open… | `Ctrl+O` | `path`: str | None = `None` | window | Open a file (dialog if no path is given). |
 | `file.reopen_as_text` | File: Reopen as Text |  |  | window | Open a file that a plugin shows as a preview only (a waveform, a model …) in the text editor instead, in the same tab position. Opening the file again later shows the preview again. |
 | `file.reopen_closed` | File: Reopen Closed File | `Ctrl+Shift+T` |  | window | Reopen the most recently closed file. |
-| `file.reopen_with_encoding` | File: Reopen with Encoding… |  | `encoding`: str | None = `None` | window | Reload the file from disk decoded with a chosen encoding. |
+| `file.reopen_with_encoding` | File: Reopen with Encoding… |  | `encoding`: str | None = `None` | window | Reload the file from disk decoded with a chosen encoding. After a load with decoding errors, the encodings that read the file without errors are marked. |
 | `file.save` | File: Save | `Ctrl+S` |  | window | Save the active file (Save As for untitled files). |
 | `file.save_all` | File: Save All | `Ctrl+Alt+S` |  | window | Save every modified file. |
 | `file.save_as` | File: Save As… | `Ctrl+Shift+S` |  | window | Save the active file under a new name. |
@@ -382,7 +382,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
-| `sidebar.delete` | Sidebar: Delete… | `Delete` | `path`: str | None = `None` | window | Delete a file or folder (in the tree: Delete) after a confirmation: to the Recycle Bin on local disks; WSL / network locations have none, so they ask again before deleting permanently. Open unmodified tabs close; modified ones ask (Save As / Close / Keep). |
+| `sidebar.delete` | Sidebar: Delete… | `Delete` | `path`: str | None = `None` | window | Delete a file or folder (in the tree: Delete) after a confirmation: to the Recycle Bin on local fixed disks; WSL / network locations and removable drives (USB sticks, memory cards) have none, so they ask again before deleting permanently. Open unmodified tabs close; modified ones ask (Save As / Close / Keep). |
 | `sidebar.find_in_folder` | Sidebar: Find in Folder… |  | `path`: str | None = `None` | window | Open Find in Files searching only this folder (on a file: its folder). |
 | `sidebar.focus` | View: Focus Files Pane |  |  | window | Show the Files pane and move keyboard focus to the file tree. |
 | `sidebar.new_file` | Sidebar: New File… |  | `path`: str | None = `None` | window | Create a file in the folder (on a file: next to it). The name is typed in the file tree (a dialog when the folder isn't shown there); the new file opens. |

@@ -85,8 +85,9 @@ def rename(ctx: CommandContext, path: str | None = None) -> None:
 @commands.command("sidebar.delete", title="Sidebar: Delete…", is_enabled=_can_change)
 def delete(ctx: CommandContext, path: str | None = None) -> None:
     """Delete a file or folder (in the tree: Delete) after a confirmation: to the Recycle Bin
-    on local disks; WSL / network locations have none, so they ask again before deleting
-    permanently. Open unmodified tabs close; modified ones ask (Save As / Close / Keep)."""
+    on local fixed disks; WSL / network locations and removable drives (USB sticks, memory
+    cards) have none, so they ask again before deleting permanently. Open unmodified tabs
+    close; modified ones ask (Save As / Close / Keep)."""
     t = target(ctx, path)
     if t is not None:
         ctx.window.file_ops.delete(*t)
