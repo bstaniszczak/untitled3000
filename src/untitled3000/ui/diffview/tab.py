@@ -30,7 +30,9 @@ from untitled3000.ui.diffview.controller import DiffController, MenuItem, StyleR
 
 if TYPE_CHECKING:
     from untitled3000.core.theme import Theme
+    from untitled3000.ui.diffview.review import ReviewController
     from untitled3000.ui.diffview.sources import DiffSource
+    from untitled3000.ui.forge.hub import ForgeState
     from untitled3000.ui.git.hub import RepoState
     from untitled3000.ui.main_frame import MainFrame
 
@@ -71,6 +73,14 @@ class DiffTab(wx.Panel):
         sizer.Add(self.page, 1, wx.EXPAND)
         self.SetSizer(sizer)
         self.controller = DiffController(source, self._send, self)
+        #: the review side of a pull / merge request's file (``review.py``), else None
+        self.review: ReviewController | None = None
+        if source.kind == "pr":
+            from untitled3000.ui.diffview.review_host import attach_review
+
+            self.review = attach_review(self)
+            if self.review is not None:
+                self.app.forge.listeners.append(self._on_forge)
         self.app.git.listeners.append(self._on_repo)
         self._theme = frame.ext.on_theme(self._on_theme)
         self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
@@ -89,6 +99,8 @@ class DiffTab(wx.Panel):
         self.controller.close()
         if self._on_repo in self.app.git.listeners:
             self.app.git.listeners.remove(self._on_repo)
+        if self._on_forge in self.app.forge.listeners:
+            self.app.forge.listeners.remove(self._on_forge)
         self._theme.dispose()
 
     # -- page ---------------------------------------------------------------------------------
@@ -131,6 +143,13 @@ class DiffTab(wx.Panel):
         self._version = st.version
         if self.controller.source.live:
             self.controller.schedule_refresh()
+
+    def _on_forge(self, fs: ForgeState) -> None:
+        """The forge state of this repository reloaded: the review threads again (a pull
+        / merge request's head moving is noted in the status bar)."""
+        if not self or self.review is None or fs.git_state is not self.state or fs.loading:
+            return
+        self.review.forge_reloaded(fs.last_load)
 
     def file_saved(self, path: Path) -> None:
         own = self.controller.source.worktree_path()

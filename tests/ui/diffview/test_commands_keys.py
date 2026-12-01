@@ -24,6 +24,8 @@ COMMANDS = {
     "diff.refresh",
     "diff.compare_with_branch",
     "diff.show_commit_file",
+    "diff.comment_selection",
+    "diff.toggle_viewed",
 }
 
 
