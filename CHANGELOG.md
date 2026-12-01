@@ -50,6 +50,11 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- **Convert to Upper / Lower Case** with thousands of selections no longer freezes the
+  window: placing the selections again was quadratic (5000 selections: 2.3 s, now 4 ms).
+- **Ctrl+D** (add the next occurrence) in a big file searches forward from the last
+  selection instead of listing every occurrence first (5 MB file: 170 ms per press, now
+  well under 1 ms for the search).
 - The Outline of a Markdown file no longer renders the whole document (with code
   highlighting) after every pause in typing just to find its headings (400 code blocks:
   125 ms, now 27 ms).

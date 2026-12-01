@@ -235,7 +235,6 @@ def _convert_case(v: EditorView, fn: Callable[[str], str]) -> None:
         if start == end:
             start, end = v.WordStartPosition(start, True), v.WordEndPosition(start, True)
         ranges.append((start, end, a <= c))
-    new_ranges: list[tuple[int, int, bool]] = []
     # replace from the end so earlier positions stay valid; then shift for earlier edits
     order = sorted(range(len(ranges)), key=lambda i: ranges[i][0], reverse=True)
     deltas: dict[int, int] = {}
@@ -247,10 +246,12 @@ def _convert_case(v: EditorView, fn: Callable[[str], str]) -> None:
             v.SetTargetRange(start, end)
             v.ReplaceTarget(new)
         deltas[i] = len(new.encode()) - (end - start)
-    for i, (start, end, forward) in enumerate(ranges):
-        shift = sum(d for j, d in deltas.items() if ranges[j][0] < start)
-        new_ranges.append((start + shift, end + shift + deltas[i], forward))
-    v.set_selections([(s, e) if f else (e, s) for s, e, f in new_ranges], 0)
+    moved = selection.shift_after_edits(
+        [(s, e) for s, e, _ in ranges], [deltas[i] for i in range(len(ranges))]
+    )
+    v.set_selections(
+        [(s, e) if f else (e, s) for (s, e), (_, _, f) in zip(moved, ranges, strict=True)], 0
+    )
 
 
 @commands.command("editor.upper_case", title="Edit: Convert to Upper Case", kind="text")
