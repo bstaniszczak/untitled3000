@@ -130,8 +130,8 @@ def decode_store(data: bytes | None) -> dict[str, Any]:
     """The items of a store file; ``{}`` for a missing (None), unreadable or foreign file."""
     if not data:
         return {}
-    try:
-        obj = json.loads(data.decode("utf-8-sig"))
+    try:  # surrogatepass: a lone surrogate a plugin stored (written the same way)
+        obj = json.loads(data.decode("utf-8-sig", "surrogatepass"))
     except UnicodeDecodeError, ValueError:
         return {}
     items = obj.get("items") if isinstance(obj, dict) else None

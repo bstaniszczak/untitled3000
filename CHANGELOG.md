@@ -193,6 +193,10 @@ minor versions may still change settings, commands and the plugin API.
 - `sys.exit()` in a plugin's command, callback, provider, save participant or background
   task no longer ends the editor (or its background work); it is reported in the Plugins
   log like any other error.
+- Plugin storage (`ctx.storage`): a stored text with a lone surrogate character no longer
+  makes the whole store read as empty (and set aside as corrupt) at the next start, and a
+  write that failed (disk full) is retried at the next change or when the editor exits
+  instead of being taken for written.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends
