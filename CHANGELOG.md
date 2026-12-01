@@ -208,6 +208,9 @@ minor versions may still change settings, commands and the plugin API.
   A file's folder watch and a watch of that same folder's entries (used by plugins) shared
   one system watch, and closing either silenced the other: an open file stopped being
   reloaded, or a plugin's folder watch went quiet 10 s after the last file there closed.
+- **A `keymap.jsonc` that is not UTF-8 or cannot be read no longer stops the editor from
+  starting.** It is reported as a keymap error, like a syntax error in the file, and the
+  default key bindings stay.
 
 ## [0.5.0] - 2026-12-01
 
