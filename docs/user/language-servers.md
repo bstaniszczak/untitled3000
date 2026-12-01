@@ -49,6 +49,16 @@ editor's context menu). A plugin that fails or is slow is skipped quietly — se
 *Plugins: Show Log*. Answers that arrive after you moved the caret or the mouse, or
 typed, are not shown.
 
+**Plugins add completions** — e.g. the table and column names of the database an SQL
+client is connected to. They appear in the same completion list as the language server's
+(one list, filtered and sorted as you type; the plugin's name is shown under the
+documentation), when you start typing a word, on **Ctrl+Space** and after the characters
+the plugin chose (such as `.` after a table name) — also in files without a language
+server. A plugin that answers slowly does not hold the list up: its items join it when
+they come, and a question still open is dropped when you leave the word, switch tabs or
+press Esc. `lsp.auto_complete: false` keeps them, like the server's, to Ctrl+Space and
+trigger characters.
+
 **Plugins report problems too** — a linter, a database that rejected a query: their
 problems look and behave like the language server's (squiggles, the gutter dot, the hover
 tip, F8 / Shift+F8, the Problems pane with the plugin's name as the source, the counts in

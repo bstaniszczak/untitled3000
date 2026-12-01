@@ -141,6 +141,10 @@ menu=None) -> StatusField` (1.1.0, [status bar fields](#status-bar-fields-api-11
 `definition_provider(fn, *, syntaxes=None, globs=None, timeout=2.0) -> Disposable` (1.2.0,
 [hover and definition providers](#hover-and-definition-providers-api-120); values
 `Hover(markdown, region=None)`, `Location(path, line, column=0, title=None)`),
+`completion_provider(fn, *, syntaxes=None, globs=None, trigger_characters=(),
+timeout=1.0) -> Disposable` (1.3.0, [completion providers](#completion-providers-api-130);
+values `CompletionItem(label, kind="text", detail=None, documentation=None,
+insert_text=None, replace=None, sort_text=None, filter_text=None)`),
 `web_pane(pane_id, *, title=None, entry=None, placement=None) -> WebSurface`
 (1.2.0, [web views](#web-views-api-120)),
 `preview_provider(provider_id, *, title, entry="web/index.html", syntaxes=None, globs=None,
@@ -222,7 +226,8 @@ project_root)` (1.1.0), `Environment(kind, ready, python, bin_dir, site_packages
 `"up"` / `"down"` / `"next"` / `"previous"`), `Event.pos`; 1.3.0: `Diagnostic`,
 `DiagnosticCollection`, `DiagnosticSeverity` (`"error"` / `"warning"` / `"info"` /
 `"hint"`), `MarginMarker`, `MarginIcon`, `MARGIN_ICONS`, `RegionMarker`, `RegionStyle`
-(`"band"` / `"box"` / `"separator"`).
+(`"band"` / `"box"` / `"separator"`), `CompletionItem`, `CompletionKind`,
+`COMPLETION_KINDS`, `CompletionProvider`.
 
 ### Rules worth knowing
 
@@ -566,6 +571,92 @@ def activate(ctx: api.PluginContext) -> None:
 - **Mouse watching costs nothing** in tabs no hover provider applies to: the editor
   decides per tab when you register or dispose of a provider and when a tab's file or
   syntax changes.
+
+### Completion providers (API 1.3.0)
+
+`ctx.completion_provider` puts your words into the editor's **completion list** — the
+same popup as the language server's, one list filtered and sorted as the user types — also
+in files without a language server. The provider is asked when the user starts a word
+(with `lsp.auto_complete` on), on *LSP: Show Completions* (Ctrl+Space) and after one of
+your `trigger_characters`. An SQL client offering the table names of the connected
+database, and the columns after `table.`, from its backend:
+
+```python
+import re
+from untitled3000 import api
+
+TABLE_DOT = re.compile(r"(\w+)\.\w*$")
+
+
+def activate(ctx: api.PluginContext) -> None:
+    backend = ctx.backend("main")
+
+    def complete(view: api.View, pos: int):
+        line = view.line_region(view.line_of(pos))
+        before = view.substr(api.Region(line.begin, pos))  # GUI thread: read what you need
+        m = TABLE_DOT.search(before)
+
+        async def ask():                                    # the editor's asyncio loop
+            if m:                                           # users.| → its columns
+                cols = await backend.request("columns", {"table": m.group(1)})
+                return [api.CompletionItem(c["name"], "field", detail=c["type"]) for c in cols]
+            tables = await backend.request("tables")
+            return [
+                api.CompletionItem(
+                    t["name"],
+                    "class",
+                    detail="view" if t["is_view"] else "table",
+                    documentation=f"`{t['schema']}.{t['name']}` — **{t['rows']}** rows",
+                )
+                for t in tables
+            ]
+
+        return ask()
+
+    ctx.completion_provider(complete, syntaxes=["sql"], trigger_characters=["."], timeout=2.0)
+```
+
+- **`fn(view, pos)`** — `pos` is the caret's character offset. Return a list of
+  `api.CompletionItem` (or None / `[]`: nothing here), or an **awaitable** of it. Keep
+  the synchronous part cheap — it runs on the GUI thread whenever the user starts a word
+  (a call over 50 ms is noted in the Plugins log); a coroutine runs on the editor's
+  asyncio loop, where awaiting your `Backend.request` is fine but no other API call is.
+- **`CompletionItem(label, kind="text", detail=None, documentation=None,
+  insert_text=None, replace=None, sort_text=None, filter_text=None)`** (frozen) —
+  `kind` picks the badge the language server's items use (`api.COMPLETION_KINDS`:
+  `"keyword"`, `"function"`, `"method"`, `"field"`, `"variable"`, `"class"`, `"module"`,
+  `"property"`, `"value"`, `"snippet"`, `"file"`, … the protocol's kinds); `detail` is
+  shown right of the label, `documentation` (Markdown, shown as plain text) in the box
+  below the list, followed by `— <your plugin's title>`. `insert_text` defaults to the
+  label; with `kind="snippet"` it is snippet syntax (`count(${1:column})`: the
+  placeholder is selected after inserting). `filter_text` is what the typed text is
+  matched against (default: the label).
+- **What is replaced** — the identifier characters before the caret (letters, digits,
+  `_`), unless `replace` gives a `Region` (character offsets) on the caret's line that
+  contains the caret: then that whole region, also the part after the caret — e.g.
+  `Region(start_of_quote, end_of_word)` for `"my ta|ble"`. The typed text is matched from
+  the region's start. A region elsewhere is ignored (the word is replaced; noted in the
+  Plugins log once).
+- **Which files** — `syntaxes` / `globs` as for hover providers.
+- **Triggers** — `trigger_characters` are single characters (`["."]`, `[" "]` …); after
+  one only the providers that declared it (and the language server, if it did) are asked.
+  Typing on filters the list without asking again; the list (and any question still open)
+  ends when the caret leaves the word — another line, before the word's start, a
+  character that is neither a word character nor a trigger — another tab or Esc.
+- **How the lists merge** — the language server's items and every provider's (in
+  plugin-name order) form one list; a plugin item with the label and inserted text of an
+  item before it is left out. It is ranked by how well each item matches the typed text,
+  then by `sort_text` (default: the label) — compared with the language server's sort
+  texts, so your items interleave with its; give `sort_text="0…"` to come first among
+  equal matches. Nothing typed yet (after a trigger character, or Ctrl+Space): sort text
+  alone.
+- **Slow, failing, stale** — the list shows what has arrived and takes later answers as
+  they come; nothing waits on the GUI thread. A provider that raises, returns something
+  else than a list of `CompletionItem` or exceeds `timeout` (seconds, default 1) is
+  skipped for that request — noted in the Plugins log **once** per kind of trouble (it is
+  asked as the user types), never in the status bar. When the list ends before your
+  coroutine finished, the coroutine is cancelled (a backend request with it) and its
+  answer dropped. At most 5000 items of one answer are used.
 
 ### Web views (API 1.2.0)
 
