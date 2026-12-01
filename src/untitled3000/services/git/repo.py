@@ -90,11 +90,9 @@ class RepoLocation(NamedTuple):
 async def discover(path: PathArg, runner: GitRunner) -> RepoLocation | None:
     """Where the repository containing ``path`` (a file or directory, need not exist) lives;
     None outside a repository or in a bare one / inside ``.git``."""
-    p = Path(os.path.abspath(os.fspath(path)))
-    while not p.is_dir():
-        if p.parent == p:
-            return None
-        p = p.parent
+    p = await asyncio.to_thread(_existing_dir, path)  # a dead share must not block the loop
+    if p is None:
+        return None
     try:
         out = await runner.run(
             [
@@ -113,6 +111,16 @@ async def discover(path: PathArg, runner: GitRunner) -> RepoLocation | None:
         return None
     root, git_dir, common = (_output_path(out, line) for line in lines[:3])
     return RepoLocation(root, git_dir, common)
+
+
+def _existing_dir(path: PathArg) -> Path | None:
+    """``path`` or its nearest existing parent folder (blocking)."""
+    p = Path(os.path.abspath(os.fspath(path)))
+    while not p.is_dir():
+        if p.parent == p:
+            return None
+        p = p.parent
+    return p
 
 
 def _output_path(out: GitOutput, path: str) -> Path:
