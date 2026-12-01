@@ -33,6 +33,41 @@ def test_package_version_matches_pyproject() -> None:
     assert untitled3000.__version__ == _versions().project_version()
 
 
+def test_version_read_directly_matches_importlib_metadata() -> None:
+    """The quick dist-info read (review W-30) finds what ``importlib.metadata`` finds."""
+    from importlib.metadata import version
+
+    assert untitled3000._installed_version() == version("untitled3000")  # pyright: ignore[reportPrivateUsage]
+
+
+def test_version_reads_the_first_dist_info_on_the_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = tmp_path / "a", tmp_path / "b"
+    for d, v in ((first, "9.8.7"), (second, "1.0.0")):
+        info = d / f"untitled3000-{v}.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(
+            f"Metadata-Version: 2.4\nName: untitled3000\nVersion: {v}\n\nVersion: body\n",
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(sys, "path", [str(tmp_path / "missing"), str(first), str(second)])
+    assert untitled3000._installed_version() == "9.8.7"  # pyright: ignore[reportPrivateUsage]
+
+
+def test_version_falls_back_to_importlib_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = tmp_path / "untitled3000-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Name: untitled3000\n", encoding="utf-8")  # no Version
+    monkeypatch.setattr(sys, "path", [str(tmp_path)])
+    monkeypatch.setattr(untitled3000, "_metadata_version", lambda: "from-metadata")
+    assert untitled3000._installed_version() == "from-metadata"  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(sys, "path", [])
+    assert untitled3000._installed_version() == "from-metadata"  # pyright: ignore[reportPrivateUsage]
+
+
 @pytest.mark.parametrize(
     ("semver", "windows", "debian", "mac"),
     [
