@@ -8,6 +8,7 @@ import contextlib
 import difflib
 import functools
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -53,6 +54,8 @@ from untitled3000.core.textfile import (
     encoding_title,
     read_text_file,
     read_text_file_as,
+    with_bom,
+    write_bytes_file,
     write_text_file,
 )
 from untitled3000.core.textpos import Pos
@@ -124,6 +127,15 @@ def _stat_only(path: Path) -> LoadedText:
     """A preview-only file (Plugin API 1.3.0): its disk state, no text (worker thread)."""
     st = path.stat()
     return LoadedText("", TextFormat(), False, st.st_mtime_ns, st.st_size)
+
+
+def _write_payload(
+    target: Path, payload: str | bytes, fmt: TextFormat, *, atomic: bool
+) -> os.stat_result:
+    """Write a save's content: bytes as they are, text encoded with ``fmt``."""
+    if isinstance(payload, bytes):
+        return write_bytes_file(target, payload, atomic=atomic)
+    return write_text_file(target, payload, fmt, atomic=atomic)
 
 
 class MainFrame(wx.Frame):
@@ -704,6 +716,7 @@ class MainFrame(wx.Frame):
             fallback_encoding=str(settings.get("files.fallback_encoding", "system")),
             default_eol=str(settings.get("files.default_eol", "\n")),
             max_size=max_size,
+            defer_text=True,  # _add_view -> EditorView.load takes loaded.raw
         )
         if not text:
             reader = functools.partial(_stat_only, path)
@@ -1510,9 +1523,12 @@ class MainFrame(wx.Frame):
                     busy.future.result(timeout=WRITE_WAIT_S)
             busy.stale, busy.queued = True, None
             del self._writes[bid]
-        text = view.get_text()
-        snapshot = view.change_counter
         fmt = view.buffer.fmt
+        # UTF-8 goes out as Scintilla holds it: no str and no second encode (W-31)
+        payload: str | bytes = (
+            with_bom(view.GetTextRaw(), fmt) if fmt.encoding == "utf-8" else view.get_text()
+        )
+        snapshot = view.change_counter
         atomic = bool(self.app.settings.get("files.atomic_save", True))
         watcher = self.app.watcher
         old_path = view.buffer.path
@@ -1585,7 +1601,7 @@ class MainFrame(wx.Frame):
 
         if sync:
             try:
-                st = write_text_file(target, text, fmt, atomic=atomic)
+                st = _write_payload(target, payload, fmt, atomic=atomic)
             except (OSError, UnicodeEncodeError) as e:
                 failed(e)
                 return False
@@ -1594,7 +1610,7 @@ class MainFrame(wx.Frame):
 
         async def write() -> Any:
             return await asyncio.get_running_loop().run_in_executor(
-                None, functools.partial(write_text_file, target, text, fmt, atomic=atomic)
+                None, functools.partial(_write_payload, target, payload, fmt, atomic=atomic)
             )
 
         self._writes[bid] = slot

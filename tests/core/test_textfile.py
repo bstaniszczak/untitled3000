@@ -302,3 +302,59 @@ def test_encoding_titles() -> None:
     assert encoding_title("cp1250") == "Windows-1250 (Central European)"
     assert encoding_title("latin-1") == "ISO-8859-1 (Latin-1)"
     assert encoding_title("utf-16-le") == "UTF-16 LE"
+
+
+# -- defer_text: UTF-8 stays bytes for SetTextRaw (review W-31) ---------------------------------
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"plain\nascii\n",
+        "zażółć gęślą\r\njaźń\r\n".encode(),
+        codecs.BOM_UTF8 + b"bom\nline\r\n",
+        b"",
+        b"no eol",
+        b"mixed\r\nand\nlf\rcr",
+    ],
+)
+def test_defer_text_matches_the_decoded_read(tmp_path: Path, data: bytes) -> None:
+    p = tmp_path / "f.txt"
+    p.write_bytes(data)
+    full = textfile.read_text_file(p)
+    lazy = textfile.read_text_file(p, defer_text=True)
+    assert lazy.raw is not None and lazy.text == ""
+    assert lazy.raw.decode() == full.text
+    assert (lazy.fmt, lazy.mixed_eol, lazy.lossy, lazy.size) == (
+        full.fmt,
+        full.mixed_eol,
+        full.lossy,
+        full.size,
+    )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "zażółć".encode("cp1250"),  # not UTF-8: decoded the usual way
+        "x".encode("utf-16"),  # BOM of another encoding
+        b"ok \xff\xfe broken",  # lossy
+    ],
+)
+def test_defer_text_falls_back_to_decoding(tmp_path: Path, data: bytes) -> None:
+    p = tmp_path / "f.txt"
+    p.write_bytes(data)
+    full = textfile.read_text_file(p, fallback_encoding="cp1250")
+    lazy = textfile.read_text_file(p, fallback_encoding="cp1250", defer_text=True)
+    assert lazy.raw is None
+    assert lazy == full
+
+
+def test_detect_eol_on_bytes_agrees_with_str() -> None:
+    for s in ("a\r\nb\r\n", "a\nb\r\nc\n", "a\rb", "none", "", "\r\n\r\n\n"):
+        assert textfile.detect_eol(s.encode(), "\n") == textfile.detect_eol(s, "\n")
+
+
+def test_with_bom_prefixes_only_for_a_bom_format() -> None:
+    assert textfile.with_bom(b"x", textfile.TextFormat("utf-8", True, "\n")) == b"\xef\xbb\xbfx"
+    assert textfile.with_bom(b"x", textfile.TextFormat("utf-8", False, "\n")) == b"x"
+    fmt = textfile.TextFormat("utf-8", True, "\n")
+    assert textfile.with_bom("é".encode(), fmt) == textfile.encode_text("é", fmt)

@@ -520,14 +520,13 @@ class SessionStore:
             data = path.read_bytes()
         except OSError:
             return None
-        digest = hashlib.blake2b(
-            text.encode("utf-8", errors="surrogatepass"), digest_size=16
-        ).digest()
+        raw = text.encode("utf-8", errors="surrogatepass")  # once: it can be tens of MB
+        digest = hashlib.blake2b(raw, digest_size=16).digest()
         snap = JournalSnapshot.loads(data, digest.hex())
         if snap is None:
             log.warning("ignoring undo history %s (corrupt or for another text)", path.name)
             return None
-        return snap.limited(len(text.encode("utf-8", errors="surrogatepass")))
+        return snap.limited(len(raw))
 
     def adopt_legacy_keys(self, roots: Iterable[str | os.PathLike[str]]) -> list[str]:
         r"""Rename session folders saved under a project spelling that :func:`session_key`

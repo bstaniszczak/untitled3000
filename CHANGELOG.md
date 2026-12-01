@@ -50,6 +50,11 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- **Opening and saving big UTF-8 files** copies them less: a valid UTF-8 file is checked
+  in 1 MB steps and handed to the editor as the bytes that were read (no Python string and
+  no UTF-16 detour), and saving a UTF-8 tab writes the editor's bytes as they are instead
+  of building a string and encoding it again (a 109 MB file: 298 MB peak in the reading
+  thread, now 218 MB, and the window's thread no longer converts the text twice).
 - **Pull / merge requests**: a refresh no longer asks the host for the changed files again
   while the head commit is the same, and the threads of one file read it from git and
   compare it with the working copy once instead of once per thread (20 threads: 20 `git

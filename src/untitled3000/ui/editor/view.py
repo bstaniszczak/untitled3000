@@ -367,7 +367,10 @@ class EditorView(stc.StyledTextCtrl):
         self.buffer.suggested_encodings = loaded.suggested
         self.SetEOLMode(_EOL_MODES[loaded.fmt.eol])
         with self._journal_off():  # no need to copy the whole text into the journal
-            self.SetText(loaded.text)
+            if loaded.raw is not None:  # UTF-8 as read: no str, no UTF-16 detour
+                self.SetTextRaw(loaded.raw)  # pyright: ignore[reportArgumentType]
+            else:
+                self.SetText(loaded.text)
         self.EmptyUndoBuffer()
         self.SetSavePoint()
         self.GotoPos(0)
