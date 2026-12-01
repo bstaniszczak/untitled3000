@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
@@ -92,6 +93,7 @@ DEFAULT_MIME = "application/octet-stream"
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
 _LABEL_BAD = re.compile(r"[^a-z0-9-]+")
+_PLAIN_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _PANE_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
@@ -153,10 +155,27 @@ def uri_path(uri: str) -> str:
 
 
 def host_label(plugin: str) -> str:
-    """A DNS label for a plugin name (its pages' host): lower case letters, digits and
-    ``-`` (``sql_client`` → ``sql-client``), at most 63 characters, never empty."""
-    label = _LABEL_BAD.sub("-", plugin.lower().replace("_", "-")).strip("-")
-    return label[:63].strip("-") or "plugin"
+    """A DNS label for a plugin name (its pages' host, so its origin): lower case letters,
+    digits and ``-``, at most 63 characters, never empty — and a different one for every
+    name, so no plugin shares another's ``localStorage`` / IndexedDB.
+
+    A plugin name (``[a-z][a-z0-9_]*``) of at most 63 characters that does not end with
+    ``_`` (and has no ``--`` where IDNA reserves it) maps by ``_`` → ``-``
+    (``sql_client`` → ``sql-client``); such labels always start with a letter. Anything
+    else — ``abc_`` (which would otherwise meet ``abc``), a 64-character name, a name that
+    is not a plugin name — gets ``0`` + 16 hex digits of its SHA-256 + ``-`` + a readable
+    rest: starting with a digit, it can never meet a label of the first kind."""
+    label = plugin.replace("_", "-")
+    if (
+        _PLAIN_NAME.match(plugin)
+        and not plugin.endswith("_")
+        and len(label) <= 63
+        and label[2:4] != "--"
+    ):
+        return label
+    digest = hashlib.sha256(plugin.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    rest = _LABEL_BAD.sub("-", plugin.lower().replace("_", "-")).strip("-")
+    return f"0{digest}-{rest}"[:63].strip("-")
 
 
 def page_origin(engine: Engine, scheme: str, label: str) -> str:
@@ -204,20 +223,32 @@ def build_csp(origin: str, *, wasm: bool = False) -> str:
     )
 
 
-_HEAD = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
-_HTML = re.compile(r"<html\b[^>]*>", re.IGNORECASE)
-_DOCTYPE = re.compile(r"\s*<!doctype\b[^>]*>", re.IGNORECASE)
+# what may come before the document's head: comments, a doctype, processing instructions
+_PROLOGUE = re.compile(r"\s*(?:<!--.*?-->|<!doctype\b[^>]*>|<\?[^>]*>)", re.IGNORECASE | re.DOTALL)
+_HTML = re.compile(r"\s*<html\b[^>]*>", re.IGNORECASE)
+_HEAD = re.compile(r"\s*<head\b[^>]*>", re.IGNORECASE)
+
+
+def _skip_prologue(html: str, pos: int) -> int:
+    while (m := _PROLOGUE.match(html, pos)) is not None:
+        pos = m.end()
+    return pos
 
 
 def inject_head(html: str, snippet: str) -> str:
-    """``html`` with ``snippet`` as the very first thing in ``<head>`` (after ``<html>`` or
-    the doctype when there is no ``<head>``, else at the start) — before any of the page's
-    own scripts, so the CSP and the bridge apply to all of them."""
-    for pattern in (_HEAD, _HTML, _DOCTYPE):
-        m = pattern.search(html)
-        if m is not None and (pattern is not _DOCTYPE or m.start() == 0):
-            return html[: m.end()] + snippet + html[m.end() :]
-    return snippet + html
+    """``html`` with ``snippet`` as the very first thing of the document's ``<head>`` —
+    before any of the page's own scripts, so the CSP and the bridge apply to all of them.
+
+    Read as the HTML parser does: after a BOM, comments, a doctype and ``<html>``, either
+    ``<head>`` comes next (the snippet goes right after it) or the head is implied (the
+    snippet goes right there; a later ``<head>`` is then ignored by the parser). A
+    ``<head>`` inside a comment, a script or after body content is never the one."""
+    pos = _skip_prologue(html, 1 if html.startswith("\ufeff") else 0)
+    if (m := _HTML.match(html, pos)) is not None:
+        pos = _skip_prologue(html, m.end())
+    if (m := _HEAD.match(html, pos)) is not None:
+        pos = m.end()
+    return html[:pos] + snippet + html[pos:]
 
 
 def head_snippet(csp: str, script_url: str) -> str:

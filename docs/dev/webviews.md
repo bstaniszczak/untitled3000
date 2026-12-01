@@ -81,7 +81,10 @@ scheme, created with the web view in two steps (`WebView.New(backend)`,
   CORS-enabled; `platform.webview.register_secure_scheme` does (`webkit_security_manager_*`)
   so modules, `fetch` and workers behave as on the other engines.
 - Each plugin gets its own host (`core.webview.host_label`: `sql_client` → `sql-client`),
-  so its pages cannot read another plugin's files, `localStorage` or IndexedDB.
+  so its pages cannot read another plugin's files, `localStorage` or IndexedDB. The label
+  is different for every name: `abc_` or a 64-character name (which a plain `_` → `-` would
+  give the same label as `abc` / its 63-character prefix) get `0` + a SHA-256 prefix — a
+  label starting with a digit, which no plain name produces.
 
 `AssetSite.respond(uri)` → `(bytes, content type)` or None (the engine answers with an
 error; WebView2 shows status 500):
@@ -98,8 +101,10 @@ error; WebView2 shows status 500):
    `text/javascript` (module scripts need a JavaScript type), `application/wasm`, fonts,
    images, `model/gltf-binary` … unknown: `application/octet-stream`.
 5. HTML: `inject_head` puts `<meta http-equiv="Content-Security-Policy">` and
-   `<script src="/__u3k/u3k.js">` first into `<head>` (else after `<html>` / the doctype),
-   before any of the page's scripts.
+   `<script src="/__u3k/u3k.js">` first into the document's `<head>` as the parser sees it —
+   after a BOM, comments, the doctype and `<html>`, right after a `<head>` that comes next,
+   else right there (the head is implied) — before any of the page's scripts. A `<head>` in
+   a comment, a script or after other content is never taken for it.
 
 The handler runs on the GUI thread (all three engines call it there) and reads files
 synchronously — fine for a plugin's own files; a several-MB wasm module costs a few
@@ -215,10 +220,16 @@ hand-back; None in dialogs).
   (the owner logs "messages dropped" once).
 - `send(json_text)` / `apply_theme(json_text)` queue until the page's `ready` (the newest
   1000); `reload()` loads the page again (boot data read anew) and drops the queue.
-- Navigation stays on the plugin's origin; `http(s)` / `mailto` links open in the system
-  browser, anything else is refused. New windows likewise. Browser accelerator keys (F5,
-  Ctrl+F, Ctrl+P) are off; the context menu and developer tools only with
-  `plugins.web_dev_tools`.
+- Navigation stays on the plugin's origin. A web link (`http(s)` / `mailto`) the user
+  clicks opens in the system browser: the bridge (`u3k.js`, capture phase) gives such a link
+  `target="_blank"`, so the engine reports a new window with the user's gesture
+  (`GetNavigationAction() == WEBVIEW_NAV_ACTION_USER`). Navigation away and `window.open`
+  from script without a click, and any other scheme, are refused (logged).
+- `key` messages count only while the page has the keyboard (`has_focus(FindFocus())`, and
+  only on Windows — elsewhere the window's key hook sees the keys): a page in the background
+  cannot type editor shortcuts.
+- Browser accelerator keys (F5, Ctrl+F, Ctrl+P) are off; the context menu and developer
+  tools only with `plugins.web_dev_tools`.
 
 ## Plugin surfaces (`ui/plugins/web.py`)
 

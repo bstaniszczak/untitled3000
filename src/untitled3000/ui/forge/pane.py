@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any, cast
 
 import wx
 
+from untitled3000.core.external_urls import is_external_url
 from untitled3000.core.theme import Theme
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.forge import LazyModule
@@ -49,9 +51,11 @@ LIST_CACHE_SIZE = 32  # (repository, filter) lists kept for showing at once
 
 
 def _render_markdown(text: str) -> str:
-    from untitled3000.core.markdown.render import render
+    """A description written by anyone who can open a pull request: no raw HTML, no images,
+    links only to the web / e-mail (``RenderOptions(untrusted=True)``)."""
+    from untitled3000.core.markdown.render import RenderOptions, render
 
-    return render(text).html if text.strip() else ""
+    return render(text, options=RenderOptions(untrusted=True)).html if text.strip() else ""
 
 
 async def _together(*aws: Awaitable[Any]) -> list[Any]:
@@ -84,6 +88,8 @@ class ReviewPane(wx.Panel):
         self.comments: list[Comment] = []
         self.files: list[ChangedFile] | None = None  # of ``selected``; None = loading
         self.html = ""  # the details page shown (tests)
+        # the key of this pane's own action links (model.action_href): remote text never has it
+        self.nonce = secrets.token_urlsafe(12).replace("-", "x").replace("_", "y")
         self._body_html = ""  # the selected one's description as HTML
         self.loading_list = False
         self.list_loaded = False  # the list was loaded for the shown repository and filter
@@ -623,6 +629,7 @@ class ReviewPane(wx.Panel):
                 colours=self._colours,
                 current=cur,
                 files=self.files,
+                nonce=self.nonce,
             )
         self.html = page
         self.details.SetPage(page)
@@ -664,12 +671,18 @@ class ReviewPane(wx.Panel):
         b = self.bridge
         fs, cr = self.fs, self.selected
         if not href.startswith("u3k:"):
-            if href:
+            if is_external_url(href):
                 dialogs.open_url(href)
+            elif href:  # a file, a share, another scheme, a footnote anchor: never the shell
+                log.warning("forge: refused link %r", href)
+            return
+        own = f"u3k:{self.nonce}:"
+        if not href.startswith(own):  # not one of this page's own action links
+            log.warning("forge: refused link %r", href)
             return
         if fs is None or cr is None:
             return
-        parts = href.split(":")
+        parts = ["u3k", *href[len(own) :].split(":")]
         try:
             if parts[1] == "general":
                 b.general_comment(fs, cr)

@@ -269,6 +269,21 @@
   root.addEventListener("unhandledrejection", function (e) {
     report("unhandled rejection: " + (e.reason && e.reason.stack ? e.reason.stack : e.reason));
   });
+  // a click on a web link opens a new window: the engine marks it as the user's (the
+  // editor refuses navigation away and windows opened by script without a click)
+  document.addEventListener(
+    "click",
+    function (e) {
+      var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (!a || e.defaultPrevented) return;
+      var url;
+      try { url = new URL(a.getAttribute("href"), document.baseURI); } catch (err) { return; }
+      if (url.origin === location.origin) return;
+      if (/^(https?|mailto):$/.test(url.protocol)) a.setAttribute("target", "_blank");
+      else e.preventDefault();
+    },
+    true
+  );
   root.addEventListener("focus", function () {
     send("focus", { data: true });
   });
