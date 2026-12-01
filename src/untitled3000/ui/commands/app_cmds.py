@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import wx
 
@@ -181,3 +182,92 @@ def open_data_folder(ctx: CommandContext) -> None:
         os.startfile(folder)  # type: ignore[attr-defined]
     else:
         wx.LaunchDefaultApplication(str(folder))
+
+
+# == the u3k shell command =====================================================================
+
+
+def _run_shell_command_job(ctx: CommandContext, *, install: bool) -> None:
+    """Write / remove the launcher off the GUI thread, then report in a message box."""
+    import logging
+
+    from untitled3000 import platform
+    from untitled3000.core import shell_command as sc
+    from untitled3000.core.paths import is_frozen, shell_command_dir
+    from untitled3000.ui import dialogs
+
+    frame = ctx.window
+    app = ctx.app
+    windows = platform.IS_WINDOWS
+    frozen = is_frozen()
+    bin_dir = shell_command_dir()
+    # the installer's {app}\bin (Windows): Setup's own launcher, left to Setup
+    setup_bin = Path(sys.executable).parent / "bin" if windows and frozen else None
+    user_path = platform.user_path()
+    expand = platform.UserPath.expand if windows else (lambda s: s)
+    inherited = platform.inherited_path()
+    target = sc.launch_target(
+        frozen=frozen, executable=sys.executable, environ=dict(os.environ), windows=windows
+    )
+
+    def job() -> sc.ShellCommandResult:
+        if install:
+            return sc.install(
+                target,
+                bin_dir,
+                windows=windows,
+                user_path=user_path,
+                inherited_path=inherited,
+                setup_bin_dir=setup_bin,
+                expand=expand,
+            )
+        return sc.uninstall(
+            bin_dir, windows=windows, user_path=user_path, setup_bin_dir=setup_bin, expand=expand
+        )
+
+    def done(fut: Any) -> None:
+        def show() -> None:
+            try:
+                result: sc.ShellCommandResult = fut.result()
+            except sc.ShellCommandError as e:
+                dialogs.inform(frame if frame else None, str(e), error=True)
+                return
+            except Exception as e:
+                logging.getLogger(__name__).exception("u3k command")
+                dialogs.inform(frame if frame else None, f"Failed: {e}", error=True)
+                return
+            if windows and result.script.parent == bin_dir:
+                # terminals the editor starts from now on find u3k as well
+                env_path = os.environ.get("PATH", "")
+                edit = sc.path_with if install else sc.path_without
+                updated = edit(env_path, str(bin_dir), windows=True, expand=expand)
+                if updated is not None:
+                    os.environ["PATH"] = updated
+            dialogs.inform(frame if frame else None, result.message)
+
+        app.dispatcher.post(show)
+
+    app.runtime.run_blocking(job).add_done_callback(done)
+
+
+@commands.command("app.install_shell_command", title="Application: Install 'u3k' Command in PATH")
+def install_shell_command(ctx: CommandContext) -> None:
+    """Make ``u3k`` available in terminals (PowerShell, cmd, bash, zsh): ``u3k .`` opens the
+    current folder, ``u3k file.py`` a file, in a new editor window. Windows: writes
+    ``u3k.cmd`` into ``%LOCALAPPDATA%\\Untitled3000\\bin`` and adds that folder to your user
+    PATH (nothing to do when Setup's task *Add the u3k command to PATH* already did).
+    Linux / macOS: writes ``~/.local/bin/u3k`` (the AppImage, the app's program, or this
+    Python with ``-m untitled3000`` when run from source) and says so when that folder is
+    not on your PATH. Never replaces a ``u3k`` the editor did not write; running it again
+    updates the launcher (e.g. after the AppImage or the portable folder moved)."""
+    _run_shell_command_job(ctx, install=True)
+
+
+@commands.command(
+    "app.uninstall_shell_command", title="Application: Uninstall 'u3k' Command from PATH"
+)
+def uninstall_shell_command(ctx: CommandContext) -> None:
+    """Remove the ``u3k`` launcher **Application: Install 'u3k' Command in PATH** wrote and,
+    on Windows, its folder from your user PATH — nothing else. The launcher of Setup's task
+    stays (run Setup again without the task, or uninstall the editor)."""
+    _run_shell_command_job(ctx, install=False)

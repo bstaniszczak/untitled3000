@@ -84,6 +84,16 @@ def ask_file_paths(
         return paths, dlg.GetFilterIndex()
 
 
+def inform(parent: wx.Window | None, message: str, *, error: bool = False) -> None:
+    """A message with an OK button (an information or an error icon)."""
+    icon = wx.ICON_ERROR if error else wx.ICON_INFORMATION
+    dlg = wx.MessageDialog(parent, message, TITLE, wx.OK | icon | wx.CENTRE)
+    try:
+        dlg.ShowModal()
+    finally:
+        dlg.Destroy()
+
+
 def confirm(parent: wx.Window | None, message: str, *, action: str) -> bool:
     """Yes/No question with ``action`` on the Yes button; the default button is Cancel."""
     dlg = wx.MessageDialog(

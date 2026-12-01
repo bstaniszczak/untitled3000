@@ -29,3 +29,17 @@ def test_windows_is_a_no_op(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
     env = {"PATH": "x"}
     assert platform.extend_tool_path((str(tmp_path),), env) == []
     assert env == {"PATH": "x"}
+
+
+def test_inherited_path_is_the_path_before_the_tool_dirs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The 'u3k' command asks whether ~/.local/bin is on the terminal's PATH: the folders the
+    editor appended to its own PATH do not count."""
+    monkeypatch.setattr(platform, "IS_WINDOWS", False)
+    monkeypatch.setattr(platform, "_inherited_path", None)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    assert platform.inherited_path() == "/usr/bin"  # before extend_tool_path: the current one
+    platform.extend_tool_path((str(tmp_path),))
+    assert os.environ["PATH"] == os.pathsep.join(["/usr/bin", str(tmp_path)])
+    assert platform.inherited_path() == "/usr/bin"

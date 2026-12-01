@@ -104,11 +104,23 @@ TOOL_DIRS = (
 )
 
 
+_inherited_path: str | None = None
+
+
+def inherited_path() -> str:
+    """``PATH`` as this process got it, before :func:`extend_tool_path` appended anything (the
+    current one if that never ran)."""
+    return os.environ.get("PATH", "") if _inherited_path is None else _inherited_path
+
+
 def extend_tool_path(
     dirs: tuple[str, ...] = TOOL_DIRS, env: dict[str, str] | os._Environ[str] | None = None
 ) -> list[str]:
     """Append the existing :data:`TOOL_DIRS` missing from ``PATH`` (after the user's own
     entries, so their order wins); returns what was added. No-op on Windows."""
+    global _inherited_path
+    if env is None and _inherited_path is None:
+        _inherited_path = os.environ.get("PATH", "")
     if IS_WINDOWS:
         return []
     env = os.environ if env is None else env
@@ -256,6 +268,35 @@ def redirection_guard() -> bool:
         return windows.redirection_guard_enforced()
     except OSError, AttributeError:
         return False
+
+
+class UserPath:
+    r"""The user ``PATH`` new terminals get on Windows: the ``Path`` value of
+    ``HKCU\Environment`` (``core.shell_command.UserPath``). Writing it broadcasts
+    ``WM_SETTINGCHANGE`` so Explorer — and what it starts from then on — sees the change.
+    Blocking (registry, a broadcast of up to a few seconds): call it off the GUI thread."""
+
+    def read(self) -> str:
+        from untitled3000.platform import winenv
+
+        return winenv.read_user_path()
+
+    def write(self, value: str) -> None:
+        from untitled3000.platform import winenv
+
+        winenv.write_user_path(value)
+        winenv.broadcast_environment_change()
+
+    @staticmethod
+    def expand(value: str) -> str:
+        r"""``%USERPROFILE%\…`` → the path, as Windows expands ``REG_EXPAND_SZ`` entries."""
+        return os.path.expandvars(value)
+
+
+def user_path() -> UserPath | None:
+    """The user ``PATH`` store on Windows; None elsewhere (Linux / macOS: the shell's start-up
+    files decide, the editor does not edit them)."""
+    return UserPath() if IS_WINDOWS else None
 
 
 def make_directory_link(target: str | os.PathLike[str], link: str | os.PathLike[str]) -> None:

@@ -33,6 +33,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def command_line_paths(files: list[str]) -> list[Path]:
+    """The files / folders given on the command line as absolute paths, relative ones taken
+    from the current folder (``u3k .`` in a terminal opens the terminal's folder)."""
+    from untitled3000.core.paths import normalize_path
+
+    return [normalize_path(f) for f in files]
+
+
 #: Modules an installed build runs for ``<exe> -m <module>`` (it has no separate Python).
 FROZEN_PYTHON_MODULES = frozenset({"debugpy.adapter"})
 
@@ -47,12 +55,6 @@ def python_module_request(argv: list[str], *, frozen: bool) -> tuple[str, list[s
     if frozen and len(argv) >= 2 and argv[0] == "-m" and argv[1] in FROZEN_PYTHON_MODULES:
         return argv[1], argv[2:]
     return None
-
-
-def absolute_files(files: list[str]) -> list[str]:
-    """Command-line paths made absolute against the start directory (which the editor leaves
-    right after: ``platform.leave_start_directory``)."""
-    return [os.path.abspath(f) for f in files]
 
 
 def _run_python_module(module: str, args: list[str]) -> int:
@@ -125,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # relative paths mean the start directory, which the editor leaves right away: it must
     # never run a program found there (Windows looks in the current directory first)
-    args.files = absolute_files(args.files)
+    args.files = [str(p) for p in command_line_paths(args.files)]
     home_env = os.environ.get("U3K_HOME")
     if home_env and not os.path.isabs(home_env):
         os.environ["U3K_HOME"] = os.path.abspath(home_env)
@@ -225,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     trace.tick(seed=True)  # startup_busy until the first heartbeat (restore runs first)
     # Restore the last workspace (project or scratch session, incl. hot-exit buffers) unless
     # a folder was given on the command line; files given are opened on top of it.
-    paths = [Path(f) for f in args.files]
+    paths = command_line_paths(args.files)
     folders = [p for p in paths if p.is_dir()]
     last = app.state.last_active_project
     from untitled3000.core.paths import classify_path

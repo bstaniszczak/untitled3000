@@ -83,7 +83,9 @@ published at `https://github.com/git-for-windows/git/releases/tag/<tag>`.
 1. Run the setup. It installs **for your user only** (no administrator rights, no UAC
    prompt) into `%LOCALAPPDATA%\Programs\Untitled 3000`.
 2. Options: a desktop icon, and *"Open with Untitled 3000"* in Explorer's right-click menu
-   for any file (both off by default).
+   for any file (both off by default); *Add the "u3k" command to PATH* (on by default) to
+   open files and folders from a terminal with `u3k .`
+   ([From a terminal](getting-started.md#from-a-terminal-u3k)).
 3. Start it from the Start menu (*Untitled 3000*).
 
 Windows SmartScreen may warn that the publisher is unknown (the installer is not signed):
@@ -101,7 +103,9 @@ configuration in `%APPDATA%\Untitled3000` is kept; delete that folder yourself t
 
 **Portable**: `untitled3000-<version>-win-x64-portable.zip` holds the same program as a
 folder — unzip it anywhere and run `untitled3000.exe`. It uses the same configuration folder
-as the installed editor. Updating = replacing the folder.
+as the installed editor. Updating = replacing the folder. For the `u3k` terminal command run
+**Application: Install 'u3k' Command in PATH** from the command palette (again after moving
+the folder).
 
 The Markdown preview and the documentation viewer use the Microsoft Edge WebView2 runtime,
 which Windows 11 (and updated Windows 10) already has.

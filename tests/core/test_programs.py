@@ -112,11 +112,11 @@ def test_command_line_paths_are_made_absolute_before_leaving(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``untitled3000 .`` opens the folder it was typed in, not the neutral one."""
-    from untitled3000.__main__ import absolute_files
+    from untitled3000.__main__ import command_line_paths
 
     monkeypatch.chdir(tmp_path)
-    assert absolute_files([".", "a.txt", str(tmp_path / "b")]) == [
-        str(tmp_path),
-        str(tmp_path / "a.txt"),
-        str(tmp_path / "b"),
+    assert command_line_paths([".", "a.txt", str(tmp_path / "b")]) == [
+        tmp_path,
+        tmp_path / "a.txt",
+        tmp_path / "b",
     ]

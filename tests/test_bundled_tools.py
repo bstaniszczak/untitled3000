@@ -164,9 +164,7 @@ def test_resolution_order_venv_path_bundle(tools: Path, tmp_path: Path, empty_pa
     in_venv = _fake_venv_tool(root, "ruff")
     found = resolve_command(["ruff", "server"], root, search_path=str(on_path.parent))
     assert found is not None and Path(found[0]).parent == on_path.parent
-    found = resolve_command(
-        ["ruff", "server"], root, search_path=str(on_path.parent), trusted=True
-    )
+    found = resolve_command(["ruff", "server"], root, search_path=str(on_path.parent), trusted=True)
     assert found is not None and Path(found[0]).parent == in_venv.parent
 
 
