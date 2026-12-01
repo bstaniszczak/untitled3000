@@ -63,3 +63,30 @@ def test_strip_keeps_length_and_newlines() -> None:
     out = jsonc.strip_jsonc(text)
     assert len(out) == len(text)
     assert out.count("\n") == text.count("\n")
+
+
+def test_one_grammar_for_loads_and_span_parser() -> None:
+    from untitled3000.core import jsonc_edit
+    from untitled3000.core.importers.resources import loads as sublime_loads
+
+    tab = '{"a": "x\ty"}'  # raw tab inside a string: accepted by every reader
+    assert jsonc.loads(tab) == {"a": "x\ty"} == sublime_loads(tab)
+    assert jsonc_edit.parse(tab) is not None
+    for bad in ('{"a": NaN}', "[Infinity]", "[-Infinity]"):
+        with pytest.raises(jsonc.JsoncError):
+            jsonc.loads(bad)
+        with pytest.raises(jsonc.JsoncError):
+            sublime_loads(bad)
+        with pytest.raises(jsonc.JsoncError):
+            jsonc_edit.parse(bad)
+    assert jsonc.loads('{"a": "NaN"}') == {"a": "NaN"}
+    assert jsonc.loads("﻿[1]") == [1]
+
+
+def test_project_exclude_one_reading() -> None:
+    from untitled3000.core.project import ProjectConfig
+    from untitled3000.core.settings import ProjectLayer
+
+    for raw, want in (({"exclude": "x"}, ["x"]), ({"exclude": ["a", 1]}, ["a"]), ({}, [])):
+        assert ProjectConfig(raw).exclude == want
+        assert ProjectLayer(None, None, [], raw).excludes == want  # type: ignore[arg-type]

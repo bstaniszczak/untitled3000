@@ -1,5 +1,10 @@
 """Tolerant JSON reader: ``//`` and ``/* */`` comments and trailing commas.
 
+The grammar of every JSONC reader of the editor (this module, the span parser of
+:mod:`jsonc_edit`, the Sublime importers) is the same: JSON, plus those comments and trailing
+commas, plus raw control characters (tabs) inside strings, a leading byte-order mark ignored;
+``NaN`` / ``Infinity`` are not accepted (they are not JSON and break writing the value back).
+
 Comments are replaced by spaces (newlines kept) and trailing commas by a space, so error
 positions reported by :mod:`json` still match the original text. A trailing comma is one
 that follows an element (``[1,]``, ``{"a": 1,}``); a comma with no element before it
@@ -9,6 +14,7 @@ that follows an element (``[1,]``, ``{"a": 1,}``); a comma with no element befor
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -85,8 +91,21 @@ def _error(msg: str, text: str, pos: int, source: str | None = None) -> JsoncErr
     return JsoncError(msg, line, col, source)
 
 
+class _BadConstant(ValueError):
+    pass
+
+
+def _reject_constant(name: str) -> Any:
+    raise _BadConstant(name)
+
+
+_STRING_OR_CONSTANT = re.compile(r'"(?:[^"\\]|\\.)*"|-?(?:NaN|Infinity)', re.DOTALL)
+
+
 def loads(text: str, *, source: str | None = None) -> Any:
-    if text.startswith("﻿"):
+    """Parse JSONC text (the grammar in the module doc); ``None`` for an empty text.
+    :class:`JsoncError` for anything wrong, whatever the cause."""
+    if text.startswith("\ufeff"):
         text = text[1:]
     try:
         cleaned = strip_jsonc(text)
@@ -96,7 +115,12 @@ def loads(text: str, *, source: str | None = None) -> Any:
     if not cleaned.strip():
         return None
     try:
-        return json.loads(cleaned)
+        return json.loads(cleaned, strict=False, parse_constant=_reject_constant)
+    except _BadConstant as e:
+        pos = next(
+            (m.start() for m in _STRING_OR_CONSTANT.finditer(cleaned) if m.group()[0] != '"'), 0
+        )
+        raise _error(f"{e.args[0]} is not valid JSON", cleaned, pos, source) from None
     except json.JSONDecodeError as e:
         raise JsoncError(e.msg, e.lineno, e.colno, source) from None
     except RecursionError:

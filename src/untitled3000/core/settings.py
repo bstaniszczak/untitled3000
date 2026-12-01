@@ -50,6 +50,7 @@ from typing import Any
 
 from untitled3000.core import jsonc
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.project import exclude_patterns
 from untitled3000.core.settings_scope import split_tree
 
 log = logging.getLogger(__name__)
@@ -486,8 +487,7 @@ class ProjectLayer:
     @property
     def excludes(self) -> list[str]:
         """``exclude`` patterns (names or globs) of the project file."""
-        ex = self.raw.get("exclude", []) if isinstance(self.raw, dict) else []
-        return [str(x) for x in ex] if isinstance(ex, list) else []
+        return exclude_patterns(self.raw.get("exclude") if isinstance(self.raw, dict) else None)
 
 
 def read_project_layer(project_file: Path) -> ProjectLayer:

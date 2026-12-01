@@ -16,8 +16,8 @@ top level — ``("settings",)`` of a ``project.json``, whose dotted keys count l
 a settings file; ``set_member`` creates it when missing.
 
 Inserted lines take the indentation of their siblings. Comments, blank lines and the order
-of everything else are kept byte for byte. The syntax accepted is that of :mod:`jsonc`
-(``//`` and ``/* */`` comments, trailing commas).
+of everything else are kept byte for byte. The syntax accepted is that of
+:mod:`jsonc` (see its module doc).
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ class _Parser:
         t, n = self.text, len(self.text)
         while self.i < n:
             c = t[self.i]
-            if c.isspace() or c == "﻿":
+            if c.isspace() or (c == "\ufeff" and self.i == 0):
                 self.i += 1
             elif t.startswith("//", self.i):
                 j = t.find("\n", self.i)

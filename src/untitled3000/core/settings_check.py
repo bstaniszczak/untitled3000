@@ -759,7 +759,7 @@ def check_settings_text(
     problem (``severity`` error). ``theme_names``: the themes that exist (None = don't check
     ``"theme"``). ``trusted`` False (a project file): its machine settings are reported as
     ignored."""
-    if text.startswith("﻿"):
+    if text.startswith("\ufeff"):
         text = " " + text[1:]  # keep the offsets
     checker = _Checker(text, schema, theme_names=theme_names, default_theme=default_theme)
     try:
