@@ -101,7 +101,11 @@ def has_ranges(ed: stc.StyledTextCtrl, number: int) -> bool:
     length = ed.GetLength()
     if length <= 0:
         return False
-    return ed.IndicatorValueAt(number, 0) != 0 or ed.IndicatorEnd(number, 0) < length
+    if ed.IndicatorValueAt(number, 0) != 0:
+        return True
+    # the end of the run at 0: 0 when the indicator has no ranges at all (Scintilla keeps no
+    # decoration for it), the length when the whole text is one unset run
+    return 0 < ed.IndicatorEnd(number, 0) < length
 
 
 # -- annotations ----------------------------------------------------------------------------
