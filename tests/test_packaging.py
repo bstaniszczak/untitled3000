@@ -11,8 +11,8 @@ from types import ModuleType
 import pytest
 
 import untitled3000
-from untitled3000.__main__ import python_module_request
-from untitled3000.core import paths
+from untitled3000.__main__ import command_line_paths, python_module_request
+from untitled3000.core import paths, shell_command
 from untitled3000.core.launch import LaunchError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -179,3 +179,40 @@ def test_every_source_folder_is_a_regular_package() -> None:
         and not (d / "__init__.py").exists()
     ]
     assert missing == []
+
+
+def test_command_line_paths_are_taken_from_the_current_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``u3k .`` / ``u3k src/x.py`` from a terminal: relative to the terminal's folder."""
+    monkeypatch.chdir(tmp_path)
+    got = command_line_paths([".", "src/x.py", str(tmp_path / "abs.md")])
+    assert got == [tmp_path, tmp_path / "src" / "x.py", tmp_path / "abs.md"]
+    assert all(p.is_absolute() for p in got)
+
+
+def test_installer_u3k_task() -> None:
+    r"""Task "shellcommand" (checked by default): {app}\bin\u3k.cmd + {app}\bin on the user
+    PATH, added / removed in [Code]; an update without the task removes the launcher."""
+    s = _iss_sections()
+    task = next(t for t in s["tasks"] if t.startswith('Name: "shellcommand"'))
+    assert "unchecked" not in task
+    assert "ChangesEnvironment=yes" in s["setup"]
+    assert (
+        r'Source: "u3k.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion; Tasks: shellcommand'
+        in s["files"]
+    )
+    assert r'Type: files; Name: "{app}\bin\u3k.cmd"' in s["installdelete"]
+    code = "\n".join(s["code"])
+    assert r"ExpandConstant('{app}\bin')" in code
+    assert "WizardIsTaskSelected('shellcommand')" in code
+    assert "usPostUninstall" in code and "RemoveFromUserPath" in code
+
+
+def test_installer_u3k_launcher_matches_the_editor() -> None:
+    """packaging/windows/u3k.cmd is shell_command.SETUP_LAUNCHER (regenerate it from there),
+    and it starts the exe the installer installs."""
+    launcher = ISS.parent / "u3k.cmd"
+    text = launcher.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    assert text == shell_command.SETUP_LAUNCHER.replace("\r\n", "\n")
+    assert f'#define AppExe "{shell_command.WINDOWS_EXE}"' in ISS.read_text(encoding="utf-8")

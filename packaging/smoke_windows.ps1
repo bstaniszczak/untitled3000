@@ -33,6 +33,16 @@ $StartMenuLink = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\U
 $UserData = Join-Path $env:APPDATA "Untitled3000"
 $OpenWithKey = "HKCU:\Software\Classes\*\shell\Untitled3000"
 
+function Test-UserPathHas([string]$Folder) {
+    # the "u3k" task: {app}\bin on the user PATH (HKCU\Environment, read unexpanded)
+    $value = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (-not $value) { return $false }
+    foreach ($entry in $value.Split(";")) {
+        if ($entry.Trim().Trim('"').TrimEnd("\") -ieq $Folder.TrimEnd("\")) { return $true }
+    }
+    return $false
+}
+
 $failures = New-Object System.Collections.Generic.List[string]
 function Check([bool]$Condition, [string]$What) {
     if ($Condition) { Write-Host "  ok    $What" -ForegroundColor Green }
@@ -138,6 +148,30 @@ try {
     Check ($setupLog -match "SELFTEST RESULT ok") "self-test started by Setup"
     Test-InstalledApp $Dir $v1
 
+    Write-Host "`n== the u3k command (task on by default)"
+    $u3k = Join-Path $Dir "bin\u3k.cmd"
+    Check (Test-Path $u3k) "bin\u3k.cmd installed"
+    Check (Test-UserPathHas (Join-Path $Dir "bin")) "bin folder on the user PATH"
+    $saved = $env:U3K_HOME
+    $env:U3K_HOME = Join-Path $Work "home-u3k"  # inherited by the editor u3k starts
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Push-Location $Work
+    & $u3k .
+    Pop-Location
+    $returned = $sw.Elapsed.TotalSeconds
+    $env:U3K_HOME = $saved
+    Check ($returned -lt 10) "u3k returns to the shell at once ($([int]$returned) s)"
+    $exe = Join-Path $Dir "untitled3000.exe"
+    $deadline = (Get-Date).AddSeconds(30)
+    $started = $null
+    while (-not $started -and (Get-Date) -lt $deadline) {
+        $started = Get-Process untitled3000 -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+        if (-not $started) { Start-Sleep -Milliseconds 200 }
+    }
+    Check ($null -ne $started) "u3k started the installed editor"
+    $started | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+
     if ($UpgradeSetup) {
         $UpgradeSetup = (Resolve-Path $UpgradeSetup).Path
         $v2 = Get-SetupVersion $UpgradeSetup
@@ -188,6 +222,8 @@ try {
     Check (-not (Test-Path $StartMenuLink)) "Start menu shortcut removed"
     Check (-not (Test-Path -LiteralPath $OpenWithKey)) "context menu entry removed"
     Check (-not (Test-Path (Join-Path $Dir "untitled3000.exe"))) "program files removed"
+    Check (-not (Test-Path (Join-Path $Dir "bin\u3k.cmd"))) "u3k launcher removed"
+    Check (-not (Test-UserPathHas (Join-Path $Dir "bin"))) "bin folder removed from the user PATH"
     $userDataAfter = if (Test-Path $UserData) { (Get-ChildItem -Recurse -Force $UserData | Measure-Object).Count } else { -1 }
     Check ($userDataAfter -eq $userDataBefore) "user data folder %APPDATA%\Untitled3000 untouched"
     Remove-Item -Recurse -Force $Work -ErrorAction SilentlyContinue

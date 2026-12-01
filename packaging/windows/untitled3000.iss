@@ -81,6 +81,8 @@ SolidCompression=yes
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseFilename}
 ChangesAssociations=yes
+; the "shellcommand" task edits the user PATH: Setup and the uninstaller broadcast the change
+ChangesEnvironment=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -88,13 +90,20 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "openwith"; Description: "Add ""Open with {#AppName}"" to the context menu of files"; GroupDescription: "Explorer integration:"; Flags: unchecked
+; "u3k ." / "u3k file.py" in any terminal: {app}\bin\u3k.cmd and {app}\bin on the user PATH
+; (CurStepChanged / CurUninstallStepChanged in [Code]). Checked by default.
+Name: "shellcommand"; Description: "Add the ""u3k"" command to PATH (open files and folders from a terminal)"; GroupDescription: "Command line:"
 
 [InstallDelete]
 ; The previous version's program files: modules removed in this release must not linger.
 Type: filesandordirs; Name: "{app}\_internal"
+; The u3k launcher: installed again below only with the task (unticked on an update: gone).
+Type: files; Name: "{app}\bin\u3k.cmd"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; "start" in it returns to the shell at once; the editor resolves relative paths itself
+Source: "u3k.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion; Tasks: shellcommand
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
@@ -124,6 +133,7 @@ Type: filesandordirs; Name: "{app}\_internal"
 [Code]
 const
   UninstallKey = '{#UninstallRegKey}';
+  EnvironmentKey = 'Environment';
 
 { /U3KSELFTEST=1: run the installed app's --self-test from Setup (see [Run]). }
 function SelfTestRequested: Boolean;
@@ -238,6 +248,100 @@ begin
   Result := '';
   if not RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', Result) then
     RegQueryStringValue(HKLM, UninstallKey, 'DisplayVersion', Result);
+end;
+
+{ The "shellcommand" task: the install folder's bin on the user PATH (HKCU\Environment), once.
+  Entries compare case-insensitively, with or without quotes / a trailing backslash; the
+  other entries stay as they are. Removed again when the task is unticked on an update and
+  by the uninstaller. Mirrors untitled3000.core.shell_command.path_with / path_without. }
+
+function ShellCommandDir(): String;
+begin
+  Result := ExpandConstant('{app}\bin');
+end;
+
+function SamePathEntry(Entry, Folder: String): Boolean;
+var
+  A, B: String;
+begin
+  A := RemoveBackslash(RemoveQuotes(Trim(Entry)));
+  B := RemoveBackslash(RemoveQuotes(Trim(Folder)));
+  Result := (A <> '') and (CompareText(A, B) = 0);
+end;
+
+procedure AddToUserPath(Folder: String);
+var
+  Paths, Rest, Entry: String;
+begin
+  if not RegQueryStringValue(HKCU, EnvironmentKey, 'Path', Paths) then
+    Paths := '';
+  Rest := Paths;
+  while Rest <> '' do
+  begin
+    Entry := NextPart(Rest, ';');
+    if SamePathEntry(Entry, Folder) then
+    begin
+      Log('User PATH already has ' + Folder);
+      Exit;
+    end;
+  end;
+  if (Paths <> '') and (Paths[Length(Paths)] <> ';') then
+    Paths := Paths + ';';
+  Paths := Paths + Folder;
+  if RegWriteExpandStringValue(HKCU, EnvironmentKey, 'Path', Paths) then
+    Log('Added to the user PATH: ' + Folder)
+  else
+    Log('Could not add to the user PATH: ' + Folder);
+end;
+
+procedure RemoveFromUserPath(Folder: String);
+var
+  Paths, Rest, Entry, Kept: String;
+  Found, First: Boolean;
+begin
+  if not RegQueryStringValue(HKCU, EnvironmentKey, 'Path', Paths) then
+    Exit;
+  Rest := Paths;
+  Kept := '';
+  Found := False;
+  First := True;
+  while Rest <> '' do
+  begin
+    Entry := NextPart(Rest, ';');
+    if SamePathEntry(Entry, Folder) then
+      Found := True
+    else
+    begin
+      if not First then
+        Kept := Kept + ';';
+      Kept := Kept + Entry;
+      First := False;
+    end;
+  end;
+  if not Found then
+    Exit;
+  if Kept = '' then
+    RegDeleteValue(HKCU, EnvironmentKey, 'Path')
+  else
+    RegWriteExpandStringValue(HKCU, EnvironmentKey, 'Path', Kept);
+  Log('Removed from the user PATH: ' + Folder);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if WizardIsTaskSelected('shellcommand') then
+      AddToUserPath(ShellCommandDir())
+    else
+      RemoveFromUserPath(ShellCommandDir());
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    RemoveFromUserPath(ShellCommandDir());
 end;
 
 function InitializeSetup(): Boolean;
