@@ -56,6 +56,9 @@ minor versions may still change settings, commands and the plugin API.
   130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- **Plugin margin regions** are cut to the document when painted: a region such as
+  `check_region_marker(0, 10**12)` used to build a gutter cell for every line number up to
+  the end and hang the window; the cells now cover only existing lines.
 - A terminal whose output the window cannot paint fast enough (`yes`, `cat` of a huge
   file) no longer piles the backlog up in memory: once about 4 million characters wait
   for the page, the program is paused (its output blocks) and resumes below 1 million.

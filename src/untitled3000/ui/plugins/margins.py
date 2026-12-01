@@ -166,7 +166,7 @@ def paint(ed: Any) -> None:
     accent = _accent(st.app)
     if st.regions or decor.has_annotations(ed):
         decor.set_rules(ed, separator_rows(st.regions, order=order), accent)
-    cells = margin_cells(st.marks, st.regions, order=order)
+    cells = margin_cells(st.marks, st.regions, order=order, last_line=ed.GetLineCount() - 1)
     st.cells = cells
     ed.MarginTextClearAll()
     if not cells:
