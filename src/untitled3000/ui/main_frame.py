@@ -895,11 +895,7 @@ class MainFrame(wx.Frame):
         self.notebook.Freeze()
         try:
             for view in self.views():
-                if view.buffer.path is not None:
-                    self.app.watcher.unwatch_file(view.buffer.path)
-                self.lsp.detach(view)
-                self.git.detach(view)
-                self.debug.detach(view)
+                self._teardown_view(view)
                 view.SetSavePoint()
             self.notebook.DeleteAllPages()
         finally:
@@ -984,11 +980,7 @@ class MainFrame(wx.Frame):
         """Free a parked workspace that fell out of the warm set (its session is on disk)."""
         self.opener.unwatch_config(ws.root)
         for page in ws.pages:
-            if page.view.buffer.path is not None:
-                self.app.watcher.unwatch_file(page.view.buffer.path)
-            self.lsp.detach(page.view)  # its project's servers stop with the last document
-            self.git.detach(page.view)
-            self.debug.detach(page.view)
+            self._teardown_view(page.view)  # its project's servers stop with the last document
             page.view.SetSavePoint()
         ws.notebook.Destroy()  # destroys its pages
         if ws.sidebar is not None:
@@ -1453,18 +1445,25 @@ class MainFrame(wx.Frame):
             return False
         idx = self.page_index(view)
         if view.buffer.path is not None:
-            self.app.watcher.unwatch_file(view.buffer.path)
             self.closed_paths.append(view.buffer.path)
             del self.closed_paths[:-50]
+        self._teardown_view(view)
+        if idx >= 0:
+            self.notebook.DeletePage(idx)
+        self._update_status()
+        return True
+
+    def _teardown_view(self, view: EditorView) -> None:
+        """What every tab goes through before its page is destroyed — closed by the user,
+        dropped by a project switch (``close_all_silently``) or freed with a parked
+        workspace (``discard_workspace``): plugins see ``BufferClosed`` each time."""
+        if view.buffer.path is not None:
+            self.app.watcher.unwatch_file(view.buffer.path)
         self.app.bus.emit(BufferClosed(view.buffer.id, str(view.buffer.path or "")))
         self.symbols.forget(view)
         self.lsp.detach(view)
         self.git.detach(view)
         self.debug.detach(view)
-        if idx >= 0:
-            self.notebook.DeletePage(idx)
-        self._update_status()
-        return True
 
     def close_all(self) -> bool:
         self.lazy.realize_dirty()
