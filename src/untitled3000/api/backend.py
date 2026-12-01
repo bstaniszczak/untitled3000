@@ -161,9 +161,10 @@ class Backend(abc.ABC):
         * A **Docker** container: through the project's bind mounts (``/app/pkg/x.py`` →
           ``<project>\pkg\x.py``); a path outside every mount (``/usr/lib/python3/…``) →
           None. Relative paths: against the container's working directory.
-        * Pure path work, no file system access (the file may not exist). Known once the
-          backend has **started** (the first request or notification starts it): None
-          before that for ``env="project"``."""
+        * Pure path work, no file system access (the file may not exist). For ``env="project"``
+          the mapping is known from the backend's start on — after the first request or
+          notification, by state ``"ready"`` at the latest (WSL / Docker is decided then);
+          None before that. ``env="plugin"``: at once."""
 
     @abc.abstractmethod
     def remote_path(self, local: Path | str) -> str | None:

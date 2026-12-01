@@ -153,9 +153,10 @@ ctx.run_async(backend.request("check", {"file": backend.remote_path(view.path)})
 
 Relative paths are taken relative to the backend's working directory (the project folder,
 the container's `-w` folder). Pure path work: no file system access, the file need not
-exist. The mapping is known once the backend has **started** — for `env="plugin"` at once,
-for `env="project"` after the first request or notification (before that both return
-None). Rules and test vectors: `core/plugin_backend.BackendPaths`,
+exist. For `env="plugin"` the mapping is known at once; for `env="project"` from the backend's
+start on — after the first request or notification, by state `"ready"` at the latest
+(that is when WSL or Docker is decided; before that both return None). The editor does
+not look ahead (no `docker compose config` before a backend is needed). Rules and test vectors: `core/plugin_backend.BackendPaths`,
 `tests/vectors/plugin_backend/paths.json`.
 
 ## The runner (`untitled3000/api/backend_runtime/`)

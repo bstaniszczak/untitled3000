@@ -137,7 +137,8 @@ minor versions may still change settings, commands and the plugin API.
     str) -> str | None` — the backend's paths ↔ the editor's: identity on this machine,
     `\\wsl.localhost\<distro>\…` ↔ Linux paths (drives ↔ `/mnt/<letter>`) in WSL, the bind
     mounts of a Docker service; relative paths against the backend's working directory;
-    None before an `env="project"` backend has started or without a counterpart.
+    None without a counterpart, or for an `env="project"` backend before its first
+    request / notification (known by state `"ready"`).
   - `WebSurface.on_blob(handler: Callable[[str, bytes], None]) -> Disposable` with
     `u3k.postBlob(name, blob) -> Promise` in the page (a `Blob`, `ArrayBuffer` or typed
     array up to `MAX_BLOB_BYTES` = 64 MiB, sent in 1 MiB chunks over the bridge; the page
