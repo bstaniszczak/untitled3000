@@ -203,7 +203,11 @@ def test_pipe_name_and_dacl_are_for_this_user_only(name: str) -> None:
         conv.argtypes = [wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD]
         conv.argtypes += [ctypes.POINTER(wintypes.LPWSTR), wintypes.LPVOID]
         assert conv(sd, 1, 4, ctypes.byref(text), None)
-        assert text.value == f"D:P(A;;FA;;;{sid})"
+        # one ACE, full access, for this user only (SDDL may print a well-known alias: on
+        # CI the runner is the built-in Administrator, "LA" = ...-500)
+        trustee = str(text.value).removeprefix("D:P(A;;FA;;;").removesuffix(")")
+        assert str(text.value) == f"D:P(A;;FA;;;{trustee})"
+        assert trustee == sid or (trustee == "LA" and sid.endswith("-500"))
         ctypes.WinDLL("kernel32").CloseHandle(wintypes.HANDLE(handle))
     finally:
         server.close()
