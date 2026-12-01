@@ -54,6 +54,7 @@ from untitled3000.core.events import (
 from untitled3000.core.keymap import Binding
 from untitled3000.core.plugin_env import EnvSpec
 from untitled3000.core.plugin_manifest import (
+    ContextMenuEntry,
     Manifest,
     ManifestError,
     MenuContribution,
@@ -405,13 +406,25 @@ class PluginHost:
         return out
 
     def declared_panes(self) -> list[tuple[str, str]]:
-        """``(key, title)`` of the web panes the contributing plugins' manifests declare
-        (``contributes.panes``), key ``<plugin>.<pane id>``."""
+        """``(key, title)`` of the web panes and tree views the contributing plugins'
+        manifests declare (``contributes.panes``, ``contributes.tree_views``), key
+        ``<plugin>.<id>``."""
         return [
             (f"{rec.name}.{p.id}", p.title)
             for rec in self.records.values()
             if rec.contributed and rec.manifest is not None
-            for p in rec.manifest.panes
+            for p in (*rec.manifest.panes, *rec.manifest.tree_views)
+        ]
+
+    def tree_menu(self, key: str) -> list[ContextMenuEntry]:
+        """The context menu entries of tree view ``key`` (``contributes.menus`` →
+        ``"tree/<key>"`` of every contributing plugin, in load order; API 1.3.0)."""
+        location = f"tree/{key}"
+        return [
+            e
+            for rec in self.records.values()
+            if rec.contributed and rec.manifest is not None
+            for e in rec.manifest.context_menu(location)
         ]
 
     def restore_declared_panes(self, frame: MainFrame) -> None:
@@ -422,7 +435,7 @@ class PluginHost:
         for rec in list(self.records.values()):
             if rec.state != "inactive" or rec.manifest is None:
                 continue
-            for p in rec.manifest.panes:
+            for p in (*rec.manifest.panes, *rec.manifest.tree_views):
                 key = f"{rec.name}.{p.id}"
                 if frame.panes.absent_shown(f"plugin.{key}"):
                     self.activate(rec.name, f"on_pane:{key}")
@@ -470,6 +483,8 @@ class PluginHost:
             entry(rt)
             if rec.manifest.panes:  # declared panes it did not make itself
                 self.ui.web.create_declared(rt)
+            if rec.manifest.tree_views:  # declared tree views: made in activate
+                self.ui.trees.check_declared(rt)
         except Exception as e:
             for err in rt.dispose():
                 log.debug("dispose after failed activation: %s", err)

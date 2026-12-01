@@ -1249,6 +1249,41 @@ class PluginContext(abc.ABC):
           together; each collection replaces only its own.
         """
 
+    # -- API 1.3: tree views
+    @abc.abstractmethod
+    def tree_view(
+        self,
+        view_id: str,
+        *,
+        title: str | None = None,
+        provider: TreeDataProvider,
+        placement: PanePlacement | None = None,
+        show_filter: bool = False,
+    ) -> TreeView:
+        """A **tree view** (:class:`TreeView`) in a dockable pane, drawn by the editor like
+        its own side-bar trees (keyboard, theme colours, icons, a filter box): you give a
+        :class:`TreeDataProvider`, it asks for the items lazily. Added in API 1.3.0; added
+        to the plugin's subscriptions (the view goes when the plugin stops, its place in
+        the layout is kept).
+
+        * ``view_id``: lower case letters, digits and ``_``, unique among your panes and
+          tree views (``ValueError`` otherwise); its key is ``<plugin name>.<view_id>``.
+        * ``title``: required unless the view is declared in ``contributes.tree_views``
+          (then the manifest's ``title`` / ``placement`` are the defaults);
+          ``placement``: where it docks the first time — ``"left"`` (the default),
+          ``"right"`` or ``"bottom"``; hidden at first. ``show_filter``: a filter box above
+          the tree (it filters the loaded items by their label).
+        * Every window gets the pane and a *View* menu entry; ``plugins.toggle_pane`` with
+          ``{"pane": "<plugin name>.<view_id>"}`` shows / hides it (and starts your plugin
+          for a declared view). The provider is first asked when the pane is first shown.
+        * Expanded items, the selection and the scroll position are kept per window across
+          refreshes and in the window's session (by item id).
+        * Context menu: entries of ``contributes.menus`` → ``"tree/<plugin name>.<view_id>"``
+          (``{"command", "caption", "args", "when", "group"}``; ``when`` sees
+          ``tree_item_context``); the command gets ``item`` = ``{"id", "label", "context",
+          "data", "view"}`` on top of the entry's ``args``.
+        """
+
 
 # -- module-level command decorator ---------------------------------------------------------
 COMMAND_ATTR = "__u3k_command__"

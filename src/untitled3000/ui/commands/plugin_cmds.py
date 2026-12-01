@@ -724,21 +724,22 @@ def open_plugins_folder(ctx: CommandContext, name: str | None = None) -> None:
 # -- plugin web panes (API 1.2.0) -------------------------------------------------------------
 @commands.command("plugins.toggle_pane", title="Plugins: Toggle Pane…")
 def toggle_pane(ctx: CommandContext, pane: str | None = None) -> None:
-    """Show or hide a plugin's web pane — `pane` is `<plugin name>.<pane id>` (the View menu
-    and plugins' key bindings pass it); without it, pick one from the list. A pane of a
-    plugin that is not running yet starts the plugin first."""
+    """Show or hide a plugin's pane (a web pane or a tree view) — `pane` is
+    `<plugin name>.<pane id>` (the View menu and plugins' key bindings pass it); without it,
+    pick one from the list. A pane of a plugin that is not running yet starts the plugin
+    first."""
     from untitled3000.ui.palette import QuickItem
 
     frame = ctx.window
-    web = _host(ctx).ui.web
+    ui = _host(ctx).ui
     if pane is None:
-        rows = [QuickItem(title, key, key) for key, title in web.titles()]
+        rows = [QuickItem(title, key, key) for key, title in ui.pane_titles()]
         if not rows:
             frame.set_status_message("No plugin has a pane")
             return
         frame.quick_panel().show(
-            rows, lambda row: web.toggle(frame, str(row.payload)), placeholder="Toggle pane…"
+            rows, lambda row: ui.toggle_pane(frame, str(row.payload)), placeholder="Toggle pane…"
         )
         return
-    if not web.toggle(frame, pane):
+    if not ui.toggle_pane(frame, pane):
         frame.show_error(f"No plugin pane {pane!r}")

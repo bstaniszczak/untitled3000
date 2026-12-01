@@ -596,6 +596,8 @@ class WebPanes:
         rel = check_entry(rt.path, entry)
         if key in self.panes:
             raise ValueError(f"web pane {pane_id!r} exists already")
+        if self.host.ui.has_tree_view(key):  # one AUI pane name each (API 1.3.0)
+            raise ValueError(f"{pane_id!r} is the id of a tree view of the plugin")
         pane = PaneSurface(
             rt,
             pane_id,

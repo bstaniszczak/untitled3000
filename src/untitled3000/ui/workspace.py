@@ -146,6 +146,9 @@ def capture(frame: MainFrame) -> tuple[Session, DirtyBuffers, Histories]:
     plugins = getattr(frame.app, "plugins", None)
     if plugins is not None and plugins.ui.web_states:
         misc["web_panes"] = plugins.ui.web_session()  # plugin web panes' states (API 1.2.0)
+    trees = plugins.ui.tree_session(frame) if plugins is not None else None
+    if trees:
+        misc["tree_views"] = trees  # plugin tree views' states in this window (API 1.3.0)
     session = Session(
         project_root=frame.project_root,
         groups=groups or [GroupState()],
@@ -195,6 +198,7 @@ def restore(
     plugins = getattr(frame.app, "plugins", None)
     if plugins is not None:
         plugins.ui.restore_web_session(session.misc.get("web_panes"))
+        plugins.ui.restore_tree_session(frame, session.misc.get("tree_views"))
     lazy = frame.lazy
     nb = frame.notebook
     shown: dict[int, Any] = {}  # group index → its placeholder to show
