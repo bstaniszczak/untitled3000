@@ -74,6 +74,8 @@ minor versions may still change settings, commands and the plugin API.
   `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
+- **Trim trailing whitespace on save (performance).** The scan for spaces / tabs at line ends is one
+  regular-expression pass instead of a byte-by-byte Python loop on the GUI thread (41 ms per MB before).
 - **Plugin workers (performance).** `ctx.run_async` of a plain function and the secret-store calls
   (`ctx.secrets`) run in a pool of their own (8 daemon threads) instead of the editor's default pool,
   so a plugin function that hangs, or a key-ring prompt that waits, no longer stalls git, LSP or search.

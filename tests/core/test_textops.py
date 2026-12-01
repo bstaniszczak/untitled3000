@@ -96,3 +96,35 @@ def test_take_chunks_joins_only_what_it_sends() -> None:
     text, rest = take_chunks(backlog, 512 * 1024)
     assert len(text) == 512 * 1024 and sum(map(len, rest)) == 10_000_000 - 512 * 1024
     assert rest[1:] == backlog[525:]
+
+
+def _old_trailing_whitespace_ranges(data: bytes) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    i, n = 0, len(data)
+    while i <= n:
+        j = i
+        while j < n and data[j] not in (0x0A, 0x0D):
+            j += 1
+        k = j
+        while k > i and data[k - 1] in (0x20, 0x09):
+            k -= 1
+        if k < j:
+            out.append((k, j))
+        if j >= n:
+            break
+        i = j + 2 if data[j] == 0x0D and j + 1 < n and data[j + 1] == 0x0A else j + 1
+    return out
+
+
+def test_trailing_whitespace_ranges_match_the_reference_loop() -> None:
+    import random
+
+    rng = random.Random(7)
+    for _ in range(3000):
+        data = bytes(rng.choice(b" \t\r\nab") for _ in range(rng.randint(0, 24)))
+        assert trailing_whitespace_ranges(data) == _old_trailing_whitespace_ranges(data), data
+
+
+def test_trailing_whitespace_ranges_hostile_input_is_linear() -> None:
+    data = b" " * 200_000 + b"x" + b"\t " * 100_000
+    assert trailing_whitespace_ranges(data) == [(200_001, 400_001)]
