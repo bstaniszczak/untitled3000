@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import select
 import socket
 import sys
@@ -269,6 +270,12 @@ def open_link(port: str, *, baudrate: int = 115200) -> Link:
     return _open_serial(port, baudrate)
 
 
+def port_pattern(port: str) -> str:
+    r"""A ``list_ports.grep`` pattern that matches ``port`` literally (``\\.\COM10`` holds
+    regex syntax: unescaped it raised ``re.error`` and left the session "connecting")."""
+    return f"^{re.escape(port)}$"
+
+
 def _open_serial(port: str, baudrate: int) -> SerialLink:
     import serial
     from serial.tools import list_ports as lp
@@ -283,7 +290,11 @@ def _open_serial(port: str, baudrate: int) -> SerialLink:
             do_not_open=True,
         )
         if sys.platform == "win32":
-            info = list(lp.grep(f"^{port}$")) if not port.startswith(("rfc2217:", "spy:")) else []
+            info = (
+                list(lp.grep(port_pattern(port)))
+                if not port.startswith(("rfc2217:", "spy:"))
+                else []
+            )
             if info and getattr(info[0], "vid", None) == VID_SILICON_LABS:
                 # CP210x on Windows sets DTR and RTS at different times on open, which resets
                 # ESP boards; open with both cleared, then set them (as mpremote does).

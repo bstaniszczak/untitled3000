@@ -255,6 +255,8 @@ minor versions may still change settings, commands and the plugin API.
 - **MicroPython: overlapping connects no longer open the port twice**, and **Disconnect**
   during an automatic reconnect attempt now ends up disconnected (the board used to be
   connected again right after).
+- **MicroPython: connecting to a port given as a Windows device path** (`\\.\COM10`) no
+  longer gets stuck in "connecting".
 
 ## [0.5.0] - 2026-12-01
 
