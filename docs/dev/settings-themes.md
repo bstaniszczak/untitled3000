@@ -72,6 +72,11 @@ its choosing just because the folder was opened. Two pieces enforce that:
   `tests/core/test_settings_scope.py` fails when a new string / list / object setting whose
   name looks like a program (`*_path`, `*command*`, `args`, `env`, `*_dir`, `*driver*` …) is
   in neither list — **every new setting of that kind needs a scope decision**.
+  Plugins add theirs at runtime: `"scope": "machine"` on a `contributes.settings` entry
+  (`SettingContribution.scope`); `PluginHost._rebuild_layers` registers them with
+  `set_plugin_machine_keys(plugin, keys)` (a process-wide registry that `scope_of`,
+  `split_tree` and the Problems check consult; tests reset it in `tests/conftest.py`) and
+  applies the project layer again, so install / remove / reload take effect at once.
   `MACHINE_PROJECT_KEYS` are the project.json keys outside `"settings"` of the same kind
   (`"python"`, `"claude": {"config_dir"}`).
 - **Trust** (`core/trust.py`, no wx): `TrustStore` (the trusted roots, `migrated` marker;
