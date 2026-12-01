@@ -1,0 +1,513 @@
+{
+  "description": "BackendPaths(kind, cwd, windows, distro, mounts).to_local(path) / to_remote(path): a backend's paths ↔ the editor's (Backend.local_path / remote_path). kind 'local': normalised (relative ones against cwd); 'wsl': \\\\wsl.localhost\\<distro>\\… ↔ Linux paths, drives ↔ /mnt/<letter>; 'docker': through the bind mounts [editor folder, container folder] (most specific first; Windows editor paths compare case-insensitively). null: no counterpart (or an empty path / one with NUL).",
+  "cases": [
+    {
+      "id": "local_win_absolute",
+      "input": {
+        "paths": {
+          "kind": "local",
+          "cwd": "C:\\Work\\proj",
+          "windows": true
+        },
+        "direction": "to_local",
+        "path": "C:\\Work\\proj\\a\\..\\b.py"
+      },
+      "expected": "C:\\Work\\proj\\b.py"
+    },
+    {
+      "id": "local_win_relative",
+      "input": {
+        "paths": {
+          "kind": "local",
+          "cwd": "C:\\Work\\proj",
+          "windows": true
+        },
+        "direction": "to_local",
+        "path": "pkg/mod.py"
+      },
+      "expected": "C:\\Work\\proj\\pkg\\mod.py"
+    },
+    {
+      "id": "local_win_rooted_no_drive",
+      "input": {
+        "paths": {
+          "kind": "local",
+          "cwd": "C:\\Work\\proj",
+          "windows": true
+        },
+        "direction": "to_local",
+        "path": "\\tmp\\x.py"
+      },
+      "expected": "C:\\tmp\\x.py"
+    },
+    {
+      "id": "local_win_to_remote",
+      "input": {
+        "paths": {
+          "kind": "local",
+          "cwd": "C:\\Work\\proj",
+          "windows": true
+        },
+        "direction": "to_remote",
+        "path": "C:/Work/proj/x.py"
+      },
+      "expected": "C:\\Work\\proj\\x.py"
+    },
+    {
+      "id": "local_posix_absolute",
+      "input": {
+        "paths": {
+          "kind": "local",
+          "cwd": "/home/me/proj",
+          "windows": false
+        },
+        "direction": "to_local",
+        "path": "/home/me/proj/./x.py"
+      },
+      "expected": "/home/me/proj/x.py"
+    },
+    {
+      "id": "local_posix_relative",
+      "input": {
+        "paths": {
+          "kind": "local",
+          "cwd": "/home/me/proj",
+          "windows": false
+        },
+        "direction": "to_local",
+        "path": "x.py"
+      },
+      "expected": "/home/me/proj/x.py"
+    },
+    {
+      "id": "local_posix_to_remote",
+      "input": {
+        "paths": {
+          "kind": "local",
+          "cwd": "/home/me/proj",
+          "windows": false
+        },
+        "direction": "to_remote",
+        "path": "/home/me/proj/x.py"
+      },
+      "expected": "/home/me/proj/x.py"
+    },
+    {
+      "id": "local_empty",
+      "input": {
+        "paths": {
+          "kind": "local",
+          "cwd": "/home/me/proj",
+          "windows": false
+        },
+        "direction": "to_local",
+        "path": ""
+      },
+      "expected": null
+    },
+    {
+      "id": "local_nul",
+      "input": {
+        "paths": {
+          "kind": "local",
+          "cwd": "/home/me/proj",
+          "windows": false
+        },
+        "direction": "to_local",
+        "path": "a\u0000b"
+      },
+      "expected": null
+    },
+    {
+      "id": "wsl_home",
+      "input": {
+        "paths": {
+          "kind": "wsl",
+          "cwd": "/home/me/proj",
+          "windows": true,
+          "distro": "Ubuntu"
+        },
+        "direction": "to_local",
+        "path": "/home/me/proj/app.py"
+      },
+      "expected": "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj\\app.py"
+    },
+    {
+      "id": "wsl_relative",
+      "input": {
+        "paths": {
+          "kind": "wsl",
+          "cwd": "/home/me/proj",
+          "windows": true,
+          "distro": "Ubuntu"
+        },
+        "direction": "to_local",
+        "path": "pkg/mod.py"
+      },
+      "expected": "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj\\pkg\\mod.py"
+    },
+    {
+      "id": "wsl_drive",
+      "input": {
+        "paths": {
+          "kind": "wsl",
+          "cwd": "/home/me/proj",
+          "windows": true,
+          "distro": "Ubuntu"
+        },
+        "direction": "to_local",
+        "path": "/mnt/c/Work/x.py"
+      },
+      "expected": "C:\\Work\\x.py"
+    },
+    {
+      "id": "wsl_to_remote_unc",
+      "input": {
+        "paths": {
+          "kind": "wsl",
+          "cwd": "/home/me/proj",
+          "windows": true,
+          "distro": "Ubuntu"
+        },
+        "direction": "to_remote",
+        "path": "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj\\app.py"
+      },
+      "expected": "/home/me/proj/app.py"
+    },
+    {
+      "id": "wsl_to_remote_legacy_unc",
+      "input": {
+        "paths": {
+          "kind": "wsl",
+          "cwd": "/home/me/proj",
+          "windows": true,
+          "distro": "Ubuntu"
+        },
+        "direction": "to_remote",
+        "path": "\\\\wsl$\\Ubuntu\\home\\me\\x"
+      },
+      "expected": "/home/me/x"
+    },
+    {
+      "id": "wsl_to_remote_drive",
+      "input": {
+        "paths": {
+          "kind": "wsl",
+          "cwd": "/home/me/proj",
+          "windows": true,
+          "distro": "Ubuntu"
+        },
+        "direction": "to_remote",
+        "path": "C:\\Work\\x.py"
+      },
+      "expected": "/mnt/c/Work/x.py"
+    },
+    {
+      "id": "wsl_to_remote_other_distro",
+      "input": {
+        "paths": {
+          "kind": "wsl",
+          "cwd": "/home/me/proj",
+          "windows": true,
+          "distro": "Ubuntu"
+        },
+        "direction": "to_remote",
+        "path": "\\\\wsl.localhost\\Debian\\home\\x"
+      },
+      "expected": null
+    },
+    {
+      "id": "wsl_to_remote_share",
+      "input": {
+        "paths": {
+          "kind": "wsl",
+          "cwd": "/home/me/proj",
+          "windows": true,
+          "distro": "Ubuntu"
+        },
+        "direction": "to_remote",
+        "path": "\\\\server\\share\\x"
+      },
+      "expected": null
+    },
+    {
+      "id": "docker_win_relative",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": true,
+          "mounts": [
+            [
+              "C:\\Work\\proj",
+              "/app"
+            ],
+            [
+              "C:\\Work\\proj\\data",
+              "/data"
+            ]
+          ]
+        },
+        "direction": "to_local",
+        "path": "pkg/mod.py"
+      },
+      "expected": "C:\\Work\\proj\\pkg\\mod.py"
+    },
+    {
+      "id": "docker_win_specific_mount",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": true,
+          "mounts": [
+            [
+              "C:\\Work\\proj",
+              "/app"
+            ],
+            [
+              "C:\\Work\\proj\\data",
+              "/data"
+            ]
+          ]
+        },
+        "direction": "to_local",
+        "path": "/data/rows.csv"
+      },
+      "expected": "C:\\Work\\proj\\data\\rows.csv"
+    },
+    {
+      "id": "docker_win_outside",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": true,
+          "mounts": [
+            [
+              "C:\\Work\\proj",
+              "/app"
+            ],
+            [
+              "C:\\Work\\proj\\data",
+              "/data"
+            ]
+          ]
+        },
+        "direction": "to_local",
+        "path": "/usr/lib/python3/os.py"
+      },
+      "expected": null
+    },
+    {
+      "id": "docker_win_mount_root",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": true,
+          "mounts": [
+            [
+              "C:\\Work\\proj",
+              "/app"
+            ],
+            [
+              "C:\\Work\\proj\\data",
+              "/data"
+            ]
+          ]
+        },
+        "direction": "to_local",
+        "path": "/app"
+      },
+      "expected": "C:\\Work\\proj"
+    },
+    {
+      "id": "docker_win_to_remote",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": true,
+          "mounts": [
+            [
+              "C:\\Work\\proj",
+              "/app"
+            ],
+            [
+              "C:\\Work\\proj\\data",
+              "/data"
+            ]
+          ]
+        },
+        "direction": "to_remote",
+        "path": "c:\\work\\PROJ\\pkg\\mod.py"
+      },
+      "expected": "/app/pkg/mod.py"
+    },
+    {
+      "id": "docker_win_to_remote_specific",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": true,
+          "mounts": [
+            [
+              "C:\\Work\\proj",
+              "/app"
+            ],
+            [
+              "C:\\Work\\proj\\data",
+              "/data"
+            ]
+          ]
+        },
+        "direction": "to_remote",
+        "path": "C:\\Work\\proj\\data\\rows.csv"
+      },
+      "expected": "/data/rows.csv"
+    },
+    {
+      "id": "docker_win_to_remote_outside",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": true,
+          "mounts": [
+            [
+              "C:\\Work\\proj",
+              "/app"
+            ],
+            [
+              "C:\\Work\\proj\\data",
+              "/data"
+            ]
+          ]
+        },
+        "direction": "to_remote",
+        "path": "D:\\x.py"
+      },
+      "expected": null
+    },
+    {
+      "id": "docker_win_to_remote_sibling",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": true,
+          "mounts": [
+            [
+              "C:\\Work\\proj",
+              "/app"
+            ],
+            [
+              "C:\\Work\\proj\\data",
+              "/data"
+            ]
+          ]
+        },
+        "direction": "to_remote",
+        "path": "C:\\Work\\project2\\x.py"
+      },
+      "expected": null
+    },
+    {
+      "id": "docker_posix",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": false,
+          "mounts": [
+            [
+              "/home/me/proj",
+              "/app"
+            ]
+          ]
+        },
+        "direction": "to_local",
+        "path": "/app/x.py"
+      },
+      "expected": "/home/me/proj/x.py"
+    },
+    {
+      "id": "docker_posix_to_remote",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": false,
+          "mounts": [
+            [
+              "/home/me/proj",
+              "/app"
+            ]
+          ]
+        },
+        "direction": "to_remote",
+        "path": "/home/me/proj/x.py"
+      },
+      "expected": "/app/x.py"
+    },
+    {
+      "id": "docker_posix_case_matters",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": false,
+          "mounts": [
+            [
+              "/home/me/proj",
+              "/app"
+            ]
+          ]
+        },
+        "direction": "to_remote",
+        "path": "/home/me/Proj/x.py"
+      },
+      "expected": null
+    },
+    {
+      "id": "docker_wsl",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": true,
+          "mounts": [
+            [
+              "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj",
+              "/app"
+            ]
+          ]
+        },
+        "direction": "to_local",
+        "path": "/app/x.py"
+      },
+      "expected": "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj\\x.py"
+    },
+    {
+      "id": "docker_wsl_to_remote",
+      "input": {
+        "paths": {
+          "kind": "docker",
+          "cwd": "/app",
+          "windows": true,
+          "mounts": [
+            [
+              "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj",
+              "/app"
+            ]
+          ]
+        },
+        "direction": "to_remote",
+        "path": "\\\\wsl$\\Ubuntu\\home\\me\\proj\\x.py"
+      },
+      "expected": "/app/x.py"
+    }
+  ]
+}

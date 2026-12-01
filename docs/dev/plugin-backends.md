@@ -112,6 +112,8 @@ windows. Nothing starts until the first request.
 | `state` | `"starting"`, `"ready"`, `"crashed"`, `"stopped"` |
 | `cancel_all()` | every pending request raises `BackendError(REQUEST_CANCELLED)`; the backend is told to cancel them |
 | `await stop()` | `$/shutdown`, 2 s to exit, then the process tree is killed; a later request starts it again |
+| `local_path(remote)` → `Path` or None | (1.3.0) the editor's path of a path the backend uses — see [Paths](#paths-api-130) |
+| `remote_path(local)` → `str` or None | (1.3.0) the backend's spelling of an editor path |
 
 Callbacks (`on_notification`, `on_state`, `on_progress`) run on the **GUI thread**, guarded
 like every plugin callback (an exception goes to the Plugins log). `on_progress` values
@@ -125,6 +127,36 @@ stderr) or your own (`raise server.Error(code, message, data)`); `api.BackendCra
 (`BACKEND_CRASHED`, a `BackendError`) when the process died during the request or was given
 up; `TimeoutError` after `timeout` (the request is cancelled in the backend). The constants
 are in `untitled3000.api.backend`.
+
+### Paths (API 1.3.0)
+
+A backend in WSL or a container sees other paths than the editor: a traceback says
+`/app/shop/models.py`, the editor needs `C:\Work\shop\shop\models.py`. The editor knows
+how — the same knowledge it uses to start the backend — so ask it:
+
+```python
+def go_to(c: api.CommandContext, frame: dict) -> None:   # {"file": "/app/…", "line": 12}
+    path = backend.local_path(frame["file"])
+    if path is None:
+        c.window.show_error(f"{frame['file']} is not in the project")   # e.g. site-packages
+    else:
+        c.window.open_file(path, line=frame["line"] - 1)
+
+ctx.run_async(backend.request("check", {"file": backend.remote_path(view.path)}), on_done=…)
+```
+
+| Where it runs | `local_path("/…")` | `remote_path(editor path)` |
+|---|---|---|
+| this machine (`env="plugin"`, a local project) | the same path, normalised | the same path |
+| WSL | `/home/me/p/x.py` → `\\wsl.localhost\<distro>\home\me\p\x.py`; `/mnt/c/W/x` → `C:\W\x` | the reverse; another distribution or a network share → None |
+| Docker | through the service's bind mounts (the most specific first): `/app/x.py` → `<project>\x.py`; outside every mount (`/usr/lib/…`) → None | the reverse; a folder no mount covers → None |
+
+Relative paths are taken relative to the backend's working directory (the project folder,
+the container's `-w` folder). Pure path work: no file system access, the file need not
+exist. The mapping is known once the backend has **started** — for `env="plugin"` at once,
+for `env="project"` after the first request or notification (before that both return
+None). Rules and test vectors: `core/plugin_backend.BackendPaths`,
+`tests/vectors/plugin_backend/paths.json`.
 
 ## The runner (`untitled3000/api/backend_runtime/`)
 
@@ -224,7 +256,7 @@ machine / the distribution; a compose file → its container (its only service, 
 | `api/backend.py` | the public types (`Backend`, `BackendError`, `BackendCrashed`, codes) |
 | `api/backend_runtime/` | the runner (stdlib, Python ≥ 3.10) |
 | `core/jsonrpc.py` | framing, ids, cancellation (shared with the language servers) |
-| `core/plugin_backend.py` | restart policy, command line, `ctx.backend` checks, project interpreter (pure, vectors) |
+| `core/plugin_backend.py` | restart policy, command line, `ctx.backend` checks, project interpreter, the path mapping `BackendPaths` (pure, vectors) |
 | `services/plugin_backend.py` | `PluginBackend` (one process), `PluginBackends`, local launches |
 | `services/plugin_backend_transports.py` | `env="project"`: local / WSL / Docker launches, the copies |
 | `ui/plugins/backends.py` | `ctx.backend` for the host: environments, GUI-thread callbacks, the log, "given up" |

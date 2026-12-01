@@ -52,6 +52,11 @@ minor versions may still change settings, commands and the plugin API.
     `MAX_STORAGE_BYTES` (1 MiB) per store; read once, written atomically in the
     background; `<data>/plugin-storage/<plugin>.json` and
     `<data>/sessions/<project>/plugin-storage/<plugin>.json`; deleted on uninstall.
+  - `Backend.local_path(remote: str) -> Path | None` and `Backend.remote_path(local: Path |
+    str) -> str | None` — the backend's paths ↔ the editor's: identity on this machine,
+    `\\wsl.localhost\<distro>\…` ↔ Linux paths (drives ↔ `/mnt/<letter>`) in WSL, the bind
+    mounts of a Docker service; relative paths against the backend's working directory;
+    None before an `env="project"` backend has started or without a counterpart.
 
 ### Fixed
 - **macOS: a plugin's web dialog no longer crashes the editor when it closes** if it was

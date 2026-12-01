@@ -1548,6 +1548,22 @@ def plugin_host_file_dialog(inp: dict[str, Any]) -> Any:
     return {"target": target, "start": list(start)}
 
 
+def plugin_backend_paths(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_backend import BackendPaths
+
+    spec = inp["paths"]
+    paths = BackendPaths(
+        spec["kind"],
+        cwd=spec.get("cwd"),
+        windows=spec.get("windows", False),
+        distro=spec.get("distro"),
+        mounts=tuple((a, b) for a, b in spec.get("mounts", [])),
+    )
+    if inp["direction"] == "to_local":
+        return paths.to_local(inp["path"])
+    return paths.to_remote(inp["path"])
+
+
 ADAPTERS: dict[str, Adapter] = {
     "plugin_backend/transport": plugin_backend_transport,
     "plugin_backend/copy": plugin_backend_copy,
@@ -1555,6 +1571,7 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_backend/argv": plugin_backend_argv,
     "plugin_backend/check": plugin_backend_check,
     "plugin_backend/project_python": plugin_backend_project_python,
+    "plugin_backend/paths": plugin_backend_paths,
     "plugin_host/setting_key": plugin_host_setting_key,
     "plugin_host/setting_edit": plugin_host_setting_edit,
     "plugin_host/storage": plugin_host_storage,
