@@ -625,8 +625,9 @@ class GitBridge:
         ):
             self._locate_project(root)
         for view in self.frame.views():
-            path = view.buffer.path
-            if view.git_doc is None and path is not None and self.hub.missing_expired(path):
+            # attach() asks the hub's cache: cheap, and it also catches a tab whose folder
+            # became known as a repository through the project (same folder)
+            if view.git_doc is None and view.buffer.path is not None:
                 self.attach(view)
 
     def active_changed(self) -> None:
