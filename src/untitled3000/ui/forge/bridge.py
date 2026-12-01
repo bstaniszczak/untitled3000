@@ -40,6 +40,7 @@ import wx
 import wx.stc as stc
 
 from untitled3000.core.async_bridge import Cancellable, run_async
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor.styling import MARGIN_SYMBOLS
 from untitled3000.ui.forge import LazyModule
 
@@ -713,7 +714,7 @@ class ForgeBridge:
 
         def add(m: wx.Menu, label: str, fn: Callable[[], None]) -> None:
             mi = m.Append(wx.ID_ANY, label)
-            m.Bind(wx.EVT_MENU, lambda e, f=fn: wx.CallAfter(f), mi)
+            m.Bind(wx.EVT_MENU, lambda e, f=fn: post_alive(self.app.dispatcher, self.frame, f), mi)
 
         def fill(m: wx.Menu, item: ThreadItem) -> None:
             for label, fn in self.thread_actions(item, view):

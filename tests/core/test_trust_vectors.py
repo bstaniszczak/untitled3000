@@ -18,6 +18,7 @@ from untitled3000.core.file_index import FileIndex, resolve_rg
 from untitled3000.core.settings import Settings, SettingsLoader, read_project_layer
 from untitled3000.core.trust import TrustStore
 from untitled3000.services.lsp.servers import resolve_command, specs_from_settings
+from untitled3000.services.search.rg import list_files_rg
 
 WINDOWS = sys.platform == "win32"
 DATA = Path(__file__).resolve().parents[2] / "src" / "untitled3000" / "data"
@@ -58,7 +59,7 @@ def open_project(
 
 
 def build_index(root: Path, rg: str | None) -> FileIndex:
-    index = FileIndex(root)
+    index = FileIndex(root, rg_lister=list_files_rg)
     asyncio.run(index.build(rg_path=rg))
     return index
 

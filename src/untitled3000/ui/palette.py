@@ -9,8 +9,10 @@ from typing import Any
 
 import wx
 
+from untitled3000.core.async_bridge import Dispatcher
 from untitled3000.core.fuzzy import Match, fuzzy_filter
 from untitled3000.core.theme import Theme
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.fonts import ui_face
 
@@ -117,11 +119,12 @@ class _ResultList(wx.VListBox):
 
 
 class QuickPanel(wx.Frame):
-    def __init__(self, parent: wx.Frame, theme: Theme) -> None:
+    def __init__(self, parent: wx.Frame, theme: Theme, dispatcher: Dispatcher) -> None:
         super().__init__(
             parent,
             style=wx.FRAME_FLOAT_ON_PARENT | wx.FRAME_NO_TASKBAR | wx.BORDER_SIMPLE,
         )
+        self._dispatcher = dispatcher
         self.items: list[QuickItem] = []
         self.results: list[tuple[QuickItem, Match | None]] = []
         self.two_line = False  # some item has a detail line
@@ -296,7 +299,7 @@ class QuickPanel(wx.Frame):
         cb = self._on_select
         self.dismiss(accepted=True)
         if cb is not None:
-            wx.CallAfter(cb, item)
+            post_alive(self._dispatcher, None, cb, item)
 
     def _on_key(self, evt: wx.KeyEvent) -> None:
         code = evt.GetKeyCode()
@@ -326,7 +329,7 @@ class QuickPanel(wx.Frame):
         if not evt.GetActive() and self.IsShown():
             # clicking elsewhere closes the panel — but only if the focus really went away
             # (showing a preview tab briefly activates the main window, then we take it back)
-            wx.CallAfter(self._maybe_dismiss)
+            post_alive(self._dispatcher, self, self._maybe_dismiss)
         evt.Skip()
 
     def _maybe_dismiss(self) -> None:

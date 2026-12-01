@@ -17,8 +17,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import wx
-
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.claude_target import PathNotMappable
 from untitled3000.core.events import BufferSaved
@@ -140,7 +138,7 @@ class EditorTools:
                     done[0] = True
                     reply(P.ToolError(f"Could not open {shown_path}"))
 
-            wx.CallLater(int(OPEN_TIMEOUT * 1000), too_late)
+            self.frame.app.dispatcher.call_later(OPEN_TIMEOUT, too_late)
 
         self._stat(path, checked)
 
@@ -354,7 +352,7 @@ class EditorTools:
         if not self.frame.save_view(view, reason="auto"):
             finish(False)
             return
-        wx.CallLater(int(SAVE_TIMEOUT * 1000), lambda: finish(False))
+        app.dispatcher.call_later(SAVE_TIMEOUT, lambda: finish(False))
 
 
 # == helpers ===================================================================================

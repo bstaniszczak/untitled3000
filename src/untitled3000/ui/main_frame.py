@@ -20,7 +20,7 @@ import wx.aui as aui
 import wx.stc as stc
 
 from untitled3000.core import jsonc, textops
-from untitled3000.core.async_bridge import run_async
+from untitled3000.core.async_bridge import Cancellable, run_async
 from untitled3000.core.buffer import Buffer
 from untitled3000.core.commands import CommandContext, CommandNotFound
 from untitled3000.core.events import (
@@ -64,6 +64,7 @@ from untitled3000.core.undo_journal import JournalSnapshot
 from untitled3000.core.watch import Changed, Created, Deleted, WatchEvent
 from untitled3000.ui import diffview
 from untitled3000.ui.app import Application
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor.page import EditorPage
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.editor.view import EditorView
@@ -148,7 +149,7 @@ class MainFrame(wx.Frame):
         self.closed_paths: list[Path] = []
         self._loading = PendingOpens()  # path key -> open requests while it is read
         self._menu_ids: dict[int, str] = {}
-        self._status_timer: wx.CallLater | None = None
+        self._status_timer: Cancellable | None = None
         self._status_set_at = 0.0  # time.monotonic() of the last status message
         self._status_action: tuple[str, Callable[[], object]] | None = None  # clickable message
         self._closing = False
@@ -187,7 +188,9 @@ class MainFrame(wx.Frame):
         self.panes = PaneManager(self, self.center)
         self.files_pane = _FilesPane(self, app.keymap)
         self.panes.add(PaneSpec("files", "Files", "left", (260, 400)), self.files_pane)
-        self.minimap = Minimap(self, int(app.settings.get("editor.minimap_width", 110)))
+        self.minimap = Minimap(
+            self, int(app.settings.get("editor.minimap_width", 110)), dispatcher=app.dispatcher
+        )
         self.panes.add(
             PaneSpec(
                 "minimap",
@@ -306,7 +309,7 @@ class MainFrame(wx.Frame):
 
     def _create_notebook(self) -> EditorTabs:
         """The editor area of a workspace: tab groups with our own tab bar (ui/tabs.py)."""
-        nb = EditorTabs(self.center)
+        nb = EditorTabs(self.center, self.app.dispatcher)
         nb.on_page_close = self._on_page_close
         nb.on_page_changed = self._on_page_changed
         nb.on_tab_menu = self._on_tab_menu
@@ -407,7 +410,7 @@ class MainFrame(wx.Frame):
             b = res.binding
             self.set_status_message("")
             # run after the key event unwinds (commands may open modal dialogs)
-            wx.CallAfter(self.run_command, b.command, dict(b.args), "key")
+            post_alive(self.app.dispatcher, self, self.run_command, b.command, dict(b.args), "key")
         elif res.kind == "pending":
             self.set_status_message(
                 f"{format_keys(res.sequence)} was pressed. Waiting for second key...", timeout=0
@@ -474,7 +477,7 @@ class MainFrame(wx.Frame):
         if cid is None:
             evt.Skip()
             return
-        wx.CallAfter(self.run_command, cid, None, "menu")
+        post_alive(self.app.dispatcher, self, self.run_command, cid, None, "menu")
 
     def _on_menu_open(self, evt: wx.MenuEvent) -> None:
         menu = evt.GetMenu()
@@ -555,7 +558,10 @@ class MainFrame(wx.Frame):
         view.on_caret_moved = self._on_caret_moved
         view.on_scrolled = self._on_view_scrolled
         view.on_configured = self._on_view_configured
-        view.on_files_dropped = lambda names: self.open_files([Path(n) for n in names])
+        # called from inside the drop: the files open one dispatcher turn later
+        view.on_files_dropped = lambda names: post_alive(
+            self.app.dispatcher, self, self.open_files, [Path(n) for n in names]
+        )
         view.on_context_menu = self._on_editor_menu
         view.on_text_input = lambda v, text: self.app.plugins.ui.text_input(self, v, text)
         view.on_char_typed = self.lsp.char_typed  # completion triggers (server or plugins)
@@ -920,7 +926,7 @@ class MainFrame(wx.Frame):
     def quick_panel(self) -> QuickPanel:
         """The shared quick panel (palette, pickers, Goto Anything), themed and ready."""
         if self.palette is None:
-            self.palette = QuickPanel(self, self.app.theme)
+            self.palette = QuickPanel(self, self.app.theme, self.app.dispatcher)
         else:
             self.palette.apply_theme(self.app.theme)
         return self.palette
@@ -1197,7 +1203,7 @@ class MainFrame(wx.Frame):
         )
         if follow_up and self._status_fitted != before and not self._status_refit_pending:
             self._status_refit_pending = True
-            wx.CallAfter(self._refit_status_widths)
+            post_alive(self.app.dispatcher, self, self._refit_status_widths)
 
     def _refit_status_widths(self) -> None:
         self._status_refit_pending = False
@@ -1243,7 +1249,7 @@ class MainFrame(wx.Frame):
 
     def _on_pane_close(self, evt: aui.AuiManagerEvent) -> None:
         evt.Skip()
-        wx.CallAfter(self.after_layout_change)
+        post_alive(self.app.dispatcher, self, self.after_layout_change)
 
     def open_markdown(
         self,
@@ -1779,7 +1785,7 @@ class MainFrame(wx.Frame):
     def _on_page_close(self, page: wx.Window) -> None:
         """Close button or middle click on a tab: closed after the mouse event (the dirty check may
         ask; the tab's bar may go away with its last tab)."""
-        wx.CallAfter(self._close_tab_page, page)
+        post_alive(self.app.dispatcher, self, self._close_tab_page, page)
 
     def _close_tab_page(self, page: wx.Window) -> None:
         if not page or self.notebook.GetPageIndex(page) < 0:
@@ -1821,8 +1827,8 @@ class MainFrame(wx.Frame):
         for run in self._save_runs.values():  # async saves still waiting for participants:
             run.cancel()  # hot exit keeps their text in the session (no hot exit: saved above)
         self._save_runs.clear()
-        if self._status_timer is not None and self._status_timer.IsRunning():
-            self._status_timer.Stop()
+        if self._status_timer is not None:
+            self._status_timer.cancel()
         for s in self._subs:
             s.dispose()
         self.opener.unwatch_all()
@@ -1923,13 +1929,15 @@ class MainFrame(wx.Frame):
             and self.status.GetStatusText(SB_MESSAGE) == action[0]
         ):
             self.set_status_message("")
-            wx.CallAfter(action[1])
+            post_alive(self.app.dispatcher, self, action[1])
             return
         if self.status.GetFieldRect(SB_GIT).Contains(pos):
             if self._review_text:
                 self._git_field_menu(pos)
             elif self.status.GetStatusText(SB_GIT):
-                wx.CallAfter(self.run_command, "git.checkout_branch", None, "menu")
+                post_alive(
+                    self.app.dispatcher, self, self.run_command, "git.checkout_branch", None, "menu"
+                )
             return
         if self.status.GetFieldRect(SB_LSP).Contains(pos):
             menu = wx.Menu()
@@ -1960,11 +1968,15 @@ class MainFrame(wx.Frame):
             self.status.PopupMenu(menu, pos)
             menu.Destroy()
         elif field == SB_EOL:
-            wx.CallAfter(self.run_command, "file.set_line_endings", None, "menu")
+            post_alive(
+                self.app.dispatcher, self, self.run_command, "file.set_line_endings", None, "menu"
+            )
         elif field == SB_SYNTAX:
-            wx.CallAfter(self.run_command, "view.set_syntax", None, "menu")
+            post_alive(self.app.dispatcher, self, self.run_command, "view.set_syntax", None, "menu")
         elif field == SB_INDENT:
-            wx.CallAfter(self.run_command, "view.set_indentation", None, "menu")
+            post_alive(
+                self.app.dispatcher, self, self.run_command, "view.set_indentation", None, "menu"
+            )
 
     def _git_field_menu(self, pos: wx.Point) -> None:
         """Branch + pull / merge request field: what to do."""
@@ -1978,7 +1990,7 @@ class MainFrame(wx.Frame):
             entries.append(("Switch Branch…", lambda: self.run_command("git.checkout_branch")))
         for label, fn in entries:
             item = menu.Append(wx.ID_ANY, label)
-            menu.Bind(wx.EVT_MENU, lambda e, f=fn: wx.CallAfter(f), item)
+            menu.Bind(wx.EVT_MENU, lambda e, f=fn: post_alive(self.app.dispatcher, self, f), item)
         self.status.PopupMenu(menu, pos)
         menu.Destroy()
 
@@ -2291,7 +2303,7 @@ class MainFrame(wx.Frame):
             self.set_status_message(message, timeout=timeout)
             self._status_action = (message, action)
 
-        wx.CallLater(int(POLITE_WAIT_S * 1000), again)
+        self.app.dispatcher.call_later(POLITE_WAIT_S, again)
 
     def set_status_message(self, message: str, timeout: float = 4.0) -> None:
         if self._closing or not self:
@@ -2301,10 +2313,12 @@ class MainFrame(wx.Frame):
         self._status_action = None
         self._status_set_at = time.monotonic()
         self.status.SetStatusText(message, SB_MESSAGE)
-        if self._status_timer is not None and self._status_timer.IsRunning():
-            self._status_timer.Stop()
+        if self._status_timer is not None:
+            self._status_timer.cancel()
         if message and timeout:
-            self._status_timer = wx.CallLater(int(timeout * 1000), self._clear_status, message)
+            self._status_timer = self.app.dispatcher.call_later(
+                timeout, lambda: self._clear_status(message)
+            )
 
     def _clear_status(self, message: str) -> None:
         if self and self.status.GetStatusText(SB_MESSAGE) == message:
@@ -2435,7 +2449,12 @@ class _FileDrop(wx.FileDropTarget):
         self.frame = frame
 
     def OnDropFiles(self, x: int, y: int, filenames: list[str]) -> bool:
-        wx.CallAfter(self.frame.open_files, [Path(f) for f in filenames])
+        post_alive(
+            self.frame.app.dispatcher,
+            self.frame,
+            self.frame.open_files,
+            [Path(f) for f in filenames],
+        )
         return True
 
 

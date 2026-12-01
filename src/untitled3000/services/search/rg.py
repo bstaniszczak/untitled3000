@@ -19,11 +19,19 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import sys
 from collections.abc import Callable
 from typing import Any
 
-from untitled3000.core.file_index import RG_COMMON_ARGS, decode_path
+from untitled3000.core.file_index import (
+    RG_COMMON_ARGS,
+    BatchCallback,
+    RgError,
+    decode_path,
+    norm_rel,
+)
+from untitled3000.core.ignore import IgnoreRules
 from untitled3000.core.textfile import system_encoding
 from untitled3000.services.process import iter_lines, read_capped, running
 from untitled3000.services.search.model import (
@@ -38,6 +46,52 @@ from untitled3000.services.search.model import (
 
 IS_WINDOWS = sys.platform == "win32"
 MAX_STDERR = 1 << 16
+
+log = logging.getLogger(__name__)
+
+
+def rg_files_argv(rg: str, rules: IgnoreRules, subdir: str = "") -> list[str]:
+    argv = [rg, "--files", *RG_COMMON_ARGS, "--path-separator", "/"]
+    if not rules.use_ignore_files:
+        argv.append("--no-ignore")
+    for g in rules.rg_globs():
+        argv += ["--glob", g]
+    if subdir:
+        argv += ["--", subdir]
+    return argv
+
+
+async def list_files_rg(
+    rg: str,
+    root: str,
+    rules: IgnoreRules,
+    *,
+    subdir: str = "",
+    on_batch: BatchCallback | None = None,
+) -> list[str]:
+    """``rg --files`` in ``root`` (or its ``subdir``). Raises ``OSError`` if rg cannot start,
+    :class:`RgError` if it fails without output."""
+    out: list[str] = []
+    async with running(rg_files_argv(rg, rules, subdir), cwd=root) as proc:
+        assert proc.stdout is not None and proc.stderr is not None
+        err_task = asyncio.ensure_future(read_capped(proc.stderr, 1 << 16))
+        try:
+            async for raw in iter_lines(proc.stdout):
+                batch = [norm_rel(decode_path(b)) for b in raw if b]
+                out.extend(batch)
+                if on_batch is not None and batch:
+                    on_batch(batch)
+            rc = await proc.wait()
+            err = await err_task
+        finally:
+            err_task.cancel()
+    # 0 = files listed, 1 = nothing found, 2 = errors (e.g. unreadable dirs; output is partial)
+    if rc == 2:
+        msg = err.decode("utf-8", "replace").strip()
+        if not out:
+            raise RgError(msg or "rg --files failed")
+        log.warning("rg --files in %s reported errors: %s", root, msg[:500])
+    return out
 
 
 def rg_search_argv(rg: str, query: SearchQuery, scope: SearchScope) -> list[str]:

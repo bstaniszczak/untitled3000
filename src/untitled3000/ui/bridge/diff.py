@@ -334,7 +334,7 @@ class DiffController:
             run_async(app.runtime, app.dispatcher, work(), on_done=got)
 
         delay = VERIFY_AFTER[attempt] - (VERIFY_AFTER[attempt - 1] if attempt else 0.0)
-        wx.CallLater(int(delay * 1000), check)
+        self.frame.app.dispatcher.call_later(delay, check)
 
     def _forget(self, s: DiffSession) -> None:
         s.state = "closed"

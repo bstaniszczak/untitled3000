@@ -396,7 +396,7 @@ class LspFeatures:
     def _on_kill_focus(self, evt: wx.FocusEvent) -> None:
         evt.Skip()
         self.hide_hover()
-        wx.CallAfter(self._maybe_dismiss_on_focus)
+        self.frame.app.dispatcher.post(self._maybe_dismiss_on_focus)
 
     def _maybe_dismiss_on_focus(self) -> None:
         if not self.frame:

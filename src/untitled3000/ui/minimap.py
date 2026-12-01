@@ -24,10 +24,12 @@ import wx
 import wx.stc as stc
 
 from untitled3000.core.theme import Theme
+from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor import decorations, git_decor, styling
 from untitled3000.ui.fonts import mono_face
 
 if TYPE_CHECKING:
+    from untitled3000.core.async_bridge import Dispatcher
     from untitled3000.ui.editor.view import EditorView
 
 VIEWPORT_MARKER = 20  # below the folder markers (25..31)
@@ -74,8 +76,9 @@ class Minimap(stc.StyledTextCtrl):
     """One minimap per window (an AUI pane); :meth:`attach` follows the active editor by
     switching the shared document pointer — no extra Scintilla control per tab."""
 
-    def __init__(self, parent: wx.Window, width: int = 110) -> None:
+    def __init__(self, parent: wx.Window, width: int = 110, *, dispatcher: Dispatcher) -> None:
         super().__init__(parent, size=(width, -1), style=wx.BORDER_NONE)
+        self._dispatcher = dispatcher
         self.editor: EditorView | None = None
         self._styled: tuple[Theme, str, str] | None = None  # (theme, face, syntax) applied
         self._dragging = False
@@ -205,11 +208,11 @@ class Minimap(stc.StyledTextCtrl):
     def _on_focus(self, evt: wx.FocusEvent) -> None:
         ed = self.editor
         if ed is not None and ed:
-            wx.CallAfter(ed.SetFocus)  # never keep keyboard focus
+            post_alive(self._dispatcher, ed, ed.SetFocus)  # never keep keyboard focus
 
     def _on_size(self, evt: wx.SizeEvent) -> None:
         evt.Skip()
-        wx.CallAfter(self._safe_sync)
+        post_alive(self._dispatcher, self, self._safe_sync)
 
     def _safe_sync(self) -> None:
         if self:

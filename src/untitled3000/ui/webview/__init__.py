@@ -150,6 +150,7 @@ def retire_web_view(web: Any) -> bool:
     def loaded(evt: Any) -> None:
         evt.Skip()
         if str(evt.GetURL()).startswith("about:blank"):
+            # raw wx.CallLater: runs while its window is being destroyed, with no owner (macOS)
             wx.CallLater(PARK_GRACE_MS, finish)
 
     _parked[web] = finish
@@ -157,6 +158,7 @@ def retire_web_view(web: Any) -> bool:
     web.Bind(html2.EVT_WEBVIEW_LOADED, loaded)
     web.Stop()
     web.LoadURL("about:blank")
+    # raw wx.CallLater: runs while its window is being destroyed, with no owner (macOS)
     wx.CallLater(PARK_LIMIT_MS, finish)
     return True
 
