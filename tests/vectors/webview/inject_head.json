@@ -1,5 +1,5 @@
 {
-  "description": "inject_head(html, snippet): the snippet becomes the first thing inside <head> (else after <html>, else after a leading doctype, else at the start).",
+  "description": "inject_head(html, snippet): the snippet becomes the first thing of the document's head as the HTML parser sees it: after a BOM, comments, a doctype and <html>, right after a <head> that comes next, else right there (the head is implied). A <head> in a comment or after other content is not the document's.",
   "cases": [
     {
       "id": "head",
@@ -47,7 +47,39 @@
         "html": "<html><header>h</header><head></head></html>",
         "snippet": "<S>"
       },
-      "expected": "<html><header>h</header><head><S></head></html>"
+      "expected": "<html><S><header>h</header><head></head></html>"
+    },
+    {
+      "id": "head_in_comment",
+      "input": {
+        "html": "<!-- <head> --><html><head><title>t</title></head></html>",
+        "snippet": "<S>"
+      },
+      "expected": "<!-- <head> --><html><head><S><title>t</title></head></html>"
+    },
+    {
+      "id": "head_after_content",
+      "input": {
+        "html": "<p><!--x--></p><head><script>1</script></head>",
+        "snippet": "<S>"
+      },
+      "expected": "<S><p><!--x--></p><head><script>1</script></head>"
+    },
+    {
+      "id": "script_text_head",
+      "input": {
+        "html": "<script>var s = '<head>';</script><head></head>",
+        "snippet": "<S>"
+      },
+      "expected": "<S><script>var s = '<head>';</script><head></head>"
+    },
+    {
+      "id": "bom_doctype_comment",
+      "input": {
+        "html": "﻿<!DOCTYPE html>\n<!-- c -->\n<html>\n<head>\n<title>t</title>",
+        "snippet": "<S>"
+      },
+      "expected": "﻿<!DOCTYPE html>\n<!-- c -->\n<html>\n<head><S>\n<title>t</title>"
     }
   ]
 }

@@ -13,8 +13,12 @@ it where it belongs and get the page's messages through ``on_event``.
   scripts once the page said ``ready`` (queued before, dropped by :meth:`reload`).
 * Page → host: validated by ``core.webview.parse_page_message``; ``ready``, ``key`` and
   ``focus`` are handled here, everything else goes to ``on_event``.
-* Navigation stays on the plugin's origin; links to ``http(s)`` / ``mailto`` open in the
-  system browser, anything else is refused. New windows likewise.
+* Navigation stays on the plugin's origin. A web link (``http(s)`` / ``mailto``) the user
+  clicks opens in the system browser (the bridge turns the click into a new window, which
+  carries the gesture); navigation or ``window.open`` from script without a click, and any
+  other scheme, are refused.
+* ``key`` messages count only while the page has the keyboard (Windows; elsewhere the
+  window's key hook sees the keys) — a page in the background cannot type shortcuts.
 """
 
 from __future__ import annotations
@@ -199,6 +203,11 @@ class WebPage(wx.Panel):
                 shared.run_script(self.web, script)
         elif msg.type == "key":
             frame = self.key_frame() if self.key_frame is not None else None
+            # only a page that has the keyboard (Windows forwards keys; elsewhere the key
+            # hook sees them): a page in the background must not type editor shortcuts
+            if not self._may_forward_keys():
+                log.info("%s: key message without focus refused", self.site.label)
+                return
             if frame is not None:
                 from untitled3000.ui.webview.keys import page_key
 
@@ -208,6 +217,9 @@ class WebPage(wx.Panel):
             self.page_focused = bool(msg.data)
         self.on_event(msg)
 
+    def _may_forward_keys(self) -> bool:
+        return wx.Platform == "__WXMSW__" and self.has_focus(_focused_window())
+
     def _capture(self, on: bool) -> None:
         if self.web is not None:
             shared.run_script(self.web, f"window.u3k && u3k._capture({'true' if on else 'false'});")
@@ -216,17 +228,33 @@ class WebPage(wx.Panel):
         url = str(evt.GetURL())
         if self.site.owns_url(url):
             return
-        evt.Veto()
-        _open_external(url)
+        evt.Veto()  # leaving the plugin's origin in place: script, never a click (the
+        # bridge opens clicked web links as new windows, which carry the user's gesture)
+        if url and not url.startswith(("about:", "data:", "blob:")):
+            log.info("%s: navigation away refused: %s", self.site.label, url)
 
     def _on_new_window(self, evt: Any) -> None:
+        import wx.html2 as html2
+
         url = str(evt.GetURL())
         evt.Veto()
-        _open_external(url)
+        user = evt.GetNavigationAction() == html2.WEBVIEW_NAV_ACTION_USER
+        _open_external(url, user=user, label=self.site.label)
 
 
-def _open_external(url: str) -> None:
+def _focused_window() -> wx.Window | None:
+    """``wx.Window.FindFocus()`` (tests replace this)."""
+    return wx.Window.FindFocus()
+
+
+def _open_external(url: str, *, user: bool, label: str = "") -> bool:
+    """A link the page opens: to the browser only when the user clicked it and it is
+    ``http(s)`` / ``mailto``. Script (a timer, ``window.open`` on load) opens nothing."""
+    if not user:
+        log.info("%s: window.open without a click refused: %s", label, url)
+        return False
     if url.startswith(EXTERNAL):
-        open_external(url)
-    elif url and not url.startswith(("about:", "data:", "blob:")):
-        log.info("web page navigation refused: %s", url)
+        return open_external(url)
+    if url and not url.startswith(("about:", "data:", "blob:")):
+        log.info("%s: link refused: %s", label, url)
+    return False

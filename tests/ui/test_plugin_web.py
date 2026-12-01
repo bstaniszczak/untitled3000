@@ -274,6 +274,46 @@ def test_editor_shortcut_pressed_in_the_page_runs_in_the_editor(u3k: Any, webdem
     assert pump(lambda: bool(frame.palette and frame.palette.IsShown()), timeout=10)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the page forwards keys on Windows only")
+def test_page_in_the_background_cannot_type_editor_shortcuts(
+    u3k: Any, webdemo: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.ui.webview import page as page_mod
+
+    frame = u3k
+    webdemo.SURFACES["pane"].focus()
+    assert pump(lambda: bool(_loaded(webdemo)), timeout=20)
+    page = _page(frame)
+    monkeypatch.setattr(page_mod, "_focused_window", lambda: frame)  # the editor has focus
+    shared.run_script(
+        page.web,
+        'window.wx.postMessage(JSON.stringify({u3k: 1, type: "key", key: "ctrl+shift+p"}));',
+    )
+    pump(lambda: False, timeout=1.5)
+    assert not (frame.palette and frame.palette.IsShown())
+
+
+def test_script_cannot_open_windows_or_navigate_away(
+    u3k: Any, webdemo: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.ui.webview import page as page_mod
+
+    opened: list[str] = []
+    monkeypatch.setattr(page_mod, "open_external", lambda url: opened.append(url) or True)
+    webdemo.SURFACES["pane"].focus()
+    assert pump(lambda: bool(_loaded(webdemo)), timeout=20)
+    page = _page(u3k)
+    loads = page.loads
+    shared.run_script(
+        page.web,
+        'window.open("https://example.com/popup");'
+        ' setTimeout(function () { location.href = "https://example.com/away"; }, 50);',
+    )
+    pump(lambda: False, timeout=2.0)
+    assert opened == []  # no click: nothing reaches the browser
+    assert page.loads == loads and page.ready  # and the page stayed where it was
+
+
 def test_page_keeps_typing_keys_on_linux_and_macos(u3k: Any, webdemo: Any) -> None:
     webdemo.SURFACES["pane"].focus()
     page = _page(u3k)

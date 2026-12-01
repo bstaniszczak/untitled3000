@@ -32,6 +32,10 @@ minor versions may still change settings, commands and the plugin API.
 - **The Markdown preview stays on its own page.** Links in image maps and SVG drawings
   are handled like any other preview link, and the preview no longer shows another
   `shell.html` (for example one inside a cloned repository) in its place.
+- **Plugin web pages are kept on a shorter leash.** A page in the background can no
+  longer press editor shortcuts, a page cannot open the browser by script without your click
+  (links you click still open), its security settings always land in the right place, and
+  two plugins with similar names (`abc` and `abc_`) no longer share stored page data.
 
 ## [0.5.0] - 2026-12-01
 
