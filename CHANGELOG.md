@@ -176,6 +176,10 @@ minor versions may still change settings, commands and the plugin API.
   and `a.b`) no longer keeps the editor from starting: such a manifest is refused with a
   clear message, and one plugin's broken key bindings or settings never stop the others
   from loading.
+- Plugin tree views: an item id a plugin lists under two parents (or moves to another
+  parent) no longer breaks the tree (an error, and a `refresh()` that never finished); the
+  newer answer wins and the item is shown in one place. An item moved to another parent no
+  longer disappears when its old parent is reloaded.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

@@ -325,15 +325,26 @@ class TreeModel:
         lv.error = ""
         new_ids = {n.id for n in nodes}
         for old in lv.nodes:
-            if old.id not in new_ids:
+            # an item that moved to another parent meanwhile is that parent's now
+            if old.id not in new_ids and self._parent.get(old.id, parent) == parent:
                 self._drop(old.id)
         lv.nodes = nodes
+        moved_from: list[ParentId] = []
         for n in nodes:
-            before = self._parent.get(n.id, parent) if n.id in self._nodes else parent
-            if before != parent:
+            if n.id in self._nodes and n.id in self._parent and self._parent[n.id] != parent:
+                # under two parents (or moved): the newer answer wins, the older level
+                # loses the row, so every id is in one place only
+                before = self._parent[n.id]
                 self.duplicates.append(n.id)
+                old_lv = self._levels.get(before)
+                if old_lv is not None:
+                    old_lv.nodes = [o for o in old_lv.nodes if o.id != n.id]
+                    if before not in moved_from:
+                        moved_from.append(before)
             self._nodes[n.id] = n
             self._parent[n.id] = parent
+        for before in moved_from:
+            self._changed(before)
         self._changed(parent)
         return True
 
