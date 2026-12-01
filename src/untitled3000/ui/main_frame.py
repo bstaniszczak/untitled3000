@@ -47,6 +47,7 @@ from untitled3000.core.status_layout import fit_bar
 from untitled3000.core.syntax import detect_syntax
 from untitled3000.core.textfile import (
     BinaryFileError,
+    FileTooLargeError,
     LoadedText,
     TextFormat,
     encoding_title,
@@ -143,6 +144,7 @@ class MainFrame(wx.Frame):
         self._close_deadline: float | None = None  # time.monotonic(): saves while closing
         self._bulk = False  # True while adding/removing many tabs at once
         self._preview_view: EditorView | None = None  # Goto Anything preview tab
+        self._preview_wanted: Path | None = None  # the file the preview tab should show now
         self.lazy = LazyTabs(self)  # restored tabs built on first activation (lazy_tabs.py)
         from untitled3000.ui.project_open import ProjectOpener
 
@@ -638,6 +640,8 @@ class MainFrame(wx.Frame):
             if not self:
                 return
             self.set_status_message("")
+            if merged.preview and path != self._preview_wanted:
+                return  # the highlight moved on (or the panel closed) during the read (W-13)
             if loaded is None:  # a folder (checked off the GUI thread)
                 self.open_folder(path)
                 return
@@ -652,15 +656,33 @@ class MainFrame(wx.Frame):
             )
 
         def failed(exc: BaseException) -> None:
-            self._loading.pop(key)
-            if isinstance(exc, BinaryFileError):
+            merged = self._loading.pop(key)
+            if not self:
+                return
+            if isinstance(exc, FileTooLargeError) and merged is not None and not merged.preview:
+                # opened for real while the preview read was refused: read it in full
+                self.open_file(path, focus=merged.focus, select=merged.select, then=merged.then)
+                return
+            if merged is not None and merged.preview and path != self._preview_wanted:
+                return  # a preview nobody waits for any more
+            if isinstance(exc, FileTooLargeError):
+                mb = exc.size / (1024 * 1024)
+                self.set_status_message(
+                    f"{path.name} is too large to preview ({mb:.0f} MB) — Enter opens it"
+                )
+            elif isinstance(exc, BinaryFileError):
                 self.show_error(f"{path.name} looks like a binary file — not opened")
             elif isinstance(exc, FileNotFoundError):
                 self.show_error(f"File not found: {path}")
             else:
                 self.show_error(f"Cannot open {path}: {exc}")
 
-        self.read_file_async(path, done, failed, text=only is None)
+        # a preview reads only files up to the large-file threshold (W-13)
+        limit = None
+        if preview:
+            mb = float(self.app.settings.get("files.large_file_threshold_mb", 5))
+            limit = int(max(mb, 0.0) * 1024 * 1024)
+        self.read_file_async(path, done, failed, text=only is None, max_size=limit)
 
     def read_file_async(
         self,
@@ -669,16 +691,19 @@ class MainFrame(wx.Frame):
         on_error: Callable[[BaseException], None],
         *,
         text: bool = True,
+        max_size: int | None = None,
     ) -> None:
         """Read ``path`` in the executor (encoding detection, EOL); ``on_done(None)`` when it
         is a folder — the stat runs off the GUI thread too (slow on WSL / network shares).
-        ``text=False``: a stat only (a preview-only tab: empty text, any size, binary too)."""
+        ``text=False``: a stat only (a preview-only tab: empty text, any size, binary too).
+        ``max_size``: fail with :class:`FileTooLargeError` above it, without reading."""
         settings = self.app.settings
         reader: Callable[[], LoadedText] = functools.partial(
             read_text_file,
             path,
             fallback_encoding=str(settings.get("files.fallback_encoding", "system")),
             default_eol=str(settings.get("files.default_eol", "\n")),
+            max_size=max_size,
         )
         if not text:
             reader = functools.partial(_stat_only, path)
@@ -841,6 +866,7 @@ class MainFrame(wx.Frame):
                 then(current)
             return
         self.close_preview()
+        self._preview_wanted = path
 
         def shown(view: EditorView) -> None:
             if self.palette is not None:
@@ -855,6 +881,7 @@ class MainFrame(wx.Frame):
     def close_preview(self) -> None:
         """Close the preview tab (if it wasn't committed or edited)."""
         view, self._preview_view = self._preview_view, None
+        self._preview_wanted = None
         if view and getattr(view, "is_preview", False) and not view.dirty:
             self.close_view(view)
 

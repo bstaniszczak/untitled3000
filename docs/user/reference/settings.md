@@ -49,7 +49,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `files.atomic_save` | `true` | *editing.* save via a temporary file + rename (safer on crash); writes the file directly only when the folder or a locked file refuses the rename, never after a failed write (disk full) |
 | `files.show_hidden` | `true` | *editing.* show hidden files and folders (dot-files, Windows "hidden" attribute) in the Files pane; .git & caches are always hidden |
 | `files.tree_ignored` | `"dim"` | *editing.* files and folders ignored by the project (.gitignore, .ignore / .rgignore, .git/info/exclude, the project's "exclude") in the Files pane: "dim" = shown greyed out, "hide" = left out, "show" = shown normally; .git & caches are always hidden, Goto Anything and Find in Files always skip ignored files |
-| `files.large_file_threshold_mb` | `5` | *editing.* above this size the minimap is disabled (and later LSP) to keep editing fast |
+| `files.large_file_threshold_mb` | `5` | *editing.* above this size the minimap is disabled (and later LSP) to keep editing fast, and Goto Anything does not preview the file |
 | `files.associations` | `{}` | *editing.* map file-name globs to syntaxes, e.g. {"*.mpy.txt": "python"}; merged with the lower layers' associations (a higher layer's glob wins) |
 | `files.watch.poll_active_ms` | `1000` | *editing.* how often the file in the active tab is checked when native change notifications don't work (WSL, network drives) |
 | `files.watch.poll_background_ms` | `5000` | *editing.* the same for files in the other tabs |

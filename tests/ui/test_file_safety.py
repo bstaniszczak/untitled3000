@@ -218,6 +218,84 @@ def test_enter_in_goto_anything_while_the_preview_loads(
     assert [v for v in u3k.views() if v.buffer.path == p] == [view]
 
 
+# -- W-13: previews that are stale or too large ------------------------------------------------
+def test_a_preview_read_that_finishes_after_moving_on_opens_no_tab(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.ui import main_frame
+
+    slow_p, fast_p = tmp_path / "slow.py", tmp_path / "fast.py"
+    slow_p.write_bytes(b"slow\n")
+    fast_p.write_bytes(b"fast\n")
+    reading, gate = threading.Event(), threading.Event()
+    real = main_frame.read_text_file
+
+    def slow(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == slow_p:
+            reading.set()
+            gate.wait(10)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(main_frame, "read_text_file", slow)
+    u3k.open_preview(slow_p)
+    assert pump(reading.is_set)
+    u3k.open_preview(fast_p)  # the highlight moved on
+    assert pump(lambda: u3k.find_view(fast_p) is not None)
+    gate.set()
+    assert pump(lambda: not u3k._loading._by_key)
+    assert u3k.find_view(slow_p) is None
+    fast = u3k.find_view(fast_p)
+    assert fast.is_preview and u3k._preview_view is fast
+    u3k.close_preview()
+    assert u3k.find_view(fast_p) is None
+
+
+def test_a_file_above_the_large_file_threshold_is_not_previewed(u3k: Any, tmp_path: Path) -> None:
+    from untitled3000.core.settings import parse_settings_object
+
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({"files": {"large_file_threshold_mb": 0.001}})
+    )
+    p = tmp_path / "big.txt"
+    p.write_bytes(b"x" * 5000 + b"\n")
+    u3k.open_preview(p)
+    assert pump(lambda: "too large to preview" in u3k.status.GetStatusText(0))
+    assert u3k.find_view(p) is None
+    landed: list[Any] = []
+    u3k.commit_preview(p, then=landed.append)  # Enter opens it in full
+    assert pump(lambda: bool(landed))
+    assert landed[0].GetLength() == 5001 and not landed[0].is_preview
+
+
+def test_committing_a_preview_refused_as_too_large_reads_it_in_full(
+    u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.core.settings import parse_settings_object
+    from untitled3000.ui import main_frame
+
+    u3k.app.settings.set_layer(
+        "user", parse_settings_object({"files": {"large_file_threshold_mb": 0.001}})
+    )
+    p = tmp_path / "big.txt"
+    p.write_bytes(b"y" * 5000 + b"\n")
+    reading, gate = threading.Event(), threading.Event()
+    real = main_frame.read_text_file
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        reading.set()
+        gate.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(main_frame, "read_text_file", slow)
+    u3k.open_preview(p)
+    assert pump(reading.is_set)
+    landed: list[Any] = []
+    u3k.commit_preview(p, then=landed.append)  # Enter while the refused read runs
+    gate.set()
+    assert pump(lambda: bool(landed))
+    assert landed[0].GetLength() == 5001 and not landed[0].is_preview
+
+
 # -- D-3: a file loaded with replaced bytes is never saved silently --------------------------
 def test_saving_a_lossy_buffer_asks_first(
     u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

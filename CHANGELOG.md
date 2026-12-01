@@ -38,8 +38,16 @@ minor versions may still change settings, commands and the plugin API.
   versioned contract: one JSON line `{"v": 1, "cwd": …, "args": [absolute paths],
   "flags": {}}`, answered by `{"v": 1, "ok": …}`. The `u3k` launchers' comment now says
   "opens files and folders in the editor (the running one, if any)".
+- **Goto Anything no longer previews files above `files.large_file_threshold_mb`** (default
+  5 MB; behaviour change): moving the highlight over a huge log or data file read all of it
+  (gigabytes for a big file in the project). The status bar says the file is too large to
+  preview; **Enter** opens it as before. A file that looks binary is now recognised from its
+  first 8 kB instead of after reading it whole (opening or previewing a 500 MB binary file:
+  130 ms and 500 MB of memory, now under 1 ms).
 
 ### Fixed
+- A Goto Anything preview whose file was still being read when the highlight moved on (or
+  the panel closed) no longer opens a stray tab when the read ends.
 - A long run of small changes inside one undo step (a plugin or tool inserting text in many
   pieces) no longer slows down more and more: the hot-exit undo history copied the whole
   step on every piece (20 000 pieces of 200 B: 7.9 s, now 10 ms).

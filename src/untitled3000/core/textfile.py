@@ -124,8 +124,11 @@ def resolve_encoding(name: str) -> str:
     return system_encoding() if name in ("", "system") else name
 
 
+_BINARY_PROBE = 8192  # bytes looked at by looks_binary
+
+
 def looks_binary(data: bytes) -> bool:
-    head = data[:8192]
+    head = data[:_BINARY_PROBE]
     if any(head.startswith(bom) for bom, enc in _BOMS if enc.startswith("utf-16")):
         return False
     return b"\x00" in head
@@ -233,12 +236,33 @@ def content_hash(data: bytes) -> bytes:
     return hashlib.blake2b(data, digest_size=16).digest()
 
 
-def read_snapshot(path: Path) -> tuple[bytes, os.stat_result, bytes | None]:
+class FileTooLargeError(ValueError):
+    """The file is bigger than the caller wanted to read (e.g. a Goto Anything preview)."""
+
+    def __init__(self, path: str, size: int) -> None:
+        super().__init__(path)
+        self.size = size
+
+
+def read_snapshot(
+    path: Path, *, text_only: bool = False, max_size: int | None = None
+) -> tuple[bytes, os.stat_result, bytes | None]:
     """``(data, stat, digest)`` of one open file: the stat is taken from the handle before
     reading (never newer than the bytes); ``digest`` is the :func:`content_hash` when the
-    stat is too fresh to tell later same-size writes apart (:func:`mtime_ambiguous`)."""
+    stat is too fresh to tell later same-size writes apart (:func:`mtime_ambiguous`).
+
+    ``text_only``: raise :class:`BinaryFileError` after reading only the first 8 kB when they
+    look binary; ``max_size``: raise :class:`FileTooLargeError` above it without reading
+    (review W-13: a preview read whole multi-gigabyte files before either check).
+    """
     with open(path, "rb") as f:
         st = os.fstat(f.fileno())
+        if max_size is not None and st.st_size > max_size:
+            raise FileTooLargeError(str(path), st.st_size)
+        if text_only:
+            if looks_binary(f.read(_BINARY_PROBE)):
+                raise BinaryFileError(str(path))
+            f.seek(0)
         data = f.read()
     digest = content_hash(data) if mtime_ambiguous(st.st_mtime_ns, time.time_ns()) else None
     return data, st, digest
@@ -269,9 +293,10 @@ def read_text_file(
     fallback_encoding: str = "system",
     default_eol: str = "\n",
     allow_binary: bool = False,
+    max_size: int | None = None,
 ) -> LoadedText:
-    data, st, digest = read_snapshot(path)
-    if not allow_binary and looks_binary(data):
+    data, st, digest = read_snapshot(path, text_only=not allow_binary, max_size=max_size)
+    if not allow_binary and looks_binary(data):  # it grew a NUL meanwhile
         raise BinaryFileError(str(path))
     text, enc, bom, lossy = decode_detect(data, fallback_encoding)
     eol, mixed = detect_eol(text, default_eol)

@@ -197,7 +197,8 @@ Type part of a file name — fuzzy, so `scmain` finds `src/core/main.py`; the fi
 more than the folders, recently used files come first. While you move through the results
 (↑/↓) the highlighted file is **previewed** in a temporary tab (marked `· name ·`); **Enter**
 opens it for real, **Esc** closes the preview and puts you back exactly where you were.
-Editing a preview turns it into a normal tab.
+Editing a preview turns it into a normal tab. Files above `files.large_file_threshold_mb`
+(default 5 MB) are not previewed (the status bar says so); **Enter** still opens them.
 
 ![Goto Anything: typing "geo" lists shapes/geometry.py (recently used) and tests/test_geometry.py](images/goto-anything.png)
 
