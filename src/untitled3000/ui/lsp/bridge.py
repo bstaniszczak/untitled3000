@@ -91,7 +91,6 @@ class LspBridge:
         self._status_timer: Any = None  # re-render of the status field (dots, "ready")
         self._tick = 0
         self._starting: dict[int, bool] = {}  # id(project) → had servers starting
-        self.hub.edit_handler = lambda proj, req: self.features.apply_edit_request(proj, req)
         frame.symbols.lsp = self.document_symbols  # Outline pane + Goto "@"
         from untitled3000.ui.lsp.hub import warm_up
 
@@ -200,10 +199,7 @@ class LspBridge:
             decorations.clear(view)
             self.repaint(view)
             self.sync_plugin_hover(view)  # plugins' hovers go on without the server
-        try:
-            doc.manager.close(doc.uri)
-        finally:
-            self.hub.doc_closed(doc.project, doc.uri)
+        self.hub.doc_closed(doc.project, doc.uri, view)  # closes it on the servers if last
         self.sync_problems()
         self.update_status()
 

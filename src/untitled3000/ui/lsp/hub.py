@@ -75,7 +75,10 @@ class ProjectLsp:
     root: Path
     manager: LspManager
     store: DiagnosticStore = field(default_factory=_new_store)
-    docs: dict[str, EditorView] = field(default_factory=dict)  # uri_key → view
+    docs: dict[str, EditorView] = field(default_factory=dict)  # uri_key → (latest) view
+    # uri_key → every view showing that document (two tabs of one file: it stays open on
+    # the servers until the last one closes)
+    views: dict[str, list[EditorView]] = field(default_factory=dict)
     states: dict[str, E.ServerStateEvent] = field(default_factory=dict)
     progress: dict[tuple[str, int | str], E.ProgressEvent] = field(default_factory=dict)
     ready_at: float | None = None  # monotonic time every server was up ("LSP: ready")
@@ -115,8 +118,6 @@ class LspHub:
         self.app = app
         self.projects: dict[str, ProjectLsp] = {}  # casefolded root → project
         self.listeners: list[Callable[[ProjectLsp], None]] = []  # state / progress changes
-        # server requests that need a window: (project, request) → handled by a bridge
-        self.edit_handler: Callable[[ProjectLsp, E.ApplyEditRequest], None] | None = None
         self._specs_cache: list[ServerSpec] | None = None
         # casefolded root → overlay name → (language, settings): LspManager.set_overlay
         self._overlays: dict[str, dict[str, tuple[str, dict[str, Any]]]] = {}
@@ -281,10 +282,24 @@ class LspHub:
             proj.manager.files_changed(changes)
 
     def doc_opened(self, proj: ProjectLsp, uri: str, view: EditorView) -> None:
-        proj.docs[uri_key(uri)] = view
+        key = uri_key(uri)
+        views = proj.views.setdefault(key, [])
+        if view not in views:
+            views.append(view)
+        proj.docs[key] = view
 
-    def doc_closed(self, proj: ProjectLsp, uri: str) -> None:
-        proj.docs.pop(uri_key(uri), None)
+    def doc_closed(self, proj: ProjectLsp, uri: str, view: EditorView | None = None) -> None:
+        """``view`` no longer shows ``uri``: the document closes on the servers when no
+        other view shows it, the servers stop with the project's last document."""
+        key = uri_key(uri)
+        others = [v for v in proj.views.get(key, []) if v is not view and v]
+        if others:
+            proj.views[key] = others
+            proj.docs[key] = others[-1]
+            return
+        proj.views.pop(key, None)
+        proj.docs.pop(key, None)
+        proj.manager.close(uri)
         if not proj.docs:
             # last document of the project closed (or its workspace was freed): stop servers
             self.release(proj)
@@ -371,12 +386,23 @@ class LspHub:
                 log.info("resync %s: %s", ev.uri, ev.reason)
                 proj.manager.resync(ev.uri, view.GetText(), stamp=view.change_counter)
         elif isinstance(ev, E.ApplyEditRequest):
-            if self.edit_handler is not None:
-                self.edit_handler(proj, ev)
+            frame = self._window_for(proj)
+            if frame is not None:
+                frame.lsp.features.apply_edit_request(proj, ev)
             else:
                 ev.reply(False, "no window to apply the edit")
         elif isinstance(ev, E.ShowMessageRequest):
             self._ask(ev)
+
+    def _window_for(self, proj: ProjectLsp) -> Any:
+        """A live window for a server request of ``proj``: one showing its documents, else
+        the active one (None: no window is left)."""
+        for view in proj.docs.values():
+            if view:
+                frame = view.GetTopLevelParent()
+                if frame and getattr(frame, "lsp", None) is not None:
+                    return frame
+        return self.app.active_window()
 
     def _ask(self, ev: E.ShowMessageRequest) -> None:
         import wx
