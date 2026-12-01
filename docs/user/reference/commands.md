@@ -13,8 +13,10 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 |---|---|---|---|---|---|
 | `app.about` | Help: About Untitled 3000 |  |  | window | Show the logo, the author, the version and the versions of Python, wxPython, Scintilla and, in an installed build, the bundled tools (ruff, basedpyright, Node.js, Python, ripgrep, Git), with a button that copies them, e.g. for a bug report. |
 | `app.exit` | Application: Exit | `Ctrl+Q` |  | application | Close all windows and quit (asks about unsaved files). |
+| `app.install_shell_command` | Application: Install 'u3k' Command in PATH |  |  | window | Make ``u3k`` available in terminals (PowerShell, cmd, bash, zsh): ``u3k .`` opens the current folder, ``u3k file.py`` a file, in a new editor window. Windows: writes ``u3k.cmd`` into ``%LOCALAPPDATA%\Untitled3000\bin`` and adds that folder to your user PATH (nothing to do when Setup's task *Add the u3k command to PATH* already did). Linux / macOS: writes ``~/.local/bin/u3k`` (the AppImage, the app's program, or this Python with ``-m untitled3000`` when run from source) and says so when that folder is not on your PATH. Never replaces a ``u3k`` the editor did not write; running it again updates the launcher (e.g. after the AppImage or the portable folder moved). |
 | `app.open_data_folder` | Help: Open Data Folder |  |  | window | Open the data folder (sessions, plugins) in the file manager. |
 | `app.open_log` | Help: Open Log File |  |  | window | Open the application log file in a tab. |
+| `app.uninstall_shell_command` | Application: Uninstall 'u3k' Command from PATH |  |  | window | Remove the ``u3k`` launcher **Application: Install 'u3k' Command in PATH** wrote and, on Windows, its folder from your user PATH — nothing else. The launcher of Setup's task stays (run Setup again without the task, or uninstall the editor). |
 
 ## `claude.*`
 
@@ -367,11 +369,14 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 |---|---|---|---|---|---|
 | `project.browse_folder` | Project: Open Folder with Dialog… |  |  | window | Choose the project folder in the system folder dialog: drives, network shares and **Linux** (WSL distributions, ``\\wsl.localhost\<distro>``). |
 | `project.close_folder` | Project: Close Folder |  |  | window | Save this project's session and go back to the scratch (no project) workspace. |
+| `project.manage_trusted_folders` | Project: Manage Trusted Folders… |  | `path`: str | None = `None` | window | List the trusted folders; choosing one stops trusting it (``path``: that folder, without the list). |
 | `project.open_folder` | Project: Open Folder… | `Ctrl+K, Ctrl+O` | `path`: str | None = `None` | window | Open a folder as the project. Without a path: a quick list with **Browse…** (the system folder dialog, incl. Linux / WSL), recent projects, pinned roots (``projects.pinned_roots``) and the WSL distributions. The folder is checked in the background before it opens (WSL and network folders can be slow). |
 | `project.open_settings` | Project: Open Project Settings |  |  | window | Open the project's `.untitled/project.json` (name, exclude, python, settings, syntax, terminal, micropython, docker). When it does not exist yet it is created with a commented template listing every key — with a `"docker"` section when the project has a compose file. Saving it applies it at once. |
 | `project.refresh` | Project: Refresh |  |  | window | Rescan the whole project tree and file index (independent of the file watcher). |
 | `project.remove_recent` | Project: Remove from Recent Projects… |  | `path`: str | None = `None` | window | Forget a project in the switcher list (its folder and session are not deleted). |
 | `project.switch` | Project: Switch Project… | `Ctrl+Alt+P` | `path`: str | None = `None` | window | Pick a recent project; the current one is saved (with unsaved tabs) and restored later. |
+| `project.trust_folder` | Project: Trust This Folder |  | `path`: str | None = `None` | window | Trust the project folder (or ``path``): its `.untitled/project.json` may then choose the programs the editor runs (settings such as `search.rg_path`, `git.path`, language server commands, `"python"`), and its `.venv` / `venv` and launch configurations are used. Folders inside a trusted folder are trusted too. The project's settings apply at once and what was held back (language servers, git) starts again. |
+| `project.untrust_folder` | Project: Stop Trusting This Folder |  | `path`: str | None = `None` | window | Stop trusting the project folder (or ``path``): the settings of its project.json that choose programs are ignored again and its `.venv` is not used. When the folder is trusted because a parent folder is, that parent is no longer trusted either (the status bar names it). |
 
 ## `sidebar.*`
 

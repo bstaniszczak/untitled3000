@@ -135,6 +135,12 @@ def u3k(
 
     monkeypatch.setattr(claude_install, "DETECTOR", FakeClaudeInstall())
     app = Application(default_paths())
+    # trusted folders: the tests' projects (under tmp_path) are trusted unless a test says
+    # otherwise (app.trust.store.untrust); the trust question is never shown
+    app.trust.store.trust(tmp_path)
+    from untitled3000.ui import dialogs as _dialogs
+
+    monkeypatch.setattr(_dialogs, "ask_trust_folder", lambda *a, **k: False)
     # never the real gh / glab: tests that need a forge install the fakes (use_cli)
     app.forge.gh_argv = app.forge.glab_argv = NO_FORGE_CLI
     register_builtin_commands(app.registry)

@@ -17,7 +17,10 @@ Every command goes through :meth:`GitRunner.run`:
   ``HEAD.lock`` …) are retried a few times;
 * everything is recorded in the :class:`~untitled3000.services.git.commandlog.CommandLog`;
 * repositories inside WSL (``\\wsl.localhost\<distro>\…``) use the distribution's own git
-  through ``wsl.exe`` (setting ``git.wsl_mode``; see :class:`GitRunner`).
+  through ``wsl.exe`` (setting ``git.wsl_mode``; see :class:`GitRunner`);
+* in a folder that is not trusted (``trust``, :mod:`untitled3000.core.trust`) every command
+  runs with the overrides of :mod:`untitled3000.core.git_safety`: the repository's own
+  configuration and hooks never start a program.
 
 Runs on the AsyncRuntime loop (any asyncio loop that supports subprocesses).
 """
@@ -29,12 +32,21 @@ import contextlib
 import logging
 import os
 import re
-import shutil
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-from untitled3000.core import bundled
+from untitled3000.core import bundled, programs
+from untitled3000.core.git_safety import (
+    LIST_ARGS,
+    LIST_LOCAL_ARGS,
+    ConfigEntry,
+    config_env,
+    parse_config_list,
+    untrusted_args,
+    untrusted_env,
+    untrusted_overrides,
+)
 from untitled3000.core.paths import wsl_parts
 from untitled3000.core.wsl import (
     WSL_EXE_ENV,
@@ -54,6 +66,7 @@ log = logging.getLogger(__name__)
 DEFAULT_TIMEOUT = 120.0  # s, local commands (status on a huge repo can be slow when cold)
 NETWORK_TIMEOUT = 900.0  # s, fetch / pull / push / commit (hooks, signing prompts)
 LOCK_RETRIES = (0.1, 0.25, 0.5)  # s between attempts when another git holds a lock
+CONFIG_TTL = 2.0  # s an untrusted repository's configuration listing is reused
 
 # Variables that point git at a different repository / index: a hook or a terminal could
 # have left them in our environment.
@@ -176,6 +189,9 @@ def wsl_git_env(write: bool, extra: Mapping[str, str]) -> tuple[dict[str, str], 
 
 
 type NoticeCallback = Callable[[str], None]
+#: ``trust(cwd)`` -> the trusted folder that contains ``cwd``, None = not trusted.
+type TrustCallback = Callable[[str], str | None]
+type Safety = tuple[list[tuple[str, str]], dict[str, str]]
 
 
 class GitRunner:
@@ -194,6 +210,13 @@ class GitRunner:
     falls back to Git for Windows over the file share, announced once through
     ``on_notice`` (called on the loop thread) and the log. ``wsl`` replaces the shared
     probe cache (tests).
+
+    Trust (``trust``, called on the loop thread with a command's cwd): a command in a folder
+    that is not trusted lists the repository's configuration first (``git config --list
+    --show-scope``, reused for :data:`CONFIG_TTL` seconds) and runs with the overrides and
+    flags of :mod:`untitled3000.core.git_safety`. ``trust`` None = every folder is trusted.
+    The trusted folder is also what Git for Windows is told to trust on a WSL path
+    (``safe.directory``, :func:`~untitled3000.core.wsl.git_trust_env`).
     """
 
     def __init__(
@@ -206,6 +229,7 @@ class GitRunner:
         wsl_env: Mapping[str, str] | None = None,
         wsl: wsl_service.WslPrograms | None = None,
         on_notice: NoticeCallback | None = None,
+        trust: TrustCallback | None = None,
     ) -> None:
         self._setting = (git or "").strip()
         self._exe: str | None = None
@@ -217,6 +241,22 @@ class GitRunner:
         self.wsl = wsl if wsl is not None else wsl_service.PROGRAMS
         self._fallback: dict[str, str] = {}  # distro (casefolded) → why Windows git is used
         self.on_notice = on_notice
+        self.trust = trust
+        # cwd key -> (time.monotonic(), entries or None) of an untrusted repository
+        self._configs: dict[str, tuple[float, list[ConfigEntry] | None]] = {}
+
+    def forget_trust(self) -> None:
+        """A folder was trusted or no longer is: list configurations again."""
+        self._configs.clear()
+
+    def trusted_root(self, cwd: str | os.PathLike[str] | None) -> str | None:
+        """The trusted folder of a command in ``cwd`` (no ``trust``: ``cwd`` itself);
+        None = not trusted."""
+        if cwd is None:
+            return None
+        if self.trust is None:
+            return os.fspath(cwd)
+        return self.trust(os.fspath(cwd))
 
     def set_git_path(self, git: str | None) -> None:
         """Change the executable (``git.path`` setting changed)."""
@@ -278,10 +318,10 @@ class GitRunner:
         found: str | None
         if self._setting:
             candidate = os.path.expandvars(os.path.expanduser(self._setting))
-            found = candidate if os.path.isfile(candidate) else shutil.which(candidate)
+            found = programs.which(candidate)  # never the current folder
             searched = f"git.path = {self._setting!r}"
         else:
-            found = shutil.which("git")
+            found = programs.which("git")
             searched = "PATH"
             if not found:  # an installed Windows build ships MinGit (core.bundled)
                 shipped = bundled.program("git")
@@ -328,14 +368,45 @@ class GitRunner:
         """
         ok_codes = frozenset(ok)
         delays = list(LOCK_RETRIES) if write else []
+        safety: Safety | None = None
+        if cwd is not None and self.trust is not None and self.trusted_root(cwd) is None:
+            entries = await self.config_of(cwd)
+            safety = (untrusted_overrides(entries), untrusted_env(entries, os.environ))
+            args = untrusted_args(args)
         while True:
-            out = await self._run_once(args, cwd, input, write, timeout, env, progress)
+            out = await self._run_once(args, cwd, input, write, timeout, env, progress, safety)
             if out.returncode in ok_codes:
                 return out
             if delays and _LOCK_RE.search(out.stderr.decode("utf-8", "replace")):
                 await asyncio.sleep(delays.pop(0))
                 continue
             raise GitError(out.argv, out.returncode, out.stdout, out.stderr)
+
+    async def config_of(self, cwd: str | os.PathLike[str]) -> list[ConfigEntry] | None:
+        """The configuration entries seen in ``cwd`` (an untrusted folder), listed with the
+        fixed overrides in force; None = could not be listed. Reused for a moment."""
+        key = os.path.normcase(os.fspath(cwd))
+        hit = self._configs.get(key)
+        if hit is not None and time.monotonic() - hit[0] < CONFIG_TTL:
+            return hit[1]
+        safety: Safety = (untrusted_overrides(None), untrusted_env(None, os.environ))
+        entries: list[ConfigEntry] | None = None
+        try:
+            out = await self._run_once(
+                LIST_ARGS, cwd, None, False, DEFAULT_TIMEOUT, None, None, safety
+            )
+            if out.returncode == 0:
+                entries = parse_config_list(out.stdout)
+            elif out.returncode == 129:  # git < 2.26: no --show-scope
+                out = await self._run_once(
+                    LIST_LOCAL_ARGS, cwd, None, False, DEFAULT_TIMEOUT, None, None, safety
+                )
+                if out.returncode in (0, 1):  # 1: no entries
+                    entries = parse_config_list(out.stdout, scope="local")
+        except GitError, GitTimeout:
+            log.warning("git: listing the configuration in %s failed", cwd, exc_info=True)
+        self._configs[key] = (time.monotonic(), entries)
+        return entries
 
     async def _run_once(
         self,
@@ -346,6 +417,7 @@ class GitRunner:
         timeout: float | None,
         env: Mapping[str, str] | None,
         progress: ProgressCallback | None,
+        safety: Safety | None = None,
     ) -> GitOutput:
         cwd_s = os.fspath(cwd) if cwd is not None else os.getcwd()
         target = await self.wsl_target(cwd)
@@ -356,6 +428,9 @@ class GitRunner:
             distro, linux_cwd = target
             shown: tuple[str, ...] = ("git", *BASE_ARGS, *args)
             inner, unset = wsl_git_env(write, {**self._wsl_env, **(env or {})})
+            if safety is not None:
+                inner.update(config_env(safety[0], inner))
+                inner.update(safety[1])
             argv = wsl_command(wsl_exe, distro, linux_cwd, shown, env=inner, unset=unset)
             full_env = {**os.environ, **WSL_EXE_ENV}
             run_cwd: str | None = None  # the Windows cwd does not matter (--cd /)
@@ -371,7 +446,11 @@ class GitRunner:
             argv = (self.executable(), *BASE_ARGS, *args)
             shown = tuple(argv)
             full_env = _base_env(write, {**self._extra_env, **(env or {})})
-            full_env.update(git_trust_env(cwd_s, full_env))  # WSL repos: "dubious ownership"
+            # WSL repos: "dubious ownership" - Git for Windows trusts the trusted folder
+            full_env.update(git_trust_env(cwd_s, full_env, root=self.trusted_root(cwd)))
+            if safety is not None:
+                full_env.update(config_env(safety[0], full_env))
+                full_env.update(safety[1])
             run_cwd = cwd_s
             rec = self.log.start(argv, cwd_s, write=write, stdin_size=len(input or b""))
         t0 = time.perf_counter()
@@ -396,7 +475,7 @@ class GitRunner:
             self.log.finish(rec, "failed", duration=time.perf_counter() - t0, stderr=str(e))
             if distro is not None:  # wsl.exe vanished: nothing ran
                 self._fall_back(distro, f"wsl.exe failed: {e}")
-                return await self._run_once(args, cwd, input, write, timeout, env, progress)
+                return await self._run_once(args, cwd, input, write, timeout, env, progress, safety)
             if not os.path.isfile(argv[0]):
                 self._exe = None
                 raise GitNotFound(argv[0]) from e
@@ -412,7 +491,7 @@ class GitRunner:
             reason = lines[0] if lines else f"wsl.exe exit code {rc:#x}"
             self.log.finish(rec, "failed", duration=dur, returncode=rc, stderr=reason)
             self._fall_back(distro, reason)
-            return await self._run_once(args, cwd, input, write, timeout, env, progress)
+            return await self._run_once(args, cwd, input, write, timeout, env, progress, safety)
         err_text = err.decode("utf-8", "replace")
         self.log.finish(
             rec, "ok" if rc == 0 else "failed", duration=dur, returncode=rc, stderr=err_text

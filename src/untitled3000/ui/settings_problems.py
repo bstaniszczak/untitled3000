@@ -56,6 +56,7 @@ class CheckInput:
     theme_dirs: tuple[Path, ...]
     plugin_tree: dict[str, Any]
     open_namespaces: tuple[str, ...]
+    project_trusted: bool = True  # False: the project file's machine settings are ignored
 
 
 def theme_names(dirs: Iterable[Path]) -> set[str]:
@@ -107,6 +108,7 @@ def run_check(inp: CheckInput) -> dict[Path, list[sc.SettingsProblem]]:
             schema,
             kind="syntax" if kind == "syntax" else "project" if kind == "project" else "settings",
             theme_names=themes,
+            trusted=kind != "project" or inp.project_trusted,
         )
     return out
 
@@ -190,6 +192,7 @@ class SettingsProblems:
             theme_dirs=tuple(app.theme_dirs()),
             plugin_tree=plugin_tree,
             open_namespaces=tuple(n for n in names if n not in plugin_tree),
+            project_trusted=loader.project_trusted(),
         )
 
     def _run(self) -> None:

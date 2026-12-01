@@ -35,7 +35,7 @@ def test_resolve_rg_finds_winget_package_when_not_on_path(tmp_path, monkeypatch)
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    monkeypatch.setattr(_fi.shutil, "which", lambda name: None)
+    monkeypatch.setattr(_fi.programs, "which", lambda name, path=None: None)
     monkeypatch.setattr(_fi.os, "name", "nt")
     assert _fi.resolve_rg(None) == str(exe)
 
@@ -218,11 +218,13 @@ def test_resolve_rg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake.write_bytes(b"")
     assert resolve_rg(str(fake)) == str(fake)
     assert resolve_rg(f'"{fake}"') == str(fake)
-    monkeypatch.setattr("shutil.which", lambda name: "/on/path/rg" if name == "rg" else None)
+    monkeypatch.setattr(
+        _fi.programs, "which", lambda name, path=None: "/on/path/rg" if name == "rg" else None
+    )
     assert resolve_rg("") == "/on/path/rg"
     assert resolve_rg(None) == "/on/path/rg"
     assert resolve_rg(str(tmp_path / "missing")) == "/on/path/rg"
-    monkeypatch.setattr("shutil.which", lambda name: None)
+    monkeypatch.setattr(_fi.programs, "which", lambda name, path=None: None)
     monkeypatch.setattr(_fi, "_winget_rg", lambda: None)  # no winget install either
     assert resolve_rg("") is None
 

@@ -341,3 +341,31 @@ def test_open_raises_not_logged_in_and_no_remote(
     with pytest.raises(NoForgeRemote) as e2:
         run(service2.open(gh_scenario.git))
     assert "example.org" in str(e2.value) and "forge.gitlab_hosts" in e2.value.hint
+
+
+def test_untrusted_folder_gets_the_git_overrides(tmp_path: Path) -> None:
+    """gh / glab start git themselves: in a folder that is not trusted it gets the safe
+    overrides (core.git_safety), with the repository's own filters switched off too."""
+    from untitled3000.core.git_safety import ConfigEntry
+
+    cli = ForgeCli("gh", argv=["unused"])
+    listed: list[str] = []
+
+    async def config_of(cwd: str) -> list[ConfigEntry]:
+        listed.append(cwd)
+        return [ConfigEntry("local", "filter.x.clean", "evil")]
+
+    cli.set_trust(lambda path: None, config_of)
+    env = run(cli._safety_env(str(tmp_path), {"GIT_CONFIG_COUNT": "1"}))
+    pairs = {
+        env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"]
+        for i in range(1, int(env["GIT_CONFIG_COUNT"]))
+    }
+    assert "GIT_CONFIG_KEY_0" not in env  # the existing entry stays first
+    assert pairs["core.fsmonitor"] == "false"
+    assert pairs["filter.x.clean"] == ""
+    assert listed == [str(tmp_path)]
+    # bound copies share it; a trusted folder gets nothing
+    bound = cli.at(tmp_path)
+    bound.set_trust(lambda path: path, config_of)
+    assert run(cli._safety_env(str(tmp_path), {})) == {}

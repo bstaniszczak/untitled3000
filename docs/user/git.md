@@ -132,7 +132,27 @@ the file share:
 
 `git.wsl_mode`: `"inside"` (default) or `"windows"` (always Git for Windows; then
 `git.trust_wsl_repositories` keeps it from refusing those repositories as "dubious
-ownership"). Code review of such projects: see [Code review](code-review.md#projects-inside-wsl).
+ownership" — for the [trusted folder](settings.md#trusted-folders) that holds the
+repository only, not the whole distribution). Code review of such projects: see [Code review](code-review.md#projects-inside-wsl).
+
+## Repositories in folders you have not trusted
+
+A repository's own configuration (`.git/config`) and hooks come with the folder. In a
+folder that is not [trusted](settings.md#trusted-folders) the editor's git therefore runs
+with that configuration made harmless, so a plain status refresh never starts a program
+the folder names:
+
+- the repository's hooks do not run (also not on commit); the file system monitor
+  (`core.fsmonitor`), filters, textconv, external diff and merge drivers it defines are
+  off — files that depend on such a filter may show their raw content or another status;
+- its credential helpers, ssh command, askpass and gpg program are replaced by yours (or
+  the standard ones); remotes that are local folders or `ext::` are refused;
+- submodules are not recursed into (the status shows only a submodule's new commits, not
+  its modified files);
+- there is no background fetch (`git.fetch_interval_minutes`): fetch with a click.
+
+The same applies to the git that `gh` / `glab` start. Trusting the folder (**Project:
+Trust This Folder**) lifts all of it.
 
 ## Settings
 

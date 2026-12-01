@@ -33,6 +33,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def command_line_paths(files: list[str]) -> list[Path]:
+    """The files / folders given on the command line as absolute paths, relative ones taken
+    from the current folder (``u3k .`` in a terminal opens the terminal's folder)."""
+    from untitled3000.core.paths import normalize_path
+
+    return [normalize_path(f) for f in files]
+
+
 #: Modules an installed build runs for ``<exe> -m <module>`` (it has no separate Python).
 FROZEN_PYTHON_MODULES = frozenset({"debugpy.adapter"})
 
@@ -117,6 +125,13 @@ def main(argv: list[str] | None = None) -> int:
     if module is not None:
         return _run_python_module(*module)
     args = parse_args(argv)
+    # relative paths mean the start directory, which the editor leaves right away: it must
+    # never run a program found there (Windows looks in the current directory first)
+    args.files = [str(p) for p in command_line_paths(args.files)]
+    home_env = os.environ.get("U3K_HOME")
+    if home_env and not os.path.isabs(home_env):
+        os.environ["U3K_HOME"] = os.path.abspath(home_env)
+    platform.leave_start_directory()
     from untitled3000.core import startup_trace as trace
 
     trace.start(T0, enabled=True if args.bench_startup else None)
@@ -212,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     trace.tick(seed=True)  # startup_busy until the first heartbeat (restore runs first)
     # Restore the last workspace (project or scratch session, incl. hot-exit buffers) unless
     # a folder was given on the command line; files given are opened on top of it.
-    paths = [Path(f) for f in args.files]
+    paths = command_line_paths(args.files)
     folders = [p for p in paths if p.is_dir()]
     last = app.state.last_active_project
     from untitled3000.core.paths import classify_path

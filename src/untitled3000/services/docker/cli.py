@@ -26,11 +26,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from untitled3000.core import programs
 from untitled3000.core.docker import (
     ComposeOptions,
     ComposeProject,
@@ -236,7 +236,7 @@ class DockerCli:
         check: bool = True,
     ) -> process.CompletedProcess:
         argv, cwd = self.argv(args)
-        if not self.place.in_wsl and shutil.which(argv[0]) is None:
+        if not self.place.in_wsl and programs.which(argv[0]) is None:
             raise DockerError("docker not found — is Docker installed?")
         try:
             out = await process.run(argv, cwd=cwd, env=self._env(), input=input, timeout=timeout)
@@ -271,7 +271,7 @@ class DockerCli:
         non-zero exit code; a CLI that cannot start raises :class:`DockerError` either way.
         """
         argv, cwd = self.argv(args)
-        if not self.place.in_wsl and shutil.which(argv[0]) is None:
+        if not self.place.in_wsl and programs.which(argv[0]) is None:
             raise DockerError("docker not found — is Docker installed?")
         try:
             running = process.running(argv, cwd=cwd, env=self._env(), stderr=merge_stderr)
@@ -298,7 +298,7 @@ class DockerCli:
         :class:`DockerError` with the CLI's first stderr line. Leaving the ``async for``
         early (or cancelling) kills the process tree."""
         argv, cwd = self.argv(args)
-        if not self.place.in_wsl and shutil.which(argv[0]) is None:
+        if not self.place.in_wsl and programs.which(argv[0]) is None:
             raise DockerError("docker not found — is Docker installed?")
         try:
             async with process.running(argv, cwd=cwd, env=self._env()) as proc:

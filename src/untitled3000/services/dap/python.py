@@ -26,14 +26,13 @@ virtual environment (when the editor runs from one, e.g. ``uv run``) is removed 
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from untitled3000.core import bundled
+from untitled3000.core import bundled, programs
 from untitled3000.core.launch import LaunchError
 from untitled3000.core.paths import is_frozen
 from untitled3000.services.lsp.servers import IS_WINDOWS, path_python, venv_python
@@ -83,13 +82,13 @@ def _from_value(value: str, root: Path | None, search_path: str | None) -> str |
             return str(exe) if exe.is_file() else None
         if p.is_file():
             return str(p)
-        found = shutil.which(str(p))
+        found = programs.which(str(p))
         return found
     # a bare name: a venv folder in the project (".venv", "venv") wins over a command on PATH
     if root is not None and (root / v).is_dir():
         exe = root / v / _bin_name() / _exe_name()
         return str(exe) if exe.is_file() else None
-    return shutil.which(v, path=search_path) if search_path is not None else shutil.which(v)
+    return programs.which(v, path=search_path) if search_path is not None else programs.which(v)
 
 
 def resolve_interpreter(

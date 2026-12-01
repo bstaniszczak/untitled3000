@@ -6,6 +6,7 @@ sensible fallback on other platforms.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 from collections.abc import Callable
@@ -56,6 +57,39 @@ def restore_child_environment() -> None:
         os.environ.pop("LD_LIBRARY_PATH", None)
 
 
+#: Environment variables the editor added for itself (:func:`leave_start_directory`); a
+#: terminal the user works in gets the environment without them (:func:`user_environment`).
+ADDED_ENV: set[str] = set()
+NO_CWD_LOOKUP = "NoDefaultCurrentDirectoryInExePath"
+
+
+def leave_start_directory(target: str | os.PathLike[str] | None = None) -> None:
+    """Windows: never run a program found in the folder the editor was started in.
+
+    ``CreateProcess`` (for a bare program name), ``cmd.exe`` and Python's ``shutil.which``
+    look in the current directory before ``PATH``; started inside a folder (``untitled3000
+    .``), a ``git.exe`` or ``rg.exe`` shipped by that folder would run. This sets
+    ``NoDefaultCurrentDirectoryInExePath`` (honoured by all three; children inherit it —
+    terminals do not, :func:`user_environment`) and changes the current directory to
+    ``target`` (default: the user's home folder). Call it after relative command-line
+    paths were made absolute. No-op elsewhere (POSIX never searches the current directory
+    unless ``PATH`` says so)."""
+    if not IS_WINDOWS:
+        return
+    if NO_CWD_LOOKUP not in os.environ:
+        os.environ[NO_CWD_LOOKUP] = "1"
+        ADDED_ENV.add(NO_CWD_LOOKUP)
+    folder = os.fspath(target) if target is not None else os.path.expanduser("~")
+    with contextlib.suppress(OSError):
+        os.chdir(folder)
+
+
+def user_environment() -> dict[str, str]:
+    """The editor's environment without the variables it added for itself — for programs
+    the user works in (terminals)."""
+    return {k: v for k, v in os.environ.items() if k not in ADDED_ENV}
+
+
 # Where user tools live on macOS / Linux (uv tool / pipx, Homebrew, cargo, ~/bin). An app
 # started from Finder / the Dock (or a desktop launcher) gets a minimal PATH
 # (/usr/bin:/bin:/usr/sbin:/sbin on macOS), not the terminal's — language servers, gh / glab,
@@ -70,11 +104,23 @@ TOOL_DIRS = (
 )
 
 
+_inherited_path: str | None = None
+
+
+def inherited_path() -> str:
+    """``PATH`` as this process got it, before :func:`extend_tool_path` appended anything (the
+    current one if that never ran)."""
+    return os.environ.get("PATH", "") if _inherited_path is None else _inherited_path
+
+
 def extend_tool_path(
     dirs: tuple[str, ...] = TOOL_DIRS, env: dict[str, str] | os._Environ[str] | None = None
 ) -> list[str]:
     """Append the existing :data:`TOOL_DIRS` missing from ``PATH`` (after the user's own
     entries, so their order wins); returns what was added. No-op on Windows."""
+    global _inherited_path
+    if env is None and _inherited_path is None:
+        _inherited_path = os.environ.get("PATH", "")
     if IS_WINDOWS:
         return []
     env = os.environ if env is None else env
@@ -179,7 +225,9 @@ def reveal_command(path: str | os.PathLike[str]) -> list[str] | None:
     """
     p = os.fspath(path)
     if IS_WINDOWS:
-        return ["explorer", "/select,", p]
+        # an absolute path: CreateProcess would look for a bare name in the current folder
+        windir = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+        return [os.path.join(windir, "explorer.exe"), "/select,", p]
     if IS_MACOS:
         return ["open", "-R", p]
     return None
@@ -220,6 +268,35 @@ def redirection_guard() -> bool:
         return windows.redirection_guard_enforced()
     except OSError, AttributeError:
         return False
+
+
+class UserPath:
+    r"""The user ``PATH`` new terminals get on Windows: the ``Path`` value of
+    ``HKCU\Environment`` (``core.shell_command.UserPath``). Writing it broadcasts
+    ``WM_SETTINGCHANGE`` so Explorer — and what it starts from then on — sees the change.
+    Blocking (registry, a broadcast of up to a few seconds): call it off the GUI thread."""
+
+    def read(self) -> str:
+        from untitled3000.platform import winenv
+
+        return winenv.read_user_path()
+
+    def write(self, value: str) -> None:
+        from untitled3000.platform import winenv
+
+        winenv.write_user_path(value)
+        winenv.broadcast_environment_change()
+
+    @staticmethod
+    def expand(value: str) -> str:
+        r"""``%USERPROFILE%\…`` → the path, as Windows expands ``REG_EXPAND_SZ`` entries."""
+        return os.path.expandvars(value)
+
+
+def user_path() -> UserPath | None:
+    """The user ``PATH`` store on Windows; None elsewhere (Linux / macOS: the shell's start-up
+    files decide, the editor does not edit them)."""
+    return UserPath() if IS_WINDOWS else None
 
 
 def make_directory_link(target: str | os.PathLike[str], link: str | os.PathLike[str]) -> None:

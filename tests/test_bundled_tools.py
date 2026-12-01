@@ -160,9 +160,11 @@ def test_resolution_order_venv_path_bundle(tools: Path, tmp_path: Path, empty_pa
     on_path = _exe(tmp_path / "path-bin" / f"ruff{EXE}")
     found = resolve_command(["ruff", "server"], root, search_path=str(on_path.parent))
     assert found is not None and Path(found[0]).parent == on_path.parent
-    # the project's venv beats PATH
+    # the project's venv beats PATH — in a trusted folder only
     in_venv = _fake_venv_tool(root, "ruff")
     found = resolve_command(["ruff", "server"], root, search_path=str(on_path.parent))
+    assert found is not None and Path(found[0]).parent == on_path.parent
+    found = resolve_command(["ruff", "server"], root, search_path=str(on_path.parent), trusted=True)
     assert found is not None and Path(found[0]).parent == in_venv.parent
 
 
@@ -195,13 +197,17 @@ def test_python_path_for_the_language_server(tools: Path, tmp_path: Path, empty_
     # no venv, no python on PATH: the bundled interpreter
     assert fallback_python(root, search_path=empty_path) == py
     assert effective_settings(spec, root, search_path=empty_path) == {"python": {"pythonPath": py}}
-    # python on PATH: the server finds it itself
+    # python on PATH: the server finds it itself (trusted folder); an untrusted folder
+    # names it, so the server never looks for one inside the folder
     on_path = _exe(tmp_path / "py-bin" / ("python.exe" if IS_WINDOWS else "python3"))
-    assert fallback_python(root, search_path=str(on_path.parent)) is None
-    assert effective_settings(spec, root, search_path=str(on_path.parent)) == {}
-    # the project's venv wins over both
+    assert fallback_python(root, search_path=str(on_path.parent), trusted=True) is None
+    assert effective_settings(spec, root, search_path=str(on_path.parent), trusted=True) == {}
+    found = fallback_python(root, search_path=str(on_path.parent))
+    assert found is not None and Path(found) == on_path
+    # the project's venv wins over both — in a trusted folder only
     venv_py = _fake_venv_tool(root, "python")
-    assert fallback_python(root, search_path=empty_path) == str(venv_py)
+    assert fallback_python(root, search_path=empty_path, trusted=True) == str(venv_py)
+    assert fallback_python(root, search_path=empty_path) == py
     # a configured pythonPath is kept
     own = ServerSpec("b", ("x",), ("python",), settings={"python": {"pythonPath": "/my/py"}})
     assert effective_settings(own, root, search_path=empty_path)["python"]["pythonPath"] == "/my/py"

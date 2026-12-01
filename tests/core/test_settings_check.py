@@ -316,3 +316,31 @@ def test_default_tree_from_text_merges_duplicate_objects() -> None:
 def test_summary() -> None:
     assert summary(1) == "settings: 1 problem — click to see"
     assert summary(3) == "settings: 3 problems — click to see"
+
+
+def test_untrusted_project_reports_ignored_machine_settings(schema: Schema) -> None:
+    text = """{
+  "python": ".venv",
+  "claude": {"config_dir": "~/.claude-x"},
+  "settings": {
+    "search.rg_path": "rg2",
+    "git": {"path": "g", "gutter": false},
+    "lsp.servers.md": {"command": ["x"], "languages": ["markdown"]}
+  },
+  "syntax": {"python": {"lsp.servers.ruff.env": {"A": "1"}}}
+}"""
+    trusted = check_settings_text(text, schema, kind="project", theme_names=THEMES)
+    assert [p for p in trusted if p.code == "untrusted"] == []
+    found = check_settings_text(text, schema, kind="project", theme_names=THEMES, trusted=False)
+    ignored = [p for p in found if p.code == "untrusted"]
+    assert sorted(p.key for p in ignored) == [
+        "claude.config_dir",
+        "git.path",
+        "lsp.servers.md.command",
+        "python",
+        "search.rg_path",
+        "syntax.python.lsp.servers.ruff.env",
+    ]
+    assert all("not trusted" in p.message and "Trust This Folder" in p.message for p in ignored)
+    rg = next(p for p in ignored if p.key == "search.rg_path")
+    assert text[rg.start : rg.end] == '"search.rg_path"'

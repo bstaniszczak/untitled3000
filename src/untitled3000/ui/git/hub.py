@@ -11,6 +11,11 @@
 * :meth:`RepoHub.run` runs an operation (stage, commit, push …) with a busy label, error
   reporting and a status refresh afterwards.
 * ``git.enabled = false`` → nothing runs; git missing → one message, then everything is off.
+* Trusted folders (``app.trust``, :mod:`untitled3000.core.trust`): the runner runs git in a
+  folder that is not trusted with safe overrides (:mod:`untitled3000.core.git_safety`), and
+  the scheduled fetch (``git.fetch_interval_minutes``) skips its repositories — fetching
+  there is always a click. :meth:`RepoHub.trust_changed` after the user trusts / stops
+  trusting a folder.
 
 Every callback here runs on the GUI thread (``run_async`` delivers through the Dispatcher).
 """
@@ -111,9 +116,30 @@ class RepoHub:
                 log_size=s.command_log_size,
                 wsl_mode=parse_wsl_mode(s.wsl_mode),
                 on_notice=self._notice,
+                trust=self.trusted_root,
             )
             self._apply_wsl_settings()
         return self._runner
+
+    def trusted_root(self, path: str) -> str | None:
+        """The trusted folder containing ``path``, None = not trusted (any thread). An
+        application without trusted folders (tests' stand-ins) trusts everything."""
+        trust = getattr(self.app, "trust", None)
+        if trust is None:
+            return path
+        return trust.trusted_root(path)
+
+    def is_trusted(self, state: RepoState) -> bool:
+        return self.trusted_root(str(state.root)) is not None
+
+    def trust_changed(self) -> None:
+        """A folder was trusted or no longer is: the runner lists configurations again
+        and the shown repositories are refreshed."""
+        if self._runner is not None:
+            self._runner.forget_trust()
+        for st in list(self.repos.values()):
+            if not st.closed:
+                self.refresh(st)
 
     def _apply_wsl_settings(self) -> None:
         from untitled3000.core import wsl
@@ -399,7 +425,9 @@ class RepoHub:
         if not self.enabled():
             return
         for st in list(self.repos.values()):
-            if st.busy is None:
+            # never on its own in a folder that is not trusted (its remotes and
+            # configuration came with the folder): there fetching is always a click
+            if st.busy is None and self.is_trusted(st):
                 self.run(st, st.repo.fetch(), on_error=lambda e: self._handle_error(e, quiet=True))
         self._fetch_minutes = 0  # re-arm
         self._schedule_fetch()

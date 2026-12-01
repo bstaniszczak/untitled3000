@@ -74,6 +74,54 @@ A project is a folder; the optional file `.untitled/project.json` inside it may 
 is missing); saving applies it at once. All keys — also `python`, `terminal`,
 `micropython`, `docker` — are listed in [Project configuration](project-json.md).
 
+## Trusted folders
+
+A folder you open can choose programs for the editor to run: a
+`.untitled/project.json` can set `search.rg_path`, `git.path`, a language server's command
+or environment, terminal profiles, `"python"` …, and a `.venv` / `venv` inside it holds
+programs (its Python, `ruff`, `basedpyright-langserver`) the editor would start. If you
+open a folder someone else made — a downloaded archive, a repository you just cloned — that
+would let the folder run a program of its choice as soon as it opens. So the editor uses
+those choices only in a **trusted** folder.
+
+- **What a folder may set without trust**: everything that changes how the editor looks
+  and behaves. **What needs trust** — settings of the scope *machine*: settings that name
+  a program, its command line or arguments, its environment or an interpreter
+  (`search.rg_path`, `git.path`, `git.trust_wsl_repositories`, `forge.gh_path`,
+  `forge.glab_path`, `docker.docker_path`, `plugins.uv_path`, `debug.lldb_dap_path`,
+  `debug.lldb_python_dir`, `debug.gdb_path`, `lsp.servers.<name>.command` / `env` /
+  `settings.python.pythonPath`, `lsp.clangd.path` / `args` / `query_driver`,
+  `terminal.profiles`, `claude.config_dir`) and the project keys `"python"` and
+  `"claude": {"config_dir"}`. Your own settings file is never affected.
+- **In a folder that is not trusted** the editor runs its own choices only: programs on
+  `PATH` and the tools it brings. It ignores those settings (the Problems pane lists each
+  one: *`search.rg_path` is ignored: this folder is not trusted …*), does not use the
+  folder's `.venv` / `venv` for language servers (Python servers are given the `python` on
+  `PATH`), does not run the project's Python for plugins, runs git with the folder's own
+  git configuration made harmless and without the background fetch, and asks before a
+  debug session starts.
+- **When you are asked**: once per folder, and only when the folder actually names
+  something to run — machine settings in its project.json, a `"python"`, a `.venv` /
+  `venv` with a program the editor would start. The question lists what would run:
+  **Trust Folder** (remembered) or **Keep Restricted** (remembered until the editor
+  closes; you are asked again only when what the folder names changes). Starting a debug
+  session in a folder that is not trusted always asks.
+- **A folder inside a trusted folder is trusted too** — trust `D:\projects` once to trust
+  every project in it. Paths compare without case on Windows, `\\wsl$\…` and
+  `\\wsl.localhost\…` are the same folder, and a folder opened through a symbolic link
+  counts by its real path.
+- **Commands**: **Project: Trust This Folder** (also a click on the *Restricted* notice in
+  the status bar), **Project: Stop Trusting This Folder** (when the folder is trusted
+  because a parent folder is, that parent is no longer trusted either; the status bar
+  names it), **Project: Manage Trusted Folders…** (the list; choose one to stop trusting
+  it). Trusting applies the project's settings at once and starts again what was held
+  back (language servers, git).
+- **Updating from an earlier version**: the first start of the version with trusted
+  folders trusts every folder in your recent projects and your session once, so the
+  projects you already work in keep working. New folders ask.
+- The list is kept by the editor in its data folder (`trusted_folders.json`; **Help: Open
+  Data Folder**) — it is not a setting, so no settings file can change it.
+
 ## Precedence
 
 Lowest to highest:
