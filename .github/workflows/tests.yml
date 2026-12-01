@@ -1,6 +1,7 @@
 # Tests: the whole suite, GUI tests included, on GitHub-hosted runners.
 #
-# * push of a branch, pull request: lint (ruff, basedpyright), Windows, Linux (Xvfb);
+# * push of a branch, pull request: lint (ruff, basedpyright), Windows, Linux (Xvfb), and
+#   the benchmarks on Windows (report only, bench/run_ci.py);
 # * push of a tag v*: macOS only (slower runners, at most 5 at a time; Windows and Linux
 #   already ran on the tagged commit when it was pushed);
 # * workflow_dispatch: Windows and Linux, plus macOS when asked for.
@@ -125,6 +126,43 @@ jobs:
           # plugin secrets against the real Credential Manager (throwaway names, removed)
           U3K_REAL_SECRETS: "1"
         run: uv run pytest -m "gui or not gui"
+
+  bench:
+    name: Benchmarks (Windows, report only)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # Report only for now: shared runners are noisy and many changes are landing. Over-budget
+    # values become warning annotations and the table goes to the job summary; a failure of
+    # this job never turns the run red. Gating (docs/dev/testing.md, "Benchmarks on CI"):
+    # list ids in U3K_BENCH_GATE, then drop continue-on-error.
+    continue-on-error: true
+    env:
+      U3K_BENCH_FACTOR: "2"
+      U3K_BENCH_GATE: ""
+    steps:
+      - name: Check out with LF line endings (like the local checkouts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: Benchmarks (budgets x U3K_BENCH_FACTOR)
+        env:
+          U3K_HOME: ${{ runner.temp }}/u3k-home
+        run: uv run python bench/run_ci.py --json "$RUNNER_TEMP/bench-results.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: bench-results
+          path: ${{ runner.temp }}/bench-results.json
+          if-no-files-found: warn
+          retention-days: 30
 
   linux:
     name: Tests (Linux, Xvfb)

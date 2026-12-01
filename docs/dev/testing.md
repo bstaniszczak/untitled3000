@@ -67,6 +67,7 @@ it is skipped without one, and is an error instead when `U3K_TEST_REQUIRE_WEBVIE
 | Lint | `windows-latest` | push of a branch, pull request | `ruff check .`, `ruff format --check .`, `basedpyright` |
 | Windows | `windows-latest` | push of a branch, pull request | `pytest -m "gui or not gui"` (quiet windows), WebView2 and ripgrep ensured |
 | Linux | `ubuntu-22.04` | push of a branch, pull request | `pytest -m "not gui"`, then `-m gui` **one process per test file** (`.github/scripts/gui-tests-per-file.sh`), each under `dbus-run-session -- xvfb-run -a` |
+| Benchmarks | `windows-latest` | push of a branch, pull request | `bench/run_ci.py` with budgets × 2, report only ([below](#benchmarks-on-ci)) |
 | macOS | `macos-latest` | push of a tag `v*`, or *Run workflow* with "macOS" ticked | `pytest -m "not gui"`, then `-m gui` one process per test file (the same script) |
 
 All jobs can also be started by hand (*Actions → Tests → Run workflow*). A native crash
@@ -88,6 +89,23 @@ sets `U3K_HOME` to a temp folder (the fixtures do anyway), `-o faulthandler_time
 (tracebacks of a hanging test) and `-ra` (every skip with its reason in the log). A new
 run on the same branch cancels the older one. Pull requests from first-time contributors
 run only after a maintainer approves the workflow run in the Actions tab.
+
+### Benchmarks on CI
+
+The *Benchmarks* job runs `uv run python bench/run_ci.py` on a fresh `windows-latest`
+runner with `U3K_BENCH_FACTOR=2` (every budget doubled: the runners are shared, slower than
+a desktop and noisy). It is **report only** for now: the table goes to the run's summary
+page, each value over its doubled budget becomes a warning annotation, the raw values are
+kept as the `bench-results` artifact (30 days), and the job has `continue-on-error: true`,
+so it never turns a run red. Compare the table between runs before blaming a change: one
+slow run on a shared runner means little.
+
+**Turning a gate on**, once a value has been stable for a while: in `tests.yml`, job
+`bench`, put its id into `U3K_BENCH_GATE` (comma-separated `label/metric` as the table
+prints them, `fnmatch` patterns allowed, e.g.
+`U3K_BENCH_GATE: "startup/startup_to_idle_ms,keystroke-*/keystroke_p95_ms"`) and remove
+`continue-on-error: true` from the job, so a gated value over budget fails it. Adjust
+`U3K_BENCH_FACTOR` rather than the budgets in the scripts when the runners are the problem.
 
 ## GUI test tips
 
