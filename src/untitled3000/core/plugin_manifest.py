@@ -34,6 +34,7 @@ _ENTRY_RE = re.compile(r"^(?P<module>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*):(?P<func>[
 _COMMAND_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 _SETTING_RE = re.compile(r"^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*$")
 _MODULE_RE = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$")
+SETTING_SCOPES = ("machine", "project")
 _BACKEND_KEYS = {"module", "envs"}
 _KINDS = ("application", "window", "text")
 _TOP_KEYS = {
@@ -93,6 +94,8 @@ class SettingContribution:
     key: str  # relative to the plugin's namespace (``<plugin name>.<key>``)
     default: Any
     description: str = ""
+    scope: str = "project"  # "machine": names a program / arguments / interpreter (trusted
+    # folders only, see core.settings_scope); "project": any layer may set it
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,6 +215,10 @@ class Manifest:
     def backend(self, name: str) -> BackendContribution | None:
         """The backend declared as ``name`` in ``backends`` (None: not declared)."""
         return next((b for b in self.backends if b.name == name), None)
+
+    def machine_setting_keys(self) -> list[str]:
+        """The contributed settings of scope ``"machine"``, with the plugin's namespace."""
+        return [f"{self.name}.{s.key}" for s in self.settings if s.scope == "machine"]
 
     def setting_defaults(self) -> dict[str, Any]:
         """The contributed settings as a tree under the plugin's namespace. A key that is
@@ -685,7 +692,11 @@ def _settings(raw: Any, problems: list[str]) -> list[SettingContribution]:
         if not isinstance(desc, str):
             problems.append(f'{where}"description" must be a string, not {_q(desc)}')
             desc = ""
-        out.append(SettingContribution(key, spec["default"], desc))
+        scope = spec.get("scope", "project")
+        if scope not in SETTING_SCOPES:
+            problems.append(f'{where}"scope" must be "machine" or "project", not {_q(scope)}')
+            scope = "project"
+        out.append(SettingContribution(key, spec["default"], desc, scope))
     # "a" and "a.b" cannot both be settings: "a" would be a value and a group at once
     keys = {c.key for c in out}
     clashes = sorted(k for k in keys if any(o.startswith(k + ".") for o in keys))

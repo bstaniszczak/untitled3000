@@ -344,3 +344,18 @@ def test_untrusted_project_reports_ignored_machine_settings(schema: Schema) -> N
     assert all("not trusted" in p.message and "Trust This Folder" in p.message for p in ignored)
     rg = next(p for p in ignored if p.key == "search.rg_path")
     assert text[rg.start : rg.end] == '"search.rg_path"'
+
+
+def test_untrusted_project_reports_a_plugins_machine_setting(schema: Schema) -> None:
+    from untitled3000.core.settings_scope import set_plugin_machine_keys
+
+    text = '{"settings": {"line_tools.case_sensitive": false}}'
+    quiet = check_settings_text(text, schema, kind="project", theme_names=THEMES, trusted=False)
+    assert [p for p in quiet if p.code == "untrusted"] == []
+    set_plugin_machine_keys("line_tools", ["line_tools.case_sensitive"])
+    found = check_settings_text(text, schema, kind="project", theme_names=THEMES, trusted=False)
+    ignored = [p for p in found if p.code == "untrusted"]
+    assert [p.key for p in ignored] == ["line_tools.case_sensitive"]
+    assert "is ignored" in ignored[0].message and "Trust This Folder" in ignored[0].message
+    trusted = check_settings_text(text, schema, kind="project", theme_names=THEMES)
+    assert [p for p in trusted if p.code == "untrusted"] == []

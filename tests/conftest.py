@@ -3,6 +3,7 @@ from __future__ import annotations
 import glob
 import os
 import shutil
+from collections.abc import Iterator
 
 import pytest
 
@@ -84,6 +85,19 @@ def _no_real_forge_login(
     monkeypatch.setenv("GLAB_CONFIG_DIR", str(home / "glab"))
     for name in _FORGE_TOKENS:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_plugin_machine_keys() -> Iterator[None]:
+    """The registry of plugins' machine settings is process-wide: each test starts and ends
+    with none (core.settings_scope.set_plugin_machine_keys)."""
+    from untitled3000.core import settings_scope
+
+    for name in settings_scope.plugin_machine_keys():
+        settings_scope.set_plugin_machine_keys(name, ())
+    yield
+    for name in settings_scope.plugin_machine_keys():
+        settings_scope.set_plugin_machine_keys(name, ())
 
 
 def find_rg() -> str | None:

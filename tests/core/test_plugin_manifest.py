@@ -179,3 +179,28 @@ def test_missing_and_broken_manifest(tmp_path: Path) -> None:
     (tmp_path / "plugin.json").write_text("{ nope", encoding="utf-8")
     with pytest.raises(ManifestError):
         load_manifest(tmp_path)
+
+
+def test_setting_scope() -> None:
+    obj = good()
+    obj["contributes"]["settings"]["vice"] = {"default": "", "scope": "machine"}
+    obj["contributes"]["settings"]["deep.prog"] = {"default": "", "scope": "project"}
+    m = parse_manifest(obj)
+    assert {s.key: s.scope for s in m.settings} == {
+        "colour": "project",
+        "deep.flag": "project",
+        "vice": "machine",
+        "deep.prog": "project",
+    }
+    assert m.machine_setting_keys() == ["demo.vice"]
+
+
+@pytest.mark.parametrize("scope", ["global", "", 1, None])
+def test_setting_scope_unknown_value_is_a_problem(scope: Any) -> None:
+    obj = good()
+    obj["contributes"]["settings"]["vice"] = {"default": "", "scope": scope}
+    with pytest.raises(ManifestError) as e:
+        parse_manifest(obj)
+    assert 'settings["vice"]: "scope" must be "machine" or "project"' in " | ".join(
+        e.value.problems
+    )

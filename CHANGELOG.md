@@ -9,6 +9,15 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Plugin API 1.4.0: trust for plugins** (`api.VERSION` `"1.3.0"` -> `"1.4.0"`, additive;
+  plugins for 1.0-1.3 run unchanged). A setting a plugin contributes can be marked
+  `"scope": "machine"` in `plugin.json` (`contributes.settings.<key>.scope`, `"machine"` or
+  `"project"`, the default; any other value is a manifest problem): like the editor's own
+  `git.path` it is ignored in the `project.json` of a folder that is not trusted (also per
+  syntax), listed in the Problems pane and applied once the folder is trusted. New
+  `PluginContext.is_trusted(path=None) -> bool` (None = the active window's project; a
+  folder inside a trusted folder is trusted; a file counts by its folder) and the event
+  `trust_changed`. The plugin guide has a new section "Running programs from a plugin".
 - **Diff view.** Diffs open in a tab of their own, **DIFF: a.py**, that shows the whole
   file the way GitHub / GitLab do: unified or side by side (*Diff: Toggle Layout*,
   `diff.toggle_layout`), the changed words inside changed lines, the file's syntax colours

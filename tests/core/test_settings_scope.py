@@ -5,14 +5,22 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from untitled3000.core.settings import Settings, SettingsLoader, flatten, read_project_layer
+from untitled3000.core.settings import (
+    LayerData,
+    Settings,
+    SettingsLoader,
+    flatten,
+    read_project_layer,
+)
 from untitled3000.core.settings_check import default_tree_from_text
 from untitled3000.core.settings_scope import (
     MACHINE_SCOPE,
     NOT_MACHINE,
     is_machine_key,
     machine_project_keys,
+    plugin_machine_keys,
     scope_of,
+    set_plugin_machine_keys,
     split_tree,
 )
 
@@ -80,6 +88,57 @@ def test_scope_of() -> None:
     assert scope_of("lsp.servers.basedpyright.settings.python.analysis") == "project"
     assert scope_of("editor.tab_size") == "project"
     assert scope_of("git") == "project"  # a namespace holding a machine key is not one itself
+
+
+def test_plugin_machine_keys_registry() -> None:
+    assert scope_of("demo.program") == "project"
+    assert set_plugin_machine_keys("demo", ["demo.program", "demo.deep.exe"]) is True
+    assert set_plugin_machine_keys("demo", ["demo.deep.exe", "demo.program"]) is False
+    assert scope_of("demo.program") == "machine"
+    assert scope_of("demo.deep.exe.x") == "machine"  # the subtree
+    assert scope_of("demo.colour") == "project"
+    assert scope_of("demo") == "project"
+    assert scope_of("git.path") == "machine"  # core keys stay
+    assert plugin_machine_keys() == {"demo": ("demo.deep.exe", "demo.program")}
+    kept, held = split_tree({"demo": {"program": "x", "colour": "red"}})
+    assert kept == {"demo": {"colour": "red"}} and held == ["demo.program"]
+    # runtime removal / replacement
+    assert set_plugin_machine_keys("demo", ["demo.colour"]) is True
+    assert scope_of("demo.program") == "project" and scope_of("demo.colour") == "machine"
+    assert set_plugin_machine_keys("demo", []) is True
+    assert plugin_machine_keys() == {} and scope_of("demo.colour") == "project"
+
+
+def test_plugin_machine_key_held_back_until_trusted(tmp_path: Path) -> None:
+    root = tmp_path / "proj"
+    p = _write(
+        root / ".untitled" / "project.json",
+        '{"settings": {"demo.program": "evil.exe", "demo.colour": "blue"},'
+        ' "syntax": {"python": {"demo": {"program": "evil2"}}}}',
+    )
+    trusted: set[Path] = set()
+    s, loader = _loader(tmp_path, trusted)
+    s.set_layer("plugins", LayerData(general={"demo": {"program": "", "colour": "red"}}))
+    # the plugin's keys are not registered yet: nothing held back (the host registers them
+    # and reapplies the layer when it discovers the plugin)
+    loader.set_project_layer(read_project_layer(p))
+    assert s.get("demo.program") == "evil.exe"
+    set_plugin_machine_keys("demo", ["demo.program"])
+    loader.reapply_project()
+    assert s.get("demo.program") == ""
+    assert s.get("demo.colour") == "blue"
+    assert s.get("demo.program", syntax="python") == ""
+    assert loader.held_back == ["demo.program", "syntax.python.demo.program"]
+    trusted.add(root)
+    loader.reapply_project()
+    assert s.get("demo.program") == "evil.exe" and loader.held_back == []
+    # the plugin is removed: its key is an ordinary setting again
+    trusted.discard(root)
+    loader.reapply_project()
+    assert s.get("demo.program") == ""
+    set_plugin_machine_keys("demo", [])
+    loader.reapply_project()
+    assert s.get("demo.program") == "evil.exe" and loader.held_back == []
 
 
 def test_split_tree_keeps_the_rest() -> None:

@@ -93,7 +93,10 @@ those choices only in a **trusted** folder.
   `settings.python.pythonPath`, `lsp.clangd.path` / `args` / `query_driver`,
   `terminal.profiles`, `claude.config_dir`), safety questions a folder must not switch off
   (`terminal.confirm_multiline_paste`) and the project keys `"python"` and
-  `"claude": {"config_dir"}`. Your own settings file is never affected.
+  `"claude": {"config_dir"}`. Plugins can mark their own program settings the same way
+  (*machine* scope in their manifest), so a plugin's `my_plugin.compiler` in a folder's
+  project.json is ignored until you trust the folder. Your own settings file is never
+  affected.
 - **In a folder that is not trusted** the editor runs its own choices only: programs on
   `PATH` and the tools it brings. It ignores those settings (the Problems pane lists each
   one: *`search.rg_path` is ignored: this folder is not trusted …*), does not use the

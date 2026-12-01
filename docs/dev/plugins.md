@@ -90,7 +90,7 @@ manifest still loads in an older editor.
 | `backends` | no | `{"<name>": {"module": "backend.server", "envs": ["plugin", "project"]}}` — modules that run as [plugin backends](plugin-backends.md) in their own Python process (API 1.2.0); `envs` default `["plugin"]`. Their package is skipped by the import check below |
 | `contributes.commands` | no | `[{id, title, description, kind, when}]` — `kind` = `window` (default) / `text` / `application`; no `title` = hidden from the palette |
 | `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
-| `contributes.settings` | no | `{key: {default, description}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`). A key cannot also be the group of another (`a` and `a.b`): the manifest is refused |
+| `contributes.settings` | no | `{key: {default, description, scope}}` — defaults of `<name>.<key>`; the user overrides them in settings.jsonc (`"hello": {"greeting": "Hi"}`). `scope` (API 1.4.0): `"project"` (default) or `"machine"` — a setting that names a program, its arguments or environment, or an interpreter must be `"machine"`: a project folder's `project.json` can set it only when the folder is trusted ([Running programs from a plugin](#running-programs-from-a-plugin-api-140)); any other value refuses the manifest. A key cannot also be the group of another (`a` and `a.b`): the manifest is refused |
 | `contributes.menu` | no | `[{menu, command, args, caption}]` — appended (after a separator) to the top-level menu with that caption (`"Edit"`, `"View"` …); an unknown caption makes a new menu before Preferences and Help (they always close the menu bar) |
 | `contributes.panes` | no | `[{id, title, entry, placement}]` — [web panes](#web-views-api-120) known before your code runs (API 1.2.0): a *View* menu entry each, `plugins.toggle_pane` starts your plugin; `entry` default `"web/index.html"`, `placement` `"right"` (default) / `"left"` / `"bottom"` |
 | `contributes.tree_views` | no | `[{id, title, placement}]` — [tree views](#tree-views-api-130) known before your code runs (API 1.3.0), like declared panes; `placement` `"left"` (default) / `"right"` / `"bottom"`; an id is a pane's or a tree view's, not both |
@@ -119,7 +119,7 @@ A command listed in the manifest must be **implemented** at activation (with
 `when` win. A command registered at activation but *not* in the manifest becomes a normal
 command of yours (visible only after activation).
 
-## The API (`untitled3000.api`, `VERSION = "1.2.0"`)
+## The API (`untitled3000.api`, `VERSION = "1.4.0"`)
 
 The module docstrings are the reference; the overview. **1.1.0** (editor 0.3.0) added save
 participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environment`
@@ -1878,6 +1878,69 @@ def activate(ctx: api.PluginContext) -> None:
   `python_path` is for local launches only (`ValueError` with `"docker"` or an `attach`)
   — mount your runner into the container and set its `PYTHONPATH` in the compose file.
 
+## Running programs from a plugin (API 1.4.0)
+
+A project folder can be somebody else's (a cloned repository, a downloaded archive), and
+its `.untitled/project.json` can set your plugin's settings. The editor therefore treats a
+folder as **trusted** only after the user said so (*Project: Trust This Folder*); until then
+it ignores the folder's settings that name something to run
+([trusted folders](../user/settings.md#trusted-folders)). A plugin that starts programs
+must follow the same rule:
+
+- **Mark program settings `"scope": "machine"`.** A setting that holds a program, a
+  command line, its arguments or environment, or an interpreter (`vice`, `makeprg`,
+  `compiler`, `args`, `python`) goes into `plugin.json` like this:
+
+  ```json
+  "contributes": {
+    "settings": {
+      "vice": {"default": "x64sc", "description": "VICE emulator", "scope": "machine"},
+      "tab_width": {"default": 4, "description": "Tab width"}
+    }
+  }
+  ```
+
+  `scope` is `"machine"` or `"project"` (the default); anything else refuses the manifest.
+  A `"machine"` key (and everything below it, `"vice.args"` for `"vice"`) is **held back**
+  from the project layer of an untrusted folder, also from its per-syntax settings: the
+  Problems pane lists it (*`my_plugin.vice` is ignored: this folder is not trusted ...*) and
+  `ctx.settings.get_own("vice")` returns the user's value or your default. When the user
+  trusts the folder the project's value applies (and is held back again when the trust is
+  withdrawn). The user's own settings file is never affected. The keys are registered when
+  the plugin is discovered, installed or enabled and forgotten when it is removed.
+- **Never run what a project file names.** `compile_commands.json` holds a command line
+  per file (`"arguments"` / `"command"`): do not execute its `args[0]` (or the string) -
+  take the include paths and defines out of it, run your own configured tool. The same for
+  makefile targets, `tasks.json`, a `.venv`'s `python`, a `package.json` script.
+- **Run with an argument list, no shell.** `subprocess.run([program, *args])` with a list
+  (`shell=False`); never build a command string from file names or project data. Take
+  `program` from a `"machine"` setting or a name looked up on `PATH`, not from a path
+  relative to the project.
+- **Ask `ctx.is_trusted()` before you run anything the project influences.**
+  `ctx.is_trusted(path=None) -> bool`: `None` is the active window's project folder
+  (`True` when the window has none - nothing a folder could name); a folder is trusted
+  when it, or a folder above it, was trusted; a file counts by its folder. It never blocks
+  and is cheap, so ask right before you start the program (an open project is not
+  necessarily a trusted one). Answer *not trusted* with a message that names the command
+  *Project: Trust This Folder*, not with a silent failure.
+- **`trust_changed`**: `ctx.events.on("trust_changed", fn)` fires (no fields) when the user
+  trusts or stops trusting a folder - refresh what depends on it (a status field, a
+  disabled toolbar button).
+
+```python
+def run_assembler(ctx: api.PluginContext, source: Path) -> None:
+    window = ctx.window
+    if not ctx.is_trusted(source):
+        if window is not None:
+            window.status_message("Not run: folder not trusted (Project: Trust This Folder)")
+        return
+    program = ctx.settings.get_own("assembler")  # "scope": "machine" in plugin.json
+    ctx.run_async(lambda: subprocess.run([program, str(source)], check=False, timeout=60))
+```
+
+A plugin that also runs on older editors checks `hasattr(ctx, "is_trusted")` (or
+`api.VERSION`); there, treat every folder as untrusted for what a project names.
+
 ## Imports (v1)
 
 Only the standard library (of Python 3.15: `sys.stdlib_module_names` is the allow-list) and
@@ -2119,6 +2182,10 @@ untitled3000-plugins/
   operations are the pure `core/secrets_naming.py` (vectors `tests/vectors/secrets/`).
   `plugins.forget_secrets` and the question after `plugins.uninstall` use
   `secrets.forget` / `offer_forget_after_uninstall`.
+- Trust (API 1.4.0): `SettingContribution.scope` (`core/plugin_manifest.py`), the registry
+  `core/settings_scope.set_plugin_machine_keys` fed by `PluginHost._update_machine_keys`
+  (from `_rebuild_layers`), `PluginRuntime.is_trusted` -> `app.trust.is_trusted`,
+  `PluginHost.emit_trust_changed` called from `WorkspaceTrust.changed`.
 - Host services (API 1.3.0): `api/host.py` (`Pending`, `Storage`); the pure rules in
   `core/plugin_host.py` (setting keys and the file edit, storage keys / format / limit,
   dialog filters / start / extension; vectors `tests/vectors/plugin_host/`).
