@@ -41,6 +41,10 @@ env:
   U3K_TEST_REQUIRE_WEBVIEW: "1"
   # hang diagnostics: tracebacks of every thread when a test runs longer than this (seconds)
   PYTEST_ADDOPTS: "-o faulthandler_timeout=600 -ra --durations=20"
+  # Caches are saved only by runs of trusted code: a push to main or of a tag. A tag's
+  # release build (release.yml) restores what main saved; a branch or pull request run
+  # restores too but never writes (docs/dev/packaging.md, "Caches").
+  U3K_SAVE_CACHE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
 
 defaults:
   run:
@@ -65,6 +69,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - run: uv sync --locked
       - name: ruff check
         run: uv run ruff check .
@@ -92,6 +97,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - name: A desktop-sized display (the image starts at 1024x768)
         # Windows clamps a window to the display, and the status bar tests need a frame
         # wider than 1024 px (tests/ui/test_extensions.py says so when it doesn't get it)
@@ -151,6 +157,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - run: uv sync --locked
       - name: Benchmarks (budgets x U3K_BENCH_FACTOR)
         env:
@@ -206,12 +213,13 @@ jobs:
         run: |
           uv sync --locked
           uv run python -c "import wx, wx.stc, wx.html2; print('wxPython', wx.version())"
-      # saved right away, not at the end of the job: a failing test must not throw the build away
+      # saved right away, not at the end of the job: a failing test must not throw the build
+      # away; only by a push to main (U3K_SAVE_CACHE), which the release builds restore
       - name: Keep only the wheels built from source
-        if: steps.wx-cache.outputs.cache-hit != 'true'
+        if: steps.wx-cache.outputs.cache-hit != 'true' && env.U3K_SAVE_CACHE == 'true'
         run: uv cache prune --ci
       - name: Save the wxPython build
-        if: steps.wx-cache.outputs.cache-hit != 'true'
+        if: steps.wx-cache.outputs.cache-hit != 'true' && env.U3K_SAVE_CACHE == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.wx.outputs.cache-dir }}
@@ -248,6 +256,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - name: ripgrep (Find in Files tests; skipped without it)
         run: command -v rg || brew install ripgrep
       - run: uv sync --locked

@@ -32,6 +32,10 @@ concurrency:
 env:
   UV_VERSION: "0.13.10"
   UV_PYTHON: "3.15"  # the editor's own Python (= .python-version)
+  # Only a tag build saves a cache. A dry run may build any branch (inputs.ref) in the
+  # scope of the branch it starts from, often main, whose caches every tag build restores:
+  # it restores, never writes. The other writer is tests.yml on a push to main.
+  U3K_SAVE_CACHE: ${{ github.event_name == 'push' }}
 
 defaults:
   run:
@@ -98,6 +102,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - name: Inno Setup
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
@@ -183,10 +188,24 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.UV_VERSION }}
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-          # keeps only wheels built from source: the wxPython wheel (~6 min on 32 cores)
-          prune-cache: true
+          # the uv cache is the wxPython build of tests.yml (below), not setup-uv's
+          enable-cache: false
+      # The wxPython wheel built from its sdist (tens of minutes on the runner) comes from the
+      # cache the Linux tests job of tests.yml saves on a push to main: the same key (wxPython
+      # + Python + uv versions, Ubuntu 22.04), restored only, never written here. A miss
+      # (a new wxPython not built on main yet) builds it in build_linux.sh's uv sync.
+      - name: wxPython version and uv cache folder
+        id: wx
+        run: |
+          version="$(uv run --no-project python -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("uv.lock", "rb"))["package"] if p["name"] == "wxpython"))')"
+          echo "wxPython $version, uv cache $(uv cache dir)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-dir=$(uv cache dir)" >> "$GITHUB_OUTPUT"
+      - name: Restore the wxPython build (tests.yml, main)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wx.outputs.cache-dir }}
+          key: wxpython-${{ steps.wx.outputs.version }}-py${{ env.UV_PYTHON }}-uv${{ env.UV_VERSION }}-ubuntu-22.04
       - name: Build (uv sync, PyInstaller, bundled tools, AppImage, self-tests)
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" bash packaging/build_linux.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -217,6 +236,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - name: Build (uv sync, PyInstaller, bundled tools, ad-hoc signature, self-tests, dmg)
         run: bash packaging/build_macos.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

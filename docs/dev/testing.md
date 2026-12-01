@@ -82,7 +82,10 @@ wxPython from its sdist (no Linux wheels on PyPI) as the release builds do; the 
 is kept in the Actions cache under a key of the wxPython version (from `uv.lock`), the
 Python version and the uv version, so only a change of one of them builds it again (tens of
 minutes on the runner's 4 cores). The cache is saved right after `uv sync`, before the
-tests, so a red test run keeps it. macOS runs only on release tags because its runners are
+tests, so a red test run keeps it — and only by a push to `main` (`U3K_SAVE_CACHE`): the
+release builds restore it, so only `main`'s code may write it; `setup-uv`'s caches likewise
+(a push to `main` or of a tag). A branch or pull request restores `main`'s caches and saves
+nothing, so a branch that changes wxPython builds it on each run until it is merged. macOS runs only on release tags because its runners are
 slower and limited to five at a time; it does not hold the release back (`release.yml`
 builds the tag independently), so check its result next to the release run. Every test job
 sets `U3K_HOME` to a temp folder (the fixtures do anyway), `-o faulthandler_timeout=600`

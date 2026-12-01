@@ -307,12 +307,13 @@ packages above plus `xvfb`, `xauth`, `dbus`; the script runs under
 display or a glibc newer than 2.35 is an error instead of a warning / a skipped self-test),
 `UV_PYTHON_PREFERENCE=only-managed` (python-build-standalone, as in WSL) and
 `APPIMAGE_EXTRACT_AND_RUN=1` (appimagetool and the self-tests run the AppImages extracted:
-no FUSE mount needed on the runner). uv's cache is kept in the GitHub Actions cache (keyed
-on `uv.lock`, pruned to the wheels built from source), so the wxPython sdist — tens of
-minutes on the runner's 4 cores — is compiled again only when `uv.lock` changes. GitHub
-scopes caches by ref: a tag run can restore what a dry run on `main` saved, but what a tag
-run saves is visible to that tag only — so after a `uv.lock` change, a dry run on `main`
-before tagging keeps the tag run short.
+no FUSE mount needed on the runner). The wxPython wheel built from its sdist — tens of
+minutes on the runner's 4 cores — comes from the GitHub Actions cache that the Linux job of
+`tests.yml` saves on a push to `main` (key: wxPython, Python and uv versions, Ubuntu 22.04);
+the release build only restores it. GitHub scopes caches by ref: a tag run can restore what
+`main` saved, nothing of other branches or tags — so a tag pushed after its commit's tests
+ran on `main` finds the wheel, and only a new wxPython not yet built on `main` is compiled
+during the release build.
 
 **Updates**: users keep `Untitled3000-x86_64.AppImage` and replace it. The versioned copy
 and its `.zsync` are the release assets: AppImageUpdate reads the embedded update
@@ -522,8 +523,13 @@ repos/<owner>/<action>/git/ref/tags/<tag>`; an annotated tag needs one more step
 commit). uv's version is pinned in the workflow (`UV_VERSION`), the editor's Python is 3.15
 (`UV_PYTHON`, the same as `.python-version`). The builds run in parallel and independently
 (one failing OS does not cancel the others); job timeouts 60 min (Linux 150: a cold uv cache compiles wxPython);
-the packages are kept as workflow artifacts for 5 days. The uv caches are keyed on
-`uv.lock` and the runner OS; only this workflow writes them (no pull-request workflows).
+the packages are kept as workflow artifacts for 5 days. **Caches**: only trusted runs
+write the caches a tag build restores. `setup-uv`'s caches (keyed on `uv.lock`, OS,
+Python) are saved by this workflow on a tag push only, never by a dry run — a dry run can
+build any branch (`-f ref=…`) in the scope of `main`, whose caches every tag run restores —
+and by `tests.yml` only on a push to `main` or of a tag (`U3K_SAVE_CACHE` in both files).
+Branch and pull-request runs restore, never save; what they would save would be visible to
+their own ref only anyway.
 
 **Dry run** — builds and self-tests everything, publishes nothing; the packages are the
 run's artifacts (download them from the run page or with `gh run download`):
@@ -535,8 +541,7 @@ gh run watch
 ```
 
 The dry run also runs `release_check.py` for the current version and shows a warning (not
-an error) when the changelog is not ready yet. Running it after a `uv.lock` change also
-fills the Linux cache (wxPython) for the next tag push.
+an error) when the changelog is not ready yet. It saves no cache (see *Caches* above).
 
 **Unsigned packages**: nothing is code-signed with a paid certificate. Windows SmartScreen
 says *"Windows protected your PC"* for the setup and the portable exe (*More info → Run
