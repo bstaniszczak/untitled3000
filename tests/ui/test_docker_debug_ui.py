@@ -153,6 +153,9 @@ def test_service_debug_session_attach_warn_stop_restore(
     dbg.store.add(str(outside), 0)
     dbg._launch(_fake_attach(tmp_path), None)
     assert pump(lambda: dbg.stopped, timeout=TIMEOUT)
+    # the Debug Console writes its output in batches (ui/debug/console.py)
+    expected = ("debugpy listens on 127.0.0.1:5678", f"{outside}: {NOT_MOUNTED}", "--noreload")
+    assert pump(lambda: all(e in _console(u3k) for e in expected), timeout=TIMEOUT)
     text = _console(u3k)
     assert "debugpy listens on 127.0.0.1:5678" in text
     assert f"{outside}: {NOT_MOUNTED}" in text  # outside every localRoot
@@ -255,7 +258,7 @@ def test_stop_while_the_container_starts(u3k: Any, tmp_path: Path) -> None:
     assert pump(lambda: any("exec" in c for c in _calls(tmp_path)), timeout=TIMEOUT)
     assert u3k.run_command("debug.stop")
     assert pump(lambda: dbg.sstate == "terminated" and not ctl.preparing, timeout=TIMEOUT)
-    assert "stopped while the container was starting" in _console(u3k)
+    assert pump(lambda: "stopped while the container was starting" in _console(u3k))
     assert u3k.context_keys()["docker_debug_service"] is True  # it may be in debug mode
 
 
