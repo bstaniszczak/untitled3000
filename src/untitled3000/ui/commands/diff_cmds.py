@@ -153,6 +153,49 @@ def as_text(ctx: CommandContext) -> None:
         tab.controller.as_text()
 
 
+# -- pull / merge requests -------------------------------------------------------------------
+def _review(ctx: CommandContext) -> Any:  # ui.diffview.review.ReviewController | None
+    tab = _tab(ctx)
+    return tab.review if tab is not None else None
+
+
+def _can_comment(ctx: CommandContext) -> bool:
+    tab = _tab(ctx)
+    return tab is not None and tab.review is not None and bool(tab.controller.caps.get("comment"))
+
+
+def _has_viewed(ctx: CommandContext) -> bool:
+    r = _review(ctx)
+    return r is not None and r.data is not None and r.data.viewed is not None
+
+
+@commands.command(
+    "diff.comment_selection", title="Diff: Comment on Selection", is_enabled=_can_comment
+)
+def comment_selection(ctx: CommandContext) -> None:
+    """Open the comment box under the selected lines of a pull / merge request diff (else
+    the cursor line) — the `c` key inside the diff does the same. Send it as a single
+    comment or add it to your pending review."""
+    r = _review(ctx)
+    if r is not None:
+        r.comment_selection()
+
+
+@commands.command(
+    "diff.toggle_viewed",
+    title="Diff: Toggle Viewed",
+    is_enabled=_has_viewed,
+    is_checked=lambda c: _has_viewed(c) and _review(c).data.viewed == "viewed",
+)
+def toggle_viewed(ctx: CommandContext) -> None:
+    """Mark the file of a pull / merge request diff as viewed, or as not viewed (the `v`
+    key inside the diff). GitHub keeps the mark on the pull request; GitLab marks are kept
+    by the editor for this project and show as changed when the file's diff changes."""
+    r = _review(ctx)
+    if r is not None:
+        r.toggle_viewed()
+
+
 # -- other sources -------------------------------------------------------------------------
 def _file(ctx: CommandContext) -> tuple[Any, str] | None:
     """(repository state, path) of the active editor tab or diff tab."""

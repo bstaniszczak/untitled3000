@@ -152,7 +152,7 @@ All **1-based lines**, UTC-aware `datetime`s, repository-relative `/` paths.
   "approved"|"changes_requested"|"review_required"|None, approvals_required, approvals_left,
   mergeable: "mergeable"|"conflicting"|"unknown", merge_status (raw), checks: ChecksSummary,
   comments_count, threads_count, additions, deletions, changed_files, cross_repository,
-  source_repository, source_project_id, target_project_id)`; `.ref` → `#12` / `!12`,
+  maintainer_can_modify, source_repository, source_project_id, target_project_id)`; `.ref` → `#12` / `!12`,
   `.is_open`. `number` is the PR number / the MR **iid**. GitHub `base_sha` is the base
   branch tip (`start_sha == base_sha`); GitLab has the three `diff_refs` (only from `get()`;
   list items have just `head_sha`).
@@ -173,6 +173,8 @@ All **1-based lines**, UTC-aware `datetime`s, repository-relative `/` paths.
   `original_line` @ `commit`). GitLab: `line == original_line` @ `commit` (the position's
   `head_sha`); `outdated` = made on an older MR version; `path=None` for a resolvable
   discussion not attached to a file.
+- `Suggestion(text, lines_above, lines_below, host_id, applied)` — `host_id` / `applied`:
+  GitLab's suggestion entity of a diff note (the body's blocks in order).
 - `Comment(id, author, body, created, updated, edited, url, database_id, kind:
   "review"|"general", pending, system, viewer_can_edit, viewer_can_delete, suggestions)`;
   `.is_suggestion`. `pending` = part of the viewer's pending review / a GitLab draft note
@@ -224,6 +226,12 @@ service.update_settings(new_settings)        # paths / hosts / list limit change
 | `position_for(cr, path, line, *, start_line=None, text=None) -> DiffPosition` | raises `NotInDiff` |
 | `suggestion_edit(cr, thread, comment, *, index=0, text=None) -> LineEdit` | the editor applies it; committing is the user's job |
 | `branch_info() -> BranchInfo \| None` | name, remote, remote_branch, upstream, ahead, behind |
+| `commented_lines(cr, threads) -> {id: text \| None}` | the commented line of GitLab threads of other versions (`patch.needs_text`), from `git show` |
+| `has_commit(sha)`, `merge_base(cr) -> str \| None` | the diff view's old side: GitHub `git merge-base base_sha head_sha`, GitLab `diff_refs.base_sha`; None when a commit is not local |
+| `fetch_change_request(cr)` | `git fetch --no-tags <remote> <head ref> refs/heads/<target>` into `FETCH_HEAD` only (GitHub `refs/pull/N/head`, GitLab `refs/merge-requests/N/head`); no branch is created or moved |
+| `checked_out(cr) -> bool` | HEAD is the head commit, or the checked-out branch is the source branch and contains it |
+| `viewed_files(cr) -> {path: "viewed" \| "unviewed" \| "changed"}`, `set_viewed(cr, path, viewed)` | GitHub: GraphQL `PullRequest.files { path viewerViewedState }` (VIEWED / UNVIEWED / DISMISSED), `markFileAsViewed` / `unmarkFileAsViewed` (`pullRequestId` = `cr.node_id`); GitLab (`viewed_local`): `repo.viewed_store` (a `ViewedStore`: get / set of JSON), key `viewed:<kind>:<host>:<project>:<number>` → `{path: patch_hash(file)}`; a mark at another hash reads back as `changed` |
+| `commit_suggestion(cr, thread, comment, index, message) -> new head sha` | not checked out: GitHub — the file at `head_sha` from the contents API (`GET repos/{head repo}/contents/{path}?ref=<head>`), `suggestion_at_head` + `suggestions.apply_to_text` (keeps line endings), `PUT …/contents/{path}` with the blob `sha` (GitHub refuses it when the file changed on the branch) and `branch`; a fork only with `maintainerCanModify` (or as its owner), else a clear error. GitLab — `PUT suggestions/:id/apply` (`commit_message`), then `get()` for the new head; the id and `applied` come from the diff note's `suggestions` (`Suggestion.host_id`). Outdated / old-side threads, closed change requests and applied suggestions are refused |
 
 `position_from_diff(cr, file, end_line, start_line=None) -> DiffPosition` builds a position
 from `DiffLine`s shown in a diff view (also removed lines, which the working tree lacks).
@@ -424,7 +432,9 @@ status line and headers come first; a request whose `If-None-Match` equals `etag
 `auth status` (gh: `--json hosts` and text; glab: text) and `--version` are built in from
 `login()` / `logout()`. Builders shaped like the real APIs: `pr_node`, `thread_node`,
 `review_comment_node`, `check_run`, `status_context`, `rest_file`, `rest_comment`, `gl_mr`,
-`gl_job`, `gl_note`, `gl_position`, `gl_discussion`, `gl_diff`, `gl_draft_note`, `gl_user`;
+`gl_job`, `gl_note` (with `suggestions`), `gl_suggestion`, `gl_position`, `gl_discussion`,
+`gl_diff`, `gl_draft_note`, `gl_user`; for the diff view `viewed_files` (the
+`ForgeViewedFiles` answer), `rest_contents` (a contents API file), `pr_node(maintainer_can_modify=…)`;
 for the review inbox `inbox_pr_node` / `inbox_search` (the `ForgeReviewInbox` answer),
 `gl_reviewer` (`…/reviewers` entry, `state=None` = older GitLab), `gl_approvals`.
 `tests/services/forge/fixtures/gh_*.json` are anonymised captures of real `gh` output
@@ -447,7 +457,10 @@ when it is installed and logged in (auth status, listing PRs of the project repo
   against a public repository; mutation documents and input types validated by the GitHub
   schema without executing them (introspection + documents sent without their required
   variables, which GitHub rejects before running anything).
-- Not verified yet (manual click test): GitHub mutations on a real PR (single / range
+- Not verified yet (manual click test): the diff view's calls — GitHub `ForgeViewedFiles`,
+  `markFileAsViewed` / `unmarkFileAsViewed`, the contents API commit of a suggestion (own
+  branch and a fork with maintainer edits); GitLab `suggestions/:id/apply` and the notes'
+  `suggestions` field. GitHub mutations on a real PR (single / range
   comments, replies — REST replies while a pending review exists —, resolve, pending review
   submit with each verdict, draft ↔ ready, create, checkout, merge). **All of GitLab** (`glab`
   is not installed here): auth status text, `--input -` + Content-Type with `glab api`,
@@ -558,6 +571,12 @@ suggestion_allowed(rng))` and a body with a suggestion on the old side is refuse
 opens the working-tree file and runs the file tab's `apply_suggestion` there.
 `forge.refresh` also runs `refresh_patch` for every diff tab of the window's repository;
 `next_thread` in a diff tab cycles its rows.
+
+**The diff view** (0.6.0): *Files changed* → *diff* in the pane calls
+`ForgeBridge.show_diff`, which opens the file in a diff tab (`ui/diffview/review.py`:
+threads on rows, comments, suggestions, the review bar, *Viewed* — see
+[diffview.md](diffview.md), "Review"); `show_patch` (above) stays as *Diff: Show as Text*
+and the fallback without the diff view. **Code Review: Refresh** refreshes those tabs too.
 
 **Create**: `default_branch` + `head_message` + remote branches → `dialogs.ask_create`
 (defaults: the last commit's subject / body) → `create(…, push=False)`; `BranchNotPushed` →

@@ -18,8 +18,10 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import wx
 
+    from untitled3000.services.forge import ChangedFile, ChangeRequest
     from untitled3000.ui.diffview.sources import DiffSource
     from untitled3000.ui.diffview.tab import DiffTab
+    from untitled3000.ui.forge.hub import ForgeState
     from untitled3000.ui.git.hub import RepoState
     from untitled3000.ui.main_frame import MainFrame
 
@@ -115,6 +117,25 @@ def open_git(
     }[kind]
     reveal = ("new", line) if line is not None else None
     return open_source(frame, cls(st.repo, rel), st, reveal=reveal)
+
+
+def open_change_request(
+    frame: MainFrame,
+    fs: ForgeState,
+    cr: ChangeRequest,
+    file: ChangedFile,
+    *,
+    reveal: tuple[str, int] | None = None,
+) -> DiffTab | None:
+    """A pull / merge request's file (``cr`` = the version ``file`` was read at) with its
+    review in a diff tab (``ui/diffview/review.py``); the same file of the same change
+    request again: its tab, loaded again (the newest head)."""
+    from untitled3000.ui.diffview.review import ChangeRequestFile
+
+    repo = fs.repo
+    if repo is None:
+        return None
+    return open_source(frame, ChangeRequestFile(repo, cr, file), fs.git_state, reveal=reveal)
 
 
 def _open_as_text(frame: MainFrame, source: DiffSource, state: RepoState | None) -> None:

@@ -148,6 +148,9 @@
       case "reveal":
         reveal(msg.side, msg.line);
         break;
+      case "compose":
+        selectionComment(); // diff.comment_selection: like the c key
+        break;
       case "rendered":
         onRendered(msg);
         break;
@@ -238,6 +241,7 @@
     S.styles = Array.isArray(msg.styles) ? msg.styles : [];
     S.review = msg.review || null;
     S.viewed = msg.viewed || null;
+    S.notice = msg.notice && typeof msg.notice.text === "string" ? msg.notice : null;
     S.composers = {};
     S.ver = {};
     S.threadVer = {};
@@ -1329,6 +1333,12 @@
     } else if (!S.complete) {
       h += '<div class="notice small">Only the changed parts are shown: the whole file is not available or too large.</div>';
     }
+    if (S.notice) {
+      var na = S.notice.action;
+      h += '<div class="notice">' + esc(S.notice.text);
+      if (na && na.id != null) h += ' <button type="button" class="act" data-a="notice-action">' + esc(na.label || "OK") + "</button>";
+      h += "</div>";
+    }
     if (S.orphans.length) {
       h += '<div class="blk orphans"><div class="o-head">' + S.orphans.length + (S.orphans.length === 1 ? " comment" : " comments") + " not shown in this diff</div>";
       S.orphans.forEach(function (t) {
@@ -1575,7 +1585,10 @@
     var side = S.L.mode === "split" ? (S.sel ? S.sel.side : S.side) || "new" : null;
     var a = S.sel ? S.sel.a : S.cursor;
     var b = S.sel ? S.sel.b : S.cursor;
-    if (a < 0) return;
+    if (a < 0) {
+      status("Select lines (or click a line) to comment on");
+      return;
+    }
     var lo = Math.min(a, b);
     var hi = Math.max(a, b);
     var range = M.commentRange(S.L, S.caps, lo, hi, side);
@@ -2021,6 +2034,9 @@
         return;
       case "review-discard":
         request({ op: "review", action: "discard" });
+        return;
+      case "notice-action":
+        if (S.notice && S.notice.action && !S.busy) request({ op: "action", id: S.notice.action.id });
         return;
     }
   }

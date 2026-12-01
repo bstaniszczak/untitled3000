@@ -51,6 +51,7 @@ examples): :func:`pr_node`, :func:`thread_node`, :func:`review_comment_node`,
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import fnmatch
 import json
@@ -253,6 +254,7 @@ def pr_node(
     threads: int = 0,
     head_owner: str | None = None,
     cross: bool = False,
+    maintainer_can_modify: bool = False,
 ) -> dict[str, Any]:
     """A ``ForgePRFull`` node shaped like real ``gh api graphql`` output."""
     owner = head_owner or repo.split("/", 1)[0]
@@ -275,6 +277,7 @@ def pr_node(
         "headRefOid": head_sha,
         "baseRefOid": base_sha,
         "isCrossRepository": cross,
+        "maintainerCanModify": maintainer_can_modify,
         "headRepository": {"nameWithOwner": f"{owner}/{repo.split('/', 1)[1]}"},
         "headRepositoryOwner": {"login": owner},
         "additions": 12,
@@ -616,6 +619,7 @@ def gl_note(
     resolvable: bool = True,
     resolved: bool = False,
     system: bool = False,
+    suggestions: tuple[dict[str, Any], ...] | None = None,
 ) -> dict[str, Any]:
     d: dict[str, Any] = {
         "id": note_id,
@@ -633,7 +637,58 @@ def gl_note(
     }
     if position is not None:
         d["position"] = position
+        if suggestions is not None:
+            d["suggestions"] = list(suggestions)
     return d
+
+
+def gl_suggestion(
+    suggestion_id: int = 901,
+    *,
+    from_line: int = 2,
+    to_line: int = 2,
+    from_content: str = "added\n",
+    to_content: str = "changed\n",
+    applied: bool = False,
+) -> dict[str, Any]:
+    """An entry of a diff note's ``suggestions`` (``API::Entities::Suggestion``)."""
+    return {
+        "id": suggestion_id,
+        "from_line": from_line,
+        "to_line": to_line,
+        "appliable": not applied,
+        "applied": applied,
+        "from_content": from_content,
+        "to_content": to_content,
+    }
+
+
+def viewed_files(states: dict[str, str], *, cursor: str | None = None) -> dict[str, Any]:
+    """The ``ForgeViewedFiles`` answer: path → ``VIEWED`` / ``UNVIEWED`` / ``DISMISSED``."""
+    return {
+        "repository": {
+            "pullRequest": {
+                "files": {
+                    "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
+                    "nodes": [{"path": p, "viewerViewedState": st} for p, st in states.items()],
+                }
+            }
+        }
+    }
+
+
+def rest_contents(path: str, text: str, *, blob: str = "d" * 40) -> dict[str, Any]:
+    """``GET repos/{o}/{r}/contents/{path}`` of a file (base64 in 60-character lines)."""
+    b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    return {
+        "type": "file",
+        "encoding": "base64",
+        "size": len(text.encode("utf-8")),
+        "name": path.rsplit("/", 1)[-1],
+        "path": path,
+        "sha": blob,
+        "content": "\n".join(b64[i : i + 60] for i in range(0, len(b64), 60)) + "\n",
+    }
 
 
 def gl_position(

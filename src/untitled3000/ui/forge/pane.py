@@ -700,7 +700,7 @@ class ReviewPane(wx.Panel):
                 if parts[3] == "open":
                     b.open_changed_file(fs, cr, f)
                 elif parts[3] == "diff":
-                    b.show_patch(cr, f, threads=self.threads)
+                    b.show_diff(cr, f, threads=self.threads)
             elif parts[1] == "comment":
                 c = self.comments[int(parts[2])]
                 if parts[3] == "edit":

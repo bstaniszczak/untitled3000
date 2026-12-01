@@ -32,6 +32,22 @@ minor versions may still change settings, commands and the plugin API.
   `diff_removed_word`, `diff_filler`, `diff_hunk_background` (optional
   `diff_added_gutter`, `diff_removed_gutter`, `diff_selection`; derived from `git_added` /
   `git_deleted` when a theme lacks them).
+- **Pull / merge requests in the diff view.** *Files changed* → *diff* in the Code Review
+  pane opens the file as **DIFF: app.py (#12)** / **(!12)**: the whole file (merge base →
+  head) with the review threads under their lines (outdated ones in a box above, *Open in
+  Review Pane*), *Reply*, *Resolve conversation*, *Edit* / *Delete*, new comments on any
+  line the host accepts — also removed lines — from the gutter **+**, the selection or the
+  **c** key (*Add single comment*, *Start a review*, *Add review comment*, Markdown
+  *Preview*, *Insert suggestion*), the review bar (*Submit review…* with Comment / Approve
+  / Request changes, *Discard review*) and **Viewed** (**v**; GitHub's own mark, on GitLab
+  kept by the editor per project and shown as changed when the file's diff changes).
+  **Apply** on a suggestion edits the file in the editor (one undo step) when the branch is
+  checked out, else — after a confirmation naming the branch and the commit message —
+  commits it on the host (GitHub: contents API, forks only with maintainer edits; GitLab:
+  *Apply suggestion*). Missing commits: the changed parts only and **Fetch Commits**. New
+  commands `diff.comment_selection` (**Diff: Comment on Selection**) and
+  `diff.toggle_viewed` (**Diff: Toggle Viewed**), no default keys. Links in comments open
+  in the browser (web and e-mail links only).
 - **`u3k` terminal command**: `u3k .`, `u3k file.py`, `u3k some/folder` open files and
   folders in a new editor window from PowerShell, cmd, bash or zsh (relative paths from the
   terminal's folder; the prompt returns at once). The Windows installer has a new task
@@ -46,6 +62,10 @@ minor versions may still change settings, commands and the plugin API.
   project, no hot exit: modified tabs are asked about on closing).
 
 ### Changed
+- **Code Review pane → *diff*** (behaviour change): opens the diff view instead of the
+  read-only text tab; the text tab with its margin comments is still there as **Diff: Show
+  as Text** and whenever the diff view is off (`diff.web_view: false`) or unavailable.
+  **Code Review: Refresh** also brings open pull / merge request diffs to the newest head.
 - **One editor at a time** (behaviour change): starting the editor while it is already
   running (`u3k .`, double-clicking a file, the Start menu) no longer opens a second window —
   the files and folders open in the running editor (a folder becomes its project, the

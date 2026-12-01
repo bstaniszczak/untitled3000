@@ -222,19 +222,33 @@ not what reviewers see) — the status bar says why. Comments on the pull reques
 
 ## Comments in the diff
 
-The *diff* tab of a file (**Files changed** → *diff* in the pane) is a review view of its
-own, like the *Files changed* page on GitHub / GitLab — for the checked-out pull / merge
-request and for any other one:
+**Files changed** → *diff* in the pane opens the file's diff in the **diff view** (a tab
+**DIFF: app.py (#12)** / **(!12)**, see [Git → the diff view](git.md#diff-view)) — a review
+page like the *Files changed* page on GitHub / GitLab, for the checked-out pull / merge
+request and for any other one. The whole file is shown (the old version at the merge base,
+the new one at the pull / merge request's head), unified or side by side, with syntax
+colours.
 
-- **Review threads** are shown below their diff lines, on both sides, with the same bubble
-  and actions as in the file (*Reply*, *Resolve* / *Unresolve*, *Edit* / *Delete*, *Open in
-  Browser*). An outdated thread is shown only where this diff still has the line it was
-  made on (same side, same line, same text); the others are in the pane. They are read
-  again whenever the pull / merge request reloads.
-- **New comments**: put the caret on a line or select lines, then **Code Review: Comment
-  on Line / Selection…** (**Ctrl+K, Ctrl+C**, or the right-click menu) — or simply **click
-  the margin** left of a line (inside a selection of several lines: comments on the
-  selection; on a line with threads the bubble's menu has *New Comment on This Line…*).
+- **Review threads** appear below their lines (on their own side in the split view): the
+  author, when, *edited*, *Pending* (part of your review), the comment, and *Reply…*,
+  *Resolve conversation* / *Unresolve conversation*, *Edit* / *Delete* (your own
+  comments). Resolved threads start folded (*Show*). Links in comments open in the
+  browser (web and e-mail links only); images in comments are never loaded.
+- Threads whose line is not in this diff any more (outdated, made on another version, on
+  the whole file) are listed in a box above the first line with the lines they were made
+  on — *Open in Review Pane* shows the pull / merge request in the pane.
+- **New comments**: hover over a line and click **+** in the gutter (drag it for several
+  lines), or select lines in the number gutter and click *Comment*, or press **c** (also
+  **Diff: Comment on Selection**, `diff.comment_selection`, and *Comment…* in the
+  right-click menu). Write Markdown (*Preview* shows it); *Insert suggestion* puts the
+  lines into a ```` ```suggestion ```` block. **Ctrl+Enter** sends.
+  - *Add single comment* posts it at once; *Start a review* starts your pending review
+    with it; while a review is pending, *Add review comment* adds to it.
+  - Before posting, the editor checks that the pull / merge request has no newer commits
+    than the diff you see; if it has, nothing is posted and the diff is loaded again (your
+    text stays in the box).
+- **n** / **p** (or **Diff: Next Comment** / **Diff: Previous Comment**) jump between
+  threads.
 
 Which side a comment goes to follows the line it is on:
 
@@ -244,21 +258,53 @@ Which side a comment goes to follows the line it is on:
 | `+` added | the **new** version (head) | `side: RIGHT` | `new_line` |
 | ` ` unchanged | the new version | `side: RIGHT` | `old_line` + `new_line` |
 
-So **comments on deleted lines** are possible here (the file in your working tree no longer
-has them). A multi-line comment may start on a removed line and end on an added one (the
-two ends keep their own sides), but it must stay within one hunk (one `@@` block); file and
-hunk header lines cannot be commented on. **Suggested changes** (```` ```suggestion ````)
-replace lines of the new version, so they work only when both ends are on the new side —
-on the old side the comment box says so and such a comment is not posted. *Apply
-Suggestion* from a diff tab opens the file and applies it there (only for the checked-out
-pull / merge request).
+So **comments on deleted lines** are possible here. GitHub accepts only lines of its diff
+(the changed lines and three lines around them: the **+** shows only there); GitLab any
+line of the file. A multi-line comment must stay within one hunk. **Suggested changes**
+replace lines of the new version, so a suggestion on removed lines is not posted.
 
-Before a comment is posted the editor checks that the pull / merge request has no newer
-commits than the diff you see. If it has, nothing is posted and you are offered to
-**refresh the diff** (then comment again); **Code Review: Refresh** also brings open diff
-tabs up to date. For a pull / merge request that is not checked out, comments from the
-diff are single comments (*Start a Review* is offered for the checked-out one only, where
-**Submit Review** works).
+### Suggestions: Apply
+
+*Apply* on a suggestion:
+
+- **The pull / merge request's branch is checked out** (your HEAD is its head commit, or
+  its branch with local commits on top): the change goes into the file **in the editor** —
+  opened if needed, one undo step, not saved or committed (review and commit it yourself).
+  When the commented code changed since, you are asked first.
+- **Not checked out**: after a confirmation that names the branch and the commit message
+  (*Apply suggestion from bob*), the suggestion is **committed on the host** — GitHub: the
+  file is written to the pull request's branch (a fork's branch only when it allows edits
+  by maintainers); GitLab: its own *Apply suggestion*. The diff then shows the new head.
+
+### The review bar and Viewed
+
+Above the diff of an open pull / merge request:
+
+- **The review bar**: *No pending review* / *Review in progress: 3 pending comments*,
+  **Review changes…** / **Submit review…** (a summary and the verdict **Comment**,
+  **Approve** or **Request changes** — GitLab: Comment and Approve, see below) and
+  **Discard review** (asks first). On GitLab the right-click menu also has *Revoke My
+  Approval*.
+- **Viewed** (the checkbox, **v**, or **Diff: Toggle Viewed**, `diff.toggle_viewed`): mark
+  the file as reviewed. GitHub keeps the mark on the pull request (the same checkbox as on
+  the website; *changed* when the file changed after you marked it). GitLab has no API for
+  it: the editor keeps the marks for the project (with its session data, not in the
+  repository) and shows *changed* when the file's diff differs from the one you marked.
+
+### Commits that are not in your repository
+
+The diff needs the merge base and the head commit. When they are not in your repository
+(someone else's branch you never fetched), only the changed parts are shown and a line
+above the diff offers **Fetch Commits** (also in the right-click menu): it fetches the pull
+/ merge request's head and its target branch from the remote — no branch is created or
+moved — and shows the whole file.
+
+**Diff: Show as Text** (`diff.as_text`) opens the earlier text form of the diff (a
+read-only `diff` tab where comments work through the symbols margin and **Code Review:
+Comment on Line / Selection…**). With `diff.web_view` off, or without a web view engine,
+*diff* opens that text tab directly. **Code Review: Refresh** also brings open pull /
+merge request diffs to the newest head; when new commits arrive meanwhile, the status bar
+says so.
 
 ## Reviews
 

@@ -12,9 +12,10 @@ form off the GUI thread; then the syntax runs are computed (:meth:`DiffHost.styl
 the GUI thread in slices). When they are ready within :data:`STYLE_WAIT` the ``init``
 carries them, otherwise ``init`` goes without runs and a ``styles`` message follows.
 
-Every request of the page (a message with ``req``) gets exactly one ``result``. Ops the
-controller does not know go to :attr:`DiffController.ops` (W4 adds the review ops there)
-and are otherwise ignored (logged once; a request among them is answered with an error).
+Every request of the page (a message with ``req``) gets exactly one ``result``. Extra ops
+go to :attr:`DiffController.ops` (the review ops of ``review.py``; an extra op replaces a
+built-in one of the same name, e.g. ``link``); unknown ones are ignored (logged once; a
+request among them is answered with an error).
 """
 
 from __future__ import annotations
@@ -198,6 +199,8 @@ class DiffController:
         self.init_extras: list[Callable[[], dict[str, Any]]] = []
         #: extra entries of the context menu (W4: Comment…), given the rows it acts on
         self.menu_extras: list[Callable[[list[int] | None], list[MenuItem]]] = []
+        #: *Diff as Text* of the source (W4: the change request's text tab with comments)
+        self.text_view: Callable[[], None] | None = None
         self._gen = 0
         self._loading = False
         self._again: bool | None = None  # a refresh asked for while loading (keep?)
@@ -262,7 +265,7 @@ class DiffController:
         op = msg.get("op")
         if not isinstance(op, str):
             return
-        handler = self._handlers.get(op) or self.ops.get(op)
+        handler = self.ops.get(op) or self._handlers.get(op)  # extra ops win (W4: link)
         if handler is None:
             if op not in self._unknown:
                 self._unknown.add(op)
@@ -722,6 +725,9 @@ class DiffController:
     # -- text --------------------------------------------------------------------------------
     def as_text(self) -> None:
         """``diff.as_text``: the diff as a unified text tab (today's view)."""
+        if self.text_view is not None:
+            self.text_view()
+            return
         name = rules.base_name(self.source.path)
         suffix = self.source.suffix()
         title = f"{name} ({suffix or 'diff'})"

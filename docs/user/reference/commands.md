@@ -78,6 +78,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
 | `diff.as_text` | Diff: Show as Text |  |  | window | Show the active diff tab's diff as a unified diff in a read-only text tab (the view of earlier versions; copy it, save it as a patch). |
+| `diff.comment_selection` | Diff: Comment on Selection |  |  | window | Open the comment box under the selected lines of a pull / merge request diff (else the cursor line) — the `c` key inside the diff does the same. Send it as a single comment or add it to your pending review. |
 | `diff.compare_with_branch` | Diff: Compare File with Branch… |  | `branch`: str | None = `None` | window | Pick a branch and show what the current branch changed in this file since it left that branch (`git diff <branch>...HEAD`, like a pull request: from the merge base). `branch`: compare with this one without asking. |
 | `diff.discard_selection` | Diff: Discard Selection… | `Ctrl+K, Ctrl+Z` |  | window | Throw away the selected changed lines in the file (asks first); without a selection the hunk at the cursor. |
 | `diff.next_change` | Diff: Next Change | `Alt+F5` |  | window | Move the diff tab's cursor to the next change block and centre it (the status bar says which one: *Change 3 of 7*). |
@@ -90,6 +91,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `diff.stage_selection` | Diff: Stage Selection | `Ctrl+K, Ctrl+S` |  | window | Stage the selected lines of the diff tab (select them in the line-number gutter); without a selection the hunk at the cursor. |
 | `diff.toggle_ignore_whitespace` | Diff: Toggle Ignore Whitespace |  |  | window | Hide changes that only add, remove or change whitespace (also line endings) in the active diff tab. While it is on, single lines and hunks cannot be staged (the whole file still can). New tabs start with `diff.ignore_whitespace`. |
 | `diff.toggle_layout` | Diff: Toggle Layout (Unified / Split) |  | `layout`: str | None = `None` | window | Switch the active diff tab between the unified view (one column, removed lines above the added ones) and the split view (old file left, new file right). `layout`: `"unified"` / `"split"`. New tabs start with `diff.layout`. |
+| `diff.toggle_viewed` | Diff: Toggle Viewed |  |  | window | Mark the file of a pull / merge request diff as viewed, or as not viewed (the `v` key inside the diff). GitHub keeps the mark on the pull request; GitLab marks are kept by the editor for this project and show as changed when the file's diff changes. |
 | `diff.unstage_selection` | Diff: Unstage Selection | `Ctrl+K, Ctrl+Shift+S` |  | window | Unstage the selected lines of a staged diff (*Diff File (Staged)*); without a selection the hunk at the cursor. |
 
 ## `docker.*`
