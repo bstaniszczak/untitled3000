@@ -350,10 +350,14 @@ def comment_range(
     return end, (start if len(picked) > 1 else None)
 
 
-def _new_lines(text: str | None, first: int, last: int) -> list[str]:
-    if text is None:
+def _git_lines(text: str | None) -> list[str] | None:
+    """``text`` split like git does (a lone CR is no line end for it)."""
+    return text.split("\n") if text is not None else None
+
+
+def _new_lines(lines: list[str] | None, first: int, last: int) -> list[str]:
+    if lines is None:
         return []
-    lines = text.split("\n")  # git's lines (a lone CR is no line end for it)
     return [ln.removesuffix("\r") for ln in lines[first - 1 : last]]
 
 
@@ -506,10 +510,13 @@ class ReviewController:
             return [], []
         threads: list[dict[str, Any]] = []
         orphans: list[dict[str, Any]] = []
-        new_text = self.ctl.loaded.new_text if self.ctl.loaded is not None else None
+        new_lines: list[str] | None = None  # split once, for the first suggestion shown
         for t in d.threads:
             row, start, _reason = place(doc, t, d.cr.head_sha, d.texts)
-            item = self._wire_thread(t, row, start, new_text if row is not None else None)
+            if row is not None and new_lines is None and _has_suggestions(t):
+                loaded = self.ctl.loaded
+                new_lines = _git_lines(loaded.new_text if loaded is not None else None)
+            item = self._wire_thread(t, row, start, new_lines if row is not None else None)
             if row is None:
                 item["excerpt"] = excerpt(t, d.texts)
                 orphans.append(item)
@@ -518,7 +525,7 @@ class ReviewController:
         return threads, orphans
 
     def _wire_thread(
-        self, t: ReviewThread, row: int | None, start: int | None, new_text: str | None
+        self, t: ReviewThread, row: int | None, start: int | None, new_lines: list[str] | None
     ) -> dict[str, Any]:
         d = self.data
         assert d is not None
@@ -539,7 +546,7 @@ class ReviewController:
                 old: list[str] = []
                 if row is not None and t.side == "new" and line is not None:
                     a, b = _suggestion_range(s, start_line, line)
-                    old = _new_lines(new_text, a, b)
+                    old = _new_lines(new_lines, a, b)
                 sugg.append(
                     {
                         "index": i,
@@ -1106,6 +1113,10 @@ def _suggestion_range(s: Suggestion, start_line: int | None, line: int) -> tuple
     from untitled3000.services.forge.suggestions import suggestion_range
 
     return suggestion_range(s, start_line, line)
+
+
+def _has_suggestions(t: ReviewThread) -> bool:
+    return any(c.suggestions for c in t.comments)
 
 
 def _suggestion_lines(s: Suggestion) -> tuple[str, ...]:
