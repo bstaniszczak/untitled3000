@@ -184,6 +184,9 @@ minor versions may still change settings, commands and the plugin API.
   gives its slot back. The eight slots shared by all plugins were freed only when a plugin
   stopped, so a plugin using changing keys ran out of them, and the error's advice
   (`clear_decorations()`) did not help.
+- A plugin writing to its log (`ctx.log`) from a worker thread no longer updates the open
+  *Plugins Log* tab from that thread (which could crash the editor); the tab is updated on
+  the GUI thread.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

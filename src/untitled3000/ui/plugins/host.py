@@ -153,7 +153,7 @@ class PluginHost:
         self.editor_version = editor_version
         self.store = PluginStore(app.paths.data_dir / "plugins.json")
         self.records: dict[str, PluginRecord] = {}
-        self.log = PluginLog()
+        self.log = PluginLog(post=app.dispatcher.post)
         self._handlers: dict[str, list[tuple[PluginRuntime, Callable[[api.Event], None]]]] = {}
         self._bus: list[Disposable] = []
         self._will_save: list[WillSaveEntry] = []
