@@ -24,6 +24,10 @@ minor versions may still change settings, commands and the plugin API.
   the editor then retried by writing the file directly, which truncated it first. Now only
   permission and "file in use" errors are retried that way; any other failure shows the
   error and the file on disk stays as it was.
+- Changing a setting from the editor or a plugin, or importing Sublime Text settings,
+  replaced a symlinked `settings.jsonc` (e.g. one kept in a dotfiles repository) with a
+  plain file readable only by you. The link now stays a link to the rewritten file, and the
+  file keeps its permissions.
 
 ## [0.5.0] - 2026-12-01
 
