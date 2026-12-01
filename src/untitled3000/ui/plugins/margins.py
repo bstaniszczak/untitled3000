@@ -70,7 +70,18 @@ def _style_for(fg: str, bg: str) -> int:
 class Marks:
     """One view's plugin markers and regions, the cells shown and the event handlers."""
 
-    __slots__ = ("app", "cells", "hooked", "marks", "order", "regions", "tip")
+    __slots__ = (
+        "app",
+        "cells",
+        "hooked",
+        "marks",
+        "order",
+        "painted",
+        "regions",
+        "styles_defined",
+        "tip",
+        "widths",
+    )
 
     def __init__(self, app: Application) -> None:
         self.app = app
@@ -80,6 +91,9 @@ class Marks:
         self.cells: dict[int, Cell] = {}
         self.hooked = False
         self.tip = ""
+        self.painted: dict[int, tuple[str, int]] = {}  # line → (text, style) on the screen
+        self.styles_defined = 0  # how many of the app-wide styles this view has
+        self.widths: dict[tuple[int, str], int] = {}  # (style, text) → pixel width
 
     def owners(self) -> list[Owner]:
         """Plugins by name, each plugin's keys in the order they were first set."""
@@ -157,19 +171,26 @@ def _accent(app: Application) -> str:
     return app.theme.color("palette_match", DEFAULT_ACCENT)
 
 
-def paint(ed: Any) -> None:
-    """Show the view's markers, bars and rules (again)."""
+def paint(ed: Any, *, full: bool = False) -> None:
+    """Show the view's markers, bars and rules (again). Only the lines whose text or style
+    changed are written (Scintilla moves the margin text with its lines on an edit); ``full``
+    (theme / font / zoom: the styles changed) redefines the styles and writes every line."""
     st = state(ed)
     if st is None or not ed:
         return
+    if full:
+        st.painted.clear()
+        st.widths.clear()
+        st.styles_defined = 0
     order = st.owners()
     accent = _accent(st.app)
     if st.regions or decor.has_annotations(ed):
         decor.set_rules(ed, separator_rows(st.regions, order=order), accent)
     cells = margin_cells(st.marks, st.regions, order=order, last_line=ed.GetLineCount() - 1)
     st.cells = cells
-    ed.MarginTextClearAll()
     if not cells:
+        ed.MarginTextClearAll()
+        st.painted.clear()
         if ed.GetMarginWidth(MARGIN_PLUGIN):
             ed.SetMarginWidth(MARGIN_PLUGIN, 0)
         _set_tip(ed, st, "")
@@ -178,23 +199,34 @@ def paint(ed: Any) -> None:
     fg = theme.color("gutter_foreground", theme.color("foreground"))
     bg = theme.color("gutter_background", theme.color("background"))
     last = ed.GetLineCount() - 1
-    looks: dict[int, tuple[str, str]] = {}
-    lines: list[tuple[int, str, int]] = []
+    wanted: dict[int, tuple[str, int]] = {}
     for line, cell in cells.items():
         if line > last:
             continue
         back = bg if cell.band is None else (cell.band or accent)
         fore = (cell.marks[0].color or fg) if cell.marks else fg
-        style = _style_for(fore, back)
-        looks[style] = (fore, back)
-        lines.append((line, cell.text or " ", style))
-    _define_styles(ed)
+        wanted[line] = (cell.text or " ", _style_for(fore, back))
+    if st.styles_defined != len(_styles):
+        _define_styles(ed)
+        st.styles_defined = len(_styles)
+        ed.MarginTextClearAll()
+        st.painted.clear()
+        st.widths.clear()
+    if any(line not in wanted for line in st.painted):
+        ed.MarginTextClearAll()  # a line lost its text: start over
+        st.painted.clear()
     widest = 0
-    for line, text, style in lines:
-        ed.MarginSetText(line, text)
-        ed.MarginSetStyle(line, style)
+    for line, (text, style) in wanted.items():
+        if st.painted.get(line) != (text, style):
+            ed.MarginSetText(line, text)
+            ed.MarginSetStyle(line, style)
         if text.strip():
-            widest = max(widest, ed.TextWidth(style, text))
+            key = (style, text)
+            w = st.widths.get(key)
+            if w is None:
+                w = st.widths[key] = ed.TextWidth(style, text)
+            widest = max(widest, w)
+    st.painted = wanted
     width = widest + PAD if widest else BAND_WIDTH
     if ed.GetMarginWidth(MARGIN_PLUGIN) != width:
         ed.SetMarginWidth(MARGIN_PLUGIN, width)
@@ -218,7 +250,7 @@ def _define_styles(ed: Any) -> None:
 def reconfigured(ed: Any) -> None:
     """After a theme / font change: the styles are gone, paint again."""
     if state(ed) is not None:
-        paint(ed)
+        paint(ed, full=True)
     elif decor.has_annotations(ed):
         decor.reapply(ed)
 
@@ -269,6 +301,7 @@ def _on_modified(ed: Any, evt: Any) -> None:
     st.marks = {o: shift_lines(m, edit) for o, m in st.marks.items()}
     st.regions = {o: shift_regions(r, edit) for o, r in st.regions.items()}
     st.cells = shift_lines(st.cells, edit)
+    st.painted = shift_lines(st.painted, edit)
     st.app.dispatcher.post_latest(("plugin-margins", id(ed)), lambda: paint(ed))
 
 
@@ -276,7 +309,7 @@ def _on_zoom(ed: Any, evt: Any) -> None:
     evt.Skip()
     st = state(ed)
     if st is not None and st.cells:
-        st.app.dispatcher.post_latest(("plugin-margins", id(ed)), lambda: paint(ed))
+        st.app.dispatcher.post_latest(("plugin-margins", id(ed)), lambda: paint(ed, full=True))
 
 
 def _column(ed: Any) -> tuple[int, int]:

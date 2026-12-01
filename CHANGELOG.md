@@ -74,6 +74,11 @@ minor versions may still change settings, commands and the plugin API.
   `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
+- **Plugin margin painting (performance).** After an edit that adds or removes lines only the
+  gutter lines whose text or style changed are written (Scintilla moves the rest), styles are
+  redefined only when a new look appears or the theme / font / zoom changes, and markers that
+  lie before an edit are not touched when the marks are shifted. `core.plugin_marks.margin_cells`
+  now requires `last_line`. No change to what plugins see.
 - **Code Review pane → *diff*** (behaviour change): opens the diff view instead of the
   read-only text tab; the text tab with its margin comments is still there as **Diff: Show
   as Text** and whenever the diff view is off (`diff.web_view: false`) or unavailable.

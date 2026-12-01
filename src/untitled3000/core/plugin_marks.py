@@ -345,6 +345,8 @@ def shift_line(m: int, edit: LineEdit) -> int | None:
 
 def shift_lines[T](marks: Mapping[int, T], edit: LineEdit) -> dict[int, T]:
     """Every marker of ``marks`` (line → marker) after ``edit``; dropped ones are left out."""
+    if edit.lines <= 0 or not marks or max(marks) < edit.line:
+        return marks if isinstance(marks, dict) else dict(marks)  # nothing at or after the edit
     out: dict[int, T] = {}
     for m, v in marks.items():
         new = shift_line(m, edit)
@@ -411,13 +413,14 @@ def margin_cells[O: Hashable](
     regions: Mapping[O, Sequence[RegionMark]],
     *,
     order: Sequence[O] | None = None,
-    last_line: int | None = None,
+    last_line: int,
 ) -> dict[int, Cell]:
     """The gutter column, line → :class:`Cell`. ``marks`` / ``regions``: per owner (a
     ``(plugin, key)``), shown in ``order`` (default: sorted owners). On a line several
     bands share, the first owner's colour wins. Separators have no cells (their label is
-    in their rule row). ``last_line``: regions are cut to lines 0 ... ``last_line`` (a
-    region of lines 0 ... 10**12 must not make a cell per line, W-25)."""
+    in their rule row). ``last_line`` (required): regions are cut to lines 0 ... ``last_line``
+    (a region of lines 0 ... 10**12 must not make a cell per line, W-25); marks beyond it are
+    dropped too."""
     owners = list(order) if order is not None else sorted({*marks, *regions}, key=repr)
     acc: dict[int, tuple[list[MarginMark], str | None, list[str]]] = {}
 
@@ -429,13 +432,13 @@ def margin_cells[O: Hashable](
 
     for owner in owners:
         for line, mark in sorted((marks.get(owner) or {}).items()):
-            cell(line)[0].append(mark)
+            if line <= last_line:
+                cell(line)[0].append(mark)
         for r in regions.get(owner) or ():
             if r.style == "separator":
                 continue
             lo, hi = r.start, r.end
-            if last_line is not None:
-                lo, hi = max(lo, 0), min(hi, last_line)
+            lo, hi = max(lo, 0), min(hi, last_line)
             for line in range(lo, hi + 1):
                 ms, band, labels = cell(line)
                 if band is None:

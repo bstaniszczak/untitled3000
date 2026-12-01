@@ -58,6 +58,7 @@ def test_cells_default_order_and_tooltip() -> None:
     cells = pm.margin_cells(
         {("b", "k"): {0: pm.MarginMark("2", tooltip="two")}, ("a", "k"): {0: pm.MarginMark("1")}},
         {("a", "r"): [pm.RegionMark(0, 0, "band", None, "Cell")]},
+        last_line=5,
     )
     assert cells[0].text == "1 2"  # owners sorted when no order is given
     assert cells[0].tooltip == "two\nCell"
@@ -67,3 +68,16 @@ def test_cells_default_order_and_tooltip() -> None:
 def test_cells_cut_regions_to_the_document() -> None:
     cells = pm.margin_cells({}, {("a", "r"): [pm.RegionMark(-5, 10**12, "band")]}, last_line=3)
     assert sorted(cells) == [0, 1, 2, 3]
+
+
+def test_cells_marks_beyond_last_line_are_dropped() -> None:
+    cells = pm.margin_cells(
+        {("a", "k"): {1: pm.MarginMark("x"), 99: pm.MarginMark("y")}}, {}, last_line=5
+    )
+    assert sorted(cells) == [1]
+
+
+def test_shift_lines_before_the_edit_is_untouched() -> None:
+    marks = {1: "a", 2: "b"}
+    assert pm.shift_lines(marks, pm.LineEdit("insert", 5, 0, 1)) == marks
+    assert pm.shift_lines(marks, pm.LineEdit("insert", 2, 0, 1)) == {1: "a", 3: "b"}
