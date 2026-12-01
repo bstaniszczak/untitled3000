@@ -65,6 +65,7 @@ from untitled3000.core.plugin_manifest import (
 )
 from untitled3000.core.plugin_store import InstalledPlugin, PluginStore
 from untitled3000.core.settings import LayerData, deep_merge
+from untitled3000.core.settings_scope import plugin_machine_keys, set_plugin_machine_keys
 from untitled3000.ui.plugins.log import PluginLog
 
 if TYPE_CHECKING:
@@ -446,6 +447,7 @@ class PluginHost:
         """Keymap and settings ``plugins`` layers + menus from every contributing plugin."""
         bindings: list[Binding] = []
         tree: dict[str, Any] = {}
+        machine: dict[str, list[str]] = {}
         for rec in self.records.values():
             if not rec.contributed or rec.manifest is None:
                 continue
@@ -455,6 +457,7 @@ class PluginHost:
                     for k in rec.manifest.keymap
                 ]
                 defaults = rec.manifest.setting_defaults()
+                machine[rec.name] = rec.manifest.machine_setting_keys()
             except Exception as e:
                 log.exception("plugin %s: its key bindings / settings were skipped", rec.name)
                 self.log.write(rec.name, "error", f"key bindings and settings skipped: {e}")
@@ -463,9 +466,30 @@ class PluginHost:
             deep_merge(tree, defaults)
         self.app.keymap.set_layer("plugins", bindings)
         self.app.settings.set_layer("plugins", LayerData(general=tree))
+        self._update_machine_keys(machine)
         for w in self.app.windows:
             if w:
                 w.rebuild_menus()
+
+    def _update_machine_keys(self, machine: dict[str, list[str]]) -> None:
+        """Settings the plugins declare ``"scope": "machine"``: a plugin that is gone or
+        no longer contributes loses its keys; the project layer is applied again so an
+        untrusted folder's values for them are held back (or applied again)."""
+        changed = False
+        for name in set(plugin_machine_keys()) - machine.keys():
+            changed |= set_plugin_machine_keys(name, ())
+        for name, keys in machine.items():
+            changed |= set_plugin_machine_keys(name, keys)
+        if not changed:
+            return
+        loader = getattr(self.app, "settings_loader", None)
+        if loader is None:
+            return
+        before = list(loader.held_back)
+        loader.reapply_project()
+        problems = getattr(self.app, "settings_problems", None)
+        if problems is not None and loader.held_back != before:
+            problems.project_changed()  # the ignored keys of an untrusted folder
 
     def menu_contributions(self) -> list[MenuContribution]:
         """The manifests' menu entries, plus a *View* entry per declared web pane (API
