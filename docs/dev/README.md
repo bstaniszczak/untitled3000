@@ -155,6 +155,10 @@ runner, shared model, line mapping between the review diff and the editor, the f
 the UI side: hub + per-window bridge, review threads as annotations, the Code Review pane,
 dialogs, status bar): [forge](forge.md).
 
+The diff view (GitHub / GitLab-like diffs for working changes, commits, branch compares and
+pull / merge requests: the `DiffDocument` model, intraline changes, the page <-> host
+protocol, sources, staging from rows, review threads in the page): [diffview](diffview.md).
+
 Claude Code IDE bridge (the WebSocket MCP server Claude Code connects to, the protocol
 module, lock files, endpoints per environment / WSL placement, the tools answered from the
 editor, diff tabs, the fake Claude client): [claude-bridge](claude-bridge.md).
