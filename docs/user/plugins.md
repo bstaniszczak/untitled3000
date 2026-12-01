@@ -251,6 +251,14 @@ form, a viewer — as a **pane** or a **dialog**:
   plugin itself and what the plugin sends them.
 - They need the web view engine the Markdown preview uses (on Windows the Edge WebView2
   runtime, on Linux WebKitGTK); without it the pane says what is missing.
+- A plugin can also show a **tree** in a pane — a database browser, a list of issues —
+  that works like the *Files* tree: arrow keys and Enter, double-click, right-click for the
+  plugin's actions on that row, and (if the plugin asks for it) a filter box at the top
+  that shows the rows containing what you type. Rows load when you expand them (*Loading…*
+  meanwhile; a row saying *Error: …* means the plugin could not get them — collapse and
+  expand to try again). What you expanded and selected is kept per window, also after a
+  restart. Open it from the **View** menu or **Plugins: Toggle Pane…** like other plugin
+  panes.
 - A plugin can also show a **preview** inside the tabs of its files (next to or below the
   editor, like the Markdown preview) and a **toolbar** above them — see
   [Previews of other files](editing.md#previews-of-other-files).

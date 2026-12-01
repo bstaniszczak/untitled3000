@@ -54,6 +54,37 @@ minor versions may still change settings, commands and the plugin API.
   becomes visible or hidden (a pane shown / hidden, behind another dock tab or its window
   minimised; a preview's tab switched, the preview collapsed or on *Edit*; a dialog
   closed), once the change has settled; added to `ctx.subscriptions`.
+- **Plugin tree views**: a plugin can show a native tree in a dockable pane (a database
+  browser, a list of signals or issues) that behaves like the *Files* tree — keyboard,
+  theme colours, icons, an optional filter box, a context menu with the plugin's actions;
+  rows load lazily (*Loading…* meanwhile, *Error: …* when the plugin fails); expanded rows,
+  the selection and the scroll position stay across refreshes and, per window, in the
+  session. **Plugins: Toggle Pane…** lists tree views too.
+- **Plugin API 1.3.0 — tree views** (additive; `api/trees.py`, re-exported):
+  - `PluginContext.tree_view(view_id: str, *, title: str | None = None, provider:
+    TreeDataProvider, placement: PanePlacement | None = None, show_filter: bool = False)
+    -> TreeView` — `placement` default `"left"`; `title` required unless declared.
+  - `TreeItem(id: str, label: str, *, description: str | None = None, icon: TreeIcon |
+    None = None, tooltip: str | None = None, collapsible: bool = False, expanded: bool =
+    False, context: str | None = None, data: Any = None)` (frozen); `TreeIcon` /
+    `TREE_ICONS` = `folder`, `file`, `database`, `schema`, `server`, `table`, `view`,
+    `column`, `key`, `index`, `sequence`, `function`, `trigger`, `user`, `lock`, `signal`,
+    `bus`, `issue`, `bug`, `task`, `warning`, `error`, `info`, `check`, `circle`, `dot`,
+    `star`, `play`.
+  - `TreeDataProvider.children(parent: TreeItem | None) -> Sequence[TreeItem] |
+    Awaitable[Sequence[TreeItem]]`; optional `on_select(item: TreeItem)`,
+    `on_activate(item: TreeItem)`, `on_expand(item: TreeItem)`.
+  - `TreeView`: `id: str`, `title: str` (settable), `refresh(item: TreeItem | str | None =
+    None)`, `reveal(item: TreeItem | str | Sequence[str], *, select: bool = True, expand:
+    bool = True)`, `selection: TreeItem | None`, `set_message(text: str | None)`,
+    `focus()`, `visible: bool`, `on_visible(handler: Callable[[bool], None]) ->
+    Disposable`, `dispose()`.
+  - Manifest: `contributes.tree_views` (`[{id, title, placement}]`) and
+    `contributes.menus` (`{"tree/<plugin>.<view id>": [{command, caption, args, when,
+    group}]}`); context keys `tree_view` and `tree_item_context` in those `when` clauses;
+    the command gets `item` = `{id, label, context, data, view}`.
+  - `plugins.toggle_pane` toggles tree views too (`{"pane": "<plugin>.<view id>"}`); the
+    window's session keeps their states in `misc.tree_views`.
 
 - **Plugins report problems like a language server**: squiggles, the gutter dot, the hover
   tip, F8 / Shift+F8, the Problems pane (the plugin's check as the source) and the counts
