@@ -53,9 +53,12 @@ _TOP_KEYS = {
     "$schema",
 }
 _WEB_KEYS = {"wasm"}
-_CONTRIB_KEYS = {"commands", "keymap", "settings", "menu", "panes"}
+_CONTRIB_KEYS = {"commands", "keymap", "settings", "menu", "panes", "tree_views", "menus"}
 _PANE_KEYS = {"id", "title", "entry", "placement"}
 PANE_PLACEMENTS = ("right", "left", "bottom")
+_TREE_VIEW_KEYS = {"id", "title", "placement"}
+_CONTEXT_MENU_KEYS = {"command", "caption", "args", "when", "group"}
+_TREE_MENU_RE = re.compile(r"^tree/[a-z][a-z0-9_]{0,63}\.[a-z][a-z0-9_]{0,63}$")
 
 type CommandKind = Literal["application", "window", "text"]
 type ActivationKind = Literal["on_startup", "on_command", "on_syntax"]
@@ -112,6 +115,31 @@ class PaneContribution:
 
 
 @dataclass(frozen=True, slots=True)
+class TreeViewContribution:
+    """A tree view declared in ``contributes.tree_views`` (API 1.3.0): like a declared web
+    pane, its *View* menu entry and ``plugins.toggle_pane`` work before the plugin runs."""
+
+    id: str  # the view id; its key is "<plugin name>.<id>"
+    title: str
+    placement: Literal["right", "left", "bottom"] = "left"
+
+
+@dataclass(frozen=True, slots=True)
+class ContextMenuEntry:
+    """An entry of ``contributes.menus`` (API 1.3.0): ``command`` (with ``args``) in the
+    context menu at ``location`` — ``"tree/<plugin>.<view id>"``, a plugin tree view's
+    items — when its ``when`` clause holds; entries of one ``group`` stand together
+    (separators between groups, in the order the groups first appear)."""
+
+    location: str
+    command: str
+    caption: str | None = None
+    args: Mapping[str, Any] = field(default_factory=dict)
+    when: str | None = None
+    group: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class BackendContribution:
     """A plugin backend declared in ``plugin.json`` ``backends`` (API 1.2.0): a module of
     the plugin run in its own Python process (``docs/dev/plugin-backends.md``)."""
@@ -153,6 +181,8 @@ class Manifest:
     settings: tuple[SettingContribution, ...] = ()
     menu: tuple[MenuContribution, ...] = ()
     panes: tuple[PaneContribution, ...] = ()  # declared web panes (API 1.2.0)
+    tree_views: tuple[TreeViewContribution, ...] = ()  # declared tree views (API 1.3.0)
+    menus: tuple[ContextMenuEntry, ...] = ()  # context menu entries (API 1.3.0)
     requires: tuple[str, ...] = ()  # PEP 508 requirements (core/plugin_env.py)
     env: EnvKind = "plugin"  # where they come from: a private venv, or the project's
     web_wasm: bool = False  # "web": {"wasm": true} — its pages may compile WebAssembly
@@ -170,6 +200,14 @@ class Manifest:
     def pane(self, pane_id: str) -> PaneContribution | None:
         """The pane declared as ``pane_id`` in ``contributes.panes`` (None: not declared)."""
         return next((p for p in self.panes if p.id == pane_id), None)
+
+    def tree_view(self, view_id: str) -> TreeViewContribution | None:
+        """The tree view declared as ``view_id`` in ``contributes.tree_views``."""
+        return next((t for t in self.tree_views if t.id == view_id), None)
+
+    def context_menu(self, location: str) -> list[ContextMenuEntry]:
+        """The ``contributes.menus`` entries of ``location`` (``"tree/<plugin>.<id>"``)."""
+        return [e for e in self.menus if e.location == location]
 
     def backend(self, name: str) -> BackendContribution | None:
         """The backend declared as ``name`` in ``backends`` (None: not declared)."""
@@ -272,6 +310,11 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
     settings = _settings(contrib.get("settings", {}), problems)
     menu = _menu(contrib.get("menu", []), problems)
     panes = _panes(contrib.get("panes", []), problems, warnings)
+    tree_views = _tree_views(contrib.get("tree_views", []), problems, warnings)
+    for t in tree_views:
+        if any(p.id == t.id for p in panes):
+            problems.append(f"tree_views: {_q(t.id)} is the id of a pane too (one id each)")
+    menus = _context_menus(contrib.get("menus", {}), problems, warnings)
     requires = _requires(obj.get("requires", []), problems)
     env = obj.get("env", "plugin")
     if env not in ENV_KINDS:
@@ -298,6 +341,8 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
         settings=tuple(settings),
         menu=tuple(menu),
         panes=tuple(panes),
+        tree_views=tuple(tree_views),
+        menus=tuple(menus),
         requires=tuple(requires),
         env=env,
         web_wasm=web_wasm,
@@ -371,6 +416,100 @@ def _panes(raw: Any, problems: list[str], warnings: list[str]) -> list[PaneContr
         if ok:
             assert isinstance(pane_id, str) and isinstance(title, str)
             out.append(PaneContribution(pane_id, title.strip(), entry, placement))
+    return out
+
+
+def _tree_views(raw: Any, problems: list[str], warnings: list[str]) -> list[TreeViewContribution]:
+    """``contributes.tree_views``: ``[{"id": "databases", "title": "Databases",
+    "placement": "left"}]`` — tree views known before the plugin runs (API 1.3.0)."""
+    if not isinstance(raw, list):
+        problems.append(f'"contributes.tree_views" must be a list, not {_q(raw)}')
+        return []
+    out: list[TreeViewContribution] = []
+    seen: set[str] = set()
+    for i, t in enumerate(raw):
+        where = f"tree_views[{i}]: "
+        if not isinstance(t, dict):
+            problems.append(f"{where}must be an object")
+            continue
+        for k in t:
+            if k not in _TREE_VIEW_KEYS:
+                warnings.append(f"{where}unknown key {_q(k)} ignored")
+        ok = True
+        view_id = t.get("id")
+        if not isinstance(view_id, str) or not web_rules.valid_pane_id(view_id):
+            problems.append(
+                f'{where}"id": {_q(view_id)} must be lower case letters, digits and _ '
+                "(starting with a letter)"
+            )
+            ok = False
+        elif view_id in seen:
+            problems.append(f"{where}duplicate tree view id {_q(view_id)}")
+            ok = False
+        else:
+            seen.add(view_id)
+        title = t.get("title")
+        if not isinstance(title, str) or not title.strip():
+            problems.append(f'{where}"title" must be a non-empty string, not {_q(title)}')
+            ok = False
+        placement = t.get("placement", "left")
+        if placement not in PANE_PLACEMENTS:
+            problems.append(
+                f'{where}"placement": {_q(placement)} must be "left", "right" or "bottom"'
+            )
+            ok = False
+        if ok:
+            assert isinstance(view_id, str) and isinstance(title, str)
+            out.append(TreeViewContribution(view_id, title.strip(), placement))
+    return out
+
+
+def _context_menus(raw: Any, problems: list[str], warnings: list[str]) -> list[ContextMenuEntry]:
+    """``contributes.menus``: ``{"tree/<plugin>.<view id>": [{"command": "sql.drop_table",
+    "caption": "Drop Table…", "when": "tree_item_context == 'table'", "group": "edit"}]}``
+    (API 1.3.0). Other locations are warnings (a newer editor's menus)."""
+    if not isinstance(raw, dict):
+        problems.append(f'"contributes.menus" must be an object, not {_q(raw)}')
+        return []
+    out: list[ContextMenuEntry] = []
+    for location, entries in raw.items():
+        if _TREE_MENU_RE.match(location) is None:
+            if location.startswith("tree/"):
+                problems.append(
+                    f'menus: {_q(location)} must look like "tree/<plugin name>.<view id>"'
+                )
+            else:
+                warnings.append(f"menus: unknown menu {_q(location)} ignored")
+            continue
+        if not isinstance(entries, list):
+            problems.append(f"menus[{_q(location)}] must be a list, not {_q(entries)}")
+            continue
+        for i, e in enumerate(entries):
+            where = f"menus[{_q(location)}][{i}]: "
+            if not isinstance(e, dict):
+                problems.append(f"{where}must be an object")
+                continue
+            for k in e:
+                if k not in _CONTEXT_MENU_KEYS:
+                    warnings.append(f"{where}unknown key {_q(k)} ignored")
+            command = _str(e, "command", problems, where=where)
+            if command == "":
+                problems.append(f'{where}"command" is missing')
+            caption = e.get("caption")
+            if caption is not None and not isinstance(caption, str):
+                problems.append(f'{where}"caption" must be a string, not {_q(caption)}')
+                caption = None
+            args = e.get("args", {})
+            if not isinstance(args, dict):
+                problems.append(f'{where}"args" must be an object, not {_q(args)}')
+                args = {}
+            group = e.get("group", "")
+            if not isinstance(group, str):
+                problems.append(f'{where}"group" must be a string, not {_q(group)}')
+                group = ""
+            when = _when(e, where, problems)
+            if command:
+                out.append(ContextMenuEntry(location, command, caption, args, when, group))
     return out
 
 

@@ -97,6 +97,9 @@ from .previews import (
 # -- API 1.2: secrets
 from .secrets import Secrets, SecretsError
 
+# -- API 1.3: tree views
+from .trees import TREE_ICONS, TreeDataProvider, TreeIcon, TreeItem, TreeView
+
 # -- API 1.2: web
 from .web import MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PanePlacement, WebDialog, WebSurface
 
@@ -105,6 +108,7 @@ __all__ = [
     "MARGIN_ICONS",
     "MAX_MESSAGE_BYTES",
     "MAX_STATE_BYTES",
+    "TREE_ICONS",
     "VERSION",
     "Backend",
     "BackendCrashed",
@@ -166,6 +170,10 @@ __all__ = [
     "ToolbarItem",
     "ToolbarLabel",
     "ToolbarToggle",
+    "TreeDataProvider",
+    "TreeIcon",
+    "TreeItem",
+    "TreeView",
     "View",
     "WebDialog",
     "WebSurface",
