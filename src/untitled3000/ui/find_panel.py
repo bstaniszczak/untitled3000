@@ -79,7 +79,9 @@ class FindPanel(wx.Panel):
         self.replace_mode = False
 
         def toggle(label: str, tip: str) -> wx.ToggleButton:
-            b = wx.ToggleButton(self, label=label, size=(34, -1), style=wx.BORDER_NONE)
+            b = wx.ToggleButton(
+                self, label=label, size=self.FromDIP(wx.Size(34, -1)), style=wx.BORDER_NONE
+            )
             b.SetToolTip(tip)
             b.Bind(wx.EVT_TOGGLEBUTTON, lambda e: self.refresh())
             return b
@@ -92,7 +94,9 @@ class FindPanel(wx.Panel):
         self.find_text.SetHint("Find")
         self.replace_text = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
         self.replace_text.SetHint("Replace")
-        self.info = wx.StaticText(self, label="", size=(110, -1), style=wx.ST_NO_AUTORESIZE)
+        self.info = wx.StaticText(
+            self, label="", size=self.FromDIP(wx.Size(110, -1)), style=wx.ST_NO_AUTORESIZE
+        )
         btn_prev = wx.Button(self, label="Prev", style=wx.BU_EXACTFIT)
         btn_prev.SetToolTip(
             f"Previous match ({key_label('shift+enter')} / {key_label('shift+f3')})"
@@ -103,7 +107,9 @@ class FindPanel(wx.Panel):
         btn_all.SetToolTip(f"Select every match as multiple selections ({key_label('alt+enter')})")
         self.btn_replace = wx.Button(self, label="Replace", style=wx.BU_EXACTFIT)
         self.btn_replace_all = wx.Button(self, label="Replace All", style=wx.BU_EXACTFIT)
-        btn_close = wx.Button(self, label="✕", size=(28, -1), style=wx.BU_EXACTFIT)
+        btn_close = wx.Button(
+            self, label="✕", size=self.FromDIP(wx.Size(28, -1)), style=wx.BU_EXACTFIT
+        )
 
         # Find in Files: "Where" field (folders, include globs, -exclude globs)
         self.where_text = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)

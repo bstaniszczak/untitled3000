@@ -115,6 +115,8 @@ minor versions may still change settings, commands and the plugin API.
   the last search, so after typing (or in another tab) it selected shifted ranges,
   sometimes half a character; it now searches again when the text, the tab or the query
   changed.
+- **The find panel's option buttons and match counter scale with the display** (they had
+  fixed pixel widths and were too narrow on a display scaled to 150 % or more).
 
 ## [0.5.0] - 2026-12-01
 
