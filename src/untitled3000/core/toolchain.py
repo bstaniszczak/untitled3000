@@ -5,7 +5,7 @@ native debug adapters (``services/dap/native.py``). First hit wins:
 
 1. a configured path (a setting / launch key): a path with a directory part is used as is
    (relative → the project), a bare name is looked up on ``PATH``;
-2. ``PATH`` (``shutil.which``);
+2. ``PATH`` (:func:`untitled3000.core.programs.which`: never the current directory);
 3. the well-known install folders of the toolchain (:func:`llvm_bin_dirs`): the official
    LLVM installer on Windows (``%ProgramFiles%\\LLVM\\bin``), Scoop, Homebrew's keg-only
    ``llvm``, Xcode / Command Line Tools, Debian/Ubuntu ``/usr/lib/llvm-N/bin`` (newest first).
@@ -24,12 +24,13 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import struct
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import BinaryIO
+
+from untitled3000.core import programs
 
 IS_WINDOWS = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
@@ -105,16 +106,16 @@ def find_program(
         if os.path.dirname(configured):
             if not p.is_absolute() and root is not None:
                 p = root / p
-            return shutil.which(str(p))
-        return shutil.which(configured, path=search_path)
+            return programs.which(str(p))
+        return programs.which(configured, path=search_path)
     wanted = [names] if isinstance(names, str) else list(names)
     for name in wanted:
-        hit = shutil.which(name, path=search_path)
+        hit = programs.which(name, path=search_path)
         if hit:
             return hit
     for d in extra_dirs:
         for name in wanted:
-            hit = shutil.which(name, path=str(d))
+            hit = programs.which(name, path=str(d))
             if hit:
                 return hit
     return None

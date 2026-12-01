@@ -137,3 +137,80 @@ def reset_default_layout(ctx: CommandContext) -> None:
         w.layout_keeper.baseline()
         w.after_layout_change()
     w.set_status_message("Default pane layout reset")
+
+
+# -- trusted folders (ui/trust.py) ---------------------------------------------------------
+def _folder(ctx: CommandContext, path: str | None) -> Path | None:
+    if path:
+        return Path(path)
+    return ctx.window.project_root
+
+
+@commands.command(
+    "project.trust_folder",
+    title="Project: Trust This Folder",
+    is_enabled=lambda c: (
+        c.window.project_root is not None and not c.app.trust.is_trusted(c.window.project_root)
+    ),
+)
+def trust_folder(ctx: CommandContext, path: str | None = None) -> None:
+    """Trust the project folder (or ``path``): its `.untitled/project.json` may then choose
+    the programs the editor runs (settings such as `search.rg_path`, `git.path`, language
+    server commands, `"python"`), and its `.venv` / `venv` and launch configurations are
+    used. Folders inside a trusted folder are trusted too. The project's settings apply at
+    once and what was held back (language servers, git) starts again."""
+    folder = _folder(ctx, path)
+    if folder is None:
+        return
+    ctx.app.trust.trust(folder)
+    ctx.window.set_status_message(f"Trusted: {folder}")
+
+
+@commands.command(
+    "project.untrust_folder",
+    title="Project: Stop Trusting This Folder",
+    is_enabled=lambda c: (
+        c.window.project_root is not None and c.app.trust.is_trusted(c.window.project_root)
+    ),
+)
+def untrust_folder(ctx: CommandContext, path: str | None = None) -> None:
+    """Stop trusting the project folder (or ``path``): the settings of its project.json that
+    choose programs are ignored again and its `.venv` is not used. When the folder is
+    trusted because a parent folder is, that parent is no longer trusted either (the
+    status bar names it)."""
+    folder = _folder(ctx, path)
+    if folder is None:
+        return
+    removed = ctx.app.trust.untrust(folder)
+    if not removed:
+        ctx.window.set_status_message(f"Not a trusted folder: {folder}")
+    elif len(removed) == 1 and Path(removed[0]) == folder:
+        ctx.window.set_status_message(f"No longer trusted: {folder}")
+    else:
+        ctx.window.set_status_message("No longer trusted: " + ", ".join(removed), timeout=10.0)
+
+
+@commands.command("project.manage_trusted_folders", title="Project: Manage Trusted Folders…")
+def manage_trusted_folders(ctx: CommandContext, path: str | None = None) -> None:
+    """List the trusted folders; choosing one stops trusting it (``path``: that folder,
+    without the list)."""
+    from untitled3000.core.paths import display_name
+    from untitled3000.ui.palette import QuickItem
+
+    w = ctx.window
+    if path:
+        removed = ctx.app.trust.untrust(Path(path))
+        w.set_status_message(
+            "No longer trusted: " + ", ".join(removed) if removed else f"Not trusted: {path}"
+        )
+        return
+    folders = ctx.app.trust.store.items()
+    if not folders:
+        w.set_status_message("No folder is trusted")
+        return
+    items = [QuickItem(display_name(Path(f)) or f, f, f) for f in folders]
+    w.quick_panel().show(
+        items,
+        lambda it: w.run_command("project.manage_trusted_folders", {"path": it.payload}),
+        placeholder="Stop trusting a folder…",
+    )

@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any
 
 import wx
 
+from untitled3000 import platform
 from untitled3000.core.async_bridge import Cancellable, run_async
 from untitled3000.core.claude_target import (
     ClaudeTarget,
@@ -511,6 +512,9 @@ class TerminalManager:
         user_claude = str(self.setting("claude_profile", "claude") or "claude")
         env = dict(os.environ)
         root, folder = t.root, t.folder
+        # an untrusted folder's project.json does not choose Claude Code's configuration
+        # folder (its hooks run programs): core.settings_scope.MACHINE_PROJECT_KEYS
+        trusted = self.app.trust.is_trusted(root)
 
         def work() -> tuple[Profile, ClaudeTarget, str | None]:
             from untitled3000.core.project import load_project_config
@@ -526,7 +530,9 @@ class TerminalManager:
             project: dict[str, Any] = {}
             if root is not None:
                 cfg, _err = load_project_config(root / ".untitled" / "project.json")
-                project = cfg.raw
+                project = (
+                    cfg.raw if trusted else {k: v for k, v in cfg.raw.items() if k != "claude"}
+                )
             if profile_id is not None:
                 pid: str | None = profile_id
             elif t.want_claude:
@@ -706,7 +712,7 @@ class TerminalManager:
                 terminal_id=t.id,
                 project_root=t.root,
                 folder=t.folder,
-                base_env=dict(os.environ),
+                base_env=platform.user_environment(),
                 program=t.program,
                 target=target,
                 env_via="wslenv" if self.setting("claude.env_via", "argv") == "wslenv" else "argv",

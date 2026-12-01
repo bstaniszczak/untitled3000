@@ -26,6 +26,10 @@ File kinds (:data:`KINDS`): ``"settings"`` (the user / default file: a tree plus
 ``"project"`` (``.untitled/project.json``: only ``settings`` and ``syntax`` are settings; the
 other top-level keys are project config — ``exclude``, ``docker`` … — and plugin sections).
 
+In the project file of a folder that is not trusted, every setting of the scope ``"machine"``
+(:mod:`untitled3000.core.settings_scope`) and the ``"python"`` / ``"claude": {"config_dir"}``
+project keys are reported as ignored (code ``untrusted``), with how to trust the folder.
+
 Pure functions, no wx, no I/O: the UI reads the files in a worker and turns the
 :class:`SettingsProblem` list into diagnostics (``ui/settings_problems.py``).
 """
@@ -40,6 +44,7 @@ from typing import Any, Literal
 
 from untitled3000.core import jsonc
 from untitled3000.core.jsonc_edit import Member, Node, parse
+from untitled3000.core.settings_scope import is_machine_key, machine_project_keys
 from untitled3000.core.theme import DEFAULT_THEME, THEME_ALIASES, resolve_theme_name
 
 __all__ = ["DEFAULT_THEME", "THEME_ALIASES", "resolve_theme_name"]  # re-exported
@@ -72,6 +77,10 @@ PROJECT_KEYS = frozenset(
     {"name", "exclude", "python", "lsp", "micropython", "docker", "terminal", "settings", "syntax"}
 )
 _MAX_MOVES = 3  # "a → b" pairs listed in one message
+UNTRUSTED_HINT = (
+    "this folder is not trusted and the setting chooses a program to run — "
+    "Project: Trust This Folder applies it"
+)
 
 
 # == the schema ================================================================================
@@ -233,7 +242,7 @@ class SettingsProblem:
     end_line: int
     end_col: int
     severity: int = WARNING
-    # unknown | moved | misspelled | type | theme | syntax | duplicate | parse
+    # unknown | moved | misspelled | type | theme | syntax | duplicate | parse | untrusted
     code: str = "unknown"
 
 
@@ -624,6 +633,62 @@ class _Checker:
                 continue
             self.check_tree(sm.value, here, split_top=True)
 
+    def untrusted(self, root: Node) -> None:
+        """The machine settings and project keys of an untrusted folder's project file."""
+        for m in root.members:
+            if m.key == "settings" and m.value.kind == "object":
+                for sm in m.value.members:
+                    if sm.key != "syntax":
+                        path = tuple(sm.key.split(".")) if "." in sm.key else (sm.key,)
+                        self._machine(sm, path, path)
+            elif m.key == "syntax" and m.value.kind == "object":
+                for sm in m.value.members:
+                    if sm.value.kind != "object":
+                        continue
+                    for tm in sm.value.members:
+                        path = tuple(tm.key.split(".")) if "." in tm.key else (tm.key,)
+                        self._machine(tm, path, ("syntax", sm.key, *path))
+        raw: dict[str, Any] = {}
+        for m in root.members:
+            if m.key == "python" or (m.key == "claude" and m.value.kind == "object"):
+                try:
+                    raw[m.key] = _value(self.text, m.value)
+                except ValueError:
+                    continue
+        found = machine_project_keys(raw)
+        for m in root.members:
+            if m.key == "python" and "python" in found:
+                s, e = self.key_span(m)
+                self.report(
+                    f'"python" is ignored: {UNTRUSTED_HINT}', ("python",), s, e, code="untrusted"
+                )
+            elif m.key == "claude" and "claude.config_dir" in found:
+                for sm in m.value.members:
+                    if sm.key == "config_dir":
+                        s, e = self.key_span(sm)
+                        self.report(
+                            f"`claude.config_dir` is ignored: {UNTRUSTED_HINT}",
+                            ("claude", "config_dir"),
+                            s,
+                            e,
+                            code="untrusted",
+                        )
+
+    def _machine(self, m: Member, path: tuple[str, ...], shown: tuple[str, ...]) -> None:
+        if is_machine_key(path):
+            s, e = self.key_span(m)
+            self.report(
+                f"`{'.'.join(shown)}` is ignored: {UNTRUSTED_HINT}",
+                shown,
+                s,
+                e,
+                code="untrusted",
+            )
+            return
+        if m.value.kind == "object":
+            for sm in m.value.members:
+                self._machine(sm, (*path, sm.key), (*shown, sm.key))
+
     def project_file(self, root: Node) -> None:
         if root.kind != "object":
             return  # reported by the loader
@@ -687,10 +752,12 @@ def check_settings_text(
     kind: Kind = "settings",
     theme_names: Collection[str] | None = None,
     default_theme: str = DEFAULT_THEME,
+    trusted: bool = True,
 ) -> list[SettingsProblem]:
     """Problems of one settings file (see the module docs); a syntax error is one ``parse``
     problem (``severity`` error). ``theme_names``: the themes that exist (None = don't check
-    ``"theme"``)."""
+    ``"theme"``). ``trusted`` False (a project file): its machine settings are reported as
+    ignored."""
     if text.startswith("﻿"):
         text = " " + text[1:]  # keep the offsets
     checker = _Checker(text, schema, theme_names=theme_names, default_theme=default_theme)
@@ -708,6 +775,8 @@ def check_settings_text(
         checker.check_tree(root, (), split_top=True)
     else:
         checker.project_file(root)
+        if not trusted and root.kind == "object":
+            checker.untrusted(root)
     return sorted(checker.problems, key=lambda p: p.start)
 
 

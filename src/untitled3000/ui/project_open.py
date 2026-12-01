@@ -8,6 +8,12 @@ GUI thread (:meth:`ProjectOpener._ready`) it applies the settings layer, creates
 project index (built in the background) and the file tree (listed in the background),
 expands the folders the session remembered and lets git / debug know.
 
+Trusted folders (``app.trust``, :mod:`untitled3000.ui.trust`): the background step also
+resolves the folder's real path and looks for the programs a ``.venv`` / ``venv`` holds that
+the editor would run; the settings layer of an untrusted folder is applied without its
+machine settings (``SettingsLoader``) and, when the folder names something to run, the user
+is asked once whether to trust it.
+
 On ``\\\\wsl.localhost`` / network shares each of those reads costs milliseconds to tens of
 milliseconds; doing them here keeps the first paint and the first tab independent of them
 (docs/dev/threading.md "Startup").
@@ -26,6 +32,7 @@ from untitled3000.core.async_bridge import run_async
 from untitled3000.core.ignore import IgnoreRules
 from untitled3000.core.paths import display_name, path_key
 from untitled3000.core.settings import ProjectLayer, read_project_layer
+from untitled3000.core.trust import real_path, venv_programs
 
 if TYPE_CHECKING:
     from untitled3000.ui.main_frame import MainFrame
@@ -39,12 +46,35 @@ class ProjectPrep:
 
     layer: ProjectLayer
     rules: IgnoreRules
+    real: str | None = None  # the folder with symbolic links resolved
+    programs: tuple[str, ...] = ()  # programs of its .venv / venv the editor would run
 
 
-def prepare(root: Path) -> ProjectPrep:
-    """Read project.json and the ignore rules (blocking: run it in the executor)."""
+def prepare(root: Path, programs: tuple[str, ...] = ("python",)) -> ProjectPrep:
+    """Read project.json and the ignore rules; resolve the folder's real path and find which
+    of ``programs`` its virtual environment holds (blocking: run it in the executor)."""
     layer = read_project_layer(root / ".untitled" / "project.json")
-    return ProjectPrep(layer, IgnoreRules.for_root(root, layer.excludes))
+    return ProjectPrep(
+        layer,
+        IgnoreRules.for_root(root, layer.excludes),
+        real_path(root),
+        venv_programs(root, programs),
+    )
+
+
+def venv_candidates(frame: MainFrame) -> tuple[str, ...]:
+    """Programs the editor would take from a project's virtual environment: the
+    interpreter and the language servers' programs given by name."""
+    out = ["python"]
+    servers = frame.app.settings.get("lsp.servers") or {}
+    if isinstance(servers, dict):
+        for spec in servers.values():
+            cmd = spec.get("command") if isinstance(spec, dict) else None
+            if isinstance(cmd, list) and cmd and isinstance(cmd[0], str):
+                name = cmd[0]
+                if name and not ("/" in name or "\\" in name):
+                    out.append(Path(name).stem if name.lower().endswith(".exe") else name)
+    return tuple(dict.fromkeys(out))
 
 
 class ProjectOpener:
@@ -77,9 +107,10 @@ class ProjectOpener:
         app = frame.app
 
         self._pending += 1
+        names = venv_candidates(frame)
 
         async def work() -> ProjectPrep:
-            return await asyncio.get_running_loop().run_in_executor(None, prepare, root)
+            return await asyncio.get_running_loop().run_in_executor(None, prepare, root, names)
 
         def done(prep: ProjectPrep) -> None:
             self._pending -= 1
@@ -97,6 +128,10 @@ class ProjectOpener:
                 self._ready(root, empty)
 
         run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=failed)
+
+    def cached_layer(self, root: Path) -> ProjectLayer | None:
+        """``root``'s project.json as applied last (None: not read in this window)."""
+        return self._layers.get(path_key(root))
 
     def cancel(self) -> None:
         """The project was closed / parked before it was ready."""
@@ -123,6 +158,7 @@ class ProjectOpener:
             if frame and frame.project_root == root:
                 self._layers[path_key(root)] = layer
                 loader.set_project_layer(layer)  # notifies only if something changed
+                app.trust.check(frame, root)
 
         run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=lambda e: None)
 
@@ -171,6 +207,8 @@ class ProjectOpener:
             ):
                 self._layers[path_key(root)] = layer
                 app.settings_loader.set_project_layer(layer)  # notifies only if it changed
+                app.settings_problems.project_changed()  # ignored keys of an untrusted folder
+                app.trust.check(frame, root)
 
         run_async(app.runtime, app.dispatcher, work(), on_done=done, on_error=lambda e: None)
 
@@ -193,6 +231,7 @@ class ProjectOpener:
         frame = self.frame
         app = frame.app
         with trace.span("project_ready"):
+            app.trust.note_folder(root, prep.real, prep.programs)
             app.settings_loader.set_project_layer(prep.layer)  # SettingsChanged → tabs
             self._layers[path_key(root)] = prep.layer
             self.watch_config(root)
@@ -221,4 +260,5 @@ class ProjectOpener:
                 frame.sidebar.expand_relative(rels)
             frame.git.project_changed()
             frame.debug.project_changed()
+            app.trust.check(frame, root)  # asks (later) when it names programs to run
         trace.mark("project_ready")

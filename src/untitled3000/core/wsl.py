@@ -87,35 +87,44 @@ def parse_distro_list(data: bytes, *, include: Iterable[str] = ()) -> list[str]:
 TRUST_WSL_REPOSITORIES = True
 
 
-def git_trust_env(cwd: object, base: Mapping[str, str] | None = None) -> dict[str, str]:
-    r"""Environment entries that make Git for Windows trust the WSL distro of ``cwd``.
+def git_trust_env(
+    cwd: object, base: Mapping[str, str] | None = None, *, root: str | None = None
+) -> dict[str, str]:
+    r"""Environment entries that make Git for Windows trust a WSL repository of ``cwd``.
 
     Files under ``\wsl.localhost\<distro>\…`` belong to the Linux user, so Git for Windows
     refuses such repositories ("detected dubious ownership"). Instead of editing the user's
-    global git config we add ``safe.directory=//wsl.localhost/<distro>/*`` for this one
-    process through ``GIT_CONFIG_COUNT`` / ``GIT_CONFIG_KEY_n`` / ``GIT_CONFIG_VALUE_n`` —
-    command scope, which git honours for ``safe.directory`` and which also reaches the git
-    that ``gh`` / ``glab`` start. Entries already in ``base`` are kept (appended after).
-    Empty for non-WSL paths or when :data:`TRUST_WSL_REPOSITORIES` is off.
+    global git config we add ``safe.directory`` for this one process through
+    ``GIT_CONFIG_COUNT`` / ``GIT_CONFIG_KEY_n`` / ``GIT_CONFIG_VALUE_n`` — command scope,
+    which git honours for ``safe.directory`` and which also reaches the git that ``gh`` /
+    ``glab`` start. Only the **trusted folder** ``root`` that contains ``cwd`` is named
+    (``//wsl.localhost/<distro>/home/me/proj`` and ``…/proj/*`` — the ``/*`` form needs
+    Git 2.46+), never the whole distribution; ``root`` None (the folder is not trusted)
+    → nothing: git's own ownership check stays on. Entries already in ``base`` are kept
+    (appended after). Empty for non-WSL paths or when :data:`TRUST_WSL_REPOSITORIES` is
+    off.
     """
     from untitled3000.core.paths import wsl_parts
 
-    if not TRUST_WSL_REPOSITORIES or cwd is None:
+    if not TRUST_WSL_REPOSITORIES or cwd is None or not root:
         return {}
     parts = wsl_parts(str(cwd))
-    if parts is None:
+    root_parts = wsl_parts(root)
+    if parts is None or root_parts is None or root_parts[0].casefold() != parts[0].casefold():
         return {}
-    distro = parts[0]
+    distro, linux_root = parts[0], root_parts[1]
+    exact = f"//wsl.localhost/{distro}{linux_root}".rstrip("/")
+    values = [f"//wsl.localhost/{distro}/*"] if linux_root == "/" else [exact, exact + "/*"]
     base = base or {}
     try:
         n = int(base.get("GIT_CONFIG_COUNT", "0") or 0)
     except ValueError:
         n = 0
-    return {
-        "GIT_CONFIG_COUNT": str(n + 1),
-        f"GIT_CONFIG_KEY_{n}": "safe.directory",
-        f"GIT_CONFIG_VALUE_{n}": f"//wsl.localhost/{distro}/*",
-    }
+    out = {"GIT_CONFIG_COUNT": str(n + len(values))}
+    for i, v in enumerate(values):
+        out[f"GIT_CONFIG_KEY_{n + i}"] = "safe.directory"
+        out[f"GIT_CONFIG_VALUE_{n + i}"] = v
+    return out
 
 
 # --- running a program inside a distribution ----------------------------------------------

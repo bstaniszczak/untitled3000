@@ -154,11 +154,16 @@ class Application:
         self.bus = EventBus(scheduler=self.dispatcher, on_error=self._report_error)
         self.registry = CommandRegistry(on_error=self._report_error)
         self.settings = Settings()
+        from untitled3000.ui.trust import WorkspaceTrust
+
+        # trusted folders: may a project's own files choose the programs the editor runs
+        self.trust = WorkspaceTrust(self, self.paths.data_dir)
         self.settings_loader = SettingsLoader(
             self.settings,
             default_file=self.data_dir / "default_settings.jsonc",
             user_file=self.paths.user_settings,
             user_syntax_dir=self.paths.syntax_settings_dir,
+            is_trusted=self.trust.is_trusted,
         )
         self.keymap = Keymap()
         self.keymap_errors: list[str] = []
@@ -214,6 +219,14 @@ class Application:
             ]
         )
         self.recent_commands = list(self.state.palette_mru.get("commands", []))
+        # the first start with trusted folders: the projects known so far are trusted once
+        self.trust.migrate(
+            [
+                *self.recent_projects.items(),
+                *self.state.open_projects,
+                *([self.state.last_active_project] if self.state.last_active_project else []),
+            ]
+        )
         self._project_configs: dict[str, list[Any]] = {}  # project.json key → [root, refs]
         self.watcher = FileWatcher(
             self.runtime,

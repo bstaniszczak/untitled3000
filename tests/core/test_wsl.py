@@ -46,16 +46,30 @@ def test_git_trust_env_only_for_wsl_paths(monkeypatch) -> None:
     from untitled3000.core import wsl
 
     monkeypatch.setattr(wsl, "TRUST_WSL_REPOSITORIES", True)
-    env = wsl.git_trust_env(r"\\wsl$\Ubuntu-22.04\home\me\proj")
+    root = r"\\wsl.localhost\Ubuntu-22.04\home\me\proj"
+    env = wsl.git_trust_env(r"\\wsl$\Ubuntu-22.04\home\me\proj\sub", root=root)
+    # only the trusted folder (and what is below it), never the whole distribution
     assert env == {
-        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_COUNT": "2",
         "GIT_CONFIG_KEY_0": "safe.directory",
-        "GIT_CONFIG_VALUE_0": "//wsl.localhost/Ubuntu-22.04/*",
+        "GIT_CONFIG_VALUE_0": "//wsl.localhost/Ubuntu-22.04/home/me/proj",
+        "GIT_CONFIG_KEY_1": "safe.directory",
+        "GIT_CONFIG_VALUE_1": "//wsl.localhost/Ubuntu-22.04/home/me/proj/*",
     }
-    assert wsl.git_trust_env(r"D:\untitled") == {}
-    assert wsl.git_trust_env(None) == {}
-    # existing command-scope entries are kept: ours is appended
-    more = wsl.git_trust_env(r"\\wsl.localhost\Debian\x", {"GIT_CONFIG_COUNT": "2"})
-    assert more["GIT_CONFIG_COUNT"] == "3" and more["GIT_CONFIG_KEY_2"] == "safe.directory"
+    # not trusted: git's own ownership check stays on
+    assert wsl.git_trust_env(r"\\wsl$\Ubuntu-22.04\home\me\proj") == {}
+    # a trusted distribution root
+    whole = wsl.git_trust_env(r"\\wsl.localhost\Debian\x", root="//wsl.localhost/Debian/")
+    assert whole["GIT_CONFIG_COUNT"] == "1"
+    assert whole["GIT_CONFIG_VALUE_0"] == "//wsl.localhost/Debian/*"
+    # a folder of another distribution does not count
+    assert wsl.git_trust_env(r"\\wsl.localhost\Debian\x", root=root) == {}
+    assert wsl.git_trust_env(r"D:\untitled", root=r"D:\untitled") == {}
+    assert wsl.git_trust_env(None, root=root) == {}
+    # existing command-scope entries are kept: ours are appended
+    more = wsl.git_trust_env(
+        r"\\wsl.localhost\Debian\x", {"GIT_CONFIG_COUNT": "2"}, root=r"\\wsl.localhost\Debian\x"
+    )
+    assert more["GIT_CONFIG_COUNT"] == "4" and more["GIT_CONFIG_KEY_2"] == "safe.directory"
     monkeypatch.setattr(wsl, "TRUST_WSL_REPOSITORIES", False)
-    assert wsl.git_trust_env(r"\\wsl.localhost\Ubuntu-22.04\x") == {}
+    assert wsl.git_trust_env(r"\\wsl.localhost\Ubuntu-22.04\x", root=root) == {}
