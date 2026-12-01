@@ -16,6 +16,12 @@ Problems pane reports the held-back keys (``core.settings_check``).
 ``*command*``, ``*args``, ``env``, ``*_dir`` …) but do not start one, with the reason; a test
 fails when a new setting of that shape is in neither list, so every new one gets a decision.
 
+**Plugins** declare their own machine settings (``"scope": "machine"`` in ``plugin.json``
+``contributes.settings``, API 1.4.0). The plugin host registers them with
+:func:`set_plugin_machine_keys` (``<plugin>.<key>``, replacing that plugin's earlier list;
+an empty list removes it) and every function here consults the registry, so such a key is
+held back exactly like a core one.
+
 Pure functions, no wx, no I/O.
 """
 
@@ -78,7 +84,31 @@ def _matches(pattern: Sequence[str], path: Sequence[str]) -> bool:
     return all(p == "*" or p == k for p, k in zip(pattern, path, strict=False))
 
 
-_PATTERNS: tuple[tuple[str, ...], ...] = tuple(tuple(p.split(".")) for p in MACHINE_SCOPE)
+_CORE_PATTERNS: tuple[tuple[str, ...], ...] = tuple(tuple(p.split(".")) for p in MACHINE_SCOPE)
+_PLUGIN_KEYS: dict[str, tuple[tuple[str, ...], ...]] = {}  # plugin name → its machine keys
+_PATTERNS: tuple[tuple[str, ...], ...] = _CORE_PATTERNS  # core + plugins (replaced whole)
+
+
+def set_plugin_machine_keys(plugin: str, keys: Iterable[str]) -> bool:
+    """Declare ``keys`` (dotted, with the plugin's namespace: ``myplugin.program``) as the
+    machine settings of ``plugin``, replacing what it declared before; no keys forget the
+    plugin. True when the registry changed."""
+    global _PATTERNS
+    new = tuple(sorted({tuple(k.split(".")) for k in keys}))
+    if new == _PLUGIN_KEYS.get(plugin, ()):
+        return False
+    if new:
+        _PLUGIN_KEYS[plugin] = new
+    else:
+        _PLUGIN_KEYS.pop(plugin, None)
+    plugin_patterns = tuple(p for ps in _PLUGIN_KEYS.values() for p in ps)
+    _PATTERNS = _CORE_PATTERNS + plugin_patterns
+    return True
+
+
+def plugin_machine_keys() -> dict[str, tuple[str, ...]]:
+    """The registered plugin machine settings: plugin name → dotted keys (sorted)."""
+    return {n: tuple(".".join(p) for p in ps) for n, ps in sorted(_PLUGIN_KEYS.items())}
 
 
 def scope_of(key: str | Sequence[str]) -> Scope:
