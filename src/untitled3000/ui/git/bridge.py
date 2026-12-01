@@ -592,14 +592,32 @@ class GitBridge:
             return
         self._poll_timer = self.app.dispatcher.call_later(POLL_TICK, self._poll)
         interval = float(self.app.settings.get("git.status_poll_seconds", 5) or 0)
-        if interval <= 0 or not self.enabled() or not self.frame.IsActive():
+        if not self.enabled() or not self.frame.IsActive():
             return
-        self.hub.poll(self.states(), interval)
+        self._look_again()
+        if interval > 0:
+            self.hub.poll(self.states(), interval)
 
     def activated(self, active: bool) -> None:
         if active and self.enabled():
+            self._look_again()
             for st in self.states():
                 self.hub.refresh(st)
+
+    def _look_again(self) -> None:
+        """The project or a tab found outside a repository a while ago: look again (a
+        ``git init`` or clone since then makes the Changes pane and the gutter appear)."""
+        root = self.frame.project_root
+        if (
+            root is not None
+            and self.project_state is None
+            and self.hub.missing_expired(root, folder=True)
+        ):
+            self._locate_project(root)
+        for view in self.frame.views():
+            path = view.buffer.path
+            if view.git_doc is None and path is not None and self.hub.missing_expired(path):
+                self.attach(view)
 
     def active_changed(self) -> None:
         """Another tab became active (or another workspace was shown)."""
@@ -630,7 +648,10 @@ class GitBridge:
             self.update_status()
             self.pane.sync()
             return
+        self._locate_project(root)
+        self.revalidate()
 
+    def _locate_project(self, root: Path) -> None:
         def found(st: RepoState | None) -> None:
             if self.frame.project_root != root:
                 return
@@ -641,7 +662,6 @@ class GitBridge:
             self.pane.sync()
 
         self.hub.locate(root, found, folder=True)
-        self.revalidate()
 
     def _on_tree_event(self, ev: TreeEvent) -> None:
         if self.enabled():

@@ -249,6 +249,30 @@ def test_file_tree_colours(u3k, repo: Path) -> None:
     assert sb.colour_of(repo / "src") == sb._fg
 
 
+def test_git_init_after_opening_is_picked_up(
+    u3k, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "no repository here" was cached for the whole session
+    from untitled3000.ui.git import hub as hub_mod
+
+    folder = (tmp_path / "plain").resolve()
+    write(folder / "a.txt", TEXT)
+    git = started(u3k)
+    u3k.open_folder(folder, restore=False)
+    wait_project(u3k)
+    u3k.open_file(folder / "a.txt")
+    assert pump(lambda: u3k.find_view(folder / "a.txt") is not None, timeout=5)
+    view = u3k.find_view(folder / "a.txt")
+    key = hub_mod.path_key(folder)
+    assert pump(lambda: key in git.hub._dirs and git.hub._dirs[key] is None, timeout=10)
+    assert git.project_state is None and view.git_doc is None
+    sh(folder, "init", "-q", "-b", "main")
+    monkeypatch.setattr(hub_mod, "NEGATIVE_TTL", 0.0)
+    git.activated(True)  # back in the window after "git init" in a terminal
+    assert pump(lambda: git.project_state is not None, timeout=10)
+    assert pump(lambda: view.git_doc is not None, timeout=10)
+
+
 # ------------------------------------------------------------------------------- pane
 
 

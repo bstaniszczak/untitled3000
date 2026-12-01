@@ -225,6 +225,10 @@ minor versions may still change settings, commands and the plugin API.
 - **Git: staging, unstaging or discarding a whole section of thousands of files works.**
   All paths went on one command line, which is limited to 32 767 characters on Windows:
   nothing happened. Long path lists now reach git through its standard input.
+- **Git: a folder that became a repository is noticed.** After `git init` (or a clone)
+  in a project or a file's folder, the Changes pane, the file tree colours and the gutter
+  stayed empty for the rest of the session; the folder is looked at again (a quick check
+  for a `.git` folder, at most every 10 s while the window is active).
 - **Git: a revision, branch or remote name starting with `-` is never read as an option**
   (`--end-of-options` before such values; a blame revision like that is refused).
 
