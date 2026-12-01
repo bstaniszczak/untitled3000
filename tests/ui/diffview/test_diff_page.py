@@ -59,6 +59,9 @@ class DiffPage:
         show(self.frame)
         assert self.page.ensure_built()
         assert pump(lambda: self.page.ready, timeout=30), "the page did not load"
+        # "ready" comes from u3k.js at the top of <head>; diff.js (end of <body>) may still
+        # be loading (WebView2): messages wait in the bridge, probes would not
+        self.until("typeof window.diffview", lambda v: v == "object", timeout=30)
 
     def send(self, msg: dict[str, Any]) -> None:
         assert self.page.send(json.dumps(msg))
