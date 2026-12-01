@@ -148,3 +148,14 @@ frozen dataclasses in `core/events.py`.
 `ManualDispatcher` (`run_pending()`, `advance(seconds)`) for deterministic delivery; in GUI
 tests use `tests/ui/conftest.py::pump(condition)` to spin the wx loop until a background
 result has arrived.
+
+## Deferred calls: the Dispatcher, never raw `wx.CallAfter`
+
+Feature code defers work to a later GUI turn with the dispatcher (`app.dispatcher.post(fn)`,
+`call_later(seconds, fn)`), not with `wx.CallAfter` / `wx.CallLater`. For a call on a window
+that may be gone by then use `ui/deferred.py`: `post_alive(dispatcher, window, fn, *args)` /
+`later_alive(...)` drop the call when `window` was destroyed meanwhile. Widgets without an
+`app` get the dispatcher as a constructor argument (`Minimap`, `QuickPanel`, `EditorTabs`).
+The few legitimate raw calls (the dispatcher itself, the `wx.App` before the `Application`
+exists, macOS web view parking) carry a `# raw wx.CallAfter: <reason>` comment on the call's
+line or the line above. Guarded by `tests/test_no_raw_callafter.py`.
