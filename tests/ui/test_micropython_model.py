@@ -203,7 +203,8 @@ def test_cache_paths_round_trip(tmp_path: Path) -> None:
     assert p == root / "fake_demo" / "lib" / "x.py"
     assert model.cache_device_path(root, p) == ("fake_demo", "/lib/x.py")
     assert model.cache_device_path(root, tmp_path / "other.py") is None
-    for bad in ("/a:b.py", "/", "/x/../y?"):
+    # review B-8: Windows device names would open the device, not a file
+    for bad in ("/a:b.py", "/", "/x/../y?", "/nul", "/lib/con.py", "/COM3", "/lpt1.txt", "/x."):
         try:
             model.cache_path(root, "COM5", bad)
         except ValueError:
@@ -234,3 +235,19 @@ def test_filter_plan_keeps_only_chosen_changes(tmp_path: Path) -> None:
     assert f.deletes == () and f.mkdirs == ()
     assert [i.rel for i in f.unchanged] == ["same.py"]
     assert model.filter_plan(plan, {"lib/a.py", "old.py"}).mkdirs == ("/lib",)
+
+
+def test_edit_cache_is_per_board_not_per_port(tmp_path: Path) -> None:
+    """Review: after a restart a tab saved for the board that used to be on COM5 was
+    uploaded to whichever board is on COM5 now."""
+    root = tmp_path / "cache"
+    key = model.board_key("COM5", "DEADBEEF0001")
+    assert key == "COM5-deadbeef0001" and model.board_key("COM5") == "COM5"
+    p = model.cache_path(root, key, "/main.py")
+    found = model.cache_device_path(root, p)
+    assert found is not None and found == ("COM5-deadbeef0001", "/main.py")
+    assert model.same_board(found[0], "COM5", "deadbeef0001")
+    assert not model.same_board(found[0], "COM5", "0102")  # another board on the port
+    assert not model.same_board(found[0], "COM6", "deadbeef0001")
+    assert model.same_board("COM5", "COM5", "")  # boards without an id: by port
+    assert not model.same_board("COM5", "COM5", "0102")  # opened before the id was known

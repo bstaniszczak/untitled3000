@@ -8,6 +8,7 @@ tab that follows new entries while it is open.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import traceback
 from collections import deque
@@ -31,9 +32,14 @@ class LogEntry:
 
 
 class PluginLog:
-    def __init__(self) -> None:
+    """``write`` may be called from any thread (``ctx.log`` in a worker thread); the
+    listeners (the Plugins log tab: a Scintilla control) are called on the GUI thread —
+    through ``post`` (the dispatcher's) when the writer is another thread."""
+
+    def __init__(self, post: Callable[[Callable[[], None]], None] | None = None) -> None:
         self.entries: deque[LogEntry] = deque(maxlen=MAX_ENTRIES)
         self.listeners: list[Callable[[LogEntry], None]] = []
+        self.post = post
 
     def write(
         self, plugin: str, level: str, message: str, exc: BaseException | None = None
@@ -46,12 +52,18 @@ class PluginLog:
         logging.getLogger(f"untitled3000.plugins.{plugin}").log(
             _LEVELS.get(level, logging.ERROR), "%s", message
         )
+        if self.post is not None and threading.current_thread() is not threading.main_thread():
+            self.post(lambda: self._tell(entry))
+        else:
+            self._tell(entry)
+        return entry
+
+    def _tell(self, entry: LogEntry) -> None:
         for fn in list(self.listeners):
             try:
                 fn(entry)
             except Exception:
                 logging.getLogger(__name__).exception("plugin log listener failed")
-        return entry
 
     def text(self) -> str:
         return "\n".join(e.format() for e in self.entries) + ("\n" if self.entries else "")

@@ -431,3 +431,23 @@ def test_bind_mount_from_a_sibling_compose_maps_the_project(tmp_path: Path) -> N
     m = ContainerMapper.for_service(_web(str(root)), docker_place(root))
     assert m.to_container(root / "catalog" / "views.py") == "/app/catalog/views.py"
     assert m.to_editor("/app/catalog/views.py") == root / "catalog" / "views.py"
+
+
+def test_default_compose_files_of_a_wsl_project_ignore_the_windows_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review: COMPOSE_FILE from the editor's (Windows) environment and its ";" separator
+    were applied to a project whose docker CLI runs inside WSL."""
+    from untitled3000.core import docker
+
+    monkeypatch.setenv("COMPOSE_FILE", "a.yml;b.yml")
+    # no file system access to the distribution in a test
+    monkeypatch.setattr(docker, "_dotenv_value", lambda base, key: None)
+    monkeypatch.setattr(docker, "find_compose_file", lambda base: None)
+    root = r"\\wsl.localhost\Ubuntu\home\me\shop"
+    assert default_compose_files(root) == []
+    assert default_compose_files(r"C:\shop") == (
+        ["a.yml", "b.yml"] if os.name == "nt" else ["a.yml;b.yml"]
+    )
+    # an explicit environment (the distribution's) still counts, split on ":"
+    assert default_compose_files(root, env={"COMPOSE_FILE": "a.yml:b.yml"}) == ["a.yml", "b.yml"]

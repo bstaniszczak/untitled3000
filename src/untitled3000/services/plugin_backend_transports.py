@@ -12,15 +12,19 @@ the container; else "no project Python".
   killed into SIGTERM / SIGKILL for the whole process group). The interpreter is the
   project's inside the distribution (a Linux path). The runner and the plugin folder are
   used through ``/mnt/<drive>/…`` when a probe finds them there, else they are copied into
-  the distribution through its ``\\wsl.localhost`` share.
+  the distribution.
 * **Docker**: ``docker exec -i <container> <python> <runner> …`` (the project's docker CLI:
-  on the host, or inside the WSL distribution of a WSL project). The runner and the
-  backend's package are copied into the container with ``docker cp -`` (a tar stream) to
-  ``/tmp/u3k-plugins/<plugin>/<hash>/``; a copy is made only when that folder lacks its
-  completion marker (another content → another hash → another folder).
+  on the host, or inside the WSL distribution of a WSL project); the runner and the
+  backend's package are copied into the container.
 
-Copies hold ``backend_runtime/`` (the runner) and ``plugin/<package>`` (the backend's
-top-level package or module — never the rest of the plugin), plus ``.complete``. Everything
+Copies (:func:`ensure_copy`) hold ``backend_runtime/`` (the runner) and ``plugin/<package>``
+(the backend's top-level package or module — never the rest of the plugin), plus
+``.complete``. They are made and checked inside the distribution / container by
+:data:`~untitled3000.core.plugin_backend.COPY_SCRIPT`, as the user the backend runs as: a
+tar stream on stdin (files 0644, folders 0755) into ``$HOME/.cache/u3k-plugins/<plugin>/
+<hash>/`` (``/tmp/u3k-plugins-<uid>`` without a home), a private folder of that user. A
+copy is reused only when its files still belong to the user, nobody else may write them
+and their content hashes to the folder's name; otherwise it is made again. Everything
 blocking runs in the executor; wx-free.
 """
 
@@ -30,10 +34,8 @@ import asyncio
 import hashlib
 import io
 import os
-import posixpath
-import shutil
 import tarfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -45,15 +47,16 @@ from untitled3000.core.docker import (
 )
 from untitled3000.core.paths import wsl_parts, wsl_path
 from untitled3000.core.plugin_backend import (
-    COMPLETE_MARKER,
+    COPY_SCRIPT,
     BackendPaths,
     BackendRequest,
     backend_transport,
     content_hash,
-    copy_target,
+    parse_copy_answer,
     project_python,
     python_candidates,
     runner_argv,
+    verify_copy,
 )
 from untitled3000.core.wsl import wsl_command
 from untitled3000.services import process
@@ -72,8 +75,12 @@ DOCKER_TIMEOUT = 60.0
 #: what a backend process inside WSL / a container gets besides its own environment
 REMOTE_ENV = {"PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
 PYTHON_PROBE = "command -v python3 || command -v python"
+NOT_PRIVATE = 3  # COPY_SCRIPT's exit code: the copies' folder is not the user's alone
 
 type Kind = Callable[[str], str | None]  # a path → "file" / "dir" / None
+#: runs ``argv`` inside the distribution / container with ``input`` on stdin →
+#: ``(exit code, stdout, stderr)``
+type Remote = Callable[[Sequence[str], bytes | None], Awaitable[tuple[int, bytes, bytes]]]
 
 
 # -- what gets copied ----------------------------------------------------------------------------
@@ -108,30 +115,62 @@ def files_hash(files: Sequence[tuple[str, Path]]) -> str:
 
 
 def tar_bytes(files: Sequence[tuple[str, Path]]) -> bytes:
-    """A tar archive of the files plus the completion marker (last) — ``docker cp -``."""
+    """A tar archive of the files for :data:`COPY_SCRIPT` (blocking): its folders 0755,
+    files 0644, owner 0 / no names — whoever unpacks it owns it (``tar -o``); the
+    completion marker is added by the script after unpacking."""
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as tar:
+    dirs: set[str] = set()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
         for rel, src in files:
-            tar.add(str(src), arcname=rel, recursive=False)
-        info = tarfile.TarInfo(COMPLETE_MARKER)
-        tar.addfile(info, io.BytesIO(b""))
+            parts = rel.split("/")
+            for i in range(1, len(parts)):
+                d = "/".join(parts[:i])
+                if d not in dirs:
+                    dirs.add(d)
+                    tar.addfile(_tar_info(d, tarfile.DIRTYPE, 0o755))
+            data = src.read_bytes()
+            info = _tar_info(rel, tarfile.REGTYPE, 0o644)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
     return buf.getvalue()
 
 
-def copy_tree_to(dest: Path, files: Sequence[tuple[str, Path]]) -> None:
-    """Copy the files below ``dest`` (a folder seen through ``\\wsl.localhost``), the
-    completion marker last (blocking)."""
-    tmp = dest.with_name(dest.name + ".tmp")
-    if tmp.exists():
-        shutil.rmtree(tmp, ignore_errors=True)
-    for rel, src in files:
-        target = tmp.joinpath(*rel.split("/"))
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, target)
-    (tmp / COMPLETE_MARKER).write_bytes(b"")
-    if dest.exists():
-        shutil.rmtree(dest, ignore_errors=True)
-    tmp.rename(dest)
+def _tar_info(name: str, kind: bytes, mode: int) -> tarfile.TarInfo:
+    info = tarfile.TarInfo(name)
+    info.type, info.mode = kind, mode
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    return info
+
+
+async def ensure_copy(
+    remote: Remote, plugin: str, files: Sequence[tuple[str, Path]], where: str
+) -> str:
+    """The folder of a verified copy of ``files`` inside the distribution / container
+    ``remote`` runs in (made when missing or not trustworthy); :class:`StartError` when
+    no private folder can be had there."""
+    loop = asyncio.get_running_loop()
+    digest = await loop.run_in_executor(None, files_hash, files)
+
+    def script(mode: str) -> list[str]:
+        return ["sh", "-c", COPY_SCRIPT, "u3k", plugin, digest, mode]
+
+    def failed(err: bytes) -> StartError:
+        text = err.decode("utf-8", "replace").strip() or "no message"
+        return StartError(f"copying the backend into {where} failed: {text}")
+
+    rc, out, err = await remote(script("check"), None)
+    if rc == NOT_PRIVATE:
+        raise failed(err)
+    dest, listing = parse_copy_answer(out.decode("utf-8", "replace"))
+    if rc == 0 and dest and verify_copy(listing, digest):
+        return dest
+    data = await loop.run_in_executor(None, tar_bytes, files)
+    rc, out, err = await remote(script("install"), data)
+    dest, _ = parse_copy_answer(out.decode("utf-8", "replace"))
+    if rc != 0 or not dest:
+        raise failed(err)
+    return dest
 
 
 # -- the decision --------------------------------------------------------------------------------
@@ -224,12 +263,12 @@ async def wsl_launch(
     *,
     wsl_exe: str,
     kind: Kind | None = None,
-    copy_root: Path | None = None,
+    remote: Remote | None = None,
     runner: Path | None = None,
 ) -> Launch:
     """Run the backend inside WSL ``distro`` with the project's interpreter there.
-    ``kind`` / ``copy_root`` (the distribution's ``/`` on this side) replace the
-    ``\\wsl.localhost`` share in tests."""
+    ``kind`` (the ``\\wsl.localhost`` share) / ``remote`` (``wsl.exe`` running a command)
+    are replaced in tests."""
     loop = asyncio.get_running_loop()
     look = kind or _unc_kind(distro)
 
@@ -266,11 +305,8 @@ async def wsl_launch(
         runner_path, plugin_path = mapped
     else:
         files = await loop.run_in_executor(None, copy_files, plugin_dir, req.module, rdir)
-        target = copy_target(plugin, await loop.run_in_executor(None, files_hash, files))
-        base = copy_root if copy_root is not None else wsl_path(distro, "/")
-        dest = base.joinpath(*target.strip("/").split("/"))
-        if not (dest / COMPLETE_MARKER).exists():
-            await loop.run_in_executor(None, copy_tree_to, dest, files)
+        run_in = remote or _wsl_remote(wsl_exe, distro)
+        target = await ensure_copy(run_in, plugin, files, f"WSL {distro}")
         runner_path, plugin_path = f"{target}/{RUNNER}", f"{target}/{PLUGIN}"
     inner = runner_argv(
         [python], runner_path, plugin_dir=plugin_path, module=req.module, name=req.name,
@@ -279,6 +315,18 @@ async def wsl_launch(
     argv = wsl_command(wsl_exe, distro, linux_root, inner, env=REMOTE_ENV)
     paths = BackendPaths("wsl", cwd=linux_root, windows=True, distro=distro)
     return Launch(tuple(argv), where=f"WSL {distro}: {python}", paths=paths)
+
+
+def _wsl_remote(wsl_exe: str, distro: str) -> Remote:
+    async def remote(argv: Sequence[str], data: bytes | None) -> tuple[int, bytes, bytes]:
+        full = [wsl_exe, "-d", distro, "--cd", "/", "--exec", *argv]
+        try:
+            out = await process.run(full, input=data, timeout=DOCKER_TIMEOUT)
+        except (OSError, TimeoutError) as e:
+            return -1, b"", str(e).encode()
+        return out.returncode, out.stdout, out.stderr
+
+    return remote
 
 
 async def _wsl_reachable(wsl_exe: str, distro: str, runner: str, plugin_dir: str) -> bool:
@@ -340,13 +388,14 @@ async def docker_launch(
             raise StartError(f"the Docker service {service!r} is not running (Docker: Up)")
         container = ids[0]
         files = await loop.run_in_executor(None, copy_files, plugin_dir, req.module, runner)
-        target = copy_target(plugin, await loop.run_in_executor(None, files_hash, files))
-        marker = posixpath.join(target, COMPLETE_MARKER)
-        have = await cli.run(["exec", container, "test", "-f", marker], check=False)
-        if have.returncode != 0:
-            data = await loop.run_in_executor(None, tar_bytes, files)
-            await cli.run(["exec", container, "mkdir", "-p", target], timeout=DOCKER_TIMEOUT)
-            await cli.run(["cp", "-", f"{container}:{target}"], input=data, timeout=DOCKER_TIMEOUT)
+
+        async def remote(argv: Sequence[str], data: bytes | None) -> tuple[int, bytes, bytes]:
+            out = await cli.run(
+                ["exec", "-i", container, *argv], input=data, check=False, timeout=DOCKER_TIMEOUT
+            )
+            return out.returncode, out.stdout, out.stderr
+
+        target = await ensure_copy(remote, plugin, files, f"the container of {service!r}")
         probe = await cli.run(["exec", container, "sh", "-c", PYTHON_PROBE], check=False)
         found = probe.stdout.decode("utf-8", "replace").split()
         if probe.returncode != 0 or not found:

@@ -71,6 +71,10 @@ message=…)` and the `start()` future raises.
   session is still alive after `adapter_timeout_s / 3`, `disconnect(terminateDebuggee=true)`;
   a second call goes straight to `disconnect`. Attach → `disconnect(terminateDebuggee=false)`
   (the program keeps running).
+- Stop while the adapter is being spawned / connected: `client.stop()` sets `_stopping`
+  before there is a process; `client.start()` checks it when the spawn returns, kills the
+  new tree and raises `AdapterNotRunning` (the start future fails; the debuggee never
+  launches).
 - `restart()` is emulated (debugpy has no `restart` request): terminate, then start the same
   configuration with the same variables/inputs → a new session id.
 - Adapter crash (EOF without us stopping it): pending requests fail with
@@ -286,7 +290,7 @@ the version changes with LLVM releases) — without it `lldb-dap.exe` exits with
 reads `liblldb.dll`'s PE import table (`core/toolchain.pe_imports`, headers + import
 directory only, cached per folder), then looks for the DLL: `debug.lldb_python_dir` (only
 there when set) → `PATH` (nothing to do) → `%LOCALAPPDATA%/Programs/Python/Python3XY`,
-`%ProgramFiles%/Python3XY`, `C:/Python3XY`, uv-managed `%APPDATA%/uv/python/cpython-3.XY.*`,
+`%ProgramFiles%/Python3XY` (not `C:/Python3XY`: any user can create a folder at the root of `C:`), uv-managed `%APPDATA%/uv/python/cpython-3.XY.*`,
 pyenv-win, Scoop. Found → prepended to the adapter's `PATH`, and `PYTHONHOME` is set when the
 folder is a regular install (`Lib/os.py`; an embeddable one with `python3XY._pth` finds its
 zip itself). Not found → a `LaunchError` naming the DLL and the setting. Verified with an
@@ -336,6 +340,8 @@ the build command: …")`. `terminate()` while no session exists sets the stop e
 running builds: the build's tree is killed and the start fails with "the build was stopped"
 (a `LaunchError`, so the UI's start-failed path runs; cancelling the start future would
 leave the bridge in "starting").
+`shutdown()` (window closing) stops running builds the same way, and `_start` checks
+`_closed` after the build and after `prepare`: a closed window never gets an adapter.
 
 ## Measurements (Windows 11, Python 3.12, debugpy 1.8.22)
 
@@ -405,9 +411,23 @@ session exists). Kept in the session's `misc["debug"]` (`workspace.capture` →
 its in-memory state. `project_changed()` (open / close folder, resume a warm workspace)
 re-sends the shown project's breakpoints (`set_all_breakpoints`) and repaints.
 
+**A session belongs to the project it started in.** `_launch` binds `_spd` (that
+project's `ProjectDebug`) and `_sroot`; while they are set, `project_changed()` only
+repaints and marks `_resync` — the manager keeps the session's root (Restart finds the
+same interpreter) and breakpoints. Breakpoint statuses, the exit's `clear_status`, the
+exception filters seen and the unmapped-files check use `session_store`. Each pending send
+remembers its store (`_unsent: path → store`) and the run-to-cursor breakpoint is
+`(store, id)` — ids start at 1 in every project. `_ended` unbinds (unless `debug.restart`
+is replacing the session: `_restarting`) and, after a switch, configures the manager for
+the shown project. A Docker restart relaunches with `root=` its own project
+(`_Session.root`), also for `restore` / the after-stop question.
+
 **Views.** The frame calls `attach(view)` after the text is loaded / restored (replaying a
 hot-exit undo history must not move breakpoints), `detach`, `reconfigured`, `saved(view,
-old_path)` (Save As moves breakpoints: `rename_path`). `attach` binds on the view:
+old_path)` (Save As moves breakpoints: `rename_path`); renames and deletes in the file
+tree (`ui/file_ops.py`) call `files_renamed(old, new)` / `files_deleted(path)` on every
+window's bridge (`BreakpointStore.rename_under` / `remove_under`, a file or a folder, in every
+project's store — also files without a tab). `attach` binds on the view:
 `EVT_STC_MODIFIED` (only modifications that add / remove lines → `BreakpointStore.shift`;
 a whole-text replacement — load, reload, restore — is ignored), `EVT_STC_MARGINCLICK` /
 `EVT_STC_MARGIN_RIGHT_CLICK` on `MARGIN_DEBUG`, `EVT_STC_ZOOM` (icon size), dwell start /
@@ -458,7 +478,8 @@ board; [extension points](extensions.md)), `collapse_when_empty` — width 0 unt
 session; click → Call Stack.
 
 **Hover** (`debug.hover`): while stopped, the bridge sets a dwell time on views that have
-none (no language server) and evaluates the selection / dotted name under the mouse
+none (no language server) and evaluates the selection (only names, attributes and simple
+indexes: `model.hoverable_selection`; never a call) / dotted name under the mouse
 (`model.hover_expression`) with `context="hover"`. With LSP: `LspFeatures._show_hover`
 prefixes `bridge.hover_prefix(view)` and the bridge appends `features.hover_text_for(view)`
 when its answer comes second — the debugger value is on top, the server's text below.
@@ -482,6 +503,12 @@ during that cancels it, `restart()` of such a session and the end of it (`_ended
 **Frames without a local file** (`_reveal_frame`): `source.source_reference > 0` → an
 optional `frame.ext.get("docker_sitepackages").local_source(root, container_path)` (a local
 copy), else `DebugManager.source()` into a reused read-only tab.
+
+**Paths from the adapter are not trusted** (it may run in a container the user does not
+control): `_reveal` opens a frame's file only when `core.paths.openable_from_remote` allows
+it — a UNC or device path (`\\host\share\…`, `\\.\pipe\…`; WSL paths are fine) only inside
+the project, the configuration's `cwd` or a `pathMappings` `localRoot`. Otherwise the
+console gets a line and nothing is opened (no SMB connection with the user's credentials).
 
 **Tests**: `tests/ui/test_debug_ui.py` — no session (margin clicks, F9, edits move
 breakpoints, dialogs, persistence across a restart, keys, launch.json problems, picker);

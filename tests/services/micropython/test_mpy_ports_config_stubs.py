@@ -122,3 +122,14 @@ def test_board_names() -> None:
     assert board_name("Raspberry Pi Pico with RP2040") == "rpi_pico"
     assert board_name("Generic ESP32 module with ESP32") == "esp32_generic"
     assert board_name("unknown") is None
+
+
+def test_port_pattern_matches_the_name_literally() -> None:
+    """Review: a Windows device path (COM10 and up) went into list_ports.grep as a regex."""
+    import re
+
+    from untitled3000.services.micropython.ports import port_pattern
+
+    for name in ("COM3", r"\\.\COM10", "/dev/ttyUSB0", "a+b(1)"):
+        assert re.search(port_pattern(name), name, re.I), name
+    assert not re.search(port_pattern("COM1"), "COM10", re.I)

@@ -219,6 +219,10 @@ async def discover(
     ``python3`` (else ``python``): ``compose exec -T`` in the running container, or
     ``compose run --rm --no-deps -T --entrypoint <python>`` (its environment and mounts,
     without starting the services it depends on)."""
+    from untitled3000.core.docker import valid_service_name
+
+    if not valid_service_name(service):  # never an option on the command line
+        raise PackagesError(f"not a compose service name: {service!r}")
     last: DockerError | None = None
     for py in PYTHONS:
         if running:

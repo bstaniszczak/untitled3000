@@ -352,8 +352,12 @@ class GitRunner:
         ok: Iterable[int] = (0,),
         env: Mapping[str, str] | None = None,
         progress: ProgressCallback | None = None,
+        own: bool = False,
     ) -> GitOutput:
         """Run ``git <args>`` in ``cwd`` and return its output.
+
+        ``own``: ``cwd`` is a folder of the editor's own (its plugins folder, where it
+        clones plugins itself) — trusted whatever the list of trusted folders says.
 
         Raises :class:`GitError` when the exit code is not in ``ok``, :class:`GitTimeout`
         after ``timeout`` seconds (None = no limit), :class:`GitNotFound`. Cancelling the
@@ -369,7 +373,12 @@ class GitRunner:
         ok_codes = frozenset(ok)
         delays = list(LOCK_RETRIES) if write else []
         safety: Safety | None = None
-        if cwd is not None and self.trust is not None and self.trusted_root(cwd) is None:
+        if (
+            not own
+            and cwd is not None
+            and self.trust is not None
+            and self.trusted_root(cwd) is None
+        ):
             entries = await self.config_of(cwd)
             safety = (untrusted_overrides(entries), untrusted_env(entries, os.environ))
             args = untrusted_args(args)

@@ -2,7 +2,10 @@
 
 * **State per project** (:class:`~.model.ProjectDebug`: ``BreakpointStore``, ``WatchList``,
   last configuration, panes the user closed): kept in the project session's ``misc``
-  (``capture`` / ``restore_state``), swapped on project switch (``project_changed``).
+  (``capture`` / ``restore_state``), swapped on project switch (``project_changed``). A
+  session stays with the project it was started in (``_spd`` / ``_sroot``): switching the
+  shown project while it runs changes neither its breakpoints nor its root; the manager
+  follows the shown project once the session has ended.
 * **Breakpoints in the gutter** (``ui/debug/gutter.py``): the breakpoint margin left of the
   line numbers; click toggles, right click offers conditional / logpoint / enable / remove.
   Breakpoints follow edits (``BreakpointStore.shift`` from Scintilla's modification events)
@@ -39,7 +42,7 @@ import wx.aui as aui
 import wx.stc as stc
 
 from untitled3000.core.async_bridge import Cancellable, run_async
-from untitled3000.core.paths import path_key
+from untitled3000.core.paths import openable_from_remote, path_key
 from untitled3000.core.session import session_key
 from untitled3000.ui.debug import dialogs, gutter
 from untitled3000.ui.debug.model import (
@@ -48,6 +51,7 @@ from untitled3000.ui.debug.model import (
     ProjectDebug,
     exception_text,
     hover_expression,
+    hoverable_selection,
     launch_error_text,
     order_configs,
     start_error_text,
@@ -98,6 +102,13 @@ class _ViewHook:
 
 
 type _Waiter = tuple[Callable[[int], None], Callable[[BaseException], None]]
+
+
+class _Shown:
+    """``_launch(root=…)`` default: the project the window shows."""
+
+
+_SHOWN = _Shown()
 
 
 def _when_done(
@@ -153,9 +164,16 @@ class DebugBridge:
         self._gen = 0  # bumped on every stop / resume: late answers are dropped
         self._stale_timer: Cancellable | None = None
         self._send_timer: Cancellable | None = None
-        self._unsent: set[str] = set()
+        # path → the store its breakpoints are sent from (a project switch in between must
+        # not send another project's empty list for it)
+        self._unsent: dict[str, BreakpointStore] = {}
         self._after_end: Callable[[], None] | None = None  # start again after a restart prompt
-        self._temp_bp: int | None = None  # run to cursor
+        self._temp_bp: tuple[BreakpointStore, int] | None = None  # run to cursor
+        # the session's project: its state and root, fixed while it runs (review D-10)
+        self._spd: ProjectDebug | None = None
+        self._sroot: Path | None = None
+        self._resync = False  # the shown project changed during the session
+        self._restarting = False  # debug.restart: the next session continues this one
         self._starting = False
         self._open = False  # a session was started and has not ended yet (UI side)
         self._pending_evals: list[str] = []  # console input waiting for the stopped frame
@@ -189,7 +207,11 @@ class DebugBridge:
     # == state ===============================================================================
     @property
     def state(self) -> ProjectDebug:
-        key = session_key(self.frame.project_root)
+        """The shown project's debug state."""
+        return self._state_for(self.frame.project_root)
+
+    def _state_for(self, root: Path | None) -> ProjectDebug:
+        key = session_key(root)
         st = self._projects.get(key)
         if st is None:
             raw = self._raw.pop(key, None)
@@ -209,6 +231,11 @@ class DebugBridge:
     @property
     def store(self) -> BreakpointStore:
         return self.state.store
+
+    @property
+    def session_store(self) -> BreakpointStore:
+        """The breakpoints of the session's project (the shown one without a session)."""
+        return (self._spd or self.state).store
 
     @property
     def watches(self) -> WatchList:
@@ -261,7 +288,9 @@ class DebugBridge:
         m = self._manager
         if m is None:
             return
-        st = self.store
+        self._sync_store(m, self.store)
+
+    def _sync_store(self, m: DebugManager, st: BreakpointStore) -> None:
         m.set_all_breakpoints(st.snapshot())
         m.set_function_breakpoints(st.function_breakpoints)
         m.set_exception_filters(st.exception_filters, st.exception_conditions)
@@ -289,13 +318,18 @@ class DebugBridge:
             self.project_changed()
 
     def project_changed(self) -> None:
-        """The window shows another project: its breakpoints, watches, panes."""
+        """The window shows another project: its breakpoints, watches, panes. A running
+        session keeps its own project's root and breakpoints; the manager is switched when
+        it ends."""
         if self.closed:
             return
         m = self._manager
         if m is not None:
-            m.configure(root=self.frame.project_root)
-            self._sync_all()
+            if self._spd is not None:
+                self._resync = True
+            else:
+                m.configure(root=self.frame.project_root)
+                self._sync_all()
         self.repaint_all()
         self.panes.refresh_all()
 
@@ -383,6 +417,35 @@ class DebugBridge:
             self.panes.breakpoints_changed()
         self.repaint(view)
 
+    def files_renamed(self, old: Path, new: Path) -> None:
+        """A file or folder was renamed in the file tree: breakpoints of every file below it
+        move along — also files without an open tab and projects in the background."""
+        for st in self._parsed_states():
+            moved = st.store.rename_under(str(old), str(new))
+            if moved and st is self.state:
+                for a, b in moved:
+                    self._send(a, now=True)
+                    self._send(b, now=True)
+                self.panes.breakpoints_changed()
+
+    def files_deleted(self, path: Path) -> None:
+        """A file or folder was deleted in the file tree: its breakpoints go too."""
+        for st in self._parsed_states():
+            gone = st.store.remove_under(str(path))
+            if gone and st is self.state:
+                for p in gone:
+                    self._send(p, now=True)
+                self.panes.breakpoints_changed()
+
+    def _parsed_states(self) -> list[ProjectDebug]:
+        """Every project's state, parsing the ones still raw (rename / delete must reach
+        projects in the background too)."""
+        for key in list(self._raw):
+            raw = self._raw.pop(key)
+            if key not in self._projects:
+                self._projects[key] = ProjectDebug.from_json(raw)
+        return list(self._projects.values())
+
     def _views_of(self, path: str) -> list[EditorView]:
         key = path_key(path)
         return [v for v in self.frame.views() if v.buffer.path and path_key(v.buffer.path) == key]
@@ -469,7 +532,7 @@ class DebugBridge:
         """Give the manager the breakpoints of ``path`` (debounced unless ``now``)."""
         if self._manager is None:
             return  # created later with set_all_breakpoints
-        self._unsent.add(path)
+        self._unsent[path] = self.store
         if now:
             self._flush_send()
         elif self._send_timer is None:
@@ -482,8 +545,8 @@ class DebugBridge:
         m = self._manager
         if m is None or self.closed:
             return
-        for path in sorted(self._unsent):
-            m.set_breakpoints(path, self.store.for_path(path))
+        for path, store in sorted(self._unsent.items()):
+            m.set_breakpoints(path, store.for_path(path))
         self._unsent.clear()
 
     def _bp_changed(self, path: str) -> None:
@@ -831,16 +894,20 @@ class DebugBridge:
         *,
         no_debug: bool = False,
         variables: LaunchVariables | None = None,
+        root: Path | _Shown | None = _SHOWN,
     ) -> bool:
         """Start ``config``; ``variables`` given (a restart of a Docker session, a plugin's
-        start): no input prompts, those values. False when it gave up before starting (a
-        session runs, the window closes, the user cancelled, saving failed)."""
+        start): no input prompts, those values. ``root``: the project the session belongs
+        to (default: the shown one; a Docker restart passes the one it started in). False
+        when it gave up before starting (a session runs, the window closes, the user
+        cancelled, saving failed)."""
         from untitled3000.core.launch import LaunchVariables
 
         if self.alive or self.closed:
             return False
         frame = self.frame
-        root = frame.project_root
+        if isinstance(root, _Shown):
+            root = frame.project_root
         if root is not None and not self.app.trust.is_trusted(root):
             # a debug session runs what the folder chooses (launch.json, its build step,
             # the project's interpreter): only in a trusted folder (ui/trust.py)
@@ -868,7 +935,6 @@ class DebugBridge:
                 if value is None:
                     return False
                 inputs[inp.id] = value
-            root = frame.project_root
             variables = LaunchVariables(
                 workspace_folder=str(root) if root is not None else None,
                 file=str(file) if file is not None else None,
@@ -884,15 +950,19 @@ class DebugBridge:
                     return False
         if no_debug:
             config = dataclasses.replace(config, extra={**config.extra, "noDebug": True})
-        root = frame.project_root
         self.sconfig = config
+        self._restarting = False  # (a Docker restart starts its session here)
+        self._spd, self._sroot = self._state_for(root), root
         if self._start_waiter is None:  # a plugin's configuration is not "the last used"
-            self.state.last_config = config.name
+            self._spd.last_config = config.name
         from untitled3000.services.dap import settings_from
 
         m = self.manager
         m.configure(settings=settings_from(self.app.settings.get), root=root, project_python=python)
         self._flush_send()
+        if self._spd is not self.state:  # a Docker restart of a project not shown
+            self._sync_store(m, self._spd.store)
+            self._resync = True  # back to the shown project's breakpoints at the end
         self._reset_session(config.name)
         self._starting = True
         self.panes.console.begin(f"{config.name}" + (" (without debugging)" if no_debug else ""))
@@ -911,6 +981,7 @@ class DebugBridge:
                 variables,
                 ready=lambda cfg: self._start_session(cfg, launch_vars),
                 failed=self._start_failed,
+                root=root,
             )
             return True
         self._start_session(config, variables)
@@ -1028,11 +1099,12 @@ class DebugBridge:
             return  # the manager reports the configuration's problem
         if not isinstance(mappings, list):
             return
-        files = [p for p, bps in self.store.snapshot().items() if any(b.enabled for b in bps)]
+        snapshot = self.session_store.snapshot()
+        files = [p for p, bps in snapshot.items() if any(b.enabled for b in bps)]
         bad = unmapped_files(files, mappings)
         if not bad:
             return
-        root = self.frame.project_root
+        root = self._sroot
         for path in bad:
             self.panes.console.error(f"{_shown_path(path, root)}: {NOT_MOUNTED}\n")
         n = len(bad)
@@ -1057,6 +1129,9 @@ class DebugBridge:
         self.exec_mark = self.frame_mark = None
         self._gen += 1
         self._open = True
+        # container sources of an earlier session may be stale (other image, other code)
+        self._ref_views.clear()
+        self._library_notes.clear()
 
     def _open_panes(self) -> None:
         if not self.setting("open_panes_on_start", True):
@@ -1153,7 +1228,16 @@ class DebugBridge:
         name = self.sname
         self.panes.console.info(f"Restarting {name}…\n")
         self._flush_send()
-        self._control("restart", lambda m: m.restart())
+        self._restarting = True  # the old session's end keeps the project binding
+
+        def failed(exc: BaseException) -> None:
+            if self._restarting:
+                self._restarting = False
+                if not self._open:  # the old session ended, no new one: let go now
+                    self._unbind_session()
+            self.frame.show_error(f"Debug restart: {start_error_text(exc)}")
+
+        _when_done(self.app.dispatcher, self.manager.restart(), lambda _sid: None, failed)
 
     def run_to_line(self, view: EditorView, line: int | None = None) -> None:
         """Continue until ``line`` (a temporary breakpoint, removed at the next stop)."""
@@ -1164,16 +1248,27 @@ class DebugBridge:
         if where is None:
             return
         path, line = where
-        if self.store.at(path, line) is None:
-            bp = self.store.add(path, line)
-            self._temp_bp = bp.id
+        store = self.store
+        if store.at(path, line) is None:
+            bp = store.add(path, line)
+            self._temp_bp = (store, bp.id)
             self._bp_changed(path)
         self.continue_()
 
     def _drop_temp_breakpoint(self) -> None:
-        bp_id, self._temp_bp = self._temp_bp, None
-        if bp_id is not None:
-            self.remove_breakpoint(bp_id)
+        """Remove the run-to-cursor breakpoint from the store it was added to (ids start at
+        1 in every project: the shown project may have another breakpoint with that id)."""
+        temp, self._temp_bp = self._temp_bp, None
+        if temp is None:
+            return
+        store, bp_id = temp
+        bp = store.remove(bp_id)
+        if bp is None:
+            return
+        if store is self.store:
+            self._bp_changed(bp.path)
+        elif self._manager is not None:
+            self._manager.set_breakpoints(bp.path, store.for_path(bp.path))
 
     # == events ==============================================================================
     def _on_event(self, ev: Any) -> None:
@@ -1201,11 +1296,13 @@ class DebugBridge:
                 case E.CapabilitiesEvent():
                     self._on_capabilities(ev)
                 case E.BreakpointStatusEvent():
-                    changed = self.store.apply_status(ev.statuses)
-                    for p in {b.path for b in changed}:
-                        self.repaint_path(p)
-                    if changed:
-                        self.panes.breakpoints_changed()
+                    store = self.session_store
+                    changed = store.apply_status(ev.statuses)
+                    if store is self.store:
+                        for p in {b.path for b in changed}:
+                            self.repaint_path(p)
+                        if changed:
+                            self.panes.breakpoints_changed()
                 case E.StoppedEvent():
                     self._on_stopped(ev)
                 case E.ContinuedEvent():
@@ -1229,6 +1326,7 @@ class DebugBridge:
     def _on_state(self, ev: Any) -> None:
         if ev.state == "initializing":
             if not self._open:  # a session the UI did not start itself (restart)
+                self._restarting = False
                 self._reset_session(ev.name or self.sname)
                 self.panes.console.begin(self.sname)
             self.sid = ev.session_id
@@ -1276,14 +1374,17 @@ class DebugBridge:
         self.current_frame = None
         self.threads = []
         self.frames = {}
-        self.store.clear_status()
+        self.session_store.clear_status()
+        if not self._restarting:  # a restart's new session belongs to the same project
+            self._unbind_session()
         self._release_dwell()
         self._hide_hover()
         self.repaint_all()
         self.panes.refresh_all()
         self._update_status()
-        # a run that failed keeps the console up to show why
-        self._hide_panes(keep_console=self.exit_code not in (None, 0))
+        # a run that failed keeps the console up to show why; a restart keeps them all
+        if not self._restarting:
+            self._hide_panes(keep_console=self.exit_code not in (None, 0))
         docker = self.docker_debug
         if docker is not None:
             docker.session_ended(self.sname)
@@ -1291,10 +1392,23 @@ class DebugBridge:
         if after is not None:
             wx.CallAfter(after)
 
+    def _unbind_session(self) -> None:
+        """The session ended: the manager follows the shown project again."""
+        self._spd = None
+        self._sroot = None
+        if self._resync:
+            self._resync = False
+            m = self._manager
+            if m is not None:
+                m.configure(root=self.frame.project_root)
+                self._sync_all()
+
     def _on_capabilities(self, ev: Any) -> None:
         self.capabilities = dict(ev.capabilities)
         self.exc_filters = tuple(ev.exception_filters)
-        self.state.filters = [(f.filter, f.label, f.default) for f in self.exc_filters]
+        (self._spd or self.state).filters = [
+            (f.filter, f.label, f.default) for f in self.exc_filters
+        ]
         self.panes.breakpoints_changed()
 
     def _on_running(self) -> None:
@@ -1440,7 +1554,27 @@ class DebugBridge:
     def _reveal(self, path: str, line: int) -> None:
         from untitled3000.core.textpos import Pos
 
+        if not openable_from_remote(path, self._local_roots()):
+            # the adapter (maybe in a container the user does not control) named a file on
+            # another computer: opening it would connect there with the user's credentials
+            self.panes.console.error(f"{path}: not opened (a network path from the debugger)\n")
+            return
         self.frame.open_at(path, Pos(line, 0), focus=True)
+
+    def _local_roots(self) -> list[str]:
+        """Folders the session's files may come from: the project and the configuration's
+        ``cwd`` and ``pathMappings`` local roots (a project on a network share)."""
+        roots = [str(r) for r in (self._sroot, self.frame.project_root) if r is not None]
+        cfg = self.sconfig
+        if cfg is not None:
+            if cfg.cwd:
+                roots.append(cfg.cwd)
+            maps = cfg.extra.get("pathMappings")
+            for mp in maps if isinstance(maps, list) else ():
+                local = mp.get("localRoot") if isinstance(mp, dict) else None
+                if isinstance(local, str) and local and "${" not in local:
+                    roots.append(local)
+        return roots
 
     def _reveal_frame(self, frame: StackFrame) -> None:
         """Show a frame's line: its file; for a source the adapter holds (``sourceReference``
@@ -1718,11 +1852,14 @@ class DebugBridge:
         )
 
     def expression_at(self, view: EditorView, pos: int) -> tuple[str, int] | None:
-        """The selection under ``pos``, else the dotted name there → (text, byte offset)."""
+        """The selection under ``pos``, else the dotted name there → (text, byte offset).
+        A selection counts only when it is a name with attributes / simple indexes
+        (:func:`~.model.hoverable_selection`): a hover never evaluates a call."""
         for a, c in view.selections():
             lo, hi = min(a, c), max(a, c)
             if lo <= pos < hi and view.LineFromPosition(lo) == view.LineFromPosition(hi):
-                return view.GetTextRange(lo, hi).strip(), lo
+                text = view.GetTextRange(lo, hi).strip()
+                return (text, lo) if hoverable_selection(text) else None
         line = view.LineFromPosition(pos)
         start = view.PositionFromLine(line)
         text = view.GetLine(line).rstrip("\r\n")

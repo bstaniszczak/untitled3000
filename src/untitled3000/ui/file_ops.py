@@ -174,6 +174,8 @@ class FileOps:
                 w.closed_paths[:] = [fileops.remap_path(p, old, new) or p for p in w.closed_paths]
                 w.lazy.remap(old, new)  # restored tabs not shown yet
             self._reindex_renamed(old, new, is_dir)
+            for w in self._windows():  # breakpoints of files without an open tab, too
+                w.debug.files_renamed(old, new)
             if sb:
                 sb.finish_edit()
             for tree in self._sidebars():
@@ -303,6 +305,8 @@ class FileOps:
     def _deleted(self, path: Path, is_dir: bool) -> None:
         for tree in self._sidebars():
             tree.remove_path(path)
+        for w in self._windows():
+            w.debug.files_deleted(path)
         for w in self._windows():
             w.lazy.drop_under(path)  # restored tabs not shown yet: nothing to keep
         for idx in self.frame.app.indexes.values():

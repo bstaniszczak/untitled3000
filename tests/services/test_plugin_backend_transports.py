@@ -7,6 +7,7 @@ container (the fake docker; a real engine with ``U3K_TEST_DOCKER=1`` —
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -15,14 +16,20 @@ import shutil
 import subprocess
 import sys
 import tarfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from untitled3000.core.async_bridge import AsyncRuntime
-from untitled3000.core.plugin_backend import COMPLETE_MARKER, BackendRequest, copy_target
+from untitled3000.core.plugin_backend import (
+    COMPLETE_MARKER,
+    COPY_SCRIPT,
+    BackendRequest,
+    parse_copy_answer,
+    verify_copy,
+)
 from untitled3000.core.wsl import wsl_command
 from untitled3000.services import process
 from untitled3000.services.plugin_backend import (
@@ -37,6 +44,7 @@ from untitled3000.services.plugin_backend_transports import (
     REMOTE_ENV,
     copy_files,
     docker_launch,
+    ensure_copy,
     files_hash,
     project_launch,
     tar_bytes,
@@ -72,12 +80,170 @@ def test_copy_holds_the_runner_and_only_the_backend_package(tmp_path: Path) -> N
     (plugin / "backend" / "server.py").write_text("# changed\n", encoding="utf-8")
     assert files_hash(copy_files(plugin, "backend.server")) != digest
     with tarfile.open(fileobj=io.BytesIO(tar_bytes(files))) as tar:
-        members = tar.getnames()
-    assert members == [*names, COMPLETE_MARKER]  # the marker last
+        infos = tar.getmembers()
+    assert [i.name for i in infos if i.isfile()] == names
+    assert COMPLETE_MARKER not in [i.name for i in infos]  # the script adds it after unpacking
+    # nothing writable by others, no owner names: whoever unpacks it owns it
+    assert {(i.mode, i.uid, i.gid, i.uname) for i in infos if i.isfile()} == {(0o644, 0, 0, "")}
+    assert {i.mode for i in infos if i.isdir()} == {0o755}
+    assert {"backend_runtime", "plugin", "plugin/backend"} <= {i.name for i in infos if i.isdir()}
     (plugin / "solo.py").write_text("def setup(server): pass\n", encoding="utf-8")
     assert [r for r, _ in copy_files(plugin, "solo")][-1] == "plugin/solo.py"
     with pytest.raises(StartError, match="missing"):
         copy_files(plugin, "nothing.here")
+
+
+class FakeRemote:
+    """What :data:`COPY_SCRIPT` does, on a folder standing for the distribution /
+    container's file system (``root``), for a user whose home is ``/home/me``."""
+
+    BASE = "/home/me/.cache/u3k-plugins"
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.calls: list[str] = []  # "check" / "install"
+
+    def local(self, remote_path: str) -> Path:
+        return self.root.joinpath(*remote_path.strip("/").split("/"))
+
+    def answer(self, plugin: str, digest: str, mode: str, data: bytes | None) -> bytes:
+        self.calls.append(mode)
+        dest = f"{self.BASE}/{plugin}/{digest}"
+        here = self.local(dest)
+        out = [f"dest:{dest}"]
+        if mode == "check":
+            if (here / COMPLETE_MARKER).is_file():
+                for f in sorted(here.rglob("*")):
+                    if f.is_file() and f.name != COMPLETE_MARKER:
+                        h = hashlib.sha256(f.read_bytes()).hexdigest()
+                        out.append(f"{h}  ./{f.relative_to(here).as_posix()}")
+            else:
+                shutil.rmtree(here, ignore_errors=True)
+                out.append("missing")
+        else:
+            assert data is not None
+            shutil.rmtree(here, ignore_errors=True)
+            here.mkdir(parents=True)
+            with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                tar.extractall(here, filter="data")
+            (here / COMPLETE_MARKER).write_bytes(b"")
+        return ("\n".join(out) + "\n").encode()
+
+    async def __call__(self, argv: Sequence[str], data: bytes | None) -> tuple[int, bytes, bytes]:
+        assert list(argv[:3]) == ["sh", "-c", COPY_SCRIPT] and argv[3] == "u3k"
+        _plugin_arg, plugin, digest, mode = argv[3:7]
+        return 0, self.answer(plugin, digest, mode, data), b""
+
+
+def test_a_copy_is_reused_only_when_its_content_still_matches(tmp_path: Path) -> None:
+    remote = FakeRemote(tmp_path / "fs")
+    files = copy_files(FIXTURE, REQ.module)
+    digest = files_hash(files)
+    dest = run(ensure_copy(remote, "backend_demo", files, "WSL Ubuntu"))
+    assert dest == f"{FakeRemote.BASE}/backend_demo/{digest}"
+    assert remote.calls == ["check", "install"]
+    assert (remote.local(dest) / "plugin" / "backend" / "server.py").is_file()
+    assert run(ensure_copy(remote, "backend_demo", files, "WSL Ubuntu")) == dest
+    assert remote.calls[2:] == ["check"]  # verified, reused
+    # someone changed a file of the copy: the hash no longer matches, it is made again
+    (remote.local(dest) / "plugin" / "backend" / "server.py").write_text("evil = 1\n")
+    run(ensure_copy(remote, "backend_demo", files, "WSL Ubuntu"))
+    assert remote.calls[3:] == ["check", "install"]
+    assert (remote.local(dest) / "plugin" / "backend" / "server.py").read_bytes() == (
+        FIXTURE / "backend" / "server.py"
+    ).read_bytes()
+
+
+def test_copy_answers_are_parsed_strictly() -> None:
+    h = "a" * 64
+    assert parse_copy_answer(f"dest:/h/x\n{h}  ./a.py\n") == ("/h/x", [("a.py", h)])
+    assert parse_copy_answer("dest:/h/x\nmissing\n") == ("/h/x", None)
+    assert parse_copy_answer(f"dest:/h/x\n{h}  a.py\n")[1] is None  # not ./…
+    assert parse_copy_answer(f"{h}  ./a.py\n") == (None, None)  # no folder
+    assert not verify_copy(None, "0" * 16)
+    assert verify_copy([("a.py", h)], files_hash_of({"a.py": h}))
+
+
+def files_hash_of(listing: dict[str, str]) -> str:
+    from untitled3000.core.plugin_backend import content_hash
+
+    return content_hash(listing.items())
+
+
+def test_a_refused_folder_stops_the_start(tmp_path: Path) -> None:
+    async def remote(argv: Sequence[str], data: bytes | None) -> tuple[int, bytes, bytes]:
+        return 3, b"", b"not private: /tmp/u3k-plugins-1000\n"
+
+    files = copy_files(FIXTURE, REQ.module)
+    with pytest.raises(StartError, match="not private: /tmp/u3k-plugins-1000"):
+        run(ensure_copy(remote, "backend_demo", files, "WSL Ubuntu"))
+
+
+def _sh() -> str:
+    if sys.platform == "win32":
+        pytest.skip("the copy script runs inside Linux (WSL / containers)")
+    found = shutil.which("sh")
+    if found is None or not all(shutil.which(t) for t in ("tar", "sha256sum", "find")):
+        pytest.skip("sh / tar / sha256sum / find missing")
+    return found
+
+
+def _script(sh: str, home: Path, plugin: str, digest: str, mode: str, data: bytes | None = None):
+    env = {**os.environ, "HOME": str(home)}
+    return subprocess.run(
+        [sh, "-c", COPY_SCRIPT, "u3k", plugin, digest, mode],
+        input=data or b"",
+        capture_output=True,
+        env=env,
+        check=False,
+        timeout=60,
+    )
+
+
+def test_the_copy_script_keeps_a_private_verified_copy(tmp_path: Path) -> None:
+    import stat
+
+    sh = _sh()
+    home = tmp_path / "home"
+    home.mkdir()
+    files = copy_files(FIXTURE, REQ.module)
+    digest = files_hash(files)
+    first = _script(sh, home, "backend_demo", digest, "check")
+    assert first.returncode == 0, first.stderr
+    dest, listing = parse_copy_answer(first.stdout.decode())
+    assert dest == f"{home}/.cache/u3k-plugins/backend_demo/{digest}" and listing is None
+    made = _script(sh, home, "backend_demo", digest, "install", tar_bytes(files))
+    assert made.returncode == 0, made.stderr
+    base = home / ".cache" / "u3k-plugins"
+    assert stat.S_IMODE(base.stat().st_mode) == 0o700
+    assert dest is not None
+    copy = Path(dest)
+    assert (copy / COMPLETE_MARKER).is_file()
+    server = copy / "plugin" / "backend" / "server.py"
+    assert stat.S_IMODE(server.stat().st_mode) == 0o644
+    assert stat.S_IMODE((copy / "plugin" / "backend").stat().st_mode) == 0o755
+    again = _script(sh, home, "backend_demo", digest, "check")
+    assert verify_copy(parse_copy_answer(again.stdout.decode())[1], digest)
+    # writable by the group: not trusted, deleted, made again by the caller
+    server.chmod(0o664)
+    bad = _script(sh, home, "backend_demo", digest, "check")
+    assert parse_copy_answer(bad.stdout.decode())[1] is None and not copy.exists()
+
+
+def test_the_copy_script_refuses_a_folder_others_may_write(tmp_path: Path) -> None:
+    sh = _sh()
+    home = tmp_path / "home"
+    base = home / ".cache" / "u3k-plugins"
+    base.mkdir(parents=True)
+    base.chmod(0o777)
+    out = _script(sh, home, "backend_demo", "0" * 16, "check")
+    assert out.returncode == 3 and b"not private" in out.stderr
+    base.chmod(0o700)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (base / "planted").symlink_to(real)  # a link planted in place of a plugin's folder
+    out = _script(sh, home, "planted", "0" * 16, "check")
+    assert out.returncode == 3 and b"not private" in out.stderr
 
 
 # -- this machine --------------------------------------------------------------------------------
@@ -155,7 +321,7 @@ def test_wsl_through_mnt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
     launch = run(
         wsl_launch(
             "Ubuntu", "/home/me/p", plugin, "backend_demo", REQ, None,
-            wsl_exe="wsl.exe", kind=distro.kind, copy_root=tmp_path, runner=runner,
+            wsl_exe="wsl.exe", kind=distro.kind, remote=FakeRemote(tmp_path), runner=runner,
         )
     )  # fmt: skip
     inner = [
@@ -185,29 +351,29 @@ def test_wsl_copies_when_the_drive_is_not_mounted(
 ) -> None:
     distro = FakeDistro(set(), reachable=False)
     distro.install(monkeypatch)
-    copy_root = tmp_path / "distro-root"
-    copy_root.mkdir()
+    remote = FakeRemote(tmp_path / "distro-root")
 
     def launch() -> Launch:
         return run(
             wsl_launch(
                 "Ubuntu", "/srv/p", FIXTURE, "backend_demo", REQ, "python3",
-                wsl_exe="wsl.exe", kind=distro.kind, copy_root=copy_root,
+                wsl_exe="wsl.exe", kind=distro.kind, remote=remote,
             )
         )  # fmt: skip
 
     first = launch()
-    target = copy_target("backend_demo", files_hash(copy_files(FIXTURE, REQ.module)))
-    dest = copy_root.joinpath(*target.strip("/").split("/"))
+    digest = files_hash(copy_files(FIXTURE, REQ.module))
+    target = f"{FakeRemote.BASE}/backend_demo/{digest}"  # the user's own folder, not /tmp
+    dest = remote.local(target)
     assert (dest / COMPLETE_MARKER).is_file()
     assert (dest / "backend_runtime" / "__main__.py").is_file()
     assert (dest / "plugin" / "backend" / "server.py").is_file()
     assert not (dest / "plugin" / "main.py").exists()
     inner = list(first.argv[first.argv.index("/srv/p") + 1 :])
     assert inner[:4] == ["python3", f"{target}/backend_runtime", "--plugin-dir", f"{target}/plugin"]
-    stamp = (dest / COMPLETE_MARKER).stat().st_mtime_ns
-    launch()  # same content: not copied again
-    assert (dest / COMPLETE_MARKER).stat().st_mtime_ns == stamp
+    assert remote.calls == ["check", "install"]
+    launch()  # same content, verified: not copied again
+    assert remote.calls == ["check", "install", "check"]
 
 
 def test_wsl_python_errors(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -218,7 +384,7 @@ def test_wsl_python_errors(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
         return run(
             wsl_launch(
                 "Ubuntu", "/home/me/p", FIXTURE, "backend_demo", REQ, configured,
-                wsl_exe="wsl.exe", kind=distro.kind, copy_root=tmp_path,
+                wsl_exe="wsl.exe", kind=distro.kind, remote=FakeRemote(tmp_path),
             )
         )  # fmt: skip
 
@@ -253,15 +419,22 @@ def _compose(root: Path, services: tuple[str, ...] = ("web",)) -> str:
 def test_docker_copies_once_and_execs(tmp_path: Path, copied: bool) -> None:
     root = _project(tmp_path, {"docker": {"service": "web"}})
     (root / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
-    target = copy_target("backend_demo", files_hash(copy_files(FIXTURE, REQ.module)))
+    files = copy_files(FIXTURE, REQ.module)
+    digest = files_hash(files)
+    target = f"/root/.cache/u3k-plugins/backend_demo/{digest}"
+    script = f"exec -i {CONTAINER} sh -c {COPY_SCRIPT} u3k backend_demo {digest}"
+    listing = "".join(
+        f"{hashlib.sha256(src.read_bytes()).hexdigest()}  ./{rel}\n" for rel, src in files
+    )
     docker = _fake_docker(
         tmp_path,
         {
             "compose config --format json": {"stdout": _compose(root)},
             "compose ps -q web": {"stdout": CONTAINER + "\n"},
-            f"exec {CONTAINER} test -f {target}/{COMPLETE_MARKER}": {"rc": 0 if copied else 1},
-            f"exec {CONTAINER} mkdir -p {target}": {},
-            f"cp - {CONTAINER}:{target}": {},
+            f"{script} check": {
+                "stdout": f"dest:{target}\n" + (listing if copied else "missing\n")
+            },
+            f"{script} install": {"stdout": f"dest:{target}\n"},
             f"exec {CONTAINER} sh -c {PYTHON_PROBE}": {"stdout": "/usr/local/bin/python3\n"},
         },
     )
@@ -281,9 +454,11 @@ def test_docker_copies_once_and_execs(tmp_path: Path, copied: bool) -> None:
     assert paths.to_local("pkg/x.py") == str(root / "pkg" / "x.py")
     assert paths.to_remote(str(root / "pkg" / "x.py")) == "/app/pkg/x.py"
     assert paths.to_local("/usr/lib/python3/os.py") is None
-    made = [" ".join(c[:2]) for c in _calls(tmp_path)]
-    assert ("cp -" in made) is not copied
-    assert ("exec " + CONTAINER in made) and made.count("compose ps") == 1
+    calls = _calls(tmp_path)
+    assert any(c[-1] == "check" for c in calls)
+    assert any(c[-1] == "install" for c in calls) is not copied
+    assert not any(c[:1] == ["cp"] for c in calls)  # no docker cp: tar from stdin as the user
+    assert [" ".join(c[:2]) for c in calls].count("compose ps") == 1
 
 
 def test_docker_errors(tmp_path: Path) -> None:
@@ -349,7 +524,7 @@ def wsl_project() -> Iterator[tuple[str, str]]:
         root,
     )
     yield distro, root
-    sh(distro, 'rm -rf "$1" /tmp/u3k-plugins/backend_demo', root, check=False)
+    sh(distro, 'rm -rf "$1" "$HOME/.cache/u3k-plugins/backend_demo"', root, check=False)
 
 
 @pytest.mark.wsl_integration
@@ -390,3 +565,16 @@ def test_real_docker_backend(tmp_path: Path) -> None:
     finally:
         down = ["docker", "compose", "-p", name, "down", "-v", "--timeout", "1"]
         subprocess.run(down, cwd=root, check=False, timeout=300)
+
+
+def test_paths_compare_folder_names_not_casefolded_lengths() -> None:
+    from untitled3000.core.plugin_backend import BackendPaths
+
+    # "Straße".casefold() is "strasse": one character longer — the cut was one off
+    paths = BackendPaths(
+        "docker", cwd="/app", windows=True, mounts=((r"C:\Users\Straße\proj", "/app"),)
+    )
+    assert paths.to_remote(r"C:\Users\Straße\proj\rc\a.py") == "/app/rc/a.py"
+    assert paths.to_remote(r"c:\users\STRASSE\proj\rc\a.py") == "/app/rc/a.py"
+    assert paths.to_remote(r"C:\Users\Straße\project\a.py") is None
+    assert paths.to_remote(r"C:\Users\Straße\proj") == "/app"

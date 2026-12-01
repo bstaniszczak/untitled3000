@@ -63,8 +63,11 @@ Disable*, *Remove*, and *Run to Line* while paused.
 | green arrow + green line | the stack frame you selected in the Call Stack |
 
 Breakpoints stay on their text while you edit (lines inserted or deleted above move them;
-while debugging, the moved breakpoints are sent to the program again). They are kept per
-project and come back when you reopen it.
+while debugging, the moved breakpoints are sent to the program again), move with a file or
+folder you rename in the file tree and go away when you delete it. They are kept per
+project and come back when you reopen it. A debug session stays with the project it was
+started in: switching the window to another project while it runs leaves the session's
+breakpoints, Restart and Run to Cursor working on the first project.
 
 In the **Edit Breakpoint** dialog (**Shift+F9**, or right click):
 
@@ -106,8 +109,10 @@ The status bar shows the session (`‖ Python: Current File · stopped (breakpoi
 to show the Call Stack.
 
 **Hover**: while the program is paused, rest the mouse on a name (`total`, `self.items`) or
-on a selection to see its value. With a language server the value is shown first and the
-server's information below it (setting `debug.hover`).
+on a selection to see its value. A selection is evaluated only when it is a name with
+attributes and simple indexes (`rows[0].name`, `d["key"]`): hovering never runs a call such
+as `items.pop()` — type it in the Debug Console when you mean it. With a language server
+the value is shown first and the server's information below it (setting `debug.hover`).
 
 When the program stops on an exception, its type and message are printed in the Debug
 Console and shown in the status bar. The window comes to the front when the program pauses

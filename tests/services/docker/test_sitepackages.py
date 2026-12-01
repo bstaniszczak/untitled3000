@@ -190,3 +190,12 @@ def test_wsl_projects_run_docker_inside_the_distribution(tmp_path: Path) -> None
     # the cache is on the editor's side (Windows) and the same for every UNC spelling
     if IS_WINDOWS:
         assert cache.project_dir(root) == cache.project_dir(r"\\wsl$\Ubuntu-22.04\home\me\shop")
+
+
+def test_discover_refuses_an_option_as_service() -> None:
+    from untitled3000.services.docker import DockerCli
+    from untitled3000.services.docker.sitepackages import discover
+
+    cli = DockerCli(Path("."), docker=["definitely-not-run"])
+    with pytest.raises(PackagesError, match="not a compose service name"):
+        asyncio.run(discover(cli, "--privileged", [], running=True))

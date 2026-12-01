@@ -148,6 +148,40 @@ async def _merged(*streams: asyncio.StreamReader) -> AsyncIterator[list[bytes]]:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+# compose's global options that take a value (``-f x.yml``): skipped to find the command
+_COMPOSE_VALUE_OPTIONS = frozenset(
+    {
+        "-f",
+        "--file",
+        "-p",
+        "--project-name",
+        "--project-directory",
+        "--env-file",
+        "--profile",
+        "--ansi",
+        "--progress",
+        "--parallel",
+    }
+)
+
+
+def command_label(args: Sequence[str]) -> str:
+    """``docker compose up`` for ``["compose", "-f", "x.yml", "-p", "p", "up", "-d"]``, else
+    ``docker`` + the first two arguments: the command that failed, without its options (an error
+    used to read "docker compose -f failed")."""
+    if not args:
+        return "docker"
+    if args[0] != "compose":
+        return "docker " + " ".join(args[:2])
+    i = 1
+    while i < len(args):
+        a = args[i]
+        if not a.startswith("-"):
+            return f"docker compose {a}"
+        i += 2 if a in _COMPOSE_VALUE_OPTIONS else 1
+    return "docker compose"
+
+
 def _first_line(text: str) -> str:
     for line in text.splitlines():
         line = line.strip()
@@ -241,14 +275,14 @@ class DockerCli:
         try:
             out = await process.run(argv, cwd=cwd, env=self._env(), input=input, timeout=timeout)
         except TimeoutError:
-            raise DockerError(f"docker {' '.join(args[:2])} timed out") from None
+            raise DockerError(f"{command_label(args)} timed out") from None
         except OSError as e:
             raise DockerError(f"docker could not start: {e}") from None
         if check and out.returncode != 0:
             err = out.stderr.decode("utf-8", "replace")
             reason = _first_line(err) or _first_line(out.stdout.decode("utf-8", "replace"))
             raise DockerError(
-                f"docker {' '.join(args[:2])} failed: {reason or f'exit code {out.returncode}'}",
+                f"{command_label(args)} failed: {reason or f'exit code {out.returncode}'}",
                 returncode=out.returncode,
                 stderr=err,
             )
@@ -288,7 +322,7 @@ class DockerCli:
         except OSError as e:
             raise DockerError(f"docker could not start: {e}") from None
         if check and rc != 0:
-            raise DockerError(f"docker {' '.join(args[:2])} failed: exit code {rc}", returncode=rc)
+            raise DockerError(f"{command_label(args)} failed: exit code {rc}", returncode=rc)
 
     async def stream_bytes(
         self, args: Sequence[str], *, chunk_size: int = 1 << 16
@@ -318,9 +352,7 @@ class DockerCli:
             raise DockerError(f"docker could not start: {e}") from None
         if rc != 0:
             reason = _first_line(err) or f"exit code {rc}"
-            raise DockerError(
-                f"docker {' '.join(args[:2])} failed: {reason}", returncode=rc, stderr=err
-            )
+            raise DockerError(f"{command_label(args)} failed: {reason}", returncode=rc, stderr=err)
 
     # -- queries ---------------------------------------------------------------------------
     async def detect(self) -> DockerInfo:

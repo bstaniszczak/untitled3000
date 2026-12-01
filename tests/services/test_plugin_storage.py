@@ -127,3 +127,37 @@ def test_storages_share_stores_and_remove_a_plugin(tmp_path: Path) -> None:
     a.set("x", 2)  # a removed store writes nothing any more
     assert not storages.global_file("demo").exists()
     assert storages.global_store("demo") is not a
+
+
+def test_a_lone_surrogate_does_not_empty_the_store(tmp_path: Path) -> None:
+    file = tmp_path / "p.json"
+    store = PluginStore(file)
+    store.set("odd", "x\ud800y")  # a lone surrogate (e.g. from a broken file name)
+    store.set("keep", [1, 2])
+    store.flush()
+    again = PluginStore(file)
+    assert again.get("keep") == [1, 2] and again.get("odd") == "x\ud800y"
+    assert not list(tmp_path.glob("*.bak"))  # read fine, not set aside as corrupt
+
+
+def test_a_failed_write_is_not_taken_for_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.services import plugin_storage
+
+    real = plugin_storage.atomic_write_bytes
+    fail = [True]
+
+    def flaky(path: Path, data: bytes) -> None:
+        if fail[0]:
+            raise OSError(28, "No space left on device")
+        real(path, data)
+
+    monkeypatch.setattr(plugin_storage, "atomic_write_bytes", flaky)
+    file = tmp_path / "p.json"
+    store = PluginStore(file)
+    store.set("a", 1)
+    assert not file.exists() and "No space left" in store.error
+    fail[0] = False
+    store.flush()  # the editor exits (or the next change): written again
+    assert _items(file) == {"a": 1} and store.error == ""

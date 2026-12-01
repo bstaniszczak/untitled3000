@@ -189,7 +189,54 @@ def test_probe(board: FakeBoard) -> None:
     assert info.platform == "rp2" and info.port_name == "rp2"
     assert info.machine == "Raspberry Pi Pico with RP2040"
     assert info.has_hashlib
+    assert info.unique_id == "deadbeef0001"  # machine.unique_id()
     assert info.summary == "MicroPython 1.24.0 — Raspberry Pi Pico with RP2040"
     with FakeBoard(has_hashlib=False, platform="pyboard", machine="PYBv1.1 with STM32F405RG") as b:
         info = ops.probe(_repl(b))
         assert not info.has_hashlib and info.port_name == "stm32"
+    with FakeBoard(unique_id=b"\x01\x02") as b:
+        assert ops.probe(_repl(b)).unique_id == "0102"
+
+
+class _Chatty:
+    """A board whose program keeps printing and ignores Ctrl+C (review D-13)."""
+
+    def __init__(self) -> None:
+        self.sent = 0
+
+    def read_some(self, timeout: float) -> bytes:
+        time.sleep(0.001)
+        self.sent += 16384
+        return b"still printing...\r\n" * 862  # ~16 KiB
+
+    def write(self, data: bytes) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_board_that_keeps_printing_does_not_hang_enter() -> None:
+    link = _Chatty()
+    r = RawRepl(link)
+    t = time.monotonic()
+    with pytest.raises(DeviceTimeout, match="raw REPL"):
+        r.enter(timeout=0.2)
+    took = time.monotonic() - t
+    assert took < 2 * (rawrepl.wait_limit(0.2) + rawrepl.wait_limit(0.4))
+    assert link.sent > rawrepl.MAX_SEARCH_BUFFER  # it really flooded us
+    assert len(r.buf) <= rawrepl.MAX_SEARCH_BUFFER
+
+
+def test_read_until_and_read_exact_have_an_absolute_limit() -> None:
+    r = RawRepl(_Chatty())
+    t = time.monotonic()
+    with pytest.raises(DeviceTimeout, match="kept sending"):
+        r.read_until(b"never", timeout=0.1)
+    assert time.monotonic() - t < 2 * rawrepl.wait_limit(0.1)
+    assert len(r.buf) <= rawrepl.MAX_SEARCH_BUFFER
+
+
+def test_wait_limit() -> None:
+    assert rawrepl.wait_limit(0.2) == pytest.approx(2.2)
+    assert rawrepl.wait_limit(10.0) == pytest.approx(30.0)

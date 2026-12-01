@@ -81,6 +81,7 @@ class DeviceInfo:
     uname_version: str = ""  # os.uname().version ("v1.24.0 on 2024-10-25 (GNU 13.2.1) MinSizeRel")
     has_hashlib: bool = False  # hashlib.sha256 available (sync compares hashes)
     mpy: int | None = None  # sys.implementation._mpy
+    unique_id: str = ""  # machine.unique_id() in hex ("" when the port has none)
 
     @property
     def version_str(self) -> str:

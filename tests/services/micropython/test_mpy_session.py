@@ -405,15 +405,20 @@ def test_cancel_upload_keeps_board_usable(board: FakeBoard) -> None:
     async def main() -> None:
         s = make_session(board)
         await s.connect()
+        board.fs.put("/big.bin", b"old")
         task = asyncio.create_task(s.write_file("/big.bin", b"x" * 400_000))
         await asyncio.sleep(0.1)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        # the next operation queues behind the clean-up (interrupt, close the file)
+        # the next operation queues behind the clean-up (interrupt, close and remove the
+        # partial copy): the old file is untouched (it used to be cut to the part sent)
         assert [e.name for e in await s.listdir("/")] == ["lib", "big.bin", "main.py"]
-        size = len(board.fs.get("/big.bin") or b"")
-        assert 0 < size < 400_000  # stopped part-way, file closed
+        assert board.fs.get("/big.bin") == b"old"
+        # a complete upload replaces it
+        await s.write_file("/big.bin", b"new" * 1000)
+        assert board.fs.get("/big.bin") == b"new" * 1000
+        assert [e.name for e in await s.listdir("/")] == ["lib", "big.bin", "main.py"]
         await s.disconnect()
 
     run(main())
@@ -661,3 +666,78 @@ def test_old_firmware_session(tmp_path: Path) -> None:
             await s.disconnect()
 
         run(main())
+
+
+class _BreaksWhileRecovering:
+    """A link that dies when the session interrupts the board after a timed-out operation
+    (the first Ctrl+C after our slow code went out)."""
+
+    def __init__(self, inner: object) -> None:
+        self.inner = inner
+        self.code_sent = False
+        self.broken = False
+
+    def read_some(self, timeout: float) -> bytes:
+        if self.broken:
+            raise OSError("device unplugged")
+        return self.inner.read_some(timeout)  # type: ignore[attr-defined]
+
+    def write(self, data: bytes) -> object:
+        if self.broken or (self.code_sent and data.startswith(b"\x03")):
+            self.broken = True
+            raise OSError("device unplugged")
+        if b"time.sleep(5)" in data:
+            self.code_sent = True
+        return self.inner.write(data)  # type: ignore[attr-defined]
+
+    def close(self) -> None:
+        self.inner.close()  # type: ignore[attr-defined]
+
+
+def test_link_lost_while_recovering_fails_the_operation(board: FakeBoard) -> None:
+    """Review D-13: the link dropping inside _recover() used to leave the operation waiting
+    forever."""
+    rec = Recorder()
+
+    async def main() -> None:
+        s = DeviceSession(
+            "fake:test", sink=rec, link_factory=lambda: _BreaksWhileRecovering(board.open())
+        )
+        await s.connect()
+        with pytest.raises(DeviceDisconnected):
+            await asyncio.wait_for(s.exec("import time\ntime.sleep(5)\n", timeout=0.3), 10)
+        await rec.wait_for(lambda: s.state == "disconnected")
+        assert not s.connected and not s.busy
+        await s.disconnect()
+
+    run(main())
+
+
+def test_overlapping_connects_open_the_port_once(board: FakeBoard) -> None:
+    """Review: a reconnect attempt and a click could both open the port (two device
+    threads); a disconnect during a connect was lost."""
+    rec = Recorder()
+    opened: list[object] = []
+
+    def factory() -> object:
+        time.sleep(0.2)  # a slow port: the second connect arrives meanwhile
+        link = board.open()
+        opened.append(link)
+        return link
+
+    async def main() -> None:
+        s = DeviceSession("fake:test", sink=rec, link_factory=factory)  # type: ignore[arg-type]
+        a, b = await asyncio.gather(s.connect(), s.connect())
+        assert a is not None and a == b
+        assert len(opened) == 1 and s.connected
+        await s.disconnect()
+        assert not s.connected
+        # a disconnect that arrives while the connect is still opening the port wins
+        task = asyncio.create_task(s.connect())
+        await asyncio.sleep(0.05)
+        await s.disconnect()
+        await task
+        assert not s.connected
+        assert len(opened) == 2
+
+    run(main())

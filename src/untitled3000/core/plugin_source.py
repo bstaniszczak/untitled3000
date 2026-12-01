@@ -184,23 +184,30 @@ def is_newer_tag(candidate: str, current: str, prefix: str) -> bool:
 
 
 # -- repositories: labels and links ------------------------------------------------------------
+# ``https://host/path``, ``ssh://git@host/path`` or ``git@host:path``; the path is plain
+# ``owner/repo`` segments (GitLab: nested groups) — no user info, port or ``@`` anywhere, so
+# ``https://github.com:@evil.example/a/b`` (host evil.example) is not taken for GitHub.
 _HOSTED_RE = re.compile(
-    r"^(?:https?://|ssh://git@|git@)(?P<host>github\.com|gitlab\.com)[/:](?P<path>[^?#]+?)"
-    r"(?:\.git)?/?$"
+    r"^(?:(?:https?://|ssh://git@)(?P<host>github\.com|gitlab\.com)/"
+    r"|git@(?P<host2>github\.com|gitlab\.com):)"
+    r"(?P<path>[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)/?$"
 )
 
 
 def hosted_repo(url: str) -> tuple[str, str] | None:
     """``("github.com" | "gitlab.com", "owner/repo")`` for a repository on GitHub / GitLab."""
     m = _HOSTED_RE.match(url.strip())
-    if m is None or "/" not in m.group("path"):
+    if m is None:
         return None
-    return m.group("host"), m.group("path").strip("/")
+    path = m.group("path").removesuffix(".git")
+    if any(seg in ("", ".", "..") for seg in path.split("/")):
+        return None
+    return m.group("host") or m.group("host2"), path
 
 
 def repo_label(url: str) -> str:
-    """A short name of the repository: ``github.com/owner/repo``; other URLs without the
-    scheme and ``.git``."""
+    """A short name of the repository: ``github.com/owner/repo``; other URLs: the real host
+    and the path (no scheme, user info or ``.git``)."""
     hosted = hosted_repo(url)
     if hosted is not None:
         return f"{hosted[0]}/{hosted[1]}"
@@ -209,7 +216,15 @@ def repo_label(url: str) -> str:
         text = text.removeprefix("file://")
         if re.match(r"^/[A-Za-z]:", text):  # file:///D:/x → D:/x
             text = text[1:]
-    text = re.sub(r"^[a-z][a-z0-9+.-]*://", "", text)
+    elif re.match(r"^[a-z][a-z0-9+.-]*://", text):
+        # the real host: user info (``https://github.com:@evil.example/…``) is dropped
+        parts = urllib.parse.urlsplit(text)
+        try:
+            port = parts.port
+        except ValueError:
+            port = None
+        host = parts.hostname or ""
+        text = f"{host}:{port}{parts.path}" if port else f"{host}{parts.path}"
     text = text.rstrip("/")
     return text.removesuffix(".git") or url
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from untitled3000.core.breakpoints import (
     BreakpointStatus,
@@ -155,3 +156,25 @@ def test_json_round_trip_and_tolerance() -> None:
     )
     assert [b.line for b in junk.all()] == [2] and junk.exception_filters == {"uncaught": True}
     assert len(BreakpointStore.from_json(None)) == 0
+
+
+def test_rename_and_remove_under_a_folder(tmp_path: Path) -> None:
+    """Review: renaming / deleting in the file tree moved breakpoints of open tabs only."""
+    src, other = tmp_path / "src", tmp_path / "srcx"
+    st = BreakpointStore()
+    st.add(str(src / "a.py"), 1)
+    st.add(str(src / "pkg" / "b.py"), 2)
+    st.add(str(other / "c.py"), 3)  # a sibling with the same prefix: not inside
+    moved = st.rename_under(str(src), str(tmp_path / "lib"))
+    assert sorted(Path(b).name for _, b in moved) == ["a.py", "b.py"]
+    assert {Path(b.path) for b in st.all()} == {
+        tmp_path / "lib" / "a.py",
+        tmp_path / "lib" / "pkg" / "b.py",
+        other / "c.py",
+    }
+    assert st.rename_under(str(tmp_path / "lib" / "a.py"), str(tmp_path / "lib" / "z.py"))
+    assert Path(st.for_path(str(tmp_path / "lib" / "z.py"))[0].path).name == "z.py"
+    gone = st.remove_under(str(tmp_path / "lib"))
+    assert sorted(Path(p).name for p in gone) == ["b.py", "z.py"]
+    assert [Path(b.path) for b in st.all()] == [other / "c.py"]
+    assert st.remove_under(str(tmp_path / "nothing")) == []

@@ -107,7 +107,9 @@ and board files to delete, each with a checkbox, plus what stays unchanged and w
 only on the board. Files are compared by size and by a SHA-256 the board computes itself, so
 unchanged files are not uploaded again (boards without `hashlib` are compared by size only;
 the plan says so). **Sync** uploads the ticked files with progress (status bar and the
-Device Files pane); Ctrl+C / Stop cancels after the current chunk.
+Device Files pane); Ctrl+C / Stop cancels after the current chunk. A file replaces the one on
+the board only once it arrived completely: a cancelled or broken transfer leaves the old
+`main.py` as it was.
 
 Not copied: files ignored by the project (`exclude`, `.gitignore`) and
 `micropython.sync_exclude` (by default `.venv/`, `.vscode/`, `typings/`, `*.pyc` …). Board
@@ -125,10 +127,11 @@ root asks for the board path.
 first, with sizes; folders are listed when you expand them.
 
 - **Open** (double-click / Enter) = **edit on the board**: the file is downloaded to the
-  editor's cache (`<user data>/micropython/device-files/<port>/<path>`, the tab's tooltip
+  editor's cache (`<user data>/micropython/device-files/<port>-<board id>/<path>`, the tab's tooltip
   shows it) and opened; **saving the tab uploads it back** to the board. This also works
   after a restart (the cache path says which board file it is). Saving while disconnected,
-  or while another port is connected, keeps the local copy and says so — connect and save
+  or while another port or another board (its `machine.unique_id()`) is connected, keeps
+  the local copy and says so — connect and save
   again. Opening a file again downloads the current version (a tab with unsaved edits is
   only shown, never overwritten).
 - Context menu / buttons: **Upload Files Here…** (file dialog), **Upload “x” from the Files
