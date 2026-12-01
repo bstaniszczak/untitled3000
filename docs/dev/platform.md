@@ -21,8 +21,10 @@ Rules:
 
 | Module | OS | What |
 |---|---|---|
-| `__init__.py` | all | portable helpers: the installer's mutex, child environment of frozen builds, tool `PATH`, dark mode, folder picker, AltGr, drive types, `pid_alive`, reveal in file manager, directory links, window capture, the user `PATH` of the `u3k` command (`user_path()`, `inherited_path()`) |
+| `__init__.py` | all | portable helpers: the installer's mutex, child environment of frozen builds, tool `PATH`, dark mode, folder picker, AltGr, drive types, `pid_alive`, reveal in file manager, directory links, window capture, the user `PATH` of the `u3k` command (`user_path()`, `inherited_path()`), the single-instance endpoint (`claim_instance`, `send_to_instance`, `bring_to_front`) |
 | `windows.py` | Windows | small Win32 helpers (mutex, drive type, keyboard state …) |
+| `wininstance.py` | Windows | single instance: a named pipe for the current user only, `AllowSetForegroundWindow` / `SetForegroundWindow` |
+| `posixinstance.py` | Linux, macOS | single instance: a Unix socket in a private 0700 folder, ownership by `flock` |
 | `winjob.py` | Windows | job objects: kill a whole process tree at once |
 | `winfolder.py` | Windows | `IFileOpenDialog` folder picker through hand-written COM vtable calls |
 | `windark.py` | Windows | live dark / light switch of native controls |
@@ -36,6 +38,39 @@ Rules:
 | `wincred.py` | Windows | Credential Manager: `CredReadW` / `CredWriteW` / `CredDeleteW` / `CredFree` |
 | `mackeychain.py` | macOS | Keychain generic passwords: `SecItemCopyMatching` / `SecItemAdd` / `SecItemUpdate` / `SecItemDelete` |
 | `libsecret.py` | Linux | Secret Service: `secret_password_storev_sync` / `lookupv_sync` / `clearv_sync` |
+
+## Single instance (`wininstance.py`, `posixinstance.py`)
+
+One editor process per user and data folder *owns the instance*; a later start hands its
+command line over (`services/single_instance.py`, protocol in `core/instance.py`,
+user-facing behaviour in [Getting started](../user/getting-started.md#one-editor-at-a-time)).
+Not to be confused with the installer's mutex `Untitled3000.Running` (`announce_running`),
+which every editor holds — separate ones too — so setup never replaces files under it.
+
+- **Name**: the instance id is a hash of the data folder (`core.instance.instance_id`), so
+  editors with another `U3K_HOME` (tests, portable copies) never meet. Tests use random ids
+  (and on Linux / macOS their own runtime folder) — never a real editor's.
+- **Windows**: `\\.\pipe\Untitled3000-<user SID>-<session id>-<instance id>`. The owner
+  creates the first pipe instance with `FILE_FLAG_FIRST_PIPE_INSTANCE` (fails while the name
+  exists — the atomic ownership test), a protected DACL `D:P(A;;GA;;;<SID>)` (this user
+  only) and `PIPE_REJECT_REMOTE_CLIENTS`; the next instance is created before a connected
+  one is handled, so the name never disappears while the owner runs. The client opens it at
+  `SECURITY_IDENTIFICATION` level, compares the server process's token user
+  (`GetNamedPipeServerProcessId`) with its own and calls `AllowSetForegroundWindow` for it —
+  only a process that has the foreground (the one the user just started) may grant that;
+  the owner then calls `bring_to_front` (`SetForegroundWindow`, restoring a minimised
+  window). All I/O is overlapped with deadlines; the owner waits for the client to hang up
+  before `DisconnectNamedPipe` (which would drop an unread reply).
+- **Linux / macOS**: `$XDG_RUNTIME_DIR/untitled3000/` or `<tmp>/untitled3000-<uid>/` (macOS:
+  `$TMPDIR` is per user), checked with `lstat`: a real folder owned by the user, mode 0700
+  (tightened when ours; another owner or a symbolic link is refused). `<id>.lock` held with
+  `flock` for the owner's lifetime is the ownership test — the kernel drops it when the
+  owner dies, so `<id>.sock` of a crashed owner is simply unlinked and bound again. The
+  client checks the socket's owner and type; socket paths stay under 100 bytes.
+- **Timeouts** (`core/instance.py`): connect 3 s (the owner may be starting: connections
+  wait until it serves), reply 10 s, the owner's GUI thread must take a request within 5 s
+  (else `busy`). A hung owner therefore costs a later start at most ~13 s before it opens a
+  separate window.
 
 ## Credential stores (plugin secrets, API 1.2.0)
 

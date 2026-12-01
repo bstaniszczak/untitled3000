@@ -9,7 +9,7 @@ import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import wx
 import wx.aui as aui
@@ -895,11 +895,7 @@ class MainFrame(wx.Frame):
         self.notebook.Freeze()
         try:
             for view in self.views():
-                if view.buffer.path is not None:
-                    self.app.watcher.unwatch_file(view.buffer.path)
-                self.lsp.detach(view)
-                self.git.detach(view)
-                self.debug.detach(view)
+                self._teardown_view(view)
                 view.SetSavePoint()
             self.notebook.DeleteAllPages()
         finally:
@@ -961,6 +957,8 @@ class MainFrame(wx.Frame):
             empty.Destroy()
         else:  # pragma: no cover - callers park before resuming
             self.workspace.adopt_orphan_notebook(empty)
+        if ws.stale_keys:  # settings / theme changed while it was parked
+            self._catch_up(ws)
         for page in self.pages():  # tab titles may have changed (reload, conflict) while parked
             self._update_tab(page.view)
         if ws.layout != self.panes.save():
@@ -980,15 +978,23 @@ class MainFrame(wx.Frame):
             view.SetFocus()
         self.app.watcher.poll_all_now()
 
+    def _catch_up(self, ws: Any) -> None:
+        """Apply the settings and theme changes a parked workspace missed (its pages,
+        tab bar and file tree) — cheaper than configuring hidden tabs at every change."""
+        keys, ws.stale_keys = ws.stale_keys, set()
+        for page in self.pages():
+            page.configure(self.app.settings, self.app.theme)
+        if ws.sidebar is not None:
+            if "theme" in keys:
+                ws.sidebar.apply_theme(self.app.theme)
+            if keys & {"files.tree_ignored", "files.show_hidden"}:
+                ws.sidebar.refresh_all()
+
     def discard_workspace(self, ws: Any) -> None:
         """Free a parked workspace that fell out of the warm set (its session is on disk)."""
         self.opener.unwatch_config(ws.root)
         for page in ws.pages:
-            if page.view.buffer.path is not None:
-                self.app.watcher.unwatch_file(page.view.buffer.path)
-            self.lsp.detach(page.view)  # its project's servers stop with the last document
-            self.git.detach(page.view)
-            self.debug.detach(page.view)
+            self._teardown_view(page.view)  # its project's servers stop with the last document
             page.view.SetSavePoint()
         ws.notebook.Destroy()  # destroys its pages
         if ws.sidebar is not None:
@@ -1453,18 +1459,25 @@ class MainFrame(wx.Frame):
             return False
         idx = self.page_index(view)
         if view.buffer.path is not None:
-            self.app.watcher.unwatch_file(view.buffer.path)
             self.closed_paths.append(view.buffer.path)
             del self.closed_paths[:-50]
+        self._teardown_view(view)
+        if idx >= 0:
+            self.notebook.DeletePage(idx)
+        self._update_status()
+        return True
+
+    def _teardown_view(self, view: EditorView) -> None:
+        """What every tab goes through before its page is destroyed — closed by the user,
+        dropped by a project switch (``close_all_silently``) or freed with a parked
+        workspace (``discard_workspace``): plugins see ``BufferClosed`` each time."""
+        if view.buffer.path is not None:
+            self.app.watcher.unwatch_file(view.buffer.path)
         self.app.bus.emit(BufferClosed(view.buffer.id, str(view.buffer.path or "")))
         self.symbols.forget(view)
         self.lsp.detach(view)
         self.git.detach(view)
         self.debug.detach(view)
-        if idx >= 0:
-            self.notebook.DeletePage(idx)
-        self._update_status()
-        return True
 
     def close_all(self) -> bool:
         self.lazy.realize_dirty()
@@ -1488,19 +1501,82 @@ class MainFrame(wx.Frame):
     def _confirm_discard(self, views: list[EditorView], *, verb: str = "Save changes to") -> bool:
         """Ask Save / Don't save / Cancel once for all ``views``. True = proceed (all saved,
         or the user chose not to save); a cancelled Save As stops at that file."""
+        return self._resolve_unsaved(views, verb=verb) != "cancel"
+
+    def _resolve_unsaved(
+        self, views: list[EditorView], *, verb: str = "Save changes to"
+    ) -> Literal["saved", "discarded", "cancel"]:
+        """:meth:`_confirm_discard`, telling apart what the user chose."""
         from untitled3000.ui import dialogs
 
         answer = dialogs.ask_save_changes(self, [v.buffer.display_name for v in views], verb=verb)
         if answer == "cancel":
-            return False
+            return "cancel"
         if answer == "save":
             # one deadline for the save participants of all these files
             budget = self.app.plugins.save_limits().close_budget_s
             self._close_deadline = time.monotonic() + budget
             try:
-                return all(self.save_view(v, sync=True, reason="close") for v in views)
+                ok = all(self.save_view(v, sync=True, reason="close") for v in views)
             finally:
                 self._close_deadline = None
+            return "saved" if ok else "cancel"
+        return "discarded"
+
+    @property
+    def closing(self) -> bool:
+        """The window is closing (its close was confirmed)."""
+        return self._closing
+
+    def _keep_unsaved_for_close(self, evt: wx.CloseEvent) -> bool:
+        """Before the window closes: make sure no unsaved change is lost silently. False =
+        the user cancelled (the close is vetoed).
+
+        Hot exit: the shown project is saved in the session; if that fails, or a parked
+        project's session could not be saved, their modified tabs are asked about (D-21).
+        No hot exit (``session.hot_exit`` off, ``--new-instance``): every modified tab is
+        asked about — the parked projects' too — and "Don't Save" drops the changes from
+        the sessions as well, so they do not come back on the next start (D-20)."""
+        ws = self.workspace
+        ws.finish_saves()  # a project switched away from just before: its save is done
+        if ws.hot_exit():
+            error = ws.try_save_sync()
+            at_risk = ws.unsaved_parked(all_dirty=False)
+            shown: list[EditorView] = []
+            if error is not None:
+                self.lazy.realize_dirty()
+                shown = [
+                    v
+                    for v in self.views()
+                    if v.dirty or (v.buffer.is_untitled and v.GetLength() > 0)
+                ]
+            views = shown + [v for _w, v in at_risk]
+            if not views or not evt.CanVeto():
+                return True
+            reason = (
+                f"The session could not be saved ({error})"
+                if error
+                else ("The session of a project in the background could not be saved")
+            )
+            return (
+                self._resolve_unsaved(
+                    views, verb=f"{reason}: unsaved changes would be lost.\n\nSave changes to"
+                )
+                != "cancel"
+            )
+        self.lazy.realize_dirty()
+        shown = [v for v in self.views() if v.dirty]
+        parked = ws.unsaved_parked(all_dirty=True)
+        dirty = shown + [v for _w, v in parked]
+        discard: frozenset[str] = frozenset()
+        if dirty and evt.CanVeto():
+            answer = self._resolve_unsaved(dirty)
+            if answer == "cancel":
+                return False
+            if answer == "discarded":
+                discard = frozenset(v.buffer.session_id for v in shown)
+                ws.forget_parked(parked)
+        ws.save_sync(discard)  # remember tabs/carets even without hot exit
         return True
 
     def _on_page_close(self, page: wx.Window) -> None:
@@ -1537,19 +1613,9 @@ class MainFrame(wx.Frame):
             if not dialogs.confirm(self, text, action="Close"):
                 evt.Veto()
                 return
-        hot_exit = bool(self.app.settings.get("session.hot_exit", True))
-        if hot_exit:
-            # hot exit: unsaved tabs survive in the session, no prompt
-            if not self.workspace.save_sync() and evt.CanVeto():
-                evt.Veto()
-                return
-        else:
-            self.lazy.realize_dirty()
-            dirty = [v for v in self.views() if v.dirty]
-            if dirty and evt.CanVeto() and not self._confirm_discard(dirty):
-                evt.Veto()
-                return
-            self.workspace.save_sync()  # remember tabs/carets even without hot exit
+        if not self._keep_unsaved_for_close(evt):
+            evt.Veto()
+            return
         self.layout_keeper.save_now()
         self.layout_keeper.stop()
         self.app.remember_window(self)
@@ -2011,6 +2077,8 @@ class MainFrame(wx.Frame):
     def _on_settings_changed(self, evt: SettingsChanged) -> None:
         for page in self.pages():
             page.configure(self.app.settings, self.app.theme)
+        for ws in self.workspace.warm.values():  # parked: configured when shown again
+            ws.stale_keys |= evt.keys
         if "theme" in evt.keys:
             self.apply_chrome_theme()
         if self.sidebar is not None and evt.keys & {"files.tree_ignored", "files.show_hidden"}:

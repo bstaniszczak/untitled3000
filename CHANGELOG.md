@@ -18,6 +18,38 @@ minor versions may still change settings, commands and the plugin API.
   in PATH**) and `app.uninstall_shell_command` (**Application: Uninstall 'u3k' Command from
   PATH**) write / remove the launcher (`%LOCALAPPDATA%\Untitled3000\bin` on the user PATH,
   or `~/.local/bin/u3k`). The Python package also installs a `u3k` script.
+- **`--new-instance`** command-line flag: start a separate editor even when one is running.
+  It opens only what it is given and does not use the session (no restore of the last
+  project, no hot exit: modified tabs are asked about on closing).
+
+### Changed
+- **One editor at a time** (behaviour change): starting the editor while it is already
+  running (`u3k .`, double-clicking a file, the Start menu) no longer opens a second window —
+  the files and folders open in the running editor (a folder becomes its project, the
+  current one is parked) and its window comes to the front. If the running editor does not
+  answer within a few seconds, a separate editor without the session opens instead. Per
+  user and data folder (`U3K_HOME`): Windows uses a named pipe only the current user can
+  open, Linux / macOS a Unix socket in a private folder. The hand-over message is a
+  versioned contract: one JSON line `{"v": 1, "cwd": …, "args": [absolute paths],
+  "flags": {}}`, answered by `{"v": 1, "ok": …}`. The `u3k` launchers' comment now says
+  "opens files and folders in the editor (the running one, if any)".
+
+### Fixed
+- Two running editors no longer destroy each other's unsaved (hot-exit) text: buffer files
+  are named by a random id and the session deletes only files it wrote or loaded.
+- A hot-exit buffer that is not valid UTF-8 no longer keeps the project from opening at every
+  start: it is restored (undecodable bytes replaced) and the original kept as `<id>.txt.bak`.
+- Changing only the encoding, BOM or line endings of a modified tab survives a restart.
+- Without hot exit, *Don't Save* really discards the changes (they came back on the next
+  start), and the modified tabs of projects in the background are asked about too.
+- A session that cannot be saved (disk full) no longer makes the window impossible to close:
+  you are asked about the unsaved tabs. A project switched away from whose session could not
+  be saved stays open in the background instead of losing its unsaved text.
+- Plugins are told about tabs closed with a project freed from the background
+  (`BufferClosed` / `file_closed`).
+- Projects parked in the background pick up settings and theme changes when shown again.
+- The editor process ends when its window closes even if background work hangs (e.g. on an
+  unreachable network share); before, it stayed alive and the installer saw it running.
 
 ### Fixed
 - Language servers / debug adapters that print a stray line before their first message no
