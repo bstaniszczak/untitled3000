@@ -78,7 +78,7 @@ def test_confirmation(tmp_path: Path) -> None:
     for changes, origin, ask in (
         (one, "server", False),
         (two, "server", True),
-        (two, "user", False),
+        (two, "user", True),  # a rename of several files asks too (Marcin 2026-12-01)
     ):
         plan = plan_workspace_edit({"documentChanges": changes})
         assert W.needs_confirmation(plan, W.file_targets(plan), origin) is ask  # type: ignore[arg-type]
