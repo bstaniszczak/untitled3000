@@ -1487,6 +1487,67 @@ def secrets_index(inp: dict[str, Any]) -> Any:
     return sn.dump_index(index)
 
 
+# ------------------------------------------------------------------------------ plugin_host
+
+
+def plugin_host_setting_key(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.plugin_host import SettingKeyError, setting_path
+
+    try:
+        return {"path": setting_path(inp["plugin"], inp["key"])}
+    except TypeError:
+        return {"error": "not_a_string"}
+    except SettingKeyError as e:
+        return {"error": e.code}
+
+
+def plugin_host_setting_edit(inp: dict[str, Any]) -> Any:
+    from untitled3000.core.jsonc import JsoncError
+    from untitled3000.core.plugin_host import edit_setting
+
+    try:
+        text = edit_setting(
+            inp["text"], inp["path"], inp["value"], scope=inp["scope"], remove=inp["remove"]
+        )
+    except JsoncError:
+        return {"error": "not_jsonc"}
+    return {"text": text}
+
+
+def plugin_host_storage(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import plugin_host as ph
+
+    op, arg = inp["op"], inp["arg"]
+    try:
+        if op == "key":
+            return {"key": ph.check_storage_key(arg)}
+        if op == "encode":
+            return {"text": ph.encode_store(arg).decode("utf-8")}
+        return {"items": ph.decode_store(arg.encode("utf-8") if arg is not None else None)}
+    except TypeError:
+        return {"error": "type"}
+    except ValueError:
+        return {"error": "value"}
+
+
+def plugin_host_file_dialog(inp: dict[str, Any]) -> Any:
+    from untitled3000.core import plugin_host as ph
+
+    if inp["op"] == "filters":
+        try:
+            return {"wildcard": ph.file_wildcard(ph.check_filters(inp["filters"]))}
+        except TypeError:
+            return {"error": "type"}
+        except ValueError:
+            return {"error": "value"}
+    if inp["op"] == "extension":
+        return ph.with_extension(inp["name"], inp["globs"])
+    w = inp["windows"]
+    target = ph.dialog_target(inp["default_path"], inp["project_root"], home=inp["home"], windows=w)
+    start = ph.split_target(target, is_dir=inp["is_dir"], windows=w)
+    return {"target": target, "start": list(start)}
+
+
 ADAPTERS: dict[str, Adapter] = {
     "plugin_backend/transport": plugin_backend_transport,
     "plugin_backend/copy": plugin_backend_copy,
@@ -1494,6 +1555,10 @@ ADAPTERS: dict[str, Adapter] = {
     "plugin_backend/argv": plugin_backend_argv,
     "plugin_backend/check": plugin_backend_check,
     "plugin_backend/project_python": plugin_backend_project_python,
+    "plugin_host/setting_key": plugin_host_setting_key,
+    "plugin_host/setting_edit": plugin_host_setting_edit,
+    "plugin_host/storage": plugin_host_storage,
+    "plugin_host/file_dialog": plugin_host_file_dialog,
     "jsonrpc/frames": jsonrpc_frames,
     "jsonrpc/session": jsonrpc_session,
     "patch_lines/map": patch_lines_map,

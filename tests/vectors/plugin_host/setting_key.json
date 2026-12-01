@@ -1,0 +1,122 @@
+{
+  "description": "setting_path(plugin, key): the key path of a setting a plugin writes (ctx.settings.set / unset) — only its own namespace '<plugin>.<name>[.<name>…]', names of letters, digits, _ and -. Result {path: [...]} or {error: foreign_key | bad_key | not_a_string}.",
+  "cases": [
+    {
+      "id": "own",
+      "input": {
+        "plugin": "sql_client",
+        "key": "sql_client.connections"
+      },
+      "expected": {
+        "path": [
+          "sql_client",
+          "connections"
+        ]
+      }
+    },
+    {
+      "id": "nested",
+      "input": {
+        "plugin": "sql_client",
+        "key": "sql_client.ui.font-size"
+      },
+      "expected": {
+        "path": [
+          "sql_client",
+          "ui",
+          "font-size"
+        ]
+      }
+    },
+    {
+      "id": "other_plugin",
+      "input": {
+        "plugin": "sql_client",
+        "key": "vim.mode"
+      },
+      "expected": {
+        "error": "foreign_key"
+      }
+    },
+    {
+      "id": "editor_setting",
+      "input": {
+        "plugin": "sql_client",
+        "key": "editor.font_size"
+      },
+      "expected": {
+        "error": "foreign_key"
+      }
+    },
+    {
+      "id": "namespace_alone",
+      "input": {
+        "plugin": "sql_client",
+        "key": "sql_client"
+      },
+      "expected": {
+        "error": "foreign_key"
+      }
+    },
+    {
+      "id": "namespace_dot",
+      "input": {
+        "plugin": "sql_client",
+        "key": "sql_client."
+      },
+      "expected": {
+        "error": "foreign_key"
+      }
+    },
+    {
+      "id": "prefix_only",
+      "input": {
+        "plugin": "sql",
+        "key": "sql_client.x"
+      },
+      "expected": {
+        "error": "foreign_key"
+      }
+    },
+    {
+      "id": "empty_part",
+      "input": {
+        "plugin": "sql_client",
+        "key": "sql_client..x"
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    },
+    {
+      "id": "trailing_dot",
+      "input": {
+        "plugin": "sql_client",
+        "key": "sql_client.x."
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    },
+    {
+      "id": "space",
+      "input": {
+        "plugin": "sql_client",
+        "key": "sql_client.my key"
+      },
+      "expected": {
+        "error": "bad_key"
+      }
+    },
+    {
+      "id": "not_a_string",
+      "input": {
+        "plugin": "sql_client",
+        "key": 5
+      },
+      "expected": {
+        "error": "not_a_string"
+      }
+    }
+  ]
+}
