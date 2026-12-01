@@ -943,17 +943,50 @@ class TerminalManager:
             finally:
                 wx.TheClipboard.Close()
 
-    def page_paste(self, tid: str) -> None:
-        text = ""
-        if wx.TheClipboard.Open():
-            try:
-                data = wx.TextDataObject()
-                if wx.TheClipboard.GetData(data):
-                    text = data.GetText()
-            finally:
-                wx.TheClipboard.Close()
-        if text and self.view is not None:
-            self.view.call("paste", tid, text)
+    def page_paste(self, tid: str, text: str | None = None) -> None:
+        """Paste the clipboard (or ``text``, what the page's own paste event carried) into
+        terminal ``tid``, without control characters (``prompt.clean_paste``). Text with a
+        line break asks first when the program did not switch bracketed paste on (each line
+        would run at once; ``terminal.confirm_multiline_paste``)."""
+        from untitled3000.services.terminal.prompt import clean_paste, has_line_break
+
+        if text is None:
+            text = ""
+            if wx.TheClipboard.Open():
+                try:
+                    data = wx.TextDataObject()
+                    if wx.TheClipboard.GetData(data):
+                        text = data.GetText()
+                finally:
+                    wx.TheClipboard.Close()
+        text = clean_paste(text)
+        t = self.terminals.get(tid)
+        if not text or t is None or self.view is None:
+            return
+        if (
+            not t.modes.bracketed_paste
+            and has_line_break(text)
+            and bool(self.setting("confirm_multiline_paste", True))
+        ):
+            pasted = text
+            # after the page's message handler unwinds (a modal dialog)
+            self.dispatcher.post(lambda: self._confirm_paste(tid, pasted))
+            return
+        self.view.call("paste", tid, text)
+
+    def _confirm_paste(self, tid: str, text: str) -> None:
+        from untitled3000.services.terminal.prompt import paste_question
+        from untitled3000.ui.dialogs import confirm
+
+        if self.closed or tid not in self.terminals:
+            return
+        ok = confirm(self.frame, paste_question(text), action="&Paste")
+        view = self.view
+        if self.closed or view is None or tid not in self.terminals:
+            return
+        if ok:
+            view.call("paste", tid, text)
+        view.call("focus", tid)
 
     def page_menu(self, tid: str, has_selection: bool) -> None:
         t = self.terminals.get(tid)
@@ -1025,6 +1058,10 @@ class TerminalManager:
         compose = t.compose
         container = compose.paths if compose is not None else None
         container_cwd = compose.container_cwd if compose is not None else ""
+        # a network share is only looked at when the terminal works on it itself
+        trusted = [p for p in (t.root, t.folder) if p is not None]
+        if target is not None:
+            trusted += [target.project_root, target.cwd]
         cands = [
             (
                 m,
@@ -1034,6 +1071,7 @@ class TerminalManager:
                     cwds=cwds,
                     container=container,
                     container_cwd=container_cwd,
+                    trusted=trusted,
                 ),
             )
             for m in matches

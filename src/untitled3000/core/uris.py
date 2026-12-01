@@ -9,6 +9,8 @@ r"""``file://`` URIs ↔ local paths (RFC 8089 as used by LSP servers), Windows-
   upper-case. Non-``file`` URIs raise :class:`ValueError` (see :func:`is_file_uri`).
 * :func:`uri_key` — a stable dictionary key: file URIs are normalised through a path round
   trip (case-folded on Windows), other URIs (``untitled:``) are returned unchanged.
+* :func:`is_page_url` — whether a web view navigates to exactly one of the editor's own
+  pages (``file:///…/data/terminal/terminal.html``), not to a file of the same name.
 
 ``windows`` defaults to the running OS; tests pass it explicitly.
 """
@@ -103,3 +105,20 @@ def uri_key(uri: str, *, windows: bool = IS_WINDOWS) -> str:
         p = os.path.normpath(p) if IS_WINDOWS else p
         return path_to_uri(p, windows=True).casefold()
     return path_to_uri(posixpath.normpath(p), windows=False)
+
+
+def _page_key(url: str, windows: bool) -> str:
+    base = url.split("#", 1)[0].split("?", 1)[0]
+    base = unquote(base).replace("\\", "/")
+    if base.lower().startswith("file://localhost/"):
+        base = "file:///" + base[len("file://localhost/") :]
+    return base.casefold() if windows else base
+
+
+def is_page_url(url: str, page: str, *, windows: bool = IS_WINDOWS) -> bool:
+    """``url`` is exactly ``page``, the ``file:`` URL of one of the editor's own web pages
+    (the Markdown preview's shell, the terminal page): fragment and query ignored, percent
+    escapes and ``file://localhost/`` too, case on Windows. A page of the same name anywhere
+    else — in a cloned repository, on a share — is not: it would run without the page's
+    content security policy and talk to the editor through the message bridge."""
+    return bool(url) and _page_key(url, windows) == _page_key(page, windows)
