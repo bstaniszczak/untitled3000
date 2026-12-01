@@ -1,6 +1,8 @@
 # Tests: the whole suite, GUI tests included, on GitHub-hosted runners.
 #
-# * push of a branch, pull request: lint (ruff, basedpyright), Windows, Linux (Xvfb);
+# * push of a branch, pull request: lint (ruff, basedpyright), Windows, Linux (Xvfb), and
+#   the benchmarks on Windows (report only, bench/run_ci.py). A pull request from a branch
+#   of this repository skips them all: the push of that branch already runs them (once);
 # * push of a tag v*: macOS only (slower runners, at most 5 at a time; Windows and Linux
 #   already ran on the tagged commit when it was pushed);
 # * workflow_dispatch: Windows and Linux, plus macOS when asked for.
@@ -38,8 +40,13 @@ env:
   UV_PYTHON_PREFERENCE: only-managed
   # a test that needs a web view fails instead of skipping (tests/ui/conftest.py)
   U3K_TEST_REQUIRE_WEBVIEW: "1"
-  # hang diagnostics: tracebacks of every thread when a test runs longer than this (seconds)
-  PYTEST_ADDOPTS: "-o faulthandler_timeout=600 -ra --durations=20"
+  # a hanging test: tracebacks of every thread after this many seconds, then the pytest
+  # process exits (a hang costs 10 minutes, not the job's whole timeout)
+  PYTEST_ADDOPTS: "-o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true -ra --durations=20"
+  # Caches are saved only by runs of trusted code: a push to main or of a tag. A tag's
+  # release build (release.yml) restores what main saved; a branch or pull request run
+  # restores too but never writes (docs/dev/packaging.md, "Caches").
+  U3K_SAVE_CACHE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
 
 defaults:
   run:
@@ -48,7 +55,8 @@ defaults:
 jobs:
   lint:
     name: Lint (ruff, basedpyright)
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # (not for a pull request from a branch of this repository: its push runs the same)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) }}
     # Windows: wxPython wheels (Linux would build it from source) and the platform the
     # type checker runs on locally
     runs-on: windows-latest
@@ -64,6 +72,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - run: uv sync --locked
       - name: ruff check
         run: uv run ruff check .
@@ -76,7 +85,8 @@ jobs:
 
   windows:
     name: Tests (Windows)
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # (not for a pull request from a branch of this repository: its push runs the same)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) }}
     runs-on: windows-latest
     # the logic tests alone take ~9 min on a desktop; the GUI tests come on top
     timeout-minutes: 90
@@ -91,6 +101,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - name: A desktop-sized display (the image starts at 1024x768)
         # Windows clamps a window to the display, and the status bar tests need a frame
         # wider than 1024 px (tests/ui/test_extensions.py says so when it doesn't get it)
@@ -111,24 +122,67 @@ jobs:
       - name: Edge WebView2 runtime (preview, terminal, documentation viewer)
         shell: pwsh
         run: ./.github/scripts/ensure-webview2.ps1
-      - name: ripgrep (Find in Files tests; skipped without it)
-        shell: pwsh
-        run: |
-          if (-not (Get-Command rg -ErrorAction SilentlyContinue)) {
-              choco install ripgrep --no-progress -y
-              if ($LASTEXITCODE -ne 0) { throw "choco install ripgrep failed ($LASTEXITCODE)" }
-          }
       - run: uv sync --locked
+      # the release's pinned, SHA-256-checked ripgrep (packaging/bundle_tools.py), not whatever
+      # a package manager serves today
+      - name: ripgrep (Find in Files tests; skipped without it)
+        run: |
+          if ! command -v rg > /dev/null; then
+            dir="$(uv run --no-sync python packaging/bundle_tools.py "$RUNNER_TEMP/rg" --fetch-rg | tail -n 1)"
+            echo "$dir" >> "$GITHUB_PATH"
+            "$(cygpath -u "$dir")/rg" --version | head -n 1
+          fi
       - name: All tests (GUI included; quiet windows, the local default on Windows)
+        timeout-minutes: 45  # ~15 min
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
           # plugin secrets against the real Credential Manager (throwaway names, removed)
           U3K_REAL_SECRETS: "1"
         run: uv run pytest -m "gui or not gui"
 
+  bench:
+    name: Benchmarks (Windows, report only)
+    # (not for a pull request from a branch of this repository: its push runs the same)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # Report only for now: shared runners are noisy and many changes are landing. Over-budget
+    # values become warning annotations and the table goes to the job summary; a failure of
+    # this job never turns the run red. Gating (docs/dev/testing.md, "Benchmarks on CI"):
+    # list ids in U3K_BENCH_GATE, then drop continue-on-error.
+    continue-on-error: true
+    env:
+      U3K_BENCH_FACTOR: "2"
+      U3K_BENCH_GATE: ""
+    steps:
+      - name: Check out with LF line endings (like the local checkouts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
+      - run: uv sync --locked
+      - name: Benchmarks (budgets x U3K_BENCH_FACTOR)
+        env:
+          U3K_HOME: ${{ runner.temp }}/u3k-home
+        run: uv run python bench/run_ci.py --json "$RUNNER_TEMP/bench-results.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: bench-results
+          path: ${{ runner.temp }}/bench-results.json
+          if-no-files-found: warn
+          retention-days: 30
+
   linux:
     name: Tests (Linux, Xvfb)
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # (not for a pull request from a branch of this repository: its push runs the same)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) }}
     # the release builds' system (release.yml): Ubuntu 22.04, wxPython built from its sdist
     runs-on: ubuntu-22.04
     # a cold cache builds wxPython first (tens of minutes on 4 cores)
@@ -139,12 +193,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: System packages (wxPython source build, virtual display, ripgrep)
+      - name: System packages (wxPython source build, virtual display, ripgrep, keyring)
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
               libgl-dev libegl-dev libjpeg-dev libpng-dev libtiff-dev libsm-dev libxtst-dev \
-              libexpat1-dev xvfb xauth dbus ripgrep
+              libexpat1-dev xvfb xauth dbus ripgrep gnome-keyring libsecret-1-0
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.UV_VERSION }}
@@ -168,12 +222,13 @@ jobs:
         run: |
           uv sync --locked
           uv run python -c "import wx, wx.stc, wx.html2; print('wxPython', wx.version())"
-      # saved right away, not at the end of the job: a failing test must not throw the build away
+      # saved right away, not at the end of the job: a failing test must not throw the build
+      # away; only by a push to main (U3K_SAVE_CACHE), which the release builds restore
       - name: Keep only the wheels built from source
-        if: steps.wx-cache.outputs.cache-hit != 'true'
+        if: steps.wx-cache.outputs.cache-hit != 'true' && env.U3K_SAVE_CACHE == 'true'
         run: uv cache prune --ci
       - name: Save the wxPython build
-        if: steps.wx-cache.outputs.cache-hit != 'true'
+        if: steps.wx-cache.outputs.cache-hit != 'true' && env.U3K_SAVE_CACHE == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.wx.outputs.cache-dir }}
@@ -181,14 +236,22 @@ jobs:
       # two runs, as on WSL (docs/dev/packaging.md): one run of everything once ended silently
       # after ~200 GUI windows
       - name: Logic tests
+        timeout-minutes: 30  # ~3 min
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
           # plugin backends in a real container (the runner has Docker)
           U3K_TEST_DOCKER: "1"
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m "not gui"
+          # plugin secrets against a real Secret Service (libsecret): gnome-keyring in this
+          # D-Bus session, its login keyring created and unlocked with a throwaway password;
+          # "require": a store that does not work fails the tests instead of skipping them
+          U3K_REAL_SECRETS: require
+        run: |
+          dbus-run-session -- bash -c '
+            printf "ci-throwaway" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            xvfb-run -a -s "-screen 0 1920x1080x24" uv run pytest -m "not gui"'
       - name: GUI tests (Xvfb, one process per file)
         if: ${{ !cancelled() }}
-        timeout-minutes: 60
+        timeout-minutes: 45  # ~6 min
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
         # a native crash stays in its file (see the script)
@@ -210,10 +273,12 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+          save-cache: ${{ env.U3K_SAVE_CACHE }}
       - name: ripgrep (Find in Files tests; skipped without it)
         run: command -v rg || brew install ripgrep
       - run: uv sync --locked
       - name: Logic tests
+        timeout-minutes: 30
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
           # plugin secrets against the real Keychain (throwaway names, removed)
@@ -221,6 +286,7 @@ jobs:
         run: uv run pytest -m "not gui"
       - name: GUI tests (one process per file)
         if: ${{ !cancelled() }}
+        timeout-minutes: 45
         env:
           U3K_HOME: ${{ runner.temp }}/u3k-home
         # one process crashed (SIGSEGV in DispatchTimeout) at 71 % and lost the rest

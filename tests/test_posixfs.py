@@ -114,8 +114,13 @@ def test_live_mount_table_has_a_root() -> None:
 def test_reveal_command() -> None:
     argv = platform.reveal_command("x")
     if platform.IS_WINDOWS:
-        assert argv is not None and argv[1:] == ["/select,", "x"]
-        assert os.path.isabs(argv[0]) and argv[0].lower().endswith("explorer.exe")
+        assert isinstance(argv, str)
+        exe, _, rest = argv.partition(" /select,")
+        assert os.path.isabs(exe.strip('"')) and exe.lower().strip('"').endswith("explorer.exe")
+        assert rest == '"x"'
+        # a comma in the path stays inside the quotes (Explorer splits at commas)
+        comma = platform.reveal_command(r"C:\a,b\c d.txt")
+        assert isinstance(comma, str) and comma.endswith(r' /select,"C:\a,b\c d.txt"')
     elif platform.IS_MACOS:
         assert argv == ["open", "-R", "x"]
     else:

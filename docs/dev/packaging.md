@@ -35,7 +35,11 @@ hand. The tests have their own workflow (`.github/workflows/tests.yml`,
   the bundle). `sys.executable` is the editor itself, so:
   - the debugger's `sys.executable -m debugpy.adapter` is answered by the app
     (`__main__.python_module_request`, allow-list `debugpy.adapter`); the adapter starts the
-    debuggee's own Python with debugpy's launcher from `_internal/debugpy`;
+    debuggee's own Python with debugpy's launcher from `_internal/debugpy`; the adapter's
+    environment sets `PYTHONPYCACHEPREFIX=<cache>/pycache` (unless the user has one), so
+    that Python never writes `__pycache__` into the bundle (a broken seal of the signed
+    `.app`; a recompile on every debug start from the read-only AppImage) —
+    `services/dap/adapters.bundle_pycache_env`;
   - the debuggee interpreter lookup never falls back to the editor's executable in a
     frozen build (a clear "no Python interpreter found" instead).
 - **Linux, frozen**: the PyInstaller bootloader sets `LD_LIBRARY_PATH` to the bundle;
@@ -79,7 +83,7 @@ previous version's tools on update), macOS `Untitled 3000.app/Contents/Resources
 | ruff 0.17.6 | the build venv's `ruff[.exe]` (`uv.lock`) | `ruff/ruff[.exe]` | 27.0 MB | 24.5 MB |
 | basedpyright 1.40.2 | the `basedpyright` wheel (`uv.lock`): `langserver.index.js`, `package.json`, `dist/pyright-langserver.js`, `dist/typeshed-fallback/` — not the CLI (`pyright.js`) or source maps | `basedpyright/` | 22.1 MB | 22.1 MB |
 | Node.js 24.19.0 | `nodejs-wheel-binaries` (basedpyright's dependency, `uv.lock`): only the `node` binary, no npm / corepack | `node/node[.exe]` | 103.7 MB | 126.0 MB |
-| Python 3.12 (3.12.14 / 3.12.13: uv's newest known patch) | python-build-standalone via `uv python install 3.12 --install-dir build/tools-cache/… --no-bin [--no-registry]` (never the user's uv folders, no registry entries); without tkinter / IDLE / turtle / the test suite / static `libpython*.a`; pip + ensurepip kept; uv's `EXTERNALLY-MANAGED` marker kept (pip works in venvs made from it, not in the bundle itself) | `python/` | 50.5 MB | 90.4 MB |
+| Python 3.12.16 (pinned: `PYTHON_REQUEST`) | python-build-standalone via `uv python install 3.12.16 --install-dir build/tools-cache/… --no-bin [--no-registry]` (never the user's uv folders, no registry entries); without tkinter / IDLE / turtle / the test suite / static `libpython*.a`; pip + ensurepip kept; uv's `EXTERNALLY-MANAGED` marker kept (pip works in venvs made from it, not in the bundle itself) | `python/` | 50.5 MB | 90.4 MB |
 | ripgrep 16.0.0 | GitHub release archive, pinned SHA-256 | `rg/rg[.exe]` | 4.1 MB | 5.2 MB |
 | uv 0.13.10 | GitHub release archive (`uv-<target>.zip` / `.tar.gz`; Linux: the static musl build), pinned SHA-256 from the release's `.sha256` files; only `uv[.exe]` (not `uvx` / `uvw`) | `uv/uv[.exe]` | 32.8 MB | 44.8 MB |
 | MinGit 2.56.1 (Windows) | Git for Windows release `MinGit-2.56.1-64-bit.zip`, pinned SHA-256, unmodified | `git/` (+ `SOURCE.txt`) | 96.2 MB | — |
@@ -123,7 +127,8 @@ program's `--version`, the Python imports `ssl`, `sqlite3`, `ctypes`, `venv`, `e
 (`uv lock --upgrade-package ruff` …) and rebuild; ripgrep / MinGit = change the pinned
 version + SHA-256 (from the release's `.sha256` file / release notes) at the top of
 `bundle_tools.py` (uv: `UV_VERSION` + `UV_ASSETS`, the four `<asset>.sha256` files of the
-release); Python = `PYTHON_REQUEST` (uv picks the newest patch release it knows —
+release); Python = `PYTHON_REQUEST`, an exact patch release (the build stops when uv
+installs another one; `uv python list 3.12 --all-versions` shows what the pinned uv knows —
 update uv for newer ones). `-NoTools` (Windows) / `U3K_NO_TOOLS=1` (Linux, macOS) builds
 without them (quick test builds).
 
@@ -169,7 +174,8 @@ after the build, then the installer smoke test below.
 
 `build_windows.ps1`: `uv sync --locked` → PyInstaller → bundled tools into
 `_internal\tools` (+ their check) → `--bench-startup` self-check of the built exe
-(temporary `U3K_HOME`) → portable zip (one folder `Untitled 3000`) → `ISCC` (≈ 3 min with
+(temporary `U3K_HOME`; the first idle must come within `U3K_STARTUP_LIMIT_MS`, default
+4500 ms) → portable zip (one folder `Untitled 3000`) → `ISCC` (≈ 3 min with
 the tools). Switches: `-SkipInstaller`, `-SkipSelfTest`, `-NoTools`.
 
 The installer (`packaging/windows/untitled3000.iss`): per-user (`PrivilegesRequired=lowest`,
@@ -231,7 +237,8 @@ editor is already installed for the user; the release workflow runs it on a fres
 silent per-user install into a temp folder with `/U3KSELFTEST=1` → the setup log shows
 Setup did not enable RedirectionGuard and the self-test Setup started passed
 (`SELFTEST redirection_guard ok`, `SELFTEST RESULT ok`) → uninstall entry, Start-menu
-shortcut, `--bench-startup`, `--self-test`, and `--self-test` once more with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
+shortcut, `--bench-startup` (first idle within `U3K_STARTUP_LIMIT_MS`, default 4500 ms),
+`--self-test`, and `--self-test` once more with `PATH` = `System32` only (requires `SELFTEST bundled ok`, basedpyright and
 ruff `(bundled)`, the git gutter with `git: bundled`) → `bin\u3k.cmd` and `bin` on the user
 `PATH`; `u3k .` returns at once and starts the installed editor (temporary `U3K_HOME`) → (with
 `-UpgradeSetup`) update without `/DIR` lands in the same folder, stale files gone, one
@@ -305,12 +312,13 @@ packages above plus `xvfb`, `xauth`, `dbus`; the script runs under
 display or a glibc newer than 2.35 is an error instead of a warning / a skipped self-test),
 `UV_PYTHON_PREFERENCE=only-managed` (python-build-standalone, as in WSL) and
 `APPIMAGE_EXTRACT_AND_RUN=1` (appimagetool and the self-tests run the AppImages extracted:
-no FUSE mount needed on the runner). uv's cache is kept in the GitHub Actions cache (keyed
-on `uv.lock`, pruned to the wheels built from source), so the wxPython sdist — tens of
-minutes on the runner's 4 cores — is compiled again only when `uv.lock` changes. GitHub
-scopes caches by ref: a tag run can restore what a dry run on `main` saved, but what a tag
-run saves is visible to that tag only — so after a `uv.lock` change, a dry run on `main`
-before tagging keeps the tag run short.
+no FUSE mount needed on the runner). The wxPython wheel built from its sdist — tens of
+minutes on the runner's 4 cores — comes from the GitHub Actions cache that the Linux job of
+`tests.yml` saves on a push to `main` (key: wxPython, Python and uv versions, Ubuntu 22.04);
+the release build only restores it. GitHub scopes caches by ref: a tag run can restore what
+`main` saved, nothing of other branches or tags — so a tag pushed after its commit's tests
+ran on `main` finds the wheel, and only a new wxPython not yet built on `main` is compiled
+during the release build.
 
 **Updates**: users keep `Untitled3000-x86_64.AppImage` and replace it. The versioned copy
 and its `.zsync` are the release assets: AppImageUpdate reads the embedded update
@@ -337,7 +345,8 @@ The script: checks (arch, Rosetta, Command Line Tools, uv) → `uv sync --locked
 PyInstaller (`Untitled 3000.app`: `CFBundleIdentifier com.mstaniszczak.untitled3000`,
 versions from `versions.py`, `.icns`, "Open With" for text files, dark mode allowed) →
 ad-hoc code signature (`codesign --sign -`; Apple silicon refuses unsigned code;
-`U3K_SIGN_IDENTITY` takes a Developer ID) → `--bench-startup` and `--self-test` of the app →
+`U3K_SIGN_IDENTITY` takes a Developer ID) → `--bench-startup` (first idle within
+`U3K_STARTUP_LIMIT_MS`, default 4500 ms) and `--self-test` of the app →
 the **final signature** → `hdiutil` `.dmg` with the app and an Applications link → the dmg
 checked. With the tools (before signing): they go to `Contents/Resources/tools`; every
 Mach-O file in there (node, ruff, rg, the Python interpreter, `libpython3.12.dylib` and its
@@ -429,7 +438,8 @@ machines).
   (WebKitGTK, WKWebView). wx's `RunScript[Async]` wraps every script in `eval()`, which the
   preview page's CSP (no `'unsafe-eval'`) blocks in WebKitGTK / WKWebView, so on Linux and
   macOS `MarkdownPreview.run_script` hands scripts straight to the engine
-  (`platform/webview.py`: `webkit_web_view_evaluate_javascript` via ctypes;
+  (`platform/webview.py`: `webkit_web_view_evaluate_javascript` via ctypes, from the WebKitGTK
+  library wx already loaded — `RTLD_NOLOAD`, never a second WebKit by name;
   `-[WKWebView evaluateJavaScript:completionHandler:]` via the Objective-C runtime — the
   macOS path is untested). The page answers every `setDocument` with a `rendered` message.
 - Keys: wx reports **Cmd** as Control on macOS, so `ctrl+…` bindings are Cmd bindings there
@@ -506,11 +516,11 @@ repository; never "larger runners"). Jobs:
 
 | job | runner | does |
 |---|---|---|
-| `check` | `ubuntu-latest` | version from `pyproject.toml`; on a tag push `tools/release_check.py <tag>` (tag = `v` + version, a dated, non-empty CHANGELOG section) — fails before anything is built |
-| `build-windows` | `windows-latest` | Inno Setup from the runner image (Chocolatey install of a pinned version if missing; `U3K_ISCC`), checks the Edge WebView2 runtime (installs it if missing), `build_windows.ps1` (bundled tools), `selftest_windows.ps1` on the portable zip → `setup.exe` + `portable.zip` |
+| `check` | `ubuntu-latest` | version from `pyproject.toml`; on a tag push `tools/release_check.py <tag> --require-on origin/main` (tag = `v` + version, a dated, non-empty CHANGELOG section, and the tagged commit is on `main`: `git merge-base --is-ancestor`, so the job checks out the full history) — fails before anything is built |
+| `build-windows` | `windows-latest` | Inno Setup from the runner image (if missing: a pinned version from Chocolatey, the package checked against `INNO_SETUP_NUPKG_SHA256` before it is installed; `U3K_ISCC`), checks the Edge WebView2 runtime (installs it if missing), `build_windows.ps1` (bundled tools), `selftest_windows.ps1` on the portable zip → `setup.exe` + `portable.zip` |
 | `build-linux` | `ubuntu-22.04` | apt packages, `build_linux.sh` under `xvfb-run` (see [Linux](#linux-appimage-built-on-ubuntu-2204)) → `.AppImage` + `.zsync` |
 | `build-macos` | `macos-latest` (arm64) | `build_macos.sh` (self-tests, then the final ad-hoc signature; the dmg mounted read-only and the app in it verified) → `.dmg` |
-| `release` | `ubuntu-latest` | tag pushes only, after all three builds: `release_check.py <tag> --notes-file …`, downloads the packages, writes `SHA256SUMS.txt`, `gh release create <tag> --verify-tag [--prerelease] --title "Untitled 3000 X.Y.Z" --notes-file …` with the five packages + checksums; a re-run of an already published tag replaces the assets (`gh release upload --clobber`) |
+| `release` | `ubuntu-latest` | tag pushes only, after all three builds: `release_check.py <tag> --notes-file …`, downloads the packages, writes `SHA256SUMS.txt`, attests the build provenance of every file listed in it (`actions/attest-build-provenance`, below), `gh release create <tag> --verify-tag [--prerelease] --title "Untitled 3000 X.Y.Z" --notes-file …` with the five packages + checksums; a re-run of an already published tag uploads only the missing assets and **fails** when a published asset differs from the rebuilt one (never `--clobber`: people may have downloaded and checked it) |
 
 Details: `permissions: contents: read` for everything, `contents: write` only for the
 `release` job (`GITHUB_TOKEN`, no other secrets). Every action is pinned to a commit SHA
@@ -519,8 +529,13 @@ repos/<owner>/<action>/git/ref/tags/<tag>`; an annotated tag needs one more step
 commit). uv's version is pinned in the workflow (`UV_VERSION`), the editor's Python is 3.15
 (`UV_PYTHON`, the same as `.python-version`). The builds run in parallel and independently
 (one failing OS does not cancel the others); job timeouts 60 min (Linux 150: a cold uv cache compiles wxPython);
-the packages are kept as workflow artifacts for 5 days. The uv caches are keyed on
-`uv.lock` and the runner OS; only this workflow writes them (no pull-request workflows).
+the packages are kept as workflow artifacts for 5 days. **Caches**: only trusted runs
+write the caches a tag build restores. `setup-uv`'s caches (keyed on `uv.lock`, OS,
+Python) are saved by this workflow on a tag push only, never by a dry run — a dry run can
+build any branch (`-f ref=…`) in the scope of `main`, whose caches every tag run restores —
+and by `tests.yml` only on a push to `main` or of a tag (`U3K_SAVE_CACHE` in both files).
+Branch and pull-request runs restore, never save; what they would save would be visible to
+their own ref only anyway.
 
 **Dry run** — builds and self-tests everything, publishes nothing; the packages are the
 run's artifacts (download them from the run page or with `gh run download`):
@@ -532,8 +547,7 @@ gh run watch
 ```
 
 The dry run also runs `release_check.py` for the current version and shows a warning (not
-an error) when the changelog is not ready yet. Running it after a `uv.lock` change also
-fills the Linux cache (wxPython) for the next tag push.
+an error) when the changelog is not ready yet. It saves no cache (see *Caches* above).
 
 **Unsigned packages**: nothing is code-signed with a paid certificate. Windows SmartScreen
 says *"Windows protected your PC"* for the setup and the portable exe (*More info → Run
@@ -543,6 +557,31 @@ needed, *System Settings → Privacy & Security → Open Anyway*); the AppImage 
 signature. Users can compare the files with `SHA256SUMS.txt` of the release. The
 [install guide](../user/install.md) explains all of this to users, and so does the
 *Installing* footer of every release's notes.
+
+**Build provenance**: the `release` job attests every file of `SHA256SUMS.txt` with
+`actions/attest-build-provenance` (job permissions `id-token: write` for the Sigstore
+signing certificate of the run, `attestations: write` to store it; free for public
+repositories). Each attestation is a signed SLSA provenance statement: this file (its
+SHA-256) was built by the `release.yml` workflow of this repository, at this tag and
+commit, in this run. It is listed under the repository's *Attestations* (Actions tab) and
+checked with the GitHub CLI, without any key to manage:
+
+```
+gh attestation verify untitled3000-X.Y.Z-win-x64-setup.exe --repo mstaniszczak/untitled3000
+# stricter: only this workflow, on a tag
+gh attestation verify untitled3000-X.Y.Z-win-x64-setup.exe --repo mstaniszczak/untitled3000 \
+    --signer-workflow mstaniszczak/untitled3000/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z
+```
+
+A rebuilt or edited file has another digest and no attestation, so `verify` fails for it. A
+package built by hand (the fallback below) has none either. Provenance says *where* a file
+was built, not that the source is harmless; it complements the checksums, it does not
+replace a code signature.
+
+**Published assets are never replaced** by the workflow (see the `release` job above). A
+release made immutable (repository setting *Releases → Immutable releases*: assets and the
+tag of a published release can no longer change) would enforce this on GitHub's side too;
+it is a setting, not part of the workflow.
 
 **Manual fallback** (Actions unavailable, or a package needs a local build): build the
 packages with the scripts above, then
@@ -555,8 +594,10 @@ gh release create vX.Y.Z --verify-tag --title "Untitled 3000 X.Y.Z" --notes-file
     dist/untitled3000-X.Y.Z-macos-arm64.dmg
 ```
 
-(`--prerelease` for a pre-release; `gh release upload vX.Y.Z <file> --clobber` replaces
-one asset of an existing release, e.g. after a failed build job.)
+(`--prerelease` for a pre-release; `gh release upload vX.Y.Z <file>` adds a missing asset
+to an existing release, e.g. after a failed build job. Replacing a published asset
+(`--clobber`) changes what people may already have downloaded and checked: do it only for a
+broken file, and say so in the release notes.)
 
 `CHANGELOG.md` is also shipped inside every build (the spec's `datas`, next to `docs/`) for
 **Help: What's New** — the spec prints a warning when it is missing.

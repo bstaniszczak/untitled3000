@@ -9,6 +9,10 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Build provenance for release downloads**: every file of a release (the installers,
+  the portable zip, the AppImage, the dmg) now carries a signed provenance attestation;
+  `gh attestation verify <file> --repo mstaniszczak/untitled3000` checks that it was built
+  by the project's release workflow from the tagged source (see the install guide).
 - **`u3k` terminal command**: `u3k .`, `u3k file.py`, `u3k some/folder` open files and
   folders in a new editor window from PowerShell, cmd, bash or zsh (relative paths from the
   terminal's folder; the prompt returns at once). The Windows installer has a new task
@@ -40,6 +44,12 @@ minor versions may still change settings, commands and the plugin API.
   "opens files and folders in the editor (the running one, if any)".
 
 ### Fixed
+- Windows: **Reveal in File Explorer** selects the right file when its path has a comma
+  (Explorer split the path at the comma).
+- Debugging a Python project from an installed editor no longer writes bytecode into the
+  application: on macOS that could make the app "damaged" at its next start; from the
+  AppImage debugpy was compiled again on every start. It now goes to the editor's cache
+  folder (`PYTHONPYCACHEPREFIX`, unless you set your own).
 - A terminal profile whose `platforms` list only misspelled names (`["linx"]`) is no longer
   offered on every system; unknown names are reported in the log, and names are accepted in
   any case (`"Linux"`).
