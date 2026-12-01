@@ -26,6 +26,19 @@ need a window:
   plugin ``""``, first), then registration order.
 * :func:`valid_provider_id`, :func:`check_debounce`, :func:`check_placement`,
   :func:`check_mode` — argument checks of ``ctx.preview_provider`` / ``ctx.tab_toolbar``.
+
+Plugin API 1.3.0 added:
+
+* :func:`hide` (a plugin's ``PreviewProvider.hide``) and :func:`layout_info` — what a
+  plugin reads about a tab's preview (``PreviewProvider.state``,
+  ``PreviewSession.layout_changed``); :func:`check_layout`.
+* **Content conditions** — a provider may also ask for something in the text
+  (``content=`` a regular expression searched in the first :data:`CONTENT_SCAN_BYTES` of
+  the text, :func:`check_content`, :func:`head_text`, :func:`content_matches`); the editor
+  checks again :data:`CONTENT_DELAY_MS` after the last edit and after saves.
+* **Preview-only tabs** — files a provider opens as a preview only (no text in the
+  editor); :func:`valid_provider_key` checks the key a tab remembers
+  (``ViewState.preview_only``), :func:`only_parts` is what such a tab shows.
 """
 
 from __future__ import annotations
@@ -54,6 +67,9 @@ MAX_DEBOUNCE_MS = 10_000
 CARET_THROTTLE_MS = 100  # caret_moved at most this often (the newest position)
 MAX_STATE_BYTES = 512 * 1024  # = api.MAX_STATE_BYTES
 MAX_PROVIDER_KEY = 200
+CONTENT_SCAN_BYTES = 64 * 1024  # a content condition looks at the start of the text only
+CONTENT_DELAY_MS = 500  # content conditions are checked again this long after the last edit
+MAX_CONTENT_PATTERN = 1000  # characters of a content regular expression
 _ID = re.compile(r"[a-z0-9_]{1,64}")
 _KEY = re.compile(r"[a-z0-9_][a-z0-9_.-]*")
 
@@ -125,6 +141,42 @@ def toggle_panel(state: PreviewState, mode: Mode, default: Layout = "tabs") -> P
     return toggle_preview(state, mode, default)
 
 
+def hide(state: PreviewState, mode: Mode, default: Layout = "tabs") -> PreviewState:
+    """Back to the editor alone (a plugin's ``PreviewProvider.hide``): ``always`` →
+    collapsed; a split → the tabs layout on *Edit*; the tabs layout → *Edit*. A state that
+    shows the editor alone already is returned unchanged."""
+    if mode == "always":
+        return state if state.collapsed else replace(state, collapsed=True)
+    if effective_layout(state, mode, default) == "split":
+        return replace(state, layout="tabs", shown="edit")
+    return state if state.shown == "edit" else replace(state, shown="edit")
+
+
+def only_parts() -> tuple[bool, bool]:
+    """``(editor visible, preview visible)`` of a preview-only tab: the preview alone,
+    whatever its state says (the state is kept for the page's own ``state``)."""
+    return False, True
+
+
+def layout_info(
+    state: PreviewState, mode: Mode, default: Layout = "tabs", *, only: bool = False
+) -> dict[str, Any]:
+    """What a plugin reads about a tab's preview (``api.PreviewLayoutState``): the
+    ``layout`` in effect, which side is ``shown`` in the tabs layout, whether an ``always``
+    preview is ``collapsed``, whether the editor / the preview are visible (as the tab
+    shows them when it is selected) and whether it is a preview-only tab."""
+    editor, preview = only_parts() if only else parts(state, mode, default)
+    return {
+        "mode": mode,
+        "layout": effective_layout(state, mode, default),
+        "shown": state.shown,
+        "collapsed": state.collapsed,
+        "editor_visible": editor,
+        "preview_visible": preview,
+        "preview_only": only,
+    }
+
+
 # -- the session field ---------------------------------------------------------------------------
 def _finite(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
@@ -173,11 +225,7 @@ def parse_state(raw: Any) -> PreviewState | None:
     if not isinstance(raw, dict):
         return None
     provider = raw.get("provider")
-    if not (
-        isinstance(provider, str)
-        and len(provider) <= MAX_PROVIDER_KEY
-        and _KEY.fullmatch(provider) is not None
-    ):
+    if not valid_provider_key(provider):
         provider = None
     layout = raw.get("layout")
     shown = raw.get("shown")
@@ -267,3 +315,49 @@ def check_mode(value: Any) -> Mode:
     if value not in MODES:
         raise ValueError(f'mode must be "toggle" or "always", not {value!r}')
     return value
+
+
+def check_layout(value: Any) -> Layout | None:
+    """``PreviewProvider.show(view, layout=…)``: None (keep), ``"tabs"`` or ``"split"``."""
+    if value is None:
+        return None
+    if value not in LAYOUTS:
+        raise ValueError(f'layout must be "tabs", "split" or None, not {value!r}')
+    return value
+
+
+def valid_provider_key(value: Any) -> bool:
+    """A provider key a session may name: ``markdown`` or ``<plugin>.<provider id>``."""
+    return (
+        isinstance(value, str)
+        and len(value) <= MAX_PROVIDER_KEY
+        and _KEY.fullmatch(value) is not None
+    )
+
+
+# -- content conditions --------------------------------------------------------------------------
+def check_content(value: Any) -> re.Pattern[str] | None:
+    """``content=``: None, or a regular expression (``str``, at most
+    :data:`MAX_CONTENT_PATTERN` characters; compiled with ``re.MULTILINE``, so ``^`` / ``$``
+    match at every line). ``TypeError`` / ``ValueError`` (not a valid expression)."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"content must be a regular expression (str), not {type(value).__name__}")
+    if not value or len(value) > MAX_CONTENT_PATTERN:
+        raise ValueError(f"content must be 1..{MAX_CONTENT_PATTERN} characters")
+    try:
+        return re.compile(value, re.MULTILINE)
+    except re.error as e:
+        raise ValueError(f"content is not a valid regular expression: {e}") from None
+
+
+def head_text(data: bytes, limit: int = CONTENT_SCAN_BYTES) -> str:
+    """The first ``limit`` bytes of UTF-8 text as a string; a character cut at the end (or
+    a byte that is not UTF-8) is dropped, never an error."""
+    return data[:limit].decode("utf-8", errors="ignore")
+
+
+def content_matches(pattern: re.Pattern[str] | None, head: str) -> bool:
+    """A content condition on the start of the text (None: no condition — it holds)."""
+    return pattern is None or pattern.search(head) is not None
