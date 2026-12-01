@@ -69,12 +69,18 @@ minor versions may still change settings, commands and the plugin API.
   would run as a command at once. The question shows the first lines; the new setting
   `terminal.confirm_multiline_paste` (default `true`; a project can change it only in a
   trusted folder) turns it off.
+- **Copy a tab's file name or full path**: the tab menu has **Copy File Name** and **Copy
+  Full Path** (new commands `tab.copy_file_name`, *Tab: Copy File Name*, and
+  `tab.copy_path`, *Tab: Copy Full Path*; from the palette they act on the active tab).
 
 ### Changed
 - **Code Review pane → *diff*** (behaviour change): opens the diff view instead of the
   read-only text tab; the text tab with its margin comments is still there as **Diff: Show
   as Text** and whenever the diff view is off (`diff.web_view: false`) or unavailable.
   **Code Review: Refresh** also brings open pull / merge request diffs to the newest head.
+- **The window title starts with the project's folder name** (`tutor: <file> — Untitled
+  3000`; before: `<file> — Untitled 3000`), so the window of a project shows which project
+  it is also while a file from outside the project is active.
 - **One editor at a time** (behaviour change): starting the editor while it is already
   running (`u3k .`, double-clicking a file, the Start menu) no longer opens a second window —
   the files and folders open in the running editor (a folder becomes its project, the

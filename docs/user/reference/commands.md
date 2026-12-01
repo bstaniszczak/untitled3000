@@ -421,6 +421,8 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `tab.close_right` | Tab: Close Tabs to the Right |  | `index`: int | None = `None` | window | Close the tabs to the right of the tab (in its group); one question about all modified ones. |
 | `tab.close_unmodified` | Tab: Close Unmodified Tabs | `Ctrl+K, U` | `index`: int | None = `None` | window | Close the tabs of the group that have no unsaved changes (modified tabs stay open; no questions). |
 | `tab.close_with_deleted_files` | Tab: Close Tabs With Deleted Files |  | `index`: int | None = `None` | window | Close the group's tabs whose file was deleted on disk (marked "(deleted)"). Each file is checked again first: one that is back keeps its tab. Modified tabs ask once (Save recreates the file). |
+| `tab.copy_file_name` | Tab: Copy File Name |  | `index`: int | None = `None` | window | Copy the tab's file name (without its folder) to the clipboard (the clicked tab from the tab menu, else the active one). |
+| `tab.copy_path` | Tab: Copy Full Path |  | `index`: int | None = `None` | window | Copy the full path of the tab's file to the clipboard (the clicked tab from the tab menu, else the active one). |
 
 ## `terminal.*`
 
