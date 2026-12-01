@@ -336,6 +336,26 @@ def test_open_cursor_selection_menu_copy(tmp_path: Path, runtime: AsyncRuntime) 
     assert (x, y) == (10, 20)
 
 
+def test_ignore_whitespace_refuses_hunk_and_line_staging(
+    tmp_path: Path, runtime: AsyncRuntime
+) -> None:
+    root, repo = make_repo(tmp_path)
+    write(root / "a.txt", TEXT.replace("line 3\n", "line three\n"))
+    h = Harness(runtime, sources.WorkingChanges(repo, "a.txt"), **{"diff.ignore_whitespace": True})
+    h.ctl.refresh(keep=False)
+    init = h.init()
+    assert init["ignoreWhitespace"] is True
+    h.page({"op": "stage", "req": 1, "hunk": 0})
+    assert h.result(1)["ok"] is False
+    h.page({"op": "stage", "req": 2, "rows": [h.row(init, "+", "line three")]})
+    assert h.result(2)["ok"] is False
+    h.page({"op": "discard", "req": 3, "hunk": 0})
+    assert h.result(3)["ok"] is False
+    assert staged_text(root, "a.txt") == TEXT
+    assert (root / "a.txt").read_text() == TEXT.replace("line 3\n", "line three\n")
+    assert h.host.questions == []
+
+
 def test_layout_ignore_whitespace_nav_and_unknown_ops(
     tmp_path: Path, runtime: AsyncRuntime
 ) -> None:

@@ -87,6 +87,9 @@ minor versions may still change settings, commands and the plugin API.
   "opens files and folders in the editor (the running one, if any)".
 
 ### Fixed
+- Discarding a hunk or lines in the Changes pane no longer turns every line ending of a
+  CRLF file into LF when git converts line endings (`core.autocrlf=input`): only the
+  discarded lines change, the rest of the file keeps its bytes.
 - Windows: **Reveal in File Explorer** selects the right file when its path has a comma
   (Explorer split the path at the comma).
 - Debugging a Python project from an installed editor no longer writes bytecode into the
