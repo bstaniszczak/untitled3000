@@ -97,6 +97,7 @@ def open_source(
     if reveal is not None:
         tab.controller.reveal(*reveal)
     tab.start()
+    tab.focus_page()  # the diff keys work at once
     return tab
 
 

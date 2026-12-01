@@ -566,13 +566,23 @@ class GitBridge:
         for v in self.frame.views():
             if v.git_doc is not None:
                 out.setdefault(id(v.git_doc.state), v.git_doc.state)
+        from untitled3000.ui import diffview
+
+        for tab in diffview.tabs(self.frame):
+            if tab.state is not None:
+                out.setdefault(id(tab.state), tab.state)
         return list(out.values())
 
     def current_state(self) -> RepoState | None:
-        """The repository of the active tab, else the project's."""
+        """The repository of the active tab (an editor or a diff tab), else the project's."""
         view = self.frame.active_view()
         if view is not None and view.git_doc is not None:
             return view.git_doc.state
+        from untitled3000.ui import diffview
+
+        tab = diffview.active_tab(self.frame)
+        if tab is not None and tab.state is not None:
+            return tab.state
         return self.project_state
 
     def entry(self, st: RepoState, rel: str) -> StatusEntry | None:
