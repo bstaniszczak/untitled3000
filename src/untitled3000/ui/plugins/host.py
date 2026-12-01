@@ -558,7 +558,7 @@ class PluginHost:
                 self.ui.web.create_declared(rt)
             if rec.manifest.tree_views:  # declared tree views: made in activate
                 self.ui.trees.check_declared(rt)
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # sys.exit() while importing / activating
             for err in rt.dispose():
                 log.debug("dispose after failed activation: %s", err)
             rec.runtime = None

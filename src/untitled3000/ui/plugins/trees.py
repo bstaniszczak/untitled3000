@@ -736,7 +736,7 @@ class PluginTreeView(Visibility, api.TreeView):
             return
         try:
             result = self.provider.children(parent.item if parent is not None else None)
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # sys.exit() in a plugin
             self._failed(pid, gen, e)
             return
         if not inspect.isawaitable(result):

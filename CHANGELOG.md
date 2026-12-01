@@ -190,6 +190,9 @@ minor versions may still change settings, commands and the plugin API.
 - Plugin backends in Docker: a project under a folder whose name changes length when
   compared case-insensitively (`Straße`) no longer gets wrong container paths (one character
   of the path was cut off).
+- `sys.exit()` in a plugin's command, callback, provider, save participant or background
+  task no longer ends the editor (or its background work); it is reported in the Plugins
+  log like any other error.
 
 ### Security
 - **Language servers can no longer write files anywhere on disk.** An edit a server sends

@@ -649,6 +649,24 @@ class _Settings(api.Settings):
         )
 
 
+def _no_exit(e: BaseException) -> BaseException:
+    """A plugin's ``SystemExit`` as an ordinary error (it must not end the editor)."""
+    if isinstance(e, SystemExit):
+        err = RuntimeError(f"the plugin called sys.exit({e.code!r}); ignored")
+        err.__traceback__ = e.__traceback__
+        return err
+    return e
+
+
+async def _contained[T](coro: Coroutine[Any, Any, T]) -> T:
+    """``coro`` with a ``SystemExit`` turned into an error: it would stop the editor's
+    async runtime (the loop thread)."""
+    try:
+        return await coro
+    except SystemExit as e:
+        raise _no_exit(e) from None
+
+
 class _Logger(api.Logger):
     def __init__(self, rt: PluginRuntime) -> None:
         self._rt = rt
@@ -888,6 +906,7 @@ class PluginRuntime(api.PluginContext):
             coro = in_thread()
         else:
             raise TypeError("run_async needs a function or a coroutine")
+        coro = _contained(coro)
         holder: list[_Task] = []
 
         def live() -> bool:
@@ -1237,8 +1256,8 @@ class PluginRuntime(api.PluginContext):
             return None
         try:
             return fn(*args)
-        except Exception as e:
-            self.host.report(self.record, f"{what} failed", e)
+        except (Exception, SystemExit) as e:  # sys.exit() in a plugin never ends the editor
+            self.host.report(self.record, f"{what} failed", _no_exit(e))
             return None
 
     def command_context(self, ctx: CoreContext) -> api.CommandContext:
