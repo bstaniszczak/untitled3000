@@ -13,10 +13,11 @@ All methods are coroutines for the AsyncRuntime loop. Line numbers are 1-based.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from untitled3000.core.gitdiff import DiffLine
 from untitled3000.core.review_lines import LineMap, find_diff_line, old_line_outside_hunks
@@ -24,6 +25,7 @@ from untitled3000.services.forge.errors import (
     BranchNotPushed,
     ForgeException,
     ForgeNotLoggedIn,
+    ForgeUnsupported,
     NotInDiff,
 )
 from untitled3000.services.forge.models import (
@@ -44,9 +46,10 @@ from untitled3000.services.forge.models import (
     Side,
     ThreadLocation,
     Verdict,
+    ViewedState,
 )
 from untitled3000.services.forge.remotes import RepoRef, parse_remote_url
-from untitled3000.services.forge.runner import ForgeCli
+from untitled3000.services.forge.runner import NETWORK_TIMEOUT, ForgeCli
 from untitled3000.services.forge.suggestions import suggestion_edit
 from untitled3000.services.git.errors import GitException
 from untitled3000.services.git.repo import GitRepo
@@ -54,6 +57,24 @@ from untitled3000.services.git.repo import GitRepo
 if TYPE_CHECKING:
     from untitled3000.core.patch_lines import PatchMap
     from untitled3000.services.forge.patch import PatchThread
+
+
+class ViewedStore(Protocol):
+    """Where locally kept "viewed" marks live (GitLab): a JSON key / value store — the
+    editor passes its per-project storage (``api.Storage``), tests a dict wrapper."""
+
+    def get(self, key: str, default: Any = None) -> Any: ...
+
+    def set(self, key: str, value: Any) -> None: ...
+
+
+def patch_hash(f: ChangedFile) -> str:
+    """A changed file's diff as the host shows it, hashed: a local "viewed" mark made at
+    another hash reads back as ``changed``."""
+    h = hashlib.sha1(usedforsecurity=False)
+    for part in (f.path, f.old_path or "", f.status, str(f.binary), f.patch or ""):
+        h.update(part.encode("utf-8", "surrogateescape") + b"\0")
+    return h.hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +98,9 @@ class ForgeRepo(ABC):
     can_unapprove: bool = False
     #: The host has "request changes" as a review verdict through its API (GitHub).
     can_request_changes: bool = True
+    #: "Viewed" marks are kept by the editor (GitLab has no API for them), in
+    #: :attr:`viewed_store`.
+    viewed_local: bool = False
 
     def __init__(self, cli: ForgeCli, ref: RepoRef, git: GitRepo, *, list_limit: int = 30):
         self.cli = cli
@@ -87,6 +111,8 @@ class ForgeRepo(ABC):
         self._auth: AuthStatus | None = None
         self._files: dict[tuple[int, str], list[ChangedFile]] = {}
         self._remote_urls: dict[str, tuple[str, ...]] = {}
+        #: the editor's store of local "viewed" marks (:attr:`viewed_local` hosts)
+        self.viewed_store: ViewedStore | None = None
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.ref.host}/{self.ref.path})"
@@ -585,13 +611,24 @@ class ForgeRepo(ABC):
         ``cr.head_sha``); see :mod:`untitled3000.services.forge.patch`. GitLab threads of
         another version are checked against the commented line's text, read from the
         commits locally (``git show``; not placed when the commit is missing)."""
-        from untitled3000.services.forge.patch import needs_text, place_threads
+        from untitled3000.services.forge.patch import place_threads
+
+        texts = await self.commented_lines(cr, threads)
+        return place_threads(pmap, files, threads, head_sha=cr.head_sha, texts=texts)
+
+    async def commented_lines(
+        self, cr: ChangeRequest, threads: Sequence[ReviewThread]
+    ) -> dict[str, str | None]:
+        """Thread id → the commented line's text for the threads whose placement needs it
+        (GitLab threads of another version of ``cr``, ``patch.needs_text``), read from the
+        commits locally (None: the commit is missing)."""
+        from untitled3000.services.forge.patch import needs_text
 
         texts: dict[str, str | None] = {}
         for t in threads:
             if needs_text(t, cr.head_sha):
                 texts[t.id] = await self._commented_line(t)
-        return place_threads(pmap, files, threads, head_sha=cr.head_sha, texts=texts)
+        return texts
 
     async def _commented_line(self, t: ReviewThread) -> str | None:
         p = t.position
@@ -635,6 +672,141 @@ class ForgeRepo(ABC):
             loc.line,
             exact=loc.exact and not thread.outdated,
             line_count=count,
+        )
+
+    # ------------------------------------------------------------------ the diff view
+
+    async def has_commit(self, sha: str) -> bool:
+        """``sha`` is a commit of the local repository."""
+        if not sha:
+            return False
+        out = await self.git.git("cat-file", "-e", f"{sha}^{{commit}}", ok=(0, 1, 128))
+        return out.returncode == 0
+
+    async def merge_base(self, cr: ChangeRequest) -> str | None:
+        """The commit the change request's diff starts at: GitLab's ``diff_refs.base_sha``;
+        on GitHub ``git merge-base base head`` (``cr.base_sha`` is the base branch's tip).
+        None when a commit is not available locally."""
+        if not await self.has_commit(cr.head_sha):
+            return None
+        if self.kind == "gitlab":
+            return cr.base_sha if await self.has_commit(cr.base_sha) else None
+        if not await self.has_commit(cr.base_sha):
+            return None
+        out = await self.git.git("merge-base", cr.base_sha, cr.head_sha, ok=(0, 1))
+        return out.text.strip() or None
+
+    def _fetch_refspecs(self, cr: ChangeRequest) -> list[str]:
+        """What :meth:`fetch_change_request` fetches (into ``FETCH_HEAD`` only)."""
+        raise ForgeUnsupported(f"fetching is not supported for {self.kind}")
+
+    async def fetch_change_request(self, cr: ChangeRequest) -> None:
+        """Fetch the change request's head and its target branch from the host's remote —
+        the commits a diff needs — without creating or moving any branch."""
+        remote = self.ref.remote or "origin"
+        await self.git.git(
+            "fetch",
+            "--no-tags",
+            remote,
+            *self._fetch_refspecs(cr),
+            write=True,
+            timeout=NETWORK_TIMEOUT,
+        )
+
+    async def checked_out(self, cr: ChangeRequest) -> bool:
+        """The change request's branch is what the working tree has: HEAD is its head
+        commit, or the checked-out branch is its source branch with the head commit in it
+        (local commits on top are fine)."""
+        info = await self.branch_info()
+        if info is None:
+            out = await self.git.git("rev-parse", "HEAD", ok=(0, 128))
+            return bool(cr.head_sha) and out.text.strip() == cr.head_sha
+        if info.oid and info.oid == cr.head_sha:
+            return True
+        if (info.remote_branch or info.name) != cr.source_branch:
+            return False
+        return await self._contains(info.oid, cr.head_sha)
+
+    async def _contains(self, oid: str, sha: str) -> bool:
+        """``sha`` is ``oid`` or one of its ancestors."""
+        if not oid or not sha or not await self.has_commit(sha):
+            return False
+        out = await self.git.git("merge-base", "--is-ancestor", sha, oid, ok=(0, 1, 128))
+        return out.returncode == 0
+
+    async def viewed_files(self, cr: ChangeRequest) -> dict[str, ViewedState]:
+        """Every changed file's "viewed" mark for the viewer (a missing path: unviewed).
+        Local marks (:attr:`viewed_local`) read back as ``changed`` when the file's diff is
+        not the one it was marked at."""
+        if not self.viewed_local:
+            raise ForgeUnsupported(f"{self.kind} has no viewed files")
+        marks = self._viewed_marks(cr)
+        out: dict[str, ViewedState] = {}
+        if not marks:
+            return out
+        for f in await self._cached_files(cr):
+            mark = marks.get(f.path)
+            if isinstance(mark, str):
+                out[f.path] = "viewed" if mark == patch_hash(f) else "changed"
+        return out
+
+    async def set_viewed(self, cr: ChangeRequest, path: str, viewed: bool) -> None:
+        """Mark ``path`` as viewed / not viewed."""
+        if not self.viewed_local:
+            raise ForgeUnsupported(f"{self.kind} has no viewed files")
+        store = self.viewed_store
+        if store is None:
+            raise ForgeException("there is no place to keep the viewed marks")
+        marks = dict(self._viewed_marks(cr))
+        if viewed:
+            f = await self.file(cr, path)
+            if f is None:
+                raise ForgeException(f"{path} is not changed in {cr.ref}")
+            marks[f.path] = patch_hash(f)
+        else:
+            marks.pop(path, None)
+        store.set(self._viewed_key(cr), marks)
+
+    def _viewed_key(self, cr: ChangeRequest) -> str:
+        return f"viewed:{self.kind}:{self.ref.host}:{self.ref.path}:{cr.number}"
+
+    def _viewed_marks(self, cr: ChangeRequest) -> Mapping[str, Any]:
+        store = self.viewed_store
+        marks = store.get(self._viewed_key(cr), {}) if store is not None else {}
+        return cast(Mapping[str, Any], marks) if isinstance(marks, dict) else {}
+
+    async def commit_suggestion(
+        self,
+        cr: ChangeRequest,
+        thread: ReviewThread,
+        comment: Comment,
+        index: int,
+        message: str,
+    ) -> str:
+        """Commit suggestion ``index`` of ``comment`` to the change request's source branch
+        through the host's API (for a branch that is not checked out); returns the new head
+        commit. GitHub: the contents API (it has no "apply suggestion" API); GitLab: its
+        own ``suggestions/:id/apply``."""
+        raise ForgeUnsupported(f"{self.kind} cannot commit suggestions")
+
+    def suggestion_at_head(
+        self, cr: ChangeRequest, thread: ReviewThread, comment: Comment, index: int
+    ) -> LineEdit:
+        """The edit suggestion ``index`` of ``comment`` makes to the file at the change
+        request's head (the thread must be current, on the new side)."""
+        if not comment.suggestions:
+            raise ForgeException("the comment has no suggestion")
+        if not 0 <= index < len(comment.suggestions):
+            raise ForgeException("there is no such suggestion in the comment")
+        if thread.path is None or thread.side != "new":
+            raise ForgeException("a suggestion applies to lines of the new version only")
+        if thread.outdated or thread.line is None:
+            raise ForgeException(
+                "the commented code changed since the suggestion was made — check out the "
+                "branch to apply it by hand"
+            )
+        return suggestion_edit(
+            thread.path, comment.suggestions[index], thread.start_line, thread.line
         )
 
 

@@ -44,6 +44,9 @@ type ListFilter = Literal["open", "mine", "review_requested", "assigned", "close
 type MergeMethod = Literal["merge", "squash", "rebase"]
 type CommentKind = Literal["review", "general"]  # line/file comment vs conversation comment
 type LineKind = Literal[" ", "+", "-"]
+#: A changed file's "viewed" mark: GitHub's VIEWED / UNVIEWED / DISMISSED (viewed, then
+#: changed); GitLab: kept locally with the patch it was marked at.
+type ViewedState = Literal["viewed", "unviewed", "changed"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +71,8 @@ class Suggestion:
     text: str
     lines_above: int = 0
     lines_below: int = 0
+    host_id: int | None = None  # GitLab: the suggestion's id (``PUT suggestions/:id/apply``)
+    applied: bool = False  # GitLab: already applied (it cannot be applied again)
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +237,7 @@ class ChangeRequest:
     deletions: int | None = None
     changed_files: int | None = None
     cross_repository: bool = False  # from a fork
+    maintainer_can_modify: bool = False  # GitHub: a fork's PR accepts the maintainers' commits
     source_repository: str = ""  # "owner/name" / "group/project" of the head (forks)
     source_project_id: int | None = None  # GitLab
     target_project_id: int | None = None  # GitLab
