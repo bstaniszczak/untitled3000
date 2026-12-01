@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from untitled3000.core.uris import is_file_uri, path_to_uri, uri_key, uri_to_path
+from untitled3000.core.uris import is_file_uri, is_page_url, path_to_uri, uri_key, uri_to_path
 
 
 def test_windows_drive_path_roundtrip() -> None:
@@ -55,3 +57,27 @@ def test_reserved_chars_encoded() -> None:
     uri = path_to_uri(r"C:\a#b%c?.py", windows=True)
     assert uri == "file:///C:/a%23b%25c%3F.py"
     assert uri_to_path(uri, windows=True) == r"C:\a#b%c?.py"
+
+
+def test_is_page_url_is_exactly_our_page(tmp_path: Path) -> None:
+    page = (tmp_path / "data" / "terminal" / "terminal.html").as_uri()
+    assert is_page_url(page, page) and is_page_url(page + "#x", page)
+    assert is_page_url(page + "?a=1", page)
+    assert is_page_url(page.replace("file:///", "file://localhost/", 1), page)
+    # a terminal.html anywhere else is not the terminal page
+    other = (tmp_path / "repo" / "terminal.html").as_uri()
+    assert not is_page_url(other, page)
+    assert not is_page_url("file://evil/share/data/terminal/terminal.html", page)
+    assert not is_page_url("https://evil.example/terminal.html", page)
+    assert not is_page_url("", page)
+    upper = page.upper().replace("FILE:", "file:")
+    assert is_page_url(upper, page, windows=True)
+    assert not is_page_url(upper, page, windows=False)
+
+
+def test_the_terminal_page_url_is_recognised() -> None:
+    from untitled3000.core.paths import package_data_dir
+
+    page = (package_data_dir() / "terminal" / "terminal.html").resolve().as_uri()
+    assert is_page_url(page + "#ready", page)
+    assert not is_page_url(page.replace("/terminal/terminal.html", "/preview/terminal.html"), page)

@@ -278,6 +278,9 @@ minor versions may still change settings, commands and the plugin API.
   such as `C:\..\..\etc\passwd` for Claude Code, a plugin backend or a container in WSL
   gave the distribution's own `/etc/passwd`; a drive path whose `..` climbs above the drive
   is now refused.
+- **The terminal stays on its own page.** Like the Markdown preview, the terminal no longer
+  shows another `terminal.html` (for example one dropped onto it from a cloned repository)
+  in its place.
 
 ## [0.5.0] - 2026-12-01
 

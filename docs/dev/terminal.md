@@ -122,7 +122,11 @@ system, so `TerminalManager` does it in the executor.
 is loaded once (`file:` URL, CSP `script-src 'self'`, no eval, no network — like the Markdown
 preview) and driven with `RunScriptAsync` only; `AddScriptMessageHandler("wx")` before
 `LoadURL`; calls before `ready` are queued. `EnableBrowserAcceleratorKeys(False)` keeps F5,
-Ctrl+F, Ctrl+P … away from the browser engine.
+Ctrl+F, Ctrl+P … away from the browser engine. `EVT_WEBVIEW_NAVIGATING` is vetoed for
+anything but **exactly** the page's own URL (`core/uris.is_page_url`, shared with the
+Markdown preview's `is_shell_url`): a `terminal.html` anywhere else — dropped onto the view,
+say from a cloned repository — would run without the CSP and get the message bridge;
+`http(s)` links go to `open_external`.
 
 JS API (`U3KT.*`, documented at the top of `terminal.js`): `configure`, `setTheme`,
 `create(id, {watch, cols, rows})`, `show(id, focus)`, `write({id: [data, seq]})`, `paste`,

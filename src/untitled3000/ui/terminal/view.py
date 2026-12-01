@@ -237,9 +237,11 @@ class TerminalView(wx.Panel):
             log.exception("terminal: handling %r failed", kind)
 
     def _on_navigating(self, evt: Any) -> None:
+        from untitled3000.core.uris import is_page_url
+
         url = evt.GetURL()
-        if url.startswith("file:") and url.split("#")[0].endswith("terminal.html"):
-            return
+        if is_page_url(url, page_url()):
+            return  # the page itself — exactly ours, not any terminal.html
         evt.Veto()  # never navigate the terminal page away
         if url.startswith(("http://", "https://")):
             open_external(url)
