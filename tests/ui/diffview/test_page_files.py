@@ -107,10 +107,11 @@ def check_doc(doc: dict[str, Any], nstyles: int) -> None:
         if new is not None:
             assert new > last_new
             last_new = new
+        units = len(text.encode("utf-16-le", "surrogatepass")) // 2  # offsets are UTF-16
         _ranges(runs, 3)
-        assert all(r[0] + r[1] <= len(text) and 0 <= r[2] < nstyles for r in runs)
+        assert all(r[0] + r[1] <= units and 0 <= r[2] < nstyles for r in runs)
         _ranges(words, 2)
-        assert all(r[0] + r[1] <= len(text) for r in words)
+        assert all(r[0] + r[1] <= units for r in words)
     for h in doc["hunks"]:
         assert set(h) == {"first", "last", "header", "stage"}
         assert 0 <= h["first"] <= h["last"] < len(rows)
@@ -125,7 +126,11 @@ def check_doc(doc: dict[str, Any], nstyles: int) -> None:
             seen_right.append(right)
     assert seen_left == sorted(i for i, r in enumerate(rows) if r[0] != "+")
     assert seen_right == sorted(i for i, r in enumerate(rows) if r[0] != "-")
-    assert doc["complete"] == all(r[0] != "gap" for r in rows)
+    # gap rows → not complete; without gaps a hunks-only document whose end is unknown (both
+    # texts missing) is not complete either
+    if any(r[0] == "gap" for r in rows):
+        assert doc["complete"] is False
+    assert isinstance(doc["complete"], bool)
 
 
 def check_thread(t: dict[str, Any], nrows: int, *, orphan: bool) -> None:

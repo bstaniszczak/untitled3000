@@ -57,6 +57,7 @@ class DiffDocument:
     hunks: tuple[DocHunk, ...]
     split: tuple[tuple[int, int], ...]   # (left row | -1, right row | -1) per split line
     complete: bool                       # False: has "gap" rows (texts missing / too big)
+                                         # or the end is unknown (both texts missing)
 
     def row_of(self, side: Literal["old", "new"], line: int) -> int | None: ...
     def change_rows(self) -> list[int]: ...       # first row of each change block (next / prev)
@@ -150,6 +151,11 @@ the forge layer's job (W4, as `services/forge/patch.py` does today).
 - Bench: `uv run python bench/diffdoc.py` (5 000 / 50 000 lines). 5 000 lines with a change
   every 50 lines: `from_hunks` ≈ 8 ms, `from_texts` ≈ 10 ms, `to_wire` with word spans
   ≈ 4 ms, 0.52 MB of JSON.
+- Page contract: `tests/ui/diffview/test_wire_model.py` (no GUI) runs `to_wire()` of
+  documents from every builder through the page's wire-shape check (`test_page_files.py`)
+  and, under node, through `model.js` (split pairing, layout, code HTML with UTF-16 spans).
+  That check measures span ends in UTF-16 units and accepts `complete: false` without gap
+  rows (hunks only, end unknown).
 
 ### Wire form (`to_wire`)
 
