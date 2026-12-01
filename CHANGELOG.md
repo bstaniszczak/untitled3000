@@ -78,6 +78,9 @@ minor versions may still change settings, commands and the plugin API.
   Such names are now refused. The debugger also no longer opens a network path that a
   debug adapter reports for a stack frame unless it is inside the project or the
   configuration's folders (a line in the Debug Console instead).
+- **MicroPython: "edit on device" refuses board files named like Windows devices**
+  (`nul`, `con.py`, `com3`, …): their local copy would have opened the device instead of a
+  file.
 
 ### Fixed
 - **Debugger: Stop during the start no longer leaves the program running.** Pressing Stop

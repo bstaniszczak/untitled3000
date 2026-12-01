@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.jsonstore import atomic_write_json, load_json
-from untitled3000.core.paths import path_key
+from untitled3000.core.paths import path_key, windows_safe
 
 if TYPE_CHECKING:
     from untitled3000.core.mpy_sync import SyncPlan
@@ -187,8 +187,6 @@ _QUIET_OPS = frozenset({"ls", "stat", "probe", "exec", "eval", "hash", "connect"
 
 # ------------------------------------------------------------------- edit on device
 
-_BAD_NAME = re.compile(r'[<>:"\\|?*\x00-\x1f]')
-
 
 def port_slug(port: str) -> str:
     """A folder name for a port: ``COM5`` → ``COM5``, ``fake:demo`` → ``fake_demo``."""
@@ -196,15 +194,17 @@ def port_slug(port: str) -> str:
 
 
 def cache_path(root: Path, port: str, device_path: str) -> Path:
-    """Local copy of board file ``device_path`` for editing: ``<root>/<port>/<path>``.
-    Raises ValueError for board names Windows cannot store."""
+    r"""Local copy of board file ``device_path`` for editing: ``<root>/<port>/<path>``.
+    Raises ValueError for board names Windows cannot store (on every system, so a copy
+    behaves the same everywhere): ``<>:"\|?*``, trailing dots / spaces and device names
+    such as ``nul``, ``con.py``, ``com3`` (opening one would open the device)."""
     from untitled3000.core.mpy_paths import normpath
 
     parts = [p for p in normpath(device_path).split("/") if p]
     if not parts:
         raise ValueError("not a file: /")
     for p in parts:
-        if _BAD_NAME.search(p) or p in (".", "..") or p.endswith((" ", ".")):
+        if p in (".", "..") or not windows_safe(p):
             raise ValueError(f"cannot store {device_path!r} as a local file (name {p!r})")
     return root.joinpath(port_slug(port), *parts)
 

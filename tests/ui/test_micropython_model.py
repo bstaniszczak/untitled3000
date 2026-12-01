@@ -203,7 +203,8 @@ def test_cache_paths_round_trip(tmp_path: Path) -> None:
     assert p == root / "fake_demo" / "lib" / "x.py"
     assert model.cache_device_path(root, p) == ("fake_demo", "/lib/x.py")
     assert model.cache_device_path(root, tmp_path / "other.py") is None
-    for bad in ("/a:b.py", "/", "/x/../y?"):
+    # review B-8: Windows device names would open the device, not a file
+    for bad in ("/a:b.py", "/", "/x/../y?", "/nul", "/lib/con.py", "/COM3", "/lpt1.txt", "/x."):
         try:
             model.cache_path(root, "COM5", bad)
         except ValueError:
