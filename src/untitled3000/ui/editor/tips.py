@@ -48,6 +48,11 @@ def show(
         hide(ed)
         return
     log.debug("tip at %s: %r", pos, text[:300])
+    if ed.CallTipActive():
+        # Scintilla (seen on Windows) keeps drawing the open tip's old text when a new one
+        # is shown in its place: the language server's hover hid the debugger's value
+        # that replaced it a moment later. Close the open tip first.
+        ed.CallTipCancel()
     ed.CallTipShow(pos, text)
     if highlight is not None:
         start, end = highlight
