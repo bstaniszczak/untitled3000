@@ -5,6 +5,7 @@ the same document, documentation re-created, restored tabs built first). GUI tes
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -276,6 +277,19 @@ def test_a_key_typed_in_a_floating_windows_editor_reaches_the_key_map_once(
     assert u3k.notebook.GetPageCount() == 0
 
 
+def _has_keyboard(win: Any) -> bool:
+    """``win`` gets the keys typed now. On Windows ``IsActive`` is per thread: the system's
+    foreground window (another program, another test process) may be a different one, and
+    synthetic keys would go there."""
+    if not win.IsActive():
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        return ctypes.windll.user32.GetForegroundWindow() == win.GetHandle()
+    return True
+
+
 @pytest.mark.gui_focus
 def test_keys_typed_for_real_into_a_floating_window(u3k: Any) -> None:
     """Real keyboard input (``wx.UIActionSimulator``) into a floating window's editor:
@@ -285,11 +299,13 @@ def test_keys_typed_for_real_into_a_floating_window(u3k: Any) -> None:
     win.Show()
     win.Raise()
     view.SetFocus()
-    if not pump(lambda: win.IsActive() and wx.Window.FindFocus() is view, timeout=3):
+    if not pump(lambda: _has_keyboard(win) and wx.Window.FindFocus() is view, timeout=3):
         pytest.skip("the floating window did not get the keyboard focus")
     sim = wx.UIActionSimulator()
     sim.Text(b"ab")  # pyright: ignore[reportArgumentType]  (bytes at runtime)
-    assert pump(lambda: view.GetText() == "ab")
+    if not pump(lambda: view.GetText() == "ab") and not _has_keyboard(win):
+        pytest.skip("another window took the keyboard focus while typing")
+    assert view.GetText() == "ab"
     sim.Char(ord("N"), wx.MOD_CONTROL)
     assert pump(lambda: win.notebook.GetPageCount() == 2)
     pump(lambda: False, timeout=0.3)
