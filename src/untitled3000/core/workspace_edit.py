@@ -68,17 +68,32 @@ class FileTarget:
     versions: tuple[int | None, ...]
 
 
+def uri_key(uri: str) -> tuple[Path, str]:
+    """``(path, path_key)`` of an edit's file URI. Raises :class:`EditRefused`."""
+    try:
+        path = normalize_path(uri_to_path(uri))
+    except ValueError:  # another scheme, or bad percent-encoding
+        raise EditRefused(f"unsupported URI {uri}") from None
+    return path, path_key(path)
+
+
+def apply_target(text: str, target: FileTarget) -> str:
+    """``text`` with all of ``target``'s edits applied, batch after batch (each batch refers
+    to the text the previous one produced; positions are UTF-8, see ``text_edits``). The one
+    implementation behind a closed file's write and the edit preview. Raises
+    :class:`ValueError` (overlapping edits)."""
+    for batch in target.batches:
+        text = apply_text_edits(text, batch)
+    return text
+
+
 def file_targets(plan: WorkspaceEditPlan) -> list[FileTarget]:
     """The plan's text edits per file, first-touch order. Raises :class:`EditRefused`."""
     order: dict[str, tuple[Path, str, list[tuple[TextEdit, ...]], list[int | None]]] = {}
     for op in plan.operations:
         if not isinstance(op, TextFileEdit):
             raise EditRefused("file create / rename / delete is not supported yet")
-        try:
-            path = normalize_path(uri_to_path(op.uri))
-        except ValueError:  # another scheme, or bad percent-encoding
-            raise EditRefused(f"unsupported URI {op.uri}") from None
-        key = path_key(path)
+        path, key = uri_key(op.uri)
         entry = order.setdefault(key, (path, op.uri, [], []))
         entry[2].append(op.edits)
         entry[3].append(op.version)
@@ -168,8 +183,7 @@ def prepare_disk_edits(
             )
         new = text
         try:
-            for batch in t.batches:
-                new = apply_text_edits(new, batch)
+            new = apply_target(new, t)
             new_data = encode_text(new, fmt)
         except (ValueError, UnicodeError) as e:
             raise EditRefused(f"{name}: {e}") from e

@@ -169,3 +169,15 @@ def test_a_file_changed_since_it_was_read_is_not_overwritten(tmp_path: Path) -> 
     with pytest.raises(W.EditRefused, match="changed on disk"):
         W.write_disk_edits(disk)
     assert a.read_bytes() == b"old\n" and b.read_bytes() == b"someone else's text\n"
+
+
+def test_apply_target_applies_batches_in_order(tmp_path: Path) -> None:
+    a = tmp_path / "a.py"
+    (t,) = targets(
+        edit(a, (r(0, 0, 0, 3), "abcd")),
+        edit(a, (r(0, 4, 0, 4), "!")),  # refers to the text the first batch produced
+    )
+    assert W.apply_target("foo\r\nx\r\n", t) == "abcd!\r\nx\r\n"
+    (bad,) = targets(edit(a, (r(0, 0, 0, 3), "x"), (r(0, 2, 0, 3), "y")))
+    with pytest.raises(ValueError, match="overlap"):
+        W.apply_target("abcdef", bad)
