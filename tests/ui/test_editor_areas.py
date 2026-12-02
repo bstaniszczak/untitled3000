@@ -229,3 +229,19 @@ def test_removing_an_active_area_whose_window_is_closing_refreshes(u3k: Any) -> 
     u3k.remove_area(area)
     assert calls == ["lsp"]  # the main area's tab is the active editor again
     assert u3k.areas.active is u3k.areas.main
+
+
+def test_a_removed_area_no_longer_routes_keys_or_activation(u3k: Any) -> None:
+    before = u3k.notebook.GetPageCount()
+    area = floating(u3k)
+    u3k.remove_area(area)
+    evt = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+    evt.SetKeyCode(ord("N"))
+    evt.SetControlDown(True)
+    area.host.ProcessEvent(evt)
+    activate = wx.ActivateEvent(wx.wxEVT_ACTIVATE, True)
+    activate.SetEventObject(area.host)
+    area.host.ProcessEvent(activate)
+    pump(lambda: False, timeout=0.2)
+    assert u3k.notebook.GetPageCount() == before and area.notebook.GetPageCount() == 0
+    assert u3k.areas.active is u3k.areas.main

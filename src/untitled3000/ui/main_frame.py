@@ -103,6 +103,8 @@ class MainFrame(wx.Frame):
         # the editor areas: this window's (the notebook above) + its floating windows'
         self.areas = EditorAreas(EditorArea(self, self, lambda: self.notebook))
         self.editor_area = self.areas.main  # ui/editor_area.area_of
+        # floating areas' EVT_ACTIVATE handlers (unbound by remove_area)
+        self._area_activations: dict[EditorArea, Callable[[wx.ActivateEvent], None]] = {}
         self.find_panel = FindPanel(self.center, self.active_view, app.theme, app.dispatcher)
         self.find_panel.Hide()
         self._csizer = csizer = wx.BoxSizer(wx.VERTICAL)
@@ -246,10 +248,16 @@ class MainFrame(wx.Frame):
         self.areas.add(area)
         self._wire_notebook(area.notebook)
         area.host.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
-        area.host.Bind(wx.EVT_ACTIVATE, lambda evt: self._on_area_activate(area, evt))
+        on_activate = self._area_activations[area] = lambda evt: self._on_area_activate(area, evt)
+        area.host.Bind(wx.EVT_ACTIVATE, on_activate)
 
     def remove_area(self, area: EditorArea) -> None:
         """A floating window closes (its tabs were moved or closed first)."""
+        if area.host:
+            area.host.Unbind(wx.EVT_CHAR_HOOK, handler=self._on_char_hook)
+            on_activate = self._area_activations.pop(area, None)
+            if on_activate is not None:
+                area.host.Unbind(wx.EVT_ACTIVATE, handler=on_activate)
         if area.status is not self.status_ctl:
             area.status.close()  # its pending message timer
         if self.areas.remove(area) and not self._closing:
@@ -272,7 +280,9 @@ class MainFrame(wx.Frame):
         return any(a.host.IsActive() for a in self.areas.all())
 
     def _on_area_activate(self, area: EditorArea, evt: wx.ActivateEvent) -> None:
-        if evt.GetActive():
+        if self._closing:
+            pass  # the window is going: its bridges may be closed already
+        elif evt.GetActive():
             self.focus_area(area)
         else:
             self.resolver.reset()  # a pending chord does not carry over to another window
