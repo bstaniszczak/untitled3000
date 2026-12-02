@@ -18,7 +18,8 @@ commands = CommandSet(owner="builtin")
 
 
 def _has_tab(ctx: CommandContext) -> bool:
-    return ctx.window.active_notebook().GetPageCount() > 0
+    """A tab to act on: the clicked one (tab menu), else the active area's."""
+    return tab_ops.target_page(ctx.window, None, ctx.target) is not None
 
 
 def _enabled(kind: tab_ops.CloseKind) -> Callable[[CommandContext], bool]:
@@ -78,10 +79,11 @@ def close_with_deleted_files(ctx: CommandContext, index: int | None = None) -> N
 
 
 def _has_file(ctx: CommandContext) -> bool:
-    """A saved file in the active tab; the tab menu decided for the clicked tab already."""
-    if ctx.source == "context_menu":
+    """A saved file in the target tab: the clicked one (tab menu), else the active one. An
+    ``index`` argument from a menu is checked by the command itself (no file: a message)."""
+    if ctx.target is None and ctx.source == "context_menu":
         return True
-    return tab_ops.page_path(tab_ops.target_page(ctx.window, None)) is not None
+    return tab_ops.page_path(tab_ops.target_page(ctx.window, None, ctx.target)) is not None
 
 
 @commands.command("tab.copy_file_name", title="Tab: Copy File Name", is_enabled=_has_file)

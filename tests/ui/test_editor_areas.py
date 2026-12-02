@@ -245,3 +245,21 @@ def test_a_removed_area_no_longer_routes_keys_or_activation(u3k: Any) -> None:
     pump(lambda: False, timeout=0.2)
     assert u3k.notebook.GetPageCount() == before and area.notebook.GetPageCount() == 0
     assert u3k.areas.active is u3k.areas.main
+
+
+def test_tab_menu_commands_check_the_clicked_tab_not_the_active_one(
+    u3k: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    copied: list[str] = []
+    from untitled3000.ui import tab_ops
+
+    monkeypatch.setattr(tab_ops, "copy", lambda frame, kind, index, page: copied.append(kind))
+    p = tmp_path / "c.txt"
+    p.write_bytes(b"c\n")
+    with_file = _open(u3k, p)
+    untitled = u3k.new_file()  # the active tab has no file
+    assert u3k.active_view() is untitled
+    assert u3k.run_command("tab.copy_path", None, "context_menu", target=with_file.page)
+    assert copied == ["path"]
+    assert not u3k.run_command("tab.copy_path", None, "context_menu", target=untitled.page)
+    assert copied == ["path"]
