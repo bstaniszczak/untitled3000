@@ -81,6 +81,10 @@ the area / window of any widget in it.
   area. To decide for API 1.4: either the floating areas' groups belong to the owner
   `Window` (one list, `TabGroup.window` telling them apart) or each floating window is its
   own `Window`.
+- For the floating window (F4): a new floating status bar starts empty, so it must be
+  seeded with the current LSP / git / review texts (`set_*_status` only writes on change);
+  and the CHAR_HOOK routing needs a test with a real key event in a floating window (a key
+  must run its command once: the host's handler and the main window's must not both see it).
 - Workspace switching (`close_all_silently`, `park_workspace`) still only touches the main
   area: floating windows follow the project in the session step (F5).
 
