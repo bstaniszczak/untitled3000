@@ -52,6 +52,9 @@ type Origin = Literal["user", "server"]
 #: what the user reads when an edit was computed for text that changed since
 STALE = "the file changed — run it again"
 
+#: the failure when the user says no (Cancel in the Edit Preview, a declined dialog)
+DECLINED = "declined by the user"
+
 
 class EditRefused(Exception):
     """The edit (as a whole) is not applied; ``str(e)`` says why, for the user."""

@@ -117,6 +117,7 @@ class PreviewRequest:
     apply: Callable[[frozenset[str]], None]
     cancel: Callable[[str], None]
     rerun: Callable[[], None] | None = None
+    server: str | None = None  # the language server that asked (``workspace/applyEdit``)
 
 
 def plural(n: int, what: str) -> str:
