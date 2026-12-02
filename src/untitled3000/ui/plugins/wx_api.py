@@ -30,6 +30,7 @@ from untitled3000.core import view_state
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.commands import CommandContext as CoreContext
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.document import live_view
 from untitled3000.core.view_scroll import SCROLL_AT, clamp_line, first_row_for
 from untitled3000.ui.plugins import decor, margins
 
@@ -103,6 +104,12 @@ def _region(r: api.Region | tuple[int, int]) -> tuple[int, int]:
 
 
 # -- view ------------------------------------------------------------------------------------
+def _document(ed: EditorView) -> object:
+    """What a plugin's View stands for: the editor's document (``core/document.py``), so a
+    handle stays valid when its tab moves to another window as a new editor."""
+    return getattr(ed, "owner", ed)
+
+
 class WxView(api.View):
     __slots__ = ("_ed", "_rt")
 
@@ -111,10 +118,10 @@ class WxView(api.View):
         self._rt = rt
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, WxView) and other._ed is self._ed
+        return isinstance(other, WxView) and _document(other._ed) is _document(self._ed)
 
     def __hash__(self) -> int:
-        return id(self._ed)
+        return id(_document(self._ed))
 
     def __repr__(self) -> str:
         return f"<View {self.id} {self.path or 'untitled'}>"
@@ -122,9 +129,10 @@ class WxView(api.View):
     @property
     def editor(self) -> EditorView:
         """The underlying widget (editor-internal; plugins don't use it)."""
-        if not self._ed:
+        ed = live_view(self._ed)  # a tab moved to another window: the view showing it now
+        if ed is None:
             raise RuntimeError("the view was closed")
-        return self._ed
+        return ed
 
     @property
     def id(self) -> int:
@@ -144,7 +152,7 @@ class WxView(api.View):
 
     @property
     def is_alive(self) -> bool:
-        return bool(self._ed)
+        return live_view(self._ed) is not None
 
     def text(self) -> str:
         return self.editor.GetText()
@@ -381,8 +389,8 @@ class WxView(api.View):
     def activate(self, *, focus: bool = True) -> bool:
         if not isinstance(focus, bool):
             raise TypeError(f"focus must be a bool, not {type(focus).__name__}")
-        ed = self._ed
-        if not ed or self._rt.stopped:
+        ed = live_view(self._ed)
+        if ed is None or self._rt.stopped:
             return False
         for frame in list(self._rt.host.app.windows):
             if not frame or not any(v is ed for v in frame.views()):
