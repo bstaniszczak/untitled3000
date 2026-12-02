@@ -344,6 +344,11 @@ tag; the tags `flash`, `psram`, `strap`, `uart0`, `usb`, `wifi` (CYW43) back the
 `PinInfo.flash` / `.psram` / `.strapping` / `.uart0` / `.usb` / `.cyw43` properties.
 `find_board(name)` accepts ids and aliases (`s3`, `pico_w` ...).
 
+`esp32` is the WROOM (GPIO 16 / 17 free); `esp32-wrover` is the same chip with the PSRAM
+warning on 16 / 17 - the board resolution (B2) should pick it when the device reports SPIRAM.
+Only the pins that crash or break something are warnings; strapping pins that are usually
+harmless (ESP32 GPIO 12, C3 GPIO 8) are `info` notes, shown on hover but not as diagnostics.
+
 A board is a **spec dict** (`mpy_boards/data.py`; pin lists as `"0-19,21-23"`), built by
 `board_from_spec` and added with `register(spec)` - another board is data, not code. A label
 or note on a GPIO outside `gpios` raises `ValueError`. Tests (`tests/core/test_mpy_boards.py`)

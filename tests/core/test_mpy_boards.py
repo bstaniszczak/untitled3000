@@ -21,7 +21,15 @@ def b(name: str) -> Board:
 
 
 def test_all_boards_present() -> None:
-    assert set(BOARDS) == {"esp32", "esp32s2", "esp32s3", "esp32c3", "rp2040", "rp2040w"}
+    assert set(BOARDS) == {
+        "esp32",
+        "esp32-wrover",
+        "esp32s2",
+        "esp32s3",
+        "esp32c3",
+        "rp2040",
+        "rp2040w",
+    }
 
 
 def test_find_board_aliases() -> None:
@@ -30,6 +38,9 @@ def test_find_board_aliases() -> None:
     assert b("pico").id == "rp2040"
     assert b("Pico W").id == "rp2040w"
     assert b("pico_w").id == "rp2040w"
+    assert b("wrover").id == "esp32-wrover"
+    assert b("ESP32 SPIRAM").id == "esp32-wrover"
+    assert b("wroom").id == "esp32"
     assert find_board("nope") is None
     assert find_board(None) is None
 
@@ -57,7 +68,11 @@ def test_esp32_facts() -> None:
     # strapping + UART0 + PSRAM
     assert all(e.pins[g].strapping for g in (0, 2, 5, 12, 15))
     assert e.pins[1].uart0 and e.pins[3].uart0
-    assert e.pins[16].psram and e.pins[17].psram
+    assert not e.pins[16].psram and not e.pins[17].psram  # WROOM: free
+    w = b("esp32-wrover")
+    assert w.pins[16].psram and w.pins[17].psram and w.pins[16].worst() == "warning"
+    assert w.pins[12].adc == e.pins[12].adc and w.pins[6].flash
+    assert e.pins[12].worst() == "info" and e.pins[12].strapping
     assert e.pins[0].rtc and not e.pins[21].rtc
     assert e.adc2_needs_wifi_off
     assert e.esptool_chip == "esp32" and e.firmware_offset == 0x1000
@@ -114,12 +129,16 @@ def test_pico_facts() -> None:
     assert 4 in p.adc_internal
     assert p.named["LED"] == 25 and p.named["GP15"] == 15
     assert not any(i.cyw43 for i in p.pins.values())
+    assert p.pins[29].worst() == "info"
     assert p.esptool_chip is None and not p.adc2_needs_wifi_off
 
 
 def test_pico_w_facts() -> None:
     p = b("picow")
-    assert all(p.pins[g].cyw43 and p.pins[g].worst() == "error" for g in (23, 24, 25, 29))
+    assert all(p.pins[g].cyw43 and p.pins[g].worst() == "error" for g in (23, 24, 25))
+    assert p.pins[29].cyw43 and p.pins[29].worst() == "warning"  # VSYS ADC, radio idle only
+    assert p.named["WL_GPIO0"] is None and p.named["WL_GPIO2"] is None
+    assert "WL_GPIO0" not in b("pico").named
     assert not p.pins[22].cyw43
     assert p.named["LED"] is None
 

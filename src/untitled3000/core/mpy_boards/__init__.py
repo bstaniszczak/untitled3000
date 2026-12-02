@@ -1,7 +1,7 @@
 """MicroPython boards: per-GPIO capabilities and notes, as data (wx-free).
 
-``BOARDS`` maps a board id (``esp32``, ``esp32s2``, ``esp32s3``, ``esp32c3``, ``rp2040``,
-``rp2040w``) to a :class:`Board`; :func:`find_board` also accepts the aliases (``s3``,
+``BOARDS`` maps a board id (``esp32``, ``esp32-wrover``, ``esp32s2``, ``esp32s3``, ``esp32c3``,
+``rp2040``, ``rp2040w``) to a :class:`Board`; :func:`find_board` also accepts the aliases (``s3``,
 ``pico``, ``pico_w`` ...). Another board is a spec dict (see
 :func:`~untitled3000.core.mpy_boards.model.board_from_spec`) passed to :func:`register`.
 """
@@ -55,6 +55,8 @@ _ALIASES: dict[str, str] = {}
 def register(spec: Mapping[str, Any]) -> Board:
     """Add (or replace) a board built from ``spec``."""
     b = board_from_spec(spec)
+    for old in [a for a, target in _ALIASES.items() if target == b.id]:
+        del _ALIASES[old]  # a replaced board's old aliases must not linger
     BOARDS[b.id] = b
     for alias in (b.id, *b.aliases):
         _ALIASES[alias.lower()] = b.id

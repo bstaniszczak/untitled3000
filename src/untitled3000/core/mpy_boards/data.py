@@ -31,9 +31,9 @@ def _n(pins: str, severity: str, tag: str, text: str) -> dict[str, str]:
 
 ESP32: dict[str, Any] = {
     "id": "esp32",
-    "name": "ESP32 (WROOM / WROVER, DevKitC)",
+    "name": "ESP32 (WROOM, DevKitC)",
     "chip": "ESP32",
-    "aliases": ("esp32",),
+    "aliases": ("esp32", "wroom", "esp32-wroom"),
     "gpios": "0-19,21-23,25-27,32-39",
     "adc": {
         36: "ADC1_CH0", 37: "ADC1_CH1", 38: "ADC1_CH2", 39: "ADC1_CH3", 32: "ADC1_CH4",
@@ -60,20 +60,31 @@ ESP32: dict[str, Any] = {
            "Strapping pin: must be low or floating at reset to enter the bootloader. "
            "The on-board LED of many DevKit boards."),
         _n("5", "info", "strap", "Strapping pin (SDIO timing): high at reset."),
-        _n("12", "warning", "strap",
-           "Strapping pin MTDI: high at reset selects 1.8 V flash and the board does not boot "
-           "(an external pull-up or a connected part that pulls it high)."),
+        _n("12", "info", "strap",
+           "Strapping pin MTDI (also the default SPI(1) MISO): high at reset selects 1.8 V "
+           "flash and the board does not boot if something pulls it high at reset."),
         _n("15", "info", "strap", "Strapping pin MTDO: low at reset silences the boot log."),
         _n("1", "warning", "uart0",
            "UART0 TX: the REPL and the boot log; using it cuts the editor's REPL."),
         _n("3", "warning", "uart0", "UART0 RX: the REPL; using it cuts the editor's REPL."),
-        _n("16-17", "warning", "psram",
-           'Used by the PSRAM on WROVER modules (and boards with "SPIRAM" firmware).'),
+        _n("16-17", "info", "gpio",
+           "Free on WROOM modules; used by the PSRAM on WROVER modules (see esp32-wrover)."),
         _n("12-15", "info", "jtag", "JTAG (MTDI, MTCK, MTMS, MTDO)."),
         _n("34-39", "info", "in", "Input only, no internal pull-up or pull-down."),
         _n("37-38", "info", "nc", "Not on the pin header of most modules (SENSOR_CAPP / CAPN)."),
     ],
 }  # fmt: skip
+
+ESP32_WROVER: dict[str, Any] = {
+    **ESP32,
+    "id": "esp32-wrover",
+    "name": "ESP32 (WROVER, SPIRAM)",
+    "aliases": ("esp32-wrover", "wrover", "esp32spiram", "esp32-spiram", "spiram"),
+    "notes": [
+        *ESP32["notes"],
+        _n("16-17", "warning", "psram", "Used by the PSRAM of WROVER modules (SPIRAM firmware)."),
+    ],
+}
 
 ESP32_S2: dict[str, Any] = {
     "id": "esp32s2",
@@ -151,10 +162,10 @@ ESP32_C3: dict[str, Any] = {
         _n("2", "info", "strap", "Strapping pin: must be high at reset to boot."),
         _n(
             "8",
-            "warning",
+            "info",
             "strap",
             "Strapping pin: must be high at reset to enter the bootloader; the RGB LED of "
-            "the DevKitM-1 and the blue LED of many C3 boards.",
+            "the DevKitM-1 and the blue LED of many C3 boards (also the default SPI MISO).",
         ),
         _n(
             "9",
@@ -185,11 +196,17 @@ def _rp2040(wireless: bool) -> dict[str, Any]:
     if wireless:
         notes = [
             _n(
-                "23-25,29",
+                "23-25",
                 "error",
                 "wifi",
                 "Used by the CYW43 wireless chip on the Pico W (not on the header); "
                 'the LED is Pin("LED").',
+            ),
+            _n(
+                "29",
+                "warning",
+                "wifi",
+                "ADC(3) reads VSYS only while the radio is idle (CYW43 shares GP29).",
             ),
         ]
     else:
@@ -204,13 +221,15 @@ def _rp2040(wireless: bool) -> dict[str, Any]:
             _n("25", "info", "led", 'Pico: the on-board LED (also Pin("LED")).'),
             _n(
                 "29",
-                "warning",
+                "info",
                 "power",
                 "Pico: VSYS / 3 through a divider, for ADC(3) (not on the header).",
             ),
         ]
     named: dict[str, int | None] = {f"GP{g}": g for g in range(29)}
     named["LED"] = None if wireless else 25
+    if wireless:  # GPIOs of the radio chip, not of the RP2040
+        named.update({"WL_GPIO0": None, "WL_GPIO1": None, "WL_GPIO2": None})
     return {
         "id": "rp2040w" if wireless else "rp2040",
         "name": "Raspberry Pi Pico W (RP2040)" if wireless else "Raspberry Pi Pico (RP2040)",
@@ -230,4 +249,12 @@ def _rp2040(wireless: bool) -> dict[str, Any]:
 RP2040 = _rp2040(False)
 RP2040_W = _rp2040(True)
 
-SPECS: tuple[dict[str, Any], ...] = (ESP32, ESP32_S2, ESP32_S3, ESP32_C3, RP2040, RP2040_W)
+SPECS: tuple[dict[str, Any], ...] = (
+    ESP32,
+    ESP32_WROVER,
+    ESP32_S2,
+    ESP32_S3,
+    ESP32_C3,
+    RP2040,
+    RP2040_W,
+)

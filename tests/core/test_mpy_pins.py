@@ -68,19 +68,19 @@ def test_missing_adc_touch_dac() -> None:
 
 
 def test_warnings_strapping_uart_usb_psram() -> None:
-    assert codes(run("Pin(12, Pin.IN)\n")) == [("strap", 12)]
+    assert codes(run("Pin(45)\n", "esp32s2")) == [("strap", 45)]
+    assert run("Pin(12, Pin.IN)\n").diagnostics == ()  # info: default SPI(1) MISO
+    assert run("Pin(8)\n", "esp32c3").diagnostics == ()  # info: the on-board LED
     assert codes(run("Pin(1)\n")) == [("uart0", 1)]
-    assert codes(run("Pin(16)\n")) == [("psram", 16)]
+    assert run("Pin(16)\n").diagnostics == ()  # WROOM: free
+    assert codes(run("Pin(16)\n", "esp32-wrover")) == [("psram", 16)]
     assert codes(run("Pin(19)\n", "esp32s3")) == [("usb", 19)]
     assert run("Pin(0)\n").diagnostics == ()  # info-level strapping: not a diagnostic
 
 
 def test_cyw43_pins_on_pico_w_only() -> None:
     assert codes(run("Pin(25)\n", "picow")) == [("wifi", 25)]
-    assert (
-        codes(run("Pin(25)\n", "pico")) == [("info-free", 25)]
-        or run("Pin(25)\n", "pico").diagnostics == ()
-    )
+    assert run("Pin(25)\n", "pico").diagnostics == ()
     assert run('Pin("LED")\n', "picow").diagnostics == ()
     assert run('Pin("LED")\n', "pico").diagnostics == ()
     assert codes(run('Pin("LED")\n')) == [("unknown-name", "LED")]
@@ -227,3 +227,23 @@ def test_stale_on_board_change_keeps_truncated(monkeypatch: pytest.MonkeyPatch) 
     assert good.truncated
     other = analyze_pins("def (", board("esp32c3"), good)
     assert other.stale and other.truncated
+
+
+def test_default_buses_on_esp32_have_no_false_positives() -> None:
+    assert run("UART(2, tx=17, rx=16)\n").diagnostics == ()
+    assert run("SPI(1, sck=14, mosi=13, miso=12)\n").diagnostics == ()
+
+
+def test_pico_vsys_adc() -> None:
+    assert run("ADC(3)\n", "pico").diagnostics == ()
+    assert run("ADC(Pin(29))\n", "pico").diagnostics == ()
+    w = run("ADC(3)\n", "picow")
+    assert codes(w) == [("wifi", 3)]  # the pin is as written: ADC channel 3
+    assert w.diagnostics[0].severity == Severity.WARNING
+    assert "VSYS" in w.diagnostics[0].message
+    assert codes(run("ADC(Pin(29))\n", "picow")) == [("wifi", 29)]
+
+
+def test_wl_gpio_names_on_pico_w() -> None:
+    assert run('Pin("WL_GPIO0", Pin.OUT)\n', "picow").diagnostics == ()
+    assert codes(run('Pin("WL_GPIO0")\n', "pico")) == [("unknown-name", "WL_GPIO0")]
