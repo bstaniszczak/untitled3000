@@ -1,6 +1,6 @@
 # Document owner: per-buffer state off the view
 
-Status: step F2 of floating editor windows ([floating-windows](floating-windows.md)). The
+Status: step F2 of floating editor windows (the window model is a separate step). The
 owner (`core/document.py`), every subsystem's `view_moved(old, new)` and `move_view`
 (`ui/editor/move.py`) exist; no command or drag calls `move_view` yet (F4).
 
@@ -40,7 +40,10 @@ notification.
 `core.document.live_view(view)` resolves a captured view to the view that shows its document
 now (itself, the view its tab moved to, or None once closed). Timers and async results that
 captured a view use it: the git gutter / base / blame callbacks, the git repository lookup,
-the LSP project-root lookup.
+the LSP project-root lookup, the save / reload / fresh-load recheck callbacks of
+`ui/documents.py`, the outline refresh and symbol requests, and the once-per-turn repaints
+(LSP diagnostics, debugger markers, plugin margins; keyed by the document). A result never
+lands on a retired view (it shows an empty document of its own).
 
 ## Audit: where per-tab state lives today
 
@@ -81,7 +84,8 @@ definitions); **page** = per-tab page state outside the editor widget.
 | conflict bar (label, Reload / Keep / Diff callbacks capturing the view) | `EditorPage` | page | `DocumentController.show_conflict_bar(new)` when `buffer.conflict` |
 | preview (Markdown / plugin web view), tab toolbars | `EditorPage` | page | `previews.session_state()` → `restore()` on the new page; toolbars `sync()` on configure |
 | lazy tab placeholder (no view yet) | `TabPlaceholder` | page | F4 builds its editor first, then moves it |
-| find panel scope (`_scope_view`, `_searched`) | find panel | view | follows the active view; stale entries compare the view |
+| find panel (`_highlighted`, `_scope_view`, `_searched`, `_kept_active`) | find panel | view | **done**: `FindPanel.view_moved` re-points them within a window; to another window it clears the highlights and drops them |
+| outline pane (`OutlinePane.view`) | source window | view | re-attached after the move (never the retired view's empty text) |
 | completion popup, signature tip, LSP hover (`_hover_view`, `_sig`) | LSP features | view | dismissed by `view_detached(old)` |
 
 `id(view)` dictionaries in `ui/` today: `ForgeBridge.docs` / `patches`, `SymbolSource` caches,
@@ -90,7 +94,11 @@ definitions); **page** = per-tab page state outside the editor widget.
 
 ## Moving a view (`ui/editor/move.py`)
 
-`move_view(frame, view, target, *, group=None, index=None, select=True)` returns the new view:
+`move_view(view, target, *, src_frame=None, dst_frame=None, group=None, index=None,
+select=True)` returns the new view. The **source** window (default: the old page's frame)
+hands the document over (its bridges' `view_moved`, find panel, Goto Anything preview,
+minimap, outline); the **destination** window (default: `target`'s top-level frame) builds
+the page and wires the new view. Within one window both are the same.
 
 1. Capture the old view's per-view state (selections, `_sel_state`, scroll, x offset, closed
    folds, zoom, `overrides`, `is_preview`, `extra_marks`) and the page state (preview session
@@ -100,9 +108,10 @@ definitions); **page** = per-tab page state outside the editor widget.
    zoom, selections (+ Ctrl+D / Ctrl+U state), scroll and x offset.
 3. `owner.detach(old)`: the new view records from now on and `live_view` finds it.
 4. Hand the subsystems over: `lsp.view_moved`, `git.view_moved`, `debug.view_moved`,
-   `forge.view_moved`, `plugins.ui.view_moved`; `frame.wire_view(new)`; the Goto Anything
-   preview reference and the minimap follow; re-show the conflict bar; restore the preview
-   session state on the new page.
+   `forge.view_moved`, `plugins.ui.view_moved`, `find_panel.view_moved` (source window);
+   the Goto Anything preview reference and the minimap follow; the old page's preview is
+   disposed; `dst.wire_view(new)`; re-show the conflict bar; restore the preview session
+   state on the new page; re-attach the outline.
 5. Clear the old view's callbacks, give it an empty document of its own
    (`SetDocPointer(CreateDocument())` + `ReleaseDocument`) so it no longer receives the shared
    document's notifications, take its page out of its notebook and destroy it one dispatcher
@@ -118,7 +127,8 @@ Without windows: `tests/core/test_document_owner.py` (owner, recording view, `li
 (`view_moved`), `tests/ui/test_plugin_view_handle.py` (a plugin's handle follows the
 document). GUI: `tests/ui/test_move_view.py` (shared document and history, edits recorded once,
 the old view lets go, per-view state copied, save after a move, another tab area, plugin
-handle, close).
+handle, close, hand-overs on the source window, outline, find panel) and
+`tests/ui/test_move_view_async.py` (a save / reload finishing after a move).
 
 ## Later: one document in two windows
 
