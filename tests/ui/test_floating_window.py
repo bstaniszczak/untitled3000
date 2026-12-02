@@ -336,3 +336,27 @@ def test_the_tab_menu_has_the_move_entries(u3k: Any, monkeypatch: pytest.MonkeyP
     tab_ops.show_tab_menu(u3k, view.page)
     assert labels["Move to New Window"] is True  # the only tab of the main window may go
     assert labels["Move to Main Window"] is False
+
+
+def test_the_find_panel_opens_in_the_window_the_user_works_in(u3k: Any) -> None:
+    panel = u3k.find_panel
+    main_view = u3k.new_file()
+    main_view.AddText("needle in main")
+    win = u3k.create_floating_window()
+    view = u3k.new_file()
+    view.AddText("a needle here")
+    assert u3k.run_command("find.show")
+    assert panel.GetParent() is win.panel and panel.IsShown()
+    panel.find_text.SetValue("needle")
+    assert pump(lambda: panel.matches != [])
+    assert panel.get_view() is view  # it searches the floating window's editor
+    u3k.focus_area(u3k.areas.main)
+    assert u3k.run_command("find.show")
+    assert panel.GetParent() is u3k.center  # follows to the main window
+    u3k.focus_area(win.area)
+    assert u3k.run_command("find.show")
+    assert panel.GetParent() is win.panel
+    u3k.close_floating_window(win)
+    assert panel and panel.GetParent() is u3k.center and not panel.IsShown()
+    for v in u3k.views():
+        v.SetSavePoint()

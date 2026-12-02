@@ -183,7 +183,10 @@ class FloatingWindow(wx.Frame):
             self._theme.dispose()
             self._theme = None
         frame = self.frame
-        if frame and frame.find_panel and frame.find_panel.GetParent() is self.panel:
+        panel = frame.find_panel if frame else None
+        if panel and panel.GetParent() is self.panel:
+            if panel.IsShown():
+                panel.close()  # its highlights go; it opens again where it is asked for
             frame.dock_find_panel(frame.areas.main)
 
     def Destroy(self) -> bool:
