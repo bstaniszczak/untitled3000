@@ -403,7 +403,10 @@ class WxView(api.View):
             if area is None:
                 return False
             if focus:
-                frame.focus_view(ed)  # raises a floating window, makes its area active
+                if area.floating:
+                    area.host.Raise()
+                frame.focus_area(area)  # before the selection: commands then act there
+            # one selection (select_page also moves the focus): not focus_view on top of it
             area.notebook.select_page(ed.page or ed.GetParent(), focus=focus)
             return True
         return False
