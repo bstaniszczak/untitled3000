@@ -92,6 +92,11 @@ def test_drop_zone() -> None:
     assert tl.side_rect((0, 0, 100, 60), None) == (0, 0, 100, 60)
 
 
+def test_from_json_huge_ratio_is_invalid_not_an_exception() -> None:
+    data = {"orientation": "horizontal", "ratios": [10**400, 1], "children": [0, 1]}
+    assert tl.from_json(data, 2) is None
+
+
 def test_json_round_trip_and_validation() -> None:
     root = tl.insert_beside(7, 7, 9, "right")
     root = tl.insert_beside(root, 9, 8, "bottom")
