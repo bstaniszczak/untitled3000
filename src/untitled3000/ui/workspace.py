@@ -3,10 +3,11 @@ carets/scroll/folds, unsaved buffers (hot exit) and side bar state.
 
 * :func:`capture` turns the window into a core ``Session`` + dirty buffer texts and their undo
   histories (GUI thread); restored tabs not built yet (``ui/lazy_tabs.py``) are written back
-  unchanged. Tab groups of a split editor area are saved with their layout.
-* :func:`restore` rebuilds tabs (and tab groups) from a saved session: every tab appears at
-  once as a light placeholder, only the shown ones are loaded (asynchronously) — no
-  file-system call on the GUI thread (docs/dev/sessions.md).
+  unchanged. Tab groups of a split editor area are saved with their layout; floating editor
+  windows go to ``misc["windows"]`` (``core/window_session.py``).
+* :func:`restore` rebuilds tabs (and tab groups, and floating windows) from a saved session:
+  every tab appears at once as a light placeholder, only the shown ones are loaded
+  (asynchronously) — no file-system call on the GUI thread (docs/dev/sessions.md).
 * :class:`WorkspaceManager` saves sessions (async autosave, sync on close), restores the last
   project at startup and switches projects.
 """
@@ -16,9 +17,11 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import inspect
 import json
 import logging
 import time
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +31,7 @@ import wx
 import wx.stc as stc
 
 from untitled3000.core import startup_trace as trace
+from untitled3000.core import tab_layout
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.buffer import Buffer
 from untitled3000.core.paths import normalize_path, path_key
@@ -38,15 +42,27 @@ from untitled3000.core.session import (
     SessionStore,
     SidebarState,
     ViewState,
+    WindowGeometry,
     session_key,
 )
 from untitled3000.core.textfile import TextFormat
 from untitled3000.core.undo_journal import JournalSnapshot
 from untitled3000.core.view_state import keep_plugins
+from untitled3000.core.window_session import (
+    FloatingWindowState,
+    fit_geometry,
+    parse_active_window,
+    parse_windows,
+    set_windows,
+)
 
 if TYPE_CHECKING:
+    from untitled3000.core.screen import Rect
     from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.editor_area import EditorArea
+    from untitled3000.ui.lazy_tabs import TabPlaceholder
     from untitled3000.ui.main_frame import MainFrame
+    from untitled3000.ui.tabs import EditorTabs
 
 log = logging.getLogger(__name__)
 
@@ -122,18 +138,19 @@ def _view_state(
     return state, (text, b.fmt), history
 
 
-def capture(
-    frame: MainFrame, discard: frozenset[str] = frozenset(), cache: TextCache | None = None
-) -> tuple[Session, DirtyBuffers, Histories]:
-    """The shown workspace as a session. ``discard``: ``Buffer.session_id`` of tabs whose
-    changes the user chose not to save (file tabs are kept clean, untitled ones dropped).
-    ``cache``: texts of earlier captures, reused for tabs not edited since (updated)."""
+def _capture_groups(
+    nb: EditorTabs,
+    discard: frozenset[str],
+    cache: TextCache | None,
+    buffers: DirtyBuffers,
+    histories: Histories,
+) -> tuple[list[GroupState], list[int], int]:
+    """The tab groups of one editor area that have tabs to save, the ids of those groups
+    and the index of the active one; kept texts / histories are added to ``buffers`` /
+    ``histories``."""
     from untitled3000.ui.editor.page import EditorPage
     from untitled3000.ui.lazy_tabs import TabPlaceholder
 
-    buffers: DirtyBuffers = {}
-    histories: Histories = {}
-    nb = frame.notebook
     groups: list[GroupState] = []
     kept: list[int] = []  # ids of the tab groups saved (a group of only docs tabs is not)
     active_group = 0
@@ -169,6 +186,68 @@ def capture(
             active_group = len(groups)
         groups.append(GroupState(tabs, min(active, len(tabs) - 1)))
         kept.append(gid)
+    return groups, kept, active_group
+
+
+#: the geometry of each floating window at its last capture (for a minimised window)
+_last_geometry: weakref.WeakKeyDictionary[EditorArea, WindowGeometry] = weakref.WeakKeyDictionary()
+
+
+def window_geometry(area: EditorArea) -> WindowGeometry:
+    """Where a floating window is (screen pixels). A minimised window has no useful
+    rectangle: the one it had when last captured (or restored) is used then, else a default
+    size next to the main window."""
+    host = area.host
+    if host.IsIconized():
+        last = _last_geometry.get(area)
+        if last is not None:
+            return last
+        m = area.frame.GetRect() if not area.frame.IsIconized() else wx.Rect(0, 0, 800, 600)
+        return WindowGeometry(m.x + 40, m.y + 40, 800, 600)
+    r = host.GetRect()
+    geometry = WindowGeometry(r.x, r.y, max(r.width, 1), max(r.height, 1), host.IsMaximized())
+    _last_geometry[area] = geometry
+    return geometry
+
+
+def _capture_floating(
+    frame: MainFrame,
+    session: Session,
+    discard: frozenset[str],
+    cache: TextCache | None,
+    buffers: DirtyBuffers,
+    histories: Histories,
+) -> None:
+    """The floating windows of the shown workspace into ``session.misc["windows"]`` (and
+    ``misc["active_window"]`` when one of them is the active area)."""
+    windows: list[FloatingWindowState] = []
+    active: int | None = None
+    for area in frame.areas.floating():
+        nb = area.notebook
+        groups, kept, active_group = _capture_groups(nb, discard, cache, buffers, histories)
+        if not groups:
+            continue  # nothing to restore (only documentation tabs, or empty)
+        tree, _orientation, _ratios = nb.layout_snapshot(kept)
+        layout = tab_layout.from_json(tree, len(groups)) if tree is not None else 0
+        if layout is None:  # pragma: no cover - layout_snapshot writes valid trees
+            layout = tab_layout.flat("horizontal", [], len(groups))
+        if area is frame.areas.active:
+            active = len(windows)
+        windows.append(FloatingWindowState(window_geometry(area), groups, layout, active_group))
+    set_windows(session, windows, active)
+
+
+def capture(
+    frame: MainFrame, discard: frozenset[str] = frozenset(), cache: TextCache | None = None
+) -> tuple[Session, DirtyBuffers, Histories]:
+    """The shown workspace as a session, its floating windows included. ``discard``:
+    ``Buffer.session_id`` of tabs whose changes the user chose not to save (file tabs are
+    kept clean, untitled ones dropped). ``cache``: texts of earlier captures, reused for tabs
+    not edited since (updated)."""
+    buffers: DirtyBuffers = {}
+    histories: Histories = {}
+    nb = frame.notebook
+    groups, kept, active_group = _capture_groups(nb, discard, cache, buffers, histories)
     tree, orientation, ratios = nb.layout_snapshot(kept)
     sidebar = SidebarState()
     sidebar.visible = frame.panes.is_shown("files")
@@ -195,6 +274,7 @@ def capture(
         sidebar=sidebar,
         misc=misc,
     )
+    _capture_floating(frame, session, discard, cache, buffers, histories)
     return session, buffers, histories
 
 
@@ -221,6 +301,168 @@ def apply_view_state(view: EditorView, state: ViewState) -> None:
         page.previews.restore(state.preview)  # layout, sash, … of the tab's preview
 
 
+type _Picked = list[list[tuple[ViewState, tuple[str, TextFormat] | None]]]
+
+
+def _pick(
+    frame: MainFrame,
+    groups: list[GroupState],
+    buffers: DirtyBuffers,
+    seen: set[str],
+    known: Callable[[str], bool] | None,
+) -> _Picked:
+    """Per group, the tabs to restore with their hot-exit text: not an empty untitled tab,
+    not a file already open (in this window, or earlier in this restore: ``seen``)."""
+    out: _Picked = []
+    for group in groups:
+        tabs: list[tuple[ViewState, tuple[str, TextFormat] | None]] = []
+        for state in group.tabs:
+            if state.plugin_state and known is not None:  # not of uninstalled plugins
+                state.plugin_state = keep_plugins(state.plugin_state, known)
+            text = buffers.get(state.buffer_id or "")
+            if text is None and state.path is None:
+                continue  # an empty untitled tab
+            if state.path is not None:
+                key = path_key(state.path)
+                if key in seen or frame.find_view(state.path) is not None:
+                    continue
+                seen.add(key)
+            tabs.append((state, text))
+        out.append(tabs)
+    return out
+
+
+def _place(
+    frame: MainFrame,
+    nb: EditorTabs,
+    groups: list[GroupState],
+    picked: _Picked,
+    gids: list[int],
+    active_group: int,
+    histories: Histories,
+) -> None:
+    """Placeholders for ``picked`` in ``nb``'s groups ``gids``; each group shows its saved
+    tab, the group ``active_group`` (an index) is the active one."""
+    shown: dict[int, TabPlaceholder] = {}  # group index → its placeholder to show
+    for gi, (group, tabs) in enumerate(zip(groups, picked, strict=True)):
+        wanted = group.tabs[min(group.active, len(group.tabs) - 1)] if group.tabs else None
+        for state, text in tabs:
+            ph = frame.lazy.add(
+                state,
+                text=text,
+                history=histories.get(state.buffer_id or ""),
+                group=gids[gi],
+                notebook=nb,
+            )
+            if state is wanted or gi not in shown:
+                shown[gi] = ph
+    nb.prune_empty_groups()  # e.g. a group whose files were all open already
+    for ph in shown.values():
+        nb.select_in_group(ph)
+    active = shown.get(active_group) or next(iter(shown.values()), None)
+    if active is not None:
+        nb.SetSelection(nb.GetPageIndex(active))
+
+
+def _displays() -> tuple[list[Rect], int]:
+    """The client rectangles of the connected displays and the primary one's index."""
+    areas: list[Rect] = []
+    primary = 0
+    for i in range(wx.Display.GetCount()):
+        d = wx.Display(i)
+        a = d.GetClientArea()
+        areas.append((a.x, a.y, a.width, a.height))
+        if d.IsPrimary():
+            primary = i
+    return areas, primary
+
+
+def _restore_floating(
+    frame: MainFrame,
+    session: Session,
+    buffers: DirtyBuffers,
+    histories: Histories,
+    seen: set[str],
+    known: Callable[[str], bool] | None,
+) -> tuple[bool, EditorArea | None]:
+    """The floating windows of ``session.misc["windows"]``, placed on the displays connected
+    now, with placeholder tabs. Returns whether any window was opened and the one that was
+    active (None: the main window). A window none of whose tabs is restored (files open
+    already, empty untitled tabs) is not opened; when no window can be opened, its tabs go
+    to the main window (nothing is lost)."""
+    from untitled3000.ui.editor_area import area_of
+
+    windows = parse_windows(session.misc)
+    if not windows:
+        return False, None
+    active_index = parse_active_window(session.misc)
+    displays, primary = _displays()
+    # the floating window frame (F4, ui/floating_window.py): creates, registers and shows it
+    create = getattr(frame, "create_floating_window", None)
+    opened = False
+    active: EditorArea | None = None
+    for i, w in enumerate(windows):
+        picked = _pick(frame, w.groups, buffers, seen, known)
+        if not any(picked):
+            continue
+        area: EditorArea | None = None
+        if create is not None:
+            g = fit_geometry(w.geometry, displays, primary)
+            try:
+                win = _create_window(create, wx.Rect(g.x, g.y, g.width, g.height))
+            except Exception:  # e.g. too many windows: the tabs must still come back
+                log.exception("could not open a floating window")
+                win = None
+            area = area_of(win) if win else None
+            if area is not None:
+                _last_geometry[area] = g  # until captured (a window minimised before that)
+                if g.maximized:
+                    area.host.Maximize()
+        if area is None:  # no floating window possible: its tabs join the main window
+            log.warning("floating window not restored; its tabs open in the main window")
+            for tabs in picked:
+                for state, text in tabs:
+                    frame.lazy.add(state, text=text, history=histories.get(state.buffer_id or ""))
+            continue
+        opened = True
+        nb = area.notebook
+        count = len(w.groups)
+        tree = tab_layout.to_json(w.layout, {g: g for g in range(count)}) if count > 1 else None
+        gids = nb.prepare_groups(count, tree, "horizontal", [])
+        nb.Freeze()
+        try:
+            _place(frame, nb, w.groups, picked, gids, w.active_group, histories)
+        finally:
+            nb.Thaw()
+        if i == active_index:
+            active = area
+    return opened, active
+
+
+def _create_window(create: Callable[..., Any], rect: wx.Rect) -> Any:
+    """``create_floating_window(rect=…)``, without activating the window where it can be
+    asked (``activate=False``): the restore decides which window is active."""
+    try:
+        params = inspect.signature(create).parameters
+    except TypeError, ValueError:
+        params = {}
+    takes = "activate" in params or any(p.kind is p.VAR_KEYWORD for p in params.values())
+    return create(rect=rect, activate=False) if takes else create(rect=rect)
+
+
+def activate_area(frame: MainFrame, area: EditorArea) -> None:
+    """``area`` becomes the active one again (a restore, a project shown again), and
+    everything that follows the active editor is refreshed once, also when it was active
+    already. Its window comes to the front only while one of this window's frames has the
+    foreground (never taken from another app)."""
+    if frame.is_active() and area.host and not area.host.IsActive():
+        area.host.Raise()
+    before = frame.areas.active
+    frame.focus_area(area)  # refreshes when the active area changed
+    if frame.areas.active is before:
+        frame._on_page_changed()
+
+
 def restore(
     frame: MainFrame,
     session: Session,
@@ -237,51 +479,32 @@ def restore(
     if plugins is not None:
         plugins.ui.restore_web_session(session.misc.get("web_panes"))
         plugins.ui.restore_tree_session(frame, session.misc.get("tree_views"))
-    lazy = frame.lazy
     nb = frame.notebook
-    shown: dict[int, Any] = {}  # group index → its placeholder to show
     seen: set[str] = set()
+    known = plugins.knows_plugin if plugins is not None else None
     # one batch, no repaint per tab; placeholders only (no editor, no stat, no read)
     frame._bulk = True
     nb.Freeze()
     try:
         with trace.span("restore_placeholders"):
+            picked = _pick(frame, groups, buffers, seen, known)
             # the saved tab groups (an editor area with tabs already keeps its single group)
             layout = session.layout
             gids = nb.prepare_groups(
                 len(groups), session.misc.get("tab_layout"), layout.orientation, layout.ratios
             )
-            known = plugins.knows_plugin if plugins is not None else None
-            for gi, group in enumerate(groups):
-                wanted = group.tabs[min(group.active, len(group.tabs) - 1)] if group.tabs else None
-                for state in group.tabs:
-                    if state.plugin_state and known is not None:  # not of uninstalled plugins
-                        state.plugin_state = keep_plugins(state.plugin_state, known)
-                    text = buffers.get(state.buffer_id or "")
-                    if text is None and state.path is None:
-                        continue  # an empty untitled tab
-                    if state.path is not None:
-                        key = path_key(state.path)
-                        if key in seen or frame.find_view(state.path) is not None:
-                            continue
-                        seen.add(key)
-                    ph = lazy.add(
-                        state,
-                        text=text,
-                        history=histories.get(state.buffer_id or ""),
-                        group=gids[gi],
-                    )
-                    if state is wanted or gi not in shown:
-                        shown[gi] = ph
-            nb.prune_empty_groups()  # e.g. a group whose files were all open already
-            for ph in shown.values():
-                nb.select_in_group(ph)
-            active = shown.get(active_group) or next(iter(shown.values()), None)
-            if active is not None:
-                nb.SetSelection(nb.GetPageIndex(active))
+            _place(frame, nb, groups, picked, gids, active_group, histories)
     finally:
         nb.Thaw()
         frame._bulk = False
+    frame._bulk = True
+    try:
+        with trace.span("restore_floating_windows"):
+            opened, active_area = _restore_floating(frame, session, buffers, histories, seen, known)
+    finally:
+        frame._bulk = False
+    if opened:
+        activate_area(frame, active_area or frame.areas.main)
     trace.mark("restore_tabs_requested")
     layout = session.misc.get("pane_layout")
     if session.project_root is None and frame.panes.global_default:
@@ -293,7 +516,7 @@ def restore(
     frame.opener.expand_when_ready(session.project_root, session.sidebar.expanded)
     with trace.span("restore_after_layout"):
         frame.after_layout_change()
-    lazy.after_restore()  # load the active tab, then the hot-exit buffers
+    frame.lazy.after_restore()  # load the active tab, then the hot-exit buffers
 
 
 @dataclass(slots=True)
@@ -443,13 +666,11 @@ class WorkspaceManager:
         for ws in self.warm.values():
             if not all_dirty and ws.session_saved:
                 continue
-            nb = ws.notebook
-            if nb is None:
-                continue
-            for i in range(nb.GetPageCount()):
-                view = getattr(nb.GetPage(i), "view", None)
-                if view is not None and view.dirty:
-                    out.append((ws, view))
+            for nb in ws.notebooks():
+                for i in range(nb.GetPageCount()):
+                    view = getattr(nb.GetPage(i), "view", None)
+                    if view is not None and view.dirty:
+                        out.append((ws, view))
         return out
 
     def forget_parked(self, views: list[tuple[WarmWorkspace, EditorView]]) -> None:
@@ -582,11 +803,11 @@ class WorkspaceManager:
     def warm_views(self) -> list[EditorView]:
         out: list[EditorView] = []
         for ws in self.warm.values():
-            nb = ws.notebook
-            for i in range(nb.GetPageCount()):
-                view = getattr(nb.GetPage(i), "view", None)
-                if view is not None:
-                    out.append(view)
+            for nb in ws.notebooks():
+                for i in range(nb.GetPageCount()):
+                    view = getattr(nb.GetPage(i), "view", None)
+                    if view is not None:
+                        out.append(view)
         return out
 
     def adopt_orphan_notebook(self, nb: Any) -> None:
@@ -609,6 +830,15 @@ class WarmWorkspace:
     session_saved: bool | None = True
     # settings keys changed while parked: its pages are configured when shown again
     stale_keys: set[str] = field(default_factory=set)
+    # its floating editor windows (EditorArea), hidden and detached from the window's areas
+    floating: list[Any] = field(default_factory=list)
+    # the floating window that was the active area when parked (None: the main window)
+    active_area: Any = None
+
+    def notebooks(self) -> list[Any]:
+        """The parked tabs: the main area's and those of its floating windows."""
+        out = [self.notebook] if self.notebook is not None else []
+        return out + [a.notebook for a in self.floating if a.alive]
 
 
 def _wkey(root: Path | None) -> str:

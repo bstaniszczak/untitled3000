@@ -16,7 +16,8 @@ minor versions may still change settings, commands and the plugin API.
   last worked in, and new tabs open there. A moved tab keeps its unsaved changes, undo
   history, carets and scroll position. Closing a floating window moves its tabs back to the
   main window without any question. New commands `tab.move_to_new_window` and
-  `tab.move_to_main_window`. (Not yet saved with the session.)
+  `tab.move_to_main_window`. Floating windows and their tabs (with unsaved text, when hot
+  exit is on) come back after a restart, and leave and return with their project.
 
 ### Changed
 - The find panel opens in the window you work in (a floating window's below its tabs).

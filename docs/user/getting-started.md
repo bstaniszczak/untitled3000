@@ -284,6 +284,11 @@ after big changes made outside the editor.
   before it (and Ctrl+Y redoes what you had undone); undo back to the saved state and the ●
   disappears. Up to `session.undo_history_mb` (4 MB) of edits per tab are kept, oldest
   first to go; very long histories of big files are shortened so restoring stays fast.
+- **Floating editor windows** belong to the project: switching projects hides them with
+  their tabs and brings them back when you switch back; a restart reopens them where they
+  were (with their tab groups and splits, maximised or not, and the one you worked in last
+  in front). A window that was on a monitor that is no longer connected opens on the main
+  display. Their unsaved tabs are kept by hot exit like the main window's.
 - The session is also saved in the background every `session.autosave_seconds` (15 s), so a
   crash loses at most that much.
 - On start the editor restores the last project (or the scratch session) and the window

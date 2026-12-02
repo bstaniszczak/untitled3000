@@ -823,6 +823,7 @@ class MainFrame(wx.Frame):
         place: Callable[[Callable[[int, bool], EditorView]], EditorView] | None = None,
         preview_only: str | None = None,
         missing: bool = False,
+        into: EditorTabs | None = None,
     ) -> EditorView:
         return self.docs._finish_open(
             path,
@@ -834,6 +835,7 @@ class MainFrame(wx.Frame):
             place=place,
             preview_only=preview_only,
             missing=missing,
+            into=into,
         )
 
     def reopen_as_text(self, view: EditorView) -> None:
@@ -1027,19 +1029,36 @@ class MainFrame(wx.Frame):
         self.app.prune_indexes()  # unless the project stays parked or open elsewhere
 
     def close_all_silently(self) -> None:
-        """Close every tab without prompting (the caller saved them in the session)."""
+        """Close every tab without prompting (the caller saved them in the session), and the
+        floating windows with theirs."""
         self.minimap.attach(None, self.app.theme)
+        floating = self.areas.floating()
         self._bulk = True  # suppress per-page change handling while tearing down
         self.notebook.Freeze()
         try:
-            for view in [p.view for p in self.areas.main.pages()]:
-                self._teardown_view(view)
-                view.SetSavePoint()
-            self.notebook.DeleteAllPages()
+            for area in (self.areas.main, *floating):
+                for view in [p.view for p in area.pages()]:
+                    self._teardown_view(view)
+                    view.SetSavePoint()
+                area.notebook.DeleteAllPages()
         finally:
             self.notebook.Thaw()
             self._bulk = False
+        for area in floating:
+            self._close_floating_area(area)
         self._update_status()
+
+    def _close_floating_area(self, area: EditorArea) -> None:
+        """Close a floating window whose tabs are gone already (torn down by the caller)."""
+        if not area.host:
+            return
+        # the floating window frame (F4, ui/floating_window.py)
+        close = getattr(self, "close_floating_window", None)
+        if close is not None:
+            close(area.host, move_tabs_to_main=False)
+        else:
+            self.remove_area(area)
+            area.host.Destroy()
 
     # -- warm workspaces (fast project switching) --------------------------------------------
     def park_workspace(self) -> Any:
@@ -1051,7 +1070,14 @@ class MainFrame(wx.Frame):
         self.debug.hide_popups()
         self.layout_keeper.save_now()  # leaving the no-project window: keep its layout
         layout = self.panes.save()
-        pages = self.areas.main.pages()
+        # the floating windows go with the project: hidden, out of the window's areas (their
+        # handlers stay bound), shown again by resume_workspace
+        floating = self.areas.floating()
+        active = self.areas.active
+        pages = [*self.areas.main.pages(), *(p for a in floating for p in a.pages())]
+        for area in floating:
+            self.areas.remove(area)
+            area.host.Hide()
         # swap in a fresh, empty notebook; the parked one keeps its pages, groups and splits
         self._bulk = True
         try:
@@ -1063,7 +1089,10 @@ class MainFrame(wx.Frame):
             self.files_pane.release_content()
             sidebar.Hide()
             self.sidebar = None
-        ws = WarmWorkspace(self.project_root, pages, 0, sidebar, layout, parked_nb)
+        ws = WarmWorkspace(
+            self.project_root, pages, 0, sidebar, layout, parked_nb, floating=floating
+        )
+        ws.active_area = active if active in floating else None
         self.project_root = None
         return ws
 
@@ -1094,6 +1123,11 @@ class MainFrame(wx.Frame):
             empty.Destroy()
         else:  # pragma: no cover - callers park before resuming
             self.workspace.adopt_orphan_notebook(empty)
+        floating, ws.floating = [a for a in ws.floating if a.alive], []
+        for area in floating:  # its floating windows come back (the main one keeps the focus)
+            self.areas.add(area)
+            area.host.ShowWithoutActivating()
+        self._seed_status_bars(floating)
         if ws.stale_keys:  # settings / theme changed while it was parked
             self._catch_up(ws)
         for page in self.pages():  # tab titles may have changed (reload, conflict) while parked
@@ -1101,6 +1135,11 @@ class MainFrame(wx.Frame):
         if ws.layout != self.panes.save():
             self.panes.load(ws.layout)
         self.layout_keeper.baseline()
+        back, ws.active_area = ws.active_area, None
+        if back is not None and back in floating:  # it was parked from a floating window
+            from untitled3000.ui.workspace import activate_area
+
+            activate_area(self, back)
         self.lazy.page_changed()  # parked while its active tab was still a placeholder
         view = self.active_view()
         self._update_title(view)
@@ -1127,13 +1166,35 @@ class MainFrame(wx.Frame):
             if keys & {"files.tree_ignored", "files.show_hidden"}:
                 ws.sidebar.refresh_all()
 
+    def _seed_status_bars(self, areas: list[EditorArea]) -> None:
+        """Floating windows shown again missed the LSP / git / review fields meanwhile (they
+        are written on change only): the main window's bar has them."""
+        main = self.status_ctl
+        for area in areas:
+            bar = area.status
+            if bar is main:
+                continue
+            bar.set_lsp(main.bar.GetStatusText(SB_LSP))
+            bar.git_text = main.git_text
+            bar.set_review(main.review_text)
+
     def discard_workspace(self, ws: Any) -> None:
-        """Free a parked workspace that fell out of the warm set (its session is on disk)."""
+        """Free a parked workspace that fell out of the warm set (its session is on disk),
+        its floating windows too."""
         self.opener.unwatch_config(ws.root)
-        for page in ws.pages:
-            self._teardown_view(page.view)  # its project's servers stop with the last document
-            page.view.SetSavePoint()
+        # the tabs there are now: the parked notebook's and those of its floating windows
+        # still alive (not the page list taken when parking)
+        floating = [a for a in ws.floating if a.alive]
+        for nb in (ws.notebook, *(a.notebook for a in floating)):
+            for page in [nb.GetPage(i) for i in range(nb.GetPageCount())]:
+                if isinstance(page, EditorPage):
+                    self._teardown_view(page.view)  # its servers stop with the last document
+                    page.view.SetSavePoint()
         ws.notebook.Destroy()  # destroys its pages
+        for area in floating:
+            area.notebook.DeleteAllPages()
+            self._close_floating_area(area)
+        ws.floating, ws.active_area = [], None
         if ws.sidebar is not None:
             ws.sidebar.Destroy()
         self.app.prune_indexes()  # its file index and tree watch, unless another window has it
@@ -1143,8 +1204,15 @@ class MainFrame(wx.Frame):
         return self.views() + self.workspace.warm_views()
 
     def workspace_notebooks(self) -> list[EditorTabs]:
+        """The tabs of the parked (warm) workspaces, their floating windows' included."""
         manager = getattr(self, "workspace", None)  # not yet created during __init__
-        return [ws.notebook for ws in manager.warm.values()] if manager else []
+        return [nb for ws in manager.warm.values() for nb in ws.notebooks()] if manager else []
+
+    def floating_hosts(self) -> list[wx.Frame]:
+        """The floating windows of the shown and the parked workspaces."""
+        manager = getattr(self, "workspace", None)
+        parked = [a for ws in manager.warm.values() for a in ws.floating] if manager else []
+        return [a.host for a in (*self.areas.floating(), *parked) if a.alive]
 
     def add_restored_view(
         self,
@@ -1155,17 +1223,19 @@ class MainFrame(wx.Frame):
         *,
         place: Callable[[Callable[[int, bool], EditorView]], EditorView] | None = None,
         buffer: Buffer | None = None,
+        into: EditorTabs | None = None,
     ) -> EditorView:
         """Recreate a tab that had unsaved text when the session was saved (hot exit), with
         its undo/redo history when one was saved (``session.undo_history_mb``). ``place`` /
-        ``buffer``: realising a hot-exit placeholder (lazy_tabs.py)."""
+        ``buffer`` / ``into``: realising a hot-exit placeholder in the tabs ``into`` (default:
+        the main window's; lazy_tabs.py)."""
         from untitled3000.ui.workspace import apply_view_state, restored_buffer
 
         buf = buffer if buffer is not None else restored_buffer(state, fmt)
         if place is None:
             view = self._add_view(buf)
         else:
-            view = place(lambda at, sel: self._add_view(buf, select=sel, at=at))
+            view = place(lambda at, sel: self._add_view(buf, select=sel, at=at, notebook=into))
         view.SetEOLMode(
             {"\r\n": stc.STC_EOL_CRLF, "\r": stc.STC_EOL_CR}.get(fmt.eol, stc.STC_EOL_LF)
         )
@@ -1547,11 +1617,14 @@ class MainFrame(wx.Frame):
 
     def apply_chrome_theme(self) -> None:
         t = self.app.theme
-        for nb in (self.notebook, *self.workspace_notebooks()):
+        for nb in (*(a.notebook for a in self.areas.all()), *self.workspace_notebooks()):
             self._style_notebook(nb)
         bg = colour(t.color("chrome_background", t.color("background")))
-        for w in (self, self.center, self.files_pane, self.minimap):
+        hosts = self.floating_hosts()
+        for w in (self, self.center, self.files_pane, self.minimap, *hosts):
             w.SetBackgroundColour(bg)
+        for host in hosts:
+            host.Refresh()
         self.find_panel.apply_theme(t)
         self.files_pane.apply_theme(t)
         self.outline.apply_theme(t)
