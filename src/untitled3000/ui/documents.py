@@ -339,7 +339,7 @@ class DocumentController:
         if preview:
             view.is_preview = True
             self.window._preview_view = view
-            self.window._update_tab(view)
+            self.window_of(view)._update_tab(view)
         if loaded.mixed_eol:
             self.window.set_status_message(
                 f"{path.name}: mixed line endings (new lines use {loaded.fmt.eol_name})"
@@ -418,10 +418,11 @@ class DocumentController:
             self._finish_open(path, loaded, focus=True, select=True, place=place, into=nb)
 
         def failed(exc: BaseException) -> None:
+            shown = live_view(view) or view
             if isinstance(exc, BinaryFileError):
-                self.window.show_error(f"{path.name} looks like a binary file — not opened as text")
+                self.tell_error(shown, f"{path.name} looks like a binary file — not opened as text")
             else:
-                self.window.show_error(f"Cannot open {path}: {exc}")
+                self.tell_error(shown, f"Cannot open {path}: {exc}")
 
         self.read_file_async(path, done, failed)
 
@@ -575,7 +576,10 @@ class DocumentController:
         hint = ""
         if b.suggested_encodings:
             hint = f" ({encoding_title(b.suggested_encodings[0])} reads it without errors)"
-        self.window.set_status_action(
+        from untitled3000.ui.editor_area import area_of
+
+        area = area_of(view)
+        (area.status if area is not None else self.window.status_ctl).set_action(
             f"⚠ {b.display_name}: bytes not valid {b.fmt.encoding_label} show as \ufffd; "
             f"click to reopen with another encoding{hint}",
             lambda: self._reopen_with_encoding(view),
@@ -584,10 +588,10 @@ class DocumentController:
 
     def _reopen_with_encoding(self, view: EditorView) -> None:
         current = live_view(view)
-        if current is not None and self.window.page_index(current) >= 0:
-            view = current
-            self.window.focus_view(view)
-            self.window.run_command("file.reopen_with_encoding")
+        win = self.window_of(current) if current is not None else self.window
+        if current is not None and win.page_index(current) >= 0:
+            win.focus_view(current)  # its area becomes the active one: the command acts on it
+            win.run_command("file.reopen_with_encoding")
 
     def _confirm_lossy_save(self, view: EditorView) -> bool:
         """Saving would write U+FFFD for bytes the load could not decode: ask (D-3)."""
@@ -692,6 +696,7 @@ class DocumentController:
             if current is None:
                 return
             view = current
+            win = self.window_of(view)  # the window showing it now
             if replaces is not None:  # before the watch / language server move to target
                 self._close_replaced(replaces)
             old_syntax = view.buffer.syntax
@@ -710,20 +715,18 @@ class DocumentController:
                 new_syntax = detect_syntax(target, assoc)
                 if new_syntax != old_syntax:
                     view.buffer.syntax = new_syntax
-                    self.window.configure_view(view)
-            self.window._update_tab(view)
-            self.window._update_status()
+                    win.configure_view(view)
+            win._update_tab(view)
+            win._update_status()
             if note:
-                self.window.set_status_message(
-                    f"⚠ Saved {target.name} — {note} (Plugins: Show Log)", timeout=10
-                )
+                self.tell(view, f"⚠ Saved {target.name} — {note} (Plugins: Show Log)", 10)
             else:
-                self.window.set_status_message(f"Saved {target.name}")
+                self.tell(view, f"Saved {target.name}")
             self.app.bus.emit(BufferSaved(view.buffer.id, str(target)))
-            self.window.lsp.saved(view)
-            self.window.git.saved(view)
-            diffview.file_saved(self.window, target)
-            self.window.debug.saved(view, old_path)
+            win.lsp.saved(view)
+            win.git.saved(view)
+            diffview.file_saved(win, target)
+            win.debug.saved(view, old_path)
             self.app.on_file_saved(target)
             if queued is not None:  # saved again while this write ran: the newest text
                 self._write_view(view, queued[0], note=queued[1])
@@ -733,14 +736,16 @@ class DocumentController:
             watcher.cancel_write(target)
             if slot.stale:
                 return
+            current = live_view(view)
+            shown = current if current is not None else view
             if isinstance(exc, UnicodeEncodeError):
-                self.window.show_error(
+                self.tell_error(
+                    shown,
                     f"Cannot save {target.name} as {fmt.encoding_label}: "
-                    f"{exc.reason} (position {exc.start}). Change the encoding first."
+                    f"{exc.reason} (position {exc.start}). Change the encoding first.",
                 )
             else:
-                self.window.show_error(f"Cannot save {target}: {exc}")
-            current = live_view(view)
+                self.tell_error(shown, f"Cannot save {target}: {exc}")
             if queued is not None and current is not None:
                 self._write_view(current, queued[0], note=queued[1])
 
@@ -997,17 +1002,42 @@ class DocumentController:
             self._page_of(view).hide_conflict()
             self.app.watcher.acknowledge(path, loaded.mtime_ns, loaded.size)
             self._recheck_fresh_load(view, loaded)
-            self.window.configure_view(view)
-            self.window._update_tab(view)
-            self.window._update_status()
-            self.window.set_status_message(f"Reloaded {path.name} ({loaded.fmt.encoding_label})")
+            win = self.window_of(view)  # the window showing it now
+            win.configure_view(view)
+            win._update_tab(view)
+            win._update_status()
+            self.tell(view, f"Reloaded {path.name} ({loaded.fmt.encoding_label})")
             if loaded.lossy:
                 self._tell_lossy(view)
 
         def failed(exc: BaseException) -> None:
-            self.window.show_error(f"Cannot reload {path}: {exc}")
+            self.tell_error(live_view(view) or view, f"Cannot reload {path}: {exc}")
 
         run_async(self.app.runtime, self.app.dispatcher, read(), on_done=done, on_error=failed)
+
+    def window_of(self, view: EditorView) -> MainFrame:
+        """The window showing ``view`` now. A tab can move to another window (as a new view:
+        ``ui/editor/move.py``) while a save, reload or read runs; its result is reported
+        there (tab title, status bar, the language server / git / debugger bridges)."""
+        from untitled3000.ui.editor_area import area_of
+
+        area = area_of(view)
+        return area.frame if area is not None else self.window
+
+    def tell(self, view: EditorView, message: str, timeout: float = 4.0) -> None:
+        """A status message about ``view``, in the status bar of the window showing it
+        (a floating window's own bar)."""
+        from untitled3000.ui.editor_area import area_of
+
+        area = area_of(view)
+        (area.status if area is not None else self.window.status_ctl).set_message(message, timeout)
+
+    def tell_error(self, view: EditorView, message: str) -> None:
+        """An error about ``view``, in the status bar of the window showing it."""
+        from untitled3000.ui.editor_area import area_of
+
+        area = area_of(view)
+        (area.status if area is not None else self.window.status_ctl).show_error(message)
 
     def _page_of(self, view: EditorView) -> EditorPage:
         page = view.page or view.GetParent()
@@ -1034,15 +1064,14 @@ class DocumentController:
                     page.previews.file_changed()
             if b.deleted_on_disk:
                 b.deleted_on_disk = False
-                self.window._update_tab(view)
+                self.window_of(view)._update_tab(view)
             return
         if isinstance(ev, Deleted):
             if not b.deleted_on_disk:
                 b.deleted_on_disk = True
-                self.window._update_tab(view)
-                self.window.set_status_message(
-                    f"{ev.path.name} was deleted on disk (text kept; saving recreates it)",
-                    timeout=10,
+                self.window_of(view)._update_tab(view)
+                self.tell(
+                    view, f"{ev.path.name} was deleted on disk (text kept; saving recreates it)", 10
                 )
             return
         action = decide(view.dirty, b.disk_mtime_ns, b.disk_size, ev)
@@ -1055,7 +1084,7 @@ class DocumentController:
         if action == ReloadAction.NONE:
             if b.deleted_on_disk:
                 b.deleted_on_disk = False
-                self.window._update_tab(view)
+                self.window_of(view)._update_tab(view)
             return
         if action == ReloadAction.RELOAD:
             # keep the buffer's encoding (it may have been chosen with Reopen with Encoding)
@@ -1083,7 +1112,7 @@ class DocumentController:
         bar.on_diff = lambda: self.show_disk_diff(view)
         name = b.path.name if b.path is not None else b.display_name
         page.show_conflict(f"{name} changed on disk, and you have unsaved changes.")
-        self.window._update_tab(view)
+        self.window_of(view)._update_tab(view)
 
     def _recheck_fresh_load(self, view: EditorView, loaded: LoadedText) -> None:
         """A file read within one coarse mtime tick of its last change (FAT/exFAT: 2 s) may
@@ -1121,7 +1150,7 @@ class DocumentController:
     def _keep_mine(self, view: EditorView) -> None:
         view.buffer.conflict = False  # saving now overwrites the disk version on purpose
         self._page_of(view).hide_conflict()
-        self.window._update_tab(view)
+        self.window_of(view)._update_tab(view)
         view.SetFocus()
 
     def show_disk_diff(self, view: EditorView) -> None:

@@ -45,6 +45,15 @@ the LSP project-root lookup, the save / reload / fresh-load recheck callbacks of
 (LSP diagnostics, debugger markers, plugin margins; keyed by the document). A result never
 lands on a retired view (it shows an empty document of its own).
 
+Such a result is also *reported* where the tab is now: `DocumentController.window_of(view)`
+is the window whose editor area shows the view (`ui/editor_area.area_of`), and
+`tell(view, …)` / `tell_error(view, …)` write to that area's status bar (a floating window's
+own bar). A save finishing after the tab moved updates the title, status fields and status
+message in the destination window and calls its `lsp` / `git` / `debug` `saved()` and
+`diffview.file_saved`; a reload, the lossy-encoding note, a failed save / reload / Reopen as
+Text and "deleted on disk" do the same. Retitling (`_update_tab`) always goes through
+`window_of(view)`.
+
 ## Audit: where per-tab state lives today
 
 Classes: **buffer** = belongs to the document, moves with the owner; **copy** = per-view, copied
@@ -128,7 +137,8 @@ Without windows: `tests/core/test_document_owner.py` (owner, recording view, `li
 document). GUI: `tests/ui/test_move_view.py` (shared document and history, edits recorded once,
 the old view lets go, per-view state copied, save after a move, another tab area, plugin
 handle, close, hand-overs on the source window, outline, find panel) and
-`tests/ui/test_move_view_async.py` (a save / reload finishing after a move).
+`tests/ui/test_move_view_async.py` (a save / reload finishing after a move; a save reported
+in the window the tab moved to).
 
 ## Later: one document in two windows
 
