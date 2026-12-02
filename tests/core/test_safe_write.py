@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -36,7 +37,11 @@ def test_temp_names_are_unique_and_unpredictable(tmp_path: Path) -> None:
         assert tmp.name.startswith(".a.py.") and tmp.name.endswith(TMP_SUFFIX)
         names.add(tmp.name)
     assert len(names) == 20
-    assert str(os.getpid()) not in "".join(names)
+    # the random part is 16 hex digits, not derived from the pid, and differs every time
+    for n in names:
+        token = n.removeprefix(".a.py.").removesuffix(TMP_SUFFIX)
+        assert re.fullmatch(r"[0-9a-f]{16}", token)
+        assert token != f"{os.getpid():016x}"
 
 
 def test_create_temp_never_opens_an_existing_name(
