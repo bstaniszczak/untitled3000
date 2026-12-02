@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from tests.ui.conftest import pump
-from untitled3000.ui import main_frame
+from untitled3000.ui import documents
 
 CLOSE_BUDGET_S = 5.0  # far below what waiting for a never-returning read would take
 
@@ -49,26 +49,26 @@ def test_close_does_not_wait_for_a_hung_read(
     p = tmp_path / "remote.txt"
     p.write_bytes(b"v1\n")
     if kind == "open":
-        real = main_frame.read_text_file
+        real = documents.read_text_file
 
         def slow(*args: Any, **kwargs: Any) -> Any:
             reading.set()
             gate.wait(60)  # "never" returns
             return real(*args, **kwargs)
 
-        monkeypatch.setattr(main_frame, "read_text_file", slow)
+        monkeypatch.setattr(documents, "read_text_file", slow)
         u3k.open_file(p)
     else:
         u3k.open_file(p)
         assert pump(lambda: u3k.find_view(p) is not None)
-        real_as = main_frame.read_text_file_as
+        real_as = documents.read_text_file_as
 
         def slow_as(*args: Any, **kwargs: Any) -> Any:
             reading.set()
             gate.wait(60)
             return real_as(*args, **kwargs)
 
-        monkeypatch.setattr(main_frame, "read_text_file_as", slow_as)
+        monkeypatch.setattr(documents, "read_text_file_as", slow_as)
         p.write_bytes(b"v2 from elsewhere\n")  # the watcher reloads silently
     assert pump(reading.is_set, timeout=8)
 

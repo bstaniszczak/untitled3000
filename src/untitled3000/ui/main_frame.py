@@ -2,67 +2,37 @@
 
 from __future__ import annotations
 
-import asyncio
-import concurrent.futures
-import contextlib
-import difflib
-import functools
 import logging
-import os
-import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 import wx
 import wx.aui as aui
 import wx.stc as stc
 
-from untitled3000.core import textops
-from untitled3000.core.async_bridge import run_async
 from untitled3000.core.buffer import Buffer
 from untitled3000.core.commands import CommandContext, CommandNotFound
 from untitled3000.core.events import (
     ActiveViewChanged,
-    BufferClosed,
-    BufferOpened,
-    BufferSaved,
     DirtyChanged,
     SettingsChanged,
 )
 from untitled3000.core.keymap import Keymap, KeyResolver, format_keys, shortcut
-from untitled3000.core.paths import display_name, normalize_path, path_key
-from untitled3000.core.pending_opens import MergedOpen, OpenRequest, PendingOpens, merge
+from untitled3000.core.paths import display_name, normalize_path
 from untitled3000.core.project import window_title
-from untitled3000.core.reload import (
-    COARSE_MTIME_NS,
-    LineMap,
-    ReloadAction,
-    decide,
-    file_hash,
-    line_map_for,
-)
 from untitled3000.core.session import ViewState
-from untitled3000.core.syntax import detect_syntax
 from untitled3000.core.textfile import (
-    BinaryFileError,
-    FileTooLargeError,
     LoadedText,
     TextFormat,
-    encoding_title,
-    read_text_file,
-    read_text_file_as,
-    with_bom,
-    write_bytes_file,
-    write_text_file,
 )
 from untitled3000.core.textpos import Pos
 from untitled3000.core.undo_journal import JournalSnapshot
-from untitled3000.core.watch import Changed, Created, Deleted, WatchEvent
+from untitled3000.core.watch import WatchEvent
 from untitled3000.ui import diffview
 from untitled3000.ui.app import Application
 from untitled3000.ui.deferred import post_alive
+from untitled3000.ui.documents import DocumentController
 from untitled3000.ui.editor.page import EditorPage
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.editor.view import EditorView
@@ -91,45 +61,15 @@ from untitled3000.ui.tabs import EditorTabs
 
 if TYPE_CHECKING:
     from untitled3000.api import SaveReason
+    from untitled3000.core.pending_opens import PendingOpens
     from untitled3000.ui.micropython.bridge import DeviceBridge
     from untitled3000.ui.micropython.files import DeviceFilesPane
     from untitled3000.ui.micropython.repl import ReplPane
-    from untitled3000.ui.plugins.save_run import SaveRun, Skipped
+    from untitled3000.ui.plugins.save_run import SaveRun
 
 log = logging.getLogger(__name__)
 
 DIRTY_MARK = " " + chr(0x25CF)  # " ●"
-
-
-# a save while closing waits at most this long for a background save of the same tab
-WRITE_WAIT_S = 30.0
-
-
-@dataclass(eq=False, slots=True)
-class _WriteSlot:
-    """A background write of one buffer (D-19: one at a time per buffer). A save asked for
-    meanwhile is ``queued`` (the newest one wins) and runs with the text of that moment
-    when this one ends; ``stale``: a sync save (closing) wrote after it, its result is
-    not applied."""
-
-    future: concurrent.futures.Future[Any] | None = None
-    queued: tuple[Path, str] | None = None  # (target, note)
-    stale: bool = False
-
-
-def _stat_only(path: Path) -> LoadedText:
-    """A preview-only file (Plugin API 1.3.0): its disk state, no text (worker thread)."""
-    st = path.stat()
-    return LoadedText("", TextFormat(), False, st.st_mtime_ns, st.st_size)
-
-
-def _write_payload(
-    target: Path, payload: str | bytes, fmt: TextFormat, *, atomic: bool
-) -> os.stat_result:
-    """Write a save's content: bytes as they are, text encoded with ``fmt``."""
-    if isinstance(payload, bytes):
-        return write_bytes_file(target, payload, atomic=atomic)
-    return write_text_file(target, payload, fmt, atomic=atomic)
 
 
 class MainFrame(wx.Frame):
@@ -139,11 +79,8 @@ class MainFrame(wx.Frame):
         self.resolver = KeyResolver(app.keymap)
         self.palette: Any = None
         self.closed_paths: list[Path] = []
-        self._loading = PendingOpens()  # path key -> open requests while it is read
+        self.docs = DocumentController(self)  # open / save / close / reload (ui/documents.py)
         self._closing = False
-        self._save_runs: dict[int, SaveRun] = {}  # buffer id -> save participants running
-        self._writes: dict[int, _WriteSlot] = {}  # buffer id -> its background write
-        self._close_deadline: float | None = None  # time.monotonic(): saves while closing
         self._bulk = False  # True while adding/removing many tabs at once
         self._preview_view: EditorView | None = None  # Goto Anything preview tab
         self._preview_wanted: Path | None = None  # the file the preview tab should show now
@@ -492,40 +429,20 @@ class MainFrame(wx.Frame):
 
         editor_menu.show(self, view, point)
 
+    # == documents (ui/documents.py) ============================================
     def new_file(self, *, plugin_state: dict[str, dict[str, Any]] | None = None) -> EditorView:
-        """A new untitled tab; ``plugin_state``: plugins' state of it (``View.set_state``),
-        there before ``BufferOpened``."""
-        s = self.app.settings
-        fmt = TextFormat(
-            encoding=str(s.get("files.default_encoding", "utf-8")),
-            eol=str(s.get("files.default_eol", "\n")),
-        )
-        view = self._add_view(Buffer(fmt=fmt, plugin_state=dict(plugin_state or {})))
-        self.debug.attach(view)
-        self.app.bus.emit(BufferOpened(view.buffer.id, None))
-        view.SetFocus()
-        return view
+        """See :meth:`DocumentController.new_file`."""
+        return self.docs.new_file(plugin_state=plugin_state)
 
     def open_at(
         self, path: str | Path, start: Pos, end: Pos | None = None, *, focus: bool = True
     ) -> None:
-        """Open ``path`` and select ``start``..``end`` (UTF-8 line / byte column)."""
-
-        def arrived(view: EditorView) -> None:
-            a = view.offset_of(start)
-            b = view.offset_of(end) if end is not None else a
-            view.EnsureVisibleEnforcePolicy(view.LineFromPosition(a))
-            view.set_selections([(a, b)])
-            view.VerticalCentreCaret()
-            if focus:
-                view.SetFocus()
-
-        self.open_file(Path(path), focus=focus, select=True, then=arrived)
+        """See :meth:`DocumentController.open_at`."""
+        self.docs.open_at(path, start, end, focus=focus)
 
     def open_files(self, paths: list[Path], *, create_missing: bool = False) -> None:
-        """Open several files; ``create_missing``: see :meth:`open_file`."""
-        for p in paths:
-            self.open_file(p, create_missing=create_missing)
+        """See :meth:`DocumentController.open_files`."""
+        self.docs.open_files(paths, create_missing=create_missing)
 
     def open_file(
         self,
@@ -537,107 +454,14 @@ class MainFrame(wx.Frame):
         preview: bool = False,
         create_missing: bool = False,
     ) -> None:
-        """Open ``path`` in a tab (async read). ``then(view)`` runs after it is loaded (or at
-        once if already open). ``select`` (default = ``focus``) shows the tab without taking
-        keyboard focus; ``preview`` marks it as the transient Goto Anything preview tab.
-        ``create_missing`` (paths from the command line / another start / Finder): a file
-        that does not exist yet opens as an empty tab with that path, written on the first
-        save (its folder must exist, else the usual error)."""
-        path = normalize_path(path)
-        select = focus if select is None else select
-        existing = self.find_view(path)
-        if existing is not None:
-            if focus:
-                self.focus_view(existing)
-            elif select:
-                idx = self.page_index(existing)
-                if idx >= 0:
-                    self.notebook.SetSelection(idx)
-            if then is not None:
-                then(existing)
-            return
-        placeholder = self.lazy.find(path)
-        if placeholder is not None:  # a restored tab not built yet
-            self.lazy.open(placeholder, focus=focus, select=select, then=then)
-            return
-        key = path_key(path)
-        request = OpenRequest(focus=focus, select=select, preview=preview, then=then)
-        if not self._loading.add(key, request):
-            return  # being read: that read opens it for this request too (D-24)
-        self.set_status_message(f"Opening {path.name}…", timeout=0)
-        # a plugin's preview-only file (API 1.3.0): never read into the editor
-        previews = getattr(self.app, "previews", None)
-        only = previews.preview_only_for(path, self.project_root) if previews else None
-
-        def done(loaded: LoadedText | None) -> None:
-            merged = self._loading.pop(key) or merge([request])
-            if not self:
-                return
-            self.set_status_message("")
-            if merged.preview and path != self._preview_wanted:
-                return  # the highlight moved on (or the panel closed) during the read (W-13)
-            if loaded is None:  # a folder (checked off the GUI thread)
-                self.open_folder(path)
-                return
-            self._finish_open(
-                path,
-                loaded,
-                focus=merged.focus,
-                select=merged.select,
-                then=merged.then,
-                preview=merged.preview,
-                preview_only=only,
-            )
-
-        def failed(exc: BaseException) -> None:
-            merged = self._loading.pop(key)
-            if not self:
-                return
-            if isinstance(exc, FileTooLargeError) and merged is not None and not merged.preview:
-                # opened for real while the preview read was refused: read it in full
-                self.open_file(path, focus=merged.focus, select=merged.select, then=merged.then)
-                return
-            if merged is not None and merged.preview and path != self._preview_wanted:
-                return  # a preview nobody waits for any more
-            if isinstance(exc, FileTooLargeError):
-                mb = exc.size / (1024 * 1024)
-                self.set_status_message(
-                    f"{path.name} is too large to preview ({mb:.0f} MB) — Enter opens it"
-                )
-            elif isinstance(exc, BinaryFileError):
-                self.show_error(f"{path.name} looks like a binary file — not opened")
-            elif isinstance(exc, FileNotFoundError):
-                if create_missing and path.parent.is_dir() and self.find_view(path) is None:
-                    self._open_new_path(path, merged)
-                else:
-                    self.show_error(f"File not found: {path}")
-            else:
-                self.show_error(f"Cannot open {path}: {exc}")
-
-        # a preview reads only files up to the large-file threshold (W-13)
-        limit = None
-        if preview:
-            mb = float(self.app.settings.get("files.large_file_threshold_mb", 5))
-            limit = int(max(mb, 0.0) * 1024 * 1024)
-        self.read_file_async(path, done, failed, text=only is None, max_size=limit)
-
-    def _open_new_path(self, path: Path, request: MergedOpen | None) -> None:
-        """A tab for ``path``, which does not exist yet: empty, clean, not watched; the first
-        save creates the file (like Sublime). Nothing is written before that."""
-        s = self.app.settings
-        fmt = TextFormat(
-            encoding=str(s.get("files.default_encoding", "utf-8")),
-            eol=str(s.get("files.default_eol", "\n")),
-        )
-        loaded = LoadedText("", fmt, False, 0, 0, raw=b"")
-        request = request or merge([OpenRequest(focus=True, select=True, preview=False, then=None)])
-        self._finish_open(
+        """See :meth:`DocumentController.open_file`."""
+        self.docs.open_file(
             path,
-            loaded,
-            focus=request.focus,
-            select=request.select,
-            then=request.then,
-            missing=True,
+            focus=focus,
+            then=then,
+            select=select,
+            preview=preview,
+            create_missing=create_missing,
         )
 
     def read_file_async(
@@ -649,29 +473,8 @@ class MainFrame(wx.Frame):
         text: bool = True,
         max_size: int | None = None,
     ) -> None:
-        """Read ``path`` in the executor (encoding detection, EOL); ``on_done(None)`` when it
-        is a folder — the stat runs off the GUI thread too (slow on WSL / network shares).
-        ``text=False``: a stat only (a preview-only tab: empty text, any size, binary too).
-        ``max_size``: fail with :class:`FileTooLargeError` above it, without reading."""
-        settings = self.app.settings
-        reader: Callable[[], LoadedText] = functools.partial(
-            read_text_file,
-            path,
-            fallback_encoding=str(settings.get("files.fallback_encoding", "system")),
-            default_eol=str(settings.get("files.default_eol", "\n")),
-            max_size=max_size,
-            defer_text=True,  # _add_view -> EditorView.load takes loaded.raw
-        )
-        if not text:
-            reader = functools.partial(_stat_only, path)
-
-        def work() -> LoadedText | None:
-            return None if path.is_dir() else reader()
-
-        async def read() -> LoadedText | None:
-            return await asyncio.get_running_loop().run_in_executor(None, work)
-
-        run_async(self.app.runtime, self.app.dispatcher, read(), on_done=on_done, on_error=on_error)
+        """See :meth:`DocumentController.read_file_async`."""
+        self.docs.read_file_async(path, on_done, on_error, text=text, max_size=max_size)
 
     def _finish_open(
         self,
@@ -686,104 +489,83 @@ class MainFrame(wx.Frame):
         preview_only: str | None = None,
         missing: bool = False,
     ) -> EditorView:
-        """A file was read: its tab, then watcher / LSP / git / debug / forge. ``missing``:
-        the file does not exist (yet): no disk state until the first save. ``place``
-        (lazy tabs) puts the page where a placeholder is: ``place(build)`` calls
-        ``build(index, select)``. ``preview_only``: the provider key of a preview-only tab
-        (its text was not read; read-only, no LSP / git / debug / forge)."""
-        from untitled3000.core import startup_trace as trace
-
-        settings = self.app.settings
-        syntax = detect_syntax(path, settings.get("files.associations") or {})
-        buffer = Buffer(path=path, syntax=syntax, preview_only=preview_only)
-        with trace.span("tab_add_view"):
-            if place is None:
-                view = self._add_view(buffer, loaded, select=select)
-            else:
-                view = place(lambda at, sel: self._add_view(buffer, loaded, select=sel, at=at))
-        if preview:
-            view.is_preview = True
-            self._preview_view = view
-            self._update_tab(view)
-        if loaded.mixed_eol:
-            self.set_status_message(
-                f"{path.name}: mixed line endings (new lines use {loaded.fmt.eol_name})"
-            )
-        if loaded.lossy:
-            self._tell_lossy(view)
-        if missing:  # no disk state: the watcher reports a Created event when the file appears
-            self.app.watcher.watch_file(path)
-            buffer.disk_mtime_ns = buffer.disk_size = None
-        else:
-            self.app.watcher.watch_file(path, mtime_ns=loaded.mtime_ns, size=loaded.size)
-            buffer.disk_mtime_ns, buffer.disk_size = loaded.mtime_ns, loaded.size
-            self._recheck_fresh_load(view, loaded)
-        if preview_only is not None:
-            view.SetReadOnly(True)
-            self.app.bus.emit(BufferOpened(view.buffer.id, str(path)))
-            return self._opened(view, then=then, focus=focus)
-        self.app.bus.emit(BufferOpened(view.buffer.id, str(path)))
-        if place is None:
-            with trace.span("tab_lsp_attach"):
-                self.lsp.attach(view)
-        else:  # a restored tab: editable first, the language servers a turn later
-            self.app.dispatcher.post(lambda: self._attach_lsp_later(view))
-        with trace.span("tab_git_attach"):
-            self.git.attach(view)
-        with trace.span("tab_debug_forge_attach"):
-            self.debug.attach(view)
-            self.forge.update_view(view)
-        return self._opened(view, then=then, focus=focus)
-
-    def _opened(
-        self, view: EditorView, *, then: Callable[[EditorView], None] | None, focus: bool
-    ) -> EditorView:
-        from untitled3000.core import startup_trace as trace
-
-        if then is not None:
-            try:
-                then(view)
-            except Exception:
-                log.exception("open_file callback failed")
-        if focus:
-            view.SetFocus()
-        self._update_status()
-        trace.mark("first_tab_loaded")
-        if view is self.active_view():
-            trace.mark("active_tab_editable")
-        return view
+        return self.docs._finish_open(
+            path,
+            loaded,
+            focus=focus,
+            select=select,
+            then=then,
+            preview=preview,
+            place=place,
+            preview_only=preview_only,
+            missing=missing,
+        )
 
     def reopen_as_text(self, view: EditorView) -> None:
-        """A preview-only tab → the file in the editor, in the same place (Plugin API
-        1.3.0; ``file.reopen_as_text``)."""
-        path = view.buffer.path
-        page = view.page
-        if path is None or view.buffer.preview_only is None or page is None:
-            return
+        """See :meth:`DocumentController.reopen_as_text`."""
+        self.docs.reopen_as_text(view)
 
-        def done(loaded: LoadedText | None) -> None:
-            if not self or loaded is None or not page:
-                return
-            idx = self.notebook.GetPageIndex(page)
-            if idx < 0:
-                return  # closed meanwhile
+    def save_view(
+        self,
+        view: EditorView,
+        *,
+        save_as: bool = False,
+        sync: bool = False,
+        reason: SaveReason = "manual",
+    ) -> bool:
+        """See :meth:`DocumentController.save_view`."""
+        return self.docs.save_view(view, save_as=save_as, sync=sync, reason=reason)
 
-            def place(build: Callable[[int, bool], EditorView]) -> EditorView:
-                new = build(idx, self.notebook.GetSelection() == idx)
-                self.close_view(view)
-                if self.closed_paths and self.closed_paths[-1] == path:
-                    self.closed_paths.pop()  # replaced, not closed
-                return new
+    def save_all(self) -> None:
+        self.docs.save_all()
 
-            self._finish_open(path, loaded, focus=True, select=True, place=place)
+    def close_view(self, view: EditorView) -> bool:
+        return self.docs.close_view(view)
 
-        def failed(exc: BaseException) -> None:
-            if isinstance(exc, BinaryFileError):
-                self.show_error(f"{path.name} looks like a binary file — not opened as text")
-            else:
-                self.show_error(f"Cannot open {path}: {exc}")
+    def _teardown_view(self, view: EditorView) -> None:
+        self.docs._teardown_view(view)
 
-        self.read_file_async(path, done, failed)
+    def close_all(self) -> bool:
+        return self.docs.close_all()
+
+    def reopen_closed(self) -> None:
+        self.docs.reopen_closed()
+
+    def _confirm_discard(self, views: list[EditorView], *, verb: str = "Save changes to") -> bool:
+        return self.docs._confirm_discard(views, verb=verb)
+
+    def _keep_unsaved_for_close(self, evt: wx.CloseEvent) -> bool:
+        return self.docs._keep_unsaved_for_close(evt)
+
+    def reload_view(
+        self,
+        view: EditorView,
+        *,
+        encoding: str | None = None,
+        confirm: bool = True,
+        silent: bool = False,
+    ) -> None:
+        """See :meth:`DocumentController.reload_view`."""
+        self.docs.reload_view(view, encoding=encoding, confirm=confirm, silent=silent)
+
+    def _page_of(self, view: EditorView) -> EditorPage:
+        return self.docs._page_of(view)
+
+    def handle_disk_event(self, ev: WatchEvent) -> None:
+        """See :meth:`DocumentController.handle_disk_event`."""
+        self.docs.handle_disk_event(ev)
+
+    def _recheck_fresh_load(self, view: EditorView, loaded: LoadedText) -> None:
+        self.docs._recheck_fresh_load(view, loaded)
+
+    # read-only views of the document state (tests, diagnostics)
+    @property
+    def _loading(self) -> PendingOpens:
+        return self.docs.loading
+
+    @property
+    def _save_runs(self) -> dict[int, SaveRun]:
+        return self.docs.save_runs
 
     # -- find in files ------------------------------------------------------------------------
     def run_find_in_files(self, q: Any, where: str) -> None:
@@ -1209,485 +991,13 @@ class MainFrame(wx.Frame):
             self.minimap.sync()
 
     # -- saving -------------------------------------------------------------------------------
-    def save_view(
-        self,
-        view: EditorView,
-        *,
-        save_as: bool = False,
-        sync: bool = False,
-        reason: SaveReason = "manual",
-    ) -> bool:
-        """Save a view. Async by default; ``sync`` writes on the GUI thread (used when closing).
-
-        Plugins' save participants (``ctx.on_will_save``) run first when any apply to the
-        file (``reason`` is what they are told: ``"manual"`` / ``"auto"`` / ``"close"``):
-        an async save writes when they are done; a ``sync`` save waits for them at most the
-        close budget (``plugins.save_close_budget_ms``), the window painting but taking no
-        input. Without participants nothing changes and nothing waits.
-
-        Returns False if the user cancelled the Save As dialog or a sync save failed.
-        """
-        if view.buffer.preview_only is not None:  # never written: the editor is empty
-            self.set_status_message(f"{view.buffer.display_name} is a preview — nothing to save")
-            return not save_as
-        bid = view.buffer.id
-        pending = self._save_runs.get(bid)
-        if pending is not None:  # a save of this view is waiting for its participants
-            if not sync:
-                self.set_status_message(f"Still saving {view.buffer.display_name}…")
-                return True
-            pending.cancel()  # this save (closing …) takes over
-            self._save_runs.pop(bid, None)
-        path = view.buffer.path
-        if save_as or path is None:
-            chosen = self._ask_save_path(view)
-            if chosen is None:
-                return False
-            path = chosen
-        target = normalize_path(path)
-        if view.buffer.lossy and not self._confirm_lossy_save(view):
-            return False
-        replaces = None
-        if target != view.buffer.path:  # Save As onto a file open in another tab (D-22)
-            replaces = self._tab_of_path(target, besides=view)
-            if replaces is not None and not self._confirm_replace_tab(replaces, target):
-                return False
-        if view.buffer.conflict and target == view.buffer.path:
-            answer = wx.MessageBox(
-                f"{target.name} was changed on disk after you started editing.\n\n"
-                "Overwrite the file on disk with your version?",
-                "Untitled 3000",
-                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
-                self,
-            )
-            if answer != wx.YES:
-                return False
-        self._apply_save_edits(view)
-        counter = view.change_counter
-        notes: list[str] = []
-
-        def participants_done(text: str) -> None:
-            if self._save_runs.get(bid) is run:
-                del self._save_runs[bid]
-            if not view:
-                return
-            skipped = run.skipped if run is not None else []
-            notes.append(self._apply_participants(view, before, counter, text, skipped))
-            if not sync:
-                self._write_view(view, target, note=notes[0], replaces=replaces)
-
-        syntax = view.buffer.syntax
-        if syntax == "plain" and target != view.buffer.path:  # first save as .py …
-            syntax = detect_syntax(target, self.app.settings.get("files.associations") or {})
-        run = self.app.plugins.will_save(
-            view,
-            path=target,
-            reason=reason,
-            project_root=self.project_root,
-            on_done=participants_done,
-            closing=sync,
-            syntax=syntax,
-        )
-        if run is None:  # no participant applies: the plain save, no extra work
-            return self._write_view(view, target, sync=sync, replaces=replaces)
-        before = view.get_text()  # the snapshot the participants work on
-        if sync:
-            self._run_participants_blocking(run, before)
-            if not view:
-                return False
-            note = notes[0] if notes else ""
-            return self._write_view(view, target, sync=True, note=note, replaces=replaces)
-        self._save_runs[bid] = run
-        run.start(before)
-        if not run.done:
-            self.set_status_message(f"Saving {target.name}…", timeout=0)
-        return True
-
-    def _run_participants_blocking(self, run: SaveRun, text: str) -> None:
-        """Run ``run`` to the end, at most its budget (and the close deadline): events are
-        processed meanwhile (painting, the participants' results) but user input is not."""
-        now = time.monotonic()
-        if self._close_deadline is not None:
-            run.budget_s = min(run.budget_s, max(0.0, self._close_deadline - now))
-        deadline = now + run.budget_s + 0.2  # the run's own timers normally end it first
-        run.start(text)
-        if run.done:
-            return
-        self.set_status_message("Running save participants…", timeout=0)
-        disabler = wx.WindowDisabler()
-        busy = wx.BusyCursor()
-        try:
-            while not run.done:
-                if time.monotonic() >= deadline:
-                    run.finish_now("timed out (saving had to finish)")
-                    break
-                run.check_timeout()  # wx timers need a running event loop
-                self.app.dispatcher.run_pending()  # the participants' results
-                if not run.done:
-                    wx.YieldIfNeeded()  # painting (inside the main loop)
-                    time.sleep(0.005)
-        finally:
-            del busy
-            del disabler
-
-    def _apply_participants(
-        self, view: EditorView, before: str, counter: int, text: str, skipped: list[Skipped]
-    ) -> str:
-        """Put the participants' final ``text`` into the buffer (a minimal edit, one undo
-        step) unless the user changed it meanwhile; returns a note for the status bar."""
-        parts = [f"{s.plugin} skipped: {s.why}" for s in skipped]
-        if view.change_counter != counter:
-            if text != before:
-                parts.insert(0, "the text changed while the save participants ran, saved as is")
-        else:
-            from untitled3000.core.minimal_edit import match_line_endings
-
-            view.replace_all_text(match_line_endings(before, text))
-        return "; ".join(parts)
-
-    def _tell_lossy(self, view: EditorView) -> None:
-        """The status bar note of a file loaded with replaced bytes (click: Reopen with
-        Encoding…)."""
-        b = view.buffer
-        hint = ""
-        if b.suggested_encodings:
-            hint = f" ({encoding_title(b.suggested_encodings[0])} reads it without errors)"
-        self.set_status_action(
-            f"⚠ {b.display_name}: bytes not valid {b.fmt.encoding_label} show as \ufffd; "
-            f"click to reopen with another encoding{hint}",
-            lambda: self._reopen_with_encoding(view),
-            timeout=30,
-        )
-
-    def _reopen_with_encoding(self, view: EditorView) -> None:
-        if view and self.page_index(view) >= 0:
-            self.focus_view(view)
-            self.run_command("file.reopen_with_encoding")
-
-    def _confirm_lossy_save(self, view: EditorView) -> bool:
-        """Saving would write U+FFFD for bytes the load could not decode: ask (D-3)."""
-        from untitled3000.ui import dialogs
-
-        b = view.buffer
-        hint = encoding_title(b.suggested_encodings[0]) if b.suggested_encodings else ""
-        answer = dialogs.ask_save_lossy(self, b.display_name, b.fmt.encoding_label, hint)
-        if answer == "reopen":
-            self._reopen_with_encoding(view)
-        return answer == "save"
-
-    def _tab_of_path(
-        self, path: Path, *, besides: EditorView
-    ) -> EditorView | TabPlaceholder | None:
-        """Another tab of ``path`` in this window: a view, or a restored tab not built yet
-        (one holding unsaved hot-exit text is built first, so it can be asked about)."""
-        ph = self.lazy.find(path)
-        if ph is not None:
-            page = self.lazy.realize_if_dirty(ph)
-            if isinstance(page, TabPlaceholder):
-                return page
-        other = self.find_view(path)
-        return other if other is not None and other is not besides else None
-
-    def _confirm_replace_tab(self, other: EditorView | TabPlaceholder, target: Path) -> bool:
-        from untitled3000.ui import dialogs
-
-        dirty = isinstance(other, EditorView) and other.dirty
-        loss = ", discarding its unsaved changes" if dirty else ""
-        return dialogs.confirm(
-            self,
-            f"{target.name} is already open in another tab.\n\n"
-            f"Saving here replaces the file and closes that tab{loss}.\n\n{target}",
-            action="Replace",
-        )
-
-    def _close_replaced(self, other: EditorView | TabPlaceholder) -> None:
-        """Close the other tab of a file that a Save As has just replaced (no questions:
-        the user agreed to replace it)."""
-        if isinstance(other, TabPlaceholder):
-            if other:
-                self.lazy.close(other)
-            return
-        if other and self.page_index(other) >= 0:
-            other.SetSavePoint()  # its edits were given up when the user chose Replace
-            self.close_view(other)
-
-    def _write_view(
-        self,
-        view: EditorView,
-        target: Path,
-        *,
-        sync: bool = False,
-        note: str = "",
-        replaces: EditorView | TabPlaceholder | None = None,
-    ) -> bool:
-        """Write the view's current text to ``target`` (the second half of :meth:`save_view`).
-
-        One write per buffer at a time: a save while one is in flight is queued and written
-        (with the text of that moment) when it ends, so writes land in order and a slower
-        older write never replaces newer text on disk. A ``sync`` save waits for it first.
-        ``replaces``: another tab of ``target`` (Save As onto it), closed once written."""
-        bid = view.buffer.id
-        busy = self._writes.get(bid)
-        if busy is not None:
-            if not sync:
-                busy.queued = (target, note)
-                self.set_status_message(f"Saving {target.name}…", timeout=0)
-                return True
-            if busy.future is not None:  # closing: the GUI waits for this save anyway
-                with contextlib.suppress(Exception):
-                    busy.future.result(timeout=WRITE_WAIT_S)
-            busy.stale, busy.queued = True, None
-            del self._writes[bid]
-        fmt = view.buffer.fmt
-        # UTF-8 goes out as Scintilla holds it: no str and no second encode (W-31)
-        payload: str | bytes = (
-            with_bom(view.GetTextRaw(), fmt) if fmt.encoding == "utf-8" else view.get_text()
-        )
-        snapshot = view.change_counter
-        atomic = bool(self.app.settings.get("files.atomic_save", True))
-        watcher = self.app.watcher
-        old_path = view.buffer.path
-        watcher.begin_write(target)  # our own write must not look like an external change
-        slot = _WriteSlot()
-
-        def end_slot() -> tuple[Path, str] | None:
-            """This write is over: free the buffer's slot; the save queued meanwhile."""
-            if self._writes.get(bid) is slot:
-                del self._writes[bid]
-            return slot.queued
-
-        def finished(st: Any) -> None:
-            queued = end_slot()
-            if slot.stale:  # a sync save wrote after this one: its state is the newer one
-                watcher.cancel_write(target)
-                return
-            watcher.expect_write(target, st.st_mtime_ns, st.st_size)
-            if not view:
-                return
-            if replaces is not None:  # before the watch / language server move to target
-                self._close_replaced(replaces)
-            old_syntax = view.buffer.syntax
-            view.buffer.mark_saved(target, st.st_mtime_ns, st.st_size)
-            view.buffer.conflict = False
-            view.buffer.deleted_on_disk = False
-            self._page_of(view).hide_conflict()
-            if old_path != target:  # Save As / first save: move the watch
-                if old_path is not None:
-                    watcher.unwatch_file(old_path)
-                watcher.watch_file(target, mtime_ns=st.st_mtime_ns, size=st.st_size)
-            if view.change_counter == snapshot:
-                view.SetSavePoint()
-            if old_syntax == "plain":  # e.g. untitled buffer saved as .py → pick up Python
-                assoc = self.app.settings.get("files.associations") or {}
-                new_syntax = detect_syntax(target, assoc)
-                if new_syntax != old_syntax:
-                    view.buffer.syntax = new_syntax
-                    self.configure_view(view)
-            self._update_tab(view)
-            self._update_status()
-            if note:
-                self.set_status_message(
-                    f"⚠ Saved {target.name} — {note} (Plugins: Show Log)", timeout=10
-                )
-            else:
-                self.set_status_message(f"Saved {target.name}")
-            self.app.bus.emit(BufferSaved(view.buffer.id, str(target)))
-            self.lsp.saved(view)
-            self.git.saved(view)
-            diffview.file_saved(self, target)
-            self.debug.saved(view, old_path)
-            self.app.on_file_saved(target)
-            if queued is not None:  # saved again while this write ran: the newest text
-                self._write_view(view, queued[0], note=queued[1])
-
-        def failed(exc: BaseException) -> None:
-            queued = end_slot()
-            watcher.cancel_write(target)
-            if slot.stale:
-                return
-            if isinstance(exc, UnicodeEncodeError):
-                self.show_error(
-                    f"Cannot save {target.name} as {fmt.encoding_label}: "
-                    f"{exc.reason} (position {exc.start}). Change the encoding first."
-                )
-            else:
-                self.show_error(f"Cannot save {target}: {exc}")
-            if queued is not None and view:
-                self._write_view(view, queued[0], note=queued[1])
-
-        if sync:
-            try:
-                st = _write_payload(target, payload, fmt, atomic=atomic)
-            except (OSError, UnicodeEncodeError) as e:
-                failed(e)
-                return False
-            finished(st)
-            return True
-
-        async def write() -> Any:
-            return await asyncio.get_running_loop().run_in_executor(
-                None, functools.partial(_write_payload, target, payload, fmt, atomic=atomic)
-            )
-
-        self._writes[bid] = slot
-        slot.future = run_async(
-            self.app.runtime, self.app.dispatcher, write(), on_done=finished, on_error=failed
-        )
-        return True
-
-    def _apply_save_edits(self, view: EditorView) -> None:
-        """editor.trim_trailing_whitespace_on_save / ensure_newline_at_eof_on_save (undoable)."""
-        trim = bool(view.setting("editor.trim_trailing_whitespace_on_save", False))
-        final_nl = bool(view.setting("editor.ensure_newline_at_eof_on_save", False))
-        if not trim and not final_nl:
-            return
-        with view.undo_group():
-            if trim:
-                for start, end in reversed(textops.trailing_whitespace_ranges(view.GetTextRaw())):
-                    view.DeleteRange(start, end - start)
-            if final_nl and view.GetLength() > 0:
-                last = view.GetCharAt(view.GetLength() - 1) & 0xFF
-                if last not in (0x0A, 0x0D):
-                    view.AppendText(view.buffer.fmt.eol)
-
-    def _ask_save_path(self, view: EditorView) -> Path | None:
-        from untitled3000.ui import dialogs
-
-        default_dir = str(view.buffer.path.parent) if view.buffer.path else ""
-        return dialogs.ask_save_path(self, view.buffer.display_name, default_dir)
-
-    def save_all(self) -> None:
-        self.lazy.realize_dirty()  # hot-exit buffers not shown yet hold unsaved text too
-        for v in self.views():
-            needs_save = v.dirty or (v.buffer.is_untitled and v.GetLength() > 0)
-            if needs_save and not self.save_view(v):
-                break  # Save As cancelled
 
     # -- closing ------------------------------------------------------------------------------
-    def close_view(self, view: EditorView) -> bool:
-        if view.dirty and not self._confirm_discard([view]):
-            return False
-        idx = self.page_index(view)
-        if view.buffer.path is not None:
-            self.closed_paths.append(view.buffer.path)
-            del self.closed_paths[:-50]
-        self._teardown_view(view)
-        if idx >= 0:
-            self.notebook.DeletePage(idx)
-        self._update_status()
-        return True
-
-    def _teardown_view(self, view: EditorView) -> None:
-        """What every tab goes through before its page is destroyed — closed by the user,
-        dropped by a project switch (``close_all_silently``) or freed with a parked
-        workspace (``discard_workspace``): plugins see ``BufferClosed`` each time."""
-        if view.buffer.path is not None:
-            self.app.watcher.unwatch_file(view.buffer.path)
-        self.app.bus.emit(BufferClosed(view.buffer.id, str(view.buffer.path or "")))
-        self.symbols.forget(view)
-        self.lsp.detach(view)
-        self.git.detach(view)
-        self.debug.detach(view)
-
-    def close_all(self) -> bool:
-        self.lazy.realize_dirty()
-        dirty = [v for v in self.views() if v.dirty]
-        if dirty and not self._confirm_discard(dirty):
-            return False
-        for v in self.views():
-            v.SetSavePoint()  # already confirmed
-            self.close_view(v)
-        for ph in self.lazy.placeholders():
-            self.lazy.close(ph)
-        return True
-
-    def reopen_closed(self) -> None:
-        while self.closed_paths:
-            p = self.closed_paths.pop()
-            if p.exists():
-                self.open_file(p)
-                return
-
-    def _confirm_discard(self, views: list[EditorView], *, verb: str = "Save changes to") -> bool:
-        """Ask Save / Don't save / Cancel once for all ``views``. True = proceed (all saved,
-        or the user chose not to save); a cancelled Save As stops at that file."""
-        return self._resolve_unsaved(views, verb=verb) != "cancel"
-
-    def _resolve_unsaved(
-        self, views: list[EditorView], *, verb: str = "Save changes to"
-    ) -> Literal["saved", "discarded", "cancel"]:
-        """:meth:`_confirm_discard`, telling apart what the user chose."""
-        from untitled3000.ui import dialogs
-
-        answer = dialogs.ask_save_changes(self, [v.buffer.display_name for v in views], verb=verb)
-        if answer == "cancel":
-            return "cancel"
-        if answer == "save":
-            # one deadline for the save participants of all these files
-            budget = self.app.plugins.save_limits().close_budget_s
-            self._close_deadline = time.monotonic() + budget
-            try:
-                ok = all(self.save_view(v, sync=True, reason="close") for v in views)
-            finally:
-                self._close_deadline = None
-            return "saved" if ok else "cancel"
-        return "discarded"
 
     @property
     def closing(self) -> bool:
         """The window is closing (its close was confirmed)."""
         return self._closing
-
-    def _keep_unsaved_for_close(self, evt: wx.CloseEvent) -> bool:
-        """Before the window closes: make sure no unsaved change is lost silently. False =
-        the user cancelled (the close is vetoed).
-
-        Hot exit: the shown project is saved in the session; if that fails, or a parked
-        project's session could not be saved, their modified tabs are asked about (D-21).
-        No hot exit (``session.hot_exit`` off, ``--new-instance``): every modified tab is
-        asked about — the parked projects' too — and "Don't Save" drops the changes from
-        the sessions as well, so they do not come back on the next start (D-20)."""
-        ws = self.workspace
-        ws.finish_saves()  # a project switched away from just before: its save is done
-        if ws.hot_exit():
-            error = ws.try_save_sync()
-            at_risk = ws.unsaved_parked(all_dirty=False)
-            shown: list[EditorView] = []
-            if error is not None:
-                self.lazy.realize_dirty()
-                shown = [
-                    v
-                    for v in self.views()
-                    if v.dirty or (v.buffer.is_untitled and v.GetLength() > 0)
-                ]
-            views = shown + [v for _w, v in at_risk]
-            if not views or not evt.CanVeto():
-                return True
-            reason = (
-                f"The session could not be saved ({error})"
-                if error
-                else ("The session of a project in the background could not be saved")
-            )
-            return (
-                self._resolve_unsaved(
-                    views, verb=f"{reason}: unsaved changes would be lost.\n\nSave changes to"
-                )
-                != "cancel"
-            )
-        self.lazy.realize_dirty()
-        shown = [v for v in self.views() if v.dirty]
-        parked = ws.unsaved_parked(all_dirty=True)
-        dirty = shown + [v for _w, v in parked]
-        discard: frozenset[str] = frozenset()
-        if dirty and evt.CanVeto():
-            answer = self._resolve_unsaved(dirty)
-            if answer == "cancel":
-                return False
-            if answer == "discarded":
-                discard = frozenset(v.buffer.session_id for v in shown)
-                ws.forget_parked(parked)
-        ws.save_sync(discard)  # remember tabs/carets even without hot exit
-        return True
 
     def _on_page_close(self, page: wx.Window) -> None:
         """Close button or middle click on a tab: closed after the mouse event (the dirty check may
@@ -1731,9 +1041,7 @@ class MainFrame(wx.Frame):
         self.app.remember_window(self)
         self.workspace.start_autosave(0)
         self._closing = True
-        for run in self._save_runs.values():  # async saves still waiting for participants:
-            run.cancel()  # hot exit keeps their text in the session (no hot exit: saved above)
-        self._save_runs.clear()
+        self.docs.cancel_save_runs()  # async saves still waiting for participants
         self.status_ctl.close()
         for s in self._subs:
             s.dispose()
@@ -1827,238 +1135,7 @@ class MainFrame(wx.Frame):
     def _on_status_click(self, evt: wx.MouseEvent) -> None:
         self.status_ctl.on_click(evt)
 
-    def reload_view(
-        self,
-        view: EditorView,
-        *,
-        encoding: str | None = None,
-        confirm: bool = True,
-        silent: bool = False,
-    ) -> None:
-        """Re-read the file from disk (optionally with a forced encoding), keeping the caret
-        line/column and scroll position. ``silent``: the watcher's reload of a clean buffer —
-        text typed while the file was being read is never replaced; the read goes to the
-        conflict bar instead (D-4)."""
-        path = view.buffer.path
-        if path is None:
-            return
-        if view.buffer.preview_only is not None:  # its preview reads the file itself
-            page = view.page
-            if page is not None:
-                page.previews.file_changed()
-            return
-        if confirm and view.dirty:
-            answer = wx.MessageBox(
-                f"Discard unsaved changes in {path.name} and reload?",
-                "Untitled 3000",
-                wx.YES_NO | wx.ICON_WARNING,
-                self,
-            )
-            if answer != wx.YES:
-                return
-        settings = self.app.settings
-        eol = str(settings.get("files.default_eol", "\n"))
-        if encoding is not None:
-            reader = functools.partial(read_text_file_as, path, encoding, default_eol=eol)
-        else:
-            reader = functools.partial(
-                read_text_file,
-                path,
-                fallback_encoding=str(settings.get("files.fallback_encoding", "system")),
-                default_eol=eol,
-            )
-
-        # The line map (carets, selections, scroll through a line diff) is computed in the
-        # worker with the read: on the GUI thread it froze the window for a second or more
-        # per big tab after a branch switch.
-        old_text = view.GetText()
-
-        async def read() -> tuple[LoadedText, LineMap]:
-            loop = asyncio.get_running_loop()
-            loaded = await loop.run_in_executor(None, reader)
-            lmap = await loop.run_in_executor(None, line_map_for, old_text, loaded.text)
-            return loaded, lmap
-
-        counter = view.change_counter
-
-        def done(result: tuple[LoadedText, LineMap]) -> None:
-            loaded, lmap = result
-            if not view:
-                return
-            if silent and view.change_counter != counter and view.dirty:
-                self._show_conflict(view, loaded.mtime_ns, loaded.size)
-                return
-            if view.change_counter != counter:  # edited while reading: map from the text now
-                lmap = line_map_for(view.GetText(), loaded.text)
-            # Map every caret/anchor and the scroll position through a line diff so they stay
-            # on the "same" lines even when lines were inserted/removed above them.
-            sels = [(_line_col(view, a), _line_col(view, c)) for a, c in view.selections()]
-            top_doc = view.DocLineFromVisible(view.GetFirstVisibleLine())
-            view.load(loaded)
-
-            def pos(lc: tuple[int, int]) -> int:
-                line = min(lmap(lc[0]), view.GetLineCount() - 1)
-                start = view.PositionFromLine(line)
-                return min(start + lc[1], view.GetLineEndPosition(line))
-
-            view.set_selections([(pos(a), pos(c)) for a, c in sels])
-            view.SetFirstVisibleLine(view.VisibleFromDocLine(lmap(top_doc)))
-            view.buffer.conflict = False
-            view.buffer.deleted_on_disk = False
-            self._page_of(view).hide_conflict()
-            self.app.watcher.acknowledge(path, loaded.mtime_ns, loaded.size)
-            self._recheck_fresh_load(view, loaded)
-            self.configure_view(view)
-            self._update_tab(view)
-            self._update_status()
-            self.set_status_message(f"Reloaded {path.name} ({loaded.fmt.encoding_label})")
-            if loaded.lossy:
-                self._tell_lossy(view)
-
-        def failed(exc: BaseException) -> None:
-            self.show_error(f"Cannot reload {path}: {exc}")
-
-        run_async(self.app.runtime, self.app.dispatcher, read(), on_done=done, on_error=failed)
-
     # -- external changes (file watcher) -----------------------------------------------------
-    def _page_of(self, view: EditorView) -> EditorPage:
-        page = view.page or view.GetParent()
-        assert isinstance(page, EditorPage)
-        return page
-
-    def handle_disk_event(self, ev: WatchEvent) -> None:
-        """A watched file changed on disk: silent reload, conflict bar, or 'deleted' mark.
-
-        Also applies to tabs of parked (warm) workspaces, so no change is missed while
-        another project is shown."""
-        target = normalize_path(ev.path)
-        view = next((v for v in self.all_views() if v.buffer.path == target), None)
-        if view is None:
-            return
-        b = view.buffer
-        if b.preview_only is not None and not isinstance(ev, Deleted):
-            # a preview-only tab: no text to reload — its preview reads the file again
-            if (ev.mtime_ns, ev.size) != (b.disk_mtime_ns, b.disk_size):
-                b.disk_mtime_ns, b.disk_size = ev.mtime_ns, ev.size
-                self.app.watcher.acknowledge(ev.path, ev.mtime_ns, ev.size)
-                page = view.page
-                if page is not None:
-                    page.previews.file_changed()
-            if b.deleted_on_disk:
-                b.deleted_on_disk = False
-                self._update_tab(view)
-            return
-        if isinstance(ev, Deleted):
-            if not b.deleted_on_disk:
-                b.deleted_on_disk = True
-                self._update_tab(view)
-                self.set_status_message(
-                    f"{ev.path.name} was deleted on disk (text kept; saving recreates it)",
-                    timeout=10,
-                )
-            return
-        action = decide(view.dirty, b.disk_mtime_ns, b.disk_size, ev)
-        self._apply_disk_action(view, ev, action)
-
-    def _apply_disk_action(
-        self, view: EditorView, ev: Changed | Created, action: ReloadAction
-    ) -> None:
-        b = view.buffer
-        if action == ReloadAction.NONE:
-            if b.deleted_on_disk:
-                b.deleted_on_disk = False
-                self._update_tab(view)
-            return
-        if action == ReloadAction.RELOAD:
-            # keep the buffer's encoding (it may have been chosen with Reopen with Encoding)
-            self.reload_view(view, encoding=b.fmt.encoding, confirm=False, silent=True)
-            return
-        # CONFLICT: unsaved edits + the file changed → let the user decide, never overwrite
-        self._show_conflict(view, ev.mtime_ns, ev.size)
-
-    def _show_conflict(self, view: EditorView, mtime_ns: int, size: int) -> None:
-        """The file changed on disk while the buffer has unsaved edits: the conflict bar."""
-        b = view.buffer
-        b.conflict = True
-        b.disk_mtime_ns, b.disk_size = mtime_ns, size  # don't re-prompt for this state
-        b.disk_digest = None
-        page = self._page_of(view)
-        bar = page.conflict_bar
-        bar.on_reload = lambda: self.reload_view(view, encoding=b.fmt.encoding, confirm=False)
-        bar.on_keep = lambda: self._keep_mine(view)
-        bar.on_diff = lambda: self.show_disk_diff(view)
-        name = b.path.name if b.path is not None else b.display_name
-        page.show_conflict(f"{name} changed on disk, and you have unsaved changes.")
-        self._update_tab(view)
-
-    def _recheck_fresh_load(self, view: EditorView, loaded: LoadedText) -> None:
-        """A file read within one coarse mtime tick of its last change (FAT/exFAT: 2 s) may
-        be rewritten with the same size and mtime, unseen by the watcher: once the tick is
-        over, compare the content hash of the disk file with the loaded bytes (D-34)."""
-        path, digest = view.buffer.path, loaded.digest
-        if path is None or digest is None:
-            return
-
-        async def check() -> bytes:
-            await asyncio.sleep(COARSE_MTIME_NS / 1e9 + 0.1)
-            return await asyncio.get_running_loop().run_in_executor(None, file_hash, path)
-
-        def done(disk_hash: bytes) -> None:
-            if not self or not view:
-                return
-            b = view.buffer
-            if b.path != path or b.disk_digest is not digest:
-                return  # saved, reloaded or in conflict meanwhile: that state is newer
-            ev = Changed(path, loaded.mtime_ns, loaded.size)
-            action = decide(
-                view.dirty, b.disk_mtime_ns, b.disk_size, ev, known_hash=digest, disk_hash=disk_hash
-            )
-            b.disk_digest = None  # checked: from now on (mtime, size) tells changes apart
-            self._apply_disk_action(view, ev, action)
-
-        def failed(_exc: BaseException) -> None:
-            pass  # gone or unreadable: the watcher reports that on its own
-
-        run_async(self.app.runtime, self.app.dispatcher, check(), on_done=done, on_error=failed)
-
-    def _keep_mine(self, view: EditorView) -> None:
-        view.buffer.conflict = False  # saving now overwrites the disk version on purpose
-        self._page_of(view).hide_conflict()
-        self._update_tab(view)
-        view.SetFocus()
-
-    def show_disk_diff(self, view: EditorView) -> None:
-        """Open a unified diff: file on disk → text in the editor."""
-        path = view.buffer.path
-        if path is None:
-            return
-        mine = view.GetText()
-        reader = functools.partial(read_text_file_as, path, view.buffer.fmt.encoding)
-
-        async def read() -> LoadedText:
-            return await asyncio.get_running_loop().run_in_executor(None, reader)
-
-        def done(loaded: LoadedText) -> None:
-            diff = "".join(
-                difflib.unified_diff(
-                    loaded.text.splitlines(keepends=True),
-                    mine.splitlines(keepends=True),
-                    fromfile=f"{path.name} (on disk)",
-                    tofile=f"{path.name} (editor)",
-                )
-            )
-            d = self.new_file()
-            d.SetText(diff or "(no differences)\n")
-            d.set_syntax("diff")
-            d.SetSavePoint()
-
-        run_async(
-            self.app.runtime,
-            self.app.dispatcher,
-            read(),
-            on_done=done,
-            on_error=lambda e: self.show_error(f"Cannot read {path}: {e}"),
-        )
 
     def _update_status(self) -> None:
         self.status_ctl.update()
@@ -2217,8 +1294,3 @@ def is_hidden(path: Path) -> bool:
     except OSError:
         return False
     return bool(attrs & 0x2)  # FILE_ATTRIBUTE_HIDDEN
-
-
-def _line_col(view: EditorView, pos: int) -> tuple[int, int]:
-    line = view.LineFromPosition(pos)
-    return line, pos - view.PositionFromLine(line)

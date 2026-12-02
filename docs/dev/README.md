@@ -70,7 +70,8 @@ src/untitled3000/
                      secrets: the OS credential stores — [platform modules](platform.md))
   ui/                thin wx layer: app (Application, WxDispatcher), main_frame, status_bar
                      (StatusBarController: fields, messages, clicks), menus (MenuController: the menu bar from
-                     default_menu.jsonc + commands) — both one per window, panes
+                     default_menu.jsonc + commands), documents (DocumentController: open / save / close /
+                     reload / disk changes of the tabs) — all one per window, panes
                      (AuiManager panes + per-project perspective), workspace (sessions, hot
                      exit, warm workspaces), editor/ (view, page, styling, lexers), minimap
                      (one pane following the active tab), palette (quick panel), goto_anything,
@@ -114,7 +115,8 @@ for keyboard handling, selections and menus) — read those notes before touchin
 ## Where to start reading
 
 `ui/main_frame.py` (window, key routing, open/save; its status bar is
-`ui/status_bar.py`, its menu bar `ui/menus.py`), `ui/editor/view.py` (Scintilla wrapper),
+`ui/status_bar.py`, its menu bar `ui/menus.py`, its documents
+`ui/documents.py`), `ui/editor/view.py` (Scintilla wrapper),
 `core/commands.py` + `core/keymap.py` (command/key model), `core/async_bridge.py`.
 A new feature area with panes, status fields, context keys or per-project processes plugs
 into the window as a *subsystem* instead of editing `main_frame.py`:
