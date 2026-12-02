@@ -318,6 +318,30 @@ class FindPanel(wx.Panel):
                 view.IndicatorFillRange(m.start, m.end - m.start)
         self._highlighted = view
 
+    def view_moved(self, old: EditorView, new: EditorView, *, same_window: bool) -> None:
+        """``old``'s tab moved as ``new``, a view of the same document (``ui/editor/move.py``;
+        called while ``old`` still shows it). In this window the search state follows the
+        new view (the highlights are document data); to another window it is dropped and
+        the highlights cleared."""
+        if not same_window:
+            if self._highlighted is old:
+                self._clear_highlights()
+            if self._scope_view is old:
+                self._scope_view, self._scope = None, None
+            if self._searched is not None and self._searched[0] is old:
+                self._searched = None
+            if self._kept_active is old:
+                self._kept_active = None
+            return
+        if self._highlighted is old:
+            self._highlighted = new
+        if self._scope_view is old:
+            self._scope_view = new
+        if self._searched is not None and self._searched[0] is old:
+            self._searched = (new, *self._searched[1:])
+        if self._kept_active is old:
+            self._kept_active = new
+
     def _clear_highlights(self) -> None:
         v = self._highlighted
         if v:
