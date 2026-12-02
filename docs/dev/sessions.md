@@ -118,6 +118,15 @@ remembered for *Reopen Closed Tab*), `__main__.ensure_a_tab` (counts notebook pa
 Parking keeps placeholders in the parked notebook; a read finishing for a parked
 placeholder is ignored (it loads when shown).
 
+**Every editor area:** floating windows restore their tabs as placeholders too
+(`lazy.add(..., notebook=area.notebook)`). `lazy.placeholders()` (no argument) lists those of
+every shown area, `lazy.notebook_of(ph)` is the shown area's tabs holding one (None: closed
+or parked) and the page is built there (`_finish_open(..., into=nb)`,
+`add_restored_view(..., into=nb)`). `page_changed()` loads the shown tab of every group of
+every area; only the active area's current tab takes the keyboard focus. `lazy.open` of a
+placeholder in a floating window makes that window the active area (and raises it) when
+asked to focus. See [floating-windows](floating-windows.md#session-wiring-f5).
+
 Tests: `tests/ui/test_lazy_tabs.py` (incl. a guard that `workspace.load` + `restore` make no
 `Path.exists/is_dir/is_file/stat` call on the project from the GUI thread).
 

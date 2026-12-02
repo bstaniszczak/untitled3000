@@ -633,6 +633,7 @@ class MainFrame(wx.Frame):
         place: Callable[[Callable[[int, bool], EditorView]], EditorView] | None = None,
         preview_only: str | None = None,
         missing: bool = False,
+        into: EditorTabs | None = None,
     ) -> EditorView:
         return self.docs._finish_open(
             path,
@@ -644,6 +645,7 @@ class MainFrame(wx.Frame):
             place=place,
             preview_only=preview_only,
             missing=missing,
+            into=into,
         )
 
     def reopen_as_text(self, view: EditorView) -> None:
@@ -965,17 +967,19 @@ class MainFrame(wx.Frame):
         *,
         place: Callable[[Callable[[int, bool], EditorView]], EditorView] | None = None,
         buffer: Buffer | None = None,
+        into: EditorTabs | None = None,
     ) -> EditorView:
         """Recreate a tab that had unsaved text when the session was saved (hot exit), with
         its undo/redo history when one was saved (``session.undo_history_mb``). ``place`` /
-        ``buffer``: realising a hot-exit placeholder (lazy_tabs.py)."""
+        ``buffer`` / ``into``: realising a hot-exit placeholder in the tabs ``into`` (default:
+        the main window's; lazy_tabs.py)."""
         from untitled3000.ui.workspace import apply_view_state, restored_buffer
 
         buf = buffer if buffer is not None else restored_buffer(state, fmt)
         if place is None:
             view = self._add_view(buf)
         else:
-            view = place(lambda at, sel: self._add_view(buf, select=sel, at=at))
+            view = place(lambda at, sel: self._add_view(buf, select=sel, at=at, notebook=into))
         view.SetEOLMode(
             {"\r\n": stc.STC_EOL_CRLF, "\r": stc.STC_EOL_CR}.get(fmt.eol, stc.STC_EOL_LF)
         )

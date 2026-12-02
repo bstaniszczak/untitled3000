@@ -24,6 +24,10 @@ Rules (docs/dev/sessions.md):
   anything that asks about unsaved changes first calls :meth:`LazyTabs.realize_dirty`, so
   such text is never closed or skipped silently. Session capture writes a placeholder's
   state (and text) back unchanged, under a buffer id that is unique in this process.
+* **Every editor area.** Placeholders live in the main window's tabs and in floating
+  windows' (``ui/editor_area.py``); each is built in the area that holds it. "Shown" means
+  the current tab of a group in any area; the keyboard focus goes to it only when its area
+  is the active one.
 * **Preview-only tabs** (``ViewState.preview_only``, Plugin API 1.3.0) are realised
   without reading the file (a stat only), whether or not their provider is there yet.
 * **A file that vanished** drops its placeholder: a background existence check after the
@@ -53,6 +57,7 @@ if TYPE_CHECKING:
     from untitled3000.core.buffer import Buffer
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
+    from untitled3000.ui.tabs import EditorTabs
 
 log = logging.getLogger(__name__)
 
@@ -124,15 +129,26 @@ class LazyTabs:
         self.frame = frame
 
     # -- enumeration ----------------------------------------------------------------------
+    def _shown_notebooks(self) -> list[EditorTabs]:
+        """The tabs of every editor area of the shown workspace (main window first)."""
+        return [area.notebook for area in self.frame.areas.all()]
+
     def placeholders(self, nb: Any = None) -> list[TabPlaceholder]:
-        """Placeholders of ``nb`` (default: the shown notebook), in display order."""
-        nb = nb if nb is not None else self.frame.notebook
+        """Placeholders of ``nb`` (default: every area of the shown workspace), in display
+        order."""
         out = []
-        for i in range(nb.GetPageCount()):
-            page = nb.GetPage(i)
-            if isinstance(page, TabPlaceholder):
-                out.append(page)
+        for book in [nb] if nb is not None else self._shown_notebooks():
+            for i in range(book.GetPageCount()):
+                page = book.GetPage(i)
+                if isinstance(page, TabPlaceholder):
+                    out.append(page)
         return out
+
+    def notebook_of(self, ph: TabPlaceholder) -> EditorTabs | None:
+        """The shown area's tabs holding ``ph`` (None: closed, or its workspace is parked)."""
+        if not ph:
+            return None
+        return next((nb for nb in self._shown_notebooks() if nb.GetPageIndex(ph) >= 0), None)
 
     def all_placeholders(self) -> list[TabPlaceholder]:
         """Of the shown and the parked (warm) workspaces."""
@@ -159,9 +175,10 @@ class LazyTabs:
         text: tuple[str, TextFormat] | None = None,
         history: JournalSnapshot | None = None,
         group: int | None = None,
+        notebook: EditorTabs | None = None,
     ) -> TabPlaceholder:
-        """Append a placeholder tab (not selected) for a restored ``state`` (to tab group
-        ``group``, default: the active one)."""
+        """Append a placeholder tab (not selected) for a restored ``state`` to ``notebook``
+        (default: the main window's tabs), tab group ``group`` (default: the active one)."""
         frame = self.frame
         buffer = None
         if text is not None:
@@ -171,7 +188,7 @@ class LazyTabs:
             # the buffer's own id from now on (session capture writes buffers by id)
             unsaved = state.dirty or bool(text[0])
             state = dataclasses.replace(state, buffer_id=buffer.session_id, dirty=unsaved)
-        nb = frame.notebook
+        nb = notebook if notebook is not None else frame.notebook
         ph = TabPlaceholder(nb, state, text=text, history=history, buffer=buffer)
         bg = frame.app.theme.color("background")
         if bg:
@@ -185,15 +202,18 @@ class LazyTabs:
 
     # -- materialisation ------------------------------------------------------------------
     def page_changed(self) -> None:
-        """The selection moved: a shown placeholder (the current tab, or the tab shown in
-        another group) starts loading."""
-        nb = self.frame.notebook
-        current = nb.GetCurrentPage()
-        if isinstance(current, TabPlaceholder):
-            self.materialise(current, focus=True)
-        for page in nb.visible_pages():
-            if isinstance(page, TabPlaceholder) and page is not current:
-                self.materialise(page)
+        """The selection moved: a shown placeholder (the current tab of an area, or the tab
+        shown in another group) starts loading; the active area's current tab gets the
+        keyboard focus."""
+        active = self.frame.areas.active
+        for area in self.frame.areas.all():
+            nb = area.notebook
+            current = nb.GetCurrentPage()
+            if isinstance(current, TabPlaceholder):
+                self.materialise(current, focus=area is active)
+            for page in nb.visible_pages():
+                if isinstance(page, TabPlaceholder) and page is not current:
+                    self.materialise(page)
 
     def open(
         self,
@@ -206,8 +226,14 @@ class LazyTabs:
         """``frame.open_file`` of a placeholder's path: show it (if asked) and load it."""
         if then is not None:
             ph.waiters.append(then)
-        if select or focus:
-            nb = self.frame.notebook
+        frame = self.frame
+        area = frame.areas.of_page(ph)
+        if area is not None and (select or focus):
+            nb = area.notebook
+            if focus and area is not frame.areas.active:
+                if area.floating and not area.host.IsActive():
+                    area.host.Raise()  # as focus_view does for a built tab
+                frame.focus_area(area)
             idx = nb.GetPageIndex(ph)
             if idx >= 0 and nb.GetSelection() != idx:
                 nb.SetSelection(idx)  # → page_changed → materialise
@@ -233,7 +259,8 @@ class LazyTabs:
             ph.loading = False
             settled, ph.settled = ph.settled, []
             try:
-                if not ph or not frame or frame.notebook.GetPageIndex(ph) < 0:
+                nb = self.notebook_of(ph) if frame else None
+                if nb is None:
                     return  # closed, or its workspace was parked meanwhile (loads when shown)
                 if loaded is None:  # it became a folder
                     self._drop(ph, f"{path.name} is a folder now — tab closed")
@@ -245,11 +272,14 @@ class LazyTabs:
                         # only while it is still the current tab: a tab that was current
                         # for a moment (a focus change during a restore, a quick switch)
                         # must not take the focus back from the one shown now
-                        focus=ph.focus and frame.notebook.GetCurrentPage() is ph,
+                        focus=ph.focus
+                        and nb.GetCurrentPage() is ph
+                        and frame.areas.active.notebook is nb,
                         select=False,
                         then=self._then(ph),
                         place=lambda build: self._swap(ph, build),
                         preview_only=only,
+                        into=nb,
                     )
             finally:
                 _run_all(settled)
@@ -290,6 +320,9 @@ class LazyTabs:
         assert ph.text is not None
         text, fmt = ph.text
         frame = self.frame
+        nb = self.notebook_of(ph)
+        if nb is None:  # pragma: no cover - callers pass placeholders of a shown area
+            return None
         with trace.span("lazy_tab_build"):
             view = frame.add_restored_view(
                 ph.state,
@@ -298,6 +331,7 @@ class LazyTabs:
                 ph.history,
                 place=lambda build: self._swap(ph, build),
                 buffer=ph.buffer,
+                into=nb,
             )
         then = self._then(ph)
         ph.text = None
@@ -307,8 +341,8 @@ class LazyTabs:
         return view
 
     def realize_dirty(self) -> None:
-        """Realise every hot-exit placeholder of the shown workspace now (before closing,
-        saving all or asking about unsaved changes)."""
+        """Realise every hot-exit placeholder of the shown workspace (every area) now
+        (before closing, saving all or asking about unsaved changes)."""
         for ph in self.placeholders():
             if ph.dirty:
                 self._realize_text(ph)
@@ -324,7 +358,8 @@ class LazyTabs:
     def _swap(self, ph: TabPlaceholder, build: Build) -> EditorView:
         """Insert the real page where ``ph`` is (``InsertPage`` uses ``ph``'s group) and
         remove ``ph``; a placeholder shown in its group leaves the real page shown there."""
-        nb = self.frame.notebook
+        nb = self.notebook_of(ph)
+        assert nb is not None  # materialise / _realize_text found it just before
         idx = nb.GetPageIndex(ph)
         current = nb.GetSelection() == idx
         shown = ph in nb.visible_pages()
@@ -333,15 +368,11 @@ class LazyTabs:
             view.buffer.plugin_state = dict(ph.state.plugin_state)
         if shown and not current and view.page is not None:
             nb.select_in_group(view.page)
-        self._remove(ph)
-        return view
-
-    def _remove(self, ph: TabPlaceholder) -> None:
-        nb = self.frame.notebook
         idx = nb.GetPageIndex(ph)
         if idx >= 0:
             nb.RemovePage(idx)
         ph.Destroy()
+        return view
 
     # -- closing / dropping ---------------------------------------------------------------
     def close(self, ph: TabPlaceholder) -> None:
@@ -350,16 +381,15 @@ class LazyTabs:
         if ph.path is not None:
             frame.closed_paths.append(ph.path)
             del frame.closed_paths[:-50]
-        nb = frame.notebook
-        idx = nb.GetPageIndex(ph)
-        if idx >= 0:
-            nb.DeletePage(idx)
+        nb = self.notebook_of(ph)
+        if nb is not None:
+            nb.DeletePage(nb.GetPageIndex(ph))
         frame._update_status()
 
     def _drop(self, ph: TabPlaceholder, message: str = "") -> None:
         if not ph:
             return
-        for nb in (self.frame.notebook, *self.frame.workspace_notebooks()):
+        for nb in (*self._shown_notebooks(), *self.frame.workspace_notebooks()):
             idx = nb.GetPageIndex(ph)
             if idx >= 0:
                 nb.DeletePage(idx)
@@ -370,11 +400,10 @@ class LazyTabs:
     # -- restore --------------------------------------------------------------------------
     def after_restore(self) -> None:
         """Right after a restore (placeholders built, the right one selected): load the
-        active tab, then realise hot-exit buffers one per dispatcher turn and drop the
-        placeholders of files that are gone (checked off the GUI thread)."""
-        nb = self.frame.notebook
-        idx = nb.GetSelection()
-        active = nb.GetPage(idx) if idx >= 0 else None
+        active area's current tab, then realise hot-exit buffers one per dispatcher turn,
+        load the tabs shown in the other groups and windows, and drop the placeholders of
+        files that are gone (checked off the GUI thread)."""
+        active = self.frame.areas.active.notebook.GetCurrentPage()
         if isinstance(active, TabPlaceholder):
             if active.text is not None:  # built at once from its text
                 self.materialise(active, focus=True)
@@ -389,14 +418,15 @@ class LazyTabs:
         for ph in self.placeholders():
             if ph.dirty:
                 app.dispatcher.post(lambda p=ph: self._realize_later(p))
-        for page in self.frame.notebook.visible_pages():  # the other groups of a split
-            if isinstance(page, TabPlaceholder) and not page.dirty:
-                self.materialise(page)
+        for nb in self._shown_notebooks():  # the other groups of a split, other windows
+            for page in nb.visible_pages():
+                if isinstance(page, TabPlaceholder) and not page.dirty:
+                    self.materialise(page)
         self.check_missing()
 
     def _realize_later(self, ph: TabPlaceholder) -> None:
         # one per dispatcher turn (time-sliced): the window stays responsive meanwhile
-        if ph and ph.dirty and self.frame.notebook.GetPageIndex(ph) >= 0:
+        if ph and ph.dirty and self.notebook_of(ph) is not None:
             self._realize_text(ph)
 
     def check_missing(self) -> None:
@@ -442,7 +472,7 @@ class LazyTabs:
                 self._drop(ph)
 
     def _retitle(self, ph: TabPlaceholder) -> None:
-        for nb in (self.frame.notebook, *self.frame.workspace_notebooks()):
+        for nb in (*self._shown_notebooks(), *self.frame.workspace_notebooks()):
             idx = nb.GetPageIndex(ph)
             if idx >= 0:
                 nb.SetPageText(idx, ph.title)
