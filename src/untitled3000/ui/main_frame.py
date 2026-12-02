@@ -99,6 +99,9 @@ class MainFrame(wx.Frame):
         # Layout (ARCHITECTURE §11): AuiManager with the editor area as the center pane and
         # dockable/floating side panes (files, minimap, …); pane layout saved per project.
         self.center = wx.Panel(self)
+        from untitled3000.ui.tab_drag import TabDrag
+
+        self.tab_drag = TabDrag(self)  # tab drags over all editor areas (before the notebook)
         self._last_window_id = 0  # floating window ids are never reused within a run
         # Each workspace (project) owns its own notebook; switching projects swaps notebooks
         # (O(1), keeps tab groups/splits per project) instead of moving pages around.
@@ -255,6 +258,7 @@ class MainFrame(wx.Frame):
         nb.on_page_close = self._on_page_close
         nb.on_page_changed = self._on_page_changed
         nb.on_tab_menu = self._on_tab_menu
+        nb.drag_router = self.tab_drag  # tabs can be dragged to another window or out
         nb.set_drop_target_factory(lambda: _FileDrop(self))  # tab bars / empty editor area
         if hasattr(self, "app") and hasattr(self, "panes"):
             self._style_notebook(nb)

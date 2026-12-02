@@ -15,6 +15,7 @@ from tests.ui.conftest import pump, show
 from untitled3000.core.session import ViewState
 from untitled3000.ui import floating_window as fw
 from untitled3000.ui import tab_transfer
+from untitled3000.ui.editor.page import EditorPage
 from untitled3000.ui.status_bar import SB_GIT, SB_LSP, SB_POSITION
 
 
@@ -283,3 +284,10 @@ def test_keys_typed_for_real_into_a_floating_window(u3k: Any) -> None:
     pump(lambda: False, timeout=0.3)
     assert win.notebook.GetPageCount() == 2 and u3k.notebook.GetPageCount() == 0
     view.SetSavePoint()
+
+
+def test_new_tab_pages_are_editor_pages_of_the_floating_window(u3k: Any) -> None:
+    win = u3k.create_floating_window()
+    view = u3k.new_file()
+    assert isinstance(view.page, EditorPage) and view.page.frame is u3k
+    assert win.notebook.drag_router is u3k.tab_drag  # tabs can be dragged out of it
