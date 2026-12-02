@@ -421,7 +421,7 @@ class LspHub:
                 for w in self.app.windows:  # an edit it asked for can no longer be answered
                     pane = getattr(w, "edit_preview", None)
                     if pane:
-                        pane.server_stopped(ev.server)
+                        pane.server_stopped(ev.server, proj.root)
                 for k in [k for k in proj.progress if k[0] == ev.server]:
                     del proj.progress[k]
             self._notify(proj)

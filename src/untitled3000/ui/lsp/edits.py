@@ -179,9 +179,11 @@ class WorkspaceEdits:
         stamps: dict[str, int | None] | None,
         finish: Callable[..., None],
         on_applied: OnApplied | None = None,
+        expected: dict[str, bytes] | None = None,
     ) -> None:
         """Check freshness, then apply: tabs as one undo step each, closed files on disk.
-        ``on_applied`` runs (before ``finish``) once everything is written."""
+        ``on_applied`` runs (before ``finish``) once everything is written; ``expected``:
+        the digests of the closed files' bytes a preview showed (see ``prepare_disk_edits``)."""
         stale = self._stale_views(targets, views, snapshot, stamps)
         if stale is not None:
             finish(False, stale)
@@ -204,7 +206,9 @@ class WorkspaceEdits:
         if root is None:  # refusal() keeps closed files inside a root
             finish(False, "files that are not open are edited only inside a project")
             return
-        self._edit_closed_files(closed, root, opened, taken, finish, len(targets), on_applied)
+        self._edit_closed_files(
+            closed, root, opened, taken, finish, len(targets), on_applied, expected
+        )
 
     # -- the preview of an edit of several files --------------------------------------------
     def _preview(
@@ -233,6 +237,7 @@ class WorkspaceEdits:
             finish(False, stale)
             return
         app = self.frame.app
+        project = self.frame.project_root  # the preview is dropped if this changes meanwhile
         fallback = str(app.settings.get("files.fallback_encoding", "system"))
         # open tabs: their text and the (buffer id, change counter) it belongs to
         tabs = {
@@ -274,7 +279,13 @@ class WorkspaceEdits:
             ):  # typed in a tab while the previews were built
                 finish(False, STALE)
                 return
+            if self.frame.project_root != project:
+                finish(False, DECLINED)
+                return
             previews, snaps = result
+            notes = tuple(
+                a.label for a in plan.annotations.values() if a.needs_confirmation and a.label
+            )
             request = PreviewRequest(
                 title=title,
                 plan=plan,
@@ -288,6 +299,7 @@ class WorkspaceEdits:
                 cancel=lambda reason: finish(False, reason),
                 rerun=rerun,
                 server=server,
+                notes=notes,
             )
             self.frame.edit_preview.show(request)
 
@@ -333,18 +345,44 @@ class WorkspaceEdits:
         checks = [(t, snaps[t.key]) for t in targets if t.key not in views and t.key in snaps]
         app = self.frame.app
 
-        def proceed() -> None:
+        left_out = len(request.previews) - len(targets)
+        digests = {k: s.digest for k, s in snaps.items()}
+
+        def done(ok: bool, failure: str | None = None, files: int = 0) -> None:
+            if (
+                not ok
+                and failure is not None
+                and failure.endswith(STALE)
+                and pane.is_current(request)
+            ):  # nothing was written: the pane names the file and offers Refresh
+                pane.mark_stale(request, failure)
+                return
             pane.dismiss(request)
+            if ok and left_out and request.origin == "server":
+                # the server asked for all of it: it must not think it got it
+                plural = "file" if left_out == 1 else "files"
+                finish(False, f"partially applied: the user left out {left_out} {plural}", files)
+                return
+            finish(ok, failure, files)
+
+        def proceed() -> None:
+            views_now = self.open_views()  # typing may have gone on during the disk check
+            stale_tab = self._preview_stale_tab(request, targets, views_now, tabs)
+            if stale_tab is not None:
+                pane.mark_stale(request, stale_tab)
+                return
+            request.committed = True  # past the point of no return: no more Cancel
             self._run(
                 targets,
-                self.open_views(),
+                views_now,
                 root,
                 snapshot,
                 stamps,
-                finish,
+                done,
                 on_applied=lambda tabs, disk: _remember(
                     self.frame, request.title, len(targets), tabs, disk
                 ),
+                expected=digests,
             )
 
         if not checks:
@@ -455,6 +493,7 @@ class WorkspaceEdits:
         finish: Callable[..., None],
         files: int,
         on_applied: OnApplied | None = None,
+        expected: dict[str, bytes] | None = None,
     ) -> None:
         """Read and edit the closed files off the GUI thread, then (still fresh) write them,
         then the tabs; a tab that changed meanwhile puts the files back."""
@@ -476,7 +515,13 @@ class WorkspaceEdits:
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(
                 None,
-                functools.partial(prepare_disk_edits, closed, root, fallback_encoding=fallback),
+                functools.partial(
+                    prepare_disk_edits,
+                    closed,
+                    root,
+                    fallback_encoding=fallback,
+                    expected=expected,
+                ),
             )
 
         async def write(disk: list[DiskEdit]) -> None:

@@ -378,10 +378,28 @@ An edit of two or more files is shown before it is applied (`WorkspaceEdits._pre
 - **Apply** (`WorkspaceEdits._apply_preview`) limits the plan to the checked files
   (`edit_preview.select`) and proves nothing changed: a tab by buffer id + change counter
   (a file opened since: the fingerprint of its text), a closed file by `closed_unchanged`
-  in the executor (same size + mtime, else the hash of its bytes). A stale file changes
-  nothing: `PreviewSession.mark_stale` names it and the pane offers Refresh (`rerun`: the
-  request again; a server edit is answered not applied). Otherwise the usual
-  `WorkspaceEdits._run` applies it (tabs one undo step each, closed files on disk).
+  in the executor: same size **and** same mtime as when read → fresh; a different size →
+  stale; the same size with another mtime → fresh only if the hash of its bytes is the one
+  read for the preview. The tab check runs again right before the write (typing may have
+  gone on during the disk check). The write itself then reads the files once more:
+  `prepare_disk_edits(expected=…)` compares each file's `content_hash` with the digest of
+  the preview and raises `EditRefused(STALE)` on a difference, so the bytes written are
+  exactly the bytes shown. A stale file (at either point) changes nothing:
+  `PreviewSession.mark_stale` names it and the pane offers Refresh (`rerun`: the request
+  again; a server edit is answered not applied). Otherwise the usual `WorkspaceEdits._run`
+  applies it (tabs one undo step each, closed files on disk). Once the checks passed the
+  request is `committed`: a Cancel / replacement / window close after that is ignored by
+  the pane (Apply answers by itself — one answer per request).
+- **Partial apply.** When files were left unchecked, a *user-started* edit simply applies
+  the rest; a *server* edit (`origin="server"`) is answered `applied: false` with
+  `failureReason` "partially applied: the user left out N file(s)" — the checked files are
+  changed, but the server asked for all of it and must not believe it got it.
+- **Project binding.** `_preview` remembers the window's project; a preview built after the
+  project switched is dropped. A request carries its `root` (and `server`):
+  `server_stopped(server, root)` cancels only the preview of that server in that project,
+  and the workspace hooks `parked` / `discarded` (`workspace_left(root)`) cancel only a
+  preview of the workspace that was left. Annotations that ask for confirmation show their
+  labels in the pane header (`notes`).
 - **One preview at a time**; a new one replaces the open one. Every way out answers
   `on_done`, so a server waiting for `workspace/applyEdit` always gets its reply: Cancel,
   closing the pane (`EVT_AUI_PANE_CLOSE`), *View: Toggle Edit Preview Pane*, a project

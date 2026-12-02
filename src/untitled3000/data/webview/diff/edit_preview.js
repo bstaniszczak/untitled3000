@@ -176,6 +176,8 @@
     $("summary").textContent = s.summary || "";
     $("warn").textContent = s.warning || "";
     $("warn").hidden = !s.warning;
+    $("notes").textContent = (s.notes || []).join("; ");
+    $("notes").hidden = !(s.notes && s.notes.length);
     $("stale-text").textContent = s.stale || "";
     $("stale").hidden = !s.stale;
     $("refresh").hidden = !s.canRefresh;
@@ -231,6 +233,7 @@
     $("title").textContent = "";
     $("summary").textContent = "";
     $("warn").hidden = true;
+    $("notes").hidden = true;
     $("stale").hidden = true;
     $("apply").disabled = true;
     var list = $("list");

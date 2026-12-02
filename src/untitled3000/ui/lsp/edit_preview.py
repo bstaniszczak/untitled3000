@@ -19,6 +19,7 @@ to the page and the window.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import wx
@@ -30,7 +31,7 @@ from untitled3000.core.edit_preview_session import (
     PreviewSession,
     parse_command,
 )
-from untitled3000.core.paths import package_data_dir
+from untitled3000.core.paths import is_inside, package_data_dir, path_key
 from untitled3000.core.workspace_edit import DECLINED
 
 if TYPE_CHECKING:
@@ -41,6 +42,13 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 PANE = "edit_preview"
+
+
+def _same_project(request_root: Path | None, left: Path | None) -> bool:
+    """A preview of ``request_root`` belongs to the workspace ``left`` (None: any)."""
+    if left is None or request_root is None:
+        return True
+    return path_key(request_root) == path_key(left) or is_inside(request_root, left)
 
 
 class EditPreviewPane(wx.Panel):
@@ -98,6 +106,7 @@ class EditPreviewPane(wx.Panel):
         and offers Refresh."""
         if not self.is_current(request) or self.session is None:
             return
+        request.committed = False
         self.session.mark_stale(message)
         self._send_state()
 
@@ -113,16 +122,20 @@ class EditPreviewPane(wx.Panel):
         if self.session is not None:
             self._finish(reason)
 
-    def workspace_left(self) -> None:
-        """A project switch / the window closing: cancel the open preview and drop the
-        undo record of the last edit."""
-        self.cancel_pending()
+    def workspace_left(self, root: Path | None = None) -> None:
+        """A project switch (``root``: the workspace that was left; None: any) / the window
+        closing: cancel the open preview if it belongs to that project and drop the undo
+        record of the last edit."""
+        s = self.session
+        if s is not None and _same_project(s.request.root, root):
+            self._finish(DECLINED)
         self.applied = None
 
-    def server_stopped(self, server: str) -> None:
-        """A language server stopped: its waiting edit can no longer be answered."""
+    def server_stopped(self, server: str, root: Path | None = None) -> None:
+        """A language server of project ``root`` stopped: its waiting edit can no longer be
+        answered (another project's server of the same name is not affected)."""
         s = self.session
-        if s is not None and s.request.server == server:
+        if s is not None and s.request.server == server and s.request.root == root:
             self._finish(f"language server {server} stopped")
 
     def on_pane_closed(self) -> None:
@@ -131,6 +144,8 @@ class EditPreviewPane(wx.Panel):
             self._finish(DECLINED, hide=False)
 
     def _finish(self, reason: str, *, hide: bool = True) -> None:
+        if self.session is not None and self.session.request.committed:
+            return  # Apply is writing: it answers by itself, a Cancel now would be a second
         session, self.session = self.session, None
         if hide:
             self._clear()

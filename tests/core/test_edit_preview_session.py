@@ -123,6 +123,13 @@ def test_initial_state_everything_checked(tmp_path: Path) -> None:
     assert all("diff" not in f for f in wire["files"])
 
 
+def test_confirmation_notes_travel_in_the_state(tmp_path: Path) -> None:
+    s, _, _ = make(tmp_path)
+    assert s.state_wire()["notes"] == []
+    s.request.notes = ("Rename in strings",)
+    assert s.state_wire()["notes"] == ["Rename in strings"]
+
+
 def test_summary_is_singular_for_one(tmp_path: Path) -> None:
     assert S.plural(1, "file") == "1 file" and S.plural(0, "change") == "0 changes"
 

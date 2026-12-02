@@ -118,6 +118,8 @@ class PreviewRequest:
     cancel: Callable[[str], None]
     rerun: Callable[[], None] | None = None
     server: str | None = None  # the language server that asked (``workspace/applyEdit``)
+    notes: tuple[str, ...] = ()  # labels of the annotations that ask for confirmation
+    committed: bool = False  # Apply passed its checks and is writing: no more Cancel
 
 
 def plural(n: int, what: str) -> str:
@@ -164,6 +166,7 @@ class PreviewSession:
         return {
             "type": "state",
             "title": r.title,
+            "notes": list(r.notes),
             "summary": self.summary(),
             "files": to_wire(self.previews, r.root, expanded=self.expanded),
             "checked": sorted(self.checked),

@@ -246,8 +246,8 @@ class MainFrame(wx.Frame):
         )
         self.ext.add_workspace_hook(  # a project switch is Cancel (a server waits for the answer)
             WorkspaceHook(
-                parked=lambda _root: self.edit_preview.workspace_left(),
-                discarded=lambda _root: self.edit_preview.workspace_left(),
+                parked=self.edit_preview.workspace_left,
+                discarded=self.edit_preview.workspace_left,
             )
         )
         from untitled3000.ui.webview import use_data_folder

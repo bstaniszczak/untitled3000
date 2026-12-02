@@ -266,6 +266,115 @@ def test_a_one_file_edit_leaves_no_undo_record_and_a_switch_drops_it(
     assert u3k.edit_preview.applied is None
 
 
+def test_a_partial_apply_of_a_server_edit_is_not_reported_as_applied(
+    u3k: Any, tmp_path: Path
+) -> None:
+    a = _open(u3k, tmp_path / "a.py", "value = 1\n")
+    b = _open(u3k, tmp_path / "b.py", "value = 2\n")
+    results = _start(
+        u3k,
+        _edit((tmp_path / "a.py", 0, 5, "total"), (tmp_path / "b.py", 0, 5, "total")),
+        tmp_path,
+        origin="server",
+        server="pyright",
+        stamps={},
+    )
+    pane = _pending(u3k)
+    pane._on_command({"type": "toggle", "key": pane.session.previews[1].key, "checked": False})
+    pane.apply()
+    assert pump(lambda: bool(results), timeout=5.0)
+    assert results[0][0] is False
+    assert results[0][1] == "partially applied: the user left out 1 file"
+    assert a.GetText() == "total = 1\n" and b.GetText() == "value = 2\n"
+    assert len(results) == 1
+
+
+def test_cancel_during_the_disk_check_answers_once_and_writes_nothing(
+    u3k: Any, tmp_path: Path
+) -> None:
+    _open(u3k, tmp_path / "a.py", "value = 1\n")
+    closed = tmp_path / "b.py"
+    closed.write_bytes(b"value = 2\n")
+    results = _start(
+        u3k, _edit((tmp_path / "a.py", 0, 5, "total"), (closed, 0, 5, "total")), tmp_path
+    )
+    pane = _pending(u3k)
+    pane.apply()  # the closed file is being checked off the GUI thread …
+    pane.cancel()  # … and the user says no
+    pump(lambda: False, timeout=0.5)
+    assert len(results) == 1 and results[0][0] is False
+    assert closed.read_bytes() == b"value = 2\n" and not pane.pending
+
+
+def test_a_preview_replaced_while_apply_is_in_flight_answers_each_once(
+    u3k: Any, tmp_path: Path
+) -> None:
+    _open(u3k, tmp_path / "a.py", "value = 1\n")
+    closed = tmp_path / "b.py"
+    closed.write_bytes(b"value = 2\n")
+    edit = _edit((tmp_path / "a.py", 0, 5, "total"), (closed, 0, 5, "total"))
+    first = _start(u3k, edit, tmp_path)
+    pane = _pending(u3k)
+    pane.apply()
+    second = _start(u3k, edit, tmp_path)
+    pump(lambda: False, timeout=0.5)
+    # whichever won the race (the apply went through, or the replacement declined it) the
+    # first request is answered exactly once
+    assert pump(lambda: len(first) == 1, timeout=5.0)
+    assert pump(lambda: pane.pending, timeout=5.0)
+    pane.cancel()
+    assert pump(lambda: len(second) == 1, timeout=5.0)
+    assert len(first) == 1
+
+
+def test_server_stopped_matches_the_project_too(u3k: Any, tmp_path: Path) -> None:
+    _open(u3k, tmp_path / "a.py", "value = 1\n")
+    _open(u3k, tmp_path / "b.py", "value = 2\n")
+    edit = _edit((tmp_path / "a.py", 0, 5, "total"), (tmp_path / "b.py", 0, 5, "total"))
+    pane = u3k.edit_preview
+    results = _start(u3k, edit, tmp_path, origin="server", server="pyright", stamps={})
+    _pending(u3k)
+    pane.server_stopped("pyright", tmp_path / "other-project")  # same name, another project
+    assert pane.pending and not results
+    pane.server_stopped("pyright", tmp_path)
+    assert len(results) == 1 and results[0][0] is False and not pane.pending
+
+
+def test_leaving_another_project_keeps_the_preview(u3k: Any, tmp_path: Path) -> None:
+    _open(u3k, tmp_path / "a.py", "value = 1\n")
+    _open(u3k, tmp_path / "b.py", "value = 2\n")
+    edit = _edit((tmp_path / "a.py", 0, 5, "total"), (tmp_path / "b.py", 0, 5, "total"))
+    pane = u3k.edit_preview
+    results = _start(u3k, edit, tmp_path)
+    _pending(u3k)
+    other = tmp_path.parent / "some-other-project"
+    pane.workspace_left(other)
+    assert pane.pending and not results
+    pane.workspace_left(tmp_path)
+    assert len(results) == 1 and not pane.pending
+
+
+def test_confirmation_annotations_show_in_the_header(u3k: Any, tmp_path: Path) -> None:
+    _open(u3k, tmp_path / "a.py", "value = 1\n")
+    _open(u3k, tmp_path / "b.py", "value = 2\n")
+    rng = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 5}}
+    changes = [
+        {
+            "textDocument": {"uri": path_to_uri(tmp_path / n), "version": None},
+            "edits": [{"range": rng, "newText": "total", "annotationId": "x"}],
+        }
+        for n in ("a.py", "b.py")
+    ]
+    edit = {
+        "documentChanges": changes,
+        "changeAnnotations": {"x": {"label": "Rename in strings", "needsConfirmation": True}},
+    }
+    _start(u3k, edit, tmp_path)
+    pane = _pending(u3k)
+    assert pane.session.state_wire()["notes"] == ["Rename in strings"]
+    pane.cancel()
+
+
 def _open_existing(frame: Any, path: Path) -> Any:
     frame.open_file(path)
     assert pump(lambda: frame.find_view(path.resolve()) is not None)
