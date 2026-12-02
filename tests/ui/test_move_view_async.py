@@ -18,7 +18,7 @@ def _open(frame: Any, path: Path) -> Any:
 
 def test_a_save_finishing_after_a_move_marks_the_new_view_saved(u3k: Any, tmp_path: Path) -> None:
     p = tmp_path / "a.txt"
-    p.write_text("one\n", "utf-8")
+    p.write_bytes(b"one\n")  # bytes: write_text writes CRLF on Windows
     old = _open(u3k, p)
     old.AddText("zero\n")
     assert u3k.save_view(old)  # async write: finishes a few dispatcher turns later
@@ -26,7 +26,7 @@ def test_a_save_finishing_after_a_move_marks_the_new_view_saved(u3k: Any, tmp_pa
     assert pump(lambda: not new.dirty)
     st = p.stat()
     assert new.buffer.disk_mtime_ns == st.st_mtime_ns and new.buffer.disk_size == st.st_size
-    assert p.read_text("utf-8") == "zero\none\n"
+    assert p.read_bytes() == b"zero\none\n"
     assert not new.buffer.conflict
     if old:  # the retired view's own empty document was never touched
         assert old.GetText() == ""
@@ -34,9 +34,9 @@ def test_a_save_finishing_after_a_move_marks_the_new_view_saved(u3k: Any, tmp_pa
 
 def test_a_reload_finishing_after_a_move_lands_in_the_new_view(u3k: Any, tmp_path: Path) -> None:
     p = tmp_path / "r.txt"
-    p.write_text("before\n", "utf-8")
+    p.write_bytes(b"before\n")  # bytes: write_text writes CRLF on Windows
     old = _open(u3k, p)
-    p.write_text("after\n", "utf-8")
+    p.write_bytes(b"after\n")
     u3k.reload_view(old, confirm=False)
     new = move_view(old, u3k.notebook)
     assert pump(lambda: new.GetText() == "after\n")

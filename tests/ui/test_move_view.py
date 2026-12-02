@@ -26,8 +26,10 @@ def _second_area(frame: Any) -> EditorTabs:
 
 def test_moved_view_shows_the_same_document_with_its_history(u3k: Any) -> None:
     old = u3k.new_file()
-    old.AddText("hello\n")
     old.AddText("world\n")
+    old.GotoPos(0)  # not where the last insertion ended: Scintilla would merge the two steps
+    old.AddText("hello\n")
+    assert len(old.journal.steps) == 2
     owner, counter = old.owner, old.change_counter
     steps = len(old.journal.steps)
     old_page = old.page
@@ -41,7 +43,7 @@ def test_moved_view_shows_the_same_document_with_its_history(u3k: Any) -> None:
     assert u3k.notebook.GetPageIndex(old_page) < 0  # out of its tab area at once
     assert pump(lambda: not old_page)  # destroyed a dispatcher turn later
     new.Undo()
-    assert new.GetText() == "hello\n"
+    assert new.GetText() == "world\n"
     new.Redo()
     assert new.GetText() == "hello\nworld\n"
 
@@ -51,8 +53,10 @@ def test_edits_after_a_move_are_recorded_once(u3k: Any) -> None:
     old.AddText("a")
     new = move_view(old, u3k.notebook)
     counter, steps = new.change_counter, len(new.journal.steps)
+    new.GotoPos(0)  # typing on right after "a" would merge into its undo step
     new.AddText("b")
-    assert new.change_counter == counter + 1
+    assert new.GetText() == "ba"
+    assert new.change_counter == counter + 1  # one view recorded it, not two
     assert len(new.journal.steps) == steps + 1
     snap = new.history_snapshot()
     assert snap is not None and snap.base_text(new.GetText()) == ""
