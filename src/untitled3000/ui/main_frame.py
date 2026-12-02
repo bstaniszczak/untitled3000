@@ -63,6 +63,7 @@ from untitled3000.ui.tabs import EditorTabs
 if TYPE_CHECKING:
     from untitled3000.api import SaveReason
     from untitled3000.core.pending_opens import PendingOpens
+    from untitled3000.ui.floating_window import FloatingWindow
     from untitled3000.ui.micropython.bridge import DeviceBridge
     from untitled3000.ui.micropython.files import DeviceFilesPane
     from untitled3000.ui.micropython.repl import ReplPane
@@ -98,6 +99,7 @@ class MainFrame(wx.Frame):
         # Layout (ARCHITECTURE §11): AuiManager with the editor area as the center pane and
         # dockable/floating side panes (files, minimap, …); pane layout saved per project.
         self.center = wx.Panel(self)
+        self._last_window_id = 0  # floating window ids are never reused within a run
         # Each workspace (project) owns its own notebook; switching projects swaps notebooks
         # (O(1), keeps tab groups/splits per project) instead of moving pages around.
         self.notebook = self._create_notebook()
@@ -278,6 +280,146 @@ class MainFrame(wx.Frame):
             area.status.close()  # its pending message timer
         if self.areas.remove(area) and not self._closing:
             self._on_page_changed()  # the area focused before it is active again
+
+    # -- floating windows (ui/floating_window.py) ------------------------------------------
+    def floating_windows(self) -> list[FloatingWindow]:
+        """The floating windows that are open (oldest first)."""
+        from untitled3000.ui.floating_window import FloatingWindow
+
+        out: list[FloatingWindow] = []
+        for area in self.areas.floating():
+            host = area.host
+            if isinstance(host, FloatingWindow) and not host.closing:
+                out.append(host)
+        return out
+
+    def can_create_floating_window(self) -> bool:
+        """False at ``core.windows.MAX_WINDOWS`` floating windows (a session keeps no more)."""
+        from untitled3000.core.windows import MAX_WINDOWS
+
+        return len(self.areas.floating()) < MAX_WINDOWS
+
+    def create_floating_window(
+        self, *, rect: tuple[int, int, int, int] | None = None, window_id: int | None = None
+    ) -> FloatingWindow:
+        """A new, empty floating window: created, registered as an editor area, shown and
+        made the active area. ``rect`` (screen pixels; default: cascaded from the active
+        window) is kept reachable on the connected displays (``core.screen.fit_on_screen``).
+        ``window_id``: a restored window's id (default: the next one; ids are never reused).
+        ``RuntimeError`` beyond ``MAX_WINDOWS`` windows, ``ValueError`` for an id in use."""
+        from untitled3000.core.windows import MAX_WINDOWS
+        from untitled3000.ui import floating_window as fw
+
+        if not self.can_create_floating_window():
+            raise RuntimeError(f"at most {MAX_WINDOWS} floating windows")
+        if window_id is None:
+            window_id = self._last_window_id + 1
+        elif window_id <= 0 or any(a.window_id == window_id for a in self.areas.all()):
+            raise ValueError(f"window id {window_id} is not free")
+        self._last_window_id = max(self._last_window_id, window_id)
+        near = self.dialog_parent()  # the window the user works in
+        win = fw.FloatingWindow(self, window_id, fw.place(rect or fw.default_rect(near)))
+        self.add_area(win.area)
+        win.update_title()
+        fw.present(win)
+        self.focus_area(win.area)
+        return win
+
+    def close_floating_window(self, win: FloatingWindow, *, move_tabs_to_main: bool = True) -> None:
+        """Take a floating window down. ``move_tabs_to_main``: its tabs go to the main
+        window's active group first (in display order, its current tab selected there; no
+        questions, nothing is lost); False: they are closed without questions (the caller
+        has kept what they hold, e.g. in the session)."""
+        if not win or win.closing:
+            return
+        win.closing = True
+        area = win.area
+        try:
+            if move_tabs_to_main and not self._closing:
+                self._return_tabs(area)
+            else:
+                self._drop_tabs(area)
+        finally:
+            win.release()
+            self.remove_area(area)
+            win.Destroy()
+        if not self._closing:
+            self._update_titles()
+
+    def _return_tabs(self, area: EditorArea) -> None:
+        from untitled3000.ui import tab_transfer
+
+        nb = area.notebook
+        pages = [nb.GetPage(i) for i in range(nb.GetPageCount())]
+        current = area.active_page()
+        moved: wx.Window | None = None
+        self._bulk = True  # one refresh at the end, not one per tab
+        try:
+            for page in pages:
+                new = tab_transfer.transfer(self, page, self.notebook, select=page is current)
+                if new is None:  # cannot move (not expected in a floating window)
+                    log.warning("a tab of a closing floating window was dropped: %r", page)
+                elif page is current:
+                    moved = new
+        finally:
+            self._bulk = False
+        if moved is not None:
+            self.notebook.select_page(moved)
+        self._on_page_changed()
+
+    def _drop_tabs(self, area: EditorArea) -> None:
+        self._bulk = True
+        try:
+            for page in area.pages():
+                self._teardown_view(page.view)
+                page.view.SetSavePoint()
+            area.notebook.DeleteAllPages()
+        finally:
+            self._bulk = False
+
+    def _close_emptied_windows(self) -> None:
+        """A floating window whose last tab left (closed, moved) closes, one turn later
+        (the tab may be leaving inside its own event handler). A new window stays open until
+        it has had a tab."""
+        for win in self.floating_windows():
+            if win.notebook.GetPageCount():
+                win.had_tabs = True
+            elif win.had_tabs:
+                post_alive(self.app.dispatcher, win, self._close_if_empty, win)
+
+    def _close_if_empty(self, win: FloatingWindow) -> None:
+        if not win.closing and not win.notebook.GetPageCount() and not self._closing:
+            self.close_floating_window(win)
+
+    def keep_preview(self, view: EditorView) -> None:
+        """The Goto Anything preview tab becomes a normal tab (moved to another window)."""
+        view.is_preview = False
+        if self._preview_view is view:
+            self._preview_view = None
+        self._update_tab(view)
+
+    def dock_find_panel(self, area: EditorArea | None = None) -> None:
+        """The find panel goes into ``area``'s window (default: the active area's): it is
+        opened where the user works and searches that window's editor."""
+        from untitled3000.ui.floating_window import FloatingWindow
+
+        area = area or self.areas.active
+        host = area.host
+        if isinstance(host, FloatingWindow) and not host.closing:
+            parent, sizer = host.panel, host.sizer
+        else:
+            parent, sizer = self.center, self._csizer
+        panel = self.find_panel
+        old = panel.GetParent()
+        if old is parent:
+            return
+        held = panel.GetContainingSizer()
+        if held is not None:
+            held.Detach(panel)
+        panel.Reparent(parent)
+        sizer.Add(panel, 0, wx.EXPAND)
+        old.Layout()
+        parent.Layout()
 
     def focus_area(self, area: EditorArea) -> None:
         """``area`` becomes the active one (it got the focus): everything that follows the
@@ -1248,15 +1390,32 @@ class MainFrame(wx.Frame):
         tip = str(view.buffer.path) if view.buffer.path else view.buffer.display_name
         if nb.GetPageToolTip(idx) != tip:
             nb.SetPageToolTip(idx, tip)
-        if view is self.active_view():
-            self._update_title(view)
+        if view is area.active_view():
+            self._update_titles(area)
 
-    def _update_title(self, view: EditorView | None) -> None:
-        if view is None:
-            self.SetTitle(window_title(self.project_root))
-            return
-        where = str(view.buffer.path) if view.buffer.path else view.buffer.display_name
-        self.SetTitle(window_title(self.project_root, where, dirty=view.dirty))
+    def _update_title(self, view: EditorView | None = None) -> None:
+        """The titles of this window and of its floating windows: each follows its own
+        current tab (``view``: ignored, kept for older callers)."""
+        self._update_titles()
+
+    def _update_titles(self, area: EditorArea | None = None) -> None:
+        """The title of ``area``'s window (default: every window's)."""
+        from untitled3000.ui.floating_window import FloatingWindow
+
+        for a in self.areas.all() if area is None else [area]:
+            host = a.host
+            if isinstance(host, FloatingWindow):
+                host.update_title()
+            elif host is self:
+                view = a.active_view()
+                if view is None:
+                    title = window_title(self.project_root)
+                else:
+                    b = view.buffer
+                    where = str(b.path) if b.path else b.display_name
+                    title = window_title(self.project_root, where, dirty=view.dirty)
+                if self.GetTitle() != title:
+                    self.SetTitle(title)
 
     def _on_view_dirty(self, view: EditorView) -> None:
         if view.dirty and getattr(view, "is_preview", False):
@@ -1284,7 +1443,8 @@ class MainFrame(wx.Frame):
         view = self.active_view()
         if view is not None and view.page is not None:
             view.page.ensure_configured()  # a change made while it was hidden (W-14)
-        self._update_title(view)
+        self._update_titles()
+        self._close_emptied_windows()
         self._update_status()
         self.app.watcher.set_active(view.buffer.path if view else None)
         for bar in self.status_bars():  # a floating window's tab may have changed too

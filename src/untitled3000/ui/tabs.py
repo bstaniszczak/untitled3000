@@ -403,6 +403,19 @@ class EditorTabs(wx.Panel):
         self.move_page(page, g.gid, 0)
         return True
 
+    def add_group(self, side: Side, beside: int | None = None) -> int:
+        """A new, empty group on ``side`` of group ``beside`` (default: the active one); its
+        id. A tab arriving from another window goes there (``ui/tab_transfer.py``); an
+        empty group is dropped again by :meth:`prune_empty_groups`."""
+        dest = self._groups.get(beside if beside is not None else self._active)
+        if dest is None:
+            dest = self._active_g()
+        g = self._new_group()
+        self._root = tab_layout.insert_beside(self._root, dest.gid, g.gid, side)
+        self._flat = None
+        self._relayout()
+        return g.gid
+
     def move_to_side(self, page: wx.Window, side: Side) -> bool:
         """*Move Tab to Right / Bottom Group*: into the neighbouring group on ``side``, or
         a new one there (refused for the only tab of a group without such a neighbour)."""
