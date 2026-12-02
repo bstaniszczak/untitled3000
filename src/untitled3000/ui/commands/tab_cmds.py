@@ -1,5 +1,6 @@
 """Tab commands (tab context menu, palette): close this / others / to the right / unmodified /
-with deleted files; copy the file name / full path. Logic in ui/tab_ops.py.
+with deleted files; copy the file name / full path; move to a new window / the main window.
+Logic in ui/tab_ops.py.
 
 The tab context menu passes the clicked tab as ``CommandContext.target`` (in any editor
 area); ``index`` = a page index in the active area's tabs (key bindings, plugins); without
@@ -98,3 +99,33 @@ def copy_path(ctx: CommandContext, index: int | None = None) -> None:
     """Copy the full path of the tab's file to the clipboard (the clicked tab from the tab
     menu, else the active one)."""
     tab_ops.copy(ctx.window, "path", index, ctx.target)
+
+
+def _can_move(kind: tab_ops.MoveKind) -> Callable[[CommandContext], bool]:
+    def check(ctx: CommandContext) -> bool:
+        return tab_ops.can_move(ctx.window, kind, None, ctx.target)
+
+    return check
+
+
+@commands.command(
+    "tab.move_to_new_window",
+    title="Tab: Move to New Window",
+    is_enabled=_can_move("new_window"),
+)
+def move_to_new_window(ctx: CommandContext, index: int | None = None) -> None:
+    """Move the tab (the clicked one from the tab menu, else the active one) into a new
+    floating window, with its unsaved changes, undo history, carets and scroll position.
+    Not the only tab of a floating window; tabs can also be dragged out of every window."""
+    tab_ops.move_to_window(ctx.window, "new_window", index, ctx.target)
+
+
+@commands.command(
+    "tab.move_to_main_window",
+    title="Tab: Move to Main Window",
+    is_enabled=_can_move("main_window"),
+)
+def move_to_main_window(ctx: CommandContext, index: int | None = None) -> None:
+    """Move a tab of a floating window back to the main window (its active tab group). A
+    floating window closes once its last tab has left; closing it moves every tab back."""
+    tab_ops.move_to_window(ctx.window, "main_window", index, ctx.target)

@@ -213,6 +213,12 @@ class LazyTabs:
                 nb.SetSelection(idx)  # → page_changed → materialise
         self.materialise(ph, focus=focus)
 
+    def realize(self, ph: TabPlaceholder, then: Callable[[EditorView], None]) -> None:
+        """Build ``ph``'s editor (at once for hot-exit text, else after reading its file) and
+        call ``then`` with it; never called when the build fails (e.g. the file is gone)."""
+        ph.waiters.append(then)
+        self.materialise(ph)
+
     def materialise(self, ph: TabPlaceholder, *, focus: bool = False) -> None:
         """Build the real tab (async read for files; at once for hot-exit text)."""
         ph.focus = ph.focus or focus

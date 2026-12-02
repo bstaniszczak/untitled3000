@@ -25,6 +25,7 @@ class DocsPage(wx.Panel):
         super().__init__(parent)
         self.frame = frame
         self.current: tuple[Path, str] | None = None
+        self.shown_text: str | None = None  # Markdown shown in place of the file (What's new)
         self._back: list[tuple[Path, str]] = []
         self._forward: list[tuple[Path, str]] = []
 
@@ -74,9 +75,21 @@ class DocsPage(wx.Panel):
             self._back.append(self.current)
             self._forward.clear()
         self.current = (path, fragment)
+        self.shown_text = text
         self.preview.show_file(path, fragment, text=text)
         self._update()
         self.back_btn.SetFocus()  # keys stay with us (WebView2 is another process)
+
+    def adopt_history(self, other: DocsPage) -> None:
+        """Show what ``other`` shows, with its Back / Forward history (the tab moved to
+        another window: a web view is re-created, never moved)."""
+        self._back = list(other._back)
+        self._forward = list(other._forward)
+        if other.current is not None:
+            path, fragment = other.current
+            self.navigate(path, fragment, remember=False, text=other.shown_text)
+        else:
+            self._update()
 
     def go_back(self) -> None:
         if self._back and self.current is not None:

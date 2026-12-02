@@ -1,5 +1,6 @@
 """Tab commands behind the tab context menu: close this / others / to the right / unmodified /
-with deleted files; copy the tab's file name / full path.
+with deleted files; copy the tab's file name / full path; move it to a new (floating) window
+or back to the main window.
 
 A *group* is one tab bar of the editor area (splits make several, ``ui/tabs.py``), so
 "others" and "to the right" stay inside the group of the target tab. The target is the
@@ -33,9 +34,10 @@ if TYPE_CHECKING:
 
 type CloseKind = Literal["close", "others", "right", "unmodified", "deleted"]
 type CopyKind = Literal["name", "path"]
+type MoveKind = Literal["new_window", "main_window"]
 
 # (command id, kind) in menu order; None = separator
-MENU: tuple[tuple[str, CloseKind | CopyKind] | None, ...] = (
+MENU: tuple[tuple[str, CloseKind | CopyKind | MoveKind] | None, ...] = (
     ("tab.close", "close"),
     ("tab.close_others", "others"),
     None,
@@ -45,6 +47,9 @@ MENU: tuple[tuple[str, CloseKind | CopyKind] | None, ...] = (
     None,
     ("tab.copy_file_name", "name"),
     ("tab.copy_path", "path"),
+    None,
+    ("tab.move_to_new_window", "new_window"),
+    ("tab.move_to_main_window", "main_window"),
 )
 
 
@@ -240,6 +245,46 @@ def copy(
     frame.set_status_message(f"Copied: {text}")
 
 
+# -- moving to another window ------------------------------------------------------------------
+def can_move(
+    frame: MainFrame, kind: MoveKind, index: int | None = None, page: wx.Window | None = None
+) -> bool:
+    """The tab can move to a new floating window (not the only tab of one: that would just
+    be another window; not beyond the window limit) / back to the main window (it is in a
+    floating window)."""
+    from untitled3000.ui.tab_transfer import movable
+
+    page = target_page(frame, index, page)
+    area = frame.areas.of_page(page)
+    if page is None or area is None or not movable(page):
+        return False
+    if kind == "main_window":
+        return area.floating
+    if area.floating and area.notebook.GetPageCount() < 2:
+        return False
+    return frame.can_create_floating_window()
+
+
+def move_to_window(
+    frame: MainFrame, kind: MoveKind, index: int | None = None, page: wx.Window | None = None
+) -> None:
+    """``tab.move_to_new_window`` / ``tab.move_to_main_window``: the tab moves (a restored
+    tab is built first) and is focused in that window."""
+    from untitled3000.ui import tab_transfer
+    from untitled3000.ui.floating_window import default_rect
+
+    page = target_page(frame, index, page)
+    area = frame.areas.of_page(page)
+    if page is None or area is None or not can_move(frame, kind, None, page):
+        frame.set_status_message("This tab cannot move there")
+        return
+    if kind == "main_window":
+        tab_transfer.move(frame, page, frame.notebook)
+        frame.Raise()
+        return
+    tab_transfer.to_new_window(frame, page, default_rect(area.host))
+
+
 # -- context menu -------------------------------------------------------------------------------
 def show_tab_menu(frame: MainFrame, page: wx.Window) -> None:
     """The tab menu of ``page`` (a tab of any of the window's areas), shown in the window
@@ -265,6 +310,8 @@ def show_tab_menu(frame: MainFrame, page: wx.Window) -> None:
             item = menu.Append(wx.ID_ANY, label, info.description or "")
             if kind == "name" or kind == "path":
                 item.Enable(page_path(target_page(frame, None, page)) is not None)
+            elif kind == "new_window" or kind == "main_window":
+                item.Enable(can_move(frame, kind, None, page))
             elif kind != "close":
                 item.Enable(bool(candidates(frame, kind, None, page)))
             menu.Bind(

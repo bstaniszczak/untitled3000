@@ -2,7 +2,8 @@
 
 Status: step F2 of floating editor windows ([floating-windows](floating-windows.md)). The
 owner (`core/document.py`), every subsystem's `view_moved(old, new)` and `move_view`
-(`ui/editor/move.py`) exist; no command or drag calls `move_view` yet (F4).
+(`ui/editor/move.py`) exist; the floating windows' commands and tab drags call `move_view`
+through `ui/tab_transfer.py` (F4).
 
 ## Why
 
@@ -92,7 +93,7 @@ definitions); **page** = per-tab page state outside the editor widget.
 | minimap | one per window, `SetDocPointer` on the active editor | view | follows the active view of its window |
 | conflict bar (label, Reload / Keep / Diff callbacks capturing the view) | `EditorPage` | page | `DocumentController.show_conflict_bar(new)` when `buffer.conflict` |
 | preview (Markdown / plugin web view), tab toolbars | `EditorPage` | page | `previews.session_state()` → `restore()` on the new page; toolbars `sync()` on configure |
-| lazy tab placeholder (no view yet) | `TabPlaceholder` | page | F4 builds its editor first, then moves it |
+| lazy tab placeholder (no view yet) | `TabPlaceholder` | page | built first (`LazyTabs.realize`), then moved (`ui/tab_transfer.py`) |
 | find panel (`_highlighted`, `_scope_view`, `_searched`, `_kept_active`) | find panel | view | **done**: `FindPanel.view_moved` re-points them within a window; to another window it clears the highlights and drops them |
 | outline pane (`OutlinePane.view`) | source window | view | re-attached after the move (never the retired view's empty text) |
 | completion popup, signature tip, LSP hover (`_hover_view`, `_sig`) | LSP features | view | dismissed by `view_detached(old)` |

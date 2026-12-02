@@ -122,6 +122,8 @@ class EditorTabs(wx.Panel):
         self._sash_drag: tuple[Sash, wx.Point] | None = None
         self._hint: _DropHint | None = None
         self.drop: DropTarget | None = None  # while a tab is dragged
+        #: routes tab drags over every tab area of the window (``ui/tab_drag.TabDrag``)
+        self.drag_router: Any = None
         self._bar_h = 0
         first = self._new_group()
         self._root: Node = first.gid
@@ -402,6 +404,19 @@ class EditorTabs(wx.Panel):
         self._root = tab_layout.insert_beside(self._root, dest.gid, g.gid, side)
         self.move_page(page, g.gid, 0)
         return True
+
+    def add_group(self, side: Side, beside: int | None = None) -> int:
+        """A new, empty group on ``side`` of group ``beside`` (default: the active one); its
+        id. A tab arriving from another window goes there (``ui/tab_transfer.py``); an
+        empty group is dropped again by :meth:`prune_empty_groups`."""
+        dest = self._groups.get(beside if beside is not None else self._active)
+        if dest is None:
+            dest = self._active_g()
+        g = self._new_group()
+        self._root = tab_layout.insert_beside(self._root, dest.gid, g.gid, side)
+        self._flat = None
+        self._relayout()
+        return g.gid
 
     def move_to_side(self, page: wx.Window, side: Side) -> bool:
         """*Move Tab to Right / Bottom Group*: into the neighbouring group on ``side``, or
@@ -730,11 +745,10 @@ class EditorTabs(wx.Panel):
 
     # -- dragging tabs --------------------------------------------------------------------------
     def drop_target(self, page: wx.Window, screen_pt: wx.Point) -> DropTarget | None:
-        """Where ``page`` would land if dropped at ``screen_pt`` (None: nowhere)."""
+        """Where ``page`` would land if dropped at ``screen_pt`` (None: nowhere). ``page``
+        may be a tab of another window's tab area (a drag between windows)."""
         found = self._find(page)
-        if found is None:
-            return None
-        src = found[0]
+        src = found[0] if found is not None else None
         pt = self.ScreenToClient(screen_pt)
         for gid in tab_layout.leaves(self._root):
             g = self._groups[gid]
@@ -753,17 +767,33 @@ class EditorTabs(wx.Panel):
                 return DropTarget("split", gid, side=side)
         return None
 
+    # a dragged tab reports to ``drag_router`` when set (the window: the tab may be dropped
+    # on another window's tab area or outside every window, ``ui/tab_drag.py``); without
+    # one it can only move inside this tab area
     def drag_motion(self, page: wx.Window, screen_pt: wx.Point) -> None:
-        self._feedback(self.drop_target(page, screen_pt))
+        if self.drag_router is not None:
+            self.drag_router.motion(self, page, screen_pt)
+        else:
+            self.show_drop(self.drop_target(page, screen_pt))
 
     def drag_drop(self, page: wx.Window, screen_pt: wx.Point) -> None:
-        target = self.drop_target(page, screen_pt)
-        self._feedback(None)
-        if target is not None:
-            self.apply_drop(page, target)
+        if self.drag_router is not None:
+            self.drag_router.drop(self, page, screen_pt)
+        else:
+            self.local_drop(page, screen_pt)
 
     def drag_cancel(self) -> None:
-        self._feedback(None)
+        if self.drag_router is not None:
+            self.drag_router.cancel(self)
+        else:
+            self.show_drop(None)
+
+    def local_drop(self, page: wx.Window, screen_pt: wx.Point) -> None:
+        """A tab of this area dropped at ``screen_pt``: moved inside this area (or not)."""
+        target = self.drop_target(page, screen_pt)
+        self.show_drop(None)
+        if target is not None:
+            self.apply_drop(page, target)
 
     def apply_drop(self, page: wx.Window, target: DropTarget) -> None:
         if target.kind == "split" and target.side is not None:
@@ -772,7 +802,8 @@ class EditorTabs(wx.Panel):
             self.move_page(page, target.gid, target.index)
         self.select_page(page, focus=True)
 
-    def _feedback(self, target: DropTarget | None) -> None:
+    def show_drop(self, target: DropTarget | None) -> None:
+        """Show where a dragged tab would land (insertion marker / hint), or nothing."""
         self.drop = target
         for g in self._groups.values():
             want = None

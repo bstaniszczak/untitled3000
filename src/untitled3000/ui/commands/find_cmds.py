@@ -11,18 +11,21 @@ commands = CommandSet(owner="builtin")
 @commands.command("find.show", title="Find: Find…", is_enabled=has_view)
 def show(ctx: CommandContext, replace: bool = False) -> None:
     """Open the find panel (with the selection as the query)."""
+    ctx.window.dock_find_panel()  # in the window the user works in
     ctx.window.find_panel.open(replace=replace)
 
 
 @commands.command("find.show_replace", title="Find: Replace…", is_enabled=has_view)
 def show_replace(ctx: CommandContext) -> None:
     """Open the find panel with the replace field."""
+    ctx.window.dock_find_panel()  # in the window the user works in
     ctx.window.find_panel.open(replace=True)
 
 
 @commands.command("find.in_files", title="Find: Find in Files…")
 def in_files(ctx: CommandContext, where: str | None = None) -> None:
     """Search the project (or the folders / globs typed in Where); results in a pane."""
+    ctx.window.dock_find_panel()
     panel = ctx.window.find_panel
     if where is not None:
         panel.where_text.ChangeValue(where)
