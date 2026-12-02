@@ -18,7 +18,9 @@ import wx
 
 from tests.ui.conftest import pump, show, wait_project, wait_tabs
 from untitled3000.core import tab_layout
+from untitled3000.core.events import BufferClosed
 from untitled3000.core.session import GroupState, Session, SessionStore, ViewState, WindowGeometry
+from untitled3000.core.settings import parse_settings_object
 from untitled3000.core.textfile import TextFormat
 from untitled3000.core.window_session import (
     FloatingWindowState,
@@ -371,6 +373,48 @@ def _projects(tmp_path: Path, *names: str) -> list[Path]:
     return [_project(tmp_path, n, (n,)) for n in names]
 
 
+def test_floating_windows_follow_the_project(u3k: Any, floating: Floating, tmp_path: Path) -> None:
+    a, b = _projects(tmp_path, "pa", "pb")
+    u3k.workspace.load(a)
+    wait_project(u3k)
+    area = floating.area()
+    view = _open_in(u3k, area, a / "pa.txt")
+    view.AppendText("edit\n")
+    u3k.workspace.switch(b)
+    wait_project(u3k)
+    assert u3k.areas.floating() == [] and not area.host.IsShown()
+    assert view not in u3k.views() and view in u3k.all_views()  # parked, not gone
+    assert u3k.areas.active is u3k.areas.main
+    assert [ws_view for _ws, ws_view in u3k.workspace.unsaved_parked(all_dirty=True)] == [view]
+    assert area.notebook in u3k.workspace_notebooks()
+    u3k.workspace.switch(a)
+    wait_project(u3k)
+    assert u3k.areas.floating() == [area] and area.host.IsShown()
+    assert u3k.find_view(a / "pa.txt") is view and area.holds(view.page)
+    view.SetSavePoint()
+
+
+def test_a_freed_project_closes_its_floating_windows(
+    u3k: Any, floating: Floating, tmp_path: Path
+) -> None:
+    a, b, c = _projects(tmp_path, "fa", "fb", "fc")
+    u3k.app.settings.set_layer("user", parse_settings_object({"projects": {"keep_warm": 1}}))
+    closed: list[str] = []
+    u3k.app.bus.on(BufferClosed, lambda e: closed.append(Path(e.path).name), owner="test")
+    u3k.workspace.load(a)
+    wait_project(u3k)
+    area = floating.area()
+    _open_in(u3k, area, a / "fa.txt")
+    host = area.host
+    u3k.workspace.switch(b)
+    wait_project(u3k)
+    u3k.workspace.switch(c)  # fa falls out of the warm set
+    wait_project(u3k)
+    assert pump(lambda: "fa.txt" in closed)
+    assert pump(lambda: not host)
+    assert floating.closed and floating.closed[0][1] is False
+
+
 def test_switching_restores_the_floating_windows_of_a_cold_project(
     u3k: Any, floating: Floating, tmp_path: Path
 ) -> None:
@@ -387,6 +431,16 @@ def test_switching_restores_the_floating_windows_of_a_cold_project(
     [area] = u3k.areas.floating()
     assert pump(lambda: area.active_view() is not None)
     assert area.active_view().buffer.path == b / "cb.txt"
+
+
+def test_close_all_silently_closes_the_floating_windows(u3k: Any, floating: Floating) -> None:
+    area = floating.area()
+    u3k.focus_area(area)
+    u3k.new_file().AddText("x")
+    host = area.host
+    u3k.close_all_silently()
+    assert u3k.views() == [] and u3k.areas.floating() == []
+    assert pump(lambda: not host)
 
 
 # -- window-wide operations ---------------------------------------------------------------------
@@ -435,3 +489,10 @@ def test_renaming_a_file_retitles_its_floating_placeholder(
     assert area.notebook.GetPageText(area.notebook.GetPageIndex(ph)) == "renamed.txt"
     u3k.lazy.drop_under(root / "renamed.txt")
     assert area.notebook.GetPageCount() == 0
+
+
+def test_theme_changes_reach_floating_windows(u3k: Any, floating: Floating) -> None:
+    area = floating.area()
+    u3k.apply_chrome_theme()
+    assert area.host.GetBackgroundColour() == u3k.GetBackgroundColour()
+    assert area.notebook.colours == u3k.notebook.colours

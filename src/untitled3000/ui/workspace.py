@@ -639,13 +639,11 @@ class WorkspaceManager:
         for ws in self.warm.values():
             if not all_dirty and ws.session_saved:
                 continue
-            nb = ws.notebook
-            if nb is None:
-                continue
-            for i in range(nb.GetPageCount()):
-                view = getattr(nb.GetPage(i), "view", None)
-                if view is not None and view.dirty:
-                    out.append((ws, view))
+            for nb in ws.notebooks():
+                for i in range(nb.GetPageCount()):
+                    view = getattr(nb.GetPage(i), "view", None)
+                    if view is not None and view.dirty:
+                        out.append((ws, view))
         return out
 
     def forget_parked(self, views: list[tuple[WarmWorkspace, EditorView]]) -> None:
@@ -778,11 +776,11 @@ class WorkspaceManager:
     def warm_views(self) -> list[EditorView]:
         out: list[EditorView] = []
         for ws in self.warm.values():
-            nb = ws.notebook
-            for i in range(nb.GetPageCount()):
-                view = getattr(nb.GetPage(i), "view", None)
-                if view is not None:
-                    out.append(view)
+            for nb in ws.notebooks():
+                for i in range(nb.GetPageCount()):
+                    view = getattr(nb.GetPage(i), "view", None)
+                    if view is not None:
+                        out.append(view)
         return out
 
     def adopt_orphan_notebook(self, nb: Any) -> None:
@@ -805,6 +803,13 @@ class WarmWorkspace:
     session_saved: bool | None = True
     # settings keys changed while parked: its pages are configured when shown again
     stale_keys: set[str] = field(default_factory=set)
+    # its floating editor windows (EditorArea), hidden and detached from the window's areas
+    floating: list[Any] = field(default_factory=list)
+
+    def notebooks(self) -> list[Any]:
+        """The parked tabs: the main area's and those of its floating windows."""
+        out = [self.notebook] if self.notebook is not None else []
+        return out + [a.notebook for a in self.floating if a.alive]
 
 
 def _wkey(root: Path | None) -> str:
