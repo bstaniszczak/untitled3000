@@ -251,7 +251,7 @@ class MarkdownPreview(wx.Panel):
             self._version = view.change_counter
             path = view.buffer.path
             text: str | None = view.GetText()
-            key = str(path) if path is not None else f"untitled:{id(view)}"
+            key = str(path) if path is not None else f"untitled:{view.buffer.id}"
         else:
             path = self.doc_path
             if path is None or self._version == 0:
