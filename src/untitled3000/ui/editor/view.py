@@ -144,7 +144,6 @@ class EditorView(stc.StyledTextCtrl):
         self.extra_marks = False  # an extra store's diagnostics painted (settings problems)
         self._dwell_owners: dict[str, int] = {}  # see acquire_dwell
         self.hover_bound = False  # mouse dwell → hover (a language server or plugin providers)
-        self.git_doc: Any = None  # ui.git.bridge.GitDoc while the file is in a git repository
         self.debug_doc: Any = None  # ui.debug.bridge._ViewHook (breakpoint margin, edits)
         self.page: Any = None  # the EditorPage holding this view (its parent may be a splitter)
         self.SetDropTarget(_EditorDropTarget(self))
@@ -226,6 +225,15 @@ class EditorView(stc.StyledTextCtrl):
     @lsp_doc.setter
     def lsp_doc(self, doc: Any) -> None:
         self.owner.lsp_doc = doc
+
+    @property
+    def git_doc(self) -> Any:
+        """``ui.git.bridge.GitDoc`` while the file is in a git repository."""
+        return self.owner.git_doc
+
+    @git_doc.setter
+    def git_doc(self, doc: Any) -> None:
+        self.owner.git_doc = doc
 
     # -- configuration ----------------------------------------------------------------------
     def configure(self, settings: Settings, theme: Theme) -> None:
