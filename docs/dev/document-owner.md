@@ -1,6 +1,6 @@
 # Document owner: per-buffer state off the view
 
-Status: step F2 of floating editor windows (the window model is a separate step). The
+Status: step F2 of floating editor windows ([floating-windows](floating-windows.md)). The
 owner (`core/document.py`), every subsystem's `view_moved(old, new)` and `move_view`
 (`ui/editor/move.py`) exist; no command or drag calls `move_view` yet (F4).
 
