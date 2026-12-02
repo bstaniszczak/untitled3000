@@ -21,7 +21,7 @@ def floating(frame: Any) -> EditorArea:
     host = wx.Frame(frame, title="floating", size=(600, 400))
     nb = EditorTabs(host, frame.app.dispatcher)
     area = EditorArea(frame, host, nb, window_id=len(frame.areas.all()))
-    frame.areas.add(area)
+    frame.add_area(area)
     show(host)
     return area
 
@@ -53,13 +53,13 @@ def test_the_active_area_is_the_one_focused_last(u3k: Any) -> None:
     main_view = u3k.new_file()
     area = floating(u3k)
     assert u3k.areas.active is u3k.areas.main
-    assert u3k.areas.focus(area)
+    u3k.focus_area(area)
     floating_view = u3k.new_file()  # new tabs open in the active area
     assert area.holds(floating_view.page) and not u3k.areas.main.holds(floating_view.page)
     assert u3k.active_view() is floating_view and u3k.active_notebook() is area.notebook
-    assert u3k.areas.focus(u3k.areas.main)
+    u3k.focus_area(u3k.areas.main)
     assert u3k.active_view() is main_view
-    u3k.areas.focus(area)
+    u3k.focus_area(area)
     area.host.Destroy()
     assert pump(lambda: not area.host)
     assert u3k.areas.active is u3k.areas.main  # a closed area is skipped
@@ -70,7 +70,7 @@ def test_closing_and_selecting_tabs_of_a_floating_area(u3k: Any, tmp_path: Path)
     p = tmp_path / "b.txt"
     p.write_bytes(b"beta\n")
     area = floating(u3k)
-    u3k.areas.focus(area)
+    u3k.focus_area(area)
     first = _open(u3k, p)
     second = u3k.new_file()
     assert area.notebook.GetPageCount() == 2
@@ -84,7 +84,7 @@ def test_closing_and_selecting_tabs_of_a_floating_area(u3k: Any, tmp_path: Path)
 def test_tab_and_group_commands_act_on_the_active_area(u3k: Any) -> None:
     main_view = u3k.new_file()
     area = floating(u3k)
-    u3k.areas.focus(area)
+    u3k.focus_area(area)
     a = u3k.new_file()
     b = u3k.new_file()
     assert area.active_view() is b
@@ -103,11 +103,11 @@ def test_tab_and_group_commands_act_on_the_active_area(u3k: Any) -> None:
 def test_tab_menu_commands_act_on_the_clicked_tab_of_any_area(u3k: Any) -> None:
     main_view = u3k.new_file()
     area = floating(u3k)
-    u3k.areas.focus(area)
+    u3k.focus_area(area)
     a = u3k.new_file()
     b = u3k.new_file()
     c = u3k.new_file()
-    u3k.areas.focus(u3k.areas.main)  # the main window is active; the menu was on b
+    u3k.focus_area(u3k.areas.main)  # the main window is active; the menu was on b
     assert u3k.run_command("tab.close_right", None, "context_menu", target=b.page)
     assert [p.view for p in area.pages()] == [a, b]
     assert all(v is not c for v in u3k.views())
@@ -119,3 +119,29 @@ def test_tab_menu_commands_act_on_the_clicked_tab_of_any_area(u3k: Any) -> None:
     # the tab is gone meanwhile: the late menu command does nothing
     assert u3k.run_command("tab.close", None, "context_menu", target=page)
     assert u3k.views() == [main_view]
+
+
+def test_the_active_area_drives_the_context_and_the_active_editor(u3k: Any) -> None:
+    from untitled3000.core.events import ActiveViewChanged
+
+    main_view = u3k.new_file()
+    area = floating(u3k)
+    seen: list[Any] = []
+    sub = u3k.app.bus.on(ActiveViewChanged, lambda e: seen.append(e.buffer_id), owner="test")
+    try:
+        u3k.focus_area(area)
+        assert seen == [None]  # the floating area has no tab yet
+        assert u3k.context_keys()["floating_window"] is True
+        assert not u3k.context_keys()["has_open_views"]
+        view = u3k.new_file()
+        assert u3k.command_context().view is view
+        u3k.focus_area(u3k.areas.main)
+        assert seen[-1] == main_view.buffer.id
+        keys = u3k.context_keys()
+        assert keys["floating_window"] is False and keys["has_open_views"]
+        u3k.focus_view(view)  # focusing a tab of the other area activates that area
+        assert u3k.areas.active is area and u3k.active_view() is view
+        u3k.remove_area(area)
+        assert u3k.areas.active is u3k.areas.main and seen[-1] == main_view.buffer.id
+    finally:
+        sub.dispose()

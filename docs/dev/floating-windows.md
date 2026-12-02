@@ -44,6 +44,17 @@ the area / window of any widget in it.
   as the base that never leaves; a destroyed host is skipped). `active_view()` and
   `active_notebook()` are the active area's; new tabs (`_add_view` without `at`) open
   there. Restored tabs (lazy placeholders, `at=`) stay in the main window's tabs.
+- `MainFrame.add_area(area)` registers a floating window's area: its tabs report to the
+  window (`_wire_notebook`: close / page changed / tab menu / file drop), its host gets the
+  window's `EVT_CHAR_HOOK` (one key resolver for all areas) and `EVT_ACTIVATE`.
+  Activating a host (or `focus_view` on one of its tabs) calls `focus_area`, which runs the
+  same refresh as a tab change (`_on_page_changed`: status, minimap / outline, Problems,
+  LSP / git / review `active_changed`, `ActiveViewChanged`); deactivating it resets a pending
+  chord and hides the call tips. `remove_area` makes the area focused before it active
+  again. `is_active()` is true when any of the window's hosts is the active window
+  (`app.active_window`, the git / review pollers).
+- The command context and the context keys come from the active area; the context key
+  `floating_window` is true when it is a floating window's.
 - Workspace switching (`close_all_silently`, `park_workspace`) still only touches the main
   area: floating windows follow the project in the session step (F5).
 

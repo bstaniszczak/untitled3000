@@ -169,6 +169,7 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 |---|---|
 | `editor_focus` | true when the keyboard focus is in an editor |
 | `has_open_views` | true when at least one tab is open |
+| `floating_window` | true when the active editor area is a floating editor window's (the one focused last), false in the main window |
 | `syntax` | syntax id of the active tab, e.g. `syntax == 'python'` (absent without a tab) |
 | `has_selection` | true when any selection in the active tab is non-empty |
 | `has_multiple_selections` | true when the active tab has more than one selection/caret |

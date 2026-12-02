@@ -227,13 +227,50 @@ class MainFrame(wx.Frame):
     def _create_notebook(self) -> EditorTabs:
         """The editor area of a workspace: tab groups with our own tab bar (ui/tabs.py)."""
         nb = EditorTabs(self.center, self.app.dispatcher)
+        self._wire_notebook(nb)
+        return nb
+
+    def _wire_notebook(self, nb: EditorTabs) -> None:
+        """Tabs of this window or of one of its floating windows report here."""
         nb.on_page_close = self._on_page_close
         nb.on_page_changed = self._on_page_changed
         nb.on_tab_menu = self._on_tab_menu
         nb.set_drop_target_factory(lambda: _FileDrop(self))  # tab bars / empty editor area
         if hasattr(self, "app") and hasattr(self, "panes"):
             self._style_notebook(nb)
-        return nb
+
+    # -- editor areas (ui/editor_area.py) ----------------------------------------------------
+    def add_area(self, area: EditorArea) -> None:
+        """A floating window's editor area joins this window: its tabs report here, its keys
+        go through this window's key map, and focusing it makes it the active area."""
+        self.areas.add(area)
+        self._wire_notebook(area.notebook)
+        area.host.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
+        area.host.Bind(wx.EVT_ACTIVATE, lambda evt: self._on_area_activate(area, evt))
+
+    def remove_area(self, area: EditorArea) -> None:
+        """A floating window closes (its tabs were moved or closed first)."""
+        if self.areas.remove(area) and not self._closing:
+            self._on_page_changed()  # the area focused before it is active again
+
+    def focus_area(self, area: EditorArea) -> None:
+        """``area`` becomes the active one (it got the focus): everything that follows the
+        active editor (status bar, panes, bridges) switches to its current tab."""
+        if self.areas.focus(area) and not self._closing:
+            self._on_page_changed()
+
+    def is_active(self) -> bool:
+        """This window or one of its floating windows is the active top-level window."""
+        return any(a.host.IsActive() for a in self.areas.all())
+
+    def _on_area_activate(self, area: EditorArea, evt: wx.ActivateEvent) -> None:
+        if evt.GetActive():
+            self.focus_area(area)
+        else:
+            self.resolver.reset()  # a pending chord does not carry over to another window
+            self.lsp.hide_popups()
+            self.debug.hide_popups()
+        evt.Skip()
 
     def _swap_notebook(self, nb: EditorTabs) -> EditorTabs:
         """Show ``nb`` in the editor area; returns the previous (now hidden) notebook."""
@@ -276,6 +313,7 @@ class MainFrame(wx.Frame):
             "sidebar_visible": self.panes.is_shown("files"),
             "has_project": self.sidebar is not None,
             "has_open_views": view is not None,
+            "floating_window": self.areas.active.floating,
             "completion_visible": self.lsp.completion_visible(),
             "docs_active": self._docs_active(),
             "diff_focus": diffview.has_focus(self, focus),
@@ -395,8 +433,9 @@ class MainFrame(wx.Frame):
         area = self.areas.of_view(view)
         if area is not None:
             self.select_view(view)
-            if area.floating and not area.host.IsActive():
-                area.host.Raise()  # a floating window of ours: bring it to the front
+            if not area.host.IsActive():
+                area.host.Raise()  # another window of ours: bring it to the front
+            self.focus_area(area)  # now, not when the activation arrives
         view.SetFocus()
 
     def configure_view(self, view: EditorView) -> None:
@@ -1240,6 +1279,8 @@ class MainFrame(wx.Frame):
         self.files_pane.refresh_hint()  # it names the Open Folder / Switch Project keys
 
     def _on_activate(self, evt: wx.ActivateEvent) -> None:
+        if evt.GetActive() and not self._closing:
+            self.focus_area(self.areas.main)
         if not evt.GetActive():
             self.resolver.reset()
             self.lsp.hide_popups()

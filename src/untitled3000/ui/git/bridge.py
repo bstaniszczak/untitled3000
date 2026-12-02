@@ -670,7 +670,7 @@ class GitBridge:
             return
         self._poll_timer = self.app.dispatcher.call_later(POLL_TICK, self._poll)
         interval = float(self.app.settings.get("git.status_poll_seconds", 5) or 0)
-        if not self.enabled() or not self.frame.IsActive():
+        if not self.enabled() or not self.frame.is_active():
             return
         self._look_again()
         if interval > 0:

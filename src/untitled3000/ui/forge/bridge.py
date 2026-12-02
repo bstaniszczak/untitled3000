@@ -181,7 +181,7 @@ class ForgeBridge:
                 self.hub.load(fs)
             return
         every = float(self.app.settings.get("forge.refresh_seconds", 120) or 0)
-        due = every > 0 and self.frame.IsActive() and time.monotonic() - fs.last_load >= every
+        due = every > 0 and self.frame.is_active() and time.monotonic() - fs.last_load >= every
         if not fs.ok:
             if fs.status == "error" and due:
                 self.hub.load(fs)  # e.g. offline when the project opened: try again

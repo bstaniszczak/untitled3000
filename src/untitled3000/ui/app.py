@@ -438,7 +438,7 @@ class Application:
 
     def active_window(self) -> MainFrame | None:
         for w in self.windows:
-            if w.IsActive():
+            if w.is_active():  # the window or one of its floating windows
                 return w
         return self.windows[0] if self.windows else None
 

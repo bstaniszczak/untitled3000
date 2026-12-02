@@ -221,7 +221,7 @@ class InboxController:
         wins = [w for w in self.app.windows if w]
         if not wins:
             return None
-        return next((w for w in wins if w.IsActive()), wins[-1])
+        return next((w for w in wins if w.is_active()), wins[-1])
 
 
 def review_notice(fresh: list[WaitingReview]) -> str:
