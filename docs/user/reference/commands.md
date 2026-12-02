@@ -438,6 +438,8 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `tab.close_with_deleted_files` | Tab: Close Tabs With Deleted Files |  | `index`: int | None = `None` | window | Close the group's tabs whose file was deleted on disk (marked "(deleted)"). Each file is checked again first: one that is back keeps its tab. Modified tabs ask once (Save recreates the file). |
 | `tab.copy_file_name` | Tab: Copy File Name |  | `index`: int | None = `None` | window | Copy the tab's file name (without its folder) to the clipboard (the clicked tab from the tab menu, else the active one). |
 | `tab.copy_path` | Tab: Copy Full Path |  | `index`: int | None = `None` | window | Copy the full path of the tab's file to the clipboard (the clicked tab from the tab menu, else the active one). |
+| `tab.move_to_main_window` | Tab: Move to Main Window |  | `index`: int | None = `None` | window | Move a tab of a floating window back to the main window (its active tab group). A floating window closes once its last tab has left; closing it moves every tab back. |
+| `tab.move_to_new_window` | Tab: Move to New Window |  | `index`: int | None = `None` | window | Move the tab (the clicked one from the tab menu, else the active one) into a new floating window, with its unsaved changes, undo history, carets and scroll position. Not the only tab of a floating window; tabs can also be dragged out of every window. |
 
 ## `terminal.*`
 

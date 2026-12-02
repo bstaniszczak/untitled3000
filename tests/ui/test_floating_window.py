@@ -291,3 +291,48 @@ def test_new_tab_pages_are_editor_pages_of_the_floating_window(u3k: Any) -> None
     view = u3k.new_file()
     assert isinstance(view.page, EditorPage) and view.page.frame is u3k
     assert win.notebook.drag_router is u3k.tab_drag  # tabs can be dragged out of it
+
+
+def test_tab_commands_move_the_clicked_tab_to_a_new_window_and_back(
+    u3k: Any, tmp_path: Path
+) -> None:
+    from untitled3000.ui import tab_ops
+
+    path = _file(tmp_path, "e.txt")
+    view = _open(u3k, path)
+    other = u3k.new_file()  # the active tab; the menu was opened on view's tab
+    ctx = u3k.command_context("context_menu", view.page)
+    reg = u3k.app.registry
+    assert reg.is_available(reg.get("tab.move_to_new_window"), ctx)
+    assert not reg.is_available(reg.get("tab.move_to_main_window"), ctx)
+    assert u3k.run_command("tab.move_to_new_window", None, "context_menu", target=view.page)
+    assert pump(lambda: len(u3k.floating_windows()) == 1)
+    win = u3k.floating_windows()[0]
+    moved = u3k.find_view(path.resolve())
+    assert win.area.holds(moved.page) and u3k.areas.main.holds(other.page)
+    assert u3k.areas.active is win.area and u3k.active_view() is moved
+    # the only tab of a floating window: not into yet another window
+    assert not tab_ops.can_move(u3k, "new_window", None, moved.page)
+    assert tab_ops.can_move(u3k, "main_window", None, moved.page)
+    assert u3k.run_command("tab.move_to_main_window")  # the active tab (palette, keys)
+    back = u3k.find_view(path.resolve())
+    assert u3k.areas.main.holds(back.page)
+    assert pump(lambda: not win)  # emptied: closed
+
+
+def test_the_tab_menu_has_the_move_entries(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from untitled3000.ui import tab_ops
+
+    labels: dict[str, bool] = {}
+
+    def popup(self: Any, menu: wx.Menu, *a: Any) -> bool:
+        for item in menu.GetMenuItems():
+            if not item.IsSeparator():
+                labels[item.GetItemLabelText()] = item.IsEnabled()
+        return True
+
+    monkeypatch.setattr(wx.Frame, "PopupMenu", popup)
+    view = u3k.new_file()
+    tab_ops.show_tab_menu(u3k, view.page)
+    assert labels["Move to New Window"] is True  # the only tab of the main window may go
+    assert labels["Move to Main Window"] is False
