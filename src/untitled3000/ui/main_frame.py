@@ -441,8 +441,10 @@ class MainFrame(wx.Frame):
         area = self.areas.of_view(view)
         if area is not None:
             self.select_view(view)
-            if not area.host.IsActive():
-                area.host.Raise()  # another window of ours: bring it to the front
+            if area.floating and not area.host.IsActive():
+                # a floating window of ours: to the front (never the main window: opening a
+                # file, a breakpoint hit or a CLI open must not take the foreground)
+                area.host.Raise()
             self.focus_area(area)  # now, not when the activation arrives
         view.SetFocus()
 
