@@ -169,3 +169,112 @@ def test_a_file_changed_since_it_was_read_is_not_overwritten(tmp_path: Path) -> 
     with pytest.raises(W.EditRefused, match="changed on disk"):
         W.write_disk_edits(disk)
     assert a.read_bytes() == b"old\n" and b.read_bytes() == b"someone else's text\n"
+
+
+def test_apply_target_applies_batches_in_order(tmp_path: Path) -> None:
+    a = tmp_path / "a.py"
+    (t,) = targets(
+        edit(a, (r(0, 0, 0, 3), "abcd")),
+        edit(a, (r(0, 4, 0, 4), "!")),  # refers to the text the first batch produced
+    )
+    assert W.apply_target("foo\r\nx\r\n", t) == "abcd!\r\nx\r\n"
+    (bad,) = targets(edit(a, (r(0, 0, 0, 3), "x"), (r(0, 2, 0, 3), "y")))
+    with pytest.raises(ValueError, match="overlap"):
+        W.apply_target("abcdef", bad)
+
+
+def test_read_closed_texts_and_freshness(tmp_path: Path) -> None:
+    a = tmp_path / "a.py"
+    a.write_bytes("zażółć\r\nx\r\n".encode())
+    ts = targets(edit(a, (r(0, 0, 0, 1), "Z")))
+    snap = W.read_closed_texts(ts, tmp_path)[ts[0].key]
+    assert snap.text == "zażółć\r\nx\r\n" and snap.size == a.stat().st_size
+    assert W.closed_unchanged(snap)
+    os.utime(
+        a, ns=(snap.mtime_ns + 5_000_000_000, snap.mtime_ns + 5_000_000_000)
+    )  # a touch is not a change
+    assert W.closed_unchanged(snap)
+    a.write_bytes("zażółć\r\ny\r\n".encode())  # same size, other bytes
+    os.utime(a, ns=(snap.mtime_ns + 9_000_000_000, snap.mtime_ns + 9_000_000_000))
+    assert not W.closed_unchanged(snap)
+    a.unlink()
+    assert not W.closed_unchanged(snap)
+
+
+def test_prepare_refuses_bytes_other_than_the_previewed_ones(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"old\n")
+    b.write_bytes(b"old\n")
+    ts = targets(edit(a, (r(0, 0, 0, 3), "new")), edit(b, (r(0, 0, 0, 3), "new")))
+    snaps = W.read_closed_texts(ts, tmp_path)  # the preview reads …
+    digests = {k: s.digest for k, s in snaps.items()}
+    assert len(W.prepare_disk_edits(ts, tmp_path, expected=digests)) == 2  # … the write agrees
+    b.write_bytes(b"old\n")  # a touch only: same bytes, still fine
+    assert W.prepare_disk_edits(ts, tmp_path, expected=digests)
+    b.write_bytes(b"xyz\n")  # changed between the check and the write (same size)
+    with pytest.raises(W.EditRefused, match=r"b\.py: the file changed"):
+        W.prepare_disk_edits(ts, tmp_path, expected=digests)
+    assert a.read_bytes() == b"old\n"  # prepare writes nothing
+    assert W.prepare_disk_edits(ts, tmp_path)  # without digests: as before
+
+
+def test_write_checks_the_expected_hash_and_restore_spares_foreign_bytes(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"old\n")
+    b.write_bytes(b"old\n")
+    ts = targets(edit(a, (r(0, 0, 0, 3), "new")), edit(b, (r(0, 0, 0, 3), "new")))
+    disk = W.prepare_disk_edits(ts, tmp_path)
+    assert all(e.expected_hash is not None for e in disk)
+    b.write_bytes(b"new\n")  # same size, other bytes, mtime may even be the same
+    os.utime(b, ns=(disk[1].mtime_ns, disk[1].mtime_ns))
+    with pytest.raises(W.EditRefused, match="changed on disk meanwhile"):
+        W.write_disk_edits(disk)
+    assert a.read_bytes() == b"old\n"  # nothing written, a was never touched
+    # restore: only a file that still holds the bytes just written
+    a.write_bytes(b"new\n")
+    b.write_bytes(b"someone else\n")
+    report = W.restore_disk_edits(disk)
+    assert report.changed == (b,) and report.failed == ()
+    assert a.read_bytes() == b"old\n" and b.read_bytes() == b"someone else\n"
+    assert "left as they are, changed by someone else since: b.py" in report.describe()
+    assert "could not restore" not in report.describe()  # its own wording, not an I/O error
+
+
+def test_restore_reports_a_vanished_file_as_failed(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"old\n")
+    b.write_bytes(b"old\n")
+    disk = W.prepare_disk_edits(
+        targets(edit(a, (r(0, 0, 0, 3), "new")), edit(b, (r(0, 0, 0, 3), "new"))), tmp_path
+    )
+    a.write_bytes(b"new\n")
+    b.unlink()
+    report = W.restore_disk_edits(disk)
+    assert report.failed == (b,) and report.changed == ()
+    assert report.describe() == "could not restore b.py" and bool(report)
+    assert a.read_bytes() == b"old\n"
+    assert not W.RestoreReport() and W.RestoreReport().describe() == ""
+
+
+def test_a_failed_write_says_which_restore_problem_it_has(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"old\n")
+    b.write_bytes(b"old\n")
+    disk = W.prepare_disk_edits(
+        targets(edit(a, (r(0, 0, 0, 3), "new")), edit(b, (r(0, 0, 0, 3), "new"))), tmp_path
+    )
+    b.write_bytes(b"xyz\n")  # b changed after the read: the write of b is refused …
+    os.utime(b, ns=(disk[1].mtime_ns + 1, disk[1].mtime_ns + 1))
+    a_after = disk[0].new_data  # … a was written first and is restored
+    with pytest.raises(W.EditRefused) as info:
+        W.write_disk_edits(disk)
+    assert "changed on disk meanwhile" in str(info.value)
+    assert "restored" in str(info.value) and a.read_bytes() == b"old\n"
+    assert a_after == b"new\n"
+
+
+def test_read_closed_texts_refuses_binary(tmp_path: Path) -> None:
+    a = tmp_path / "a.bin"
+    a.write_bytes(b"\x00\x01\x02")
+    with pytest.raises(W.EditRefused, match="not a text file"):
+        W.read_closed_texts(targets(edit(a, (r(0, 0, 0, 0), "x"))), tmp_path)

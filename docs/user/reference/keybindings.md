@@ -181,6 +181,7 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `has_project` | true when a folder/project is open |
 | `docs_active` | true when the active tab is the documentation viewer (Help → Documentation) |
 | `diff_focus` | true when the keyboard focus is in a diff tab's page (the diff view) |
+| `edit_preview_focus` | true when the keyboard focus is in the Edit Preview pane (a multi-file edit waiting to be applied) |
 | `completion_visible` | true while the completion list (language server, plugins) is shown |
 | `debug_active` | true while a debug session is starting or running (paused or not) |
 | `debug_stopped` | true while the debugged program is paused (breakpoint, step, pause) |

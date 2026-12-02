@@ -8,6 +8,35 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-02
+
+### Changed
+- **An edit of several files opens the Edit Preview pane instead of a confirmation
+  dialog.** A rename, a code action or a language server's own edit that changes two or
+  more files now shows a pane (bottom dock, floatable; *View: Toggle Edit Preview Pane*)
+  with each file's first changed line (word-level highlight), expandable in place to the
+  whole diff, and a check box per file; unchecked files are left alone (with a warning that
+  a partial rename may break the code). **Apply** / **Cancel** (**Enter** / **Esc**). Apply
+  first proves that no file changed since the preview (open tabs: not typed in; files on
+  disk: not rewritten) and otherwise changes nothing and offers **Refresh**. An edit of one
+  file still applies at once. Cancel is reported as *not applied* in the status bar instead
+  of an error dialog. Labels of change annotations that ask for confirmation (a server's
+  `needsConfirmation`) are shown in the pane header. If you leave some files unchecked in an
+  edit a **language server** started itself (`workspace/applyEdit`), the checked files are
+  changed but the server is answered *not applied* ("partially applied: the user left out N
+  files"), so it does not believe it got everything.
+
+### Added
+- **Undo for a multi-file edit.** After an edit of several files is applied from the Edit
+  Preview the status bar offers *Changed N files — click to Undo*, and the new command
+  *Edit: Undo Last Multi-File Edit* (`edit.undo_multi_file_edit`) reverts the whole edit
+  (open tabs: their one undo step; files written on disk: the old bytes back, all or
+  nothing) — but only if nothing it touched changed since; otherwise it lists the changed
+  files and changes nothing. The last edit only; forgotten on a project switch.
+- Commands `edit_preview.apply`, `edit_preview.cancel`, `edit_preview.select_all`,
+  `edit_preview.select_none`, `view.toggle_edit_preview` and the context key
+  `edit_preview_focus`.
+
 ## [0.6.0] - 2026-12-02
 
 ### Added

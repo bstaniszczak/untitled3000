@@ -301,7 +301,9 @@ Measured (Windows 11, clangd 21.1.4, the 3-file project of `test_real_clangd.py`
 | `tests/services/lsp/test_units.py` | globs, specs, command resolution, conversion shapes, URIs, default settings |
 | `tests/services/lsp/test_manager.py` | the manager against `fake_server.py` (subprocess): lifecycle (incl. the `starting → initializing → running` phases and `describe()`), sync, every request, server requests, crash/restart/give-up, cancel/timeout, routing with two servers, `update_specs` |
 | `tests/ui/test_lsp_status.py` | status field texts (phases, progress with / without %, ready → usual, crash) and the details text |
-| `tests/core/test_workspace_edit.py` | edit grouping, the policy (project root, trust, confirmation), encoding round trip, links out of the project, atomic writes with restore |
+| `tests/core/test_workspace_edit.py` | edit grouping, the policy (project root, trust, confirmation), encoding round trip, links out of the project, atomic writes with restore, reading closed files for a preview |
+| `tests/core/test_edit_preview.py`, `tests/core/test_edit_preview_session.py`, `tests/core/test_multi_edit_undo.py` | the edit preview's pure core: per-file diffs, selection, wire form; the pane's state machine and page-message validation; the undo check |
+| `tests/ui/test_edit_preview_ui.py` | the Edit Preview pane (GUI): apply, unchecked files, stale text, replaced preview, every cancel path |
 | `tests/services/lsp/test_client.py` | `LanguageClient`: stop while spawning, reader failure kills the process |
 | `tests/services/lsp/test_watched.py`, `tests/ui/test_lsp_hub_files.py`, `tests/ui/test_lsp_hub_docs.py` | watched files (events, coalescing, the hub's batching), documents shown in two views, the window for a server's edit |
 | `tests/ui/test_lsp_workspace_edit.py`, `tests/ui/test_lsp_completion_requests.py` (GUI) | applying edits in the editor; incomplete completion lists, accepting after Backspace |
@@ -318,13 +320,14 @@ see its docstring for the config keys (encoding, sync kind, crash-on-start count
 |---|---|
 | `ui/lsp/hub.py` | `LspHub` (`Application.lsp`): one `ProjectLsp` per project root = `LspManager` + `DiagnosticStore` + open documents + server states / progress. Manager events arrive here on the GUI thread. A document shown in several views (`ProjectLsp.views`) closes on the servers with the last one (`doc_closed` sends `didClose`). A server's `workspace/applyEdit` goes to a window showing one of the project's documents, else the active window (`_window_for`; none left → `applied: false`). A project's servers stop when its last document closes (tab closed, or its parked workspace freed by `projects.keep_warm`, ARCHITECTURE §7). A file from outside the window's project uses the project's servers (`LspBridge.root_for` → `hub.servers_root`) unless it lies in a project of its own: `core.paths.find_project_folder` walks up from its folder to the nearest one holding a `PROJECT_MARKERS` entry (`.venv`, `pyproject.toml`, `setup.py`, `setup.cfg`, `package.json`, `Cargo.toml`, `go.mod`, `.git`, `.untitled/project.json`), stopping before the first broad folder, never below a `LIBRARY_FOLDERS` folder (`site-packages`, `node_modules`, `.rustup` …: definitions in libraries stay with the project); a found folder that holds the window's project does not count. That folder gets loose servers of its own (trust as for any folder: `trust.is_trusted(root)`, no prompt). The walk stats files, so it runs in the executor once per folder (`LspBridge._find_own_root`, cached in `_own_roots` for the window's life); `attach` returns early meanwhile and runs again for every waiting view when the answer arrives. Without a project, a file's folder gets its own servers (`ProjectLsp.loose`), which stop `LOOSE_RELEASE_S` (45 s) after its last document closes, so opening loose files one after another does not start and kill a set of servers each time. A loose file whose folder is too broad to index (`core.paths.is_broad_folder`: the home folder, a folder above it, a drive / file system / share root; WSL `/`, `/home`, `/home/<user>`, `/root`) gets *single-file* servers (`ProjectLsp.single_file`, `LspManager(single_file=True)`): `initialize` sends `rootUri` / `workspaceFolders` null and `workspace/workspaceFolders` answers null; the folder is only their working directory. They are keyed apart (`hub.project_key`) from a project opened at that folder. Position conversion for servers counting in UTF-16 / UTF-32 builds a column table per long line once per answer (`positions.LineColumns`), and closed files named in answers are read through a small cache checked by mtime and size (`manager._file_lines`). The LSP stack is imported lazily (`warm_up` imports it in a background thread 1 s after the window shows) — it costs ~150 ms. |
 | `ui/lsp/bridge.py` | `LspBridge` (`MainFrame.lsp`): `attach` / `detach` / `saved` / `reconfigured` called by the frame on open, restore, save, settings/syntax change, close, workspace free; forwards `EditorView.on_text_changed` (a list of (line, UTF-8 col, deleted, inserted)) to `manager.change` with the view's change counter as `stamp`, or to one `manager.change_many` for a batch (`EditorView.batched_text_changes`: Undo / Redo, Replace All, `replace_all_text`; one thread hop instead of one per modification); repaints diagnostics (`ui/editor/decorations.py`) per view — the project's and the *extra stores'* (`watch_store`: settings problems, plugins' diagnostics `ui/plugins/diagnostics.py`; untitled tabs as `untitled:<buffer id>`, `view_uri`); Problems pane store; status field `SB_LSP` (counts include the plugins' store); `problem_store()` = what F8 walks (a `DiagnosticStore.merged` snapshot when there are several). |
-| `ui/lsp/features.py` | `LspFeatures` (`bridge.features`, created on first use): completion (popup `ui/completion_popup.py`, client-side filter `core/completion.py`, resolve for docs; a `_Request` asks the server and the plugins' completion providers side by side — every tab's typed characters reach `char_typed` through `LspBridge.char_typed` — and shows each answer as it arrives, merged by `core/plugin_completion.py`; leaving the word cancels what is still open), signature help + hover (call tips `ui/editor/tips.py`, `core/markup.py`), definition / references (quick panel with preview), rename, formatting, code actions, F8 problems, workspace symbols for Goto `#`, and `apply_workspace_edit` (see *Workspace edits* below). |
+| `ui/lsp/features.py` | `LspFeatures` (`bridge.features`, created on first use): completion (popup `ui/completion_popup.py`, client-side filter `core/completion.py`, resolve for docs; a `_Request` asks the server and the plugins' completion providers side by side — every tab's typed characters reach `char_typed` through `LspBridge.char_typed` — and shows each answer as it arrives, merged by `core/plugin_completion.py`; leaving the word cancels what is still open), signature help + hover (call tips `ui/editor/tips.py`, `core/markup.py`), definition / references (quick panel with preview), rename, formatting, code actions, F8 problems, workspace symbols for Goto `#`, and `apply_workspace_edit` (delegates to `ui/lsp/edits.py`, see *Workspace edits* below). |
 | `ui/lsp/status.py` | Pure: the status field text (`status()` → `StatusText(text, refresh_in)`) and the "Language Servers" tab (`details_text()`, plus `extra` lines). |
 | `ui/commands/lsp_cmds.py` | `lsp.*` commands + `completion.*` keys (bound with the `completion_visible` context key at the end of the default keymap so they win while the list is open). |
 
 ### Workspace edits
 
 `LspFeatures.apply_workspace_edit(edit, origin=, root=, snapshot=, stamps=, on_done=)`
+(implemented by `WorkspaceEdits.apply` in `ui/lsp/edits.py`)
 applies a rename, a code action's edit or a server's `workspace/applyEdit` as a whole or
 not at all; `on_done(ok, failure, files)` runs on the GUI thread. The wx-free parts are in
 `core/workspace_edit.py`:
@@ -334,10 +337,11 @@ not at all; `on_done(ok, failure, files)` runs on the GUI thread. The wx-free pa
    create / rename / delete → refused.
 2. Policy (`refusal`): a closed file outside the project `root` → refused; a
    server-started edit (`origin="server"`) writes on disk only when `root` is trusted.
-   Open tabs (any window, `_open_views`) are edited wherever they are. `needs_confirmation`:
-   a server-started edit of several files, or any `changeAnnotations` entry with
-   `needsConfirmation` → `dialogs.confirm` listing the files.
-3. Freshness (`_stale_views`): user-started requests take `features.snapshot()` (`path_key`
+   Open tabs (any window, `WorkspaceEdits.open_views`) are edited wherever they are. An edit
+   of **several files** goes to the Edit Preview pane (see *Edit preview* below); one file
+   with a `changeAnnotations` entry that has `needsConfirmation` → `dialogs.confirm`;
+   one plain file applies at once.
+3. Freshness (`WorkspaceEdits._stale_views`): user-started requests take `features.snapshot()` (`path_key`
    → `(buffer id, change counter)` of every open file) when they start; server-started ones
    carry the manager's `stamps`. A touched tab that changed since → refused with
    `workspace_edit.STALE` (a status message, not a dialog); a tab opened later must be
@@ -348,6 +352,88 @@ not at all; `on_done(ok, failure, files)` runs on the GUI thread. The wx-free pa
    by one, checks each file's mtime / size against the read, and restores the files already
    written when one fails. Then (still on the same text) the tabs change, one undo group
    each; a tab that changed during the writes puts the files back (`restore_disk_edits`).
+
+### Edit preview
+
+An edit of two or more files is shown before it is applied (`WorkspaceEdits._preview`):
+
+- **Texts.** Open tabs give their `GetText()` with the `(buffer id, change counter)` it
+  belongs to; closed files are read in the executor by `workspace_edit.read_closed_texts`
+  (the checks of `prepare_disk_edits`: a link out of the project, binary, a lossy encoding),
+  which keeps size, mtime and a hash of the bytes (`ClosedText`). `core/edit_preview.py`
+  (`build_previews`, also in the executor) applies the edits with the one shared
+  `workspace_edit.apply_target` and computes the diffs (`core/diffdoc.from_texts`, 3 context
+  lines), the first changed line with `core/intraline` word spans, the counts and a
+  fingerprint of the input text. Edit positions are UTF-8 byte columns, as everywhere in
+  `core`; the word spans are UTF-16 offsets (the page's strings).
+- **Pane.** `ui/lsp/edit_preview.py` `EditPreviewPane` (AUI pane `edit_preview`, bottom,
+  hidden at start; `frame.edit_preview`) hosts a `WebPage` on `data/webview/diff/`
+  (`edit_preview.html` / `.js` / `.css`; `diff.css` is reused, file text only reaches the
+  DOM through `textContent`). The state — checked, expanded, stale notice — is
+  `core/edit_preview_session.PreviewSession` (wx-free): `state_wire()` is the one
+  host-to-page message, `parse_command` validates every page-to-host message
+  (`toggle`, `expand`, `select`, `open`, `apply`, `cancel`, `refresh`; anything else is
+  logged and ignored) and `handle` returns what the host must do. The diff rows of a file
+  are sent only while it is expanded (`to_wire(expanded=…)`).
+- **Apply** (`WorkspaceEdits._apply_preview`) limits the plan to the checked files
+  (`edit_preview.select`) and proves nothing changed: a tab by buffer id + change counter
+  (a file opened since: the fingerprint of its text), a closed file by `closed_unchanged`
+  in the executor: same size **and** same mtime as when read → fresh; a different size →
+  stale; the same size with another mtime → fresh only if the hash of its bytes is the one
+  read for the preview. The tab check runs again right before the write (typing may have
+  gone on during the disk check). The write itself then reads the files once more:
+  `prepare_disk_edits(expected=…)` compares each file's `content_hash` with the digest of
+  the preview and raises `EditRefused(STALE)` on a difference, so the bytes written are
+  exactly the bytes shown. A stale file (at either point) changes nothing:
+  `PreviewSession.mark_stale` names it and the pane offers Refresh (`rerun`: the request
+  again; a server edit is answered not applied). Otherwise the usual `WorkspaceEdits._run`
+  applies it (tabs one undo step each, closed files on disk). Once the checks passed the
+  request is `committed`: a Cancel / replacement / window close after that is ignored by
+  the pane (Apply answers by itself — one answer per request).
+- **Partial apply.** When files were left unchecked, a *user-started* edit simply applies
+  the rest; a *server* edit (`origin="server"`) is answered `applied: false` with
+  `failureReason` "partially applied: the user left out N file(s)" — the checked files are
+  changed, but the server asked for all of it and must not believe it got it.
+- **Project binding.** `_preview` remembers the window's project; a preview built after the
+  project switched is dropped. A request carries its `root` (and `server`):
+  `server_stopped(server, root)` cancels only the preview of that server in that project,
+  and the workspace hooks `parked` / `discarded` (`workspace_left(root)`) cancel only a
+  preview of the workspace that was left. Annotations that ask for confirmation show their
+  labels in the pane header (`notes`).
+- **One preview at a time**; a new one replaces the open one. Every way out answers
+  `on_done`, so a server waiting for `workspace/applyEdit` always gets its reply: Cancel,
+  closing the pane (`EVT_AUI_PANE_CLOSE`), *View: Toggle Edit Preview Pane*, a project
+  switch (workspace hook), the window closing, the server's `ServerStateEvent`
+  crashed / stopped (`server_stopped`). The failure text for a user's "no" is
+  `workspace_edit.DECLINED` (a status message, not an error dialog).
+- **Undo** (`ui/lsp/edit_undo.py`, `core/multi_edit_undo.py`): `_run(on_applied=…)` reports the
+  tabs the edit really changed (counter differs) and the `DiskEdit`s written; `remember`
+  keeps an `AppliedEdit` (record + tab views + the bytes written) on
+  `frame.edit_preview.applied` for edits of 2+ files — only the last — and offers the status
+  action. `undo_last` reads the state now (tabs on the GUI thread, disk hash + stat in the
+  executor), `check_undo` decides (all or nothing), disk files go back through
+  `write_disk_edits` (its stat check + restore of the rest), then the tabs: `Undo()` once
+  each while the counter matches; a tab that changed meanwhile puts the disk back
+  (`restore_disk_edits`). A closed file opened in a tab since is compared by the tab's text
+  (encoded as the file would be written); it is reverted in the tab (`apply_replacements`,
+  one undo step) and the disk is left alone, so it stays modified. The record belongs to the
+  project the edit ran in (`AppliedEdit.project`): `remember` keeps nothing if the window
+  has left it meanwhile, `undo_last` re-checks, and `EditPreviewPane.workspace_left(root)`
+  (project switch hook) drops only the record of its own project; closing the window drops
+  it too. Tabs are held weakly (`AppliedEdit.view`). `undo_last` has an in-flight flag
+  (`AppliedEdit.busy`, cleared on every way out — the posted callbacks are wrapped so one that
+  raises clears it and tells the user, the synchronous setup clears it before re-raising; a
+  run whose future was cancelled stops counting after `BUSY_TIMEOUT_S`): a second call is
+  ignored. The disk writes
+  of both Apply and Undo check `DiskEdit.expected_hash` (the hash of the bytes the file must
+  hold) right before writing, besides mtime / size; `restore_disk_edits` only restores a file
+  that still holds the bytes just written and returns a `RestoreReport`: `changed` (someone
+  else changed it since: left as it is) and `failed` (I/O error) each get their own wording
+  (`RestoreReport.describe`).
+  `_read_closed` takes the stat before reading the bytes.
+- Commands: `edit_preview.apply` / `cancel` / `select_all` / `select_none`,
+  `view.toggle_edit_preview`, `edit.undo_multi_file_edit` (`ui/commands/edit_preview_cmds.py`); context key
+  `edit_preview_focus`. Enter / Esc are handled by the page itself.
 
 ### Start model and the status field
 
@@ -383,7 +469,7 @@ not at all; `on_done(ok, failure, files)` runs on the GUI thread. The wx-free pa
 - Results are dropped when they arrive too late (another tab, a newer request, text changed
   for formatting).
 - A formatter that replaces the whole document is trimmed to the changed middle
-  (`features.trim_replacement`) so carets, folds and markers outside it stay put.
+  (`ui/lsp/edits.trim_replacement`) so carets, folds and markers outside it stay put.
 - GUI tests don't start real servers unless marked `@pytest.mark.lsp` (`tests/ui/conftest.py`
   patches `LspHub.enabled`); `tests/ui/test_lsp_ui.py` has end-to-end tests with basedpyright
   + ruff (also marked `lsp_integration`).

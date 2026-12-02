@@ -33,7 +33,7 @@ or into the project's `.venv`), or point `lsp.servers.<name>.command` at it.
 | Hover | rest the mouse over a name (`lsp.hover_delay_ms`) or **Ctrl+K, Ctrl+I**: type, documentation and any problem there |
 | Go to definition | **F12**; **Ctrl+F12** implementation; *Code* menu: declaration, type definition. Several targets → a list with preview (Esc returns) |
 | Find references | **Shift+F12** — a list of every use, previewed as you move through it |
-| Rename | **F2** — renames everywhere; when it changes more than one file it lists them and asks first; each open tab changes in one undo step, other files of the project are edited on disk (see [edits from the servers](#edits-from-the-servers)) |
+| Rename | **F2** — renames everywhere; when it changes more than one file the [Edit Preview](#edit-preview) shows the changes first; each open tab changes in one undo step, other files of the project are edited on disk (see [edits from the servers](#edits-from-the-servers)) |
 | Format | **Shift+Alt+F** whole file (ruff); *LSP: Format Selection* for the selected lines |
 | Code actions | **Ctrl+.** — quick fixes, organize imports, `noqa` … |
 | Symbols | the Outline pane and `@` in Goto Anything use the server; `#` (**Ctrl+Shift+R**) searches symbols in the whole project |
@@ -227,13 +227,52 @@ all**:
   fallback that loses bytes) is not edited — open it in a tab.
 - **Only inside the project.** A file outside the project folder is edited only when it is
   open in a tab; otherwise the whole edit is refused.
-- **Several files: asked first.** A rename, a code action or a server's own edit that
-  changes more than one file — or that the server marks as needing confirmation — lists
-  the files and asks first (**Apply** / **Cancel**). There is no single undo for all of
-  them yet: **Ctrl+Z** takes back one open tab at a time, and files that were not open are
-  already saved.
+- **Several files: shown first.** A rename, a code action or a server's own edit that
+  changes more than one file opens the [Edit Preview](#edit-preview) pane before anything
+  changes. (An edit of one file applies at once — unless the server marks it as needing
+  confirmation, then a dialog asks.) **Ctrl+Z** takes back one open tab at a time;
+  [Edit: Undo Last Multi-File Edit](#undo-the-whole-edit) takes back the whole edit.
 - **Edits a server starts by itself** (`workspace/applyEdit`) may write files on disk only
   in a [trusted folder](settings.md#trusted-folders).
+
+### Edit Preview
+
+The **Edit Preview** pane (bottom dock like the console, floatable; *View: Toggle Edit
+Preview Pane*) opens by itself when an edit of two or more files arrives. Its title says
+what started it — *Rename `foo` → `bar`*, the code action's title or *Language server
+edit* — and how much it changes (*3 files, 7 changes*). The editor stays usable meanwhile.
+
+- A table of the files: a **check box**, the path (relative to the project) and the **first
+  changed line** as `-` old / `+` new, the changed words highlighted. A file with more
+  changed lines shows *+K more*: click the row to expand the whole diff of that file in
+  place (hunks with 3 lines of context), click again to collapse it. **Double-click** a line
+  to open the file there.
+- Uncheck a file and it is not changed; the pane warns *"A partial rename may leave the
+  code broken"*. **Select all** / **Select none** check or uncheck every file.
+- **Apply** (**Enter**) changes the checked files, **Cancel** (**Esc**) closes the pane
+  without changing anything. Before applying, the editor checks that every file still has
+  the text the preview was made from (open tabs: not typed in; files on disk: not
+  rewritten since). If one changed, **nothing** changes: the pane names the file and offers
+  **Refresh**, which asks the language server again (an edit a server started itself is
+  answered *not applied*).
+- One preview at a time: a new edit replaces the open one (like Cancel). Closing the pane,
+  the window or the project, or a stopped language server also cancels it.
+- Commands: `edit_preview.apply`, `edit_preview.cancel`, `edit_preview.select_all`,
+  `edit_preview.select_none`; the context key `edit_preview_focus` is true while the pane
+  has the keyboard focus.
+
+#### Undo the whole edit
+
+Right after an edit of several files is applied the status bar says *Changed N files —
+click to Undo*; the command **Edit: Undo Last Multi-File Edit** (`edit.undo_multi_file_edit`)
+does the same later. It reverts every file at once — open tabs take their one undo step,
+files that were written on disk get their old content back — but **only if nothing it
+touched changed since**: no typing in an affected tab, no other program rewriting an
+affected file. Otherwise nothing is undone and the status bar names the changed files
+(all or nothing). A file that was closed when the edit ran but is open now is put back in
+its tab as one undo step and stays *modified* — save it to write the old text to disk.
+Only the **last** such edit is remembered; switching the project or closing the window
+forgets it. **Ctrl+Z** in a single tab still works per tab.
 
 ## Files changed outside the editor
 

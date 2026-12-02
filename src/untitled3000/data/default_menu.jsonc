@@ -88,6 +88,7 @@
     { "command": "view.toggle_minimap" },
     { "command": "view.toggle_outline" },
     { "command": "view.toggle_problems" },
+    { "command": "view.toggle_edit_preview" },
     { "command": "view.toggle_preview" },
     { "command": "view.toggle_preview_layout" },
     { "command": "view.toggle_preview_panel" },
