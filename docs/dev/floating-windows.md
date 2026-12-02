@@ -45,8 +45,11 @@ the area / window of any widget in it.
   `active_notebook()` are the active area's; new tabs (`_add_view` without `at`) open
   there. Restored tabs (lazy placeholders, `at=`) stay in the main window's tabs.
 - `MainFrame.add_area(area)` registers a floating window's area: its tabs report to the
-  window (`_wire_notebook`: close / page changed / tab menu / file drop), its host gets the
-  window's `EVT_CHAR_HOOK` (one key resolver for all areas) and `EVT_ACTIVATE`.
+  window (`_wire_notebook`: close / page changed / tab menu / file drop), its host gets a
+  `EVT_CHAR_HOOK` handler (`_on_area_key`: one key map and resolver for all areas) and an
+  `EVT_ACTIVATE` handler. wx passes CHAR_HOOK on to the parent window, so the main window's
+  own handler ignores keys whose window is a floating area's: a key is fed to the key map
+  once, and not at all after `remove_area`.
   Activating a host (or `focus_view` on one of its tabs) calls `focus_area`, which runs the
   same refresh as a tab change (`_on_page_changed`: status, minimap / outline, Problems,
   LSP / git / review `active_changed`, `ActiveViewChanged`); deactivating it resets a pending
@@ -83,8 +86,8 @@ the area / window of any widget in it.
   own `Window`.
 - For the floating window (F4): a new floating status bar starts empty, so it must be
   seeded with the current LSP / git / review texts (`set_*_status` only writes on change);
-  and the CHAR_HOOK routing needs a test with a real key event in a floating window (a key
-  must run its command once: the host's handler and the main window's must not both see it).
+  and the CHAR_HOOK routing needs a test with a key typed into a real floating window's
+  editor (the area tests post synthetic events on the host).
 - Workspace switching (`close_all_silently`, `park_workspace`) still only touches the main
   area: floating windows follow the project in the session step (F5).
 
