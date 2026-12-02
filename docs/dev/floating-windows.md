@@ -207,9 +207,13 @@ preserved. `areas` are the display client rectangles; DPI is not involved (scree
   `WarmWorkspace.floating`, their pages are in `ws.pages`, and `ws.notebooks()` (the main +
   floating tabs) feeds `warm_views`, `unsaved_parked`, `workspace_notebooks` (theme, lazy
   rename / delete, diff tabs). `resume_workspace` adds them back (`areas.add`),
-  `ShowWithoutActivating()` (the main window keeps the focus), and seeds their status bars
-  with the main bar's LSP / git / review texts (`_seed_status_bars`) before the settings
-  catch-up. `discard_workspace` tears down their views with the rest and closes them;
+  `ShowWithoutActivating()`, and seeds their status bars with the main bar's LSP / git /
+  review texts (`_seed_status_bars`) before the settings catch-up. When the project was
+  parked from a floating window (`WarmWorkspace.active_area`), that window becomes the
+  active area again (`workspace.activate_area`: raised only while the editor has the
+  foreground); otherwise the main window stays active. `discard_workspace` tears down the
+  editor tabs the parked notebook and its floating windows still alive hold now (not the
+  page list taken when parking) and closes those windows;
   `close_all_silently` does the same for the shown ones. Closing uses
   `MainFrame.close_floating_window(host, move_tabs_to_main=False)` (F4) on an already empty
   window, else `remove_area` + `Destroy`.

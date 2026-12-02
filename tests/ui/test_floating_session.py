@@ -568,3 +568,101 @@ def test_theme_changes_reach_floating_windows(u3k: Any, floating: Floating) -> N
     u3k.apply_chrome_theme()
     assert area.host.GetBackgroundColour() == u3k.GetBackgroundColour()
     assert area.notebook.colours == u3k.notebook.colours
+
+
+def test_dont_save_drops_the_text_of_parked_floating_tabs(
+    u3k: Any, floating: Floating, tmp_path: Path, answers: Any
+) -> None:
+    """Hot exit off, "Don't Save" on closing: the unsaved text of a parked project's floating
+    tabs (a file and an untitled one) does not come back on the next start."""
+    a, b = _projects(tmp_path, "na", "nb")
+    u3k.app.settings.set_layer("user", parse_settings_object({"session": {"hot_exit": False}}))
+    u3k.workspace.load(a)
+    wait_project(u3k)
+    area = floating.area()
+    _open_in(u3k, area, a / "na.txt").AddText("EDIT ")
+    u3k.focus_area(area)
+    u3k.new_file().AddText("draft")
+    u3k.workspace.switch(b)
+    wait_project(u3k)
+    sessions = u3k.app.sessions.sessions_dir
+    answers.save = "discard"
+    assert u3k.Close()
+    pump(lambda: False, timeout=0.1)
+    [names] = [names for kind, names in answers.calls if kind == "save"]
+    assert "na.txt" in names and any(n.startswith("untitled") for n in names)
+    assert (a / "na.txt").read_bytes() == b"na text\n"
+    session, buffers = SessionStore(sessions).load(a)
+    assert buffers == {}
+    [w] = floating_windows(session)
+    assert [(v.display_name, v.dirty) for v in w.views()] == [("na.txt", False)]
+
+
+def test_resume_seeds_the_status_bars_of_floating_windows(
+    u3k: Any, floating: Floating, tmp_path: Path
+) -> None:
+    from untitled3000.ui.status_bar import SB_LSP
+
+    a, b = _projects(tmp_path, "sa", "sb")
+    u3k.workspace.load(a)
+    wait_project(u3k)
+    area = floating.area()
+    _open_in(u3k, area, a / "sa.txt")
+    u3k.workspace.switch(b)
+    wait_project(u3k)
+    u3k.set_lsp_status("pyright ready")  # while parked: the hidden bar misses it
+    u3k.set_git_status("main")
+    u3k.set_review_status("#12")
+    assert area.status.bar.GetStatusText(SB_LSP) != "pyright ready"
+    u3k._seed_status_bars([area])
+    assert area.status.bar.GetStatusText(SB_LSP) == "pyright ready"
+    assert (area.status.git_text, area.status.review_text) == ("main", "#12")
+
+
+def test_check_missing_drops_a_floating_placeholder_of_a_deleted_file(
+    u3k: Any, floating: Floating, tmp_path: Path
+) -> None:
+    root = _project(tmp_path)
+    area = floating.area()
+    u3k.lazy.add(_state(root / "a.txt"), notebook=area.notebook)
+    u3k.lazy.add(_state(root / "b.txt"), notebook=area.notebook)
+    (root / "b.txt").unlink()
+    u3k.lazy.check_missing()
+    assert pump(lambda: area.notebook.GetPageCount() == 1)
+    assert area.notebook.GetPageText(0) == "a.txt"  # (maybe built meanwhile: it was shown)
+
+
+def test_resume_makes_the_floating_window_active_again(
+    u3k: Any, floating: Floating, tmp_path: Path
+) -> None:
+    a, b = _projects(tmp_path, "ra", "rb")
+    u3k.workspace.load(a)
+    wait_project(u3k)
+    area = floating.area()
+    view = _open_in(u3k, area, a / "ra.txt")
+    assert u3k.areas.active is area
+    u3k.workspace.switch(b)
+    wait_project(u3k)
+    assert u3k.areas.active is u3k.areas.main
+    u3k.workspace.switch(a)
+    wait_project(u3k)
+    assert u3k.areas.active is area and u3k.active_view() is view
+
+
+def test_freeing_a_project_skips_a_floating_window_closed_meanwhile(
+    u3k: Any, floating: Floating, tmp_path: Path
+) -> None:
+    a, b, c = _projects(tmp_path, "da", "db", "dc")
+    u3k.app.settings.set_layer("user", parse_settings_object({"projects": {"keep_warm": 1}}))
+    u3k.workspace.load(a)
+    wait_project(u3k)
+    gone = floating.area()
+    _open_in(u3k, gone, a / "da.txt")
+    u3k.workspace.switch(b)
+    wait_project(u3k)
+    gone.host.Destroy()  # e.g. destroyed with its tabs while parked
+    assert pump(lambda: not gone.host)
+    u3k.workspace.switch(c)  # da is freed: no crash on the dead window's pages
+    wait_project(u3k)
+    assert all(ws.root != a for ws in u3k.workspace.warm.values())
+    assert floating.closed == []  # nothing left to close

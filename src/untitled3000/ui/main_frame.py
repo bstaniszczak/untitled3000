@@ -883,6 +883,7 @@ class MainFrame(wx.Frame):
         # the floating windows go with the project: hidden, out of the window's areas (their
         # handlers stay bound), shown again by resume_workspace
         floating = self.areas.floating()
+        active = self.areas.active
         pages = [*self.areas.main.pages(), *(p for a in floating for p in a.pages())]
         for area in floating:
             self.areas.remove(area)
@@ -901,6 +902,7 @@ class MainFrame(wx.Frame):
         ws = WarmWorkspace(
             self.project_root, pages, 0, sidebar, layout, parked_nb, floating=floating
         )
+        ws.active_area = active if active in floating else None
         self.project_root = None
         return ws
 
@@ -943,6 +945,11 @@ class MainFrame(wx.Frame):
         if ws.layout != self.panes.save():
             self.panes.load(ws.layout)
         self.layout_keeper.baseline()
+        back, ws.active_area = ws.active_area, None
+        if back is not None and back in floating:  # it was parked from a floating window
+            from untitled3000.ui.workspace import activate_area
+
+            activate_area(self, back)
         self.lazy.page_changed()  # parked while its active tab was still a placeholder
         view = self.active_view()
         self._update_title(view)
@@ -985,15 +992,19 @@ class MainFrame(wx.Frame):
         """Free a parked workspace that fell out of the warm set (its session is on disk),
         its floating windows too."""
         self.opener.unwatch_config(ws.root)
-        for page in ws.pages:  # the floating windows' pages included
-            self._teardown_view(page.view)  # its project's servers stop with the last document
-            page.view.SetSavePoint()
+        # the tabs there are now: the parked notebook's and those of its floating windows
+        # still alive (not the page list taken when parking)
+        floating = [a for a in ws.floating if a.alive]
+        for nb in (ws.notebook, *(a.notebook for a in floating)):
+            for page in [nb.GetPage(i) for i in range(nb.GetPageCount())]:
+                if isinstance(page, EditorPage):
+                    self._teardown_view(page.view)  # its servers stop with the last document
+                    page.view.SetSavePoint()
         ws.notebook.Destroy()  # destroys its pages
-        for area in ws.floating:
-            if area.alive:
-                area.notebook.DeleteAllPages()
-                self._close_floating_area(area)
-        ws.floating = []
+        for area in floating:
+            area.notebook.DeleteAllPages()
+            self._close_floating_area(area)
+        ws.floating, ws.active_area = [], None
         if ws.sidebar is not None:
             ws.sidebar.Destroy()
         self.app.prune_indexes()  # its file index and tree watch, unless another window has it

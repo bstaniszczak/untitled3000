@@ -832,6 +832,8 @@ class WarmWorkspace:
     stale_keys: set[str] = field(default_factory=set)
     # its floating editor windows (EditorArea), hidden and detached from the window's areas
     floating: list[Any] = field(default_factory=list)
+    # the floating window that was the active area when parked (None: the main window)
+    active_area: Any = None
 
     def notebooks(self) -> list[Any]:
         """The parked tabs: the main area's and those of its floating windows."""
