@@ -19,6 +19,15 @@ minor versions may still change settings, commands and the plugin API.
   `tab.move_to_main_window`. Floating windows and their tabs (with unsaved text, when hot
   exit is on) come back after a restart, and leave and return with their project.
 
+- **Plugin API 1.5.0: floating windows** (`api.VERSION` `"1.4.0"` -> `"1.5.0"`, additive;
+  plugins for 1.0-1.4 run unchanged). `TabGroup.window` (0 = main window, n = floating
+  window n). `Window.groups()` now also lists the groups of the floating windows (after the
+  main window's, by window id; `TabGroup.index` counts over all of them, so the main
+  window's groups keep their indexes - a plugin that assumed "all groups are in one
+  window" should check `window`), `Window.active_group()` follows the window you work in,
+  and `Window.focus_group(index)` also reaches a group of a floating window (raising it).
+  Directions (`"left"`, `"next"`, ...) move inside the active window.
+
 ### Changed
 - The find panel opens in the window you work in (a floating window's below its tabs).
 - Each window's title shows its own current tab.

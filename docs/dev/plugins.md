@@ -119,7 +119,7 @@ A command listed in the manifest must be **implemented** at activation (with
 `when` win. A command registered at activation but *not* in the manifest becomes a normal
 command of yours (visible only after activation).
 
-## The API (`untitled3000.api`, `VERSION = "1.4.0"`)
+## The API (`untitled3000.api`, `VERSION = "1.5.0"`)
 
 The module docstrings are the reference; the overview. **1.1.0** (editor 0.3.0) added save
 participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environment`
@@ -1274,7 +1274,7 @@ w.focus_group("left")          # Ctrl-W h   (also "right", "up", "down")
 w.focus_group("next")          # Ctrl-W w   (display order, wraps around)
 w.focus_group("previous")      # Ctrl-W p   (the group active before)
 w.focus_group(0)               # by index
-for g in w.groups():           # [TabGroup(index, views, active_view, rect)]
+for g in w.groups():           # [TabGroup(index, views, active_view, rect, window)]
     print(g.index, g.rect, g.active_view)
 ```
 
@@ -1287,6 +1287,14 @@ for g in w.groups():           # [TabGroup(index, views, active_view, rect)]
   groups' real positions: the nearest group on that side; when several are equally near
   (the other side is split into rows), the one level with the caret; no wrap-around. A bad
   direction raises `ValueError`.
+- **Floating windows (API 1.5.0).** `TabGroup.window` is 0 for the main window and n for
+  floating window n. `groups()` lists the main window's groups first (same indexes as
+  before), then those of the floating windows by id; `index` counts over all of them and
+  `rect` is relative to the group's own window (compare only groups with the same
+  `window`). `active_group()` is the active window's active group, `focus_group(index)`
+  reaches a floating window's group (the window is raised), and directions move inside the
+  active window. A plugin that must run on 1.0-1.4 checks `api.VERSION` before reading
+  `window`.
 
 ### Secrets (API 1.2.0)
 

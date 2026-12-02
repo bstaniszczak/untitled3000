@@ -56,7 +56,7 @@ def test_is_trusted_rejects_other_types(tmp_path: Path, bad: Any) -> None:
 
 
 def test_api_declares_trust() -> None:
-    assert api.VERSION == "1.4.0"
+    assert api.VERSION == "1.5.0"
     assert "trust_changed" in api.EVENTS
     assert "is_trusted" in api.PluginContext.__abstractmethods__
 

@@ -83,11 +83,11 @@ the area / window of any widget in it.
   `find.in_files`) move it into the active area's window first (`MainFrame.dock_find_panel`:
   `Reparent` into the floating window's panel below its tabs, or back into the main
   window's centre). A floating window that closes hands it back, closed.
-- Plugin API (open, F6): `Window.groups()` / `active_group()` / `focus_group` still mean
-  the main window's tab groups (`wx_api`), while `View.activate` already finds a tab in any
-  area. To decide for API 1.4: either the floating areas' groups belong to the owner
-  `Window` (one list, `TabGroup.window` telling them apart) or each floating window is its
-  own `Window`.
+- Plugin API 1.5 (F6): the floating areas' groups belong to the owner `Window` - one list
+  (`WxWindow._all_groups`: main area, then floating by window id), `TabGroup.window` tells
+  them apart, `index` is global; `focus_group(int)` raises the floating window and makes its
+  area active, directions work inside the active area. `ui/bridge/diff.py` `active_page`
+  looks at the active area, not only the main notebook.
 - A new floating status bar is seeded with the main bar's LSP / git / review texts
   (`FloatingWindow.seed_status`; `set_*_status` only writes on change). A bar whose area has
   no editor tab clears only the per-tab fields, never those three.

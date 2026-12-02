@@ -555,24 +555,42 @@ class WxWindow(api.Window):
 
     # -- API 1.2: groups
     def groups(self) -> list[api.TabGroup]:
+        return [g for _area, _local, g in self._all_groups()]
+
+    def _areas(self) -> list[Any]:
+        """The areas in display order: the main one, then the floating ones by window id."""
+        areas = self.frame.areas
+        return [areas.main, *sorted(areas.floating(), key=lambda a: a.window_id)]
+
+    def _all_groups(self) -> list[tuple[Any, int, api.TabGroup]]:
+        """``(area, index in its area, TabGroup)`` for every group of every area."""
         from untitled3000.ui.editor.page import EditorPage
 
-        nb = self.frame.notebook
-        out: list[api.TabGroup] = []
-        for i, (gid, pages) in enumerate(zip(nb.group_ids(), nb.groups(), strict=True)):
-            views: list[api.View] = [
-                WxView(p.view, self._rt) for p in pages if isinstance(p, EditorPage)
-            ]
-            shown = nb.group_selection(gid)
-            active = WxView(shown.view, self._rt) if isinstance(shown, EditorPage) else None
-            out.append(api.TabGroup(i, views, active, nb.group_rect(gid)))
+        out: list[tuple[Any, int, api.TabGroup]] = []
+        for area in self._areas():
+            nb = area.notebook
+            for local, (gid, pages) in enumerate(zip(nb.group_ids(), nb.groups(), strict=True)):
+                views: list[api.View] = [
+                    WxView(p.view, self._rt) for p in pages if isinstance(p, EditorPage)
+                ]
+                shown = nb.group_selection(gid)
+                active = WxView(shown.view, self._rt) if isinstance(shown, EditorPage) else None
+                group = api.TabGroup(
+                    len(out), views, active, nb.group_rect(gid), window=area.window_id
+                )
+                out.append((area, local, group))
         return out
 
     def active_group(self) -> int:
-        nb = self.frame.notebook
+        area = self.frame.areas.active
+        nb = area.notebook
         gids = nb.group_ids()
         active = nb.active_group()
-        return gids.index(active) if active in gids else 0
+        local = gids.index(active) if active in gids else 0
+        for area_, i, group in self._all_groups():
+            if area_ is area and i == local:
+                return group.index
+        return 0
 
     def focus_group(self, target: int | api.GroupDirection) -> bool:
         from untitled3000.core.group_nav import DIRECTIONS
@@ -582,7 +600,18 @@ class WxWindow(api.Window):
             raise TypeError(f"target must be a group index or a direction, not {target!r}")
         if isinstance(target, str) and target not in DIRECTIONS:
             raise ValueError(f"unknown direction {target!r} (one of {', '.join(DIRECTIONS)})")
-        return focus_group(self.frame, target)
+        frame = self.frame
+        if isinstance(target, int):
+            groups = self._all_groups()
+            if not 0 <= target < len(groups):
+                return False
+            area, local, _group = groups[target]
+        else:
+            area, local = frame.areas.active, target  # a direction: inside the active area
+        if area.floating:
+            area.host.Raise()
+        frame.focus_area(area)  # before the selection: commands then act there
+        return focus_group(frame, local, area.notebook)
 
     # -- API 1.3: file dialogs
     def save_file_dialog(

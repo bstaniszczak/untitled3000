@@ -418,9 +418,7 @@ class DiffController:
 
     # -- UI -----------------------------------------------------------------------------------
     def active_page(self) -> DiffPage | None:
-        nb = self.frame.notebook
-        idx = nb.GetSelection()
-        page = nb.GetPage(idx) if idx >= 0 else None
+        page = self.frame.areas.active.active_page()  # the window you work in, not only main
         if isinstance(page, DiffPage) and page.session.state == "pending":
             return page
         return None
