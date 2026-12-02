@@ -19,7 +19,7 @@ import wx
 import wx.aui as aui
 import wx.stc as stc
 
-from untitled3000.core import jsonc, textops
+from untitled3000.core import textops
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.buffer import Buffer
 from untitled3000.core.commands import CommandContext, CommandNotFound
@@ -34,7 +34,6 @@ from untitled3000.core.events import (
 from untitled3000.core.keymap import Keymap, KeyResolver, format_keys, shortcut
 from untitled3000.core.paths import display_name, normalize_path, path_key
 from untitled3000.core.pending_opens import MergedOpen, OpenRequest, PendingOpens, merge
-from untitled3000.core.plugin_manifest import order_menus
 from untitled3000.core.project import window_title
 from untitled3000.core.reload import (
     COARSE_MTIME_NS,
@@ -71,6 +70,7 @@ from untitled3000.ui.find_panel import FindPanel
 from untitled3000.ui.fonts import mono_face
 from untitled3000.ui.keys import key_from_event
 from untitled3000.ui.lazy_tabs import LazyTabs, TabPlaceholder
+from untitled3000.ui.menus import SHORTCUT_GUARD, MenuController  # noqa: F401
 from untitled3000.ui.palette import QuickPanel
 from untitled3000.ui.status_bar import (  # noqa: F401  (re-exported: tests, plugins' status fields)
     POLITE_WAIT_S,
@@ -98,10 +98,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-# Appended to the shortcut text of menu labels so wx never parses it as an accelerator
-# (keys go through our keymap). A zero-width space: U+2060 (word joiner) was drawn as a
-# visible "·" in the owner-drawn dark-mode menus on Windows.
-SHORTCUT_GUARD = chr(0x200B)
 DIRTY_MARK = " " + chr(0x25CF)  # " ●"
 
 
@@ -144,7 +140,6 @@ class MainFrame(wx.Frame):
         self.palette: Any = None
         self.closed_paths: list[Path] = []
         self._loading = PendingOpens()  # path key -> open requests while it is read
-        self._menu_ids: dict[int, str] = {}
         self._closing = False
         self._save_runs: dict[int, SaveRun] = {}  # buffer id -> save participants running
         self._writes: dict[int, _WriteSlot] = {}  # buffer id -> its background write
@@ -270,13 +265,12 @@ class MainFrame(wx.Frame):
         self.status_ctl = StatusBarController(self)  # ui/status_bar.py
         self.status = self.status_ctl.bar
 
+        self.menus = MenuController(self)  # ui/menus.py
         self.build_menu()
         self.apply_chrome_theme()
 
         self.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
         self.Bind(wx.EVT_CLOSE, self._on_close)
-        self.Bind(wx.EVT_MENU, self._on_menu)
-        self.Bind(wx.EVT_MENU_OPEN, self._on_menu_open)
         self.Bind(wx.EVT_ACTIVATE, self._on_activate)
         self.SetDropTarget(_FileDrop(self))
 
@@ -405,77 +399,9 @@ class MainFrame(wx.Frame):
         else:
             evt.Skip()
 
-    # == menus =================================================================================
+    # == menus (ui/menus.py) ==================================================================
     def build_menu(self) -> None:
-        try:
-            spec = jsonc.load(self.app.data_dir / "default_menu.jsonc")
-        except (OSError, ValueError) as e:
-            self.show_error(f"Menu error: {e}")
-            return
-        spec = self.ext.extend_menu(spec)  # menu entries of the subsystems
-        plugins = getattr(self.app, "plugins", None)
-        if plugins is not None:
-            spec = plugins.extend_menu(spec)  # menu entries from plugin manifests
-        spec = order_menus(spec)  # … always before Preferences and Help
-        bar = wx.MenuBar()
-        self._menu_ids.clear()
-        with wx.LogNull():  # shortcut text is deliberately unparseable (no accelerators)
-            for top in spec:
-                if self.ext.menu_hidden(str(top.get("caption", ""))):
-                    continue  # e.g. Claude while claude.enabled hides the integration
-                menu = wx.Menu()
-                for item in top.get("children", []):
-                    if item == "-":
-                        menu.AppendSeparator()
-                        continue
-                    self._append_menu_item(menu, item)
-                bar.Append(menu, top["caption"])
-        old = self.GetMenuBar()
-        self.SetMenuBar(bar)
-        if old is not None:
-            old.Destroy()
-
-    def _append_menu_item(self, menu: wx.Menu, item: dict[str, Any]) -> None:
-        cid = item["command"]
-        args = item.get("args", {})
-        info = self.app.registry.get(cid)
-        if info is None:
-            log.warning("menu references unknown command %s", cid)
-            return
-        label = item.get("caption") or info.short_title or cid
-        keys = self.app.keymap.keys_for(cid, args)
-        if keys:
-            # Trailing word joiner makes the *key* unrecognisable, so wx drops the whole
-            # accelerator. (A joiner before a modifier is worse: wx ignores just the modifier
-            # and registers the bare key — typing "x" would trigger Cut.)
-            label = f"{label}\t{format_keys(keys)}{SHORTCUT_GUARD}"
-        wid = wx.NewIdRef()
-        kind = wx.ITEM_CHECK if info.is_checked is not None else wx.ITEM_NORMAL
-        menu.Append(wid, label, info.description or "", kind)
-        self._menu_ids[int(wid)] = cid
-
-    def _on_menu(self, evt: wx.CommandEvent) -> None:
-        cid = self._menu_ids.get(evt.GetId())
-        if cid is None:
-            evt.Skip()
-            return
-        post_alive(self.app.dispatcher, self, self.run_command, cid, None, "menu")
-
-    def _on_menu_open(self, evt: wx.MenuEvent) -> None:
-        menu = evt.GetMenu()
-        if menu is None:
-            return
-        ctx = self.command_context("menu")
-        for item in menu.GetMenuItems():
-            cid = self._menu_ids.get(item.GetId())
-            if cid is None:
-                continue
-            info = self.app.registry.get(cid)
-            if info is None:
-                continue
-            item.Enable(self.app.registry.is_available(info, ctx))
-            if item.IsCheckable():
-                item.Check(self.app.registry.is_checked(cid, ctx))
+        self.menus.build()
 
     # == views =================================================================================
     def pages(self) -> list[EditorPage]:

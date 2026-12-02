@@ -2098,7 +2098,7 @@ untitled3000-plugins/
   `plugins.json`, discovers the built-in and user plugins, registers *stub* commands
   (`CommandInfo` with `owner="plugin:<name>"`), the keymap layer `plugins` and the settings
   layer `plugins` (`default → plugins → user → …`), menu entries (`extend_menu` →
-  `core/plugin_manifest.merge_menu`, used by `MainFrame.build_menu`; the window's
+  `core/plugin_manifest.merge_menu`, used by `MenuController.build` (`ui/menus.py`, `MainFrame.build_menu`); the window's
   subsystems contribute menu entries the same way — [extension points](extensions.md)). `on_startup` plugins and the background update check run after
   the first idle.
 - Install safety (`services/plugin_manager.py`): `default_fetch` downloads `https://`
