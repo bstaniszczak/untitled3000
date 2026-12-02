@@ -40,7 +40,7 @@ class EditorArea:
     def __init__(
         self,
         frame: MainFrame,
-        host: wx.TopLevelWindow,
+        host: wx.Frame,
         notebook: EditorTabs | Callable[[], EditorTabs],
         *,
         window_id: int = MAIN,
@@ -68,6 +68,11 @@ class EditorArea:
     def status(self) -> StatusBarController:
         """The status bar of the host (the main window's when the host has none)."""
         return self._status if self._status is not None else self.frame.status_ctl
+
+    @status.setter
+    def status(self, controller: StatusBarController) -> None:
+        """The host's own bar: ``StatusBarController(frame, area)`` needs the area first."""
+        self._status = controller
 
     @property
     def alive(self) -> bool:

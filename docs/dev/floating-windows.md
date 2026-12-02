@@ -53,6 +53,13 @@ the area / window of any widget in it.
   chord and hides the call tips. `remove_area` makes the area focused before it active
   again. `is_active()` is true when any of the window's hosts is the active window
   (`app.active_window`, the git / review pollers).
+- Status bars: a floating window gets its own (`area.status = StatusBarController(frame,
+  area)`, created in the host, built-in fields only; the subsystems' fields stay in the main
+  window). Each bar's per-tab fields show the current tab of **its** area; messages
+  (`set_status_message`, `set_status_action`, `show_error`, the chord prompt) go to the active
+  area's bar; the LSP / git / review fields go to every bar (`status_bars()`). Results about
+  one tab (a save, a reload) go to the bar of the window showing it
+  (`DocumentController.tell`, see [document-owner](document-owner.md)).
 - The command context and the context keys come from the active area; the context key
   `floating_window` is true when it is a floating window's.
 - Workspace switching (`close_all_silently`, `park_workspace`) still only touches the main

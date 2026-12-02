@@ -13,6 +13,7 @@ import wx
 from tests.ui.conftest import pump, show
 from untitled3000.ui.editor.move import move_view
 from untitled3000.ui.editor_area import EditorArea, area_of
+from untitled3000.ui.status_bar import SB_GIT, SB_MESSAGE, SB_POSITION, StatusBarController
 from untitled3000.ui.tabs import EditorTabs
 
 
@@ -21,6 +22,7 @@ def floating(frame: Any) -> EditorArea:
     host = wx.Frame(frame, title="floating", size=(600, 400))
     nb = EditorTabs(host, frame.app.dispatcher)
     area = EditorArea(frame, host, nb, window_id=len(frame.areas.all()))
+    area.status = StatusBarController(frame, area)  # its own status bar
     frame.add_area(area)
     show(host)
     return area
@@ -145,3 +147,29 @@ def test_the_active_area_drives_the_context_and_the_active_editor(u3k: Any) -> N
         assert u3k.areas.active is u3k.areas.main and seen[-1] == main_view.buffer.id
     finally:
         sub.dispose()
+
+
+def test_each_area_has_its_status_bar(u3k: Any) -> None:
+    main_view = u3k.new_file()
+    main_view.AddText("ab")
+    assert pump(lambda: u3k.status.GetStatusText(SB_POSITION) == "Line 1, Column 3")
+    area = floating(u3k)
+    u3k.focus_area(area)
+    view = u3k.new_file()
+    bar, main_bar = area.status.bar, u3k.status
+    assert area.status is not u3k.status_ctl and len(u3k.status_bars()) == 2
+    assert bar.GetStatusText(SB_POSITION) == "Line 1, Column 1"  # its own current tab
+    assert pump(lambda: main_bar.GetStatusText(SB_POSITION) == "Line 1, Column 3")
+    u3k.set_status_message("hello")  # messages: where the user works
+    assert bar.GetStatusText(SB_MESSAGE) == "hello"
+    assert main_bar.GetStatusText(SB_MESSAGE) != "hello"
+    u3k.set_git_status("main")  # the branch: every bar
+    assert bar.GetStatusText(SB_GIT) == main_bar.GetStatusText(SB_GIT) == "main"
+    view.AddText("xyz")
+    assert pump(lambda: bar.GetStatusText(SB_POSITION) == "Line 1, Column 4")
+    assert main_bar.GetStatusText(SB_POSITION) == "Line 1, Column 3"
+    u3k.focus_area(u3k.areas.main)
+    u3k.set_status_message("back")
+    assert main_bar.GetStatusText(SB_MESSAGE) == "back" and bar.GetStatusText(SB_MESSAGE) == "hello"
+    view.SetSavePoint()
+    main_view.SetSavePoint()

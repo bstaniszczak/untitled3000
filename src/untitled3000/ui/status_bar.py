@@ -1,9 +1,12 @@
 """The status bar of a window: field layout, per-tab fields, messages, clicks.
 
-One :class:`StatusBarController` per window (``MainFrame.status_ctl``); the wx bar itself stays
-``window.status``. The controller only needs the window it belongs to, so every window that
-has an editor area can own one. ``MainFrame`` keeps thin delegating methods for the public
-names (``set_status_message`` …) that subsystems, plugins and tests use.
+One :class:`StatusBarController` per editor window: the main window's
+(``MainFrame.status_ctl``; the wx bar itself stays ``window.status``) and one per floating
+window (``StatusBarController(window, area)``: its bar is created in the area's host, without
+the subsystems' fields). The per-tab fields show the current tab of the controller's own
+area. ``MainFrame`` keeps thin delegating methods for the public names
+(``set_status_message`` …) that subsystems, plugins and tests use: messages go to the bar of
+the active area, the LSP / git / review fields to every bar.
 """
 
 from __future__ import annotations
@@ -20,6 +23,8 @@ from untitled3000.core.status_layout import fit_bar
 from untitled3000.ui.deferred import post_alive
 
 if TYPE_CHECKING:
+    from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.editor_area import EditorArea
     from untitled3000.ui.main_frame import MainFrame
 
 log = logging.getLogger(__name__)
@@ -51,10 +56,12 @@ def _syntax_name(syntax_id: str) -> str:
 
 
 class StatusBarController:
-    """Creates the window's status bar and owns everything shown in it."""
+    """Creates the window's status bar and owns everything shown in it. ``area``: a
+    floating window's editor area (the bar goes into its host); None: the main window's."""
 
-    def __init__(self, window: MainFrame) -> None:
+    def __init__(self, window: MainFrame, area: EditorArea | None = None) -> None:
         self.window = window
+        self.area = area
         self.timer: Cancellable | None = None
         self.set_at = 0.0  # time.monotonic() of the last status message
         self.action: tuple[str, Callable[[], object]] | None = None  # clickable message
@@ -63,14 +70,29 @@ class StatusBarController:
         self.widths: list[int] = []
         self.fitted: list[int] = []  # what SetStatusWidths got
         self.refit_pending = False
-        self.bar = window.CreateStatusBar(window.ext.status.count())
-        window.ext.status.attach(
-            self.bar,
-            relayout=self.apply_widths,
-            run_command=lambda cid: window.run_command(cid, None, "menu"),
-        )
+        if area is None:
+            self.bar = window.CreateStatusBar(window.ext.status.count())
+            window.ext.status.attach(
+                self.bar,
+                relayout=self.apply_widths,
+                run_command=lambda cid: window.run_command(cid, None, "menu"),
+            )
+        else:  # a floating window: the built-in fields only (the subsystems' stay in main)
+            self.bar = area.host.CreateStatusBar(len(STATUS_FIELDS))
         self.bar.Bind(wx.EVT_LEFT_UP, self.on_click)
         self.bar.Bind(wx.EVT_SIZE, self.on_size)
+
+    @property
+    def alive(self) -> bool:
+        """The window (and the floating host) can still show messages."""
+        if self.window.closing or not self.window:
+            return False
+        return self.area is None or self.area.alive
+
+    def view(self) -> EditorView | None:
+        """The current tab of this bar's area."""
+        area = self.area if self.area is not None else self.window.areas.main
+        return area.active_view()
 
     def close(self) -> None:
         """The window is closing: the pending message timer must not fire."""
@@ -107,7 +129,8 @@ class StatusBarController:
         if self.review_text and text:
             need = self.bar.GetTextExtent(text)[0] + 24
             widths[SB_GIT] = max(STATUS_FIELDS[SB_GIT], min(need, 520))
-        widths += self.window.ext.status.widths()  # the subsystems' fields
+        if self.area is None:
+            widths += self.window.ext.status.widths()  # the subsystems' fields
         self.widths = widths  # as asked for; the bar may get them narrower
         self.fit_widths()
 
@@ -132,7 +155,7 @@ class StatusBarController:
 
     def _refit_widths(self) -> None:
         self.refit_pending = False
-        if self.window:  # the window may be gone
+        if self.alive:  # the window may be gone
             self.fit_widths(follow_up=False)  # one follow-up, never a chain
 
     def on_size(self, evt: wx.SizeEvent) -> None:
@@ -142,9 +165,9 @@ class StatusBarController:
     def update(self) -> None:
         """The per-tab fields: position, selection, indentation, encoding, EOL, syntax."""
         window = self.window
-        if window.closing or window.IsBeingDeleted():
+        if window.closing or window.IsBeingDeleted() or not self.alive:
             return  # AUI fires page-changed while tearing down; the status bar is gone
-        view = window.active_view()
+        view = self.view()
         if view is None:
             for i in range(1, len(STATUS_FIELDS)):  # the subsystems' fields are not per tab
                 self.bar.SetStatusText("", i)
@@ -210,7 +233,7 @@ class StatusBarController:
         self, message: str, action: Callable[[], object], timeout: float, tries: int
     ) -> None:
         def again() -> None:
-            if not self.window:
+            if not self.alive:
                 return
             if self._fresh() and tries > 1:
                 self._defer_polite(message, action, timeout, tries - 1)
@@ -221,7 +244,7 @@ class StatusBarController:
         self.window.app.dispatcher.call_later(POLITE_WAIT_S, again)
 
     def set_message(self, message: str, timeout: float = 4.0) -> None:
-        if self.window.closing or not self.window:
+        if not self.alive:
             # a late answer (a review submitted, a request finished) after the window began
             # closing: its status bar may already be gone (GTK crashed on it)
             return
@@ -236,12 +259,12 @@ class StatusBarController:
             )
 
     def _clear(self, message: str) -> None:
-        if self.window and self.bar.GetStatusText(SB_MESSAGE) == message:
+        if self.alive and self.bar.GetStatusText(SB_MESSAGE) == message:
             self.bar.SetStatusText("", SB_MESSAGE)
 
     def show_error(self, message: str) -> None:
         log.error(message)
-        if self.window:
+        if self.alive:
             self.set_message(f"⚠ {message}", timeout=10)
             wx.Bell()
 
@@ -281,7 +304,7 @@ class StatusBarController:
             bar.PopupMenu(menu, pos)
             menu.Destroy()
             return
-        if window.ext.status.click(pos):  # the subsystems' fields (board, debug session …)
+        if self.area is None and window.ext.status.click(pos):  # the subsystems' fields
             return
         for field in (SB_ENCODING, SB_EOL, SB_SYNTAX, SB_INDENT):
             # wxPython returns a Rect here (not the C++ (bool, rect) pair)
@@ -289,8 +312,10 @@ class StatusBarController:
                 break
         else:
             return
-        if window.active_view() is None:
+        if self.view() is None:
             return
+        if self.area is not None:  # the click activates the window: the commands act there
+            window.focus_area(self.area)
         if field == SB_ENCODING:
             menu = wx.Menu()
             for label, cmd in (

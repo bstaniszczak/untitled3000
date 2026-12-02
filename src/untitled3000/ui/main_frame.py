@@ -250,6 +250,8 @@ class MainFrame(wx.Frame):
 
     def remove_area(self, area: EditorArea) -> None:
         """A floating window closes (its tabs were moved or closed first)."""
+        if area.status is not self.status_ctl:
+            area.status.close()  # its pending message timer
         if self.areas.remove(area) and not self._closing:
             self._on_page_changed()  # the area focused before it is active again
 
@@ -947,16 +949,27 @@ class MainFrame(wx.Frame):
 
             reconfigured(view)  # plugins' margin markers / regions / notes (API 1.3.0)
 
+    def status_bars(self) -> list[StatusBarController]:
+        """The status bars of this window and of its floating windows (each once)."""
+        out: list[StatusBarController] = []
+        for area in self.areas.all():
+            if all(area.status is not s for s in out):
+                out.append(area.status)
+        return out
+
     def set_lsp_status(self, text: str) -> None:
-        self.status_ctl.set_lsp(text)
+        for bar in self.status_bars():
+            bar.set_lsp(text)
 
     def set_git_status(self, text: str) -> None:
-        """Branch field of the status bar (click → switch branch)."""
-        self.status_ctl.set_git(text)
+        """Branch field of the status bars (click → switch branch)."""
+        for bar in self.status_bars():
+            bar.set_git(text)
 
     def set_review_status(self, text: str) -> None:
         """The current branch's pull / merge request, after the branch in the git field."""
-        self.status_ctl.set_review(text)
+        for bar in self.status_bars():
+            bar.set_review(text)
 
     def _apply_status_widths(self, git_text: str | None = None) -> None:
         self.status_ctl.apply_widths(git_text)
@@ -1197,6 +1210,9 @@ class MainFrame(wx.Frame):
         self._update_title(view)
         self._update_status()
         self.app.watcher.set_active(view.buffer.path if view else None)
+        for bar in self.status_bars():  # a floating window's tab may have changed too
+            if bar is not self.areas.active.status:
+                bar.update()
         # minimap + outline follow one dispatcher turn later (coalesced): the tab is usable
         # first — their first build costs ~100 ms (startup: the restored active tab)
         self.app.dispatcher.post_latest(("follow-tab", id(self)), self._panes_follow_tab)
@@ -1215,7 +1231,8 @@ class MainFrame(wx.Frame):
     # -- external changes (file watcher) -----------------------------------------------------
 
     def _update_status(self) -> None:
-        self.status_ctl.update()
+        """The per-tab fields of the active area's status bar (the caret moved, …)."""
+        self.areas.active.status.update()
 
     def set_status_action(
         self,
@@ -1225,14 +1242,16 @@ class MainFrame(wx.Frame):
         *,
         polite: bool = False,
     ) -> None:
-        """A status message that runs ``action`` when clicked (ui/status_bar.py)."""
-        self.status_ctl.set_action(message, action, timeout, polite=polite)
+        """A status message that runs ``action`` when clicked (ui/status_bar.py), in the
+        active area's status bar."""
+        self.areas.active.status.set_action(message, action, timeout, polite=polite)
 
     def set_status_message(self, message: str, timeout: float = 4.0) -> None:
-        self.status_ctl.set_message(message, timeout)
+        """A message in the status bar of the active area (the window the user works in)."""
+        self.areas.active.status.set_message(message, timeout)
 
     def show_error(self, message: str) -> None:
-        self.status_ctl.show_error(message)
+        self.areas.active.status.show_error(message)
 
     # == theme / settings ======================================================================
     def _style_notebook(self, nb: EditorTabs) -> None:
