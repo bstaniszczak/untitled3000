@@ -337,6 +337,17 @@ class LspHub:
             views.append(view)
         proj.docs[key] = view
 
+    def doc_moved(self, proj: ProjectLsp, uri: str, old: EditorView, new: EditorView) -> None:
+        """``old`` was replaced by ``new``, a view of the same document (a tab moved to
+        another window): the document stays open on the servers."""
+        key = uri_key(uri)
+        views = [new if v is old else v for v in proj.views.get(key, [])]
+        if not any(v is new for v in views):
+            views.append(new)
+        proj.views[key] = views
+        if proj.docs.get(key) is old or key not in proj.docs:
+            proj.docs[key] = new
+
     def doc_closed(self, proj: ProjectLsp, uri: str, view: EditorView | None = None) -> None:
         """``view`` no longer shows ``uri``: the document closes on the servers when no
         other view shows it, the servers stop with the project's last document."""

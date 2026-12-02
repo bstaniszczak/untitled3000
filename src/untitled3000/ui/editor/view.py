@@ -141,7 +141,6 @@ class EditorView(stc.StyledTextCtrl):
         # a character about to be typed (EVT_CHAR, no key binding took the key): True = the
         # plugins consumed it, nothing is inserted (Plugin API on_text_input)
         self.on_text_input: Callable[[EditorView, str], bool] | None = None
-        self.lsp_doc: Any = None  # ui.lsp.bridge.ViewDoc while a language server has it open
         self.extra_marks = False  # an extra store's diagnostics painted (settings problems)
         self._dwell_owners: dict[str, int] = {}  # see acquire_dwell
         self.hover_bound = False  # mouse dwell → hover (a language server or plugin providers)
@@ -218,6 +217,15 @@ class EditorView(stc.StyledTextCtrl):
         """Increments on every text modification of the document (save snapshots, the
         language servers' stamps, caches); shared by every view of the document."""
         return self.owner.change_counter
+
+    @property
+    def lsp_doc(self) -> Any:
+        """``ui.lsp.bridge.ViewDoc`` while a language server has the document open."""
+        return self.owner.lsp_doc
+
+    @lsp_doc.setter
+    def lsp_doc(self, doc: Any) -> None:
+        self.owner.lsp_doc = doc
 
     # -- configuration ----------------------------------------------------------------------
     def configure(self, settings: Settings, theme: Theme) -> None:
