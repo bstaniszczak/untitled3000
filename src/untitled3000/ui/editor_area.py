@@ -140,12 +140,11 @@ class EditorAreas:
         area.host.editor_area = area  # type: ignore[attr-defined]  (see area_of)
 
     def remove(self, area: EditorArea) -> bool:
-        """A floating area goes away. True when it was the active one."""
-        was_active = self.active is area
+        """A floating area goes away. True when it was the active one (the most recently
+        focused, also while its host is being deleted)."""
         if area in self._floating:
             self._floating.remove(area)
-        self._order.remove(area)
-        return was_active
+        return self._order.remove(area)
 
     def focus(self, area: EditorArea) -> bool:
         """``area`` got the focus. True when the active area changed."""

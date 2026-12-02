@@ -217,3 +217,15 @@ def test_switching_the_active_area_updates_the_bridges(u3k: Any) -> None:
     calls.clear()
     u3k.focus_area(area)  # already active: nothing to do
     assert calls == []
+
+
+def test_removing_an_active_area_whose_window_is_closing_refreshes(u3k: Any) -> None:
+    u3k.new_file()
+    area = floating(u3k)
+    u3k.focus_area(area)
+    calls: list[str] = []
+    u3k.lsp.active_changed = lambda: calls.append("lsp")
+    area.host.Destroy()  # being deleted: no longer "alive", still the last focused
+    u3k.remove_area(area)
+    assert calls == ["lsp"]  # the main area's tab is the active editor again
+    assert u3k.areas.active is u3k.areas.main
