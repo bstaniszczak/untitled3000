@@ -114,7 +114,8 @@ placeholder — it is never watched, never dirty). Code that needs *every* tab a
 `frame.lazy`: `capture()` (a placeholder writes its `ViewState` + text back unchanged — a tab
 is never lost), Goto Anything's open files (`lazy.paths()`), file tree rename / delete
 (`lazy.remap`, `lazy.drop_under`, shown and parked notebooks), tab closing (`lazy.close`:
-remembered for *Reopen Closed Tab*), `__main__.ensure_a_tab` (counts notebook pages).
+remembered for *Reopen Closed Tab*), `__main__.ensure_a_tab` (counts the pages of every
+editor area: tabs restored only in floating windows mean no untitled tab is added).
 Parking keeps placeholders in the parked notebook; a read finishing for a parked
 placeholder is ignored (it loads when shown).
 
