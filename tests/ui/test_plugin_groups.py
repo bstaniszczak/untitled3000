@@ -54,7 +54,11 @@ class FakeTabs:
 
 def window() -> tuple[WxWindow, FakeTabs]:
     nb = FakeTabs()
-    frame = SimpleNamespace(notebook=nb, active_view=lambda: None)
+    area = SimpleNamespace(notebook=nb, window_id=0, floating=False)
+    areas = SimpleNamespace(main=area, floating=lambda: [], active=area)
+    frame = SimpleNamespace(
+        notebook=nb, active_view=lambda: None, areas=areas, focus_area=lambda a: None
+    )
     record = SimpleNamespace(name="vim", manifest=SimpleNamespace(version="1.0.0"))
     rt = PluginRuntime(SimpleNamespace(app=SimpleNamespace(windows=[])), record)  # type: ignore[arg-type]
     return WxWindow(frame, rt), nb  # type: ignore[arg-type]

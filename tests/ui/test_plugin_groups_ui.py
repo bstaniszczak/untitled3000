@@ -137,3 +137,25 @@ def test_view_activate_an_opened_file(u3k: Any, tmp_path: Any) -> None:
     assert shown == got[0] and shown is not None and shown.path == f
     assert untitled.activate(focus=False)
     assert w.active_view() == untitled
+
+
+def test_groups_over_floating_windows(u3k: Any) -> None:
+    """Plugin API 1.5: a floating window's groups are in ``groups()`` with ``window`` set."""
+    frame = u3k
+    w = _window(frame)
+    main = w.new_file("m", title="M")
+    moved = w.new_file("f", title="F")
+    assert frame.run_command("tab.move_to_new_window")  # acts on the active tab: ``moved``
+    pump(lambda: False, timeout=0.1)
+    area = frame.areas.floating()[0]
+    groups = w.groups()
+    assert [g.window for g in groups] == [0, area.window_id]
+    assert [g.index for g in groups] == [0, 1]
+    assert groups[0].views == [main] and groups[1].views == [moved]
+    assert w.active_group() == 1 and w.active_view() == moved
+    assert w.focus_group(0)
+    assert w.active_group() == 0 and w.active_view() == main
+    assert w.focus_group(1)
+    assert w.active_group() == 1 and w.active_view() == moved
+    assert not w.focus_group(2)
+    assert not w.focus_group("left")  # directions stay inside the floating window

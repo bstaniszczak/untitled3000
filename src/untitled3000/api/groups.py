@@ -34,9 +34,12 @@ class TabGroup:
       loading).
     * ``rect``: ``(x, y, width, height)`` of the group (its tab bar included) in pixels,
       relative to the editor area's top left corner — the same for every group, so compare
-      them to see which is left of / above which."""
+      them to see which is left of / above which. Compare only groups of the same ``window``.
+    * ``window`` (API 1.5.0): the editor window the group is in: 0 = the main window, n = the
+      floating window with id n. Its ``rect`` is relative to that window's editor area."""
 
     index: int
     views: list[View]
     active_view: View | None
     rect: tuple[int, int, int, int]
+    window: int = 0
