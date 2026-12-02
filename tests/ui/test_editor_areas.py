@@ -173,3 +173,21 @@ def test_each_area_has_its_status_bar(u3k: Any) -> None:
     assert main_bar.GetStatusText(SB_MESSAGE) == "back" and bar.GetStatusText(SB_MESSAGE) == "hello"
     view.SetSavePoint()
     main_view.SetSavePoint()
+
+
+def test_dialogs_quick_panel_and_completion_open_over_the_active_area(u3k: Any) -> None:
+    from untitled3000.ui import dialogs
+
+    main_view = u3k.new_file()
+    area = floating(u3k)
+    assert u3k.dialog_parent() is u3k and dialogs.owner(u3k) is u3k
+    u3k.focus_area(area)
+    view = u3k.new_file()
+    assert u3k.dialog_parent() is area.host and dialogs.owner(u3k) is area.host
+    assert dialogs.owner(None) is None
+    assert u3k.quick_panel().anchor is area.host
+    features = u3k.lsp.features
+    assert features.popup(view).GetParent() is area.host  # never behind the floating window
+    assert features.popup(main_view).GetParent() is u3k
+    u3k.focus_area(u3k.areas.main)
+    assert u3k.quick_panel().anchor is u3k

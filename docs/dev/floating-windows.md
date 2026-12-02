@@ -60,6 +60,13 @@ the area / window of any widget in it.
   area's bar; the LSP / git / review fields go to every bar (`status_bars()`). Results about
   one tab (a save, a reload) go to the bar of the window showing it
   (`DocumentController.tell`, see [document-owner](document-owner.md)).
+- Dialogs and pop-ups open over the window the user works in: `MainFrame.dialog_parent()` is
+  the active area's host; `ui/dialogs` maps a `MainFrame` parent through it (`owner`), the
+  quick panel is placed over it (`QuickPanel.anchor`), and the completion list is owned by
+  the window showing the edited tab (`LspFeatures.popup(view)`, re-created when that window
+  changes; a list owned by the main window would open behind a floating one). Dialogs
+  created directly with `wx.*Dialog(frame, …)` outside `ui/dialogs` still open over the main
+  window.
 - The command context and the context keys come from the active area; the context key
   `floating_window` is true when it is a floating window's.
 - Workspace switching (`close_all_silently`, `park_workspace`) still only touches the main

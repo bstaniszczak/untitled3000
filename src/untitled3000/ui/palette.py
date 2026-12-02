@@ -130,6 +130,7 @@ class QuickPanel(wx.Frame):
         self.two_line = False  # some item has a detail line
         self._on_select: Callable[[QuickItem], None] | None = None
         self._restore_focus: wx.Window | None = None
+        self.anchor: wx.Window | None = None  # placed over it (default: the parent)
 
         self.font = wx.Font(wx.FontInfo(10).FaceName(ui_face()))
         self.bold_font = wx.Font(wx.FontInfo(10).FaceName(ui_face()).Bold())
@@ -218,7 +219,8 @@ class QuickPanel(wx.Frame):
 
     # -- internals --------------------------------------------------------------------------
     def _place(self) -> None:
-        parent = self.GetParent()
+        anchor = self.anchor
+        parent = anchor if anchor else self.GetParent()
         client = parent.GetClientRect()
         origin = parent.ClientToScreen(client.GetTopLeft())
         width = min(680, max(360, int(client.width * 0.55)))

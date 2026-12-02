@@ -21,12 +21,20 @@ type DeletedAnswer = Literal["save_as", "close", "keep"]
 type LossyAnswer = Literal["save", "reopen", "cancel"]
 
 
+def owner(parent: wx.Window | None) -> wx.Window | None:
+    """The window a dialog belongs to. For an editor window that is the one the user works
+    in: a floating window when its editor area is the active one (``dialog_parent``)."""
+    pick = getattr(parent, "dialog_parent", None)
+    chosen = pick() if callable(pick) else parent
+    return chosen if isinstance(chosen, wx.Window) else parent
+
+
 def ask_save_changes(
     parent: wx.Window | None, names: list[str], *, verb: str = "Save changes to"
 ) -> SaveAnswer:
     """One batched Save / Don't Save / Cancel question for modified files."""
     dlg = wx.MessageDialog(
-        parent, save_prompt(names, verb=verb), TITLE, wx.YES_NO | wx.CANCEL | wx.ICON_WARNING
+        owner(parent), save_prompt(names, verb=verb), TITLE, wx.YES_NO | wx.CANCEL | wx.ICON_WARNING
     )
     dlg.SetYesNoCancelLabels("&Save", "&Don't Save", "Cancel")
     try:
@@ -53,7 +61,7 @@ def ask_save_lossy(
     if suggestion:
         msg += f"\n\nThe file reads without errors as {suggestion}: reopen it with that encoding."
     dlg = wx.MessageDialog(
-        parent, msg, TITLE, wx.YES_NO | wx.CANCEL | wx.CANCEL_DEFAULT | wx.ICON_WARNING
+        owner(parent), msg, TITLE, wx.YES_NO | wx.CANCEL | wx.CANCEL_DEFAULT | wx.ICON_WARNING
     )
     dlg.SetYesNoCancelLabels("Save &Anyway", "&Reopen with Encoding…", "Cancel")
     try:
@@ -70,7 +78,7 @@ def ask_save_lossy(
 def ask_save_path(parent: wx.Window | None, default_name: str, default_dir: str) -> Path | None:
     """Save As file dialog (None = cancelled)."""
     with wx.FileDialog(
-        parent,
+        owner(parent),
         "Save As",
         defaultFile=default_name,
         defaultDir=default_dir,
@@ -99,7 +107,7 @@ def ask_file_paths(
     else:
         style = wx.FD_OPEN | wx.FD_FILE_MUST_EXIST | (wx.FD_MULTIPLE if multiple else 0)
     with wx.FileDialog(
-        parent,
+        owner(parent),
         title,
         defaultDir=folder,
         defaultFile=name,
@@ -115,7 +123,7 @@ def ask_file_paths(
 def inform(parent: wx.Window | None, message: str, *, error: bool = False) -> None:
     """A message with an OK button (an information or an error icon)."""
     icon = wx.ICON_ERROR if error else wx.ICON_INFORMATION
-    dlg = wx.MessageDialog(parent, message, TITLE, wx.OK | icon | wx.CENTRE)
+    dlg = wx.MessageDialog(owner(parent), message, TITLE, wx.OK | icon | wx.CENTRE)
     try:
         dlg.ShowModal()
     finally:
@@ -125,7 +133,7 @@ def inform(parent: wx.Window | None, message: str, *, error: bool = False) -> No
 def confirm(parent: wx.Window | None, message: str, *, action: str) -> bool:
     """Yes/No question with ``action`` on the Yes button; the default button is Cancel."""
     dlg = wx.MessageDialog(
-        parent, message, TITLE, wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING | wx.CENTRE
+        owner(parent), message, TITLE, wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING | wx.CENTRE
     )
     dlg.SetYesNoLabels(action, "Cancel")
     try:
@@ -149,7 +157,7 @@ def ask_trust_folder(parent: wx.Window | None, folder: str, reasons: list[str]) 
         "Folder trusts it later."
     )
     dlg = wx.MessageDialog(
-        parent,
+        owner(parent),
         message,
         f"{TITLE} — Trust this folder?",
         wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING | wx.CENTRE,
@@ -174,7 +182,7 @@ def ask_secret(
     """A plugin's password dialog (``ctx.secrets.prompt``): which plugin asks, ``message``,
     a masked text field and *Remember in the system keychain* (disabled without a store;
     ``note`` says where values go). ``(value, remember)``, or None = cancelled."""
-    dlg = wx.Dialog(parent, title=title or TITLE, style=wx.DEFAULT_DIALOG_STYLE)
+    dlg = wx.Dialog(owner(parent), title=title or TITLE, style=wx.DEFAULT_DIALOG_STYLE)
     try:
         sizer = wx.BoxSizer(wx.VERTICAL)
         who = wx.StaticText(dlg, label=f"The plugin {plugin} asks:")
@@ -215,7 +223,7 @@ def ask_deleted_dirty(parent: wx.Window | None, names: list[str]) -> DeletedAnsw
         listed = "\n".join(f"  • {n}" for n in names[:15])
         msg = f"{len(names)} deleted files have unsaved changes:\n\n{listed}"
     msg += "\n\nKeep Open leaves the text in the tab (marked deleted); saving recreates the file."
-    dlg = wx.MessageDialog(parent, msg, TITLE, wx.YES_NO | wx.CANCEL | wx.ICON_WARNING)
+    dlg = wx.MessageDialog(owner(parent), msg, TITLE, wx.YES_NO | wx.CANCEL | wx.ICON_WARNING)
     dlg.SetYesNoCancelLabels("Save &As…", "&Close Without Saving", "&Keep Open")
     try:
         answer = dlg.ShowModal()
@@ -235,7 +243,7 @@ def ask_name(
     while ``validate`` returns an error; None = cancelled."""
     message = prompt
     while True:
-        dlg = wx.TextEntryDialog(parent, message, TITLE, value)
+        dlg = wx.TextEntryDialog(owner(parent), message, TITLE, value)
         try:
             if dlg.ShowModal() != wx.ID_OK:
                 return None
@@ -275,7 +283,7 @@ def ask_plugin_environment(
             "this project."
         )
         style = wx.YES_NO | wx.ICON_QUESTION
-    dlg = wx.MessageDialog(parent, msg, TITLE, style)
+    dlg = wx.MessageDialog(owner(parent), msg, TITLE, style)
     if has_env:
         dlg.SetYesNoCancelLabels(
             "&Install into the Project", "Use a &Private Environment", "&Not Now"

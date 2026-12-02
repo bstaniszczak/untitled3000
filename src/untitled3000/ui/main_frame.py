@@ -261,6 +261,12 @@ class MainFrame(wx.Frame):
         if self.areas.focus(area) and not self._closing:
             self._on_page_changed()
 
+    def dialog_parent(self) -> wx.Frame:
+        """Where dialogs and the quick panel open: the active area's window (``ui/dialogs``
+        maps a ``MainFrame`` parent through this)."""
+        host = self.areas.active.host
+        return host if host and not host.IsBeingDeleted() else self
+
     def is_active(self) -> bool:
         """This window or one of its floating windows is the active top-level window."""
         return any(a.host.IsActive() for a in self.areas.all())
@@ -725,6 +731,7 @@ class MainFrame(wx.Frame):
             self.palette = QuickPanel(self, self.app.theme, self.app.dispatcher)
         else:
             self.palette.apply_theme(self.app.theme)
+        self.palette.anchor = self.dialog_parent()  # over the window the user works in
         return self.palette
 
     # -- folders / sidebar -------------------------------------------------------------------
