@@ -13,6 +13,7 @@ import pytest
 from tests.ui.conftest import pump, wait_project
 from tests.ui.test_debug_ui import TIMEOUT, _fake_config
 from untitled3000.ui import dialogs
+from untitled3000.ui import trust as trust_ui
 
 
 def _fake_project(tmp_path: Path) -> tuple[Path, Any]:
@@ -129,29 +130,62 @@ def test_manage_trusted_folders_lists_and_removes(
     on_pick(next(it for it in items if it.payload == str(a)))
     assert not app.trust.is_trusted(a) and not app.trust.is_trusted(a / "sub")
     assert app.trust.is_trusted(b)
-    # the state file follows (written in the background; on Windows a read during the atomic
-    # replace fails with a sharing violation — that means "not yet")
+    # the state file follows: wait for the background save itself (no polling of the file:
+    # a reader hammering it blocks the atomic replace on Windows)
     path = app.trust.store.path
     assert path is not None
 
-    def trusted_on_disk() -> list[str] | None:
-        try:
-            return json.loads(path.read_text("utf-8"))["trusted"]
-        except OSError, ValueError:
-            return None
+    def trusted_on_disk() -> list[str]:
+        return json.loads(path.read_text("utf-8"))["trusted"]
 
-    assert pump(lambda: trusted_on_disk() == [str(b)])
+    assert pump(lambda: app.trust.wait_saved(0.05))
+    assert trusted_on_disk() == [str(b)]
     # the list now has one entry; removing the last one says so afterwards
     shown.clear()
     assert u3k.run_command("project.manage_trusted_folders")
     assert [it.payload for it in shown[0][0]] == [str(b)]
     assert u3k.run_command("project.manage_trusted_folders", {"path": str(b)})
     assert not app.trust.is_trusted(b)
-    assert pump(lambda: trusted_on_disk() == [])
+    assert pump(lambda: app.trust.wait_saved(0.05))
+    assert trusted_on_disk() == []
     shown.clear()
     assert u3k.run_command("project.manage_trusted_folders")
     assert shown == []  # nothing to list: a status message instead
     assert "No folder is trusted" in u3k.status.GetStatusText(0)
+
+
+def test_a_failed_trust_save_is_retried_and_reported(
+    u3k: Any, tmp_path: Path, trust_answers: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = u3k.app
+    monkeypatch.setattr(trust_ui, "_SAVE_DELAY", 0.001)
+    errors: list[str] = []
+    monkeypatch.setattr(app, "error_sink", errors.append)
+    real_save = app.trust.store.save
+    calls = []
+
+    def flaky() -> None:
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError(5, "sharing violation")
+        real_save()
+
+    monkeypatch.setattr(app.trust.store, "save", flaky)
+    root = tmp_path / "flaky" / "proj"
+    root.mkdir(parents=True)
+    app.trust.trust(root)
+    assert pump(lambda: app.trust.wait_saved(0.05))
+    assert len(calls) == 3 and errors == []  # retried, then written
+    assert json.loads(app.trust.store.path.read_text("utf-8"))["trusted"] == [str(root)]  # type: ignore[union-attr]
+
+    def broken() -> None:
+        raise PermissionError(5, "sharing violation")
+
+    monkeypatch.setattr(app.trust.store, "save", broken)
+    assert app.trust.untrust(root)
+    assert pump(lambda: bool(errors))
+    assert "Could not save the trusted folders" in errors[0]
+    assert not app.trust.wait_saved(0.05)  # the failure is remembered, not swallowed
 
 
 def test_trust_and_stop_trusting_flip_held_back_settings_of_the_shown_project(
