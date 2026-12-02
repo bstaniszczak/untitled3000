@@ -95,7 +95,7 @@ class DocsPage(wx.Panel):
         self.fwd_btn.Enable(bool(self._forward))
         name = self.current[0].stem.replace("-", " ") if self.current else ""
         self.title.SetLabel(name)
-        idx = self.frame.notebook.GetPageIndex(self)
-        if idx >= 0 and name:
-            self.frame.notebook.SetPageText(idx, f"Docs: {name}")
+        area = self.frame.areas.of_page(self)  # any editor area
+        if area is not None and name:
+            area.notebook.SetPageText(area.notebook.GetPageIndex(self), f"Docs: {name}")
         self.bar.Layout()
