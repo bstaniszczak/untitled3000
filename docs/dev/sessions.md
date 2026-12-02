@@ -148,7 +148,8 @@ not the provider is registered yet; an invalid key is dropped (the tab opens as 
 
 **Tab groups** (a split editor area) are saved too: one `GroupState` per group, the active
 group, `layout` (root orientation + ratios) and the whole split tree in
-`misc["tab_layout"]` — see [editor-tabs](editor-tabs.md#session).
+`misc["tab_layout"]` — see [editor-tabs](editor-tabs.md#session). Floating windows are
+`misc["windows"]` — see [floating-windows](floating-windows.md).
 
 ## Plugins' state per tab
 

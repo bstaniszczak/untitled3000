@@ -119,6 +119,7 @@ into the window as a *subsystem* instead of editing `main_frame.py`:
 Sessions, hot exit and the persistent undo history: [sessions](sessions.md).
 The editor area (our own tab bar, tab groups / splits, drag & drop):
 [editor-tabs](editor-tabs.md).
+Floating editor windows (window / area model, session format): [floating-windows](floating-windows.md).
 
 Language servers (LSP client stack, positions contract, routing, adding a server):
 [lsp](lsp.md). Docker support's container packages for basedpyright (discovery, copy,

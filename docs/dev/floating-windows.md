@@ -1,0 +1,78 @@
+# Floating editor windows: model and session format
+
+Status: the pure core (`core/windows.py`, `core/window_session.py`). No UI uses it yet; the
+window frames, drag and drop and the session wiring come in later steps.
+
+## Model (`core/windows.py`)
+
+A window owns one *editor area*: its tab groups, the split layout tree over them
+(`core/tab_layout`) and the active group. The main window has id `MAIN` (0) and always
+exists; floating windows get ids 1, 2, ... (never reused within a run). Group ids are unique
+across all windows. Tabs are opaque int keys supplied by the UI (page ids); the model only
+records which group holds which tabs and in which order. Nothing here touches a widget.
+
+- `Windows.open_window(tabs)` - a new floating window with one group; becomes the active area.
+- `Windows.move_tab(tab, group, index)` - returns a `Move(tab, from_group, to_group, index)`.
+- `Windows.close_window(window)` - returns the `Move` list that sends every tab of the window
+  to the **main window's active group**, in display order (groups left to right / top to
+  bottom, tabs in strip order), appended after the tabs already there. No prompts: buffers
+  are not touched. The main window cannot be closed. The UI applies the moves.
+- Area MRU: `mru()` lists window ids, most recently focused first; `active_window` /
+  `active_area` is its head; `focus(window)` / `focus_group(group)` update it. Closing a
+  window removes it, so the previously focused area becomes active.
+- `split_group` / `remove_group` keep the layout tree and tabs consistent per window.
+
+## Session format: `misc["windows"]`
+
+`session.json` keeps `"version": 1`. The top-level `groups`, `layout`, `active_group` stay the
+**main window's**. Floating windows are an optional list in the free-form `misc` object; the
+key is absent when there are none (files without floating windows stay byte-identical).
+
+```json
+"misc": {
+  "windows": [
+    {
+      "x": 10, "y": 20, "width": 800, "height": 600, "maximized": false,
+      "groups": [ { "tabs": [ <ViewState> ... ], "active": 0 } ],
+      "layout": 0,
+      "active_group": 0
+    }
+  ]
+}
+```
+
+- Geometry keys are those of `WindowGeometry` (`x`, `y`, `width`, `height` in screen pixels,
+  `maximized`). `width` / `height` must be > 0; `maximized` defaults to false. For a
+  maximized window the rectangle is the restore size.
+- `groups`: same shape as the session's `groups` (`GroupState`, tabs are `ViewState`).
+  At most 16 per window.
+- `layout`: the `tab_layout.to_json` form over group **indices** `0..len(groups)-1`, each
+  exactly once: a leaf is the integer index, a split is
+  `{"orientation": "horizontal"|"vertical", "ratios": [...], "children": [...]}`.
+- `active_group`: index into `groups`, clamped.
+- Order of the list = window order; ids are assigned on restore. At most 16 windows.
+- The area MRU is not saved; on restore the main window is active.
+
+### Strict parsing (`parse_windows`, never raises)
+
+A window is dropped with a log line when it is not an object, has no valid geometry, or has no
+tabs. `misc["windows"]` that is not a list is ignored. A broken layout (unknown orientation,
+repeated / missing / out-of-range group, bad nesting) is replaced by one row of the groups
+(no tab is lost); bad group entries are skipped; `active_group` is clamped. Windows beyond the
+cap are dropped.
+
+### Older builds
+
+An older build ignores `misc["windows"]`: it loads only `groups`. Hot-exit buffers of tabs
+that live only in a floating window are not referenced there, so `SessionStore._recover_orphans`
+brings them back as `recovered-<id>` untitled tabs in the last main group (test:
+`test_old_build_recovers_buffers_of_floating_windows`). Clean file tabs of floating windows
+are simply not reopened by the old build. A newer build must load the buffers of floating
+tabs too (the session wiring step) so they are not treated as orphans.
+
+### Monitor fit
+
+`window_session.fit_geometry(geometry, areas, primary)` wraps `core/screen.fit_on_screen`:
+a window whose title bar is reachable on a connected display is kept as is (partly off-screen
+is fine), otherwise it is moved to the primary display (shrunk if larger). `maximized` is
+preserved. `areas` are the display client rectangles; DPI is not involved (screen pixels).
