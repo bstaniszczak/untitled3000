@@ -331,3 +331,39 @@ typing, Ctrl+C, key routing, paste mode, run + stop, traceback links (`<stdin>` 
 synced module), sync with a `sync_root` subfolder + unticked file, upload current file,
 Device Files list / upload / download / mkdir / rename / delete, edit-on-device round trip,
 unplug → auto reconnect / manual reconnect, port picker memory, resets, stub help.
+
+## Boards and pin analysis (`core/mpy_boards/`, `core/mpy_pins.py`; pure, wx-free)
+
+**Board data.** `mpy_boards.BOARDS` maps an id (`esp32`, `esp32s2`, `esp32s3`, `esp32c3`,
+`rp2040` = Pico, `rp2040w` = Pico W) to a `Board`: `pins` (`gpio -> PinInfo`: `adc` label such
+as `ADC1_CH4` / `ADC2_CH0`, `touch`, `dac`, `rtc`, `input_only`, `no_pull`, `notes`),
+`named` (`Pin("LED")`; `None` = a name that is not a GPIO), rp2 ADC channel maps, and the
+flashing facts (`esptool_chip`, `firmware_offset`). A `Note` has a severity (`error` = does
+not work / crashes, `warning` = works under conditions, `info` = only worth knowing) and a
+tag; the tags `flash`, `psram`, `strap`, `uart0`, `usb`, `wifi` (CYW43) back the
+`PinInfo.flash` / `.psram` / `.strapping` / `.uart0` / `.usb` / `.cyw43` properties.
+`find_board(name)` accepts ids and aliases (`s3`, `pico_w` ...).
+
+A board is a **spec dict** (`mpy_boards/data.py`; pin lists as `"0-19,21-23"`), built by
+`board_from_spec` and added with `register(spec)` - another board is data, not code. A label
+or note on a GPIO outside `gpios` raises `ValueError`. Tests (`tests/core/test_mpy_boards.py`)
+pin datasheet facts per board; when you add a board add the same kind of spot checks. The pin
+tables are based on ESP Pin Doctor by Piotr Stankiewicz (used with permission); the module
+docstring of `data.py` lists the datasheets.
+
+**Analysis.** `analyze_pins(text, board, previous=None) -> PinAnalysis` reads the text with
+`ast` (nothing runs) and returns `uses` (`PinUse`: pin, role such as `pin` / `adc` /
+`i2c.scl`, whether it drives the pin, pull, position) and `diagnostics` (`PinDiagnostic`:
+severity `ERROR` / `WARNING`, message, `code` = note tag or `input-only`, `no-adc`,
+`no-touch`, `no-dac`, `no-gpio`, `no-pull`, `adc2-wifi`, `duplicate`, `unknown-name`).
+Only files importing `machine` are analysed; pins are literals, module-level constants
+assigned once, board names, or a nested `Pin(...)`; anything computed is skipped. Calls are
+matched by name (`Pin` and `machine.Pin` alike).
+
+Positions: `range` = 0-based line + UTF-8 byte columns (the `core.textpos.Span` the
+diagnostics store and Scintilla use), `char_range` = the same places in characters;
+`PinDiagnostic.to_diagnostic()` gives a `core.diagnostics.Diagnostic` (`source="micropython"`).
+While the text does not parse, pass the last result as `previous`: it comes back with
+`stale=True` (re-checked against the new board if the board changed). Work is bounded in AST
+nodes (`MAX_NODES`, source order; `truncated=True`) and text size (`MAX_CHARS`, then the
+result is stale / empty) - never in wall-clock time.
