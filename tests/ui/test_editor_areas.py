@@ -200,8 +200,9 @@ def test_keys_pressed_in_a_floating_window_run_its_commands(u3k: Any) -> None:
     evt = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
     evt.SetKeyCode(ord("N"))
     evt.SetControlDown(True)
+    evt.SetEventObject(area.host)  # pressed in the floating window
     area.host.ProcessEvent(evt)  # the host has the main window's key handler
-    assert pump(lambda: area.notebook.GetPageCount() == 1)  # file.new, in that area
+    assert pump(lambda: area.notebook.GetPageCount() == 1)  # file.new, in that area, once
     assert u3k.notebook.GetPageCount() == before
 
 
@@ -238,7 +239,8 @@ def test_a_removed_area_no_longer_routes_keys_or_activation(u3k: Any) -> None:
     evt = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
     evt.SetKeyCode(ord("N"))
     evt.SetControlDown(True)
-    area.host.ProcessEvent(evt)
+    evt.SetEventObject(area.host)  # pressed in the removed area's window
+    area.host.ProcessEvent(evt)  # wx passes it on to the main window: ignored there too
     activate = wx.ActivateEvent(wx.wxEVT_ACTIVATE, True)
     activate.SetEventObject(area.host)
     area.host.ProcessEvent(activate)
@@ -294,3 +296,25 @@ def test_coming_back_from_another_app_rechecks_but_switching_windows_does_not(
     pump(lambda: False, timeout=0.1)
     _activate(u3k, True)
     assert polls == ["poll", "git", "forge"] and u3k.areas.active is u3k.areas.main
+
+
+def test_a_key_of_a_floating_window_reaches_the_key_map_once(u3k: Any, monkeypatch: Any) -> None:
+    area = floating(u3k)
+    fed: list[str] = []
+    real = u3k.resolver.feed
+
+    def feed(key: str, keys: Any) -> Any:
+        fed.append(key)
+        return real(key, keys)
+
+    monkeypatch.setattr(u3k.resolver, "feed", feed)
+    evt = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+    evt.SetKeyCode(wx.WXK_F20)  # not bound: the host's handler skips it, wx passes it upwards
+    evt.SetEventObject(area.host)
+    area.host.ProcessEvent(evt)
+    assert len(fed) == 1  # not fed again by the main window's handler
+    main = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+    main.SetKeyCode(wx.WXK_F20)
+    main.SetEventObject(u3k)
+    u3k.ProcessEvent(main)  # a key of the main window itself
+    assert len(fed) == 2

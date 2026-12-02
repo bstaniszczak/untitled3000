@@ -248,14 +248,14 @@ class MainFrame(wx.Frame):
         go through this window's key map, and focusing it makes it the active area."""
         self.areas.add(area)
         self._wire_notebook(area.notebook)
-        area.host.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
+        area.host.Bind(wx.EVT_CHAR_HOOK, self._on_area_key)
         on_activate = self._area_activations[area] = lambda evt: self._on_area_activate(area, evt)
         area.host.Bind(wx.EVT_ACTIVATE, on_activate)
 
     def remove_area(self, area: EditorArea) -> None:
         """A floating window closes (its tabs were moved or closed first)."""
         if area.host:
-            area.host.Unbind(wx.EVT_CHAR_HOOK, handler=self._on_char_hook)
+            area.host.Unbind(wx.EVT_CHAR_HOOK, handler=self._on_area_key)
             on_activate = self._area_activations.pop(area, None)
             if on_activate is not None:
                 area.host.Unbind(wx.EVT_ACTIVATE, handler=on_activate)
@@ -397,6 +397,23 @@ class MainFrame(wx.Frame):
 
     # == keyboard ==============================================================================
     def _on_char_hook(self, evt: wx.KeyEvent) -> None:
+        """Keys of this window, and of its child frames that pass on what they don't use
+        (the quick panel). wx sends CHAR_HOOK up the parent chain, so a key pressed in a
+        floating window arrives here too once its frame's handler skipped it: it was
+        handled there already (or the area was removed): never a second time."""
+        from untitled3000.ui.editor_area import area_of
+
+        area = area_of(evt.GetEventObject())
+        if area is not None and area.floating:
+            evt.Skip()
+            return
+        self._handle_key(evt)
+
+    def _on_area_key(self, evt: wx.KeyEvent) -> None:
+        """Keys of a floating window's frame (bound by ``add_area``)."""
+        self._handle_key(evt)
+
+    def _handle_key(self, evt: wx.KeyEvent) -> None:
         key = key_from_event(evt)
         if key is None:
             evt.Skip()
