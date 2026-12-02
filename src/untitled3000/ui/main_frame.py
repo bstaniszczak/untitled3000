@@ -399,6 +399,23 @@ class MainFrame(wx.Frame):
                 view.load(loaded)  # before configure: minimap depends on the size
         with trace.span("view_configure"):
             page.configure(self.app.settings, self.app.theme)
+        self.wire_view(view)
+        plugins = getattr(self.app, "plugins", None)
+        if plugins is not None:  # text_changed / caret_moved, only while a plugin listens
+            plugins.ui.view_added(view)
+        if at is not None:  # in place of a restored tab's placeholder (lazy_tabs.py)
+            self.notebook.InsertPage(at, page, buffer.display_name, select=select)
+        else:
+            # the first tab is always selected (otherwise nothing would be active)
+            self.notebook.AddPage(
+                page, buffer.display_name, select=select or self.notebook.GetPageCount() == 0
+            )
+        self._update_tab(view)
+        return view
+
+    def wire_view(self, view: EditorView) -> None:
+        """Connect an editor's callbacks to this window (a new tab, or a tab moved here as
+        a new view: ``ui/editor/move.py``)."""
         view.on_dirty_changed = self._on_view_dirty
         view.on_caret_moved = self._on_caret_moved
         view.on_scrolled = self._on_view_scrolled
@@ -410,19 +427,7 @@ class MainFrame(wx.Frame):
         view.on_context_menu = self._on_editor_menu
         view.on_text_input = lambda v, text: self.app.plugins.ui.text_input(self, v, text)
         view.on_char_typed = self.lsp.char_typed  # completion triggers (server or plugins)
-        plugins = getattr(self.app, "plugins", None)
-        if plugins is not None:  # text_changed / caret_moved, only while a plugin listens
-            plugins.ui.view_added(view)
         view.UsePopUp(stc.STC_POPUP_NEVER)
-        if at is not None:  # in place of a restored tab's placeholder (lazy_tabs.py)
-            self.notebook.InsertPage(at, page, buffer.display_name, select=select)
-        else:
-            # the first tab is always selected (otherwise nothing would be active)
-            self.notebook.AddPage(
-                page, buffer.display_name, select=select or self.notebook.GetPageCount() == 0
-            )
-        self._update_tab(view)
-        return view
 
     def _on_editor_menu(self, view: EditorView, point: wx.Point | None) -> None:
         from untitled3000.ui import editor_menu
