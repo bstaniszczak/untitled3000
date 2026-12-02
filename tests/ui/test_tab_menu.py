@@ -157,7 +157,7 @@ def test_tab_menu_lists_the_tab_commands(u3k, monkeypatch) -> None:
         return True
 
     monkeypatch.setattr(type(u3k), "PopupMenu", popup)
-    tab_ops.show_tab_menu(u3k, 1)
+    tab_ops.show_tab_menu(u3k, u3k.notebook.GetPage(1))
     labels = dict(seen)
     assert labels["Close Tab"] and labels["Close Other Tabs"]
     assert not labels["Close Tabs to the Right"]  # clicked tab is the last one
@@ -210,6 +210,6 @@ def test_copy_file_name_and_path_of_clicked_tab(u3k, monkeypatch, tmp_path: Path
         return True
 
     monkeypatch.setattr(type(u3k), "PopupMenu", popup)
-    tab_ops.show_tab_menu(u3k, index)
+    tab_ops.show_tab_menu(u3k, u3k.notebook.GetPage(index))
     labels = dict(seen)
     assert labels["Copy File Name"] and labels["Copy Full Path"]

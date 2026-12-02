@@ -98,3 +98,24 @@ def test_tab_and_group_commands_act_on_the_active_area(u3k: Any) -> None:
     assert area.active_view() is a
     assert u3k.run_command("view.unsplit_all")
     assert area.notebook.group_count() == 1
+
+
+def test_tab_menu_commands_act_on_the_clicked_tab_of_any_area(u3k: Any) -> None:
+    main_view = u3k.new_file()
+    area = floating(u3k)
+    u3k.areas.focus(area)
+    a = u3k.new_file()
+    b = u3k.new_file()
+    c = u3k.new_file()
+    u3k.areas.focus(u3k.areas.main)  # the main window is active; the menu was on b
+    assert u3k.run_command("tab.close_right", None, "context_menu", target=b.page)
+    assert [p.view for p in area.pages()] == [a, b]
+    assert all(v is not c for v in u3k.views())
+    assert u3k.run_command("tab.close_others", None, "context_menu", target=b.page)
+    assert [p.view for p in area.pages()] == [b] and u3k.views()[0] is main_view
+    page = b.page
+    assert u3k.run_command("tab.close", None, "context_menu", target=page)
+    assert area.notebook.GetPageCount() == 0
+    # the tab is gone meanwhile: the late menu command does nothing
+    assert u3k.run_command("tab.close", None, "context_menu", target=page)
+    assert u3k.views() == [main_view]

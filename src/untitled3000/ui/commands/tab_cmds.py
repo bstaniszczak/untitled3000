@@ -1,8 +1,9 @@
 """Tab commands (tab context menu, palette): close this / others / to the right / unmodified /
 with deleted files; copy the file name / full path. Logic in ui/tab_ops.py.
 
-``index`` = page index in the shown notebook (the tab context menu passes the clicked tab);
-without it the commands act on the active tab. "Others" / "to the right" / "unmodified" /
+The tab context menu passes the clicked tab as ``CommandContext.target`` (in any editor
+area); ``index`` = a page index in the active area's tabs (key bindings, plugins); without
+either the commands act on the active tab. "Others" / "to the right" / "unmodified" /
 "deleted" stay inside the active tab's group (one tab bar of a split editor area).
 """
 
@@ -34,14 +35,14 @@ def _enabled(kind: tab_ops.CloseKind) -> Callable[[CommandContext], bool]:
 def close(ctx: CommandContext, index: int | None = None) -> None:
     """Close the tab (the clicked one from the tab menu, else the active one); asks to save
     if it is modified. Also closes the documentation tab."""
-    tab_ops.run(ctx.window, "close", index)
+    tab_ops.run(ctx.window, "close", index, ctx.target)
 
 
 @commands.command("tab.close_others", title="Tab: Close Other Tabs", is_enabled=_enabled("others"))
 def close_others(ctx: CommandContext, index: int | None = None) -> None:
     """Close every other tab of the tab's group; one question about all modified ones
     (Save / Don't Save / Cancel)."""
-    tab_ops.run(ctx.window, "others", index)
+    tab_ops.run(ctx.window, "others", index, ctx.target)
 
 
 @commands.command(
@@ -50,7 +51,7 @@ def close_others(ctx: CommandContext, index: int | None = None) -> None:
 def close_right(ctx: CommandContext, index: int | None = None) -> None:
     """Close the tabs to the right of the tab (in its group); one question about all
     modified ones."""
-    tab_ops.run(ctx.window, "right", index)
+    tab_ops.run(ctx.window, "right", index, ctx.target)
 
 
 @commands.command(
@@ -61,7 +62,7 @@ def close_right(ctx: CommandContext, index: int | None = None) -> None:
 def close_unmodified(ctx: CommandContext, index: int | None = None) -> None:
     """Close the tabs of the group that have no unsaved changes (modified tabs stay open;
     no questions)."""
-    tab_ops.run(ctx.window, "unmodified", index)
+    tab_ops.run(ctx.window, "unmodified", index, ctx.target)
 
 
 @commands.command(
@@ -73,7 +74,7 @@ def close_with_deleted_files(ctx: CommandContext, index: int | None = None) -> N
     """Close the group's tabs whose file was deleted on disk (marked "(deleted)"). Each file
     is checked again first: one that is back keeps its tab. Modified tabs ask once
     (Save recreates the file)."""
-    tab_ops.run(ctx.window, "deleted", index)
+    tab_ops.run(ctx.window, "deleted", index, ctx.target)
 
 
 def _has_file(ctx: CommandContext) -> bool:
@@ -87,11 +88,11 @@ def _has_file(ctx: CommandContext) -> bool:
 def copy_file_name(ctx: CommandContext, index: int | None = None) -> None:
     """Copy the tab's file name (without its folder) to the clipboard (the clicked tab from
     the tab menu, else the active one)."""
-    tab_ops.copy(ctx.window, "name", index)
+    tab_ops.copy(ctx.window, "name", index, ctx.target)
 
 
 @commands.command("tab.copy_path", title="Tab: Copy Full Path", is_enabled=_has_file)
 def copy_path(ctx: CommandContext, index: int | None = None) -> None:
     """Copy the full path of the tab's file to the clipboard (the clicked tab from the tab
     menu, else the active one)."""
-    tab_ops.copy(ctx.window, "path", index)
+    tab_ops.copy(ctx.window, "path", index, ctx.target)

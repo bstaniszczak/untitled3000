@@ -289,20 +289,29 @@ class MainFrame(wx.Frame):
             keys["has_multiple_selections"] = view.GetSelections() > 1
         return keys
 
-    def command_context(self, source: str = "api") -> CommandContext:
+    def command_context(self, source: str = "api", target: Any = None) -> CommandContext:
         return CommandContext(
             app=self.app,
             window=self,
             view=self.active_view(),
             keys=self.context_keys(),
             source=source,
+            target=target,
         )
 
     def run_command(
-        self, command_id: str, args: dict[str, Any] | None = None, source: str = "api"
+        self,
+        command_id: str,
+        args: dict[str, Any] | None = None,
+        source: str = "api",
+        *,
+        target: Any = None,
     ) -> bool:
+        """Run a command in this window; ``target``: what a context menu was opened on
+        (``CommandContext.target``, e.g. the clicked tab)."""
         try:
-            return self.app.registry.execute(command_id, args, self.command_context(source))
+            ctx = self.command_context(source, target)
+            return self.app.registry.execute(command_id, args, ctx)
         except CommandNotFound:
             self.show_error(f"Unknown command: {command_id}")
         except Exception as e:  # bad args etc. — configuration errors, reported not raised
@@ -1045,12 +1054,11 @@ class MainFrame(wx.Frame):
         if area is not None:
             area.notebook.DeletePage(area.notebook.GetPageIndex(page))
 
-    def _on_tab_menu(self, index: int) -> None:
-        """Right-click on a tab: the tab commands, acting on the clicked tab."""
+    def _on_tab_menu(self, page: wx.Window) -> None:
+        """Right-click on a tab (of any area): the tab commands, acting on the clicked tab."""
         from untitled3000.ui import tab_ops
 
-        if index >= 0:
-            tab_ops.show_tab_menu(self, index)
+        tab_ops.show_tab_menu(self, page)
 
     def _on_close(self, evt: wx.CloseEvent) -> None:
         warnings = self.ext.close_warnings()  # e.g. live terminal processes (workspace hooks)

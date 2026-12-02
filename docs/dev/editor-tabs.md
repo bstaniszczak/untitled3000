@@ -44,7 +44,7 @@ editor tabs look exactly like the Markdown *Edit* / *Preview* tabs, on every OS.
   current. Selecting moves the keyboard focus to the new page only when the focus was in
   the editor area (or the user clicked a tab).
 - **Callbacks** instead of events: `on_page_close(page)` (× or middle click; the frame closes
-  it after the mouse event: dirty check, placeholders, docs tab), `on_tab_menu(index)`
+  it after the mouse event: dirty check, placeholders, docs tab), `on_tab_menu(page)`
   (right click → `tab_ops.show_tab_menu`), `set_drop_target_factory` (files dropped on the
   editor area or a bar).
 - **Sashes** (`SASH` = 4 DIP, the chrome colour) are the container's own area: hover sets

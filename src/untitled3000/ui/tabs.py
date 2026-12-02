@@ -15,7 +15,7 @@ the Markdown Edit / Preview tabs (``ui/editor/page.py``) — which they now do, 
   ``UnsplitAll``) plus group helpers; the **page index is the display order** (groups left →
   right / top → bottom, tabs left → right). Events are plain callbacks:
   ``on_page_changed()`` (the current page — the active group's selected tab — changed),
-  ``on_page_close(page)`` (close button / middle click), ``on_tab_menu(index)`` (right click).
+  ``on_page_close(page)`` (close button / middle click), ``on_tab_menu(page)`` (right click).
 * :class:`TabBar` (``ui/tab_bar.py``, re-exported here) — one per group: draws the tabs,
   hit-tests, hover / close button, tooltips, overflow (scroll arrows + the list of the group's
   tabs) and starts tab drags; where a dragged tab lands (another place in a bar, another group,
@@ -109,7 +109,7 @@ class EditorTabs(wx.Panel):
         self.tab_font = wx.Font(wx.FontInfo(9).FaceName(ui_face()))
         self.on_page_changed: Callable[[], None] | None = None
         self.on_page_close: Callable[[wx.Window], None] | None = None
-        self.on_tab_menu: Callable[[int], None] | None = None
+        self.on_tab_menu: Callable[[wx.Window], None] | None = None
         self.drop_target_factory: Callable[[], wx.DropTarget] | None = None
         self._groups: dict[int, _Group] = {}
         self._next_gid = 0
@@ -610,9 +610,8 @@ class EditorTabs(wx.Panel):
             self.DeletePage(idx)
 
     def request_menu(self, page: wx.Window) -> None:
-        idx = self.GetPageIndex(page)
-        if idx >= 0 and self.on_tab_menu is not None:
-            self.on_tab_menu(idx)
+        if self.GetPageIndex(page) >= 0 and self.on_tab_menu is not None:
+            self.on_tab_menu(page)
 
     # -- layout ---------------------------------------------------------------------------------
     def bar_height(self) -> int:
