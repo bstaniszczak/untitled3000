@@ -381,10 +381,10 @@ def test_the_session_steps_calls(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> N
     win = u3k.create_floating_window(rect=wx.Rect(x, y, 640, 480))
     assert placed[0] == wx.Rect(x, y, 640, 480) and area_of(win) is win.area
     view = u3k.new_file()
-    # park: the area leaves, the frame hides, its last tab goes elsewhere
+    # its last tab leaves, and in the same turn it is parked (hidden, area removed)
+    tab_transfer.transfer(u3k, view.page, u3k.notebook, select=False)
     win.Hide()
     u3k.remove_area(win.area)
-    tab_transfer.transfer(u3k, view.page, u3k.notebook, select=False)
     pump(lambda: False, timeout=0.1)
     assert win and not win.notebook.GetPageCount()  # not closed: hidden, not registered
     u3k.close_floating_window(win, move_tabs_to_main=False)
@@ -422,3 +422,46 @@ def test_a_restored_window_does_not_take_the_focus(
     other = u3k.create_floating_window()  # the default: shown in front, the active area
     assert shown == [False, True] and u3k.areas.active is other.area
     assert win.area in u3k.areas.floating()
+
+
+def test_a_tab_that_cannot_move_back_keeps_the_window_open(
+    u3k: Any, monkeypatch: pytest.MonkeyPatch, no_questions: list[str]
+) -> None:
+    errors: list[str] = []
+    monkeypatch.setattr(u3k, "show_error", errors.append)
+    win = u3k.create_floating_window()
+    a = u3k.new_file()
+    a.AddText("first")
+    b = u3k.new_file()
+    b.AddText("second")
+    real = tab_transfer.transfer
+
+    def broken(frame: Any, page: Any, target: Any, **kw: Any) -> Any:
+        if page is b.page:
+            raise RuntimeError("boom")
+        return real(frame, page, target, **kw)
+
+    monkeypatch.setattr(tab_transfer, "transfer", broken)
+    assert not u3k.close_floating_window(win)
+    assert win and not win.closing and win.area in u3k.areas.floating()
+    assert [p.view for p in win.area.pages()] == [b] and b.GetText() == "second"
+    assert errors and "could not be moved" in errors[0]
+    assert [p.view.GetText() for p in u3k.areas.main.pages()] == ["first"]
+    monkeypatch.setattr(tab_transfer, "transfer", real)
+    win.Close()  # works again once the tab can move
+    assert pump(lambda: not win)
+    assert sorted(p.view.GetText() for p in u3k.areas.main.pages()) == ["first", "second"]
+    for p in u3k.areas.main.pages():
+        p.view.SetSavePoint()
+
+
+def test_a_parked_windows_tabs_never_go_to_the_shown_project(u3k: Any) -> None:
+    win = u3k.create_floating_window()
+    view = u3k.new_file()
+    view.AddText("parked text")
+    win.Hide()
+    u3k.remove_area(win.area)  # parked
+    assert not u3k.close_floating_window(win)  # would move them into another project
+    assert win and win.area.holds(view.page) and u3k.areas.main.pages() == []
+    assert u3k.close_floating_window(win, move_tabs_to_main=False)  # the caller kept them
+    assert pump(lambda: not win)

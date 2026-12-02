@@ -339,20 +339,37 @@ class MainFrame(wx.Frame):
             self.focus_area(win.area)
         return win
 
-    def close_floating_window(self, win: FloatingWindow, *, move_tabs_to_main: bool = True) -> None:
-        """Take a floating window down. ``move_tabs_to_main``: its tabs go to the main
-        window's active group first (in display order, its current tab selected there; no
-        questions, nothing is lost); False: they are closed without questions (the caller
-        has kept what they hold, e.g. in the session). Also for a window whose area is no
-        longer registered (a parked project's): it is just taken down."""
+    def close_floating_window(self, win: FloatingWindow, *, move_tabs_to_main: bool = True) -> bool:
+        """Take a floating window down; True when it went.
+
+        ``move_tabs_to_main``: its tabs go to the main window's active group first (in
+        display order, its current tab selected there; no questions, nothing is lost). A
+        tab that cannot be moved keeps the window open (an error is shown) - its unsaved
+        text is never destroyed. False: the tabs are closed without questions (the caller
+        has kept what they hold, e.g. in the session).
+
+        A window whose area is no longer registered (a parked project's) never gives its
+        tabs to the shown project: empty, it is just taken down; with tabs only
+        ``move_tabs_to_main=False`` takes it down (else it stays, logged)."""
         if not win or win.closing:
-            return
-        win.closing = True
+            return False
         area = win.area
+        registered = area in self.areas.floating()
+        if move_tabs_to_main and not self._closing and area.notebook.GetPageCount():
+            if not registered:
+                log.warning("not moving a parked floating window's tabs to the main window")
+                return False
+            win.closing = True  # no auto-close / second close while its tabs leave
+            left = self._return_tabs(area)
+            if left:
+                win.closing = False
+                self.show_error(
+                    f"{left} tab(s) could not be moved to the main window; the window stays open"
+                )
+                return False
+        win.closing = True
         try:
-            if move_tabs_to_main and not self._closing:
-                self._return_tabs(area)
-            else:
+            if area.notebook.GetPageCount():
                 self._drop_tabs(area)
         finally:
             win.release()
@@ -360,8 +377,11 @@ class MainFrame(wx.Frame):
             win.Destroy()
         if not self._closing:
             self._update_titles()
+        return True
 
-    def _return_tabs(self, area: EditorArea) -> None:
+    def _return_tabs(self, area: EditorArea) -> int:
+        """Every tab of ``area`` to the main window; the number of tabs left behind (a move
+        failed: the tab stays where it is, logged)."""
         from untitled3000.ui import tab_transfer
 
         nb = area.notebook
@@ -371,9 +391,13 @@ class MainFrame(wx.Frame):
         self._bulk = True  # one refresh at the end, not one per tab
         try:
             for page in pages:
-                new = tab_transfer.transfer(self, page, self.notebook, select=page is current)
-                if new is None:  # cannot move (not expected in a floating window)
-                    log.warning("a tab of a closing floating window was dropped: %r", page)
+                try:
+                    new = tab_transfer.transfer(self, page, self.notebook, select=page is current)
+                except Exception:
+                    log.exception("cannot move a tab of a closing floating window: %r", page)
+                    continue
+                if new is None:
+                    log.warning("cannot move a tab of a closing floating window: %r", page)
                 elif page is current:
                     moved = new
         finally:
@@ -381,6 +405,7 @@ class MainFrame(wx.Frame):
         if moved is not None:
             self.notebook.select_page(moved)
         self._on_page_changed()
+        return nb.GetPageCount() if nb else 0
 
     def _drop_tabs(self, area: EditorArea) -> None:
         self._bulk = True
