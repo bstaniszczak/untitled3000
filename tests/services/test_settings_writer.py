@@ -25,10 +25,10 @@ def runtime() -> Iterator[AsyncRuntime]:
 
 def test_write_setting_keeps_bytes_crlf_and_bom(tmp_path: Path) -> None:
     file = tmp_path / "settings.jsonc"
-    file.write_bytes('﻿{\r\n  // mine\r\n  "a": 1\r\n}\r\n'.encode())
+    file.write_bytes('\ufeff{\r\n  // mine\r\n  "a": 1\r\n}\r\n'.encode())
     assert write_setting(file, ["p", "k"], "v", scope="user")
     data = file.read_bytes()
-    assert data.startswith('﻿{\r\n  // mine\r\n  "a": 1,\r\n'.encode())
+    assert data.startswith('\ufeff{\r\n  // mine\r\n  "a": 1,\r\n'.encode())
     assert jsonc.loads(data.decode("utf-8")) == {"a": 1, "p": {"k": "v"}}
     assert not write_setting(file, ["p", "k"], "v", scope="user")  # unchanged: not written
     missing = tmp_path / "new" / "project.json"

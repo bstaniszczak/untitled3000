@@ -47,7 +47,7 @@ def test_parse_networking_mode(text: str | None, mode: str | None) -> None:
     [
         ("[wsl2]\nmemory=80GB\nswap=16GB", None),  # Marcin's: nothing set → WSL's default
         ("[wsl2]\nnetworkingMode=mirrored\n", "mirrored"),
-        ('﻿[WSL2]\r\n  NetworkingMode = "Mirrored"  # since 22H2\r\n', "mirrored"),
+        ('\ufeff[WSL2]\r\n  NetworkingMode = "Mirrored"  # since 22H2\r\n', "mirrored"),
         ("[wsl2]\nnetworkingMode=nat ; comment\n", "nat"),
         ("[experimental]\nnetworkingMode=mirrored\n", None),  # wrong section
         ("networkingMode=mirrored\n[wsl2]\n", None),  # before any section
