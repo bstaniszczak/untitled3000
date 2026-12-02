@@ -1048,6 +1048,12 @@ class DocumentController:
         b.conflict = True
         b.disk_mtime_ns, b.disk_size = mtime_ns, size  # don't re-prompt for this state
         b.disk_digest = None
+        self.show_conflict_bar(view)
+
+    def show_conflict_bar(self, view: EditorView) -> None:
+        """The "changed on disk" bar above ``view`` for its buffer's conflict (also for a
+        tab moved to another window as a new view: ``ui/editor/move.py``)."""
+        b = view.buffer
         page = self._page_of(view)
         bar = page.conflict_bar
         bar.on_reload = lambda: self.reload_view(view, encoding=b.fmt.encoding, confirm=False)
