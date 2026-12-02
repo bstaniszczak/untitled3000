@@ -18,7 +18,11 @@ minor versions may still change settings, commands and the plugin API.
   first proves that no file changed since the preview (open tabs: not typed in; files on
   disk: not rewritten) and otherwise changes nothing and offers **Refresh**. An edit of one
   file still applies at once. Cancel is reported as *not applied* in the status bar instead
-  of an error dialog.
+  of an error dialog. Labels of change annotations that ask for confirmation (a server's
+  `needsConfirmation`) are shown in the pane header. If you leave some files unchecked in an
+  edit a **language server** started itself (`workspace/applyEdit`), the checked files are
+  changed but the server is answered *not applied* ("partially applied: the user left out N
+  files"), so it does not believe it got everything.
 
 ### Added
 - **Undo for a multi-file edit.** After an edit of several files is applied from the Edit

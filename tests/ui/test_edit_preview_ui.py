@@ -375,6 +375,47 @@ def test_confirmation_annotations_show_in_the_header(u3k: Any, tmp_path: Path) -
     pane.cancel()
 
 
+def test_no_undo_record_for_a_project_left_while_apply_was_writing(
+    u3k: Any, tmp_path: Path
+) -> None:
+    _open(u3k, tmp_path / "a.py", "value = 1\n")
+    closed = tmp_path / "b.py"
+    closed.write_bytes(b"value = 2\n")
+    results = _start(
+        u3k, _edit((tmp_path / "a.py", 0, 5, "total"), (closed, 0, 5, "total")), tmp_path
+    )
+    pane = _pending(u3k)
+    before = u3k.project_root
+    pane.apply()
+    u3k.project_root = tmp_path / "another-project"  # switched while Apply is writing
+    try:
+        assert pump(lambda: bool(results), timeout=5.0)
+    finally:
+        u3k.project_root = before
+    assert pane.applied is None  # no record for files of a project that was left
+
+
+def test_a_second_undo_while_one_runs_is_ignored(u3k: Any, tmp_path: Path) -> None:
+    a, closed = _applied(u3k, tmp_path)
+    assert u3k.run_command("edit.undo_multi_file_edit")
+    assert u3k.run_command("edit.undo_multi_file_edit")  # double click: ignored
+    assert pump(lambda: u3k.edit_preview.applied is None, timeout=5.0)
+    pump(lambda: False, timeout=0.5)
+    assert a.GetText() == "value = 1\n" and closed.read_bytes() == b"value = 2\r\n"
+    a.Undo()  # the tab was not undone twice: nothing left of the edit to undo
+    assert a.GetText() == "value = 1\n"
+
+
+def test_leaving_another_project_keeps_the_undo_record(u3k: Any, tmp_path: Path) -> None:
+    _applied(u3k, tmp_path)
+    pane = u3k.edit_preview
+    pane.applied.project = tmp_path  # the project the edit ran in
+    pane.workspace_left(tmp_path.parent / "elsewhere")
+    assert pane.applied is not None
+    pane.workspace_left(tmp_path)
+    assert pane.applied is None
+
+
 def _open_existing(frame: Any, path: Path) -> Any:
     frame.open_file(path)
     assert pump(lambda: frame.find_view(path.resolve()) is not None)

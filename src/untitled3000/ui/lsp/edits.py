@@ -300,6 +300,7 @@ class WorkspaceEdits:
                 rerun=rerun,
                 server=server,
                 notes=notes,
+                project=project,
             )
             self.frame.edit_preview.show(request)
 
@@ -371,6 +372,10 @@ class WorkspaceEdits:
             if stale_tab is not None:
                 pane.mark_stale(request, stale_tab)
                 return
+            if self.frame.project_root != request.project:  # switched while we checked
+                pane.dismiss(request)
+                finish(False, DECLINED)
+                return
             request.committed = True  # past the point of no return: no more Cancel
             self._run(
                 targets,
@@ -380,7 +385,7 @@ class WorkspaceEdits:
                 stamps,
                 done,
                 on_applied=lambda tabs, disk: _remember(
-                    self.frame, request.title, len(targets), tabs, disk
+                    self.frame, request.title, len(targets), tabs, disk, request.project
                 ),
                 expected=digests,
             )
@@ -577,9 +582,9 @@ def _remember(
     files: int,
     tabs: list[tuple[str, Path, EditorView]],
     disk: list[DiskEdit],
+    project: Path | None,
 ) -> None:
-
-    remember(frame, title, files, tabs, disk)
+    remember(frame, title, files, tabs, disk, project)
 
 
 def _changed_tabs(

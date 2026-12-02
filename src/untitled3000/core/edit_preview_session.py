@@ -119,6 +119,7 @@ class PreviewRequest:
     rerun: Callable[[], None] | None = None
     server: str | None = None  # the language server that asked (``workspace/applyEdit``)
     notes: tuple[str, ...] = ()  # labels of the annotations that ask for confirmation
+    project: Path | None = None  # the window's project when the preview was built
     committed: bool = False  # Apply passed its checks and is writing: no more Cancel
 
 

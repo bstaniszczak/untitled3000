@@ -129,7 +129,8 @@ class EditPreviewPane(wx.Panel):
         s = self.session
         if s is not None and _same_project(s.request.root, root):
             self._finish(DECLINED)
-        self.applied = None
+        if self.applied is not None and _same_project(self.applied.project, root):
+            self.applied = None
 
     def server_stopped(self, server: str, root: Path | None = None) -> None:
         """A language server of project ``root`` stopped: its waiting edit can no longer be

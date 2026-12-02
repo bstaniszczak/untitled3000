@@ -416,8 +416,16 @@ An edit of two or more files is shown before it is applied (`WorkspaceEdits._pre
   each while the counter matches; a tab that changed meanwhile puts the disk back
   (`restore_disk_edits`). A closed file opened in a tab since is compared by the tab's text
   (encoded as the file would be written); it is reverted in the tab (`apply_replacements`,
-  one undo step) and the disk is left alone, so it stays modified. Dropped by
-  `EditPreviewPane.workspace_left` (project switch hook, window close).
+  one undo step) and the disk is left alone, so it stays modified. The record belongs to the
+  project the edit ran in (`AppliedEdit.project`): `remember` keeps nothing if the window
+  has left it meanwhile, `undo_last` re-checks, and `EditPreviewPane.workspace_left(root)`
+  (project switch hook) drops only the record of its own project; closing the window drops
+  it too. Tabs are held weakly (`AppliedEdit.view`). `undo_last` has an in-flight flag
+  (`AppliedEdit.busy`, cleared on every way out): a second call is ignored. The disk writes
+  of both Apply and Undo check `DiskEdit.expected_hash` (the hash of the bytes the file must
+  hold) right before writing, besides mtime / size; `restore_disk_edits` only restores a file
+  that still holds the bytes just written and reports the others (they are left as they are).
+  `_read_closed` takes the stat before reading the bytes.
 - Commands: `edit_preview.apply` / `cancel` / `select_all` / `select_none`,
   `view.toggle_edit_preview`, `edit.undo_multi_file_edit` (`ui/commands/edit_preview_cmds.py`); context key
   `edit_preview_focus`. Enter / Esc are handled by the page itself.

@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -66,9 +67,17 @@ class AppliedEdit:
     and the bytes written to each disk file (the record keeps only their hash)."""
 
     record: MultiEditRecord
-    views: dict[str, EditorView] = field(default_factory=dict)
+    views: dict[str, weakref.ref[EditorView]] = field(default_factory=dict)  # weak: no tab kept
     after: dict[str, bytes] = field(default_factory=dict)
     files: int = 0
+    project: Path | None = None  # the window's project when the edit ran
+    busy: bool = False  # an undo is running: a second call is ignored
+
+    def view(self, key: str) -> EditorView | None:
+        """The tab the edit changed (None: closed / destroyed since)."""
+        ref = self.views.get(key)
+        v = ref() if ref is not None else None
+        return v if v else None
 
 
 def remember(
@@ -77,9 +86,11 @@ def remember(
     files: int,
     tabs: list[tuple[str, Path, EditorView]],
     disk: list[DiskEdit],
+    project: Path | None = None,
 ) -> None:
     """Keep the edit just applied (``files`` files; fewer than two: nothing to undo as one)
-    and offer Undo in the status bar."""
+    and offer Undo in the status bar. ``project``: the window's project when the edit was
+    started; if the window has left it meanwhile nothing is kept."""
     from untitled3000.core.paths import path_key
 
     pane = frame.edit_preview
@@ -90,10 +101,14 @@ def remember(
         key = path_key(e.path)
         records.append(disk_file(key, e.path, e.original, e.new_data))
         after[key] = e.new_data
-    if files < 2 or not records:
+    if files < 2 or not records or frame.project_root != project:
         return
     pane.applied = AppliedEdit(
-        MultiEditRecord(title, tuple(records)), {k: v for k, _p, v in tabs}, after, files
+        MultiEditRecord(title, tuple(records)),
+        {k: weakref.ref(v) for k, _p, v in tabs},
+        after,
+        files,
+        project,
     )
 
     def notice() -> None:  # after the caller's own "Renamed …" message
@@ -123,7 +138,8 @@ def _names(paths: list[Path]) -> str:
 
 def undo_last(frame: MainFrame) -> None:
     """Revert the last multi-file edit if nothing it touched changed since (see the module
-    docstring); otherwise say which files changed and change nothing."""
+    docstring); otherwise say which files changed and change nothing. A second call while
+    one is running is ignored."""
     from untitled3000.ui.lsp.edits import open_views
 
     pane = frame.edit_preview
@@ -131,13 +147,20 @@ def undo_last(frame: MainFrame) -> None:
     if applied is None:
         frame.set_status_message("No multi-file edit to undo")
         return
+    if applied.busy:
+        return
+    if frame.project_root != applied.project:  # the project was left: not this edit's files
+        pane.applied = None
+        frame.set_status_message("No multi-file edit to undo")
+        return
+    applied.busy = True
     app = frame.app
     record = applied.record
     views = open_views(frame)
     tabs: dict[str, FileState] = {}
     for f in record.files:
         if f.kind == "tab":
-            v = applied.views.get(f.key)
+            v = applied.view(f.key)
             tabs[f.key] = FileState(tab=(v.buffer.id, v.change_counter) if v else None)
         else:
             v = views.get(f.key)
@@ -147,12 +170,15 @@ def undo_last(frame: MainFrame) -> None:
                 )
     on_disk = [f for f in record.files if f.kind == "disk" and f.key not in tabs]
 
+    def idle() -> None:  # every way out of the undo ends here
+        applied.busy = False
+
     async def read() -> dict[str, tuple[bytes, int, int] | None]:
         def work() -> dict[str, tuple[bytes, int, int] | None]:
             out: dict[str, tuple[bytes, int, int] | None] = {}
             for f in on_disk:
                 try:
-                    st = f.path.stat()
+                    st = f.path.stat()  # before the read: the data is at least as new
                     out[f.key] = (content_hash(f.path.read_bytes()), st.st_mtime_ns, st.st_size)
                 except OSError:
                     out[f.key] = None
@@ -161,12 +187,14 @@ def undo_last(frame: MainFrame) -> None:
         return await asyncio.get_running_loop().run_in_executor(None, work)
 
     def failed(exc: BaseException) -> None:
+        idle()
         log.error("undo of the multi-file edit failed", exc_info=exc)
         if frame:
             frame.show_error(f"Undo failed: {exc}")
 
     def read_done(reads: dict[str, tuple[bytes, int, int] | None]) -> None:
-        if not frame or pane.applied is not applied:
+        if not frame or pane.applied is not applied or frame.project_root != applied.project:
+            idle()
             return
         current = dict(tabs)
         for f in on_disk:
@@ -174,8 +202,9 @@ def undo_last(frame: MainFrame) -> None:
             current[f.key] = FileState(disk_hash=got[0] if got else None)
         res = check_undo(record, current)
         if not res.ok:
+            idle()
             frame.set_status_message(
-                f"Not undone — changed since the edit: {_names(list(res.changed))}",
+                f"Not undone \u2014 changed since the edit: {_names(list(res.changed))}",
                 timeout=12.0,
             )
             return
@@ -183,7 +212,16 @@ def undo_last(frame: MainFrame) -> None:
         for f in on_disk:
             got = reads[f.key]
             assert got is not None and f.before is not None  # check_undo proved the file
-            edits.append(DiskEdit(f.path, applied.after[f.key], f.before, got[1], got[2]))
+            edits.append(
+                DiskEdit(
+                    f.path,
+                    applied.after[f.key],
+                    f.before,
+                    got[1],
+                    got[2],
+                    expected_hash=f.after_hash,
+                )
+            )
         write(edits, tabs)
 
     def write(edits: list[DiskEdit], states: dict[str, FileState]) -> None:
@@ -202,19 +240,22 @@ def undo_last(frame: MainFrame) -> None:
                 return
             _revert_tabs(frame, applied)
             pane.applied = None
+            idle()
             frame.set_status_message(f"Undid the edit of {applied.files} files")
 
         def refused(exc: BaseException) -> None:
             if isinstance(exc, EditRefused):  # write_disk_edits already restored the rest
+                idle()
                 if frame:
-                    frame.set_status_message(f"Not undone — {exc}", timeout=12.0)
+                    frame.set_status_message(f"Not undone \u2014 {exc}", timeout=12.0)
             else:
                 failed(exc)
 
         run_async(app.runtime, app.dispatcher, go(), on_done=done, on_error=refused)
 
     def _put_back(edits: list[DiskEdit], why: str = "the window changed") -> None:
-        """A tab changed while the files were written back: write the edit's bytes again."""
+        """A tab changed while the files were written back: write the edit's bytes again —
+        only into files that still hold what was just written."""
 
         async def go() -> list[Path]:
             return await asyncio.get_running_loop().run_in_executor(
@@ -222,9 +263,10 @@ def undo_last(frame: MainFrame) -> None:
             )
 
         def restored(lost: list[Path]) -> None:
-            extra = f"; could not restore {_names(lost)}" if lost else ""
+            idle()
+            extra = f"; left as they are (changed meanwhile): {_names(lost)}" if lost else ""
             if frame:
-                frame.set_status_message(f"Not undone — {why}{extra}", timeout=12.0)
+                frame.set_status_message(f"Not undone \u2014 {why}{extra}", timeout=12.0)
 
         run_async(app.runtime, app.dispatcher, go(), on_done=restored, on_error=failed)
 
@@ -240,12 +282,14 @@ def _tabs_changed(
     views = open_views(frame)
     for f in applied.record.files:
         if f.kind == "tab":
-            v = applied.views.get(f.key)
-            if not v or (v.buffer.id, v.change_counter) != (f.buffer_id, f.counter):
+            v = applied.view(f.key)
+            if v is None or (v.buffer.id, v.change_counter) != (f.buffer_id, f.counter):
                 return f"{f.path.name} changed meanwhile"
             continue
         v = views.get(f.key)
         was = states.get(f.key)
+        if v is None and was is not None:  # a tab it was compared by is gone now
+            return f"{f.path.name} changed meanwhile"
         if v and (was is None or _tab_text_hash(v) != f.after_hash):  # opened / typed in
             return f"{f.path.name} changed meanwhile"
     return None
@@ -260,7 +304,7 @@ def _revert_tabs(frame: MainFrame, applied: AppliedEdit) -> None:
     views = open_views(frame)
     for f in applied.record.files:
         if f.kind == "tab":
-            v = applied.views.get(f.key)
+            v = applied.view(f.key)
             if v and v.CanUndo():
                 v.Undo()
         else:
