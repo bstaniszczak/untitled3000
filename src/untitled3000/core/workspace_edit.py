@@ -24,7 +24,7 @@ Every failure is an :class:`EditRefused` whose message is meant for the user.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -199,14 +199,25 @@ def _read_closed(
 
 
 def prepare_disk_edits(
-    targets: Sequence[FileTarget], root: Path, *, fallback_encoding: str = "system"
+    targets: Sequence[FileTarget],
+    root: Path,
+    *,
+    fallback_encoding: str = "system",
+    expected: Mapping[str, bytes] | None = None,
 ) -> list[DiskEdit]:
     """Worker thread: read and edit every target in memory; nothing is written. Raises
-    :class:`EditRefused` for the first file that cannot be edited safely."""
+    :class:`EditRefused` for the first file that cannot be edited safely.
+
+    ``expected``: ``path_key`` → the ``content_hash`` of the bytes a preview was built from
+    (:attr:`ClosedText.digest`); a file whose bytes hash differently now is refused with
+    :data:`STALE` — the bytes written are exactly the ones that were shown."""
     real_root = _real(root)
     out: list[DiskEdit] = []
     for t in targets:
         data, st, text, fmt = _read_closed(t, real_root, fallback_encoding)
+        want = expected.get(t.key) if expected is not None else None
+        if want is not None and content_hash(data) != want:
+            raise EditRefused(f"{t.path.name}: {STALE}")
         try:
             new_data = encode_text(apply_target(text, t), fmt)
         except (ValueError, UnicodeError) as e:

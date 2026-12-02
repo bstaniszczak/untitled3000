@@ -201,6 +201,23 @@ def test_read_closed_texts_and_freshness(tmp_path: Path) -> None:
     assert not W.closed_unchanged(snap)
 
 
+def test_prepare_refuses_bytes_other_than_the_previewed_ones(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"old\n")
+    b.write_bytes(b"old\n")
+    ts = targets(edit(a, (r(0, 0, 0, 3), "new")), edit(b, (r(0, 0, 0, 3), "new")))
+    snaps = W.read_closed_texts(ts, tmp_path)  # the preview reads …
+    digests = {k: s.digest for k, s in snaps.items()}
+    assert len(W.prepare_disk_edits(ts, tmp_path, expected=digests)) == 2  # … the write agrees
+    b.write_bytes(b"old\n")  # a touch only: same bytes, still fine
+    assert W.prepare_disk_edits(ts, tmp_path, expected=digests)
+    b.write_bytes(b"xyz\n")  # changed between the check and the write (same size)
+    with pytest.raises(W.EditRefused, match=r"b\.py: the file changed"):
+        W.prepare_disk_edits(ts, tmp_path, expected=digests)
+    assert a.read_bytes() == b"old\n"  # prepare writes nothing
+    assert W.prepare_disk_edits(ts, tmp_path)  # without digests: as before
+
+
 def test_read_closed_texts_refuses_binary(tmp_path: Path) -> None:
     a = tmp_path / "a.bin"
     a.write_bytes(b"\x00\x01\x02")
