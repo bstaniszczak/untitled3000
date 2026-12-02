@@ -168,9 +168,9 @@ def test_cancelling_paths_always_answer(u3k: Any, tmp_path: Path) -> None:
     # a language server that stopped
     r2 = _start(u3k, edit, tmp_path, origin="server", server="pyright", stamps={})
     _pending(u3k)
-    pane.server_stopped("other")
+    pane.server_stopped("other", tmp_path)
     assert pane.pending  # another server: untouched
-    pane.server_stopped("pyright")
+    pane.server_stopped("pyright", tmp_path)
     assert r2 and r2[0][0] is False
     # the toggle command and the pane's close button
     r3 = _start(u3k, edit, tmp_path)
