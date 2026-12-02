@@ -92,7 +92,7 @@ def create_tutorial_project(ctx: CommandContext) -> None:
 def _docs_page(ctx: CommandContext):
     from untitled3000.ui.docs_viewer import DocsPage
 
-    nb = ctx.window.notebook
+    nb = ctx.window.active_notebook()
     idx = nb.GetSelection()
     page = nb.GetPage(idx) if idx >= 0 else None
     return page if isinstance(page, DocsPage) else None

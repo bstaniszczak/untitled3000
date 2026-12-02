@@ -17,7 +17,7 @@ commands = CommandSet(owner="builtin")
 
 
 def _has_tab(ctx: CommandContext) -> bool:
-    return ctx.window.notebook.GetPageCount() > 0
+    return ctx.window.active_notebook().GetPageCount() > 0
 
 
 def _enabled(kind: tab_ops.CloseKind) -> Callable[[CommandContext], bool]:

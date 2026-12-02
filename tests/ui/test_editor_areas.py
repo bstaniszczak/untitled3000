@@ -79,3 +79,22 @@ def test_closing_and_selecting_tabs_of_a_floating_area(u3k: Any, tmp_path: Path)
     assert u3k.close_view(first)
     assert area.notebook.GetPageCount() == 1 and u3k.find_view(p.resolve()) is None
     assert u3k.page_index(second) == 0
+
+
+def test_tab_and_group_commands_act_on_the_active_area(u3k: Any) -> None:
+    main_view = u3k.new_file()
+    area = floating(u3k)
+    u3k.areas.focus(area)
+    a = u3k.new_file()
+    b = u3k.new_file()
+    assert area.active_view() is b
+    assert u3k.run_command("view.next_tab")
+    assert area.active_view() is a and u3k.areas.main.active_view() is main_view
+    assert u3k.run_command("view.select_tab", {"index": -1})
+    assert area.active_view() is b
+    assert u3k.run_command("view.split_right")
+    assert area.notebook.group_count() == 2 and u3k.notebook.group_count() == 1
+    assert u3k.run_command("view.focus_group", {"group": 0})
+    assert area.active_view() is a
+    assert u3k.run_command("view.unsplit_all")
+    assert area.notebook.group_count() == 1

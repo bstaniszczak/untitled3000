@@ -10,7 +10,7 @@ commands = CommandSet(owner="builtin")
 
 
 def _tabs(ctx: CommandContext) -> int:
-    return ctx.window.notebook.GetPageCount()
+    return ctx.window.active_notebook().GetPageCount()
 
 
 def _focus_active(ctx: CommandContext) -> None:
@@ -22,7 +22,7 @@ def _focus_active(ctx: CommandContext) -> None:
 @commands.command("view.next_tab", title="View: Next Tab", is_enabled=lambda c: _tabs(c) > 1)
 def next_tab(ctx: CommandContext) -> None:
     """Switch to the next tab."""
-    nb = ctx.window.notebook
+    nb = ctx.window.active_notebook()
     nb.SetSelection((nb.GetSelection() + 1) % nb.GetPageCount())
     _focus_active(ctx)
 
@@ -30,7 +30,7 @@ def next_tab(ctx: CommandContext) -> None:
 @commands.command("view.prev_tab", title="View: Previous Tab", is_enabled=lambda c: _tabs(c) > 1)
 def prev_tab(ctx: CommandContext) -> None:
     """Switch to the previous tab."""
-    nb = ctx.window.notebook
+    nb = ctx.window.active_notebook()
     nb.SetSelection((nb.GetSelection() - 1) % nb.GetPageCount())
     _focus_active(ctx)
 
@@ -48,7 +48,7 @@ def focus_editor(ctx: CommandContext) -> None:
 @commands.command("view.select_tab")
 def select_tab(ctx: CommandContext, index: int) -> None:
     """Select tab by index (negative counts from the end)."""
-    nb = ctx.window.notebook
+    nb = ctx.window.active_notebook()
     n = nb.GetPageCount()
     if not n:
         return
@@ -300,7 +300,7 @@ def set_indentation(
 
 def _split(ctx: CommandContext, side: str) -> None:
     w = ctx.window
-    nb = w.notebook
+    nb = w.active_notebook()
     page = nb.GetCurrentPage()
     if page is None or not nb.move_to_side(page, side):
         w.set_status_message("Split needs at least two tabs (the active one moves to a new group)")
@@ -311,7 +311,7 @@ def _split(ctx: CommandContext, side: str) -> None:
 @commands.command(
     "view.split_right",
     title="View: Move Tab to Right Group",
-    is_enabled=lambda c: c.window.notebook.GetPageCount() > 1,
+    is_enabled=lambda c: c.window.active_notebook().GetPageCount() > 1,
 )
 def split_right(ctx: CommandContext) -> None:
     """Move the active tab to the group on its right — a new group when there is none (the
@@ -322,7 +322,7 @@ def split_right(ctx: CommandContext) -> None:
 @commands.command(
     "view.split_down",
     title="View: Move Tab to Bottom Group",
-    is_enabled=lambda c: c.window.notebook.GetPageCount() > 1,
+    is_enabled=lambda c: c.window.active_notebook().GetPageCount() > 1,
 )
 def split_down(ctx: CommandContext) -> None:
     """Move the active tab to the group below it — a new group when there is none."""
@@ -332,11 +332,13 @@ def split_down(ctx: CommandContext) -> None:
 @commands.command("view.unsplit_all", title="View: Single Group")
 def unsplit_all(ctx: CommandContext) -> None:
     """Merge all tab groups back into one."""
-    ctx.window.notebook.UnsplitAll()
+    ctx.window.active_notebook().UnsplitAll()
     _focus_active(ctx)
 
 
-@commands.command("view.focus_group", is_enabled=lambda c: c.window.notebook.group_count() > 1)
+@commands.command(
+    "view.focus_group", is_enabled=lambda c: c.window.active_notebook().group_count() > 1
+)
 def focus_group(ctx: CommandContext, direction: str = "next", group: int | None = None) -> None:
     """Focus another tab group: ``direction`` is ``left``, ``right``, ``up`` or ``down`` (the
     group on that side, by the groups' positions on screen), ``next`` (display order,
@@ -350,12 +352,13 @@ def focus_group(ctx: CommandContext, direction: str = "next", group: int | None 
     if group is not None:
         if isinstance(group, bool) or not isinstance(group, int):
             w.set_status_message("view.focus_group: group must be a number (0 = the first)")
-        elif not focus(w, group):
-            w.set_status_message(f"No tab group {group} (there are {w.notebook.group_count()})")
+        elif not focus(w, group, w.active_notebook()):
+            count = w.active_notebook().group_count()
+            w.set_status_message(f"No tab group {group} (there are {count})")
         return
     if direction not in DIRECTIONS:
         w.set_status_message(f"view.focus_group: direction must be one of {', '.join(DIRECTIONS)}")
-    elif not focus(w, direction):  # type: ignore[arg-type]  # checked above
+    elif not focus(w, direction, w.active_notebook()):  # type: ignore[arg-type]  # checked above
         w.set_status_message(f"No tab group {direction} of this one")
 
 
