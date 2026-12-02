@@ -182,7 +182,8 @@ preserved. `areas` are the display client rectangles; DPI is not involved (scree
 
 - **Capture** (`capture` → `_capture_floating`): every shown floating area with tabs to save
   becomes a `FloatingWindowState`: geometry from its host (`window_geometry`: `GetRect()` +
-  `IsMaximized()`; a minimised window keeps the rectangle of its last capture), its groups
+  `IsMaximized()`; a minimised window keeps the rectangle of its last capture or restore,
+  else gets 800 x 600 next to the main window), its groups
   (`_capture_groups`, the same code as the main area: placeholders written back unchanged,
   documentation tabs skipped), the layout (`EditorTabs.layout_snapshot` over the kept groups)
   and the active group. The active area, when floating, is `misc["active_window"]`. A window
@@ -191,12 +192,15 @@ preserved. `areas` are the display client rectangles; DPI is not involved (scree
 - **Restore** (`restore` → `_restore_floating`): after the main window's tabs, for each
   saved window: the tabs to restore are picked like the main ones (empty untitled tabs and
   files open already skipped, one `seen` set over all windows); a window with none is not
-  opened. Otherwise `MainFrame.create_floating_window(rect=wx.Rect)` (F4) opens it at
-  `fit_geometry(geometry, displays, primary)` (`wx.Display` client areas), `Maximize()`
-  when it was, then `prepare_groups` with its layout and placeholder tabs (lazy, as in the
-  main window). Without `create_floating_window` (or when it returns None) the tabs go to the
-  main window. Last the saved active window becomes the active area (`focus_area`), raised
-  only while one of this window's frames has the foreground (`_activate`: never taken from
+  opened. Otherwise `MainFrame.create_floating_window(rect=wx.Rect, activate=False)` (F4;
+  `activate` only passed when the function takes it) opens it at
+  `fit_geometry(geometry, displays, primary)` (`wx.Display` client areas) without activating
+  it, `Maximize()` when it was, then `prepare_groups` with its layout and placeholder tabs
+  (lazy, as in the main window). Without `create_floating_window`, when it returns None or
+  raises (too many windows) the tabs go to the main window and the restore goes on (their
+  hot-exit buffers must not be collected by the next save). Last `activate_area` makes the
+  saved active window the active area and refreshes once (also when it was active already),
+  raising it only while one of this window's frames has the foreground (never taken from
   another app), then `lazy.after_restore()` builds the active area's current tab first.
 - **Projects**: `park_workspace` takes the shown floating areas out of `MainFrame.areas`
   (`EditorAreas.remove`; their handlers stay bound) and hides their hosts; they travel in

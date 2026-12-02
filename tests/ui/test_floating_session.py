@@ -57,9 +57,17 @@ class Floating:
     def __init__(self, frame: Any) -> None:
         self.frame = frame
         self.rects: list[wx.Rect | None] = []
+        self.activate: list[bool] = []
         self.closed: list[tuple[wx.Frame, bool]] = []
+        self.fail: Exception | None = None  # raised by the next create
 
-    def create(self, *, rect: wx.Rect | None = None, window_id: int | None = None) -> _Host:
+    def create(
+        self, *, rect: wx.Rect | None = None, window_id: int | None = None, activate: bool = True
+    ) -> _Host:
+        if self.fail is not None:
+            error, self.fail = self.fail, None
+            raise error
+        self.activate.append(activate)
         frame = self.frame
         host = _Host(frame, title="floating", size=(600, 400))
         nb = EditorTabs(host, frame.app.dispatcher)
@@ -325,6 +333,70 @@ def test_a_window_with_nothing_to_restore_is_not_opened(
     u3k.workspace.load(root)
     wait_project(u3k)
     assert floating.rects == [] and u3k.areas.floating() == []
+
+
+def test_a_window_that_cannot_be_opened_sends_its_tabs_to_the_main_window(
+    u3k: Any, floating: Floating, tmp_path: Path
+) -> None:
+    """F4 refuses a window beyond MAX_WINDOWS (RuntimeError): the restore goes on, the
+    window's tabs (and their unsaved text) open in the main window."""
+    root = _project(tmp_path)
+    window = FloatingWindowState(
+        WindowGeometry(0, 0, 500, 400),
+        [GroupState([_state(root / "b.txt"), ViewState(untitled_id="3", buffer_id="d")])],
+    )
+    _save_floating(u3k, root, window, main=[_state(root / "a.txt")], buffers={"d": ("t", FMT)})
+    floating.fail = RuntimeError("too many floating windows")
+    u3k.workspace.load(root)
+    wait_project(u3k)
+    wait_tabs(u3k)
+    assert u3k.areas.floating() == []
+    nb = u3k.notebook
+    assert nb.GetPageCount() == 3
+    draft = next(v for v in u3k.views() if v.buffer.path is None)
+    assert draft.GetText() == "t"
+    assert u3k.active_view() is not None  # after_restore ran
+    for v in u3k.views():
+        v.SetSavePoint()
+
+
+def test_restored_windows_are_opened_without_activation(
+    u3k: Any, floating: Floating, tmp_path: Path
+) -> None:
+    root = _project(tmp_path)
+    window = FloatingWindowState(
+        WindowGeometry(0, 0, 500, 400), [GroupState([_state(root / "b.txt")])]
+    )
+    _save_floating(u3k, root, window, main=[_state(root / "a.txt")])
+    u3k.workspace.load(root)
+    wait_project(u3k)
+    assert floating.activate == [False]
+    assert u3k.areas.active is u3k.areas.main  # the saved active window: the main one
+    assert pump(lambda: u3k.active_view() is not None)
+    assert u3k.active_view().buffer.path == root / "a.txt"
+
+
+def test_geometry_of_a_window_minimised_before_any_capture(
+    u3k: Any, floating: Floating, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from untitled3000.ui.workspace import window_geometry
+
+    root = _project(tmp_path)
+    x, y = _on_primary()
+    window = FloatingWindowState(
+        WindowGeometry(x + 10, y + 10, 500, 400), [GroupState([_state(root / "b.txt")])]
+    )
+    _save_floating(u3k, root, window)
+    u3k.workspace.load(root)
+    wait_project(u3k)
+    [area] = u3k.areas.floating()
+    monkeypatch.setattr(area.host, "IsIconized", lambda: True)
+    assert window_geometry(area) == WindowGeometry(x + 10, y + 10, 500, 400)  # as restored
+    fresh = floating.area()  # never captured nor restored: next to the main window
+    monkeypatch.setattr(fresh.host, "IsIconized", lambda: True)
+    g = window_geometry(fresh)
+    main = u3k.GetRect()
+    assert (g.x, g.y, g.width, g.height) == (main.x + 40, main.y + 40, 800, 600)
 
 
 def test_without_floating_windows_their_tabs_open_in_the_main_window(

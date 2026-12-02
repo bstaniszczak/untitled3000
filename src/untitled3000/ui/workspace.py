@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import inspect
 import json
 import logging
 import time
@@ -194,11 +195,15 @@ _last_geometry: weakref.WeakKeyDictionary[EditorArea, WindowGeometry] = weakref.
 
 def window_geometry(area: EditorArea) -> WindowGeometry:
     """Where a floating window is (screen pixels). A minimised window has no useful
-    rectangle: the one it had when last captured is used then."""
+    rectangle: the one it had when last captured (or restored) is used then, else a default
+    size next to the main window."""
     host = area.host
-    last = _last_geometry.get(area)
-    if host.IsIconized() and last is not None:
-        return last
+    if host.IsIconized():
+        last = _last_geometry.get(area)
+        if last is not None:
+            return last
+        m = area.frame.GetRect() if not area.frame.IsIconized() else wx.Rect(0, 0, 800, 600)
+        return WindowGeometry(m.x + 40, m.y + 40, 800, 600)
     r = host.GetRect()
     geometry = WindowGeometry(r.x, r.y, max(r.width, 1), max(r.height, 1), host.IsMaximized())
     _last_geometry[area] = geometry
@@ -403,10 +408,16 @@ def _restore_floating(
         area: EditorArea | None = None
         if create is not None:
             g = fit_geometry(w.geometry, displays, primary)
-            win = create(rect=wx.Rect(g.x, g.y, g.width, g.height))
+            try:
+                win = _create_window(create, wx.Rect(g.x, g.y, g.width, g.height))
+            except Exception:  # e.g. too many windows: the tabs must still come back
+                log.exception("could not open a floating window")
+                win = None
             area = area_of(win) if win else None
-            if area is not None and g.maximized:
-                win.Maximize()
+            if area is not None:
+                _last_geometry[area] = g  # until captured (a window minimised before that)
+                if g.maximized:
+                    area.host.Maximize()
         if area is None:  # no floating window possible: its tabs join the main window
             log.warning("floating window not restored; its tabs open in the main window")
             for tabs in picked:
@@ -428,12 +439,28 @@ def _restore_floating(
     return opened, active
 
 
-def _activate(frame: MainFrame, area: EditorArea) -> None:
-    """The restored active window: the active area, and in front of the others while one
-    of this window's frames has the foreground (never taken from another app)."""
-    if frame.is_active() and not area.host.IsActive():
+def _create_window(create: Callable[..., Any], rect: wx.Rect) -> Any:
+    """``create_floating_window(rect=…)``, without activating the window where it can be
+    asked (``activate=False``): the restore decides which window is active."""
+    try:
+        params = inspect.signature(create).parameters
+    except TypeError, ValueError:
+        params = {}
+    takes = "activate" in params or any(p.kind is p.VAR_KEYWORD for p in params.values())
+    return create(rect=rect, activate=False) if takes else create(rect=rect)
+
+
+def activate_area(frame: MainFrame, area: EditorArea) -> None:
+    """``area`` becomes the active one again (a restore, a project shown again), and
+    everything that follows the active editor is refreshed once, also when it was active
+    already. Its window comes to the front only while one of this window's frames has the
+    foreground (never taken from another app)."""
+    if frame.is_active() and area.host and not area.host.IsActive():
         area.host.Raise()
-    frame.focus_area(area)
+    before = frame.areas.active
+    frame.focus_area(area)  # refreshes when the active area changed
+    if frame.areas.active is before:
+        frame._on_page_changed()
 
 
 def restore(
@@ -477,7 +504,7 @@ def restore(
     finally:
         frame._bulk = False
     if opened:
-        _activate(frame, active_area or frame.areas.main)
+        activate_area(frame, active_area or frame.areas.main)
     trace.mark("restore_tabs_requested")
     layout = session.misc.get("pane_layout")
     if session.project_root is None and frame.panes.global_default:
