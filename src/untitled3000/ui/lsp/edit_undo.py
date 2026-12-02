@@ -29,7 +29,9 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import time
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -47,6 +49,7 @@ from untitled3000.core.textfile import content_hash, decode_bytes, encode_text
 from untitled3000.core.workspace_edit import (
     DiskEdit,
     EditRefused,
+    RestoreReport,
     restore_disk_edits,
     write_disk_edits,
 )
@@ -59,6 +62,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MAX_LISTED = 5
+#: a run that never ended (a cancelled future runs no callback) stops blocking after this
+BUSY_TIMEOUT_S = 120.0
 
 
 @dataclass(eq=False)
@@ -71,7 +76,21 @@ class AppliedEdit:
     after: dict[str, bytes] = field(default_factory=dict)
     files: int = 0
     project: Path | None = None  # the window's project when the edit ran
-    busy: bool = False  # an undo is running: a second call is ignored
+    busy_since: float | None = None  # when the running undo began (None: none runs)
+
+    @property
+    def busy(self) -> bool:
+        """An undo is running: a second call is ignored. Self-healing: a run that never
+        called :meth:`idle` (its future was cancelled) counts only for
+        :data:`BUSY_TIMEOUT_S`."""
+        s = self.busy_since
+        return s is not None and time.monotonic() - s < BUSY_TIMEOUT_S
+
+    def begin(self) -> None:
+        self.busy_since = time.monotonic()
+
+    def idle(self) -> None:
+        self.busy_since = None
 
     def view(self, key: str) -> EditorView | None:
         """The tab the edit changed (None: closed / destroyed since)."""
@@ -140,7 +159,6 @@ def undo_last(frame: MainFrame) -> None:
     """Revert the last multi-file edit if nothing it touched changed since (see the module
     docstring); otherwise say which files changed and change nothing. A second call while
     one is running is ignored."""
-    from untitled3000.ui.lsp.edits import open_views
 
     pane = frame.edit_preview
     applied = pane.applied
@@ -153,7 +171,18 @@ def undo_last(frame: MainFrame) -> None:
         pane.applied = None
         frame.set_status_message("No multi-file edit to undo")
         return
-    applied.busy = True
+    applied.begin()
+    try:
+        _start_undo(frame, applied)
+    except BaseException:  # the setup failed before any callback could clear the flag
+        applied.idle()
+        raise
+
+
+def _start_undo(frame: MainFrame, applied: AppliedEdit) -> None:
+    from untitled3000.ui.lsp.edits import open_views
+
+    pane = frame.edit_preview
     app = frame.app
     record = applied.record
     views = open_views(frame)
@@ -170,8 +199,20 @@ def undo_last(frame: MainFrame) -> None:
                 )
     on_disk = [f for f in record.files if f.kind == "disk" and f.key not in tabs]
 
-    def idle() -> None:  # every way out of the undo ends here
-        applied.busy = False
+    idle = applied.idle  # every way out of the undo ends here
+
+    def guarded[**P](fn: Callable[P, None]) -> Callable[P, None]:
+        """A posted callback that raises must not leave the undo marked as running (the
+        dispatcher only logs): the user gets a message and the next Undo can run."""
+
+        @functools.wraps(fn)
+        def run(*a: P.args, **kw: P.kwargs) -> None:
+            try:
+                fn(*a, **kw)
+            except Exception as exc:
+                failed(exc)
+
+        return run
 
     async def read() -> dict[str, tuple[bytes, int, int] | None]:
         def work() -> dict[str, tuple[bytes, int, int] | None]:
@@ -251,26 +292,26 @@ def undo_last(frame: MainFrame) -> None:
             else:
                 failed(exc)
 
-        run_async(app.runtime, app.dispatcher, go(), on_done=done, on_error=refused)
+        run_async(app.runtime, app.dispatcher, go(), on_done=guarded(done), on_error=refused)
 
     def _put_back(edits: list[DiskEdit], why: str = "the window changed") -> None:
         """A tab changed while the files were written back: write the edit's bytes again —
         only into files that still hold what was just written."""
 
-        async def go() -> list[Path]:
+        async def go() -> RestoreReport:
             return await asyncio.get_running_loop().run_in_executor(
                 None, functools.partial(restore_disk_edits, edits)
             )
 
-        def restored(lost: list[Path]) -> None:
+        def restored(report: RestoreReport) -> None:
             idle()
-            extra = f"; left as they are (changed meanwhile): {_names(lost)}" if lost else ""
+            extra = f"; {report.describe()}" if report else ""
             if frame:
                 frame.set_status_message(f"Not undone \u2014 {why}{extra}", timeout=12.0)
 
-        run_async(app.runtime, app.dispatcher, go(), on_done=restored, on_error=failed)
+        run_async(app.runtime, app.dispatcher, go(), on_done=guarded(restored), on_error=failed)
 
-    run_async(app.runtime, app.dispatcher, read(), on_done=read_done, on_error=failed)
+    run_async(app.runtime, app.dispatcher, read(), on_done=guarded(read_done), on_error=failed)
 
 
 def _tabs_changed(

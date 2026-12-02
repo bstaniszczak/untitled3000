@@ -421,10 +421,15 @@ An edit of two or more files is shown before it is applied (`WorkspaceEdits._pre
   has left it meanwhile, `undo_last` re-checks, and `EditPreviewPane.workspace_left(root)`
   (project switch hook) drops only the record of its own project; closing the window drops
   it too. Tabs are held weakly (`AppliedEdit.view`). `undo_last` has an in-flight flag
-  (`AppliedEdit.busy`, cleared on every way out): a second call is ignored. The disk writes
+  (`AppliedEdit.busy`, cleared on every way out — the posted callbacks are wrapped so one that
+  raises clears it and tells the user, the synchronous setup clears it before re-raising; a
+  run whose future was cancelled stops counting after `BUSY_TIMEOUT_S`): a second call is
+  ignored. The disk writes
   of both Apply and Undo check `DiskEdit.expected_hash` (the hash of the bytes the file must
   hold) right before writing, besides mtime / size; `restore_disk_edits` only restores a file
-  that still holds the bytes just written and reports the others (they are left as they are).
+  that still holds the bytes just written and returns a `RestoreReport`: `changed` (someone
+  else changed it since: left as it is) and `failed` (I/O error) each get their own wording
+  (`RestoreReport.describe`).
   `_read_closed` takes the stat before reading the bytes.
 - Commands: `edit_preview.apply` / `cancel` / `select_all` / `select_none`,
   `view.toggle_edit_preview`, `edit.undo_multi_file_edit` (`ui/commands/edit_preview_cmds.py`); context key
