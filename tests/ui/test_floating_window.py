@@ -514,3 +514,20 @@ def test_a_failed_move_to_a_new_group_leaves_no_empty_group(
     with pytest.raises(RuntimeError):
         tab_transfer.transfer(u3k, view.page, win.notebook, group=gid, side="right")
     assert win.notebook.group_count() == 1 and u3k.areas.main.holds(view.page)
+
+
+def test_the_documentation_tab_in_a_floating_window_is_shown_there(
+    u3k: Any, tmp_path: Path
+) -> None:
+    from untitled3000.ui.docs_viewer import DocsPage
+
+    first = _file(tmp_path, "one.md", "# One\n")
+    second = _file(tmp_path, "two.md", "# Two\n")
+    u3k.open_docs(first)
+    page = u3k.notebook.GetCurrentPage()
+    win = u3k.create_floating_window()
+    new = tab_transfer.transfer(u3k, page, win.notebook)
+    assert isinstance(new, DocsPage)
+    u3k.focus_area(u3k.areas.main)
+    u3k.open_docs(second)  # reused where it is, that window becomes the active one
+    assert u3k.areas.active is win.area and new.current == (second, "")

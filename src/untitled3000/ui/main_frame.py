@@ -1326,6 +1326,9 @@ class MainFrame(wx.Frame):
                 page = nb.GetPage(i)
                 if isinstance(page, DocsPage):
                     nb.SetSelection(i)
+                    if area.floating and not area.host.IsActive():
+                        area.host.Raise()  # in a floating window: to the front
+                    self.focus_area(area)
                     page.navigate(path, text=text)
                     return
         nb = self.active_notebook()
