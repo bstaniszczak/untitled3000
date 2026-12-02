@@ -26,13 +26,12 @@ from untitled3000.core.session import (
     ViewState,
     WindowGeometry,
 )
+from untitled3000.core.windows import MAX_GROUPS, MAX_WINDOWS  # caps: saved and restored
 
 log = logging.getLogger(__name__)
 
 MISC_KEY = "windows"
 ACTIVE_KEY = "active_window"
-MAX_WINDOWS = 16  # more are dropped on load (a corrupt file must not open hundreds of frames)
-MAX_GROUPS = 16  # per window
 
 
 @dataclass(slots=True)
@@ -48,12 +47,22 @@ class FloatingWindowState:
         return [v for g in self.groups for v in g.tabs]
 
     def to_json(self) -> dict[str, Any]:
-        index = {i: i for i in range(len(self.groups))}
+        """At most :data:`MAX_GROUPS` groups are written (the rest could not be restored)."""
+        groups, layout, active = self.groups, self.layout, self.active_group
+        if len(groups) > MAX_GROUPS:
+            log.warning(
+                "floating window has %d groups, saving the first %d", len(groups), MAX_GROUPS
+            )
+            keep = list(range(MAX_GROUPS))
+            groups = groups[:MAX_GROUPS]
+            layout = tab_layout.restrict(layout, keep) or 0
+            active = min(active, MAX_GROUPS - 1)
+        index = {i: i for i in range(len(groups))}
         return {
             **self.geometry.to_json(),
-            "groups": [g.to_json() for g in self.groups],
-            "layout": tab_layout.to_json(self.layout, index),
-            "active_group": self.active_group,
+            "groups": [g.to_json() for g in groups],
+            "layout": tab_layout.to_json(layout, index),
+            "active_group": active,
         }
 
     @classmethod
@@ -85,8 +94,9 @@ class FloatingWindowState:
 
 
 def windows_to_json(windows: Sequence[FloatingWindowState]) -> list[dict[str, Any]]:
-    """The value of ``misc["windows"]``; windows without tabs are left out."""
-    return [w.to_json() for w in windows if w.views()]
+    """The value of ``misc["windows"]``; windows without tabs are left out, and at most
+    :data:`MAX_WINDOWS` are written (what a load would keep)."""
+    return [w.to_json() for w in windows if w.views()][:MAX_WINDOWS]
 
 
 def _parse_indexed(misc: Any) -> list[tuple[int, FloatingWindowState]]:
@@ -146,7 +156,9 @@ def set_windows(
         return
     session.misc[MISC_KEY] = data
     if active is not None and 0 <= active < len(windows) and windows[active].views():
-        session.misc[ACTIVE_KEY] = 1 + sum(1 for w in windows[:active] if w.views())
+        pos = sum(1 for w in windows[:active] if w.views())
+        if pos < len(data):  # not beyond the cap
+            session.misc[ACTIVE_KEY] = pos + 1
 
 
 def floating_windows(session: Session) -> list[FloatingWindowState]:

@@ -17,7 +17,6 @@ from untitled3000.core.session import (
 )
 from untitled3000.core.textfile import TextFormat
 from untitled3000.core.window_session import (
-    MAX_WINDOWS,
     FloatingWindowState,
     fit_geometry,
     floating_windows,
@@ -26,6 +25,7 @@ from untitled3000.core.window_session import (
     set_windows,
     windows_to_json,
 )
+from untitled3000.core.windows import MAX_GROUPS, MAX_WINDOWS
 
 
 def tab(name: str, **kw: Any) -> ViewState:
@@ -276,3 +276,38 @@ def test_active_window_follows_dropped_window() -> None:
     assert parse_active_window(misc) == 0
     misc["active_window"] = 1  # points at the dropped one
     assert parse_active_window(misc) is None
+
+
+# -- caps on save -------------------------------------------------------------------------------
+def test_save_writes_at_most_max_windows() -> None:
+    s = Session()
+    set_windows(s, [sample() for _ in range(MAX_WINDOWS + 3)])
+    assert len(s.misc["windows"]) == MAX_WINDOWS
+    assert len(parse_windows(s.misc)) == MAX_WINDOWS
+
+
+def test_active_window_beyond_cap_not_saved() -> None:
+    s = Session()
+    set_windows(s, [sample() for _ in range(MAX_WINDOWS + 3)], active=MAX_WINDOWS + 1)
+    assert "active_window" not in s.misc
+
+
+def test_save_writes_at_most_max_groups_per_window() -> None:
+    n = MAX_GROUPS + 4
+    w = FloatingWindowState(
+        WindowGeometry(0, 0, 100, 100),
+        [GroupState([tab(f"{i}.py")]) for i in range(n)],
+        tab_layout.flat("horizontal", [], n),
+        n - 1,
+    )
+    [back] = parse_windows({"windows": windows_to_json([w])})
+    assert len(back.groups) == MAX_GROUPS
+    assert tab_layout.leaves(back.layout) == list(range(MAX_GROUPS))
+    assert back.active_group == MAX_GROUPS - 1
+
+
+def test_huge_ratio_falls_back_to_row() -> None:
+    d = sample().to_json()
+    d["layout"]["ratios"] = [10**400, 1]
+    [w] = parse_windows({"windows": [d]})
+    assert tab_layout.leaves(w.layout) == [0, 1]

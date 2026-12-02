@@ -25,6 +25,8 @@ from untitled3000.core import tab_layout
 log = logging.getLogger(__name__)
 
 MAIN = 0  # id of the main window
+MAX_WINDOWS = 16  # floating windows (what a session saves and restores)
+MAX_GROUPS = 16  # groups per window
 
 
 @dataclass(eq=False)
@@ -59,6 +61,7 @@ class Windows:
         self.areas: dict[int, Area] = {MAIN: Area(MAIN, {main_group: []}, main_group, main_group)}
         self._mru: list[int] = [MAIN]
         self._next_window = 1
+        self._next_group = main_group + 1  # group ids are never reused
 
     # -- queries ------------------------------------------------------------------------------
     @property
@@ -103,13 +106,25 @@ class Windows:
 
     # -- changes ------------------------------------------------------------------------------
     def _new_group_id(self) -> int:
-        used = {g for a in self.areas.values() for g in a.tabs}
-        return max(used, default=-1) + 1
+        gid = self._next_group
+        self._next_group += 1
+        return gid
 
-    def open_window(self, tabs: list[int] | None = None) -> int:
+    def can_open_window(self) -> bool:
+        """False at :data:`MAX_WINDOWS` floating windows (more could not be restored)."""
+        return len(self.areas) - 1 < MAX_WINDOWS
+
+    def can_split(self, gid: int) -> bool:
+        """False for an unknown group or one whose window has :data:`MAX_GROUPS` groups."""
+        w = self.window_of_group(gid)
+        return w is not None and len(self.areas[w].tabs) < MAX_GROUPS
+
+    def open_window(self, tabs: list[int] | None = None) -> int | None:
         """A new floating window with one group holding ``tabs`` (moved from wherever they
-        are). Returns the window id; it becomes the active area. Window ids are never
-        reused within a run."""
+        are). Returns the window id (it becomes the active area), or None at the window cap.
+        Window and group ids are never reused within a run."""
+        if not self.can_open_window():
+            return None
         wid = self._next_window
         self._next_window += 1
         gid = self._new_group_id()
@@ -135,10 +150,14 @@ class Windows:
         self.focus(w)
 
     def add_tab(self, tab: int, gid: int, index: int | None = None) -> None:
-        """Put a new ``tab`` into group ``gid`` (``index`` None = at the end)."""
+        """Put a new ``tab`` into group ``gid`` (``index`` None = at the end). Raises
+        ``KeyError`` for an unknown group and ``ValueError`` when the tab is already in a
+        group (use :meth:`move_tab`)."""
         w = self.window_of_group(gid)
         if w is None:
             raise KeyError(gid)
+        if self.group_of_tab(tab) is not None:
+            raise ValueError(f"tab {tab} is already in a group")
         tabs = self.areas[w].tabs[gid]
         tabs.insert(len(tabs) if index is None else max(0, min(index, len(tabs))), tab)
 
@@ -186,9 +205,10 @@ class Windows:
 
     # -- groups -------------------------------------------------------------------------------
     def split_group(self, gid: int, side: tab_layout.Side) -> int | None:
-        """A new empty group beside ``gid`` in its window; returns its id."""
+        """A new empty group beside ``gid`` in its window; returns its id (None for an
+        unknown group or at :data:`MAX_GROUPS` groups in that window)."""
         w = self.window_of_group(gid)
-        if w is None:
+        if w is None or not self.can_split(gid):
             return None
         area = self.areas[w]
         new = self._new_group_id()
