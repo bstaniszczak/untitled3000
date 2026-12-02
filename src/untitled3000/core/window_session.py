@@ -165,6 +165,66 @@ def floating_windows(session: Session) -> list[FloatingWindowState]:
     return parse_windows(session.misc)
 
 
+def store_windows(session: Session, windows: Sequence[FloatingWindowState]) -> None:
+    """Write ``windows`` (as parsed from ``session.misc``, maybe changed since) back, keeping
+    which one was active. Nothing changes when the session has no ``misc["windows"]``."""
+    if MISC_KEY not in session.misc:
+        return
+    set_windows(session, windows, parse_active_window(session.misc))
+
+
+def dedupe(session: Session, windows: Sequence[FloatingWindowState]) -> int:
+    """Each hot-exit buffer and each file once across the main window's groups and the
+    floating ``windows`` (in place); returns the number of tabs dropped.
+
+    After a downgrade and an upgrade the same ``buffer_id`` can be both a recovered main tab
+    (``recovered-<id>``, ``SessionStore._recover_orphans`` of the older build) and a tab of a
+    floating window: the floating window's entry is kept. A file open twice keeps the entry
+    with unsaved text, else the floating window's (a second, different unsaved text of the
+    same file stays as a ``recovered-<id>`` untitled tab). Empty groups stay (the UI prunes them);
+    a window left without tabs is not restored."""
+    from untitled3000.core.paths import path_key
+
+    if not windows:
+        return 0
+    groups = [g for w in windows for g in w.groups] + list(session.groups)
+    entries = [v for g in groups for v in g.tabs]
+    keep: set[int] = set()  # id() of the winning ViewStates
+    buffers: set[str] = set()
+    by_path: dict[str, ViewState] = {}
+    for v in entries:  # floating windows first: they win ties
+        if v.buffer_id is not None:
+            if v.buffer_id in buffers:
+                continue
+            buffers.add(v.buffer_id)
+        if v.path is None:
+            keep.add(id(v))
+            continue
+        key = path_key(v.path)
+        first = by_path.get(key)
+        if first is None:
+            by_path[key] = v
+            keep.add(id(v))
+        elif first.buffer_id is None and v.buffer_id is not None:
+            keep.discard(id(first))  # the copy with unsaved text wins
+            by_path[key] = v
+            keep.add(id(v))
+        elif v.buffer_id is not None:  # two different unsaved texts: never lose one
+            v.path, v.untitled_id = None, v.buffer_id
+            v.display_name = f"recovered-{v.buffer_id}"
+            keep.add(id(v))
+    dropped = 0
+    for g in groups:
+        kept = [v for v in g.tabs if id(v) in keep]
+        if len(kept) != len(g.tabs):
+            dropped += len(g.tabs) - len(kept)
+            g.active = min(g.active, max(len(kept) - 1, 0))
+            g.tabs = kept
+    if dropped:
+        log.warning("session: %d duplicate tab(s) dropped across windows", dropped)
+    return dropped
+
+
 def fit_geometry(
     geometry: WindowGeometry, areas: Sequence[Rect], primary: int = 0
 ) -> WindowGeometry:

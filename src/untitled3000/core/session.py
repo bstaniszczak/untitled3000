@@ -485,15 +485,21 @@ class SessionStore:
         """``(session, {buffer_id: (text, fmt)})``. Never raises (see module docstring).
 
         Views whose hot-exit buffer is missing come back with ``dirty=False`` and no
-        ``buffer_id`` (the file will simply be loaded from disk).
+        ``buffer_id`` (the file will simply be loaded from disk). The tabs of floating
+        windows (``misc["windows"]``, ``core/window_session``) are loaded too, so their
+        buffers are not taken for orphans; each buffer and file is kept once across the
+        windows (``window_session.dedupe``).
         """
+        from untitled3000.core import window_session  # here: it imports this module
+
         root = normalize_path(project_root) if project_root is not None else None
         d = self.sessions_dir / session_key(root)
         with self._lock:
             session = self._load_session(d / SESSION_FILE, root)
+            windows = window_session.parse_windows(session.misc)
             buffers: dict[str, tuple[str, TextFormat]] = {}
             bdir = d / BUFFERS_DIR
-            for view in session.views():
+            for view in [*session.views(), *(v for w in windows for v in w.views())]:
                 if view.buffer_id is None:
                     view.dirty = False
                     continue
@@ -504,6 +510,8 @@ class SessionStore:
                 else:
                     buffers[view.buffer_id] = loaded
             self._recover_orphans(session, bdir, buffers)
+            window_session.dedupe(session, windows)
+            window_session.store_windows(session, windows)
             self._known.setdefault(d.name, set()).update(buffers)
         return session, buffers
 
@@ -563,13 +571,17 @@ class SessionStore:
         d = self.sessions_dir / session_key(root)
         with self._lock:
             if (d / SESSION_FILE).exists():
+                from untitled3000.core import window_session  # here: it imports this module
+
                 session = self._load_session(d / SESSION_FILE, root)
-                for g in session.groups:
+                windows = window_session.parse_windows(session.misc)
+                for g in [*session.groups, *(g for w in windows for g in w.groups)]:
                     g.tabs = [t for t in g.tabs if not (t.buffer_id in ids and t.path is None)]
                     g.active = min(g.active, max(len(g.tabs) - 1, 0))
                     for t in g.tabs:
                         if t.buffer_id in ids:
                             t.buffer_id, t.dirty = None, False
+                window_session.store_windows(session, windows)
                 doc = session.to_json()
                 doc["saved_at"] = time.time()
                 atomic_write_json(d / SESSION_FILE, doc)
