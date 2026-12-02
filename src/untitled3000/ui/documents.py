@@ -20,6 +20,7 @@ import wx
 from untitled3000.core import textops
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.buffer import Buffer
+from untitled3000.core.document import live_view
 from untitled3000.core.events import (
     BufferClosed,
     BufferOpened,
@@ -393,7 +394,12 @@ class DocumentController:
             return
 
         def done(loaded: LoadedText | None) -> None:
-            if not self.window or loaded is None or not page:
+            nonlocal view, page
+            current = live_view(view)  # the tab may have moved meanwhile (ui/editor/move.py)
+            if not self.window or loaded is None or current is None:
+                return
+            view, page = current, current.page
+            if page is None:
                 return
             idx = self.window.notebook.GetPageIndex(page)
             if idx < 0:
@@ -476,10 +482,13 @@ class DocumentController:
         notes: list[str] = []
 
         def participants_done(text: str) -> None:
+            nonlocal view
             if self.save_runs.get(bid) is run:
                 del self.save_runs[bid]
-            if not view:
+            current = live_view(view)  # the tab may have moved meanwhile (ui/editor/move.py)
+            if current is None:
                 return
+            view = current
             skipped = run.skipped if run is not None else []
             notes.append(self._apply_participants(view, before, counter, text, skipped))
             if not sync:
@@ -502,8 +511,10 @@ class DocumentController:
         before = view.get_text()  # the snapshot the participants work on
         if sync:
             self._run_participants_blocking(run, before)
-            if not view:
+            current = live_view(view)
+            if current is None:
                 return False
+            view = current
             note = notes[0] if notes else ""
             return self._write_view(view, target, sync=True, note=note, replaces=replaces)
         self.save_runs[bid] = run
@@ -569,7 +580,9 @@ class DocumentController:
         )
 
     def _reopen_with_encoding(self, view: EditorView) -> None:
-        if view and self.window.page_index(view) >= 0:
+        current = live_view(view)
+        if current is not None and self.window.page_index(current) >= 0:
+            view = current
             self.window.focus_view(view)
             self.window.run_command("file.reopen_with_encoding")
 
@@ -671,8 +684,11 @@ class DocumentController:
                 watcher.cancel_write(target)
                 return
             watcher.expect_write(target, st.st_mtime_ns, st.st_size)
-            if not view:
+            nonlocal view
+            current = live_view(view)  # the tab may have moved meanwhile (ui/editor/move.py)
+            if current is None:
                 return
+            view = current
             if replaces is not None:  # before the watch / language server move to target
                 self._close_replaced(replaces)
             old_syntax = view.buffer.syntax
@@ -721,8 +737,9 @@ class DocumentController:
                 )
             else:
                 self.window.show_error(f"Cannot save {target}: {exc}")
-            if queued is not None and view:
-                self._write_view(view, queued[0], note=queued[1])
+            current = live_view(view)
+            if queued is not None and current is not None:
+                self._write_view(current, queued[0], note=queued[1])
 
         if sync:
             try:
@@ -949,9 +966,12 @@ class DocumentController:
         counter = view.change_counter
 
         def done(result: tuple[LoadedText, LineMap]) -> None:
+            nonlocal view
             loaded, lmap = result
-            if not view:
+            current = live_view(view)  # the tab may have moved meanwhile (ui/editor/move.py)
+            if current is None:
                 return
+            view = current
             if silent and view.change_counter != counter and view.dirty:
                 self._show_conflict(view, loaded.mtime_ns, loaded.size)
                 return
@@ -1076,8 +1096,11 @@ class DocumentController:
             return await asyncio.get_running_loop().run_in_executor(None, file_hash, path)
 
         def done(disk_hash: bytes) -> None:
-            if not self.window or not view:
+            nonlocal view
+            current = live_view(view)  # the tab may have moved meanwhile (ui/editor/move.py)
+            if not self.window or current is None:
                 return
+            view = current
             b = view.buffer
             if b.path != path or b.disk_digest is not digest:
                 return  # saved, reloaded or in conflict meanwhile: that state is newer
