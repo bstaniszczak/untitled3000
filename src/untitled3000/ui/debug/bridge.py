@@ -389,6 +389,14 @@ class DebugBridge:
         if self.stopped:
             self._ensure_dwell(view)
 
+    def view_moved(self, old: EditorView, new: EditorView) -> None:
+        """``old``'s tab moved to another window as ``new``, a view of the same document
+        (``ui/editor/move.py``). The debugger's state of a view is only its handlers, its
+        mouse dwell and its marker icons (breakpoints live in the store, by path): the old
+        view lets go of them, the new one gets its own and repaints the markers."""
+        self.detach(old)  # handlers and dwell only: the markers are document data
+        self.attach(new)
+
     def detach(self, view: EditorView) -> None:
         hook: _ViewHook | None = getattr(view, "debug_doc", None)
         if hook is None:
