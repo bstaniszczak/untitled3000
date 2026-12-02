@@ -55,7 +55,7 @@ src/untitled3000/
   core/              pure Python, NO wx (guard test): settings, jsonc, commands, keymap, when,
                      events, async_bridge, selection, find, fuzzy, textfile, textops, syntax,
                      theme, buffer, paths (incl. WSL path canonicalisation), log, session,
-                     undo_journal, markdown/ (preview), wsl (wsl.exe output), wsl_env (WSL network
+                     undo_journal, document (per-buffer state of a view), markdown/ (preview), wsl (wsl.exe output), wsl_env (WSL network
                      facts), claude_target (terminal ↔ Claude Code bridge contract),
                      folder_choices (Open Folder entries)
   services/          background services, NO wx (LSP/DAP/git/search/wsl discovery, WSL
@@ -124,6 +124,8 @@ into the window as a *subsystem* instead of editing `main_frame.py`:
 Sessions, hot exit and the persistent undo history: [sessions](sessions.md).
 The editor area (our own tab bar, tab groups / splits, drag & drop):
 [editor-tabs](editor-tabs.md).
+Per-buffer state shared by the views of one document (undo journal, change counter, LSP /
+git state) and moving a tab as a new view: [document-owner](document-owner.md).
 
 Language servers (LSP client stack, positions contract, routing, adding a server):
 [lsp](lsp.md). Docker support's container packages for basedpyright (discovery, copy,
