@@ -519,7 +519,7 @@ class LspBridge:
         if focus:
             self.frame.focus_view(view)
         else:
-            self.frame.notebook.SetSelection(self.frame.page_index(view))
+            self.frame.select_view(view)
         a = view.offset_of(start)
         b = view.offset_of(end) if end is not None else a
         view.EnsureVisibleEnforcePolicy(view.LineFromPosition(a))

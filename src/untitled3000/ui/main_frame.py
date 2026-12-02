@@ -36,6 +36,7 @@ from untitled3000.ui.documents import DocumentController
 from untitled3000.ui.editor.page import EditorPage
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.editor.view import EditorView
+from untitled3000.ui.editor_area import EditorArea, EditorAreas
 from untitled3000.ui.find_panel import FindPanel
 from untitled3000.ui.fonts import mono_face
 from untitled3000.ui.keys import key_from_event
@@ -99,6 +100,9 @@ class MainFrame(wx.Frame):
         # Each workspace (project) owns its own notebook; switching projects swaps notebooks
         # (O(1), keeps tab groups/splits per project) instead of moving pages around.
         self.notebook = self._create_notebook()
+        # the editor areas: this window's (the notebook above) + its floating windows'
+        self.areas = EditorAreas(EditorArea(self, self, lambda: self.notebook))
+        self.editor_area = self.areas.main  # ui/editor_area.area_of
         self.find_panel = FindPanel(self.center, self.active_view, app.theme, app.dispatcher)
         self.find_panel.Hide()
         self._csizer = csizer = wx.BoxSizer(wx.VERTICAL)
@@ -342,25 +346,35 @@ class MainFrame(wx.Frame):
 
     # == views =================================================================================
     def pages(self) -> list[EditorPage]:
-        out = []
-        for i in range(self.notebook.GetPageCount()):
-            page = self.notebook.GetPage(i)
-            if isinstance(page, EditorPage):
-                out.append(page)
-        return out
+        """The editor tabs of every area of the shown workspace (main window first)."""
+        return [page for area in self.areas.all() for page in area.pages()]
 
     def views(self) -> list[EditorView]:
         return [p.view for p in self.pages()]
 
     def active_view(self) -> EditorView | None:
-        idx = self.notebook.GetSelection()
-        if idx < 0:
-            return None
-        page = self.notebook.GetPage(idx)
-        return page.view if isinstance(page, EditorPage) else None
+        """The selected editor of the active area (the one focused last)."""
+        return self.areas.active.active_view()
+
+    def active_notebook(self) -> EditorTabs:
+        """The tab area that commands and new tabs act on: the active area's."""
+        return self.areas.active.notebook
+
+    def area_of_view(self, view: EditorView) -> EditorArea | None:
+        """The area showing ``view`` (None: closed, or in a parked workspace)."""
+        return self.areas.of_view(view)
 
     def page_index(self, view: EditorView) -> int:
-        return self.notebook.GetPageIndex(view.page or view.GetParent())
+        """The index of ``view``'s tab in its own area's notebook; -1 when no shown area
+        has it (closed, or in a parked workspace)."""
+        area = self.areas.of_view(view)
+        return area.notebook.GetPageIndex(view.page or view.GetParent()) if area else -1
+
+    def select_view(self, view: EditorView) -> None:
+        """Make ``view`` the selected tab of its area (the keyboard focus stays)."""
+        area = self.areas.of_view(view)
+        if area is not None:
+            area.notebook.SetSelection(area.notebook.GetPageIndex(view.page or view.GetParent()))
 
     def find_view(self, path: Path) -> EditorView | None:
         for v in self.views():
@@ -369,9 +383,11 @@ class MainFrame(wx.Frame):
         return None
 
     def focus_view(self, view: EditorView) -> None:
-        idx = self.page_index(view)
-        if idx >= 0:
-            self.notebook.SetSelection(idx)
+        area = self.areas.of_view(view)
+        if area is not None:
+            self.select_view(view)
+            if area.floating and not area.host.IsActive():
+                area.host.Raise()  # a floating window of ours: bring it to the front
         view.SetFocus()
 
     def configure_view(self, view: EditorView) -> None:
@@ -388,11 +404,15 @@ class MainFrame(wx.Frame):
         *,
         select: bool = True,
         at: int | None = None,
+        notebook: EditorTabs | None = None,
     ) -> EditorView:
+        """A new editor tab in ``notebook``: by default the active area's, or with ``at``
+        (in place of a lazy placeholder) the main window's."""
         from untitled3000.core import startup_trace as trace
 
+        nb = notebook or (self.notebook if at is not None else self.active_notebook())
         with trace.span("view_create"):
-            page = EditorPage(self.notebook, buffer, frame=self)
+            page = EditorPage(nb, buffer, frame=self)
         view = page.view
         if loaded is not None:
             with trace.span("view_load_text"):
@@ -404,12 +424,10 @@ class MainFrame(wx.Frame):
         if plugins is not None:  # text_changed / caret_moved, only while a plugin listens
             plugins.ui.view_added(view)
         if at is not None:  # in place of a restored tab's placeholder (lazy_tabs.py)
-            self.notebook.InsertPage(at, page, buffer.display_name, select=select)
+            nb.InsertPage(at, page, buffer.display_name, select=select)
         else:
             # the first tab is always selected (otherwise nothing would be active)
-            self.notebook.AddPage(
-                page, buffer.display_name, select=select or self.notebook.GetPageCount() == 0
-            )
+            nb.AddPage(page, buffer.display_name, select=select or nb.GetPageCount() == 0)
         self._update_tab(view)
         return view
 
@@ -701,7 +719,7 @@ class MainFrame(wx.Frame):
         self._bulk = True  # suppress per-page change handling while tearing down
         self.notebook.Freeze()
         try:
-            for view in self.views():
+            for view in [p.view for p in self.areas.main.pages()]:
                 self._teardown_view(view)
                 view.SetSavePoint()
             self.notebook.DeleteAllPages()
@@ -720,7 +738,7 @@ class MainFrame(wx.Frame):
         self.debug.hide_popups()
         self.layout_keeper.save_now()  # leaving the no-project window: keep its layout
         layout = self.panes.save()
-        pages = self.pages()
+        pages = self.areas.main.pages()
         # swap in a fresh, empty notebook; the parked one keeps its pages, groups and splits
         self._bulk = True
         try:
@@ -969,23 +987,24 @@ class MainFrame(wx.Frame):
         self.open_file(path, then=arrived)
 
     def _docs_active(self) -> bool:
-        idx = self.notebook.GetSelection()
-        page = self.notebook.GetPage(idx) if idx >= 0 else None
-        return type(page).__name__ == "DocsPage"
+        return type(self.areas.active.active_page()).__name__ == "DocsPage"
 
     def open_docs(self, path: Path, *, text: str | None = None) -> None:
         """Help: the documentation viewer tab (rendered only, Back / Forward), reused.
         ``text``: Markdown shown in place of the file's content (What's new)."""
         from untitled3000.ui.docs_viewer import DocsPage
 
-        for i in range(self.notebook.GetPageCount()):
-            page = self.notebook.GetPage(i)
-            if isinstance(page, DocsPage):
-                self.notebook.SetSelection(i)
-                page.navigate(path, text=text)
-                return
-        page = DocsPage(self.notebook, self)
-        self.notebook.AddPage(page, "Documentation", select=True)
+        for area in self.areas.all():
+            nb = area.notebook
+            for i in range(nb.GetPageCount()):
+                page = nb.GetPage(i)
+                if isinstance(page, DocsPage):
+                    nb.SetSelection(i)
+                    page.navigate(path, text=text)
+                    return
+        nb = self.active_notebook()
+        page = DocsPage(nb, self)
+        nb.AddPage(page, "Documentation", select=True)
         page.navigate(path, text=text)
 
     def _on_view_scrolled(self, view: EditorView) -> None:
@@ -1010,7 +1029,7 @@ class MainFrame(wx.Frame):
         post_alive(self.app.dispatcher, self, self._close_tab_page, page)
 
     def _close_tab_page(self, page: wx.Window) -> None:
-        if not page or self.notebook.GetPageIndex(page) < 0:
+        if not page or self.areas.of_page(page) is None:
             return
         page = self.lazy.realize_if_dirty(page)
         if isinstance(page, EditorPage):
@@ -1018,9 +1037,13 @@ class MainFrame(wx.Frame):
         elif isinstance(page, TabPlaceholder):  # a restored tab never shown: nothing to save
             self.lazy.close(page)
         else:  # documentation viewer: nothing to save
-            idx = self.notebook.GetPageIndex(page)
-            if idx >= 0:
-                self.notebook.DeletePage(idx)
+            self.delete_page(page)
+
+    def delete_page(self, page: wx.Window) -> None:
+        """Remove and destroy a tab that has nothing to save (no editor), in any area."""
+        area = self.areas.of_page(page)
+        if area is not None:
+            area.notebook.DeletePage(area.notebook.GetPageIndex(page))
 
     def _on_tab_menu(self, index: int) -> None:
         """Right-click on a tab: the tab commands, acting on the clicked tab."""
@@ -1068,9 +1091,11 @@ class MainFrame(wx.Frame):
 
     # == tabs / status =========================================================================
     def _update_tab(self, view: EditorView) -> None:
-        idx = self.page_index(view)
-        if idx < 0:
+        area = self.areas.of_view(view)
+        if area is None:
             return
+        nb = area.notebook
+        idx = nb.GetPageIndex(view.page or view.GetParent())
         b = view.buffer
         title = b.display_name + (DIRTY_MARK if view.dirty else "")
         if getattr(view, "is_preview", False):
@@ -1081,11 +1106,11 @@ class MainFrame(wx.Frame):
             title += " (changed on disk)"
         if b.lossy:
             title += " (decoding errors)"
-        if self.notebook.GetPageText(idx) != title:  # SetPageText re-lays out the tab bar
-            self.notebook.SetPageText(idx, title)
+        if nb.GetPageText(idx) != title:  # SetPageText re-lays out the tab bar
+            nb.SetPageText(idx, title)
         tip = str(view.buffer.path) if view.buffer.path else view.buffer.display_name
-        if self.notebook.GetPageToolTip(idx) != tip:
-            self.notebook.SetPageToolTip(idx, tip)
+        if nb.GetPageToolTip(idx) != tip:
+            nb.SetPageToolTip(idx, tip)
         if view is self.active_view():
             self._update_title(view)
 

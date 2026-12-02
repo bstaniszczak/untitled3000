@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from untitled3000.api import SaveReason
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.save_run import SaveRun, Skipped
+    from untitled3000.ui.tabs import EditorTabs
 
 log = logging.getLogger(__name__)
 
@@ -180,9 +181,7 @@ class DocumentController:
             if focus:
                 self.window.focus_view(existing)
             elif select:
-                idx = self.window.page_index(existing)
-                if idx >= 0:
-                    self.window.notebook.SetSelection(idx)
+                self.window.select_view(existing)
             if then is not None:
                 then(existing)
             return
@@ -315,11 +314,13 @@ class DocumentController:
         place: Callable[[Callable[[int, bool], EditorView]], EditorView] | None = None,
         preview_only: str | None = None,
         missing: bool = False,
+        into: EditorTabs | None = None,
     ) -> EditorView:
         """A file was read: its tab, then watcher / LSP / git / debug / forge. ``missing``:
         the file does not exist (yet): no disk state until the first save. ``place``
         (lazy tabs) puts the page where a placeholder is: ``place(build)`` calls
-        ``build(index, select)``. ``preview_only``: the provider key of a preview-only tab
+        ``build(index, select)``, in ``into`` (default: the main window's tabs; without
+        ``place`` the active area's). ``preview_only``: the provider key of a preview-only tab
         (its text was not read; read-only, no LSP / git / debug / forge)."""
         from untitled3000.core import startup_trace as trace
 
@@ -331,7 +332,9 @@ class DocumentController:
                 view = self.window._add_view(buffer, loaded, select=select)
             else:
                 view = place(
-                    lambda at, sel: self.window._add_view(buffer, loaded, select=sel, at=at)
+                    lambda at, sel: self.window._add_view(
+                        buffer, loaded, select=sel, at=at, notebook=into
+                    )
                 )
         if preview:
             view.is_preview = True
@@ -399,20 +402,20 @@ class DocumentController:
             if not self.window or loaded is None or current is None:
                 return
             view, page = current, current.page
-            if page is None:
-                return
-            idx = self.window.notebook.GetPageIndex(page)
-            if idx < 0:
+            area = self.window.area_of_view(view)
+            if page is None or area is None:
                 return  # closed meanwhile
+            nb = area.notebook  # the tab is replaced in its own area
+            idx = nb.GetPageIndex(page)
 
             def place(build: Callable[[int, bool], EditorView]) -> EditorView:
-                new = build(idx, self.window.notebook.GetSelection() == idx)
+                new = build(idx, nb.GetSelection() == idx)
                 self.close_view(view)
                 if self.window.closed_paths and self.window.closed_paths[-1] == path:
                     self.window.closed_paths.pop()  # replaced, not closed
                 return new
 
-            self._finish_open(path, loaded, focus=True, select=True, place=place)
+            self._finish_open(path, loaded, focus=True, select=True, place=place, into=nb)
 
         def failed(exc: BaseException) -> None:
             if isinstance(exc, BinaryFileError):
@@ -792,13 +795,12 @@ class DocumentController:
     def close_view(self, view: EditorView) -> bool:
         if view.dirty and not self._confirm_discard([view]):
             return False
-        idx = self.window.page_index(view)
+        page = view.page or view.GetParent()
         if view.buffer.path is not None:
             self.window.closed_paths.append(view.buffer.path)
             del self.window.closed_paths[:-50]
         self._teardown_view(view)
-        if idx >= 0:
-            self.window.notebook.DeletePage(idx)
+        self.window.delete_page(page)  # in its own area (none: parked)
         self.window._update_status()
         return True
 

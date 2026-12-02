@@ -1,7 +1,8 @@
 # Floating editor windows: model and session format
 
-Status: the pure core (`core/windows.py`, `core/window_session.py`). No UI uses it yet; the
-window frames, drag and drop and the session wiring come in later steps.
+Status: the pure core (`core/windows.py`, `core/window_session.py`) and the editor areas of
+the main window (`ui/editor_area.py`, below). No floating window exists yet; the window
+frames, drag and drop and the session wiring come in later steps.
 
 ## Model (`core/windows.py`)
 
@@ -25,6 +26,26 @@ records which group holds which tabs and in which order. Nothing here touches a 
   `active_area` is its head; `focus(window)` / `focus_group(group)` update it. Closing a
   window removes it, so the previously focused area becomes active.
 - `split_group` / `remove_group` keep the layout tree and tabs consistent per window.
+
+## Editor areas in the main window (`ui/editor_area.py`)
+
+`MainFrame.areas` (`EditorAreas`) lists the window's editor areas: the main one (its
+`notebook`, the shown workspace's, swapped with the project) and one per floating window
+(`EditorArea(frame, host, notebook, window_id=n)`, registered with `areas.add`). Every area
+belongs to the `MainFrame`, which keeps the commands, panes and bridges for all of them; a
+host knows its area as `host.editor_area`, so `area_of(widget)` (and `move.frame_of`) finds
+the area / window of any widget in it.
+
+- The window's tab helpers cover every area: `pages()` / `views()` (main first),
+  `find_view`, `area_of_view(view)`, `page_index(view)` (index in the view's **own** area's
+  tabs, -1 when no shown area has it), `select_view` / `focus_view` (raises a floating
+  host), `delete_page`, `_update_tab`, `open_docs`.
+- The **active area** is the one focused last (`core/focus_order.FocusOrder`, the main area
+  as the base that never leaves; a destroyed host is skipped). `active_view()` and
+  `active_notebook()` are the active area's; new tabs (`_add_view` without `at`) open
+  there. Restored tabs (lazy placeholders, `at=`) stay in the main window's tabs.
+- Workspace switching (`close_all_silently`, `park_workspace`) still only touches the main
+  area: floating windows follow the project in the session step (F5).
 
 ## Session format: `misc["windows"]`
 

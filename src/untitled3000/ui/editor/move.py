@@ -124,9 +124,12 @@ def retire(view: EditorView) -> None:
 
 
 def frame_of(area: EditorTabs) -> MainFrame | None:
-    """The window whose editor area ``area`` is (its top-level frame), or None."""
-    top = area.GetTopLevelParent()
-    return top if hasattr(top, "wire_view") else None  # type: ignore[return-value]
+    """The window whose editor area ``area`` is (the main window, also for the tabs of its
+    floating windows: ``ui/editor_area.py``), or None."""
+    from untitled3000.ui.editor_area import area_of
+
+    owner = area_of(area)
+    return owner.frame if owner is not None else None
 
 
 def move_view(
