@@ -191,7 +191,9 @@ def test_node_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     body = "".join(f"Pin({n})\n" for n in range(6, 12)) * 20
     r = run(body)
     assert r.truncated and r.micropython
-    assert 0 < len(r.uses) < 120
+    assert len(r.uses) == 10  # the start of the file, in source order
+    assert [u.pin for u in r.uses] == [6, 7, 8, 9, 10, 11, 6, 7, 8, 9]
+    assert r.diagnostics and r.diagnostics[0].code == "flash"
 
 
 def test_huge_text_is_not_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -203,3 +205,25 @@ def test_huge_text_is_not_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_deeply_nested_source_does_not_raise() -> None:
     r = analyze_pins("import machine\nx = " + "(" * 2000 + "1" + ")" * 2000 + "\n", board("esp32"))
     assert r.diagnostics == ()
+
+
+def test_text_over_max_chars_is_stale_not_parsed() -> None:
+    text = "import machine\nmachine.Pin(6)\n" + "#" * mpy_pins.MAX_CHARS
+    r = analyze_pins(text, board("esp32"))
+    assert r.stale and r.uses == ()
+    good = run("Pin(6)\n")
+    kept = analyze_pins(text, board("esp32"), good)
+    assert kept.stale and kept.diagnostics == good.diagnostics
+
+
+def test_bluetooth_does_not_trigger_adc2_warning() -> None:
+    r = run("ADC(Pin(4))\n", head=HEAD + "import bluetooth\nimport aioble\n")
+    assert r.diagnostics == () and not r.wifi
+
+
+def test_stale_on_board_change_keeps_truncated(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mpy_pins, "MAX_NODES", 30)
+    good = run("Pin(6)\n" * 20)
+    assert good.truncated
+    other = analyze_pins("def (", board("esp32c3"), good)
+    assert other.stale and other.truncated

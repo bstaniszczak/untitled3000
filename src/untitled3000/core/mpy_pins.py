@@ -14,6 +14,12 @@ import ``machine`` are analysed.
 * Positions follow the diagnostics model: 0-based line, **UTF-8 byte** columns in ``range``
   (what Scintilla and :class:`~untitled3000.core.diagnostics.Diagnostic` use), the same
   places as **character** (code point) columns in ``char_range``.
+* Name resolution is deliberately simple: only names assigned once at module level to a
+  literal count (a name assigned twice with different values, or rebound with ``+=``, is
+  skipped); no scopes, no conditional rebinds, no ``from config import PIN``, no arithmetic.
+* Parsing is not incremental and costs time and memory before any cap applies (about 2 s and
+  500 MB for a dense 1 MB file), so texts over :data:`MAX_CHARS` are not parsed, and callers
+  run :func:`analyze_pins` off the GUI thread.
 * Work is bounded in AST nodes (:data:`MAX_NODES`), not time: a bigger file is analysed up to
   the cap (the start of the file first) and flagged ``truncated``.
 """
@@ -34,7 +40,7 @@ from untitled3000.core.textpos import Pos, Span
 SOURCE: Final = "micropython"
 
 MAX_NODES: Final = 400_000
-MAX_CHARS: Final = 8_000_000  # bigger texts are not parsed at all
+MAX_CHARS: Final = 1_000_000  # bigger texts are not parsed at all
 
 # keyword arguments of the bus constructors -> whether the pin drives a signal
 BUS_PINS: Final = {
@@ -52,7 +58,7 @@ WRAPPERS: Final = {  # call -> (role, the pin drives a signal)
 }  # fmt: skip
 OUT_MODES: Final = {"OUT", "OPEN_DRAIN"}
 PULLS: Final = {"PULL_UP", "PULL_DOWN"}
-RADIO_MODULES: Final = {"network", "espnow", "bluetooth", "aioble"}
+RADIO_MODULES: Final = {"network", "espnow"}  # Wi-Fi: ADC2 conflicts; Bluetooth: no
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +93,7 @@ class PinAnalysis:
     board_id: str
     uses: tuple[PinUse, ...] = ()
     diagnostics: tuple[PinDiagnostic, ...] = ()
-    wifi: bool = False  # the file imports network / espnow / bluetooth
+    wifi: bool = False  # the file imports network / espnow (Wi-Fi)
     micropython: bool = False  # the file imports machine
     stale: bool = False  # the text did not parse: this is the previous result
     truncated: bool = False  # the node cap was hit
@@ -111,7 +117,13 @@ def analyze_pins(text: str, board: Board, previous: PinAnalysis | None = None) -
             )
         diags = check_uses(previous.uses, board, previous.wifi)
         return PinAnalysis(
-            board.id, previous.uses, diags, previous.wifi, previous.micropython, stale=True
+            board.id,
+            previous.uses,
+            diags,
+            previous.wifi,
+            previous.micropython,
+            stale=True,
+            truncated=previous.truncated,
         )
     scan = _Scan(tree)
     truncated = scan.truncated
