@@ -65,6 +65,11 @@ class MenuController:
                 bar.Append(menu, top["caption"])
         old = window.GetMenuBar()
         window.SetMenuBar(bar)
+        if wx.Platform == "__WXMAC__":
+            # macOS has one menu bar at the top of the screen: a floating editor window has
+            # none of its own, so this one stays shown while it is active (its items run
+            # in the active window's context, ui/floating_window.py)
+            wx.MenuBar.MacSetCommonMenuBar(bar)
         if old is not None:
             old.Destroy()
 
