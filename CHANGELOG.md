@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-02
+
 ### Changed
 - **An edit of several files opens the Edit Preview pane instead of a confirmation
   dialog.** A rename, a code action or a language server's own edit that changes two or
