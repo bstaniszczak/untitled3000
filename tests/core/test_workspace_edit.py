@@ -181,3 +181,26 @@ def test_apply_target_applies_batches_in_order(tmp_path: Path) -> None:
     (bad,) = targets(edit(a, (r(0, 0, 0, 3), "x"), (r(0, 2, 0, 3), "y")))
     with pytest.raises(ValueError, match="overlap"):
         W.apply_target("abcdef", bad)
+
+
+def test_read_closed_texts_and_freshness(tmp_path: Path) -> None:
+    a = tmp_path / "a.py"
+    a.write_bytes("zażółć\r\nx\r\n".encode())
+    ts = targets(edit(a, (r(0, 0, 0, 1), "Z")))
+    snap = W.read_closed_texts(ts, tmp_path)[ts[0].key]
+    assert snap.text == "zażółć\r\nx\r\n" and snap.size == a.stat().st_size
+    assert W.closed_unchanged(snap)
+    os.utime(a, ns=(snap.mtime_ns + 5_000_000_000,) * 2)  # a touch is not a change
+    assert W.closed_unchanged(snap)
+    a.write_bytes("zażółć\r\ny\r\n".encode())  # same size, other bytes
+    os.utime(a, ns=(snap.mtime_ns + 9_000_000_000,) * 2)
+    assert not W.closed_unchanged(snap)
+    a.unlink()
+    assert not W.closed_unchanged(snap)
+
+
+def test_read_closed_texts_refuses_binary(tmp_path: Path) -> None:
+    a = tmp_path / "a.bin"
+    a.write_bytes(b"\x00\x01\x02")
+    with pytest.raises(W.EditRefused, match="not a text file"):
+        W.read_closed_texts(targets(edit(a, (r(0, 0, 0, 0), "x"))), tmp_path)

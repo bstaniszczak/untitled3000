@@ -38,6 +38,7 @@ from untitled3000.core.text_edits import (
 )
 from untitled3000.core.textfile import (
     TextFormat,
+    content_hash,
     decode_bytes,
     detect_eol,
     encode_text,
@@ -153,6 +154,47 @@ class DiskEdit:
     size: int
 
 
+@dataclass(frozen=True, slots=True)
+class ClosedText:
+    """A closed file as the preview read it: its decoded text, a hash of its bytes and its
+    stat — :func:`closed_unchanged` says later whether it is still that."""
+
+    path: Path
+    text: str
+    digest: bytes
+    mtime_ns: int
+    size: int
+
+
+def _read_closed(
+    t: FileTarget, real_root: Path, fallback_encoding: str
+) -> tuple[bytes, os.stat_result, str, TextFormat]:
+    """Read one closed target safely: ``(bytes, stat, text, format)``. Raises
+    :class:`EditRefused` (a link out of the project, unreadable, binary, an encoding that
+    would not survive writing the text back)."""
+    name = t.path.name
+    if not is_inside(_real(t.path), real_root):
+        raise EditRefused(f"{name}: leads outside the project (a link) — not changed")
+    try:
+        data = t.path.read_bytes()
+        st = t.path.stat()
+    except OSError as e:
+        raise EditRefused(f"{name}: {e.strerror or e}") from e
+    if looks_binary(data):
+        raise EditRefused(f"{name}: not a text file")
+    text, encoding, bom = decode_bytes(data, fallback_encoding)
+    fmt = TextFormat(encoding, bom, detect_eol(text)[0])
+    try:
+        same = encode_text(text, fmt) == data
+    except UnicodeError, LookupError:
+        same = False
+    if not same:  # a lossy decode: writing it back would damage the file
+        raise EditRefused(
+            f"{name}: its encoding cannot be written back unchanged — open it in a tab"
+        )
+    return data, st, text, fmt
+
+
 def prepare_disk_edits(
     targets: Sequence[FileTarget], root: Path, *, fallback_encoding: str = "system"
 ) -> list[DiskEdit]:
@@ -161,34 +203,40 @@ def prepare_disk_edits(
     real_root = _real(root)
     out: list[DiskEdit] = []
     for t in targets:
-        name = t.path.name
-        if not is_inside(_real(t.path), real_root):
-            raise EditRefused(f"{name}: leads outside the project (a link) — not changed")
+        data, st, text, fmt = _read_closed(t, real_root, fallback_encoding)
         try:
-            data = t.path.read_bytes()
-            st = t.path.stat()
-        except OSError as e:
-            raise EditRefused(f"{name}: {e.strerror or e}") from e
-        if looks_binary(data):
-            raise EditRefused(f"{name}: not a text file")
-        text, encoding, bom = decode_bytes(data, fallback_encoding)
-        fmt = TextFormat(encoding, bom, detect_eol(text)[0])
-        try:
-            same = encode_text(text, fmt) == data
-        except UnicodeError, LookupError:
-            same = False
-        if not same:  # a lossy decode: writing it back would damage the file
-            raise EditRefused(
-                f"{name}: its encoding cannot be written back unchanged — open it in a tab"
-            )
-        new = text
-        try:
-            new = apply_target(new, t)
-            new_data = encode_text(new, fmt)
+            new_data = encode_text(apply_target(text, t), fmt)
         except (ValueError, UnicodeError) as e:
-            raise EditRefused(f"{name}: {e}") from e
+            raise EditRefused(f"{t.path.name}: {e}") from e
         out.append(DiskEdit(t.path, data, new_data, st.st_mtime_ns, st.st_size))
     return out
+
+
+def read_closed_texts(
+    targets: Sequence[FileTarget], root: Path, *, fallback_encoding: str = "system"
+) -> dict[str, ClosedText]:
+    """Worker thread: the text of every (closed) target for the edit preview, ``path_key``
+    → :class:`ClosedText`, with the same safety checks as :func:`prepare_disk_edits`."""
+    real_root = _real(root)
+    out: dict[str, ClosedText] = {}
+    for t in targets:
+        data, st, text, _fmt = _read_closed(t, real_root, fallback_encoding)
+        out[t.key] = ClosedText(t.path, text, content_hash(data), st.st_mtime_ns, st.st_size)
+    return out
+
+
+def closed_unchanged(snap: ClosedText) -> bool:
+    """Worker thread: the file still has the bytes ``snap`` was read from. Same size and
+    mtime: yes; otherwise its bytes are hashed (a touch is not a change)."""
+    try:
+        st = snap.path.stat()
+        if (st.st_mtime_ns, st.st_size) == (snap.mtime_ns, snap.size):
+            return True
+        if st.st_size != snap.size:
+            return False
+        return content_hash(snap.path.read_bytes()) == snap.digest
+    except OSError:
+        return False
 
 
 def write_disk_edits(edits: Sequence[DiskEdit]) -> None:
