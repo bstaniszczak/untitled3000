@@ -221,8 +221,10 @@ window only: opening it again shows its tab where it is.
 
 A moved tab keeps everything: unsaved changes, undo history, carets, selections, scroll
 position and folds. A Markdown or plugin preview, a diff tab and the Documentation tab are
-shown afresh in the other window (a diff tab keeps its layout and cursor line). A Claude Code
-change proposal stays in the main window.
+shown afresh in the other window. A diff tab keeps its layout, whitespace setting and cursor
+line, but the rest of its page starts over: a selection and an open comment you have not sent
+yet are gone (send or copy the comment first). A Claude Code change proposal stays in the
+main window.
 
 **Closing a floating window** moves its tabs back to the main window, without any question —
 nothing is lost. A floating window whose last tab you close or move away closes by itself.

@@ -119,14 +119,18 @@ Contract with the session step (F5), on `MainFrame`:
   Ids: the next one by default, never reused within a run; an explicit id must be free
   (`ValueError`); beyond `core.windows.MAX_WINDOWS` (16) floating windows `RuntimeError`
   (`can_create_floating_window()` tells first).
-- `close_floating_window(win, *, move_tabs_to_main=True)`: with True every tab goes to the
-  main window's active group in display order (the window's current tab selected there),
-  no questions; with False the tabs are closed silently (`_teardown_view` +
-  `SetSavePoint`: `BufferClosed` is emitted) for a caller that kept them (a parked project).
-  Then the find panel is handed back, the area removed (an area that is no longer
-  registered, e.g. a parked project's window, is fine), the frame destroyed. The close
-  button (`EVT_CLOSE`) calls it with True. While the main window closes, the floating
-  frames go down with it (no moves).
+- `close_floating_window(win, *, move_tabs_to_main=True) -> bool` (True: the window went):
+  with True every tab goes to the main window's active group in display order (the
+  window's current tab selected there), no questions, each tab on its own: a tab that
+  cannot move (an exception, or `transfer` returning None) stays, the window stays open
+  and an error is shown - unsaved text is never destroyed. With False the tabs are closed
+  silently (`_teardown_view` + `SetSavePoint`: `BufferClosed` is emitted) for a caller
+  that kept them (a parked project). Then the find panel is handed back, the area removed,
+  the frame destroyed. A window whose area is **not registered** (a parked project's)
+  never gives its tabs to the shown project: empty, it is just taken down; with tabs, only
+  `move_tabs_to_main=False` takes it down (True: refused, logged, False returned). The
+  close button (`EVT_CLOSE`) calls it with True. While the main window closes, the
+  floating windows' tabs are dropped (the session captured them first, F5).
 - `floating_windows()`: the open ones, oldest first.
 - A floating window **closes by itself** one dispatcher turn after its last tab left, but
   only once it has had a tab (`had_tabs`): a window created empty for a session restore is
@@ -152,12 +156,17 @@ of `group` (`EditorTabs.add_group`). Within one tab area the page itself moves. 
 | tab | how it moves |
 |---|---|
 | editor (`EditorPage`) | `move_view` (new view of the same document; its Markdown / plugin preview from `session_state`); a Goto Anything preview tab becomes a normal tab (`keep_preview`) |
-| diff (`DiffTab`) | re-created from `controller.source` + the tab's `RepoState`; `layout` and `ignore_whitespace` copied before `start()`; the cursor row's line revealed (`cursor_line`); an open comment draft in the page is not carried over |
+| diff (`DiffTab`) | re-created from `controller.source` + the tab's `RepoState`; `layout` and `ignore_whitespace` copied before `start()`; the cursor row's line revealed (`cursor_line`); the rest of the page state (selection, an open comment composer / draft) starts over |
 | Documentation (`DocsPage`) | re-created: `adopt_history` (current page + fragment, Back / Forward, the What's new text) |
 | restored, not built (`TabPlaceholder`) | `LazyTabs.realize(ph, then)` builds it (file read off the GUI thread), then it moves; nothing when the build fails |
 | other (Claude Code proposal `DiffPage`) | `movable()` is False: stays |
 
-`transfer` is the synchronous part for built pages and returns the page now showing the tab.
+`transfer` is the synchronous part for built pages and returns the page now showing the tab;
+it returns None for a page that is no longer a tab of any registered area (e.g. a restored
+tab moved twice before it was built: the second move finds the first one's retired page).
+A new group made for the move (`side`) is pruned again when the move fails.
+`to_new_window(frame, page, rect)` (tab menu and drag) opens the window and moves the tab;
+when the move fails the window is closed again and an error shown.
 
 Commands: `tab.move_to_new_window` (not for the only tab of a floating window, not beyond
 the limit; the new window is cascaded from the tab's window) and `tab.move_to_main_window`
