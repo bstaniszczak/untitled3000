@@ -79,6 +79,10 @@ class SymbolSource:
 
     def request(self, view: EditorView, callback: SymbolsCallback | None = None) -> None:
         """Compute symbols for the view's current text; ``callback`` on the GUI thread."""
+        current = live_view(view)  # never the retired view of a moved tab: its text is ""
+        if current is None:
+            return
+        view = current
         version = view.change_counter
         cached = self.cached(view)
         if cached is not None:
