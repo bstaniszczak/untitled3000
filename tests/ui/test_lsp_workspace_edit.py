@@ -1,6 +1,7 @@
 """Applying a language server's WorkspaceEdit in the editor (ui/lsp/features.py with
 core/workspace_edit.py): never on changed text, closed files written in the background,
-server-started edits limited and confirmed."""
+server-started edits limited; an edit of several files waits in the Edit Preview pane
+(tests/ui/test_edit_preview_ui.py)."""
 
 from __future__ import annotations
 
@@ -26,9 +27,17 @@ def _edit(*files: tuple[Path, int, int, str]) -> dict[str, Any]:
     return {"changes": changes}
 
 
-def _apply(feats: Any, edit: dict[str, Any], **kw: Any) -> tuple[bool, str | None, int]:
+def _apply(
+    feats: Any, edit: dict[str, Any], decide: str | None = None, **kw: Any
+) -> tuple[bool, str | None, int]:
+    """Apply; ``decide`` ("apply" / "cancel"): the user's answer in the Edit Preview pane
+    that an edit of several files opens."""
     results: list[tuple[bool, str | None, int]] = []
     feats.apply_workspace_edit(edit, on_done=lambda *r: results.append(r), **kw)
+    if decide is not None:
+        pane = feats.frame.edit_preview
+        assert pump(lambda: pane.pending, timeout=5.0)
+        getattr(pane, decide)()
     assert pump(lambda: bool(results), timeout=5.0)
     return results[0]
 
@@ -45,19 +54,18 @@ def test_an_edit_for_changed_text_is_refused(u3k: Any, tmp_path: Path) -> None:
     assert view.GetText() == "# typed meanwhile value = 1\n"  # before: "total" landed mid-text
 
 
-def test_open_tab_and_closed_file_together(u3k: Any, answers: Any, tmp_path: Path) -> None:
+def test_open_tab_and_closed_file_together(u3k: Any, tmp_path: Path) -> None:
     view = _open(u3k, tmp_path / "a.py", "value = 1\n")
     closed = tmp_path / "b.py"
     closed.write_bytes(b"value = 2\r\n")  # CRLF kept
     feats = u3k.lsp.features
     edit = _edit((tmp_path / "a.py", 0, 5, "total"), (closed, 0, 5, "total"))
-    answers.confirms = [False]  # a rename of two files asks first; Cancel changes nothing
-    ok, failure, _ = _apply(feats, edit, root=tmp_path, snapshot=feats.snapshot())
+    # a rename of two files waits in the Edit Preview pane; Cancel changes nothing
+    ok, failure, _ = _apply(feats, edit, "cancel", root=tmp_path, snapshot=feats.snapshot())
     assert not ok and failure == "declined by the user"
-    assert answers.kinds() == ["confirm"]
+    assert not u3k.edit_preview.pending and not u3k.panes.is_shown("edit_preview")
     assert view.GetText() == "value = 1\n" and closed.read_bytes() == b"value = 2\r\n"
-    answers.confirms = [True]
-    ok, failure, files = _apply(feats, edit, root=tmp_path, snapshot=feats.snapshot())
+    ok, failure, files = _apply(feats, edit, "apply", root=tmp_path, snapshot=feats.snapshot())
     assert ok, failure
     assert files == 2
     assert view.GetText() == "total = 1\n"
@@ -80,21 +88,15 @@ def test_a_closed_file_outside_the_project_is_never_written(u3k: Any, tmp_path: 
     assert view.GetText() == "value = 1\n"  # all or nothing
 
 
-def test_server_edits_ask_first_and_write_only_in_trusted_folders(
-    u3k: Any, answers: Any, tmp_path: Path
-) -> None:
+def test_server_edits_ask_first_and_write_only_in_trusted_folders(u3k: Any, tmp_path: Path) -> None:
     a = _open(u3k, tmp_path / "a.py", "value = 1\n")
     b = _open(u3k, tmp_path / "b.py", "value = 2\n")
     feats = u3k.lsp.features
     edit = _edit((tmp_path / "a.py", 0, 5, "total"), (tmp_path / "b.py", 0, 5, "total"))
-    answers.confirms = [False]
-    ok, failure, _ = _apply(feats, edit, origin="server", root=tmp_path, stamps={})
+    ok, failure, _ = _apply(feats, edit, "cancel", origin="server", root=tmp_path, stamps={})
     assert not ok and failure == "declined by the user"
-    assert [k for k in answers.kinds()] == ["confirm"]
-    assert "a.py" in answers.calls[0][1] and "b.py" in answers.calls[0][1]
     assert a.GetText() == "value = 1\n" and b.GetText() == "value = 2\n"
-    answers.confirms = [True]
-    ok, failure, _ = _apply(feats, edit, origin="server", root=tmp_path, stamps={})
+    ok, failure, _ = _apply(feats, edit, "apply", origin="server", root=tmp_path, stamps={})
     assert ok, failure
     assert a.GetText() == "total = 1\n" and b.GetText() == "total = 2\n"
     # a closed file: only when the folder is trusted
