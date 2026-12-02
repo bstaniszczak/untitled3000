@@ -201,3 +201,41 @@ def test_wire_form_is_json_and_expands_on_demand(tmp_path: Path) -> None:
     json.dumps(opened)
     outside = P.to_wire(pvs, tmp_path / "elsewhere")
     assert outside[1]["path"] == str(b)  # not inside the root: the full path
+
+
+def test_empty_file(tmp_path: Path) -> None:
+    f = tmp_path / "a.py"
+    _, (pv,) = previews(plan_of(doc_edit(f, (r(0, 0, 0, 0), "hello\n"))), {f: ""})
+    assert pv.new_text == "hello\n" and pv.changed_lines == 1
+    assert pv.first is not None and pv.first.old is None
+    assert pv.first.new is not None and pv.first.new.text == "hello"
+
+
+def test_file_without_trailing_newline(tmp_path: Path) -> None:
+    f = tmp_path / "a.py"
+    _, (pv,) = previews(plan_of(doc_edit(f, (r(1, 0, 1, 3), "xyz"))), {f: "a\nbcd"})
+    assert pv.new_text == "a\nxyz"
+    assert pv.first is not None and pv.first.no_eol and not pv.first.eol_changed
+
+
+def test_eol_only_change_is_flagged(tmp_path: Path) -> None:
+    f = tmp_path / "a.py"
+    # "a" -> "a\n": the same text, a final line break added
+    _, (pv,) = previews(plan_of(doc_edit(f, (r(0, 1, 0, 1), "\n"))), {f: "a"})
+    assert pv.new_text == "a\n" and pv.changed_lines == 1
+    assert pv.first is not None and pv.first.no_eol
+    assert pv.first.old is not None and pv.first.new is not None
+    assert pv.first.old.text == pv.first.new.text == "a"
+    # CRLF -> LF on one line: only the line ending changed
+    _, (crlf,) = previews(plan_of(doc_edit(f, (r(0, 1, 0, 3), "\n"))), {f: "a\r\nb\r\n"})
+    assert crlf.first is not None and crlf.first.eol_changed
+    assert crlf.first.old is not None and crlf.first.old.spans == ()
+    wire = P.to_wire([crlf])[0]["first"]
+    assert wire["eolChanged"] is True and wire["noEol"] is False
+
+
+def test_select_ignores_keys_not_in_the_plan(tmp_path: Path) -> None:
+    a = tmp_path / "a.py"
+    plan = plan_of(doc_edit(a, (r(0, 0, 0, 0), "1")))
+    assert len(P.select(plan, {"no-such-key", W.path_key(a)}).operations) == 1
+    assert P.select(plan, {"no-such-key"}).operations == ()

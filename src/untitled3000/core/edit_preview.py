@@ -13,6 +13,9 @@ shown is what is written) and computes per file:
 * a **fingerprint** of the text the preview was built from, so Apply can tell that a file
   changed since.
 
+Only text edits reach this module: ``file_targets`` refuses resource operations (create /
+rename / delete) before any preview is built.
+
 Edit positions are UTF-8 byte columns, as everywhere in ``core`` (the LSP layer converts
 them; the same as a closed file's write).
 
@@ -54,6 +57,8 @@ class FirstChange:
 
     old: ChangeSide | None
     new: ChangeSide | None
+    eol_changed: bool = False  # the pair differs only in the line ending (CRLF <-> LF)
+    no_eol: bool = False  # a side has no line break at the end of the file
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +133,8 @@ def _first_change(a: Row | None, b: Row | None) -> FirstChange:
     return FirstChange(
         ChangeSide(old.old or 0, old.text, tuple(spans_a)) if old is not None else None,
         ChangeSide(new.new or 0, new.text, tuple(spans_b)) if new is not None else None,
+        eol_changed=any(r.eol_changed for r in (old, new) if r is not None),
+        no_eol=any(r.no_eol for r in (old, new) if r is not None),
     )
 
 
@@ -166,8 +173,8 @@ def to_wire(
     expanded: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """JSON-able list for the page, one entry per file: ``key``, ``path`` (relative to
-    ``root`` when inside it), ``first`` (``{"old": side | None, "new": side | None}`` or
-    None), ``count``, ``expandable`` and — only for keys in ``expanded`` — ``diff``
+    ``root`` when inside it), ``first`` (``{"old": side | None, "new": side | None, "eolChanged",
+    "noEol"}`` or None), ``count``, ``expandable`` and — only for keys in ``expanded`` — ``diff``
     (:meth:`DiffDocument.to_wire`)."""
     out: list[dict[str, Any]] = []
     for p in previews:
@@ -177,7 +184,12 @@ def to_wire(
             "first": (
                 None
                 if p.first is None
-                else {"old": _side_wire(p.first.old), "new": _side_wire(p.first.new)}
+                else {
+                    "old": _side_wire(p.first.old),
+                    "new": _side_wire(p.first.new),
+                    "eolChanged": p.first.eol_changed,
+                    "noEol": p.first.no_eol,
+                }
             ),
             "count": p.changed_lines,
             "expandable": p.expandable,

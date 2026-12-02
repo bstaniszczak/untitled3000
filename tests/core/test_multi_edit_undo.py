@@ -85,3 +85,16 @@ def test_all_changed_files_are_listed_in_order_and_missing_state_counts() -> Non
 
 def test_empty_record_is_ok() -> None:
     assert U.check_undo(U.MultiEditRecord("x", ()), {}).ok
+
+
+def test_disk_file_with_a_tab_that_differs_from_the_disk() -> None:
+    # step C must update that tab as well when it undoes: the check only says whether it may
+    now = untouched()
+    now["b"] = U.FileState(
+        tab=(9, 1), tab_hash=content_hash(WRITTEN), disk_hash=content_hash(b"stale disk\n")
+    )
+    assert U.check_undo(record(), now).ok  # the tab holds the edit; the disk is not consulted
+    now["b"] = U.FileState(
+        tab=(9, 1), tab_hash=content_hash(b"other\n"), disk_hash=content_hash(WRITTEN)
+    )
+    assert U.check_undo(record(), now).changed == (DISK,)
