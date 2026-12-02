@@ -20,7 +20,7 @@ import wx.aui as aui
 import wx.stc as stc
 
 from untitled3000.core import jsonc, textops
-from untitled3000.core.async_bridge import Cancellable, run_async
+from untitled3000.core.async_bridge import run_async
 from untitled3000.core.buffer import Buffer
 from untitled3000.core.commands import CommandContext, CommandNotFound
 from untitled3000.core.events import (
@@ -45,7 +45,6 @@ from untitled3000.core.reload import (
     line_map_for,
 )
 from untitled3000.core.session import ViewState
-from untitled3000.core.status_layout import fit_bar
 from untitled3000.core.syntax import detect_syntax
 from untitled3000.core.textfile import (
     BinaryFileError,
@@ -73,6 +72,21 @@ from untitled3000.ui.fonts import mono_face
 from untitled3000.ui.keys import key_from_event
 from untitled3000.ui.lazy_tabs import LazyTabs, TabPlaceholder
 from untitled3000.ui.palette import QuickPanel
+from untitled3000.ui.status_bar import (  # noqa: F401  (re-exported: tests, plugins' status fields)
+    POLITE_WAIT_S,
+    REVIEW_SEPARATOR,
+    SB_ENCODING,
+    SB_EOL,
+    SB_GIT,
+    SB_INDENT,
+    SB_LSP,
+    SB_MESSAGE,
+    SB_POSITION,
+    SB_SELECTION,
+    SB_SYNTAX,
+    STATUS_FIELDS,
+    StatusBarController,
+)
 from untitled3000.ui.tabs import EditorTabs
 
 if TYPE_CHECKING:
@@ -90,25 +104,7 @@ log = logging.getLogger(__name__)
 SHORTCUT_GUARD = chr(0x200B)
 DIRTY_MARK = " " + chr(0x25CF)  # " ●"
 
-# the built-in fields; subsystems add theirs after them (frame.ext.status: MicroPython board,
-# debug session …; ui/extensions.py)
-STATUS_FIELDS = (-1, 120, 120, 100, 120, 50, 100, 230, 160)
-(
-    SB_MESSAGE,
-    SB_POSITION,
-    SB_SELECTION,
-    SB_INDENT,
-    SB_ENCODING,
-    SB_EOL,
-    SB_SYNTAX,
-    SB_LSP,
-    SB_GIT,
-) = range(len(STATUS_FIELDS))
-REVIEW_SEPARATOR = "  ·  "  # between the git branch and the pull / merge request (SB_GIT)
 
-
-# a polite status notice waits this long after another message before replacing it
-POLITE_WAIT_S = 3.0
 # a save while closing waits at most this long for a background save of the same tab
 WRITE_WAIT_S = 30.0
 
@@ -149,9 +145,6 @@ class MainFrame(wx.Frame):
         self.closed_paths: list[Path] = []
         self._loading = PendingOpens()  # path key -> open requests while it is read
         self._menu_ids: dict[int, str] = {}
-        self._status_timer: Cancellable | None = None
-        self._status_set_at = 0.0  # time.monotonic() of the last status message
-        self._status_action: tuple[str, Callable[[], object]] | None = None  # clickable message
         self._closing = False
         self._save_runs: dict[int, SaveRun] = {}  # buffer id -> save participants running
         self._writes: dict[int, _WriteSlot] = {}  # buffer id -> its background write
@@ -274,19 +267,8 @@ class MainFrame(wx.Frame):
             self.panes.load(None)  # the user's default layout, not the built-in one
         self.Bind(aui.EVT_AUI_PANE_CLOSE, self._on_pane_close)
 
-        self._git_text = ""  # SB_GIT = branch (+ the branch's pull / merge request)
-        self._review_text = ""
-        self._status_widths: list[int] = []
-        self._status_fitted: list[int] = []  # what SetStatusWidths got
-        self._status_refit_pending = False
-        self.status = self.CreateStatusBar(self.ext.status.count())
-        self.ext.status.attach(
-            self.status,
-            relayout=self._apply_status_widths,
-            run_command=lambda cid: self.run_command(cid, None, "menu"),
-        )
-        self.status.Bind(wx.EVT_LEFT_UP, self._on_status_click)
-        self.status.Bind(wx.EVT_SIZE, self._on_status_size)
+        self.status_ctl = StatusBarController(self)  # ui/status_bar.py
+        self.status = self.status_ctl.bar
 
         self.build_menu()
         self.apply_chrome_theme()
@@ -1187,65 +1169,31 @@ class MainFrame(wx.Frame):
             reconfigured(view)  # plugins' margin markers / regions / notes (API 1.3.0)
 
     def set_lsp_status(self, text: str) -> None:
-        if self.status.GetStatusText(SB_LSP) != text:
-            self.status.SetStatusText(text, SB_LSP)
+        self.status_ctl.set_lsp(text)
 
     def set_git_status(self, text: str) -> None:
         """Branch field of the status bar (click → switch branch)."""
-        self._git_text = text
-        self._show_git_field()
+        self.status_ctl.set_git(text)
 
     def set_review_status(self, text: str) -> None:
-        """The current branch's pull / merge request, after the branch in the git field
-        (click → menu: switch branch / show it in the Code Review pane / browser)."""
-        self._review_text = text
-        self._show_git_field()
-
-    def _show_git_field(self) -> None:
-        git, review = self._git_text, self._review_text
-        text = REVIEW_SEPARATOR.join(t for t in (git, review) if t)
-        if self.status.GetStatusText(SB_GIT) == text:
-            return
-        self._apply_status_widths(text)
-        self.status.SetStatusText(text, SB_GIT)
+        """The current branch's pull / merge request, after the branch in the git field."""
+        self.status_ctl.set_review(text)
 
     def _apply_status_widths(self, git_text: str | None = None) -> None:
-        widths: list[int] = list(STATUS_FIELDS)
-        text = git_text if git_text is not None else self.status.GetStatusText(SB_GIT)
-        if self._review_text and text:
-            need = self.status.GetTextExtent(text)[0] + 24
-            widths[SB_GIT] = max(STATUS_FIELDS[SB_GIT], min(need, 520))
-        widths += self.ext.status.widths()  # the subsystems' fields
-        self._status_widths = widths  # as asked for; the bar may get them narrower
-        self._fit_status_widths()
+        self.status_ctl.apply_widths(git_text)
 
-    def _fit_status_widths(self, *, follow_up: bool = True) -> None:
-        """Give the requested widths to the bar so that the message field (status messages,
-        errors, the chord prompt) keeps room in a narrow window; the bar's own spacing
-        (field gaps, borders, size grip) is measured from the message field's drawn width
-        (core/status_layout). Where the native bar lays the fields out only after it has
-        processed the change, one more fit runs once events have been handled."""
-        bar = self.status
-        before = self._status_fitted
-        self._status_fitted = fit_bar(
-            self._status_widths,
-            bar.GetClientSize().width,
-            lambda: bar.GetFieldRect(0).width,
-            bar.SetStatusWidths,
-            self._status_fitted,
-        )
-        if follow_up and self._status_fitted != before and not self._status_refit_pending:
-            self._status_refit_pending = True
-            post_alive(self.app.dispatcher, self, self._refit_status_widths)
+    # read-only views of the status bar's state (tests, diagnostics)
+    @property
+    def _status_widths(self) -> list[int]:
+        return self.status_ctl.widths
 
-    def _refit_status_widths(self) -> None:
-        self._status_refit_pending = False
-        if self:  # the window may be gone
-            self._fit_status_widths(follow_up=False)  # one follow-up, never a chain
+    @property
+    def _status_fitted(self) -> list[int]:
+        return self.status_ctl.fitted
 
-    def _on_status_size(self, evt: wx.SizeEvent) -> None:
-        evt.Skip()
-        self._fit_status_widths()  # the requested widths are cached: only re-fit
+    @property
+    def _status_action(self) -> tuple[str, Callable[[], object]] | None:
+        return self.status_ctl.action
 
     def _attach_lsp_later(self, view: EditorView) -> None:
         from untitled3000.core import startup_trace as trace
@@ -1860,8 +1808,7 @@ class MainFrame(wx.Frame):
         for run in self._save_runs.values():  # async saves still waiting for participants:
             run.cancel()  # hot exit keeps their text in the session (no hot exit: saved above)
         self._save_runs.clear()
-        if self._status_timer is not None:
-            self._status_timer.cancel()
+        self.status_ctl.close()
         for s in self._subs:
             s.dispose()
         self.opener.unwatch_all()
@@ -1952,80 +1899,7 @@ class MainFrame(wx.Frame):
         self._update_status()
 
     def _on_status_click(self, evt: wx.MouseEvent) -> None:
-        """Click on encoding / EOL / syntax fields opens the matching picker."""
-        evt.Skip()
-        pos = evt.GetPosition()
-        action = getattr(self, "_status_action", None)
-        if (
-            action is not None
-            and self.status.GetFieldRect(SB_MESSAGE).Contains(pos)
-            and self.status.GetStatusText(SB_MESSAGE) == action[0]
-        ):
-            self.set_status_message("")
-            post_alive(self.app.dispatcher, self, action[1])
-            return
-        if self.status.GetFieldRect(SB_GIT).Contains(pos):
-            if self._review_text:
-                self._git_field_menu(pos)
-            elif self.status.GetStatusText(SB_GIT):
-                post_alive(
-                    self.app.dispatcher, self, self.run_command, "git.checkout_branch", None, "menu"
-                )
-            return
-        if self.status.GetFieldRect(SB_LSP).Contains(pos):
-            menu = wx.Menu()
-            for label, cmd in self.lsp.status_menu():
-                item = menu.Append(wx.ID_ANY, label)
-                menu.Bind(wx.EVT_MENU, lambda e, c=cmd: self.run_command(c, None, "menu"), item)
-            self.status.PopupMenu(menu, pos)
-            menu.Destroy()
-            return
-        if self.ext.status.click(pos):  # the subsystems' fields (board, debug session …)
-            return
-        for field in (SB_ENCODING, SB_EOL, SB_SYNTAX, SB_INDENT):
-            # wxPython returns a Rect here (not the C++ (bool, rect) pair)
-            if self.status.GetFieldRect(field).Contains(pos):
-                break
-        else:
-            return
-        if self.active_view() is None:
-            return
-        if field == SB_ENCODING:
-            menu = wx.Menu()
-            for label, cmd in (
-                ("Reopen with Encoding…", "file.reopen_with_encoding"),
-                ("Save with Encoding…", "file.save_with_encoding"),
-            ):
-                item = menu.Append(wx.ID_ANY, label)
-                menu.Bind(wx.EVT_MENU, lambda e, c=cmd: self.run_command(c, None, "menu"), item)
-            self.status.PopupMenu(menu, pos)
-            menu.Destroy()
-        elif field == SB_EOL:
-            post_alive(
-                self.app.dispatcher, self, self.run_command, "file.set_line_endings", None, "menu"
-            )
-        elif field == SB_SYNTAX:
-            post_alive(self.app.dispatcher, self, self.run_command, "view.set_syntax", None, "menu")
-        elif field == SB_INDENT:
-            post_alive(
-                self.app.dispatcher, self, self.run_command, "view.set_indentation", None, "menu"
-            )
-
-    def _git_field_menu(self, pos: wx.Point) -> None:
-        """Branch + pull / merge request field: what to do."""
-        menu = wx.Menu()
-        ref = self._review_text.split(" ", 1)[0]
-        entries: list[tuple[str, Callable[[], object]]] = [
-            (f"Show {ref} in the Code Review Pane", lambda: self.forge.show_pane(current=True)),
-            (f"Open {ref} in the Browser", lambda: self.run_command("forge.open_in_browser")),
-        ]
-        if self._git_text:
-            entries.append(("Switch Branch…", lambda: self.run_command("git.checkout_branch")))
-        for label, fn in entries:
-            item = menu.Append(wx.ID_ANY, label)
-            menu.Bind(wx.EVT_MENU, lambda e, f=fn: post_alive(self.app.dispatcher, self, f), item)
-        self.status.PopupMenu(menu, pos)
-        menu.Destroy()
+        self.status_ctl.on_click(evt)
 
     def reload_view(
         self,
@@ -2261,44 +2135,7 @@ class MainFrame(wx.Frame):
         )
 
     def _update_status(self) -> None:
-        if self._closing or self.IsBeingDeleted():
-            return  # AUI fires page-changed while tearing down; the status bar is gone
-        view = self.active_view()
-        if view is None:
-            for i in range(1, len(STATUS_FIELDS)):  # the subsystems' fields are not per tab
-                self.status.SetStatusText("", i)
-            return
-        pos = view.GetCurrentPos()
-        line = view.LineFromPosition(pos) + 1
-        col = view.GetColumn(pos) + 1
-        n = view.GetSelections()
-        if n > 1:
-            sel = f"{n} selections"
-        else:
-            a, c = view.GetSelectionNAnchor(0), view.GetSelectionNCaret(0)
-            if a == c:
-                sel = ""
-            else:
-                chars = view.CountCharacters(min(a, c), max(a, c))
-                lines = abs(view.LineFromPosition(c) - view.LineFromPosition(a)) + 1
-                sel = f"{chars} chars" if lines == 1 else f"{lines} lines, {chars} chars"
-        b = view.buffer
-        indent = (
-            f"Tab Size: {view.GetTabWidth()}"
-            if view.GetUseTabs()
-            else f"Spaces: {view.GetIndent()}"
-        )
-        values = {
-            SB_POSITION: f"Line {line}, Column {col}",
-            SB_SELECTION: sel,
-            SB_INDENT: indent,
-            SB_ENCODING: b.fmt.encoding_label + (" ⚠" if b.lossy else ""),
-            SB_EOL: b.fmt.eol_name,
-            SB_SYNTAX: _syntax_name(b.syntax) + (" (large file)" if view.is_large() else ""),
-        }
-        for field, text in values.items():
-            if self.status.GetStatusText(field) != text:
-                self.status.SetStatusText(text, field)
+        self.status_ctl.update()
 
     def set_status_action(
         self,
@@ -2308,60 +2145,14 @@ class MainFrame(wx.Frame):
         *,
         polite: bool = False,
     ) -> None:
-        """A status message that runs ``action`` when clicked (while it is shown), e.g.
-        "2 plugins have updates — click to update". ``polite``: a background notice that
-        waits until a message shown less than :data:`POLITE_WAIT_S` ago has had its time,
-        instead of replacing it (e.g. the settings notice must not hide "fix its syntax
-        error first")."""
-        if polite and self._status_fresh():
-            self._defer_polite(message, action, timeout, tries=10)
-            return
-        self.set_status_message(message, timeout=timeout)
-        self._status_action = (message, action)
-
-    def _status_fresh(self) -> bool:
-        return bool(self.status.GetStatusText(SB_MESSAGE)) and (
-            time.monotonic() - self._status_set_at < POLITE_WAIT_S
-        )
-
-    def _defer_polite(
-        self, message: str, action: Callable[[], object], timeout: float, tries: int
-    ) -> None:
-        def again() -> None:
-            if not self:
-                return
-            if self._status_fresh() and tries > 1:
-                self._defer_polite(message, action, timeout, tries - 1)
-                return
-            self.set_status_message(message, timeout=timeout)
-            self._status_action = (message, action)
-
-        self.app.dispatcher.call_later(POLITE_WAIT_S, again)
+        """A status message that runs ``action`` when clicked (ui/status_bar.py)."""
+        self.status_ctl.set_action(message, action, timeout, polite=polite)
 
     def set_status_message(self, message: str, timeout: float = 4.0) -> None:
-        if self._closing or not self:
-            # a late answer (a review submitted, a request finished) after the window began
-            # closing: its status bar may already be gone (GTK crashed on it)
-            return
-        self._status_action = None
-        self._status_set_at = time.monotonic()
-        self.status.SetStatusText(message, SB_MESSAGE)
-        if self._status_timer is not None:
-            self._status_timer.cancel()
-        if message and timeout:
-            self._status_timer = self.app.dispatcher.call_later(
-                timeout, lambda: self._clear_status(message)
-            )
-
-    def _clear_status(self, message: str) -> None:
-        if self and self.status.GetStatusText(SB_MESSAGE) == message:
-            self.status.SetStatusText("", SB_MESSAGE)
+        self.status_ctl.set_message(message, timeout)
 
     def show_error(self, message: str) -> None:
-        log.error(message)
-        if self:
-            self.set_status_message(f"⚠ {message}", timeout=10)
-            wx.Bell()
+        self.status_ctl.show_error(message)
 
     # == theme / settings ======================================================================
     def _style_notebook(self, nb: EditorTabs) -> None:
@@ -2505,9 +2296,3 @@ def is_hidden(path: Path) -> bool:
 def _line_col(view: EditorView, pos: int) -> tuple[int, int]:
     line = view.LineFromPosition(pos)
     return line, pos - view.PositionFromLine(line)
-
-
-def _syntax_name(syntax_id: str) -> str:
-    from untitled3000.core.syntax import get_syntax
-
-    return get_syntax(syntax_id).name
