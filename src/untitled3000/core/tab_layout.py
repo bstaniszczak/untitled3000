@@ -12,6 +12,7 @@ over a group, (de)serialisation for the session, and the strip of tabs that fits
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -289,6 +290,8 @@ def from_json(data: Any, count: int) -> Node | None:
 
 
 def _ratio(r: object) -> float:
+    if isinstance(r, float) and not math.isfinite(r):
+        raise ValueError(r)  # inf / NaN: the whole tree is invalid
     if isinstance(r, int | float) and not isinstance(r, bool) and r > 0:
         return float(r)
     return 0.0

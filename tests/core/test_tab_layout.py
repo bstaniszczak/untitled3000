@@ -92,6 +92,12 @@ def test_drop_zone() -> None:
     assert tl.side_rect((0, 0, 100, 60), None) == (0, 0, 100, 60)
 
 
+@pytest.mark.parametrize("bad", [1e999, float("inf"), float("nan"), -float("inf")])
+def test_from_json_non_finite_ratio_is_invalid(bad: float) -> None:
+    data = {"orientation": "horizontal", "ratios": [bad, 1], "children": [0, 1]}
+    assert tl.from_json(data, 2) is None
+
+
 def test_from_json_huge_ratio_is_invalid_not_an_exception() -> None:
     data = {"orientation": "horizontal", "ratios": [10**400, 1], "children": [0, 1]}
     assert tl.from_json(data, 2) is None
