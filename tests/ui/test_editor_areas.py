@@ -25,6 +25,10 @@ def floating(frame: Any) -> EditorArea:
     area.status = StatusBarController(frame, area)  # its own status bar
     frame.add_area(area)
     show(host)
+    # the activations that showing windows causes arrive now, not in the middle of a test
+    # (without a window manager, e.g. Xvfb, the main window gets one late): a test that
+    # focuses an area afterwards keeps it focused
+    pump(lambda: False, timeout=0.2)
     return area
 
 
@@ -118,8 +122,8 @@ def test_tab_menu_commands_act_on_the_clicked_tab_of_any_area(u3k: Any) -> None:
     page = b.page
     assert u3k.run_command("tab.close", None, "context_menu", target=page)
     assert area.notebook.GetPageCount() == 0
-    # the tab is gone meanwhile: the late menu command does nothing
-    assert u3k.run_command("tab.close", None, "context_menu", target=page)
+    # the tab is gone meanwhile: the late menu command is not available, nothing closes
+    assert not u3k.run_command("tab.close", None, "context_menu", target=page)
     assert u3k.views() == [main_view]
 
 
