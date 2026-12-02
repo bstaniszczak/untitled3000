@@ -301,7 +301,9 @@ Measured (Windows 11, clangd 21.1.4, the 3-file project of `test_real_clangd.py`
 | `tests/services/lsp/test_units.py` | globs, specs, command resolution, conversion shapes, URIs, default settings |
 | `tests/services/lsp/test_manager.py` | the manager against `fake_server.py` (subprocess): lifecycle (incl. the `starting → initializing → running` phases and `describe()`), sync, every request, server requests, crash/restart/give-up, cancel/timeout, routing with two servers, `update_specs` |
 | `tests/ui/test_lsp_status.py` | status field texts (phases, progress with / without %, ready → usual, crash) and the details text |
-| `tests/core/test_workspace_edit.py` | edit grouping, the policy (project root, trust, confirmation), encoding round trip, links out of the project, atomic writes with restore |
+| `tests/core/test_workspace_edit.py` | edit grouping, the policy (project root, trust, confirmation), encoding round trip, links out of the project, atomic writes with restore, reading closed files for a preview |
+| `tests/core/test_edit_preview.py`, `tests/core/test_edit_preview_session.py`, `tests/core/test_multi_edit_undo.py` | the edit preview's pure core: per-file diffs, selection, wire form; the pane's state machine and page-message validation; the undo check |
+| `tests/ui/test_edit_preview_ui.py` | the Edit Preview pane (GUI): apply, unchecked files, stale text, replaced preview, every cancel path |
 | `tests/services/lsp/test_client.py` | `LanguageClient`: stop while spawning, reader failure kills the process |
 | `tests/services/lsp/test_watched.py`, `tests/ui/test_lsp_hub_files.py`, `tests/ui/test_lsp_hub_docs.py` | watched files (events, coalescing, the hub's batching), documents shown in two views, the window for a server's edit |
 | `tests/ui/test_lsp_workspace_edit.py`, `tests/ui/test_lsp_completion_requests.py` (GUI) | applying edits in the editor; incomplete completion lists, accepting after Backspace |
@@ -335,9 +337,10 @@ not at all; `on_done(ok, failure, files)` runs on the GUI thread. The wx-free pa
    create / rename / delete → refused.
 2. Policy (`refusal`): a closed file outside the project `root` → refused; a
    server-started edit (`origin="server"`) writes on disk only when `root` is trusted.
-   Open tabs (any window, `WorkspaceEdits.open_views`) are edited wherever they are. `needs_confirmation`:
-   a server-started edit of several files, or any `changeAnnotations` entry with
-   `needsConfirmation` → `dialogs.confirm` listing the files.
+   Open tabs (any window, `WorkspaceEdits.open_views`) are edited wherever they are. An edit
+   of **several files** goes to the Edit Preview pane (see *Edit preview* below); one file
+   with a `changeAnnotations` entry that has `needsConfirmation` → `dialogs.confirm`;
+   one plain file applies at once.
 3. Freshness (`WorkspaceEdits._stale_views`): user-started requests take `features.snapshot()` (`path_key`
    → `(buffer id, change counter)` of every open file) when they start; server-started ones
    carry the manager's `stamps`. A touched tab that changed since → refused with
@@ -349,6 +352,45 @@ not at all; `on_done(ok, failure, files)` runs on the GUI thread. The wx-free pa
    by one, checks each file's mtime / size against the read, and restores the files already
    written when one fails. Then (still on the same text) the tabs change, one undo group
    each; a tab that changed during the writes puts the files back (`restore_disk_edits`).
+
+### Edit preview
+
+An edit of two or more files is shown before it is applied (`WorkspaceEdits._preview`):
+
+- **Texts.** Open tabs give their `GetText()` with the `(buffer id, change counter)` it
+  belongs to; closed files are read in the executor by `workspace_edit.read_closed_texts`
+  (the checks of `prepare_disk_edits`: a link out of the project, binary, a lossy encoding),
+  which keeps size, mtime and a hash of the bytes (`ClosedText`). `core/edit_preview.py`
+  (`build_previews`, also in the executor) applies the edits with the one shared
+  `workspace_edit.apply_target` and computes the diffs (`core/diffdoc.from_texts`, 3 context
+  lines), the first changed line with `core/intraline` word spans, the counts and a
+  fingerprint of the input text. Edit positions are UTF-8 byte columns, as everywhere in
+  `core`; the word spans are UTF-16 offsets (the page's strings).
+- **Pane.** `ui/lsp/edit_preview.py` `EditPreviewPane` (AUI pane `edit_preview`, bottom,
+  hidden at start; `frame.edit_preview`) hosts a `WebPage` on `data/webview/diff/`
+  (`edit_preview.html` / `.js` / `.css`; `diff.css` is reused, file text only reaches the
+  DOM through `textContent`). The state — checked, expanded, stale notice — is
+  `core/edit_preview_session.PreviewSession` (wx-free): `state_wire()` is the one
+  host-to-page message, `parse_command` validates every page-to-host message
+  (`toggle`, `expand`, `select`, `open`, `apply`, `cancel`, `refresh`; anything else is
+  logged and ignored) and `handle` returns what the host must do. The diff rows of a file
+  are sent only while it is expanded (`to_wire(expanded=…)`).
+- **Apply** (`WorkspaceEdits._apply_preview`) limits the plan to the checked files
+  (`edit_preview.select`) and proves nothing changed: a tab by buffer id + change counter
+  (a file opened since: the fingerprint of its text), a closed file by `closed_unchanged`
+  in the executor (same size + mtime, else the hash of its bytes). A stale file changes
+  nothing: `PreviewSession.mark_stale` names it and the pane offers Refresh (`rerun`: the
+  request again; a server edit is answered not applied). Otherwise the usual
+  `WorkspaceEdits._run` applies it (tabs one undo step each, closed files on disk).
+- **One preview at a time**; a new one replaces the open one. Every way out answers
+  `on_done`, so a server waiting for `workspace/applyEdit` always gets its reply: Cancel,
+  closing the pane (`EVT_AUI_PANE_CLOSE`), *View: Toggle Edit Preview Pane*, a project
+  switch (workspace hook), the window closing, the server's `ServerStateEvent`
+  crashed / stopped (`server_stopped`). The failure text for a user's "no" is
+  `workspace_edit.DECLINED` (a status message, not an error dialog).
+- Commands: `edit_preview.apply` / `cancel` / `select_all` / `select_none`,
+  `view.toggle_edit_preview` (`ui/commands/edit_preview_cmds.py`); context key
+  `edit_preview_focus`. Enter / Esc are handled by the page itself.
 
 ### Start model and the status field
 

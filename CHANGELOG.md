@@ -8,6 +8,23 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Changed
+- **An edit of several files opens the Edit Preview pane instead of a confirmation
+  dialog.** A rename, a code action or a language server's own edit that changes two or
+  more files now shows a pane (bottom dock, floatable; *View: Toggle Edit Preview Pane*)
+  with each file's first changed line (word-level highlight), expandable in place to the
+  whole diff, and a check box per file; unchecked files are left alone (with a warning that
+  a partial rename may break the code). **Apply** / **Cancel** (**Enter** / **Esc**). Apply
+  first proves that no file changed since the preview (open tabs: not typed in; files on
+  disk: not rewritten) and otherwise changes nothing and offers **Refresh**. An edit of one
+  file still applies at once. Cancel is reported as *not applied* in the status bar instead
+  of an error dialog.
+
+### Added
+- Commands `edit_preview.apply`, `edit_preview.cancel`, `edit_preview.select_all`,
+  `edit_preview.select_none`, `view.toggle_edit_preview` and the context key
+  `edit_preview_focus`.
+
 ## [0.6.0] - 2026-12-02
 
 ### Added

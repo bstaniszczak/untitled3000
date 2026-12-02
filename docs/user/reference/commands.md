@@ -132,6 +132,15 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `docs.back` | Help: Documentation Back | `Alt+Left` |  | window | Documentation tab: the previous page (like a browser's Back). |
 | `docs.forward` | Help: Documentation Forward | `Alt+Right` |  | window | Documentation tab: the next page after going back. |
 
+## `edit_preview.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `edit_preview.apply` | Edit Preview: Apply |  |  | window | Apply the edit shown in the Edit Preview pane to the checked files. If a file changed since the preview was made, nothing is changed and the pane says which (then Refresh). |
+| `edit_preview.cancel` | Edit Preview: Cancel |  |  | window | Close the Edit Preview pane without changing anything (a language server that asked for the edit is told it was not applied). |
+| `edit_preview.select_all` | Edit Preview: Select All Files |  |  | window | Check every file of the edit shown in the Edit Preview pane. |
+| `edit_preview.select_none` | Edit Preview: Select No Files |  |  | window | Uncheck every file of the edit shown in the Edit Preview pane (Apply then needs at least one checked). |
+
 ## `editor.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
@@ -464,6 +473,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `view.toggle_debug_stack` | View: Toggle Call Stack Pane |  |  | window | Show/hide the Call Stack pane: threads and frames of the paused program, with the continue / step / stop buttons; click a frame to inspect it. |
 | `view.toggle_debug_variables` | View: Toggle Variables Pane |  |  | window | Show/hide the debugger's Variables pane: the paused frame's scopes and variables (expand to load; right click: Set Value, Copy, Add to Watch). |
 | `view.toggle_debug_watch` | View: Toggle Watch Pane |  |  | window | Show/hide the Watch pane: expressions evaluated every time the program stops. |
+| `view.toggle_edit_preview` | View: Toggle Edit Preview Pane |  |  | window | Show/hide the Edit Preview pane. It opens by itself when an edit of several files arrives; hiding it while an edit waits there cancels that edit. |
 | `view.toggle_find_results` | View: Toggle Find Results Pane |  |  | window | Show/hide the Find Results pane. |
 | `view.toggle_fullscreen` | View: Toggle Full Screen | `F11` |  | window | Toggle full-screen mode. |
 | `view.toggle_git` | View: Toggle Changes Pane | `Ctrl+Shift+G` |  | window | Show/hide the git Changes pane: branch, merge conflicts / staged / unstaged / untracked files with their hunks, stage / unstage / discard, commit (Amend), fetch / pull / push. Dockable/floating like every pane. |
