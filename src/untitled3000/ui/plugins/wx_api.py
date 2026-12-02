@@ -399,7 +399,12 @@ class WxView(api.View):
                 if frame.IsIconized():
                     frame.Iconize(False)
                 frame.Raise()
-            frame.notebook.select_page(ed.page or ed.GetParent(), focus=focus)
+            area = frame.area_of_view(ed)  # its own area: a floating window's too
+            if area is None:
+                return False
+            if focus:
+                frame.focus_view(ed)  # raises a floating window, makes its area active
+            area.notebook.select_page(ed.page or ed.GetParent(), focus=focus)
             return True
         return False
 

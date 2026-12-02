@@ -76,6 +76,11 @@ the area / window of any widget in it.
 - Not yet: the main window's title follows the active editor of any area, and the find
   panel lives in the main window (it searches the active editor). The floating window
   itself (title, find panel, menus on macOS) is the next step.
+- Plugin API (open, F6): `Window.groups()` / `active_group()` / `focus_group` still mean
+  the main window's tab groups (`wx_api`), while `View.activate` already finds a tab in any
+  area. To decide for API 1.4: either the floating areas' groups belong to the owner
+  `Window` (one list, `TabGroup.window` telling them apart) or each floating window is its
+  own `Window`.
 - Workspace switching (`close_all_silently`, `park_workspace`) still only touches the main
   area: floating windows follow the project in the session step (F5).
 
