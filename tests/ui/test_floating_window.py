@@ -31,6 +31,17 @@ def _file(tmp_path: Path, name: str, text: str = "alpha\n") -> Path:
     return p
 
 
+def _floating(frame: Any, **kw: Any) -> Any:
+    """A new floating window that stays the active area: the activations that showing
+    windows causes arrive first (without a window manager, e.g. Xvfb, the main window's
+    arrives late and would make it the active area again - new tabs would open there), then
+    the window is focused, as ``tests/ui/test_editor_areas.floating`` does."""
+    win = frame.create_floating_window(**kw)
+    pump(lambda: False, timeout=0.2)
+    frame.focus_area(win.area)
+    return win
+
+
 @pytest.fixture
 def no_questions(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Fails the test when anything asks the user (closing a floating window never does)."""
@@ -115,7 +126,7 @@ def test_closing_a_floating_window_moves_its_tabs_back_without_questions(
     main_view = u3k.new_file()
     path = _file(tmp_path, "a.txt")
     view = _open(u3k, path)
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     assert tab_transfer.move(u3k, view.page, win.notebook)
     moved = u3k.find_view(path.resolve())
     assert win.area.holds(moved.page)
@@ -145,7 +156,7 @@ def test_closing_without_moving_the_tabs_closes_them_silently(
     closed: list[str] = []
     sub = u3k.app.bus.on(BufferClosed, lambda e: closed.append(e.buffer_id), owner="test")
     try:
-        win = u3k.create_floating_window()
+        win = _floating(u3k)
         view = u3k.new_file()
         view.AddText("kept elsewhere")
         u3k.close_floating_window(win, move_tabs_to_main=False)
@@ -158,13 +169,13 @@ def test_closing_without_moving_the_tabs_closes_them_silently(
 def test_a_floating_window_closes_once_its_last_tab_left_but_a_new_one_stays(
     u3k: Any,
 ) -> None:
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     pump(lambda: False, timeout=0.1)
     assert win  # never had a tab: stays (a session restore fills it next)
     view = u3k.new_file()
     assert u3k.close_view(view)
     assert pump(lambda: not win)
-    second = u3k.create_floating_window()
+    second = _floating(u3k)
     u3k.new_file()
     page = second.notebook.GetPage(0)
     tab_transfer.move(u3k, page, u3k.notebook)  # moved away: closes too
@@ -176,7 +187,7 @@ def test_moving_an_editor_tab_keeps_its_document_and_carets(u3k: Any, tmp_path: 
     path = _file(tmp_path, "b.txt", "one\ntwo\nthree\n")
     view = _open(u3k, path)
     view.set_selections([(4, 7)])
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     tab_transfer.move(u3k, view.page, win.notebook)
     moved = u3k.find_view(path.resolve())
     assert moved is not view and win.area.holds(moved.page)
@@ -190,7 +201,7 @@ def test_moving_an_editor_tab_keeps_its_document_and_carets(u3k: Any, tmp_path: 
 def test_opening_a_file_shown_in_a_floating_window_shows_that_tab(u3k: Any, tmp_path: Path) -> None:
     path = _file(tmp_path, "c.txt")
     view = _open(u3k, path)
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     tab_transfer.move(u3k, view.page, win.notebook)
     moved = u3k.find_view(path.resolve())
     u3k.focus_area(u3k.areas.main)
@@ -244,7 +255,7 @@ def test_a_key_typed_in_a_floating_windows_editor_reaches_the_key_map_once(
 ) -> None:
     """The key starts at the editor (as a key typed there) and goes up wx's parent chain:
     the floating window's handler runs the command, the main window's skips it."""
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     view = u3k.new_file()
     assert win.area.holds(view.page)
     fed: list[str] = []
@@ -269,7 +280,7 @@ def test_a_key_typed_in_a_floating_windows_editor_reaches_the_key_map_once(
 def test_keys_typed_for_real_into_a_floating_window(u3k: Any) -> None:
     """Real keyboard input (``wx.UIActionSimulator``) into a floating window's editor:
     text arrives once, a shortcut runs its command once, in that window."""
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     view = u3k.new_file()
     win.Show()
     win.Raise()
@@ -287,7 +298,7 @@ def test_keys_typed_for_real_into_a_floating_window(u3k: Any) -> None:
 
 
 def test_new_tab_pages_are_editor_pages_of_the_floating_window(u3k: Any) -> None:
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     view = u3k.new_file()
     assert isinstance(view.page, EditorPage) and view.page.frame is u3k
     assert win.notebook.drag_router is u3k.tab_drag  # tabs can be dragged out of it
@@ -342,7 +353,7 @@ def test_the_find_panel_opens_in_the_window_the_user_works_in(u3k: Any) -> None:
     panel = u3k.find_panel
     main_view = u3k.new_file()
     main_view.AddText("needle in main")
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     view = u3k.new_file()
     view.AddText("a needle here")
     assert u3k.run_command("find.show")
@@ -378,7 +389,7 @@ def test_the_session_steps_calls(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(fw, "present", present)
     areas, _primary = fw.displays()
     x, y = areas[0][0] + 30, areas[0][1] + 40
-    win = u3k.create_floating_window(rect=wx.Rect(x, y, 640, 480))
+    win = _floating(u3k, rect=wx.Rect(x, y, 640, 480))
     assert placed[0] == wx.Rect(x, y, 640, 480) and area_of(win) is win.area
     view = u3k.new_file()
     # its last tab leaves, and in the same turn it is parked (hidden, area removed)
@@ -390,8 +401,10 @@ def test_the_session_steps_calls(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> N
     u3k.close_floating_window(win, move_tabs_to_main=False)
     assert pump(lambda: not win)
     # a parked window with a tab: shown again, title and status fields are current
+    # no repository here: the git bridge would write its (empty) branch field again
     monkeypatch.setattr(u3k.git, "active_changed", lambda: None)
-    other = u3k.create_floating_window()
+    monkeypatch.setattr(u3k.git, "update_status", lambda: None)
+    other = _floating(u3k)
     tab = u3k.new_file()
     other.Hide()
     u3k.remove_area(other.area)
@@ -429,7 +442,7 @@ def test_a_tab_that_cannot_move_back_keeps_the_window_open(
 ) -> None:
     errors: list[str] = []
     monkeypatch.setattr(u3k, "show_error", errors.append)
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     a = u3k.new_file()
     a.AddText("first")
     b = u3k.new_file()
@@ -456,7 +469,7 @@ def test_a_tab_that_cannot_move_back_keeps_the_window_open(
 
 
 def test_a_parked_windows_tabs_never_go_to_the_shown_project(u3k: Any) -> None:
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     view = u3k.new_file()
     view.AddText("parked text")
     win.Hide()
@@ -503,7 +516,7 @@ def test_a_failed_move_to_a_new_group_leaves_no_empty_group(
     u3k: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     view = u3k.new_file()
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     u3k.new_file()
 
     def broken(*a: Any, **k: Any) -> Any:

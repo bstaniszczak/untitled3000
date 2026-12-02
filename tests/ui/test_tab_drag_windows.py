@@ -11,15 +11,18 @@ import pytest
 import wx
 
 from tests.ui.conftest import pump
+from tests.ui.test_floating_window import _floating
 from tests.ui.test_tabs import _tab_centre
 from untitled3000.ui.tab_drag import GRAB
 
 
 def _beside(u3k: Any, win: Any) -> None:
-    """The floating window right of the main window (both off-screen in quiet runs)."""
+    """The floating window right of the main window (both off-screen in quiet runs), the
+    active area (new tabs open in it; see ``test_floating_window._floating``)."""
     r = u3k.GetScreenRect()
     win.SetSize(wx.Rect(r.x + r.width + 50, r.y, 700, 500))
     pump(lambda: False, timeout=0.05)
+    u3k.focus_area(win.area)
 
 
 def _screen(nb: Any, pt: wx.Point) -> wx.Point:
@@ -29,7 +32,7 @@ def _screen(nb: Any, pt: wx.Point) -> wx.Point:
 def test_drag_a_tab_onto_another_windows_tab_bar(u3k: Any) -> None:
     a = u3k.new_file()
     b = u3k.new_file()
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     _beside(u3k, win)
     u3k.focus_area(win.area)
     c = u3k.new_file()
@@ -55,7 +58,7 @@ def test_drag_a_tab_onto_another_windows_tab_bar(u3k: Any) -> None:
 def test_drag_a_tab_to_an_edge_of_another_window_splits_it(u3k: Any) -> None:
     a = u3k.new_file()
     u3k.new_file()
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     _beside(u3k, win)
     u3k.new_file()
     nb = win.notebook
@@ -97,7 +100,7 @@ def test_the_only_tab_of_a_floating_window_dragged_out_moves_the_window(
     from untitled3000.ui import floating_window
 
     monkeypatch.setattr(floating_window, "place", lambda rect: rect)  # stays off-screen
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     _beside(u3k, win)
     view = u3k.new_file()
     far = win.GetScreenRect().GetBottomRight() + wx.Point(2000, 0)
@@ -108,7 +111,7 @@ def test_the_only_tab_of_a_floating_window_dragged_out_moves_the_window(
 
 
 def test_a_drag_inside_a_floating_window_reorders_its_tabs(u3k: Any) -> None:
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     _beside(u3k, win)
     a = u3k.new_file()
     b = u3k.new_file()
@@ -126,7 +129,7 @@ def test_a_drag_inside_a_floating_window_reorders_its_tabs(u3k: Any) -> None:
 
 def test_a_drag_cancelled_clears_the_marker_of_the_other_window(u3k: Any) -> None:
     a = u3k.new_file()
-    win = u3k.create_floating_window()
+    win = _floating(u3k)
     _beside(u3k, win)
     c = u3k.new_file()
     nb = win.notebook
