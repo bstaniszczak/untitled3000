@@ -173,6 +173,18 @@ def store_windows(session: Session, windows: Sequence[FloatingWindowState]) -> N
     set_windows(session, windows, parse_active_window(session.misc))
 
 
+def _as_recovered(v: ViewState) -> None:
+    """``v`` becomes an untitled ``recovered-<id>`` tab holding its unsaved text, like
+    ``SessionStore._recover_orphans`` makes them: nothing of the file stays (its syntax,
+    disk state, preview), so it is neither checked against the file nor previewed."""
+    assert v.buffer_id is not None
+    v.path, v.untitled_id = None, v.buffer_id
+    v.display_name = f"recovered-{v.buffer_id}"
+    v.syntax = "plain"
+    v.disk_mtime_ns = v.disk_size = None
+    v.preview = v.preview_only = None
+
+
 def dedupe(session: Session, windows: Sequence[FloatingWindowState]) -> int:
     """Each hot-exit buffer and each file once across the main window's groups and the
     floating ``windows`` (in place); returns the number of tabs dropped.
@@ -210,8 +222,7 @@ def dedupe(session: Session, windows: Sequence[FloatingWindowState]) -> int:
             by_path[key] = v
             keep.add(id(v))
         elif v.buffer_id is not None:  # two different unsaved texts: never lose one
-            v.path, v.untitled_id = None, v.buffer_id
-            v.display_name = f"recovered-{v.buffer_id}"
+            _as_recovered(v)
             keep.add(id(v))
     dropped = 0
     for g in groups:

@@ -109,11 +109,28 @@ def test_dedupe_prefers_the_floating_window_and_unsaved_text() -> None:
 
 
 def test_dedupe_keeps_a_second_unsaved_text_of_a_file_as_recovered() -> None:
-    s = Session(groups=[GroupState([tab("a.py", buffer_id="x", dirty=True)])])
+    main_tab = tab(
+        "a.py",
+        buffer_id="x",
+        dirty=True,
+        syntax="python",
+        disk_mtime_ns=5,
+        disk_size=7,
+        preview={"provider": "markdown"},
+        preview_only="images",
+    )
+    s = Session(groups=[GroupState([main_tab])])
     w = window(tab("a.py", buffer_id="y", dirty=True))
     assert dedupe(s, [w]) == 0
     [main] = s.views()
     assert main.path is None and main.display_name == "recovered-x" and main.buffer_id == "x"
+    assert main.untitled_id == "x" and main.syntax == "plain"
+    assert (main.disk_mtime_ns, main.disk_size, main.preview, main.preview_only) == (
+        None,
+        None,
+        None,
+        None,
+    )
     assert w.views()[0].path == Path("/p/a.py")
 
 
