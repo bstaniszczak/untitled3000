@@ -218,6 +218,25 @@ def test_prepare_refuses_bytes_other_than_the_previewed_ones(tmp_path: Path) -> 
     assert W.prepare_disk_edits(ts, tmp_path)  # without digests: as before
 
 
+def test_write_checks_the_expected_hash_and_restore_spares_foreign_bytes(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"old\n")
+    b.write_bytes(b"old\n")
+    ts = targets(edit(a, (r(0, 0, 0, 3), "new")), edit(b, (r(0, 0, 0, 3), "new")))
+    disk = W.prepare_disk_edits(ts, tmp_path)
+    assert all(e.expected_hash is not None for e in disk)
+    b.write_bytes(b"new\n")  # same size, other bytes, mtime may even be the same
+    os.utime(b, ns=(disk[1].mtime_ns, disk[1].mtime_ns))
+    with pytest.raises(W.EditRefused, match="changed on disk meanwhile"):
+        W.write_disk_edits(disk)
+    assert a.read_bytes() == b"old\n"  # nothing written, a was never touched
+    # restore: only a file that still holds the bytes just written
+    a.write_bytes(b"new\n")
+    b.write_bytes(b"someone else\n")
+    assert W.restore_disk_edits(disk) == [b]
+    assert a.read_bytes() == b"old\n" and b.read_bytes() == b"someone else\n"
+
+
 def test_read_closed_texts_refuses_binary(tmp_path: Path) -> None:
     a = tmp_path / "a.bin"
     a.write_bytes(b"\x00\x01\x02")

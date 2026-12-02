@@ -155,6 +155,9 @@ class DiskEdit:
     new_data: bytes
     mtime_ns: int
     size: int
+    #: ``content_hash`` the file's bytes must have right before the write (None: only the
+    #: stat is checked); the write is refused otherwise
+    expected_hash: bytes | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +182,8 @@ def _read_closed(
     if not is_inside(_real(t.path), real_root):
         raise EditRefused(f"{name}: leads outside the project (a link) — not changed")
     try:
+        st = t.path.stat()  # before the read: a write in between shows as a newer mtime later
         data = t.path.read_bytes()
-        st = t.path.stat()
     except OSError as e:
         raise EditRefused(f"{name}: {e.strerror or e}") from e
     if looks_binary(data):
@@ -222,7 +225,7 @@ def prepare_disk_edits(
             new_data = encode_text(apply_target(text, t), fmt)
         except (ValueError, UnicodeError) as e:
             raise EditRefused(f"{t.path.name}: {e}") from e
-        out.append(DiskEdit(t.path, data, new_data, st.st_mtime_ns, st.st_size))
+        out.append(DiskEdit(t.path, data, new_data, st.st_mtime_ns, st.st_size, content_hash(data)))
     return out
 
 
@@ -262,6 +265,8 @@ def write_disk_edits(edits: Sequence[DiskEdit]) -> None:
             st = e.path.stat()
             if (st.st_mtime_ns, st.st_size) != (e.mtime_ns, e.size):
                 raise EditRefused(f"{e.path.name}: changed on disk meanwhile — run it again")
+            if e.expected_hash is not None and content_hash(e.path.read_bytes()) != e.expected_hash:
+                raise EditRefused(f"{e.path.name}: changed on disk meanwhile — run it again")
             write_bytes_file(e.path, e.new_data)
             done.append(e)
     except (OSError, EditRefused) as exc:
@@ -277,10 +282,15 @@ def write_disk_edits(edits: Sequence[DiskEdit]) -> None:
 
 
 def restore_disk_edits(edits: Sequence[DiskEdit]) -> list[Path]:
-    """Worker thread: put the original bytes back; returns the files that failed."""
+    """Worker thread: put the original bytes back — into a file that still holds the bytes
+    :func:`write_disk_edits` wrote; a file someone changed since is left as it is. Returns
+    the files that were not restored."""
     failed: list[Path] = []
     for e in reversed(edits):
         try:
+            if content_hash(e.path.read_bytes()) != content_hash(e.new_data):
+                failed.append(e.path)  # not ours any more: never overwrite it
+                continue
             write_bytes_file(e.path, e.original)
         except OSError:
             failed.append(e.path)
