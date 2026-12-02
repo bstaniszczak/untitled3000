@@ -30,6 +30,7 @@ from untitled3000.core.session import (
 log = logging.getLogger(__name__)
 
 MISC_KEY = "windows"
+ACTIVE_KEY = "active_window"
 MAX_WINDOWS = 16  # more are dropped on load (a corrupt file must not open hundreds of frames)
 MAX_GROUPS = 16  # per window
 
@@ -88,16 +89,16 @@ def windows_to_json(windows: Sequence[FloatingWindowState]) -> list[dict[str, An
     return [w.to_json() for w in windows if w.views()]
 
 
-def parse_windows(misc: Any) -> list[FloatingWindowState]:
-    """The floating windows saved in a session's ``misc`` (never raises)."""
+def _parse_indexed(misc: Any) -> list[tuple[int, FloatingWindowState]]:
+    """``(position in the saved list, window)`` of every usable window."""
     if not isinstance(misc, dict) or MISC_KEY not in misc:
         return []
     raw = misc[MISC_KEY]
     if not isinstance(raw, list):
         log.warning("misc.windows ignored: not a list")
         return []
-    out: list[FloatingWindowState] = []
-    for item in raw:
+    out: list[tuple[int, FloatingWindowState]] = []
+    for pos, item in enumerate(raw):
         if len(out) >= MAX_WINDOWS:
             log.warning("misc.windows: more than %d windows, the rest dropped", MAX_WINDOWS)
             break
@@ -107,18 +108,45 @@ def parse_windows(misc: Any) -> list[FloatingWindowState]:
             log.exception("floating window dropped: unreadable")
             continue
         if w is not None:
-            out.append(w)
+            out.append((pos, w))
     return out
 
 
-def set_windows(session: Session, windows: Sequence[FloatingWindowState]) -> None:
-    """Store ``windows`` in ``session.misc`` (the key is removed when there are none, so
-    sessions without floating windows stay byte-identical to older files)."""
+def parse_windows(misc: Any) -> list[FloatingWindowState]:
+    """The floating windows saved in a session's ``misc`` (never raises)."""
+    return [w for _, w in _parse_indexed(misc)]
+
+
+def parse_active_window(misc: Any) -> int | None:
+    """The window that was active: an index into :func:`parse_windows`'s result, or None
+    for the main window. ``misc["active_window"]`` is 0 = main, ``n`` = the n-th saved
+    floating window (1-based); absent, -1, not an integer, out of range or pointing at a
+    dropped window all mean the main window. Never raises."""
+    if not isinstance(misc, dict):
+        return None
+    saved = misc.get(ACTIVE_KEY)
+    if not isinstance(saved, int) or isinstance(saved, bool) or saved < 1:
+        return None
+    for i, (pos, _) in enumerate(_parse_indexed(misc)):
+        if pos == saved - 1:
+            return i
+    return None
+
+
+def set_windows(
+    session: Session, windows: Sequence[FloatingWindowState], active: int | None = None
+) -> None:
+    """Store ``windows`` in ``session.misc`` (the keys are removed when there are none, so
+    sessions without floating windows stay byte-identical to older files). ``active`` is
+    the index into ``windows`` of the active window, None for the main window."""
     data = windows_to_json(windows)
-    if data:
-        session.misc[MISC_KEY] = data
-    else:
+    session.misc.pop(ACTIVE_KEY, None)
+    if not data:
         session.misc.pop(MISC_KEY, None)
+        return
+    session.misc[MISC_KEY] = data
+    if active is not None and 0 <= active < len(windows) and windows[active].views():
+        session.misc[ACTIVE_KEY] = 1 + sum(1 for w in windows[:active] if w.views())
 
 
 def floating_windows(session: Session) -> list[FloatingWindowState]:

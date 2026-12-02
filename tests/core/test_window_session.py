@@ -21,6 +21,7 @@ from untitled3000.core.window_session import (
     FloatingWindowState,
     fit_geometry,
     floating_windows,
+    parse_active_window,
     parse_windows,
     set_windows,
     windows_to_json,
@@ -226,3 +227,52 @@ def test_floating_windows_survive_session_save_load(tmp_path: Path) -> None:
     [w] = floating_windows(loaded)
     assert w.geometry == sample().geometry
     assert loaded.views()[0].path == Path("/p/m.py")  # the main window is unchanged
+
+
+# -- active window ------------------------------------------------------------------------------
+def empty_window() -> FloatingWindowState:
+    return FloatingWindowState(WindowGeometry(0, 0, 100, 100), [GroupState()], 0)
+
+
+def test_active_window_round_trip() -> None:
+    s = Session()
+    set_windows(s, [sample(), sample()], active=1)
+    assert s.misc["active_window"] == 2
+    assert parse_active_window(json.loads(json.dumps(s.misc))) == 1
+
+
+def test_active_window_main_and_cleared() -> None:
+    s = Session()
+    set_windows(s, [sample()], active=None)
+    assert "active_window" not in s.misc
+    set_windows(s, [sample()], active=0)
+    assert s.misc["active_window"] == 1
+    set_windows(s, [], active=0)
+    assert s.misc == {}
+
+
+def test_active_window_skips_empty_windows_when_saving() -> None:
+    s = Session()
+    set_windows(s, [empty_window(), sample()], active=1)
+    assert s.misc["active_window"] == 1  # the empty window is not saved
+    set_windows(s, [sample(), empty_window()], active=1)
+    assert "active_window" not in s.misc
+
+
+@pytest.mark.parametrize("bad", [0, -1, None, "1", True, 1.0, 99, [], {}])
+def test_active_window_bad_means_main(bad: Any) -> None:
+    misc = {"windows": [sample().to_json()], "active_window": bad}
+    assert parse_active_window(misc) is None
+
+
+def test_active_window_absent_or_bad_misc() -> None:
+    assert parse_active_window({"windows": [sample().to_json()]}) is None
+    assert parse_active_window(None) is None
+    assert parse_active_window({"active_window": 1}) is None  # no windows
+
+
+def test_active_window_follows_dropped_window() -> None:
+    misc = {"windows": [{"bad": 1}, sample().to_json()], "active_window": 2}
+    assert parse_active_window(misc) == 0
+    misc["active_window"] = 1  # points at the dropped one
+    assert parse_active_window(misc) is None

@@ -51,7 +51,15 @@ key is absent when there are none (files without floating windows stay byte-iden
   `{"orientation": "horizontal"|"vertical", "ratios": [...], "children": [...]}`.
 - `active_group`: index into `groups`, clamped.
 - Order of the list = window order; ids are assigned on restore. At most 16 windows.
-- The area MRU is not saved; on restore the main window is active.
+- `misc["active_window"]` (optional integer, next to `windows`): the window that had the
+  focus. 0 = the main window, `n` = the n-th entry of `misc["windows"]` (1-based). Absent,
+  -1, not an integer, out of range, or pointing at a dropped window = the main window (never
+  an error). Only written when a floating window is active. The rest of the area MRU is not
+  saved.
+- Where the main window's layout lives: its split tree is `misc["tab_layout"]` (existing, see
+  [editor-tabs](editor-tabs.md#session)), while each floating window carries its own layout
+  inline in its object. The two forms are deliberately different: the main window's
+  top-level keys are older than this feature and stay as they are.
 
 ### Strict parsing (`parse_windows`, never raises)
 
