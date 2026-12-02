@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 import wx
 
 from untitled3000.core.buffer import Buffer
+from untitled3000.core.document import DocumentOwner
 from untitled3000.core.previews import Layout, Shown
 from untitled3000.core.settings import Settings
 from untitled3000.core.theme import Theme
@@ -65,7 +66,16 @@ class ConflictBar(wx.Panel):
 
 
 class EditorPage(wx.Panel):
-    def __init__(self, parent: wx.Window, buffer: Buffer, frame: Any = None) -> None:
+    def __init__(
+        self,
+        parent: wx.Window,
+        buffer: Buffer,
+        frame: Any = None,
+        *,
+        owner: DocumentOwner[EditorView] | None = None,
+    ) -> None:
+        """``owner``: show the document of another view (a tab moving to another window,
+        ``ui/editor/move.py``); None: a new document."""
         super().__init__(parent, style=wx.BORDER_NONE)
         self.frame = frame
         self.splitter = wx.SplitterWindow(
@@ -73,7 +83,7 @@ class EditorPage(wx.Panel):
         )
         self.splitter.SetMinimumPaneSize(120)
         self.splitter.SetSashGravity(0.5)
-        self.view = EditorView(self.splitter, buffer)
+        self.view = EditorView(self.splitter, buffer, owner=owner)
         self.view.page = self
         self.splitter.Initialize(self.view)
         # built on first use: its three buttons + tooltips cost ~10-50 ms per tab
