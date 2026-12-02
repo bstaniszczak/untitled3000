@@ -255,6 +255,20 @@ def reconfigured(ed: Any) -> None:
         decor.reapply(ed)
 
 
+def view_moved(old: Any, new: Any) -> None:
+    """``old``'s tab moved to another window as ``new``, a view of the same document
+    (``ui/editor/move.py``): the plugins' markers and regions follow; the new view gets its
+    own handlers, styles and margin width (all per view) and paints everything again."""
+    st = state(old)
+    if st is None:
+        return
+    setattr(old, _ATTR, None)  # its handlers find nothing from now on
+    st.hooked = False
+    setattr(new, _ATTR, st)
+    track(new, st.app)
+    paint(new, full=True)
+
+
 # -- edits and the mouse --------------------------------------------------------------------------
 def track(ed: Any, app: Application) -> None:
     """Bind the view's handlers (once): edits move the plugins' lines, the mouse uses the

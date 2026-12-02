@@ -889,6 +889,8 @@ class PluginRuntime(api.PluginContext):
         self._log = _Logger(self)
         self._tasks: set[_Task] = set()
         self._indicators: dict[str, int] = {}  # key -> indicator number (from decor's pool)
+        # indicator number -> (style, colour) as last defined (definitions are per view)
+        self._looks: dict[int, tuple[str, str]] = {}
         self._decorated: list[EditorView] = []
         self._site_paths: list[str] = []  # sys.path entries of its environment
         self._carets: list[tuple[EditorView, int, bool]] = []  # (view, style, overtype) before
@@ -1365,8 +1367,23 @@ class PluginRuntime(api.PluginContext):
             number = self._indicators[key] = decor.allocate()
         self.touch(ed)
         accent = self.host.app.theme.color("plugin_highlight", DEFAULT_HIGHLIGHT)
+        self._looks[number] = (style, color or accent)
         decor.define_indicator(ed, number, style, color or accent)
         decor.fill(ed, number, ranges)
+
+    def view_moved(self, old: EditorView, new: EditorView) -> None:
+        """``old``'s tab moved to another window as ``new``, a view of the same document
+        (``ui/editor/move.py``): the highlights (indicator ranges are document data) get
+        their definitions in the new view, and what is undone when the plugin stops (its
+        decorations, the caret style it set) applies to the new view."""
+        self._decorated = [new if v is old else v for v in self._decorated]
+        self._carets = [(new if v is old else v, s, o) for v, s, o in self._carets]
+        if not any(v is new for v in self._decorated):
+            return
+        for number in self._indicators.values():
+            look = self._looks.get(number)
+            if look is not None and decor.has_ranges(new, number):
+                decor.define_indicator(new, number, *look)
 
     def clear_view(self, ed: EditorView, key: str | None) -> None:
         if not ed:
