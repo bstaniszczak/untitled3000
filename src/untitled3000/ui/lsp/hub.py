@@ -471,11 +471,15 @@ class LspHub:
     def _window_for(self, proj: ProjectLsp) -> Any:
         """A live window for a server request of ``proj``: one showing its documents, else
         the active one (None: no window is left)."""
+        from untitled3000.ui.editor_area import area_of
+
         for view in proj.docs.values():
-            if view:
-                frame = view.GetTopLevelParent()
-                if frame and getattr(frame, "lsp", None) is not None:
-                    return frame
+            if not view:
+                continue
+            area = area_of(view)  # a floating window's tab: its main window
+            frame = area.frame if area is not None else view.GetTopLevelParent()
+            if frame and getattr(frame, "lsp", None) is not None:
+                return frame
         return self.app.active_window()
 
     def _ask(self, ev: E.ShowMessageRequest) -> None:
