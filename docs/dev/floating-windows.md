@@ -108,9 +108,11 @@ follows through `frame.ext.on_theme` (tab bar colours, background).
 
 Contract with the session step (F5), on `MainFrame`:
 
-- `create_floating_window(*, rect=None, window_id=None) -> FloatingWindow`: creates it,
-  registers the area, seeds the status bar, shows it (`floating_window.present`; the GUI
-  tests replace it with their quiet `show`) and makes it the active area. `rect` = a
+- `create_floating_window(*, rect=None, window_id=None, activate=True) -> FloatingWindow`:
+  creates it, registers the area, seeds the status bar, shows it (`floating_window.present`;
+  the GUI tests replace it with their quiet `show`) and makes it the active area. With
+  `activate=False` (session restore, a resumed project) it is shown with
+  `ShowWithoutActivating` (no `Raise`) and the active area does not change. `rect` = a
   `wx.Rect` or `(x, y, w, h)` in screen pixels, used as given when its title bar is
   reachable, else kept reachable by `core.screen.fit_on_screen` over the displays' client areas
   (`floating_window.place`); default: cascaded from the active window (`default_rect`).

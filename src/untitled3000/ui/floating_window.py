@@ -78,11 +78,15 @@ def place(rect: Rect) -> Rect:
     return fit_on_screen(rect, areas, primary)
 
 
-def present(win: wx.TopLevelWindow) -> None:
-    """Show a new floating window in front (the GUI tests replace this: their windows stay
-    off-screen and never take the focus)."""
-    win.Show()
-    win.Raise()
+def present(win: wx.TopLevelWindow, *, activate: bool = True) -> None:
+    """Show a new floating window: in front and active, or (``activate`` False: a session
+    restore) without taking the focus. The GUI tests replace this: their windows stay
+    off-screen and never take the focus."""
+    if activate:
+        win.Show()
+        win.Raise()
+    else:
+        win.ShowWithoutActivating()
 
 
 class FloatingWindow(wx.Frame):

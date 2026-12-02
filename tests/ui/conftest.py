@@ -147,7 +147,7 @@ def u3k(
     from untitled3000.ui import floating_window
 
     # floating windows of the editor are quiet too (off-screen, no focus)
-    monkeypatch.setattr(floating_window, "present", show)
+    monkeypatch.setattr(floating_window, "present", lambda win, activate=True: show(win))
     frame = MainFrame(app)
     show(frame)
     yield frame

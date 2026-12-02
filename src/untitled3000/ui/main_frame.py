@@ -308,12 +308,15 @@ class MainFrame(wx.Frame):
         *,
         rect: wx.Rect | tuple[int, int, int, int] | None = None,
         window_id: int | None = None,
+        activate: bool = True,
     ) -> FloatingWindow:
         """A new, empty floating window: created, registered as an editor area, shown and
         made the active area. ``rect`` (a ``wx.Rect`` or ``(x, y, w, h)``, screen pixels;
         default: cascaded from the active window) is kept reachable on the connected
         displays (``core.screen.fit_on_screen``: a reachable rectangle is used as given).
         ``window_id``: a restored window's id (default: the next one; ids are never reused).
+        ``activate`` False (a session restore, a project resumed): shown without taking the
+        focus and not made the active area.
         ``RuntimeError`` beyond ``MAX_WINDOWS`` windows, ``ValueError`` for an id in use."""
         from untitled3000.core.windows import MAX_WINDOWS
         from untitled3000.ui import floating_window as fw
@@ -331,8 +334,9 @@ class MainFrame(wx.Frame):
         win = fw.FloatingWindow(self, window_id, fw.place(rect or fw.default_rect(near)))
         self.add_area(win.area)
         win.update_title()
-        fw.present(win)
-        self.focus_area(win.area)
+        fw.present(win, activate=activate)
+        if activate:
+            self.focus_area(win.area)
         return win
 
     def close_floating_window(self, win: FloatingWindow, *, move_tabs_to_main: bool = True) -> None:

@@ -95,7 +95,7 @@ def test_window_ids_are_never_reused_and_their_number_is_capped(
 def test_a_new_window_is_placed_on_a_display(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     placed: list[wx.Rect] = []
 
-    def present(win: Any) -> None:
+    def present(win: Any, activate: bool = True) -> None:
         placed.append(win.GetRect())
         show(win)
 
@@ -371,7 +371,7 @@ def test_the_session_steps_calls(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> N
 
     placed: list[wx.Rect] = []
 
-    def present(win: Any) -> None:
+    def present(win: Any, activate: bool = True) -> None:
         placed.append(win.GetRect())
         show(win)
 
@@ -402,3 +402,23 @@ def test_the_session_steps_calls(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> N
     assert pump(lambda: "●" in other.GetTitle())
     assert other.area.status.bar.GetStatusText(SB_GIT) == "feature"
     tab.SetSavePoint()
+
+
+def test_a_restored_window_does_not_take_the_focus(
+    u3k: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown: list[bool] = []
+
+    def present(win: Any, activate: bool = True) -> None:
+        shown.append(activate)
+        show(win)
+
+    monkeypatch.setattr(fw, "present", present)
+    main_view = u3k.new_file()
+    win = u3k.create_floating_window(activate=False)
+    assert shown == [False]
+    assert u3k.areas.active is u3k.areas.main and u3k.active_view() is main_view
+    assert not u3k.context_keys()["floating_window"]
+    other = u3k.create_floating_window()  # the default: shown in front, the active area
+    assert shown == [False, True] and u3k.areas.active is other.area
+    assert win.area in u3k.areas.floating()
