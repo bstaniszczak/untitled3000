@@ -191,3 +191,29 @@ def test_dialogs_quick_panel_and_completion_open_over_the_active_area(u3k: Any) 
     assert features.popup(main_view).GetParent() is u3k
     u3k.focus_area(u3k.areas.main)
     assert u3k.quick_panel().anchor is u3k
+
+
+def test_keys_pressed_in_a_floating_window_run_its_commands(u3k: Any) -> None:
+    before = u3k.notebook.GetPageCount()
+    area = floating(u3k)
+    u3k.focus_area(area)
+    evt = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+    evt.SetKeyCode(ord("N"))
+    evt.SetControlDown(True)
+    area.host.ProcessEvent(evt)  # the host has the main window's key handler
+    assert pump(lambda: area.notebook.GetPageCount() == 1)  # file.new, in that area
+    assert u3k.notebook.GetPageCount() == before
+
+
+def test_switching_the_active_area_updates_the_bridges(u3k: Any) -> None:
+    u3k.new_file()
+    area = floating(u3k)
+    calls: list[str] = []
+    u3k.git.active_changed = lambda: calls.append("git")
+    u3k.lsp.active_changed = lambda: calls.append("lsp")
+    u3k.forge.active_changed = lambda: calls.append("forge")
+    u3k.focus_area(area)
+    assert sorted(calls) == ["forge", "git", "lsp"]
+    calls.clear()
+    u3k.focus_area(area)  # already active: nothing to do
+    assert calls == []

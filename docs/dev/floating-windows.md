@@ -69,6 +69,13 @@ the area / window of any widget in it.
   window.
 - The command context and the context keys come from the active area; the context key
   `floating_window` is true when it is a floating window's.
+- `active_view()` guards in the LSP / git / debugger / review bridges ("only the active
+  editor shows blame / hover / signature help / the status fields") mean the active area's
+  editor; they stay correct because switching areas calls their `active_changed()` like a
+  tab change does (the blame of the previous area's tab is hidden).
+- Not yet: the main window's title follows the active editor of any area, and the find
+  panel lives in the main window (it searches the active editor). The floating window
+  itself (title, find panel, menus on macOS) is the next step.
 - Workspace switching (`close_all_silently`, `park_workspace`) still only touches the main
   area: floating windows follow the project in the session step (F5).
 
