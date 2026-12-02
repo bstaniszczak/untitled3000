@@ -465,3 +465,52 @@ def test_a_parked_windows_tabs_never_go_to_the_shown_project(u3k: Any) -> None:
     assert win and win.area.holds(view.page) and u3k.areas.main.pages() == []
     assert u3k.close_floating_window(win, move_tabs_to_main=False)  # the caller kept them
     assert pump(lambda: not win)
+
+
+def test_a_restored_tab_moved_twice_before_it_is_built_moves_once(u3k: Any, tmp_path: Path) -> None:
+    path = _file(tmp_path, "twice.txt", "restored twice\n")
+    u3k.new_file()
+    ph = u3k.lazy.add(ViewState(path=path.resolve(), display_name=path.name))
+    first = u3k.create_floating_window()
+    second = u3k.create_floating_window()
+    assert tab_transfer.move(u3k, ph, first.notebook)  # e.g. a drag ...
+    assert tab_transfer.move(u3k, ph, second.notebook)  # ... and the menu, quickly
+    assert pump(lambda: first.notebook.GetPageCount() == 1)
+    pump(lambda: False, timeout=0.2)
+    views = [v for v in u3k.views() if v.buffer.path == path.resolve()]
+    assert len(views) == 1 and views[0].GetText() == "restored twice\n"
+    assert first.area.holds(views[0].page) and second.notebook.GetPageCount() == 0
+
+
+def test_a_failed_move_to_a_new_window_leaves_no_empty_window(
+    u3k: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    errors: list[str] = []
+    monkeypatch.setattr(u3k, "show_error", errors.append)
+    view = u3k.new_file()
+
+    def broken(*a: Any, **k: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(tab_transfer, "_move_editor", broken)
+    assert u3k.run_command("tab.move_to_new_window")
+    assert pump(lambda: bool(errors))
+    pump(lambda: False, timeout=0.1)
+    assert u3k.floating_windows() == [] and u3k.areas.main.holds(view.page)
+
+
+def test_a_failed_move_to_a_new_group_leaves_no_empty_group(
+    u3k: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    view = u3k.new_file()
+    win = u3k.create_floating_window()
+    u3k.new_file()
+
+    def broken(*a: Any, **k: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(tab_transfer, "_move_editor", broken)
+    gid = win.notebook.group_ids()[0]
+    with pytest.raises(RuntimeError):
+        tab_transfer.transfer(u3k, view.page, win.notebook, group=gid, side="right")
+    assert win.notebook.group_count() == 1 and u3k.areas.main.holds(view.page)

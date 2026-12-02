@@ -98,8 +98,10 @@ def transfer(
     select: bool = True,
 ) -> wx.Window | None:
     """:func:`move` for a page that is built (no placeholder): done when it returns. The
-    page showing the tab in ``target`` now (None: not movable)."""
-    if not target:
+    page showing the tab in ``target`` now (None: not movable, or no longer a tab - e.g. a
+    restored tab moved twice before it was built: the second move finds the first one's
+    retired page)."""
+    if not target or not page:
         return None
     if target.GetPageIndex(page) >= 0:  # its own tab area: the page itself moves
         if side is not None:
@@ -109,18 +111,46 @@ def transfer(
         if select:
             target.select_page(page, focus=True)
         return page
+    if frame.areas.of_page(page) is None or not movable(page):
+        return None
     gid = group if group is not None and group in target.group_ids() else None
     if side is not None:
         gid = target.add_group(side, beside=gid)
-    if isinstance(page, EditorPage):
-        return _move_editor(frame, page, target, gid, index, select)
-    if _kind(page) == "DiffTab":
-        return _move_diff(frame, page, target, gid, index, select)
-    if _kind(page) == "DocsPage":
-        return _move_docs(frame, page, target, gid, index, select)
-    if side is not None:
-        target.prune_empty_groups()
-    return None
+    new: wx.Window | None = None
+    try:
+        if isinstance(page, EditorPage):
+            new = _move_editor(frame, page, target, gid, index, select)
+        elif _kind(page) == "DiffTab":
+            new = _move_diff(frame, page, target, gid, index, select)
+        elif _kind(page) == "DocsPage":
+            new = _move_docs(frame, page, target, gid, index, select)
+    finally:
+        if side is not None and new is None and target:
+            target.prune_empty_groups()  # the new group stayed empty
+    return new
+
+
+def to_new_window(
+    frame: MainFrame, page: wx.Window, rect: tuple[int, int, int, int] | None = None
+) -> None:
+    """``page`` into a new floating window (``rect``: where; default cascaded from the
+    tab's window). A restored tab is built first. When the move fails, the new window goes
+    again (anything that reached it back to the main window) and an error is shown."""
+
+    def go(real: wx.Window) -> None:
+        if frame.areas.of_page(real) is None or not frame.can_create_floating_window():
+            return  # moved or closed meanwhile
+        win = frame.create_floating_window(rect=rect)
+        try:
+            new = transfer(frame, real, win.notebook)
+        except Exception:
+            log.exception("cannot move a tab to a new window")
+            new = None
+        if new is None:
+            frame.close_floating_window(win)
+            frame.show_error("The tab could not be moved to a new window")
+
+    when_real(frame, page, go)
 
 
 def _place(target: EditorTabs, page: wx.Window, index: int | None) -> None:

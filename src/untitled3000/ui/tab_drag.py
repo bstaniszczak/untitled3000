@@ -132,12 +132,4 @@ class TabDrag:
             frame.set_status_message("No more floating windows can be opened")
             return
         _x, _y, w, h = default_rect(host)
-        rect = (screen_pt.x - dx, screen_pt.y - dy, w, h)
-
-        def go(real: wx.Window) -> None:
-            if frame.areas.of_page(real) is None or not frame.can_create_floating_window():
-                return
-            win = frame.create_floating_window(rect=rect)
-            tab_transfer.transfer(frame, real, win.notebook)
-
-        tab_transfer.when_real(frame, page, go)
+        tab_transfer.to_new_window(frame, page, (screen_pt.x - dx, screen_pt.y - dy, w, h))

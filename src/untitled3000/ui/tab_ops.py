@@ -282,15 +282,7 @@ def move_to_window(
         tab_transfer.move(frame, page, frame.notebook)
         frame.Raise()
         return
-    rect = default_rect(area.host)
-
-    def go(real: wx.Window) -> None:
-        if frame.areas.of_page(real) is None or not frame.can_create_floating_window():
-            return
-        win = frame.create_floating_window(rect=rect)
-        tab_transfer.transfer(frame, real, win.notebook)
-
-    tab_transfer.when_real(frame, page, go)
+    tab_transfer.to_new_window(frame, page, default_rect(area.host))
 
 
 # -- context menu -------------------------------------------------------------------------------
