@@ -22,7 +22,7 @@ def test_a_save_finishing_after_a_move_marks_the_new_view_saved(u3k: Any, tmp_pa
     old = _open(u3k, p)
     old.AddText("zero\n")
     assert u3k.save_view(old)  # async write: finishes a few dispatcher turns later
-    new = move_view(u3k, old, u3k.notebook)
+    new = move_view(old, u3k.notebook)
     assert pump(lambda: not new.dirty)
     st = p.stat()
     assert new.buffer.disk_mtime_ns == st.st_mtime_ns and new.buffer.disk_size == st.st_size
@@ -38,6 +38,6 @@ def test_a_reload_finishing_after_a_move_lands_in_the_new_view(u3k: Any, tmp_pat
     old = _open(u3k, p)
     p.write_text("after\n", "utf-8")
     u3k.reload_view(old, confirm=False)
-    new = move_view(u3k, old, u3k.notebook)
+    new = move_view(old, u3k.notebook)
     assert pump(lambda: new.GetText() == "after\n")
     assert not new.dirty
