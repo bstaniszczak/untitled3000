@@ -235,6 +235,21 @@ class MainFrame(wx.Frame):
             PaneSpec("review", "Code Review", "right", (400, 600), visible=False, layer=1),
             self.review_pane,
         )
+        from untitled3000.ui.extensions import WorkspaceHook
+        from untitled3000.ui.lsp.edit_preview import PANE as EDIT_PREVIEW
+        from untitled3000.ui.lsp.edit_preview import EditPreviewPane
+
+        self.edit_preview = EditPreviewPane(self, self)  # multi-file edits, before they apply
+        self.panes.add(
+            PaneSpec(EDIT_PREVIEW, "Edit Preview", "bottom", (700, 260), visible=False),
+            self.edit_preview,
+        )
+        self.ext.add_workspace_hook(  # a project switch is Cancel (a server waits for the answer)
+            WorkspaceHook(
+                parked=lambda _root: self.edit_preview.cancel_pending(),
+                discarded=lambda _root: self.edit_preview.cancel_pending(),
+            )
+        )
         from untitled3000.ui.webview import use_data_folder
 
         use_data_folder(app.paths.data_dir / "webview2")  # every web view's profile
@@ -362,6 +377,7 @@ class MainFrame(wx.Frame):
             "completion_visible": self.lsp.completion_visible(),
             "docs_active": self._docs_active(),
             "diff_focus": diffview.has_focus(self, focus),
+            "edit_preview_focus": self.edit_preview.has_focus(focus),
             **self.debug.context_keys(),
             **self.ext.context_keys(focus),  # the subsystems' keys (MicroPython, …)
         }
@@ -1282,6 +1298,8 @@ class MainFrame(wx.Frame):
 
     def _on_pane_close(self, evt: aui.AuiManagerEvent) -> None:
         evt.Skip()
+        if evt.GetPane().name == "edit_preview":
+            self.edit_preview.on_pane_closed()  # closing the pane is Cancel
         post_alive(self.app.dispatcher, self, self.after_layout_change)
 
     def open_markdown(
@@ -1871,6 +1889,7 @@ class MainFrame(wx.Frame):
         if self.palette:
             self.palette.Destroy()
         self.minimap.detach()
+        self.edit_preview.cancel_pending("the window was closed")  # the server waits
         self.lsp.dismiss()
         self.lsp.close()
         self.git.close()

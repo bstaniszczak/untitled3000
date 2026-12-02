@@ -418,6 +418,10 @@ class LspHub:
             elif ev.state == "missing":
                 self.app.flash(f"Language server {ev.server}: {ev.message}")
             if ev.state in ("crashed", "stopped", "missing"):
+                for w in self.app.windows:  # an edit it asked for can no longer be answered
+                    pane = getattr(w, "edit_preview", None)
+                    if pane:
+                        pane.server_stopped(ev.server)
                 for k in [k for k in proj.progress if k[0] == ev.server]:
                     del proj.progress[k]
             self._notify(proj)

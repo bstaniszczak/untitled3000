@@ -11,17 +11,23 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from untitled3000.core.edit_preview import build_previews, fingerprint, select
+from untitled3000.core.edit_preview_session import PreviewRequest
 from untitled3000.core.paths import path_key
-from untitled3000.core.text_edits import plan_workspace_edit, to_replacements
+from untitled3000.core.text_edits import WorkspaceEditPlan, plan_workspace_edit, to_replacements
 from untitled3000.core.workspace_edit import (
+    DECLINED,
     STALE,
+    ClosedText,
     DiskEdit,
     EditRefused,
     FileTarget,
     Origin,
+    closed_unchanged,
     file_targets,
     needs_confirmation,
     prepare_disk_edits,
+    read_closed_texts,
     refusal,
     restore_disk_edits,
     write_disk_edits,
@@ -98,6 +104,8 @@ class WorkspaceEdits:
         snapshot: dict[str, tuple[int, int]] | None = None,
         stamps: dict[str, int | None] | None = None,
         title: str = "",
+        server: str | None = None,
+        rerun: Callable[[], None] | None = None,
         on_done: Callable[[bool, str | None, int], None] | None = None,
     ) -> None:
         """Apply a ``WorkspaceEdit`` as a whole or not at all (``core/workspace_edit.py``):
@@ -108,7 +116,10 @@ class WorkspaceEdits:
         ``origin="user"``: rename / a code action the user picked — ``snapshot`` (taken when
         the request started) must still match the touched tabs. ``origin="server"``:
         ``workspace/applyEdit`` — ``stamps`` (from the manager) must match; disk writes need
-        a trusted folder. Either origin: several files or ``needsConfirmation`` ask first.
+        a trusted folder. Either origin: an edit of several files opens the Edit Preview pane
+        (``ui/lsp/edit_preview.py``; ``on_done`` runs when the user decides, ``server``: the
+        language server that asked, ``rerun``: asks it again when the preview went stale);
+        one file with a ``needsConfirmation`` annotation asks in a dialog.
         ``on_done(ok, failure, files)`` runs on the GUI thread, maybe before this returns."""
 
         def finish(ok: bool, failure: str | None = None, files: int = 0) -> None:
@@ -131,18 +142,34 @@ class WorkspaceEdits:
             log.warning("workspace edit refused (%s): %s", origin, reason)
             finish(False, reason)
             return
+        if len(targets) > 1:
+            self._preview(
+                plan, targets, views, origin, root, snapshot, stamps, title, server, rerun, finish
+            )
+            return
         if needs_confirmation(plan, targets, origin):
             from untitled3000.ui import dialogs
 
             names = "\n".join(f"  {self._rel(t.path)}" for t in targets[:15])
-            more = f"\n  … and {len(targets) - 15} more" if len(targets) > 15 else ""
             who = f"{title}: " if title else ""
             notes = [a.label for a in plan.annotations.values() if a.needs_confirmation]
             note = f"\n\n{'; '.join(n for n in notes if n)}" if any(notes) else ""
-            question = f"{who}change {len(targets)} file(s)?\n\n{names}{more}{note}"
+            question = f"{who}change {len(targets)} file(s)?\n\n{names}{note}"
             if not dialogs.confirm(self.frame, question, action="Apply"):
-                finish(False, "declined by the user")
+                finish(False, DECLINED)
                 return
+        self._run(targets, views, root, snapshot, stamps, finish)
+
+    def _run(
+        self,
+        targets: list[FileTarget],
+        views: dict[str, EditorView],
+        root: Path | None,
+        snapshot: dict[str, tuple[int, int]] | None,
+        stamps: dict[str, int | None] | None,
+        finish: Callable[..., None],
+    ) -> None:
+        """Check freshness, then apply: tabs as one undo step each, closed files on disk."""
         stale = self._stale_views(targets, views, snapshot, stamps)
         if stale is not None:
             finish(False, stale)
@@ -164,6 +191,189 @@ class WorkspaceEdits:
             finish(False, "files that are not open are edited only inside a project")
             return
         self._edit_closed_files(closed, root, opened, taken, finish, len(targets))
+
+    # -- the preview of an edit of several files --------------------------------------------
+    def _preview(
+        self,
+        plan: WorkspaceEditPlan,
+        targets: list[FileTarget],
+        views: dict[str, EditorView],
+        origin: Origin,
+        root: Path | None,
+        snapshot: dict[str, tuple[int, int]] | None,
+        stamps: dict[str, int | None] | None,
+        title: str,
+        server: str | None,
+        rerun: Callable[[], None] | None,
+        finish: Callable[..., None],
+    ) -> None:
+        """Read the texts (closed files off the GUI thread), build the previews off it too,
+        then show them in the Edit Preview pane; Apply / Cancel come back through the
+        request's callbacks."""
+        import asyncio
+
+        from untitled3000.core.async_bridge import run_async
+
+        stale = self._stale_views(targets, views, snapshot, stamps)
+        if stale is not None:
+            finish(False, stale)
+            return
+        app = self.frame.app
+        fallback = str(app.settings.get("files.fallback_encoding", "system"))
+        # open tabs: their text and the (buffer id, change counter) it belongs to
+        tabs = {
+            t.key: (views[t.key], views[t.key].buffer.id, views[t.key].change_counter)
+            for t in targets
+            if t.key in views
+        }
+        tab_texts = {key: view.GetText() for key, (view, _bid, _n) in tabs.items()}
+        closed = [t for t in targets if t.key not in views]
+        if closed and root is None:  # refusal() keeps closed files inside a root
+            finish(False, "files that are not open are edited only inside a project")
+            return
+
+        def work() -> tuple[list[Any], dict[str, ClosedText]]:
+            snaps: dict[str, ClosedText] = {}
+            if closed and root is not None:
+                snaps = read_closed_texts(closed, root, fallback_encoding=fallback)
+            texts = dict(tab_texts)
+            texts.update({k: s.text for k, s in snaps.items()})
+            return build_previews(targets, texts), snaps
+
+        async def build() -> tuple[list[Any], dict[str, ClosedText]]:
+            return await asyncio.get_running_loop().run_in_executor(None, work)
+
+        def failed(exc: BaseException) -> None:
+            if isinstance(exc, EditRefused):
+                finish(False, str(exc))
+            else:
+                log.error("edit preview failed", exc_info=exc)
+                finish(False, str(exc) or type(exc).__name__)
+
+        def built(result: tuple[list[Any], dict[str, ClosedText]]) -> None:
+            if not self.frame:
+                finish(False, "the window was closed")
+                return
+            if any(
+                not view or (view.buffer.id, view.change_counter) != (bid, n)
+                for view, bid, n in tabs.values()
+            ):  # typed in a tab while the previews were built
+                finish(False, STALE)
+                return
+            previews, snaps = result
+            request = PreviewRequest(
+                title=title,
+                plan=plan,
+                targets=tuple(targets),
+                previews=tuple(previews),
+                root=root,
+                origin=origin,
+                apply=lambda keys: self._apply_preview(
+                    request, keys, tabs, snaps, root, snapshot, stamps, finish
+                ),
+                cancel=lambda reason: finish(False, reason),
+                rerun=rerun,
+                server=server,
+            )
+            self.frame.edit_preview.show(request)
+
+        run_async(app.runtime, app.dispatcher, build(), on_done=built, on_error=failed)
+
+    def _apply_preview(
+        self,
+        request: PreviewRequest,
+        keys: frozenset[str],
+        tabs: dict[str, tuple[EditorView, int, int]],
+        snaps: dict[str, ClosedText],
+        root: Path | None,
+        snapshot: dict[str, tuple[int, int]] | None,
+        stamps: dict[str, int | None] | None,
+        finish: Callable[..., None],
+    ) -> None:
+        """Apply the checked files of ``request``: first prove that nothing it was built
+        from changed (tabs: buffer id + change counter, or the text of a file opened since;
+        closed files: size + mtime, else the hash of their bytes — read off the GUI thread);
+        a stale file changes nothing and is named in the pane."""
+        import asyncio
+
+        from untitled3000.core.async_bridge import run_async
+
+        pane = self.frame.edit_preview
+        try:
+            targets = file_targets(select(request.plan, keys))
+        except EditRefused as e:
+            pane.dismiss(request)
+            finish(False, str(e))
+            return
+        views = self.open_views()
+        stale = self._preview_stale_tab(request, targets, views, tabs)
+        if stale is not None:
+            pane.mark_stale(request, stale)
+            return
+        trusted = root is not None and self.frame.app.trust.is_trusted(root)
+        reason = refusal(targets, views, root, origin=request.origin, trusted=trusted)
+        if reason is not None:
+            pane.dismiss(request)
+            finish(False, reason)
+            return
+        checks = [(t, snaps[t.key]) for t in targets if t.key not in views and t.key in snaps]
+        app = self.frame.app
+
+        def proceed() -> None:
+            pane.dismiss(request)
+            self._run(targets, self.open_views(), root, snapshot, stamps, finish)
+
+        if not checks:
+            proceed()
+            return
+
+        async def check() -> list[str]:
+            def read() -> list[str]:
+                return [t.path.name for t, snap in checks if not closed_unchanged(snap)]
+
+            return await asyncio.get_running_loop().run_in_executor(None, read)
+
+        def checked(changed: list[str]) -> None:
+            if not self.frame or not pane.is_current(request):
+                return
+            if changed:
+                pane.mark_stale(request, f"{changed[0]}: {STALE}")
+            else:
+                proceed()
+
+        def failed(exc: BaseException) -> None:
+            log.error("edit preview check failed", exc_info=exc)
+            if self.frame and pane.is_current(request):
+                pane.mark_stale(request, str(exc) or type(exc).__name__)
+
+        run_async(app.runtime, app.dispatcher, check(), on_done=checked, on_error=failed)
+
+    def _preview_stale_tab(
+        self,
+        request: PreviewRequest,
+        targets: Sequence[FileTarget],
+        views: dict[str, EditorView],
+        tabs: dict[str, tuple[EditorView, int, int]],
+    ) -> str | None:
+        """The first tab (or file that is a tab now) that differs from what the preview was
+        built from."""
+        by_key = {p.key: p for p in request.previews}
+        for t in targets:
+            view = views.get(t.key)
+            was = tabs.get(t.key)
+            if was is not None:
+                same = (
+                    view is not None
+                    and bool(view)
+                    and (view.buffer.id, view.change_counter) == (was[1], was[2])
+                )
+            elif view is not None:  # opened since: its text must be the one that was read
+                same = fingerprint(view.GetText()) == by_key[t.key].fingerprint
+            else:
+                continue  # closed then and now: checked against the disk
+            if not same:
+                return f"{t.path.name}: {STALE}"
+        return None
 
     def _stale_views(
         self,

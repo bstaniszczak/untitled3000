@@ -62,6 +62,7 @@ from untitled3000.core.text_edits import (
 )
 from untitled3000.core.textpos import Pos, Span, span_from_lsp
 from untitled3000.core.workspace_edit import (
+    DECLINED,
     STALE,
     Origin,
 )
@@ -1222,7 +1223,12 @@ class LspFeatures:
                         self._edit_failed("Rename", failure)
 
                 self.apply_workspace_edit(
-                    edit, root=doc.project.root, snapshot=snapshot, on_done=done
+                    edit,
+                    root=doc.project.root,
+                    snapshot=snapshot,
+                    title=f"Rename {placeholder} \u2192 {new_name}" if placeholder else "Rename",
+                    rerun=lambda: self.rename(view) if view else None,
+                    on_done=done,
                 )
 
             self._when_done(fut2, renamed, "Rename")
@@ -1328,13 +1334,27 @@ class LspFeatures:
             else:
                 self._edit_failed(str(action.get("title", "Code action")), failure)
 
-        self.apply_workspace_edit(edit, root=doc.project.root, snapshot=snapshot, on_done=done)
+        self.apply_workspace_edit(
+            edit,
+            root=doc.project.root,
+            snapshot=snapshot,
+            title=str(action.get("title", "")),
+            rerun=self._rerun_code_actions,
+            on_done=done,
+        )
+
+    def _rerun_code_actions(self) -> None:
+        view = self.frame.active_view()
+        if view is not None:
+            self.code_actions(view)
 
     def _edit_failed(self, what: str, failure: str | None) -> None:
         """A stale edit is a status message (just run it again); anything else a dialog."""
         if not self.frame:
             return
-        if failure is not None and failure.endswith(STALE):
+        if failure == DECLINED:
+            self.frame.set_status_message(f"{what}: not applied")
+        elif failure is not None and failure.endswith(STALE):
             self.frame.set_status_message(f"{what}: {failure}")
         else:
             self.frame.show_error(f"{what} failed: {failure}")
@@ -1438,7 +1458,8 @@ class LspFeatures:
             origin="server",
             root=proj.root,
             stamps=req.stamps,
-            title=req.label or req.server,
+            title=req.label or "Language server edit",
+            server=req.server,
             on_done=done,
         )
 
@@ -1460,6 +1481,8 @@ class LspFeatures:
         snapshot: dict[str, tuple[int, int]] | None = None,
         stamps: dict[str, int | None] | None = None,
         title: str = "",
+        server: str | None = None,
+        rerun: Callable[[], None] | None = None,
         on_done: Callable[[bool, str | None, int], None] | None = None,
     ) -> None:
         """Apply a ``WorkspaceEdit`` as a whole or not at all (see ``ui/lsp/edits.py``)."""
@@ -1470,6 +1493,8 @@ class LspFeatures:
             snapshot=snapshot,
             stamps=stamps,
             title=title,
+            server=server,
+            rerun=rerun,
             on_done=on_done,
         )
 

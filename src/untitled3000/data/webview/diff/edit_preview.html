@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!--
+  The Edit Preview pane (docs/dev/lsp.md, "Edit preview"): a multi-file workspace edit as a
+  table of files with their first changed line. Served by ui.webview.page.WebPage from the
+  diff view's folder (it reuses diff.css), which injects the CSP (no network, no inline
+  scripts, no eval) and the u3k.js bridge at the top of <head>.
+-->
+<meta name="color-scheme" content="dark light">
+<title>Edit Preview</title>
+<link rel="stylesheet" href="diff.css">
+<link rel="stylesheet" href="edit_preview.css">
+</head>
+<body>
+<header id="bar">
+  <span id="title"></span>
+  <span id="summary" class="muted"></span>
+</header>
+<div id="warn" class="notice-bar warn" hidden></div>
+<div id="stale" class="notice-bar err" hidden>
+  <span id="stale-text"></span>
+  <button type="button" id="refresh">Refresh</button>
+</div>
+<div id="list" tabindex="0"></div>
+<footer id="foot">
+  <button type="button" id="all" title="Check every file">Select all</button>
+  <button type="button" id="none" title="Uncheck every file">Select none</button>
+  <span class="grow"></span>
+  <button type="button" id="cancel" title="Esc">Cancel</button>
+  <button type="button" id="apply" class="primary" title="Enter">Apply</button>
+</footer>
+<script src="edit_preview.js"></script>
+</body>
+</html>

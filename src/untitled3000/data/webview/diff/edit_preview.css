@@ -1,0 +1,100 @@
+/*
+ * Untitled 3000 — the Edit Preview pane. Loaded after diff.css, whose variables, row classes
+ * (.ln .g .mk .code .tx .w .add .del .ctx .gap .hunk .hh .note) and buttons it reuses.
+ */
+:root {
+  --row-h: 20px;
+  --gw: 4ch;
+}
+
+#bar {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--dv-border);
+  background: var(--dv-panel-bg);
+  color: var(--dv-panel-fg);
+}
+#title {
+  font-weight: bold;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notice-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--dv-border);
+}
+.notice-bar.warn {
+  color: var(--dv-warning);
+}
+.notice-bar.err {
+  color: var(--dv-error);
+}
+#list {
+  flex: 1 1 auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  outline: none;
+}
+.file {
+  border-bottom: 1px solid var(--dv-border);
+}
+.file.off .lines {
+  opacity: 0.5;
+}
+.fhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  background: var(--dv-hover);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fhead input {
+  margin: 0;
+}
+.fpath {
+  font-family: var(--dv-mono);
+  font-size: var(--dv-mono-size);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fmore {
+  color: var(--dv-accent);
+  white-space: nowrap;
+}
+.lines {
+  font-family: var(--dv-mono);
+  font-size: var(--dv-mono-size);
+}
+.lines .ln {
+  cursor: default;
+}
+.lines .gp {
+  width: 8px;
+}
+.lines .hunk {
+  padding-left: 8px;
+}
+#foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--dv-border);
+  background: var(--dv-panel-bg);
+}
+.grow {
+  flex: 1 1 auto;
+}
