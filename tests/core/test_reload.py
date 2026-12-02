@@ -11,7 +11,6 @@ from untitled3000.core.reload import (
     content_hash,
     decide,
     file_hash,
-    map_line,
     mtime_ambiguous,
 )
 from untitled3000.core.watch import Changed, Created, Deleted
@@ -88,61 +87,61 @@ def test_identical_text_maps_identity() -> None:
 def test_insertion_above_caret_shifts_down() -> None:
     old = lines(10)
     new = [*old[:2], "new a\n", "new b\n", "new c\n", *old[2:]]
-    assert map_line(old, new, 5) == 8
-    assert map_line(old, new, 1) == 1  # above the insertion: unchanged
-    assert map_line(old, new, 2) == 5
+    assert LineMap(old, new)(5) == 8
+    assert LineMap(old, new)(1) == 1  # above the insertion: unchanged
+    assert LineMap(old, new)(2) == 5
 
 
 def test_deletion_above_caret_shifts_up() -> None:
     old = lines(10)
     new = old[:2] + old[5:]
-    assert map_line(old, new, 7) == 4
-    assert map_line(old, new, 0) == 0
+    assert LineMap(old, new)(7) == 4
+    assert LineMap(old, new)(0) == 0
 
 
 def test_caret_inside_deleted_block_goes_to_following_line() -> None:
     old = lines(10)
     new = old[:3] + old[6:]
-    assert new[map_line(old, new, 4)] == "line 6\n"
+    assert new[LineMap(old, new)(4)] == "line 6\n"
 
 
 def test_caret_inside_replaced_block_keeps_offset_clamped() -> None:
     old = lines(10)
     new = [*old[:3], "x\n", "y\n", *old[7:]]  # 4 lines (3..6) replaced by 2
-    assert map_line(old, new, 3) == 3
-    assert map_line(old, new, 4) == 4
-    assert map_line(old, new, 6) == 4  # clamped to the replacement
-    assert map_line(old, new, 7) == 5
+    assert LineMap(old, new)(3) == 3
+    assert LineMap(old, new)(4) == 4
+    assert LineMap(old, new)(6) == 4  # clamped to the replacement
+    assert LineMap(old, new)(7) == 5
 
 
 def test_edit_on_caret_line_keeps_line() -> None:
     old = lines(10)
     new = list(old)
     new[4] = "line 4 edited\n"
-    assert map_line(old, new, 4) == 4
+    assert LineMap(old, new)(4) == 4
 
 
 def test_completely_different_file_clamps() -> None:
     old = lines(100)
     new = lines(5, "other")
     for line in (0, 3, 50, 99):
-        assert 0 <= map_line(old, new, line) < 5
-    assert map_line(old, new, 2) == 2
+        assert 0 <= LineMap(old, new)(line) < 5
+    assert LineMap(old, new)(2) == 2
 
 
 def test_out_of_range_and_empty_inputs() -> None:
     old = lines(5)
-    assert map_line(old, old, 99) == 4
-    assert map_line(old, old, -3) == 0
-    assert map_line(old, [], 3) == 0
-    assert map_line([], lines(3), 0) == 0
-    assert map_line([], [], 0) == 0
+    assert LineMap(old, old)(99) == 4
+    assert LineMap(old, old)(-3) == 0
+    assert LineMap(old, [])(3) == 0
+    assert LineMap([], lines(3))(0) == 0
+    assert LineMap([], [])(0) == 0
 
 
 def test_truncated_file_clamps_to_last_line() -> None:
     old = lines(20)
     new = old[:5]
-    assert map_line(old, new, 15) == 4
+    assert LineMap(old, new)(15) == 4
 
 
 def test_map_is_monotonic_and_in_range_random() -> None:
