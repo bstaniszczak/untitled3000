@@ -23,6 +23,7 @@ from untitled3000.core.workspace_edit import (
     EditRefused,
     FileTarget,
     Origin,
+    RestoreReport,
     closed_unchanged,
     file_targets,
     needs_confirmation,
@@ -532,7 +533,7 @@ class WorkspaceEdits:
         async def write(disk: list[DiskEdit]) -> None:
             await asyncio.get_running_loop().run_in_executor(None, write_disk_edits, disk)
 
-        async def restore(disk: list[DiskEdit]) -> list[Path]:
+        async def restore(disk: list[DiskEdit]) -> RestoreReport:
             return await asyncio.get_running_loop().run_in_executor(None, restore_disk_edits, disk)
 
         def failed(exc: BaseException) -> None:
@@ -563,8 +564,8 @@ class WorkspaceEdits:
                     finish(True, None, files)
                     return
 
-                def restored(lost: list[Path]) -> None:
-                    extra = f"; could not restore {', '.join(map(str, lost))}" if lost else ""
+                def restored(report: RestoreReport) -> None:
+                    extra = f"; {report.describe()}" if report else ""
                     finish(False, failure + extra)
 
                 run_async(

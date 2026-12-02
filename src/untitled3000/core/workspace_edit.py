@@ -273,28 +273,54 @@ def write_disk_edits(edits: Sequence[DiskEdit]) -> None:
         reason = (
             str(exc) if isinstance(exc, EditRefused) else f"{_name(exc)}: {exc.strerror or exc}"
         )
-        failed = restore_disk_edits(done)
-        if failed:
-            reason += "; could not restore " + ", ".join(str(p) for p in failed)
+        report = restore_disk_edits(done)
+        if report:
+            reason += "; " + report.describe()
         elif done:
             reason += " (the files already written were restored)"
         raise EditRefused(reason) from exc
 
 
-def restore_disk_edits(edits: Sequence[DiskEdit]) -> list[Path]:
+@dataclass(frozen=True, slots=True)
+class RestoreReport:
+    """What :func:`restore_disk_edits` could not put back: ``failed`` — an I/O error (the file
+    vanished, no permission); ``changed`` — someone else changed it since it was written, so
+    it was left as it is."""
+
+    failed: tuple[Path, ...] = ()
+    changed: tuple[Path, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.failed or self.changed)
+
+    def describe(self) -> str:
+        """The user's wording: each kind of problem with its own sentence."""
+        parts: list[str] = []
+        if self.failed:
+            parts.append("could not restore " + ", ".join(p.name for p in self.failed))
+        if self.changed:
+            parts.append(
+                "left as they are, changed by someone else since: "
+                + ", ".join(p.name for p in self.changed)
+            )
+        return "; ".join(parts)
+
+
+def restore_disk_edits(edits: Sequence[DiskEdit]) -> RestoreReport:
     """Worker thread: put the original bytes back — into a file that still holds the bytes
-    :func:`write_disk_edits` wrote; a file someone changed since is left as it is. Returns
-    the files that were not restored."""
+    :func:`write_disk_edits` wrote; a file someone changed since is left as it is
+    (``changed``), a file that cannot be read or written is ``failed``."""
     failed: list[Path] = []
+    changed: list[Path] = []
     for e in reversed(edits):
         try:
             if content_hash(e.path.read_bytes()) != content_hash(e.new_data):
-                failed.append(e.path)  # not ours any more: never overwrite it
+                changed.append(e.path)  # not ours any more: never overwrite it
                 continue
             write_bytes_file(e.path, e.original)
         except OSError:
             failed.append(e.path)
-    return failed
+    return RestoreReport(tuple(failed), tuple(changed))
 
 
 def _real(path: Path) -> Path:
