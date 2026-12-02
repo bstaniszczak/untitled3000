@@ -246,8 +246,8 @@ class MainFrame(wx.Frame):
         )
         self.ext.add_workspace_hook(  # a project switch is Cancel (a server waits for the answer)
             WorkspaceHook(
-                parked=lambda _root: self.edit_preview.cancel_pending(),
-                discarded=lambda _root: self.edit_preview.cancel_pending(),
+                parked=lambda _root: self.edit_preview.workspace_left(),
+                discarded=lambda _root: self.edit_preview.workspace_left(),
             )
         )
         from untitled3000.ui.webview import use_data_folder
@@ -1890,6 +1890,7 @@ class MainFrame(wx.Frame):
             self.palette.Destroy()
         self.minimap.detach()
         self.edit_preview.cancel_pending("the window was closed")  # the server waits
+        self.edit_preview.applied = None
         self.lsp.dismiss()
         self.lsp.close()
         self.git.close()

@@ -132,6 +132,12 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `docs.back` | Help: Documentation Back | `Alt+Left` |  | window | Documentation tab: the previous page (like a browser's Back). |
 | `docs.forward` | Help: Documentation Forward | `Alt+Right` |  | window | Documentation tab: the next page after going back. |
 
+## `edit.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `edit.undo_multi_file_edit` | Edit: Undo Last Multi-File Edit |  |  | window | Undo the last edit of several files that was applied from the Edit Preview (a rename, a code action, a language server's edit), in all its files at once — also offered in the status bar right after it. It goes ahead only if **nothing it touched changed since**: open tabs must not have been typed in, files written on disk must still hold the written bytes; otherwise nothing is undone and the status bar lists the changed files. Open tabs take their one undo step, files written on disk get their old content back (all or nothing). A file that was not open when the edit ran but is a tab now is put back in the tab as one undo step and left modified — save it to write the old text. Only the last such edit is remembered; it is forgotten when you switch the project or close the window. Ctrl+Z in a single tab stays per tab. |
+
 ## `edit_preview.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |

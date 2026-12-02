@@ -63,3 +63,24 @@ def select_none(ctx: CommandContext) -> None:
     """Uncheck every file of the edit shown in the Edit Preview pane (Apply then needs at
     least one checked)."""
     _pane(ctx).select_all(False)
+
+
+@commands.command(
+    "edit.undo_multi_file_edit",
+    title="Edit: Undo Last Multi-File Edit",
+    is_enabled=lambda c: c.window.edit_preview.applied is not None,
+)
+def undo_multi_file_edit(ctx: CommandContext) -> None:
+    """Undo the last edit of several files that was applied from the Edit Preview (a rename,
+    a code action, a language server's edit), in all its files at once — also offered in the
+    status bar right after it. It goes ahead only if **nothing it touched changed since**:
+    open tabs must not have been typed in, files written on disk must still hold the
+    written bytes; otherwise nothing is undone and the status bar lists the changed files.
+    Open tabs take their one undo step, files written on disk get their old content back
+    (all or nothing). A file that was not open when the edit ran but is a tab now is put
+    back in the tab as one undo step and left modified — save it to write the old text.
+    Only the last such edit is remembered; it is forgotten when you switch the project or
+    close the window. Ctrl+Z in a single tab stays per tab."""
+    from untitled3000.ui.lsp.edit_undo import undo_last
+
+    undo_last(ctx.window)

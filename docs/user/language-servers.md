@@ -230,9 +230,8 @@ all**:
 - **Several files: shown first.** A rename, a code action or a server's own edit that
   changes more than one file opens the [Edit Preview](#edit-preview) pane before anything
   changes. (An edit of one file applies at once — unless the server marks it as needing
-  confirmation, then a dialog asks.) There is no single undo for all the files yet:
-  **Ctrl+Z** takes back one open tab at a time, and files that were not open are already
-  saved.
+  confirmation, then a dialog asks.) **Ctrl+Z** takes back one open tab at a time;
+  [Edit: Undo Last Multi-File Edit](#undo-the-whole-edit) takes back the whole edit.
 - **Edits a server starts by itself** (`workspace/applyEdit`) may write files on disk only
   in a [trusted folder](settings.md#trusted-folders).
 
@@ -261,6 +260,19 @@ edit* — and how much it changes (*3 files, 7 changes*). The editor stays usabl
 - Commands: `edit_preview.apply`, `edit_preview.cancel`, `edit_preview.select_all`,
   `edit_preview.select_none`; the context key `edit_preview_focus` is true while the pane
   has the keyboard focus.
+
+#### Undo the whole edit
+
+Right after an edit of several files is applied the status bar says *Changed N files —
+click to Undo*; the command **Edit: Undo Last Multi-File Edit** (`edit.undo_multi_file_edit`)
+does the same later. It reverts every file at once — open tabs take their one undo step,
+files that were written on disk get their old content back — but **only if nothing it
+touched changed since**: no typing in an affected tab, no other program rewriting an
+affected file. Otherwise nothing is undone and the status bar names the changed files
+(all or nothing). A file that was closed when the edit ran but is open now is put back in
+its tab as one undo step and stays *modified* — save it to write the old text to disk.
+Only the **last** such edit is remembered; switching the project or closing the window
+forgets it. **Ctrl+Z** in a single tab still works per tab.
 
 ## Files changed outside the editor
 

@@ -35,6 +35,7 @@ from untitled3000.core.workspace_edit import DECLINED
 
 if TYPE_CHECKING:
     from untitled3000.core.theme import Theme
+    from untitled3000.ui.lsp.edit_undo import AppliedEdit
     from untitled3000.ui.main_frame import MainFrame
 
 log = logging.getLogger(__name__)
@@ -50,6 +51,8 @@ class EditPreviewPane(wx.Panel):
         self.frame = frame
         self.app = frame.app
         self.session: PreviewSession | None = None
+        #: the last applied multi-file edit, for ``edit.undo_multi_file_edit``
+        self.applied: AppliedEdit | None = None
         self.page = WebPage(
             self,
             root=package_data_dir() / "webview" / "diff",
@@ -109,6 +112,12 @@ class EditPreviewPane(wx.Panel):
         """Cancel the open preview (project switch, window close, hiding the pane)."""
         if self.session is not None:
             self._finish(reason)
+
+    def workspace_left(self) -> None:
+        """A project switch / the window closing: cancel the open preview and drop the
+        undo record of the last edit."""
+        self.cancel_pending()
+        self.applied = None
 
     def server_stopped(self, server: str) -> None:
         """A language server stopped: its waiting edit can no longer be answered."""

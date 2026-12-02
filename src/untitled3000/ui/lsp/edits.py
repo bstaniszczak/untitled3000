@@ -33,6 +33,7 @@ from untitled3000.core.workspace_edit import (
     write_disk_edits,
 )
 from untitled3000.services.lsp.uris import uri_to_path
+from untitled3000.ui.lsp.edit_undo import remember
 
 if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
@@ -41,6 +42,23 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 Replacement = tuple[int, int, str]
+
+#: ``(path_key, path, view)`` of every tab an applied edit changed, and the files written on
+#: disk: what ``ui/lsp/edit_undo.py`` needs to undo the edit
+type OnApplied = Callable[[list[tuple[str, Path, EditorView]], list[DiskEdit]], None]
+
+
+def open_views(frame: MainFrame) -> dict[str, EditorView]:
+    """Open files of every window, by ``path_key`` (``frame``'s tabs first)."""
+    out: dict[str, EditorView] = {}
+    windows = [frame, *(w for w in frame.app.windows if w is not frame)]
+    for w in windows:
+        if not w:
+            continue
+        for v in w.all_views():
+            if v and v.buffer.path is not None:
+                out.setdefault(path_key(v.buffer.path), v)
+    return out
 
 
 def trim_replacement(view: EditorView, start: int, end: int, text: str) -> Replacement:
@@ -85,15 +103,7 @@ class WorkspaceEdits:
 
     def open_views(self) -> dict[str, EditorView]:
         """Open files of every window, by ``path_key`` (this window's tab first)."""
-        out: dict[str, EditorView] = {}
-        windows = [self.frame, *(w for w in self.frame.app.windows if w is not self.frame)]
-        for w in windows:
-            if not w:
-                continue
-            for v in w.all_views():
-                if v and v.buffer.path is not None:
-                    out.setdefault(path_key(v.buffer.path), v)
-        return out
+        return open_views(self.frame)
 
     def apply(
         self,
@@ -168,8 +178,10 @@ class WorkspaceEdits:
         snapshot: dict[str, tuple[int, int]] | None,
         stamps: dict[str, int | None] | None,
         finish: Callable[..., None],
+        on_applied: OnApplied | None = None,
     ) -> None:
-        """Check freshness, then apply: tabs as one undo step each, closed files on disk."""
+        """Check freshness, then apply: tabs as one undo step each, closed files on disk.
+        ``on_applied`` runs (before ``finish``) once everything is written."""
         stale = self._stale_views(targets, views, snapshot, stamps)
         if stale is not None:
             finish(False, stale)
@@ -185,12 +197,14 @@ class WorkspaceEdits:
         taken = {t.key: (view, view.buffer.id, view.change_counter) for t, view in opened}
         if not closed:
             failure = self._apply_to_views(opened)
+            if failure is None and on_applied is not None:
+                on_applied(_changed_tabs(opened, taken), [])
             finish(failure is None, failure, len(targets))
             return
         if root is None:  # refusal() keeps closed files inside a root
             finish(False, "files that are not open are edited only inside a project")
             return
-        self._edit_closed_files(closed, root, opened, taken, finish, len(targets))
+        self._edit_closed_files(closed, root, opened, taken, finish, len(targets), on_applied)
 
     # -- the preview of an edit of several files --------------------------------------------
     def _preview(
@@ -321,7 +335,17 @@ class WorkspaceEdits:
 
         def proceed() -> None:
             pane.dismiss(request)
-            self._run(targets, self.open_views(), root, snapshot, stamps, finish)
+            self._run(
+                targets,
+                self.open_views(),
+                root,
+                snapshot,
+                stamps,
+                finish,
+                on_applied=lambda tabs, disk: _remember(
+                    self.frame, request.title, len(targets), tabs, disk
+                ),
+            )
 
         if not checks:
             proceed()
@@ -430,6 +454,7 @@ class WorkspaceEdits:
         taken: dict[str, tuple[EditorView, int, int]],
         finish: Callable[..., None],
         files: int,
+        on_applied: OnApplied | None = None,
     ) -> None:
         """Read and edit the closed files off the GUI thread, then (still fresh) write them,
         then the tabs; a tab that changed meanwhile puts the files back."""
@@ -483,6 +508,8 @@ class WorkspaceEdits:
                 else:
                     failure = self._apply_to_views(opened)
                 if failure is None:
+                    if on_applied is not None:
+                        on_applied(_changed_tabs(opened, taken), disk)
                     finish(True, None, files)
                     return
 
@@ -497,3 +524,22 @@ class WorkspaceEdits:
             run_async(app.runtime, app.dispatcher, write(disk), on_done=written, on_error=failed)
 
         run_async(app.runtime, app.dispatcher, prepare(), on_done=prepared, on_error=failed)
+
+
+def _remember(
+    frame: MainFrame,
+    title: str,
+    files: int,
+    tabs: list[tuple[str, Path, EditorView]],
+    disk: list[DiskEdit],
+) -> None:
+
+    remember(frame, title, files, tabs, disk)
+
+
+def _changed_tabs(
+    opened: Sequence[tuple[FileTarget, EditorView]],
+    taken: dict[str, tuple[EditorView, int, int]],
+) -> list[tuple[str, Path, EditorView]]:
+    """The tabs the edit really changed (a tab whose text stayed the same has no undo step)."""
+    return [(t.key, t.path, v) for t, v in opened if v.change_counter != taken[t.key][2]]

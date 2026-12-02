@@ -388,8 +388,20 @@ An edit of two or more files is shown before it is applied (`WorkspaceEdits._pre
   switch (workspace hook), the window closing, the server's `ServerStateEvent`
   crashed / stopped (`server_stopped`). The failure text for a user's "no" is
   `workspace_edit.DECLINED` (a status message, not an error dialog).
+- **Undo** (`ui/lsp/edit_undo.py`, `core/multi_edit_undo.py`): `_run(on_applied=…)` reports the
+  tabs the edit really changed (counter differs) and the `DiskEdit`s written; `remember`
+  keeps an `AppliedEdit` (record + tab views + the bytes written) on
+  `frame.edit_preview.applied` for edits of 2+ files — only the last — and offers the status
+  action. `undo_last` reads the state now (tabs on the GUI thread, disk hash + stat in the
+  executor), `check_undo` decides (all or nothing), disk files go back through
+  `write_disk_edits` (its stat check + restore of the rest), then the tabs: `Undo()` once
+  each while the counter matches; a tab that changed meanwhile puts the disk back
+  (`restore_disk_edits`). A closed file opened in a tab since is compared by the tab's text
+  (encoded as the file would be written); it is reverted in the tab (`apply_replacements`,
+  one undo step) and the disk is left alone, so it stays modified. Dropped by
+  `EditPreviewPane.workspace_left` (project switch hook, window close).
 - Commands: `edit_preview.apply` / `cancel` / `select_all` / `select_none`,
-  `view.toggle_edit_preview` (`ui/commands/edit_preview_cmds.py`); context key
+  `view.toggle_edit_preview`, `edit.undo_multi_file_edit` (`ui/commands/edit_preview_cmds.py`); context key
   `edit_preview_focus`. Enter / Esc are handled by the page itself.
 
 ### Start model and the status field

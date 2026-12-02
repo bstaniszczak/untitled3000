@@ -198,6 +198,80 @@ def test_page_messages_are_validated(u3k: Any, tmp_path: Path) -> None:
     pane.cancel()
 
 
+def _applied(u3k: Any, tmp_path: Path, closed_text: bytes = b"value = 2\r\n") -> tuple[Any, Path]:
+    """A tab (a.py) and a closed file (b.py) renamed through the preview, applied."""
+    tmp_path.mkdir(exist_ok=True)
+    a = _open(u3k, tmp_path / "a.py", "value = 1\n")
+    closed = tmp_path / "b.py"
+    closed.write_bytes(closed_text)
+    results = _start(
+        u3k, _edit((tmp_path / "a.py", 0, 5, "total"), (closed, 0, 5, "total")), tmp_path
+    )
+    pane = _pending(u3k)
+    pane.apply()
+    assert pump(lambda: bool(results), timeout=5.0)
+    assert results[0][0] is True
+    assert pump(lambda: pane.applied is not None, timeout=5.0)
+    return a, closed
+
+
+def test_undo_reverts_tab_and_disk_file_together(u3k: Any, tmp_path: Path) -> None:
+    a, closed = _applied(u3k, tmp_path)
+    assert a.GetText() == "total = 1\n" and closed.read_bytes() == b"total = 2\r\n"
+    assert u3k.run_command("edit.undo_multi_file_edit")
+    assert pump(lambda: u3k.edit_preview.applied is None, timeout=5.0)
+    assert a.GetText() == "value = 1\n"
+    assert closed.read_bytes() == b"value = 2\r\n"  # the old bytes, CRLF kept
+
+
+def test_undo_is_refused_when_a_tab_was_typed_in(u3k: Any, tmp_path: Path) -> None:
+    a, closed = _applied(u3k, tmp_path)
+    a.AddText("# typed ")
+    assert u3k.run_command("edit.undo_multi_file_edit")
+    assert pump(lambda: "Not undone" in u3k.GetStatusBar().GetStatusText(), timeout=5.0)
+    assert "a.py" in u3k.GetStatusBar().GetStatusText()
+    assert closed.read_bytes() == b"total = 2\r\n"  # all or nothing
+    assert u3k.edit_preview.applied is not None
+
+
+def test_undo_is_refused_when_a_disk_file_changed(u3k: Any, tmp_path: Path) -> None:
+    a, closed = _applied(u3k, tmp_path)
+    closed.write_bytes(b"total = 2\r\n# edited elsewhere\r\n")
+    assert u3k.run_command("edit.undo_multi_file_edit")
+    assert pump(lambda: "Not undone" in u3k.GetStatusBar().GetStatusText(), timeout=5.0)
+    assert "b.py" in u3k.GetStatusBar().GetStatusText()
+    assert a.GetText() == "total = 1\n"  # untouched
+
+
+def test_undo_of_a_file_opened_since_sets_the_tab_text_back(u3k: Any, tmp_path: Path) -> None:
+    a, closed = _applied(u3k, tmp_path)
+    b = _open_existing(u3k, closed)
+    assert b.GetText() == "total = 2\r\n"
+    assert u3k.run_command("edit.undo_multi_file_edit")
+    assert pump(lambda: u3k.edit_preview.applied is None, timeout=5.0)
+    assert a.GetText() == "value = 1\n" and b.GetText() == "value = 2\r\n"
+    assert b.IsModified()  # the disk was left alone: the normal save flow decides
+    assert closed.read_bytes() == b"total = 2\r\n"
+
+
+def test_a_one_file_edit_leaves_no_undo_record_and_a_switch_drops_it(
+    u3k: Any, tmp_path: Path
+) -> None:
+    _open(u3k, tmp_path / "a.py", "value = 1\n")
+    results = _start(u3k, _edit((tmp_path / "a.py", 0, 5, "total")), tmp_path)
+    assert pump(lambda: bool(results), timeout=5.0)
+    assert u3k.edit_preview.applied is None
+    _applied(u3k, tmp_path / "two")  # two files: remembered …
+    u3k.edit_preview.workspace_left()  # … until the project is switched
+    assert u3k.edit_preview.applied is None
+
+
+def _open_existing(frame: Any, path: Path) -> Any:
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None)
+    return frame.find_view(path.resolve())
+
+
 def test_edit_preview_context_key_and_commands_exist(u3k: Any) -> None:
     assert "edit_preview_focus" in u3k.context_keys()
     assert u3k.context_keys()["edit_preview_focus"] is False

@@ -21,6 +21,12 @@ minor versions may still change settings, commands and the plugin API.
   of an error dialog.
 
 ### Added
+- **Undo for a multi-file edit.** After an edit of several files is applied from the Edit
+  Preview the status bar offers *Changed N files — click to Undo*, and the new command
+  *Edit: Undo Last Multi-File Edit* (`edit.undo_multi_file_edit`) reverts the whole edit
+  (open tabs: their one undo step; files written on disk: the old bytes back, all or
+  nothing) — but only if nothing it touched changed since; otherwise it lists the changed
+  files and changes nothing. The last edit only; forgotten on a project switch.
 - Commands `edit_preview.apply`, `edit_preview.cancel`, `edit_preview.select_all`,
   `edit_preview.select_none`, `view.toggle_edit_preview` and the context key
   `edit_preview_focus`.
