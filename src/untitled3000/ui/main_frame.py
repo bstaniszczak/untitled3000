@@ -82,6 +82,7 @@ class MainFrame(wx.Frame):
         self.closed_paths: list[Path] = []
         self.docs = DocumentController(self)  # open / save / close / reload (ui/documents.py)
         self._closing = False
+        self._away = True  # none of this window's frames is active (another app has the focus)
         self._bulk = False  # True while adding/removing many tabs at once
         self._preview_view: EditorView | None = None  # Goto Anything preview tab
         self._preview_wanted: Path | None = None  # the file the preview tab should show now
@@ -284,11 +285,31 @@ class MainFrame(wx.Frame):
             pass  # the window is going: its bridges may be closed already
         elif evt.GetActive():
             self.focus_area(area)
+            self._came_back()
         else:
             self.resolver.reset()  # a pending chord does not carry over to another window
             self.lsp.hide_popups()
             self.debug.hide_popups()
+            post_alive(self.app.dispatcher, self, self._check_away)
         evt.Skip()
+
+    def _check_away(self) -> None:
+        """After a deactivation: did the focus leave all of this window's frames (another
+        app), or only move between them (main window <-> a floating window)?"""
+        if not self._closing and not self.is_active():
+            self._away = True
+
+    def _came_back(self) -> None:
+        """One of this window's frames was activated: when coming back from another app,
+        re-check all open files right away (safety net for both watcher backends, e.g. edits
+        made in WSL meanwhile) and let git / the review bridge look again (a commit made in a
+        terminal). Not when the focus only moved between this window's own frames."""
+        if not self._away or self._closing:
+            return
+        self._away = False
+        self.app.watcher.poll_all_now()
+        self.git.activated(True)
+        self.forge.activated(True)
 
     def _swap_notebook(self, nb: EditorTabs) -> EditorTabs:
         """Show ``nb`` in the editor area; returns the previous (now hidden) notebook."""
@@ -1323,12 +1344,10 @@ class MainFrame(wx.Frame):
             self.resolver.reset()
             self.lsp.hide_popups()
             self.debug.hide_popups()
-        elif not self._closing:
-            # coming back from another app: re-check all open files right away (safety net for
-            # both watcher backends — e.g. edits made in WSL while we were in the background)
-            self.app.watcher.poll_all_now()
-            self.git.activated(True)  # e.g. a commit made in a terminal
-            self.forge.activated(True)
+            if not self._closing:
+                post_alive(self.app.dispatcher, self, self._check_away)
+        else:
+            self._came_back()
         evt.Skip()
 
 

@@ -263,3 +263,34 @@ def test_tab_menu_commands_check_the_clicked_tab_not_the_active_one(
     assert copied == ["path"]
     assert not u3k.run_command("tab.copy_path", None, "context_menu", target=untitled.page)
     assert copied == ["path"]
+
+
+def _activate(win: Any, active: bool) -> None:
+    evt = wx.ActivateEvent(wx.wxEVT_ACTIVATE, active)
+    evt.SetEventObject(win)
+    win.ProcessEvent(evt)
+
+
+def test_coming_back_from_another_app_rechecks_but_switching_windows_does_not(
+    u3k: Any, monkeypatch: Any
+) -> None:
+    area = floating(u3k)
+    polls: list[str] = []
+    monkeypatch.setattr(u3k.app.watcher, "poll_all_now", lambda: polls.append("poll"))
+    monkeypatch.setattr(u3k.git, "activated", lambda active: polls.append("git"))
+    monkeypatch.setattr(u3k.forge, "activated", lambda active: polls.append("forge"))
+    ours_active = True
+    monkeypatch.setattr(u3k, "is_active", lambda: ours_active)
+    u3k._away = True
+    _activate(u3k, True)  # back from another app
+    assert polls == ["poll", "git", "forge"]
+    polls.clear()
+    _activate(u3k, False)  # the focus moves to the floating window: still ours
+    pump(lambda: False, timeout=0.1)
+    _activate(area.host, True)
+    assert polls == [] and u3k.areas.active is area
+    ours_active = False
+    _activate(area.host, False)  # to another app
+    pump(lambda: False, timeout=0.1)
+    _activate(u3k, True)
+    assert polls == ["poll", "git", "forge"] and u3k.areas.active is u3k.areas.main
