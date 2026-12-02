@@ -84,6 +84,8 @@
   project, regenerating the images, adding a shot
 - [Sessions, hot exit, undo history and pane layouts](dev/sessions.md)
 - [Editor tabs and tab groups](dev/editor-tabs.md) — the owner-drawn tab bar, splits, drag
+- [Floating editor windows](dev/floating-windows.md) — the window / area model and the
+  `misc["windows"]` session format
 - [Document owner](dev/document-owner.md) — per-buffer state shared by the views of one
   document; moving a tab as a new view
 - [Language servers (LSP client)](dev/lsp.md) — incl. clangd
