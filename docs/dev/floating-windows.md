@@ -1,8 +1,9 @@
 # Floating editor windows: model and session format
 
-Status: the pure core (`core/windows.py`, `core/window_session.py`) and the editor areas of
-the main window (`ui/editor_area.py`, below). No floating window exists yet; the window
-frames, drag and drop and the session wiring come in later steps.
+Status: the pure core (`core/windows.py`, `core/window_session.py`), the editor areas of
+the main window (`ui/editor_area.py`) and the floating window itself with its commands and
+drag and drop (`ui/floating_window.py`, `ui/tab_transfer.py`, `ui/tab_drag.py`, below). The
+session wiring (capture / restore, hot exit, projects) is the next step (F5).
 
 ## Model (`core/windows.py`)
 
@@ -76,20 +77,97 @@ the area / window of any widget in it.
   editor shows blame / hover / signature help / the status fields") mean the active area's
   editor; they stay correct because switching areas calls their `active_changed()` like a
   tab change does (the blame of the previous area's tab is hidden).
-- Not yet: the main window's title follows the active editor of any area, and the find
-  panel lives in the main window (it searches the active editor). The floating window
-  itself (title, find panel, menus on macOS) is the next step.
+- Titles: every window's title follows **its own** current tab (`MainFrame._update_titles`,
+  `FloatingWindow.update_title`); the main window no longer shows a floating window's file.
+- The find panel is one widget; the find commands (`find.show`, `find.show_replace`,
+  `find.in_files`) move it into the active area's window first (`MainFrame.dock_find_panel`:
+  `Reparent` into the floating window's panel below its tabs, or back into the main
+  window's centre). A floating window that closes hands it back, closed.
 - Plugin API (open, F6): `Window.groups()` / `active_group()` / `focus_group` still mean
   the main window's tab groups (`wx_api`), while `View.activate` already finds a tab in any
   area. To decide for API 1.4: either the floating areas' groups belong to the owner
   `Window` (one list, `TabGroup.window` telling them apart) or each floating window is its
   own `Window`.
-- For the floating window (F4): a new floating status bar starts empty, so it must be
-  seeded with the current LSP / git / review texts (`set_*_status` only writes on change);
-  and the CHAR_HOOK routing needs a test with a key typed into a real floating window's
-  editor (the area tests post synthetic events on the host).
+- A new floating status bar is seeded with the main bar's LSP / git / review texts
+  (`FloatingWindow.seed_status`; `set_*_status` only writes on change). A bar whose area has
+  no editor tab clears only the per-tab fields, never those three.
+- Keys typed into a floating window's editor: `tests/ui/test_floating_window.py` sends a
+  CHAR_HOOK from the editor up the real parent chain (fed to the key map once, the command
+  runs in that window) and, as a `gui_focus` test, types for real with
+  `wx.UIActionSimulator` (skipped when the window cannot get the focus).
 - Workspace switching (`close_all_silently`, `park_workspace`) still only touches the main
   area: floating windows follow the project in the session step (F5).
+
+## The floating window (`ui/floating_window.py`)
+
+`FloatingWindow(wx.Frame)` is owned by the `MainFrame` (`parent=frame`, a normal frame: its
+own taskbar entry, not kept above the main window; destroyed with it). It holds a panel with
+an `EditorTabs` (+ the find panel's slot) and its own `StatusBarController`; its
+`EditorArea(frame, win, notebook, window_id=n)` is registered with `add_area`. Its theme
+follows through `frame.ext.on_theme` (tab bar colours, background).
+
+Contract with the session step (F5), on `MainFrame`:
+
+- `create_floating_window(*, rect=None, window_id=None) -> FloatingWindow`: creates it,
+  registers the area, seeds the status bar, shows it (`floating_window.present`; the GUI
+  tests replace it with their quiet `show`) and makes it the active area. `rect` = screen
+  pixels, kept reachable by `core.screen.fit_on_screen` over the displays' client areas
+  (`floating_window.place`); default: cascaded from the active window (`default_rect`).
+  Ids: the next one by default, never reused within a run; an explicit id must be free
+  (`ValueError`); beyond `core.windows.MAX_WINDOWS` (16) floating windows `RuntimeError`
+  (`can_create_floating_window()` tells first).
+- `close_floating_window(win, *, move_tabs_to_main=True)`: with True every tab goes to the
+  main window's active group in display order (the window's current tab selected there),
+  no questions; with False the tabs are closed silently (`_teardown_view` +
+  `SetSavePoint`: `BufferClosed` is emitted) for a caller that kept them (a parked project).
+  Then the find panel is handed back, the area removed, the frame destroyed. The close
+  button (`EVT_CLOSE`) calls it with True. While the main window closes, the floating
+  frames go down with it (no moves).
+- `floating_windows()`: the open ones, oldest first.
+- A floating window **closes by itself** one dispatcher turn after its last tab left, but
+  only once it has had a tab (`had_tabs`): a window created empty for a session restore is
+  not closed under the caller. The check runs on every page change (`_on_page_changed`).
+
+macOS: the frame has no menu bar; `ui/menus.py` makes the main menu bar the common one
+(`wx.MenuBar.MacSetCommonMenuBar`) and the floating frame binds `EVT_MENU` /
+`EVT_MENU_OPEN` to the main window's `MenuController` (commands run for the active area).
+Not verified on a Mac yet (macOS runs only on release tags); whether wxOSX delivers the
+menu events to the floating frame or to the main frame is to be checked in the click test
+(either way a command runs once).
+
+## Moving tabs between windows (`ui/tab_transfer.py`)
+
+`move(frame, page, target, *, group=None, index=None, side=None, select=True)` moves a tab of
+any area into `target` (an `EditorTabs`): group `group` at `index`, or a new group on `side`
+of `group` (`EditorTabs.add_group`). Within one tab area the page itself moves. Otherwise:
+
+| tab | how it moves |
+|---|---|
+| editor (`EditorPage`) | `move_view` (new view of the same document; its Markdown / plugin preview from `session_state`); a Goto Anything preview tab becomes a normal tab (`keep_preview`) |
+| diff (`DiffTab`) | re-created from `controller.source` + the tab's `RepoState`; `layout` and `ignore_whitespace` copied before `start()`; the cursor row's line revealed (`cursor_line`); an open comment draft in the page is not carried over |
+| Documentation (`DocsPage`) | re-created: `adopt_history` (current page + fragment, Back / Forward, the What's new text) |
+| restored, not built (`TabPlaceholder`) | `LazyTabs.realize(ph, then)` builds it (file read off the GUI thread), then it moves; nothing when the build fails |
+| other (Claude Code proposal `DiffPage`) | `movable()` is False: stays |
+
+`transfer` is the synchronous part for built pages and returns the page now showing the tab.
+
+Commands: `tab.move_to_new_window` (not for the only tab of a floating window, not beyond
+the limit; the new window is cascaded from the tab's window) and `tab.move_to_main_window`
+(only for a floating window's tab; raises the main window), in the tab menu (clicked tab,
+`CommandContext.target`), the View menu and the palette (active tab); `tab_ops.can_move`.
+
+## Dragging tabs between windows (`ui/tab_drag.py`)
+
+Every `EditorTabs` of the window has `drag_router = frame.tab_drag` (set in
+`_wire_notebook`); the tab bar's drag reports (`drag_motion` / `drag_drop` / `drag_cancel`)
+go there. The bar keeps the mouse captured, so positions outside its window arrive too.
+`TabDrag.area_at(pt)` is the tab area under the point among the shown areas (windows
+overlapping: the top-most one, `wx.FindWindowAtPoint`); its own area: the in-window logic
+as before (`local_drop`); another area: `drop_target` (accepts a foreign page) marks it
+there and `tab_transfer.move` runs on drop; no area and outside every window (`outside`): a
+new floating window at the drop point (title bar under the mouse, `GRAB`), or, for the only
+tab of a floating window, that window moves there. A tab that cannot move is not marked over
+other windows. Cancel (capture lost) clears the marker wherever it is.
 
 ## Session format: `misc["windows"]`
 
