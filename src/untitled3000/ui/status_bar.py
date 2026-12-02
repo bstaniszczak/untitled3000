@@ -169,8 +169,11 @@ class StatusBarController:
             return  # AUI fires page-changed while tearing down; the status bar is gone
         view = self.view()
         if view is None:
-            for i in range(1, len(STATUS_FIELDS)):  # the subsystems' fields are not per tab
-                self.bar.SetStatusText("", i)
+            # only the per-tab fields: the LSP / git / review fields and the subsystems' are
+            # not per tab (a new floating window's bar was seeded with them)
+            for i in range(SB_POSITION, SB_LSP):
+                if self.bar.GetStatusText(i):
+                    self.bar.SetStatusText("", i)
             return
         pos = view.GetCurrentPos()
         line = view.LineFromPosition(pos) + 1
