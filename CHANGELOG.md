@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
 ### Added
 - **A file that does not exist yet opens as an empty tab** when it is given on the command
   line (`u3k new.py`, `untitled3000 --new-instance new.py`), by a second start handing its
