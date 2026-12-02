@@ -394,10 +394,14 @@ class LspBridge:
         for view in self.frame.all_views():
             doc: ViewDoc | None = view.lsp_doc
             if doc is not None and doc.project is proj and uri_key(doc.uri) in keys:
-                self.frame.app.dispatcher.post_latest(
-                    ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
-                )
+                self._repaint_soon(view)
         self._status_soon()
+
+    def _repaint_soon(self, view: EditorView) -> None:
+        """Repaint ``view``'s diagnostics once per GUI turn - in the view that shows its
+        document then (a tab moved meanwhile: ui/editor/move.py), never a retired one."""
+        key = ("lsp-diag", id(getattr(view, "owner", view)))
+        self.frame.app.dispatcher.post_latest(key, lambda: self.repaint(live_view(view) or view))
 
     def _status_soon(self) -> None:
         """Update the status field once per GUI turn: a server publishes the diagnostics of
@@ -442,9 +446,7 @@ class LspBridge:
             if uri is not None and uri_key(uri) in keys:
                 if view.on_text_changed is None:
                     view.on_text_changed = self._on_text_changed  # edits move them from now
-                self.frame.app.dispatcher.post_latest(
-                    ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
-                )
+                self._repaint_soon(view)
         if self.counted_stores:
             self._status_soon()
 
