@@ -13,6 +13,7 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from untitled3000.core.document import live_view
 from untitled3000.core.symbols import Symbol, python_outline
 
 if TYPE_CHECKING:
@@ -39,29 +40,39 @@ _OWN_OUTLINES: dict[str, Callable[[str], list[Symbol]]] = {
 }
 
 
+def _document(view: EditorView) -> object:
+    """What the caches are keyed by: the view's document owner (the view itself for a
+    stand-in without one)."""
+    return getattr(view, "owner", view)
+
+
 class SymbolSource:
     def __init__(self, frame: MainFrame) -> None:
         self.frame = frame
         self.lsp: LspSymbols | None = None  # set by the LSP bridge
-        # id(view) → (view, version, symbols); the view is kept to rule out a reused id
-        self._cache: dict[int, tuple[EditorView, int, list[Symbol]]] = {}
+        # keyed by the document (``view.owner``, core/document.py: a tab moved to another
+        # window keeps its symbols): id(document) → (document, version, symbols); the
+        # document is kept to rule out a reused id
+        self._cache: dict[int, tuple[object, int, list[Symbol]]] = {}
         self._pending: dict[int, tuple[int, list[SymbolsCallback]]] = {}
-        # id(view) → (view, syntax, hash of the text, symbols) of the last own outline: the
-        # same text again (an undo, typing and deleting) is not parsed again
-        self._parsed: dict[int, tuple[EditorView, str, int, list[Symbol]]] = {}
+        # id(document) → (document, syntax, hash of the text, symbols) of the last own
+        # outline: the same text again (an undo, typing and deleting) is not parsed again
+        self._parsed: dict[int, tuple[object, str, int, list[Symbol]]] = {}
         self.listeners: list[SymbolsCallback] = []  # every fresh result (Outline pane)
 
     def cached(self, view: EditorView) -> list[Symbol] | None:
         """Symbols for the view's current text if known (may be ``None`` → call request)."""
-        hit = self._cache.get(id(view))
-        if hit is None or hit[0] is not view or hit[1] != view.change_counter:
+        doc = _document(view)
+        hit = self._cache.get(id(doc))
+        if hit is None or hit[0] is not doc or hit[1] != view.change_counter:
             return None
         return hit[2]
 
     def latest(self, view: EditorView) -> list[Symbol]:
         """Last known symbols, possibly for an older version of the text."""
-        hit = self._cache.get(id(view))
-        return hit[2] if hit is not None and hit[0] is view else []
+        doc = _document(view)
+        hit = self._cache.get(id(doc))
+        return hit[2] if hit is not None and hit[0] is doc else []
 
     def supports(self, view: EditorView) -> bool:
         return view.buffer.syntax in _OWN_OUTLINES or getattr(view, "lsp_doc", None) is not None
@@ -74,7 +85,8 @@ class SymbolSource:
             if callback is not None:
                 callback(view, cached)
             return
-        key = id(view)
+        doc = _document(view)
+        key = id(doc)
         pending = self._pending.get(key)
         if pending is not None and pending[0] == version:
             if callback is not None:
@@ -93,14 +105,14 @@ class SymbolSource:
             outline = own
             digest = hash(text)
             last = self._parsed.get(key)
-            if last is not None and last[0] is view and last[1:3] == (syntax, digest):
+            if last is not None and last[0] is doc and last[1:3] == (syntax, digest):
                 done_now: concurrent.futures.Future[Any] = concurrent.futures.Future()
                 done_now.set_result(last[3])
                 return done_now
 
             def parse() -> list[Symbol]:
                 symbols = outline(text)
-                self._parsed[key] = (view, syntax, digest, symbols)
+                self._parsed[key] = (doc, syntax, digest, symbols)
                 return symbols
 
             return self.frame.app.runtime.run_blocking(parse)
@@ -128,7 +140,9 @@ class SymbolSource:
         fut.add_done_callback(lambda f: done(f, lsp=False))
 
     def _deliver(self, view: EditorView, version: int, symbols: list[Symbol]) -> None:
-        key = id(view)
+        doc = _document(view)
+        key = id(doc)
+        view = live_view(view) or view  # the tab may have moved to another window meanwhile
         pending = self._pending.get(key)
         callbacks: list[SymbolsCallback] = []
         if pending is not None and pending[0] == version:
@@ -137,7 +151,7 @@ class SymbolSource:
         if not view:  # closed meanwhile
             self._cache.pop(key, None)
             return
-        self._cache[key] = (view, version, symbols)
+        self._cache[key] = (doc, version, symbols)
         for cb in [*callbacks, *self.listeners]:
             try:
                 cb(view, symbols)
@@ -145,6 +159,7 @@ class SymbolSource:
                 log.exception("symbols callback failed")
 
     def forget(self, view: EditorView) -> None:
-        self._cache.pop(id(view), None)
-        self._pending.pop(id(view), None)
-        self._parsed.pop(id(view), None)
+        key = id(_document(view))
+        self._cache.pop(key, None)
+        self._pending.pop(key, None)
+        self._parsed.pop(key, None)
