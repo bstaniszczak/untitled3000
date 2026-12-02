@@ -61,26 +61,6 @@ type Paths = PathArg | Sequence[PathArg] | None
 #: remote's branch name, a forge, a typed name) is then never read as an option (git 2.24+)
 EOO = "--end-of-options"
 
-_STATE_NAMES = frozenset(
-    {
-        "index",
-        "HEAD",
-        "ORIG_HEAD",
-        "FETCH_HEAD",
-        "MERGE_HEAD",
-        "MERGE_MSG",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "BISECT_LOG",
-        "packed-refs",
-        "config",
-        "refs",
-        "rebase-merge",
-        "rebase-apply",
-        "sequencer",
-    }
-)
-
 
 class RepoLocation(NamedTuple):
     root: Path  # top of the worktree
@@ -153,11 +133,6 @@ class GitRepo:
     def __repr__(self) -> str:
         return f"GitRepo({str(self.root)!r})"
 
-    @property
-    def is_linked_worktree(self) -> bool:
-        """A ``git worktree add`` checkout (own git dir, shared common dir)."""
-        return os.path.normcase(self.git_dir) != os.path.normcase(self.common_dir)
-
     # ------------------------------------------------------------------ paths / watching
 
     def relpath(self, path: PathArg) -> str:
@@ -210,19 +185,6 @@ class GitRepo:
             else:
                 out.append((st.st_mtime_ns, st.st_size))
         return tuple(out)
-
-    def is_state_path(self, path: PathArg) -> bool:
-        """True if a change of ``path`` (an event from a tree watcher) can change the
-        repository state. Lock files, objects and reflogs are not; worktree files are not
-        either (they change *status*, which the UI refreshes on its own events)."""
-        s = os.path.normpath(os.fspath(path))
-        if s.endswith(".lock"):
-            return False
-        for base in (self.git_dir, self.common_dir):
-            rel = _relative_to(s, os.path.normpath(str(base)))
-            if rel:
-                return rel.replace(os.sep, "/").split("/", 1)[0] in _STATE_NAMES
-        return False
 
     def _specs(self, paths: Paths) -> list[str]:
         if paths is None:
@@ -527,10 +489,6 @@ class GitRepo:
         out = await self.git("log", "-1", "--format=%B", "HEAD")
         return out.text.rstrip("\n")
 
-    async def head_oid(self) -> str | None:
-        out = await self.git("rev-parse", "--verify", "--quiet", "HEAD", ok=(0, 1))
-        return out.text.strip() or None
-
     async def blame(
         self,
         path: PathArg,
@@ -629,9 +587,6 @@ class GitRepo:
 
     async def delete_branch(self, name: str, *, force: bool = False) -> None:
         await self.git("branch", "-D" if force else "-d", EOO, name, write=True)
-
-    async def rename_branch(self, old: str, new: str, *, force: bool = False) -> None:
-        await self.git("branch", "-M" if force else "-m", EOO, old, new, write=True)
 
     # ------------------------------------------------------------------ remotes
 

@@ -114,3 +114,24 @@ def test_os_specific_modules_only_in_platform() -> None:
             if (top in OS_MODULES or top.startswith(OS_PREFIXES)) and (rel, top) not in OS_ALLOWED:
                 bad.append(f"{rel}:{line}: {mod}")
     assert not bad, "OS-specific APIs belong in untitled3000/platform/:\n" + "\n".join(bad)
+
+
+# OS-only attributes of the ``os`` module: calling them outside platform/ breaks the other OSes
+OS_ONLY_OS_ATTRS = {"startfile", "getuid", "geteuid", "getgid", "fork", "setsid", "getpgid"}
+
+
+def test_os_only_os_calls_only_in_platform() -> None:
+    bad = []
+    for path in sorted(SRC.rglob("*.py")):
+        rel = path.relative_to(SRC).as_posix()
+        if rel.startswith("platform/"):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr in OS_ONLY_OS_ATTRS
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "os"
+            ):
+                bad.append(f"{rel}:{node.lineno}: os.{node.attr}")
+    assert not bad, "OS-specific calls belong in untitled3000/platform/:\n" + "\n".join(bad)

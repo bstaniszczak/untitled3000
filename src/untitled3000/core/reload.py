@@ -13,7 +13,7 @@ Pure functions, no I/O except :func:`file_hash`:
   then keeps :func:`content_hash` of the loaded bytes (``LoadedText.digest``) and the editor,
   once the tick is over, compares it with :func:`file_hash` of the disk file, passing both to
   :func:`decide` (``MainFrame._recheck_fresh_load``).
-* :class:`LineMap` / :func:`map_line` — map line numbers of the old text to the new text
+* :class:`LineMap` — map line numbers of the old text to the new text
   (:func:`untitled3000.core.line_changes.diff_blocks`, the gutter's line diff) so carets,
   selections, the first visible line and folds stay on the "same" line after a reload.
   Build it off the GUI thread for big files: :func:`line_map_for` takes the two texts.
@@ -39,7 +39,6 @@ __all__ = [
     "decide",
     "file_hash",
     "line_map_for",
-    "map_line",
     "mtime_ambiguous",
 ]
 
@@ -139,8 +138,3 @@ def line_map_for(old_text: str, new_text: str) -> LineMap:
     """:class:`LineMap` of two whole texts (``\\n``-separated, as the editor holds them);
     pure, safe in a worker thread."""
     return LineMap(old_text.split("\n"), new_text.split("\n"))
-
-
-def map_line(old_lines: Sequence[str], new_lines: Sequence[str], line: int) -> int:
-    """Map one 0-based line (see :class:`LineMap`; build a ``LineMap`` to map many)."""
-    return LineMap(old_lines, new_lines)(line)
