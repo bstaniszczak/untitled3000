@@ -304,11 +304,15 @@ class MainFrame(wx.Frame):
         return len(self.areas.floating()) < MAX_WINDOWS
 
     def create_floating_window(
-        self, *, rect: tuple[int, int, int, int] | None = None, window_id: int | None = None
+        self,
+        *,
+        rect: wx.Rect | tuple[int, int, int, int] | None = None,
+        window_id: int | None = None,
     ) -> FloatingWindow:
         """A new, empty floating window: created, registered as an editor area, shown and
-        made the active area. ``rect`` (screen pixels; default: cascaded from the active
-        window) is kept reachable on the connected displays (``core.screen.fit_on_screen``).
+        made the active area. ``rect`` (a ``wx.Rect`` or ``(x, y, w, h)``, screen pixels;
+        default: cascaded from the active window) is kept reachable on the connected
+        displays (``core.screen.fit_on_screen``: a reachable rectangle is used as given).
         ``window_id``: a restored window's id (default: the next one; ids are never reused).
         ``RuntimeError`` beyond ``MAX_WINDOWS`` windows, ``ValueError`` for an id in use."""
         from untitled3000.core.windows import MAX_WINDOWS
@@ -321,6 +325,8 @@ class MainFrame(wx.Frame):
         elif window_id <= 0 or any(a.window_id == window_id for a in self.areas.all()):
             raise ValueError(f"window id {window_id} is not free")
         self._last_window_id = max(self._last_window_id, window_id)
+        if isinstance(rect, wx.Rect):
+            rect = (rect.x, rect.y, rect.width, rect.height)
         near = self.dialog_parent()  # the window the user works in
         win = fw.FloatingWindow(self, window_id, fw.place(rect or fw.default_rect(near)))
         self.add_area(win.area)
@@ -333,7 +339,8 @@ class MainFrame(wx.Frame):
         """Take a floating window down. ``move_tabs_to_main``: its tabs go to the main
         window's active group first (in display order, its current tab selected there; no
         questions, nothing is lost); False: they are closed without questions (the caller
-        has kept what they hold, e.g. in the session)."""
+        has kept what they hold, e.g. in the session). Also for a window whose area is no
+        longer registered (a parked project's): it is just taken down."""
         if not win or win.closing:
             return
         win.closing = True
@@ -386,13 +393,21 @@ class MainFrame(wx.Frame):
         (the tab may be leaving inside its own event handler). A new window stays open until
         it has had a tab."""
         for win in self.floating_windows():
+            if not win.IsShown():
+                continue  # hidden (a parked project's): never closed from here
             if win.notebook.GetPageCount():
                 win.had_tabs = True
             elif win.had_tabs:
                 post_alive(self.app.dispatcher, win, self._close_if_empty, win)
 
     def _close_if_empty(self, win: FloatingWindow) -> None:
-        if not win.closing and not win.notebook.GetPageCount() and not self._closing:
+        if (
+            not win.closing
+            and win.IsShown()
+            and win.area in self.areas.floating()
+            and not win.notebook.GetPageCount()
+            and not self._closing
+        ):
             self.close_floating_window(win)
 
     def keep_preview(self, view: EditorView) -> None:

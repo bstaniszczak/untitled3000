@@ -119,6 +119,8 @@ class FloatingWindow(wx.Frame):
         self._theme: Disposable | None = frame.ext.on_theme(self.apply_theme)
         self.apply_theme(frame.app.theme)
         self.Bind(wx.EVT_CLOSE, self._on_close)
+        self.Bind(wx.EVT_SHOW, self._on_show)
+        self.Bind(wx.EVT_ACTIVATE, self._on_activate)
         if wx.Platform == "__WXMAC__":
             # the main window's menu bar is shown while this window is active: its items
             # run the main window's commands (in the context of the active area: this one)
@@ -167,6 +169,18 @@ class FloatingWindow(wx.Frame):
             title = window_title(frame.project_root)
         if self.GetTitle() != title:
             self.SetTitle(title)
+
+    def _on_show(self, evt: wx.ShowEvent) -> None:
+        """Shown again (a parked project resumed): what changed while it was hidden."""
+        evt.Skip()
+        if evt.IsShown() and not self.closing and self.frame:
+            self.seed_status()
+            self.update_title()
+
+    def _on_activate(self, evt: wx.ActivateEvent) -> None:
+        evt.Skip()  # the main window's handler (add_area) runs too
+        if evt.GetActive() and not self.closing and self.frame:
+            self.update_title()
 
     # -- closing --------------------------------------------------------------------------
     def _on_close(self, evt: wx.CloseEvent) -> None:

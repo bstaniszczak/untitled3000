@@ -110,8 +110,9 @@ Contract with the session step (F5), on `MainFrame`:
 
 - `create_floating_window(*, rect=None, window_id=None) -> FloatingWindow`: creates it,
   registers the area, seeds the status bar, shows it (`floating_window.present`; the GUI
-  tests replace it with their quiet `show`) and makes it the active area. `rect` = screen
-  pixels, kept reachable by `core.screen.fit_on_screen` over the displays' client areas
+  tests replace it with their quiet `show`) and makes it the active area. `rect` = a
+  `wx.Rect` or `(x, y, w, h)` in screen pixels, used as given when its title bar is
+  reachable, else kept reachable by `core.screen.fit_on_screen` over the displays' client areas
   (`floating_window.place`); default: cascaded from the active window (`default_rect`).
   Ids: the next one by default, never reused within a run; an explicit id must be free
   (`ValueError`); beyond `core.windows.MAX_WINDOWS` (16) floating windows `RuntimeError`
@@ -120,13 +121,18 @@ Contract with the session step (F5), on `MainFrame`:
   main window's active group in display order (the window's current tab selected there),
   no questions; with False the tabs are closed silently (`_teardown_view` +
   `SetSavePoint`: `BufferClosed` is emitted) for a caller that kept them (a parked project).
-  Then the find panel is handed back, the area removed, the frame destroyed. The close
+  Then the find panel is handed back, the area removed (an area that is no longer
+  registered, e.g. a parked project's window, is fine), the frame destroyed. The close
   button (`EVT_CLOSE`) calls it with True. While the main window closes, the floating
   frames go down with it (no moves).
 - `floating_windows()`: the open ones, oldest first.
 - A floating window **closes by itself** one dispatcher turn after its last tab left, but
   only once it has had a tab (`had_tabs`): a window created empty for a session restore is
-  not closed under the caller. The check runs on every page change (`_on_page_changed`).
+  not closed under the caller. The check runs on every page change (`_on_page_changed`)
+  and skips hidden windows and windows whose area is not registered (parked).
+- Shown again (`EVT_SHOW`, a resumed project) or activated, a floating window re-seeds its
+  status bar's LSP / git / review fields and refreshes its title: neither is written while
+  its area is not registered.
 
 macOS: the frame has no menu bar; `ui/menus.py` makes the main menu bar the common one
 (`wx.MenuBar.MacSetCommonMenuBar`) and the floating frame binds `EVT_MENU` /

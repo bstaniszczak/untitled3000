@@ -360,3 +360,45 @@ def test_the_find_panel_opens_in_the_window_the_user_works_in(u3k: Any) -> None:
     assert panel and panel.GetParent() is u3k.center and not panel.IsShown()
     for v in u3k.views():
         v.SetSavePoint()
+
+
+def test_the_session_steps_calls(u3k: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the session step (F5) relies on: a ``wx.Rect`` that is on a display is used as
+    given; a hidden (parked) window is never closed for being empty; a window whose area
+    was removed (parked) can still be taken down; shown again, its title and status bar
+    catch up."""
+    from untitled3000.ui.editor_area import area_of
+
+    placed: list[wx.Rect] = []
+
+    def present(win: Any) -> None:
+        placed.append(win.GetRect())
+        show(win)
+
+    monkeypatch.setattr(fw, "present", present)
+    areas, _primary = fw.displays()
+    x, y = areas[0][0] + 30, areas[0][1] + 40
+    win = u3k.create_floating_window(rect=wx.Rect(x, y, 640, 480))
+    assert placed[0] == wx.Rect(x, y, 640, 480) and area_of(win) is win.area
+    view = u3k.new_file()
+    # park: the area leaves, the frame hides, its last tab goes elsewhere
+    win.Hide()
+    u3k.remove_area(win.area)
+    tab_transfer.transfer(u3k, view.page, u3k.notebook, select=False)
+    pump(lambda: False, timeout=0.1)
+    assert win and not win.notebook.GetPageCount()  # not closed: hidden, not registered
+    u3k.close_floating_window(win, move_tabs_to_main=False)
+    assert pump(lambda: not win)
+    # a parked window with a tab: shown again, title and status fields are current
+    monkeypatch.setattr(u3k.git, "active_changed", lambda: None)
+    other = u3k.create_floating_window()
+    tab = u3k.new_file()
+    other.Hide()
+    u3k.remove_area(other.area)
+    u3k.set_git_status("feature")  # while parked: its bar is not written
+    tab.AddText("x")  # dirty while parked
+    u3k.add_area(other.area)
+    other.ShowWithoutActivating()
+    assert pump(lambda: "●" in other.GetTitle())
+    assert other.area.status.bar.GetStatusText(SB_GIT) == "feature"
+    tab.SetSavePoint()
