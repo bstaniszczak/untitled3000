@@ -1,7 +1,8 @@
 # Document owner: per-buffer state off the view
 
 Status: step F2 of floating editor windows ([floating-windows](floating-windows.md)). The
-owner (`core/document.py`) and the LSP / git hand-over exist; nothing moves a view yet.
+owner (`core/document.py`), every subsystem's `view_moved(old, new)` and `move_view`
+(`ui/editor/move.py`) exist; no command or drag calls `move_view` yet (F4).
 
 ## Why
 
@@ -57,15 +58,16 @@ definitions); **page** = per-tab page state outside the editor widget.
 | `GitDoc` (base, changes, conflicts, blame cache, timers) | `view.git_doc` | buffer | **done**: on the owner; `GitBridge.view_moved` re-binds the MODIFIED handler, re-defines the markers (`reconfigured`); timers resolve `live_view` |
 | git gutter markers, conflict highlights, blame annotation | Scintilla document | buffer | stay |
 | `GitBridge._blame_view` | bridge | view | swapped in `view_moved` (done) |
-| debugger `_ViewHook` (margin / dwell / zoom handlers, icon size) | `view.debug_doc` | view | `debug.detach(old)` + `debug.attach(new)` (detach does not clear markers); breakpoints live in the store by path |
-| forge `ReviewDoc` (threads, anchors, margin keep, handlers) | `ForgeBridge.docs[id(view)]` | view (+ document anchors) | re-key to the new view, re-bind margin / zoom handlers, `decor.define`, reset `margin_keep`, cancel a running mapping (`gen += 1`, `mapping = False`) and `update_view(new)` |
-| forge `PatchTab` (a change request's diff tab) | `ForgeBridge.patches[id(view)]` | buffer | re-key, `tab.view = new` |
-| outline symbols cache | `SymbolSource._cache / _pending / _parsed[id(view)]` | buffer (cache) | key by the owner (or accept one recompute) |
-| Markdown preview key of an untitled tab | `preview.py`: `untitled:{id(view)}` | buffer | `untitled:{buffer.id}` |
-| plugin `View` handle | `WxView._ed` | buffer | hold the owner, resolve `owner.view`, compare by owner: a plugin's handle survives a move |
-| plugin view events (debounced `text_changed`, throttled `caret_moved`) | `ViewEvents._hooks / _due / _caret_*[id(ed)]` | view | unhook old, hook new, carry a pending `text_changed` over |
-| plugin margin marks (`_u3k_plugin_margins`) | attribute on the view | buffer model + view hooks | move the `Marks` object, `hooked = False`, `styles_defined = 0`, `widths = {}`, `track(new)`, repaint; clear the attribute on the old view |
-| plugin annotations (`_u3k_plugin_annotations`) | attribute on the view | buffer | move the object, `reapply(new)`; clear on the old view |
+| debugger `_ViewHook` (margin / dwell / zoom handlers, icon size) | `view.debug_doc` | view | **done**: `DebugBridge.view_moved` = `detach(old)` + `attach(new)` (detach does not clear markers); breakpoints live in the store by path |
+| forge `ReviewDoc` (threads, anchors, margin keep, handlers) | `ForgeBridge.docs[id(view)]` | view (+ document anchors) | **done**: `ForgeBridge.view_moved` re-keys it, re-binds the margin / zoom handlers (they know the doc), `decor.define`, resets `margin_keep`, invalidates a running mapping, `update_view(new)` |
+| forge `PatchTab` (a change request's diff tab) | `ForgeBridge.patches[id(view)]` | buffer | **done**: re-keyed, `tab.view = new` |
+| outline symbols cache | `SymbolSource._cache / _pending / _parsed` | buffer (cache) | **done**: keyed by the owner; results go to `live_view` |
+| Markdown preview key of an untitled tab | `preview.py` | buffer | **done**: `untitled:{buffer.id}` |
+| plugin `View` handle | `WxView._ed` | buffer | **done**: resolves `live_view`, equal / hashed by the owner: a plugin's handle survives a move |
+| plugin view events (debounced `text_changed`, throttled `caret_moved`) | `ViewEvents._hooks / _due / _caret_*[id(ed)]` | view | **done**: `ViewEvents.view_moved` unhooks old, hooks new, carries pending events over |
+| plugin margin marks (`_u3k_plugin_margins`) | attribute on the view | buffer model + view hooks | **done**: `margins.view_moved` moves the `Marks`, `track(new)`, full repaint; the old view's attribute is cleared |
+| plugin annotations (`_u3k_plugin_annotations`) | attribute on the view | buffer | **done**: `decor.view_moved` moves them, `reapply(new)` |
+| plugin highlight indicators | ranges: document; definitions: per view | buffer + view | **done**: `PluginRuntime.view_moved` re-defines them in the new view (it remembers style and colour), swaps `_decorated` / `_carets` |
 | plugin per-tab state | `buffer.plugin_state` | buffer | already on the buffer |
 | selections + main, Ctrl+D / Ctrl+U state (`_sel_state`) | Scintilla view / view | copy | `selections()` / `set_selections`; copy `_sel_state` |
 | scroll (first visible doc line, x offset) | Scintilla view | copy | as `workspace.apply_view_state` |
@@ -74,11 +76,11 @@ definitions); **page** = per-tab page state outside the editor widget.
 | `overrides` (view-local settings) | view | copy | copy before `configure` |
 | `is_preview` (Goto Anything) | view + `MainFrame._preview_view` | copy | copy; swap the frame's reference |
 | `_selection_active`, `_menu_shown_at`, `_dwell_owners` | view | view | fresh |
-| `on_*` callbacks | view | view | wired by the frame (`_add_view` wiring, to be factored out) |
+| `on_*` callbacks | view | view | `MainFrame.wire_view(new)`; cleared on the old view |
 | minimap | one per window, `SetDocPointer` on the active editor | view | follows the active view of its window |
-| conflict bar (label, Reload / Keep / Diff callbacks capturing the view) | `EditorPage` | page | re-show for the new view when `buffer.conflict` |
+| conflict bar (label, Reload / Keep / Diff callbacks capturing the view) | `EditorPage` | page | `DocumentController.show_conflict_bar(new)` when `buffer.conflict` |
 | preview (Markdown / plugin web view), tab toolbars | `EditorPage` | page | `previews.session_state()` → `restore()` on the new page; toolbars `sync()` on configure |
-| lazy tab placeholder (no view yet) | `TabPlaceholder` | page | move the placeholder itself, or realise it first (F4) |
+| lazy tab placeholder (no view yet) | `TabPlaceholder` | page | F4 builds its editor first, then moves it |
 | find panel scope (`_scope_view`, `_searched`) | find panel | view | follows the active view; stale entries compare the view |
 | completion popup, signature tip, LSP hover (`_hover_view`, `_sig`) | LSP features | view | dismissed by `view_detached(old)` |
 
@@ -86,17 +88,21 @@ definitions); **page** = per-tab page state outside the editor widget.
 `ViewEvents`, dispatcher coalescing keys (`("lsp-diag", id(view))`, `("debug-repaint", ...)`,
 `("plugin-margins", ...)`, `("lsp-refilter", ...)`: harmless, a dead view's job is skipped).
 
-## Moving a view (`move_view`, planned)
+## Moving a view (`ui/editor/move.py`)
+
+`move_view(frame, view, target, *, group=None, index=None, select=True)` returns the new view:
 
 1. Capture the old view's per-view state (selections, `_sel_state`, scroll, x offset, closed
    folds, zoom, `overrides`, `is_preview`, `extra_marks`) and the page state (preview session
    state, conflict).
-2. Create the new page in the target `EditorTabs` with `owner=old.owner`; copy `overrides` and the
-   zoom, `configure`, then apply selections / folds / scroll.
+2. Create the new page in the target `EditorTabs` with `owner=old.owner` (built there: never
+   reparented); copy `overrides` and the font zoom, `configure`, then apply folds, Scintilla
+   zoom, selections (+ Ctrl+D / Ctrl+U state), scroll and x offset.
 3. `owner.detach(old)`: the new view records from now on and `live_view` finds it.
-4. Hand the subsystems over: `lsp.view_moved`, `git.view_moved`, debug detach + attach, forge,
-   plugins (view events, margins, annotations); wire the frame callbacks; re-show the conflict
-   bar; restore the preview.
+4. Hand the subsystems over: `lsp.view_moved`, `git.view_moved`, `debug.view_moved`,
+   `forge.view_moved`, `plugins.ui.view_moved`; `frame.wire_view(new)`; the Goto Anything
+   preview reference and the minimap follow; re-show the conflict bar; restore the preview
+   session state on the new page.
 5. Clear the old view's callbacks, give it an empty document of its own
    (`SetDocPointer(CreateDocument())` + `ReleaseDocument`) so it no longer receives the shared
    document's notifications, take its page out of its notebook and destroy it one dispatcher
@@ -104,6 +110,15 @@ definitions); **page** = per-tab page state outside the editor widget.
 
 Never call a subsystem's `detach` on the old view during a move: it would clear document data
 (gutter marks, diagnostics) and, for the LSP, close the document on the servers.
+
+## Tests
+
+Without windows: `tests/core/test_document_owner.py` (owner, recording view, `live_view`),
+`tests/ui/test_lsp_hub_docs.py` (`doc_moved`), `tests/ui/test_plugin_view_events.py`
+(`view_moved`), `tests/ui/test_plugin_view_handle.py` (a plugin's handle follows the
+document). GUI: `tests/ui/test_move_view.py` (shared document and history, edits recorded once,
+the old view lets go, per-view state copied, save after a move, another tab area, plugin
+handle, close).
 
 ## Later: one document in two windows
 
