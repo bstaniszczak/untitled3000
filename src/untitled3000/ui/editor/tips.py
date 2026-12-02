@@ -7,6 +7,8 @@ UTF-8 bytes Scintilla expects.
 
 from __future__ import annotations
 
+import logging
+
 import wx
 import wx.stc as stc
 
@@ -15,6 +17,8 @@ from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.fonts import ui_face
 
 TIP_SIZE = 9
+
+log = logging.getLogger(__name__)
 
 
 def define(ed: stc.StyledTextCtrl, theme: Theme) -> None:
@@ -43,6 +47,7 @@ def show(
     if not text:
         hide(ed)
         return
+    log.debug("tip at %s: %r", pos, text[:300])
     ed.CallTipShow(pos, text)
     if highlight is not None:
         start, end = highlight
@@ -53,6 +58,7 @@ def show(
 
 def hide(ed: stc.StyledTextCtrl) -> None:
     if ed.CallTipActive():
+        log.debug("tip hidden")
         ed.CallTipCancel()
 
 
