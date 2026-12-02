@@ -33,6 +33,7 @@ import dataclasses
 import functools
 import logging
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1836,18 +1837,33 @@ class DebugBridge:
     def _hover_start(self, view: EditorView, pos: int) -> None:
         self._hover_gen += 1
         if not self.stopped or pos < 0 or not self.setting("hover", True):
+            log.debug(
+                "debug hover skipped: stopped=%s pos=%s setting=%s",
+                self.stopped,
+                pos,
+                self.setting("hover", True),
+            )
             return
         if self._manager is None or self.frame_id is None:
+            log.debug("debug hover skipped: no session / frame (frame_id=%s)", self.frame_id)
             return
         expr = self.expression_at(view, pos)
         if expr is None:
+            log.debug("debug hover skipped: no expression at %s", pos)
             return
         text, start = expr
         gen = self._hover_gen
+        asked = time.monotonic()
+        log.debug("debug hover: evaluate %r in frame %s", text, self.frame_id)
 
         def ok(r: EvaluateResult) -> None:
+            ms = (time.monotonic() - asked) * 1000
             if gen != self._hover_gen or not view or not view.IsShownOnScreen():
-                log.debug("debug hover of %r dropped: mouse moved on / view hidden", text)
+                log.debug(
+                    "debug hover of %r dropped after %.0f ms: mouse moved on / view hidden",
+                    text,
+                    ms,
+                )
                 return
             value = r.result if len(r.result) <= HOVER_MAX else r.result[:HOVER_MAX] + "…"
             tip = f"{text} = {value}"
@@ -1855,6 +1871,13 @@ class DebugBridge:
             self._hover = (view, tip)
             tips.define(view, self.app.theme)
             tips.show(view, start, f"{tip}\n\n{lsp_text}" if lsp_text else tip)
+            log.debug(
+                "debug hover of %r shown after %.0f ms (LSP text: %s, tip active: %s)",
+                text,
+                ms,
+                bool(lsp_text),
+                view.CallTipActive(),
+            )
 
         _when_done(
             self.app.dispatcher,
