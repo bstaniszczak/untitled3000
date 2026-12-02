@@ -190,10 +190,12 @@ def test_read_closed_texts_and_freshness(tmp_path: Path) -> None:
     snap = W.read_closed_texts(ts, tmp_path)[ts[0].key]
     assert snap.text == "zażółć\r\nx\r\n" and snap.size == a.stat().st_size
     assert W.closed_unchanged(snap)
-    os.utime(a, ns=(snap.mtime_ns + 5_000_000_000,) * 2)  # a touch is not a change
+    os.utime(
+        a, ns=(snap.mtime_ns + 5_000_000_000, snap.mtime_ns + 5_000_000_000)
+    )  # a touch is not a change
     assert W.closed_unchanged(snap)
     a.write_bytes("zażółć\r\ny\r\n".encode())  # same size, other bytes
-    os.utime(a, ns=(snap.mtime_ns + 9_000_000_000,) * 2)
+    os.utime(a, ns=(snap.mtime_ns + 9_000_000_000, snap.mtime_ns + 9_000_000_000))
     assert not W.closed_unchanged(snap)
     a.unlink()
     assert not W.closed_unchanged(snap)
