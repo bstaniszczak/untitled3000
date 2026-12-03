@@ -138,6 +138,17 @@ def test_setting_off_removes_the_panel(u3k: Any, tmp_path: Path) -> None:
     assert pump(lambda: _panels(view) == [])
 
 
+def test_a_view_flagged_no_sticky_scroll_never_gets_it(u3k: Any, tmp_path: Path) -> None:
+    view = _py(u3k, tmp_path)
+    assert view._sticky is not None
+    view.no_sticky_scroll = True  # what the diff view of a Claude proposal sets
+    view.set_override("editor.sticky_scroll", True)
+    assert view._sticky is None
+    _scroll_to(view, 10)
+    pump(lambda: False, timeout=0.2)
+    assert _panels(view) == []
+
+
 def test_large_file_mode_has_no_sticky_scroll(u3k: Any, tmp_path: Path) -> None:
     view = _py(u3k, tmp_path)
     view.set_override("files.large_file_threshold_mb", 0.00001)

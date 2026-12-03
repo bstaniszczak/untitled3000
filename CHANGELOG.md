@@ -16,7 +16,7 @@ minor versions may still change settings, commands and the plugin API.
   fold levels, so it works for every syntax with folding. New settings `editor.sticky_scroll`
   (default `true`) and `editor.sticky_scroll_max_lines` (default 5, 1-10), overridable per
   syntax; new command `view.toggle_sticky_scroll` (*View: Toggle Sticky Scroll*, View menu).
-  Off in large files.
+  Off in large files and in the diff view of Claude's proposals.
 - **Plugin API 1.6.0: the settings schema and the `settings.write_any` permission**
   (`api.VERSION` `"1.5.0"` -> `"1.6.0"`, additive). `Settings.schema()` lists every setting
   as a `SettingInfo` (`key`, `default`, `type`, `description`, `section`, `scope`,
