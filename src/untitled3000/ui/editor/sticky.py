@@ -287,11 +287,25 @@ class StickyScroll:
             last_child=lambda line: view.GetLastChild(line, -1),
             is_blank=self._is_blank,
             max_lines=self.max_lines,
+            opener=self._opener,
         )
 
     def _is_blank(self, line: int) -> bool:
         view = self.view
         return view.GetLineIndentPosition(line) >= view.GetLineEndPosition(line)
+
+    def _is_closer(self, line: int) -> bool:
+        view = self.view
+        return view.GetCharAt(view.GetLineIndentPosition(line)) in (0x29, 0x5D)  # ")" "]"
+
+    def _opener(self, line: int) -> int:
+        """The line shown for header ``line``: ``def f(`` rather than its ``) -> None:``."""
+        return core.statement_start(
+            line,
+            indent=self.view.GetLineIndentation,
+            is_blank=self._is_blank,
+            is_closer=self._is_closer,
+        )
 
     def _text(self, line: int) -> bytes:
         view = self.view
@@ -319,6 +333,7 @@ class StickyScroll:
             last_child=lambda h: view.GetLastChild(h, -1),
             is_blank=self._is_blank,
             limit=self.max_lines,
+            opener=self._opener,
         )
         self._busy = True
         try:

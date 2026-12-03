@@ -95,7 +95,8 @@ editor's colours, so you always see where you are. Click a pinned line to jump t
 caret goes there and it is scrolled to the top); the mouse wheel over the pinned lines
 scrolls the editor as usual. When the end of a scope reaches the pinned lines, its header
 leaves them. Moving the caret to the top of the view (Page Up, Find Next, Go to Line) never
-leaves it hidden behind them.
+leaves it hidden behind them. A header written over several lines (a long `def f(` ...
+`) -> None:`) is shown by its first line.
 
 - It works for every syntax that has folding (the fold margin shows blocks); plain text and
   other syntaxes without folding show nothing. It is off in large files

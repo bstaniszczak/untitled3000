@@ -274,3 +274,82 @@ def test_clip_utf8_never_cuts_a_character() -> None:
         clipped.decode("utf-8")  # always valid
         assert len(clipped) <= limit
     assert clip_utf8(b"\x80\x80\x80", 1) == b""
+
+
+SPLIT = """\
+class A:
+    def f(
+        self,
+        a,
+    ) -> None:
+        x = 1
+        if (
+            x
+            and a
+        ):
+            y = [
+                1,
+            ]
+            z = 2
+        w = 3
+    def g(self):
+        pass
+""".splitlines()
+# 0 class A, 1 def f(, 2 self, 3 a, 4 ) -> None:, 5 x, 6 if (, 7 x, 8 and a, 9 ):, 10 y = [,
+# 11 1, 12 ], 13 z, 14 w, 15 def g, 16 pass
+
+
+def _split_enclosing(line: int) -> list[int]:
+    folds = Folds(SPLIT)
+
+    def closer(n: int) -> bool:
+        return SPLIT[n].lstrip()[:1] in (")", "]")
+
+    def opener(n: int) -> int:
+        return ss.statement_start(n, indent=folds.indent, is_blank=folds.blank, is_closer=closer)
+
+    return ss.enclosing_headers(
+        line,
+        fold_parent=folds.fold_parent,
+        last_child=folds.last_child,
+        is_blank=folds.blank,
+        limit=5,
+        opener=opener,
+    )
+
+
+def test_a_header_split_over_lines_shows_its_first_line() -> None:
+    # the body's fold block starts at ") -> None:"; the line to pin is "def f("
+    assert _split_enclosing(5) == [0, 1]
+    assert _split_enclosing(13) == [0, 1, 6]  # class, def f(, if (
+    assert _split_enclosing(14) == [0, 1]
+    assert _split_enclosing(2) == [0, 1]  # inside the argument list: no duplicate
+    assert _split_enclosing(16) == [0, 15]
+    # the closing line itself is still inside its statement (no gap while scrolling past)
+    assert _split_enclosing(4) == [0, 1]
+    assert _split_enclosing(9) == [0, 1, 6]
+
+
+def test_statement_start_leaves_other_lines_alone() -> None:
+    folds = Folds(SPLIT)
+
+    def closer(n: int) -> bool:
+        return SPLIT[n].lstrip()[:1] in (")", "]")
+
+    def start(n: int) -> int:
+        return ss.statement_start(n, indent=folds.indent, is_blank=folds.blank, is_closer=closer)
+
+    assert start(1) == 1 and start(6) == 6 and start(15) == 15
+    assert start(4) == 1 and start(9) == 6 and start(12) == 10
+    # a closing line with nothing to open it at its indentation stays
+    lone = ["x = (", "    1", "  )", "    y"]
+    lone_folds = Folds(lone)
+    assert (
+        ss.statement_start(
+            2,
+            indent=lone_folds.indent,
+            is_blank=lone_folds.blank,
+            is_closer=lambda n: lone[n].lstrip()[:1] == ")",
+        )
+        == 2
+    )

@@ -243,3 +243,19 @@ def test_the_view_does_not_draw_over_its_siblings(u3k: Any, tmp_path: Path) -> N
 
     view = _py(u3k, tmp_path)
     assert winclip.style(int(view.GetHandle())) & winclip.WS_CLIPSIBLINGS
+
+
+def test_a_split_signature_pins_its_first_line(u3k: Any, tmp_path: Path) -> None:
+    # 0 class A / 1 def f( / 2 self, / 3 ) -> None: / 4..43 body / 44 y = 1
+    text = (
+        "class A:\n    def f(\n        self,\n    ) -> None:\n"
+        + "".join(f"        v{i} = {i}\n" for i in range(40))
+        + "y = 1\n"
+    )
+    p = tmp_path / "split.py"
+    p.write_bytes(text.encode("utf-8"))
+    view = _open(u3k, p)
+    _scroll_to(view, 10)
+    assert pump(lambda: view._sticky.lines == [0, 1])  # "def f(", not ") -> None:"
+    _scroll_to(view, 3)  # the closing line under the panel: still inside the def
+    assert pump(lambda: view._sticky.lines == [0, 1])

@@ -108,7 +108,11 @@ the file is large, so then nothing exists and `_on_update_ui` does one attribute
   its own height. Push-out: a scope's header stays while the last line of its block is still
   visible under the panel and goes when it scrolls under it (no animation; recomputed per
   scroll step). A header counts only if `GetLastChild` shows its block really reaches the
-  line; blank headers are skipped; more than `max_lines` keeps the innermost.
+  line; blank headers are skipped; more than `max_lines` keeps the innermost. A header
+  split over lines (`def f(` / arguments / `) -> None:`) has its fold block start at the
+  closing line: `statement_start` maps a header that begins with `)` or `]` to the nearest
+  line above with the same indentation, so the first line of the statement is the one shown
+  (and it stays while the closing line itself is the line under the panel).
 - **Source** = Scintilla fold levels (`GetFoldParent` / `GetLastChild`), so any lexer with
   folding works and one without shows nothing. The top line is
   `DocLineFromVisible(GetFirstVisibleLine())` (wrapped and folded lines handled by Scintilla).
@@ -117,7 +121,9 @@ the file is large, so then nothing exists and `_on_update_ui` does one attribute
   `_pinned` first `Colourise`s up to the rows under the panel when `GetEndStyled()` is behind
   (the work the paint does next anyway). `GetLastChild` styles forward by itself.
 - **Panel** (`StickyPanel`): a *sibling* of the view in its parent, raised over it (not a
-  child: Scintilla's Direct2D painting draws over its own child windows). Created lazily with
+  child: Scintilla's Direct2D painting draws over its own child windows). The view must not
+  draw over it either: `platform.clip_siblings` sets `WS_CLIPSIBLINGS` on the view's native
+  window (`wx.CLIP_SIBLINGS` does not reach a Scintilla control). Created lazily with
   the first header, hidden when none. Buffered paint with the editor's fonts (`StyleGet*` per
   style + zoom), the style bytes of each header line (`GetStyledText`), the margins' widths
   (line numbers aligned with the gutter), tab stops and `GetXOffset`; the bottom border is

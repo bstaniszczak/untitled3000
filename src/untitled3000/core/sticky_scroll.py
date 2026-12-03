@@ -35,6 +35,40 @@ def clamp_max_lines(value: object) -> int:
     return max(MIN_MAX_LINES, min(MAX_MAX_LINES, int(value)))
 
 
+# a statement is searched for at most this many lines above its closing line
+MAX_STATEMENT_LINES = 200
+
+
+def statement_start(
+    line: int,
+    *,
+    indent: Callable[[int], int],
+    is_blank: Callable[[int], bool],
+    is_closer: Callable[[int], bool],
+) -> int:
+    """The line where the statement that ``line`` closes begins; ``line`` itself otherwise.
+
+    A header split over lines, as ``def f(`` / arguments / ``) -> None:``, makes the fold
+    block of the body start at the *closing* line (``is_closer``: its text begins with ``)``
+    or ``]``). The line to show is the one that opens the statement: the nearest line above
+    with the same indentation (``indent``) that is not a closing line itself, with only
+    deeper or blank lines in between."""
+    if not is_closer(line):
+        return line
+    want = indent(line)
+    for n in range(line - 1, max(-1, line - 1 - MAX_STATEMENT_LINES), -1):
+        if is_blank(n):
+            continue
+        have = indent(n)
+        if have > want:
+            continue
+        if have < want:
+            break
+        if not is_closer(n):
+            return n
+    return line
+
+
 def enclosing_headers(
     line: int,
     *,
@@ -42,16 +76,25 @@ def enclosing_headers(
     last_child: Callable[[int], int],
     is_blank: Callable[[int], bool],
     limit: int,
+    opener: Callable[[int], int] | None = None,
 ) -> list[int]:
     """Header lines of the scopes that contain ``line`` (above it), outermost first, at most
     ``limit`` of them (the innermost ones). A header counts only when its fold block really
-    reaches ``line`` (``last_child``); blank headers are skipped."""
+    reaches ``line`` (``last_child``); blank headers are skipped. ``opener`` maps a header to
+    the line shown for it (:func:`statement_start`)."""
     found: list[int] = []
+    if opener is not None and limit > 0:
+        # ``line`` closes a split header itself: the statement's first line is above it
+        start = opener(line)
+        if start != line:
+            found.append(start)
     seen = line
     parent = fold_parent(line)
     while parent >= 0 and parent < seen and len(found) < limit:
         if last_child(parent) >= line and not is_blank(parent):
-            found.append(parent)
+            shown = opener(parent) if opener is not None else parent
+            if shown not in found:
+                found.append(shown)
         seen = parent
         parent = fold_parent(parent)
     found.reverse()
@@ -65,6 +108,7 @@ def pinned_headers(
     last_child: Callable[[int], int],
     is_blank: Callable[[int], bool],
     max_lines: int,
+    opener: Callable[[int], int] | None = None,
 ) -> list[int]:
     """The header lines to pin (outermost first, at most ``max_lines``).
 
@@ -82,6 +126,7 @@ def pinned_headers(
             last_child=last_child,
             is_blank=is_blank,
             limit=limit,
+            opener=opener,
         )
 
     previous: list[int] = []
