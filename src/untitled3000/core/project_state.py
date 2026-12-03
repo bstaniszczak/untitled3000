@@ -514,6 +514,20 @@ def rebase(session: Session, old_root: str | os.PathLike[str], new_root: Path) -
     return n
 
 
+def safe_wsl_path(path: str, root: str) -> bool:
+    r"""``path`` may be used for a project inside WSL (``root`` is
+    ``\\wsl.localhost\<distro>\...``; Windows only): only the canonical spelling
+    ``\\wsl.localhost\<distro>\...`` (what ``normalize_path`` writes) is accepted —
+    ``\\wsl$\``, ``\\?\UNC\...``, ``//``, ``..`` or any other UNC / device form is refused —
+    and it must be in the root's distribution, below the root's Linux path, every part a
+    name Windows can open (:func:`~untitled3000.core.paths.safe_parts`). Shared by the tabs
+    of a foreign session and the entries of a foreign local history."""
+    if not is_wsl_path(path) or str(normalize_path(path)) != path:
+        return False
+    rel = rel_under(path, root)
+    return rel is not None and safe_parts(rel, windows=True) is not None
+
+
 def safe_tab_path(path: Path, root: Path) -> bool:
     r"""A tab path a foreign session may open: inside ``root`` (lexically), no UNC / device
     spelling (``\\server\share``, ``\\?\``, ``\\.\``: opening it would connect to a server
@@ -521,6 +535,8 @@ def safe_tab_path(path: Path, root: Path) -> bool:
     root a name Windows stores as a file (no ``CON``, ``NUL``, ``COM1``, ``a.py:stream`` …: an
     asynchronous read of a device can hang a worker)."""
     s = str(path)
+    if IS_WINDOWS and is_wsl_path(root):
+        return safe_wsl_path(s, str(root))
     if s.startswith(("\\\\", "//")) or not is_inside(path, root):
         return False
     rel = rel_under(s, str(root), windows=True if IS_WINDOWS else None)

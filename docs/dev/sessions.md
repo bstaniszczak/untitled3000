@@ -131,7 +131,7 @@ state as stored) — never over an existing session, so hot-exit buffers are not
   | `version`, `project_root` | used | used | version check; `project_root` only rebases paths below it (`safe_parts`) |
   | `saved_at`, `signature` | ignored | ignored | a foreign copy never wins a comparison; never verified as own |
   | `buffers_key` | dropped | dropped | could reach another project's unsaved text (own copies only) |
-  | tab `path` inside the project | kept | kept | after rebasing; must be `safe_tab_path` |
+  | tab `path` inside the project | kept | kept | after rebasing; must be `safe_tab_path`; in a project inside WSL (Windows) only the canonical `\\wsl.localhost\<distro>\...` spelling below the root, same distribution (`safe_wsl_path`, shared with the local history) |
   | tab `path` outside / UNC (`\\host`, `\\?\`, `\\.\`) / device part (`CON`, `COM1`, `a.py:x`, Windows) | dropped (unsaved text → `recovered-<id>`) | dropped (same) | credentials sent to a server; a device read can hang a worker |
   | tab `untitled_id`, `buffer_id`, `dirty` | kept | kept | text comes only from the user's own `<key>/buffers/` (random ids) |
   | tab `display_name` | file tabs: the file name | kept | the title shown before the tab is built could disguise the file |
