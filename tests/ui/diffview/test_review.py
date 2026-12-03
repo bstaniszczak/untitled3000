@@ -701,7 +701,7 @@ def test_gitlab_threads_positions_and_review(gl: tuple[FakeForgeCli, Scenario, H
     assert init["caps"]["commentOutsideHunks"] is True
     assert [t["id"] for t in init["threads"]] == ["D1"]
     assert [t["id"] for t in init["orphans"]] == ["D2"]  # another version, commit missing
-    assert init["review"]["verdicts"] == ["comment", "approve"]  # no request changes via API
+    assert init["review"]["verdicts"] == ["comment", "approve", "request_changes"]
     assert init["viewed"] == {"value": "unviewed", "local": True}
     # a context line outside the hunks: both numbers
     rows = init["doc"]["rows"]
@@ -730,8 +730,11 @@ def test_gitlab_threads_positions_and_review(gl: tuple[FakeForgeCli, Scenario, H
     assert res["ok"], res
     assert fake.calls(f"POST {MR}/1/draft_notes/bulk_publish")
     assert fake.calls(f"POST {MR}/1/approve")[0]["body"] == {"sha": s.head}
+    # request changes: the comments are published, the verdict goes through GraphQL
+    fake.graphql("ForgeRequestChanges", {"mergeRequestRequestChanges": {"errors": []}})
     res = h.request({"op": "review", "action": "submit", "verdict": "request_changes", "body": "x"})
-    assert not res["ok"]
+    assert res["ok"], res
+    assert fake.calls("graphql ForgeRequestChanges")[0]["vars"]["iid"] == "1"
     assert "Revoke My Approval" in [label for label, _ in h.review.menu_items(None)]
 
 

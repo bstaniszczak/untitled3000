@@ -656,9 +656,11 @@ means the real CLI on PATH.
 
 ## Gaps / later
 
-- GitLab "request changes" is not available through the REST API (a warning; the review is
-  published as comments). GitLab reviewer states (reviewed / requested changes) are read
-  only by the review inbox, not shown in the pane.
+- GitLab "request changes" has no REST call: `submit_review` publishes the draft notes,
+  then runs the GraphQL mutation `mergeRequestRequestChanges` (GitLab 16.9+). A refusal or
+  a server without the mutation is a warning; the comments are published either way. GitLab
+  reviewer states (reviewed / requested changes) are read only by the review inbox, not
+  shown in the pane.
 - GitHub "un-approve" does not exist (dismissing needs admin rights).
 - File-level comments (GitHub `subjectType: FILE`, GitLab image notes) are read (`line=None`)
   but cannot be created.
