@@ -42,9 +42,8 @@ import functools
 import logging
 import threading
 import time
-from collections import OrderedDict, deque
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -59,7 +58,7 @@ from untitled3000.services.lsp import convert
 from untitled3000.services.lsp import types as T
 from untitled3000.services.lsp.client import LanguageClient, ServerNotRunning
 from untitled3000.services.lsp.convert import PositionMapper, UriCollector
-from untitled3000.services.lsp.documents import Change, DocumentMirror
+from untitled3000.services.lsp.documents import DocumentMirror
 from untitled3000.services.lsp.events import (
     ApplyEditRequest,
     DiagnosticsEvent,
@@ -83,6 +82,7 @@ from untitled3000.services.lsp.servers import (
     resolve_command,
     wire_language_id,
 )
+from untitled3000.services.lsp.state import Doc, Origin, Server
 from untitled3000.services.lsp.uris import path_to_uri, uri_key, uri_to_path
 
 log = logging.getLogger(__name__)
@@ -96,53 +96,6 @@ _SOFT_ERRORS = (T.LSPErrorCodes.RequestCancelled, T.LSPErrorCodes.ContentModifie
 
 type Sink = Callable[[LspEvent], None]
 type Triggers = tuple[frozenset[str], frozenset[str]]  # (completion, signature help)
-
-
-@dataclass(eq=False)
-class _Doc:
-    uri: str
-    key: str
-    language_id: str
-    mirror: DocumentMirror
-    version: int = 1
-    pending: list[Change] = field(default_factory=list)
-    flush_handle: asyncio.TimerHandle | None = None
-    desynced: bool = False
-    stamp: int | None = None  # the UI's stamp of the text in the mirror (see change())
-    synced_stamp: int | None = None  # … of the text last sent to the servers
-
-
-@dataclass(eq=False)
-class _Server:
-    spec: ServerSpec
-    client: LanguageClient | None = None
-    state: ServerState = "stopped"
-    crashes: deque[float] = field(default_factory=deque)
-    restart_handle: asyncio.TimerHandle | None = None
-    gave_up: bool = False
-    opened: set[str] = field(default_factory=set)  # doc keys opened on the current client
-    raw_diagnostics: dict[str, list[T.Diagnostic]] = field(default_factory=dict)
-    # id(converted diagnostic) → server original, per doc key (code action context)
-    diag_origin: dict[str, dict[int, tuple[T.Diagnostic, T.Diagnostic]]] = field(
-        default_factory=dict
-    )
-    diag_seq: dict[str, int] = field(default_factory=dict)
-
-    @property
-    def name(self) -> str:
-        return self.spec.name
-
-    def ready_client(self) -> LanguageClient | None:
-        c = self.client
-        return c if c is not None and c.running else None
-
-
-@dataclass(frozen=True, slots=True)
-class _Origin:
-    server: str
-    client: LanguageClient
-    uri: str
-    raw: Any
 
 
 def missing_message(name: str, exe: str) -> str:
@@ -181,9 +134,9 @@ class LspManager:
         self._debounce = change_debounce
         self._timeout = request_timeout
         self._search_path = search_path
-        self._servers: dict[str, _Server] = {s.name: _Server(s) for s in specs}
-        self._docs: dict[str, _Doc] = {}
-        self._origins: OrderedDict[int, tuple[Any, _Origin]] = OrderedDict()
+        self._servers: dict[str, Server] = {s.name: Server(s) for s in specs}
+        self._docs: dict[str, Doc] = {}
+        self._origins: OrderedDict[int, tuple[Any, Origin]] = OrderedDict()
         self._closed = False
         self._tasks: set[asyncio.Task[Any]] = set()
         # Snapshots readable from any thread (replaced, never mutated).
@@ -453,7 +406,7 @@ class LspManager:
         except Exception:
             log.exception("LSP event sink failed for %r", type(ev).__name__)
 
-    def _set_state(self, srv: _Server, state: ServerState, message: str = "", **kw: Any) -> None:
+    def _set_state(self, srv: Server, state: ServerState, message: str = "", **kw: Any) -> None:
         srv.state = state
         if self._servers.get(srv.name) is srv:
             self._states = {**self._states, srv.name: state}
@@ -475,18 +428,18 @@ class LspManager:
                     b.update(sig)
         self._triggers = {k: (frozenset(a), frozenset(b)) for k, (a, b) in out.items()}
 
-    def _server_of(self, client: LanguageClient) -> _Server | None:
+    def _server_of(self, client: LanguageClient) -> Server | None:
         srv = self._servers.get(client.name)
         return srv if srv is not None and srv.client is client else None
 
-    def _doc(self, uri: str) -> _Doc | None:
+    def _doc(self, uri: str) -> Doc | None:
         return self._docs.get(uri_key(uri))
 
-    def _servers_for(self, language_id: str) -> list[_Server]:
+    def _servers_for(self, language_id: str) -> list[Server]:
         return [s for s in self._servers.values() if s.spec.handles(language_id)]
 
     # == server lifecycle ===================================================================
-    def _ensure_started(self, srv: _Server) -> None:
+    def _ensure_started(self, srv: Server) -> None:
         if (
             self._closed
             or srv.client is not None
@@ -512,7 +465,7 @@ class LspManager:
         self._set_state(srv, "starting", " ".join(argv))
         self._spawn(self._start(srv, client))
 
-    async def _start(self, srv: _Server, client: LanguageClient) -> None:
+    async def _start(self, srv: Server, client: LanguageClient) -> None:
         t0 = time.perf_counter()
         try:
             await client.start()
@@ -553,7 +506,7 @@ class LspManager:
         if srv is not None:
             self._handle_crash(srv, message)
 
-    def _handle_crash(self, srv: _Server, message: str) -> None:
+    def _handle_crash(self, srv: Server, message: str) -> None:
         srv.client = None
         srv.opened = set()
         self._clear_diagnostics(srv)
@@ -576,12 +529,12 @@ class LspManager:
         srv.restart_handle = self._loop.call_later(delay, self._restart, srv)
         self._set_state(srv, "crashed", message, will_restart=True)
 
-    def _restart(self, srv: _Server) -> None:
+    def _restart(self, srv: Server) -> None:
         srv.restart_handle = None
         if any(srv.spec.handles(d.language_id) for d in self._docs.values()):
             self._ensure_started(srv)
 
-    def _clear_diagnostics(self, srv: _Server) -> None:
+    def _clear_diagnostics(self, srv: Server) -> None:
         for key in list(srv.raw_diagnostics):
             doc = self._docs.get(key)
             uri = doc.uri if doc is not None else key
@@ -590,7 +543,7 @@ class LspManager:
         srv.raw_diagnostics.clear()
         srv.diag_origin.clear()
 
-    async def _stop_server(self, srv: _Server) -> None:
+    async def _stop_server(self, srv: Server) -> None:
         if srv.restart_handle is not None:
             srv.restart_handle.cancel()
             srv.restart_handle = None
@@ -676,11 +629,11 @@ class LspManager:
                 srv = self._servers.pop(name)
                 self._clear_diagnostics(srv)  # else its problems stay in the UI for good
                 self._spawn(self._stop_server(srv))
-        servers: dict[str, _Server] = {}
+        servers: dict[str, Server] = {}
         for spec in specs:
             srv = self._servers.get(spec.name)
             if srv is None:
-                srv = _Server(spec)
+                srv = Server(spec)
             elif not srv.spec.same_process(spec):
                 if srv.restart_handle is not None:
                     srv.restart_handle.cancel()
@@ -716,7 +669,7 @@ class LspManager:
                 self._resync(uri, text, stamp)
                 return
             self._close(uri)
-        doc = _Doc(uri, key, language_id, DocumentMirror(text), stamp=stamp, synced_stamp=stamp)
+        doc = Doc(uri, key, language_id, DocumentMirror(text), stamp=stamp, synced_stamp=stamp)
         self._docs[key] = doc
         for srv in self._servers_for(language_id):
             c = srv.ready_client()
@@ -725,7 +678,7 @@ class LspManager:
             else:
                 self._ensure_started(srv)
 
-    def _open_on(self, srv: _Server, client: LanguageClient, doc: _Doc) -> None:
+    def _open_on(self, srv: Server, client: LanguageClient, doc: Doc) -> None:
         self._flush(doc)  # other servers must not miss edits made before this point
         if not caps_mod.wants_open_close(client.capabilities):
             return
@@ -768,15 +721,15 @@ class LspManager:
             doc.flush_handle.cancel()
         doc.flush_handle = self._loop.call_later(self._debounce, self._flush, doc)
 
-    def _opened_clients(self, doc: _Doc) -> list[tuple[_Server, LanguageClient]]:
-        out: list[tuple[_Server, LanguageClient]] = []
+    def _opened_clients(self, doc: Doc) -> list[tuple[Server, LanguageClient]]:
+        out: list[tuple[Server, LanguageClient]] = []
         for srv in self._servers.values():
             c = srv.ready_client()
             if c is not None and doc.key in srv.opened:
                 out.append((srv, c))
         return out
 
-    def _flush(self, doc: _Doc) -> None:
+    def _flush(self, doc: Doc) -> None:
         if doc.flush_handle is not None:
             doc.flush_handle.cancel()
             doc.flush_handle = None
@@ -805,7 +758,7 @@ class LspManager:
 
     @staticmethod
     def _send_change(
-        c: LanguageClient, doc: _Doc, content: list[T.TextDocumentContentChangeEvent]
+        c: LanguageClient, doc: Doc, content: list[T.TextDocumentContentChangeEvent]
     ) -> None:
         params: T.DidChangeTextDocumentParams = {
             "textDocument": {"uri": doc.uri, "version": doc.version},
@@ -939,7 +892,7 @@ class LspManager:
         elif method not in ("telemetry/event", "$/logTrace"):
             log.debug("LSP %s: ignored notification %s", srv.name, method)
 
-    def _on_progress(self, srv: _Server, params: T.ProgressParams) -> None:
+    def _on_progress(self, srv: Server, params: T.ProgressParams) -> None:
         value = params.get("value")
         if not isinstance(value, dict) or value.get("kind") not in ("begin", "report", "end"):
             return
@@ -957,7 +910,7 @@ class LspManager:
         )
 
     def _on_diagnostics(
-        self, srv: _Server, client: LanguageClient, params: T.PublishDiagnosticsParams
+        self, srv: Server, client: LanguageClient, params: T.PublishDiagnosticsParams
     ) -> None:
         if not client.supports("diagnostics"):
             return
@@ -1002,7 +955,7 @@ class LspManager:
         raise ResponseError(ErrorCode.METHOD_NOT_FOUND, f"unsupported request: {method}")
 
     async def _apply_edit(
-        self, srv: _Server, client: LanguageClient, params: T.ApplyWorkspaceEditParams
+        self, srv: Server, client: LanguageClient, params: T.ApplyWorkspaceEditParams
     ) -> T.ApplyWorkspaceEditResult:
         raw = params.get("edit") or {}
         stale = self._stale(raw)
@@ -1108,7 +1061,7 @@ class LspManager:
         return path_to_uri(path) if path is not None and path.is_absolute() else uri
 
     # == request routing ====================================================================
-    async def _capable(self, uri: str | None, feature: str) -> list[tuple[_Server, LanguageClient]]:
+    async def _capable(self, uri: str | None, feature: str) -> list[tuple[Server, LanguageClient]]:
         """Servers for ``uri``'s language (all servers for workspace requests) that are ready
         and offer ``feature``; waits for servers that are still starting. Flushes pending
         changes (of ``uri``, or of all documents) last."""
@@ -1134,15 +1087,15 @@ class LspManager:
         except TimeoutError:
             return False
 
-    def _flush_for(self, doc: _Doc | None) -> None:
+    def _flush_for(self, doc: Doc | None) -> None:
         """Before a request: flush ``doc``, or every document for workspace requests."""
         for d in [doc] if doc is not None else list(self._docs.values()):
             self._flush(d)
 
     async def _first[R, D](
         self,
-        servers: list[tuple[_Server, LanguageClient]],
-        ask: Callable[[_Server, LanguageClient], Awaitable[R | None]],
+        servers: list[tuple[Server, LanguageClient]],
+        ask: Callable[[Server, LanguageClient], Awaitable[R | None]],
         is_empty: Callable[[R], bool],
         default: D,
     ) -> R | D:
@@ -1179,8 +1132,8 @@ class LspManager:
 
     async def _gather[R](
         self,
-        servers: list[tuple[_Server, LanguageClient]],
-        ask: Callable[[_Server, LanguageClient], Awaitable[list[R]]],
+        servers: list[tuple[Server, LanguageClient]],
+        ask: Callable[[Server, LanguageClient], Awaitable[list[R]]],
     ) -> list[R]:
         """Ask all ``servers`` at once and concatenate their answers in configured order."""
         results = await asyncio.gather(*(ask(s, c) for s, c in servers), return_exceptions=True)
@@ -1195,12 +1148,12 @@ class LspManager:
             out.extend(res)
         return out
 
-    def _remember(self, converted: Any, origin: _Origin) -> None:
+    def _remember(self, converted: Any, origin: Origin) -> None:
         self._origins[id(converted)] = (converted, origin)
         while len(self._origins) > ORIGINS_LIMIT:
             self._origins.popitem(last=False)
 
-    def _origin(self, obj: Any) -> _Origin | None:
+    def _origin(self, obj: Any) -> Origin | None:
         hit = self._origins.get(id(obj))
         if hit is None or hit[0] is not obj:
             return None
@@ -1213,7 +1166,7 @@ class LspManager:
     async def _completion(
         self, uri: str, pos: T.Position, context: T.CompletionContext | None
     ) -> T.CompletionList | None:
-        async def ask(srv: _Server, c: LanguageClient) -> T.CompletionList | None:
+        async def ask(srv: Server, c: LanguageClient) -> T.CompletionList | None:
             params = cast(T.CompletionParams, self._tdp(c, uri, pos))
             if context is not None:
                 params["context"] = context
@@ -1223,7 +1176,7 @@ class LspManager:
                 return None
             out = await self._to_utf8(c, lambda m: convert.completion_list(m, uri, lst))
             for conv, orig in zip(out["items"], lst["items"], strict=True):
-                self._remember(conv, _Origin(srv.name, c, uri, orig))
+                self._remember(conv, Origin(srv.name, c, uri, orig))
             return out
 
         servers = await self._capable(uri, "completion")
@@ -1243,11 +1196,11 @@ class LspManager:
             return item
         resolved = cast(T.CompletionItem, raw)
         out = await self._to_utf8(c, lambda m: convert.completion_item(m, origin.uri, resolved))
-        self._remember(out, _Origin(origin.server, c, origin.uri, resolved))
+        self._remember(out, Origin(origin.server, c, origin.uri, resolved))
         return out
 
     async def _hover(self, uri: str, pos: T.Position) -> T.Hover | None:
-        async def ask(srv: _Server, c: LanguageClient) -> T.Hover | None:
+        async def ask(srv: Server, c: LanguageClient) -> T.Hover | None:
             raw = await c.request(
                 "textDocument/hover", self._tdp(c, uri, pos), timeout=self._timeout
             )
@@ -1262,7 +1215,7 @@ class LspManager:
     async def _signature_help(
         self, uri: str, pos: T.Position, context: T.SignatureHelpContext | None
     ) -> T.SignatureHelp | None:
-        async def ask(srv: _Server, c: LanguageClient) -> T.SignatureHelp | None:
+        async def ask(srv: Server, c: LanguageClient) -> T.SignatureHelp | None:
             params = cast(T.SignatureHelpParams, self._tdp(c, uri, pos))
             if context is not None:
                 params["context"] = context
@@ -1287,7 +1240,7 @@ class LspManager:
         pos: T.Position,
         extra: dict[str, Any] | None = None,
     ) -> list[T.Location]:
-        async def ask(srv: _Server, c: LanguageClient) -> list[T.Location]:
+        async def ask(srv: Server, c: LanguageClient) -> list[T.Location]:
             params: dict[str, Any] = {**self._tdp(c, uri, pos), **(extra or {})}
             raw = await c.request(method, params, timeout=self._timeout)
             return await self._to_utf8(c, lambda m: convert.locations(m, raw))
@@ -1296,7 +1249,7 @@ class LspManager:
         return await self._first(servers, ask, lambda r: not r, [])
 
     async def _prepare_rename(self, uri: str, pos: T.Position) -> T.PrepareRenameResult | None:
-        async def ask(srv: _Server, c: LanguageClient) -> T.PrepareRenameResult | None:
+        async def ask(srv: Server, c: LanguageClient) -> T.PrepareRenameResult | None:
             if not c.supports("prepare_rename"):
                 return {"defaultBehavior": True}
             raw = await c.request(
@@ -1308,7 +1261,7 @@ class LspManager:
         return await self._first(servers, ask, lambda r: False, None)
 
     async def _rename(self, uri: str, pos: T.Position, new_name: str) -> T.WorkspaceEdit | None:
-        async def ask(srv: _Server, c: LanguageClient) -> T.WorkspaceEdit | None:
+        async def ask(srv: Server, c: LanguageClient) -> T.WorkspaceEdit | None:
             params = {**self._tdp(c, uri, pos), "newName": new_name}
             raw = await c.request("textDocument/rename", params, timeout=self._timeout)
             if not isinstance(raw, dict):
@@ -1327,7 +1280,7 @@ class LspManager:
     ) -> list[T.TextEdit]:
         feature = "formatting" if rng is None else "range_formatting"
 
-        async def ask(srv: _Server, c: LanguageClient) -> list[T.TextEdit] | None:
+        async def ask(srv: Server, c: LanguageClient) -> list[T.TextEdit] | None:
             params: dict[str, Any] = {"textDocument": {"uri": uri}, "options": options}
             method = "textDocument/formatting"
             if rng is not None:
@@ -1351,7 +1304,7 @@ class LspManager:
     ) -> list[T.CodeAction | T.Command]:
         key = uri_key(uri)
 
-        async def ask(srv: _Server, c: LanguageClient) -> list[T.CodeAction | T.Command]:
+        async def ask(srv: Server, c: LanguageClient) -> list[T.CodeAction | T.Command]:
             m = self._from_utf8(c)
             r = convert.range_(m, uri, rng)
             if diagnostics is None:
@@ -1382,11 +1335,11 @@ class LspManager:
             for item in raw if isinstance(raw, list) else []:
                 if convert.is_command(item):
                     out.append(cast(T.Command, item))
-                    self._remember(item, _Origin(srv.name, c, uri, item))
+                    self._remember(item, Origin(srv.name, c, uri, item))
                     continue
                 action = cast(T.CodeAction, item)
                 conv = await self._to_utf8(c, lambda mm, a=action: convert.code_action(mm, uri, a))
-                self._remember(conv, _Origin(srv.name, c, uri, action))
+                self._remember(conv, Origin(srv.name, c, uri, action))
                 out.append(conv)
             return out
 
@@ -1408,7 +1361,7 @@ class LspManager:
         resolved = cast(T.CodeAction, raw)
         self._raise_if_stale(resolved.get("edit"))
         out = await self._to_utf8(c, lambda m: convert.code_action(m, origin.uri, resolved))
-        self._remember(out, _Origin(origin.server, c, origin.uri, resolved))
+        self._remember(out, Origin(origin.server, c, origin.uri, resolved))
         return out
 
     async def _execute_command(self, command: str, arguments: list[Any] | None) -> Any:
@@ -1432,7 +1385,7 @@ class LspManager:
         self, uri: str
     ) -> list[T.DocumentSymbol] | list[T.SymbolInformation]:
         async def ask(
-            srv: _Server, c: LanguageClient
+            srv: Server, c: LanguageClient
         ) -> list[T.DocumentSymbol] | list[T.SymbolInformation]:
             params: T.DocumentSymbolParams = {"textDocument": {"uri": uri}}
             raw = await c.request("textDocument/documentSymbol", params, timeout=self._timeout)
@@ -1444,7 +1397,7 @@ class LspManager:
 
     async def _workspace_symbols(self, query: str) -> list[T.SymbolInformation | T.WorkspaceSymbol]:
         async def ask(
-            srv: _Server, c: LanguageClient
+            srv: Server, c: LanguageClient
         ) -> list[T.SymbolInformation | T.WorkspaceSymbol]:
             params: T.WorkspaceSymbolParams = {"query": query}
             raw = await c.request("workspace/symbol", params, timeout=self._timeout)
@@ -1468,7 +1421,7 @@ class LspManager:
         ]
         self._flush_for(doc)
 
-        async def ask(srv: _Server, c: LanguageClient) -> str | None:
+        async def ask(srv: Server, c: LanguageClient) -> str | None:
             try:
                 raw = await c.request(
                     "textDocument/switchSourceHeader", {"uri": uri}, timeout=self._timeout
