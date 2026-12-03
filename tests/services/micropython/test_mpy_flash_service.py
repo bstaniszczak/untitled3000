@@ -386,6 +386,53 @@ def test_cancel_while_connecting_changes_nothing(
     assert result.status == "cancelled" and "nothing was written" in result.message
 
 
+def test_cancel_after_the_erase_does_not_start_the_write(
+    env: EsptoolEnv, bin_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.services.micropython.flash import esp
+
+    cancel = FlashCancel()
+    calls: list[list[str]] = []
+
+    async def fake_run_one(argv: Any, run_env: Any, parser: Any, emit: Any, c: Any) -> int:
+        calls.append(list(argv))
+        emit([mpy_flash.ProgressEvent("erasing", 100.0, "Erasing")])
+        cancel.cancel()  # the erase finished, the user cancels right after
+        return 0
+
+    monkeypatch.setattr(esp, "_run_one", fake_run_one)
+    result, _ = flash(env, bin_file, erase=True, cancel=cancel)
+    assert result.status == "cancelled" and "without working firmware" in result.message
+    assert len(calls) == 1 and "erase-flash" in calls[0]
+
+
+def test_cancel_before_any_step_spawns_nothing(
+    env: EsptoolEnv, bin_file: Path, esp_log: Path
+) -> None:
+    cancel = FlashCancel()
+    cancel.cancel()
+    result, _ = flash(env, bin_file, cancel=cancel)
+    assert result.status == "cancelled" and "nothing was written" in result.message
+    assert not esptool_calls(esp_log)
+
+
+def test_cancel_during_the_env_build_stops_it(
+    env: EsptoolEnv, bin_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_UV_SLEEP", "30")
+    cancel = FlashCancel()
+    threading.Timer(1.0, cancel.cancel).start()  # from another thread
+
+    async def go() -> Any:
+        return await asyncio.wait_for(flash_esp(ESP, "COM7", bin_file, env=env, cancel=cancel), 20)
+
+    result = run(go())
+    assert result.status == "cancelled" and "board was not touched" in result.message
+    assert not env.ready
+    tools = env.root / "esptool"
+    assert not tools.exists() or not any(tools.glob("*"))
+
+
 def test_one_flash_per_port(
     env: EsptoolEnv, bin_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

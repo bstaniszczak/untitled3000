@@ -29,6 +29,7 @@ CANCEL_KEEP = (
     "Flash it again before using it."
 )
 CANCEL_SAFE = "Cancelled: nothing was written to the board."
+CANCEL_PREPARING = "Cancelled while preparing esptool: the board was not touched."
 #: Variables of the editor's environment that would send esptool's Python elsewhere.
 _DROP_ENV = ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "UV_PROJECT_ENVIRONMENT")
 
@@ -135,9 +136,12 @@ async def _flash(
 
     if esptool_cmd is None:
         try:
-            cmd = await env.ensure(prep)
+            built = await _ensure_env(env, prep, cancel)
         except FlashEnvError as e:
             return FlashResult("failed", str(e), warnings=warnings)
+        if built is None:
+            return FlashResult("cancelled", CANCEL_PREPARING, warnings=warnings)
+        cmd = built
     else:
         cmd = list(esptool_cmd)
     if cancel is not None and cancel.cancelled:
@@ -161,6 +165,28 @@ async def _flash(
                 log.exception("flash: reopening the device session failed")
 
 
+async def _ensure_env(
+    env: EsptoolEnv, prep: Callable[[str], None], cancel: FlashCancel | None
+) -> list[str] | None:
+    """``env.ensure`` raced against the cancel token: None when cancelled first (the build
+    is cancelled — the env code removes the half-built folder)."""
+    if cancel is None:
+        return await env.ensure(prep)
+    if cancel.cancelled:
+        return None
+    building = asyncio.ensure_future(env.ensure(prep))
+    cancelling = asyncio.ensure_future(cancel.wait())
+    try:
+        await asyncio.wait([building, cancelling], return_when=asyncio.FIRST_COMPLETED)
+        if building.done():
+            return building.result()
+        return None
+    finally:
+        for t in (building, cancelling):
+            t.cancel()
+        await asyncio.gather(building, cancelling, return_exceptions=True)
+
+
 async def _run_steps(
     steps: list[FlashStep],
     cmd: Sequence[str],
@@ -176,6 +202,10 @@ async def _run_steps(
     touched = False  # esptool started erasing / writing: the board's flash is in flux
     total = len(steps)
     for index, step in enumerate(steps, start=1):
+        if cancel is not None and cancel.cancelled:  # e.g. during the erase: do not write
+            return FlashResult(
+                "cancelled", CANCEL_KEEP if touched else CANCEL_SAFE, parser.tail, warnings
+            )
 
         def emit(events: list[ProgressEvent], index: int = index) -> None:
             nonlocal touched
