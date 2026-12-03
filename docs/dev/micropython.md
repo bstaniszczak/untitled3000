@@ -518,3 +518,54 @@ with `tests/fake_uv.py` (the environment), `tests/fake_esptool.py` (output with 
 failures, slow modes for cancelling) and a temp folder as the BOOTSEL drive. Nothing touches a
 serial port, the network or a real uv; `U3K_TEST_REAL_UV=1` adds one test that builds the real
 environment (downloads esptool from PyPI into a temp uv cache).
+
+## Pinout pane (`core/mpy_pinout.py`, `ui/micropython/pinout.py`, `data/webview/pinout/`)
+
+Command `micropython.toggle_pinout`, AUI pane `pinout` (right dock, hidden by default), one
+`WebPage` (label `pinout`) created on first show. **Free while hidden**: no web view, no
+timer, no analysis; `PinoutPane.layout_changed` (`ext.on_layout_change`) activates it when
+shown and deactivates it when hidden (also checked by its own timer, for the pane's close
+button).
+
+**Model** (`build_pinout(board, analysis | None, resolution | None, *, setting, file_active)`,
+pure, JSON-able; the page only renders and filters it). Top level: `type: "model"`, `board`
+(`id`, `name`, `chip`), `source` / `problem` (the `Resolution`), `setting` (the current
+`micropython.board`), `boards` (`id`, `name` of every board, for the picker), `filters`
+(the capability chips the board has data for: `adc`, `touch`, `dac`, `pwm`), `file`
+(`analysed`, `stale`, `hint`), `rows`, `unmapped`, `counts` (`total`, `used`, `errors`,
+`warnings`, `free`, `unmapped`). A row: `gpio`; `caps` (`{k, t}`); `notes` (`{sev, tag, text}`);
+`names` (`Board.named` of the pin); `uses` (`{i, role, line, pin}`, `i` = index into
+`analysis.uses`, `line` 1-based); `diags` (`{sev, code, message, line}`); `mark` (worst
+diagnostic); `worst` (worst note); `has` (filters matched; `pwm` = output-capable and no
+error note); `used`; `safe` (no error / warning note); `free` (safe and unused); `search`
+(lower-case text of GPIO, capabilities, tags, names). Uses / diagnostics whose pin is not a
+GPIO of the board (`Pin("LED")` on a Pico W, unknown names) go to `unmapped`. Page text
+is set with `textContent` only.
+
+**Messages.** Host -> page: the model (`u3k.onMessage`). Page -> host (`u3k.post`, validated
+by `mpy_pinout.parse_command`, handled after the callback via `Dispatcher.post`):
+`{type: "jump", use: <index>}` (selects the use's pin expression in the active editor, the
+editor gets the focus; ignored when that tab is no longer active) and `{type: "board",
+board: <id | "">}` (`bridge.set_board_setting`). The model is not re-sent when its JSON is
+unchanged (keeps the page's focus). `filter.js` (pure, `tests/core/test_pinout_js.py` under
+node) holds the client-side filtering.
+
+**Updates.** While active a 0.25 s timer compares `(active view, change_counter,
+micropython.board, connected machine)`; a change re-resolves the board (`board_for(view)`,
+else `resolve_board(setting, machine)` for a non-Python tab), asks the analysis source and
+sends the model. `ActiveViewChanged` refreshes at once. Analysis results arrive through
+`on_analysis_changed`; an analysis made for another board than the resolved one is not
+shown until the new one arrives.
+
+**The analysis-source seam.** The pane codes against `AnalysisSource` (a Protocol:
+`analysis_for(view) -> PinAnalysis | None`, `on_analysis_changed(cb) -> Disposable`, `cb(view,
+analysis)`). Until the shared pin-diagnostics controller exists it uses
+`LocalAnalysisSource` (`PinoutPane.__init__`: `self.source = self.local`): `request(view,
+board_id)` debounces 0.4 s, snapshots the text on the GUI thread, runs `analyze_pins` on a
+worker (`AsyncRuntime`, `asyncio.to_thread`), result back via the dispatcher, latest request
+wins, the last analysis of up to 8 views is kept. Swapping in the shared controller is that
+one assignment; the pane calls `request` only on a source that has it.
+
+Tests: `tests/core/test_mpy_pinout.py`, `tests/core/test_pinout_js.py`, GUI
+`tests/ui/test_micropython_pinout_ui.py` (model for an ESP32 file, jump, picker, hidden = no
+work; the page's own DOM is not driven).

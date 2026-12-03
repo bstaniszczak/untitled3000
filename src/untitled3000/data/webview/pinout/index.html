@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!--
+  The Pinout pane (docs/dev/micropython.md, "Pinout pane"): the GPIO table of the board of
+  the active MicroPython file with the pins the file uses. Served by ui.webview.page.WebPage,
+  which injects the CSP (no network, no inline scripts, no eval) and the u3k.js bridge.
+-->
+<meta name="color-scheme" content="dark light">
+<title>Pinout</title>
+<link rel="stylesheet" href="pinout.css">
+</head>
+<body>
+<header id="head">
+  <div id="board-line">
+    <span id="board-name"></span>
+    <span id="board-source" class="muted"></span>
+    <select id="picker" aria-label="Board" title="Board (micropython.board)"></select>
+  </div>
+  <div id="problem" class="notice err" hidden></div>
+  <div id="hint" class="notice muted" hidden></div>
+  <div id="filters">
+    <input id="text" type="text" placeholder="Filter: GPIO, ADC, touch, flash ..."
+           aria-label="Filter pins" spellcheck="false" autocomplete="off">
+    <label><input type="checkbox" id="f-used"> used in this file</label>
+    <label><input type="checkbox" id="f-free"> free &amp; safe</label>
+    <span id="caps"></span>
+  </div>
+  <div id="summary" class="muted"></div>
+</header>
+<main id="rows" role="table" aria-label="GPIO table"></main>
+<div id="unmapped" hidden></div>
+<script src="filter.js"></script>
+<script src="pinout.js"></script>
+</body>
+</html>

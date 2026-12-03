@@ -28,6 +28,7 @@ def install(frame: MainFrame) -> None:
     from untitled3000.ui.extensions import StatusField
     from untitled3000.ui.micropython.bridge import DeviceBridge
     from untitled3000.ui.micropython.files import DeviceFilesPane
+    from untitled3000.ui.micropython.pinout import PinoutPane
     from untitled3000.ui.micropython.pins import PinChecks
     from untitled3000.ui.micropython.repl import ReplPane
     from untitled3000.ui.panes import PaneSpec
@@ -45,6 +46,10 @@ def install(frame: MainFrame) -> None:
         files,
         on_shown=files.ensure_built,
     )
+    pinout = PinoutPane(frame, frame)
+    ext.add_pane(PaneSpec("pinout", "Pinout", "right", (380, 520), visible=False), pinout)
+    ext.on_layout_change(pinout.layout_changed)  # shown: start; hidden: stop its timer
+    ext.on_close(pinout.close)
     # before the bridge: it shows its first status at once (click → connect / port menu)
     ext.add_status_field(
         StatusField(STATUS_FIELD, 170, order=10, menu=lambda: bridge.status_menu())

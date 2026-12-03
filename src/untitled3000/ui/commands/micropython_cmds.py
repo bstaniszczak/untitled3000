@@ -85,6 +85,22 @@ def toggle_device_files(ctx: CommandContext) -> None:
     w.after_layout_change()
 
 
+@commands.command(
+    "micropython.toggle_pinout",
+    title="MicroPython: Toggle Pinout Pane",
+    is_checked=lambda c: c.window.panes.is_shown("pinout"),
+)
+def toggle_pinout(ctx: CommandContext) -> None:
+    """Show/hide the Pinout pane: the GPIO table of the board of the active file (ADC,
+    touch, DAC, input-only and strapping / flash pin notes) with the pins the file uses;
+    click a use to jump to it. The board comes from the file's `# board:` comment, the
+    `micropython.board` setting or the connected board; the pane has a picker for it. Does
+    nothing while hidden."""
+    w = ctx.window
+    w.panes.toggle("pinout")
+    w.after_layout_change()
+
+
 # -- run -------------------------------------------------------------------------------------
 @commands.command(
     "micropython.run_current_file",

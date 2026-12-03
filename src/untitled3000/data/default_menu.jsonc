@@ -261,6 +261,7 @@
     { "command": "micropython.toggle_repl" },
     { "command": "micropython.focus_repl" },
     { "command": "micropython.toggle_device_files" },
+    { "command": "micropython.toggle_pinout" },
     "-",
     { "command": "micropython.stubs_help" },
   ]},
