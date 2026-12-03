@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -66,7 +67,8 @@ class FlashCancel:
     def cancel(self) -> None:
         self._flag.set()
         if self._loop is not None and self._event is not None:
-            self._loop.call_soon_threadsafe(self._event.set)
+            with contextlib.suppress(RuntimeError):  # the loop is closed: nobody is waiting
+                self._loop.call_soon_threadsafe(self._event.set)
 
     async def wait(self) -> None:
         """Return when cancelled (must be awaited on one loop)."""

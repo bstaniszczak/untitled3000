@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -142,9 +143,29 @@ def test_env_failure_is_readable_and_retry_works(
     assert env.ready
 
 
-def test_env_without_uv() -> None:
+def test_env_without_uv(tmp_path: Path) -> None:
     with pytest.raises(FlashEnvError, match="uv was not found"):
-        run(EsptoolEnv(Path("unused-root"), uv=lambda: None).ensure())
+        run(EsptoolEnv(tmp_path / "unused-root", uv=lambda: None).ensure())
+
+
+def test_two_instances_over_one_root_build_once(
+    env: EsptoolEnv, tmp_path: Path, uv_log: Path
+) -> None:
+    run(env.ensure())
+    one_build = len(uv_log.read_text(encoding="utf-8").splitlines())
+    shutil.rmtree(env.root)
+    uv_log.unlink()
+    twin = EsptoolEnv(
+        env.root / ".." / "mpy-tools",  # the same folder, spelled differently
+        uv=lambda: [sys.executable, str(FAKE_UV)],
+        env={"UV_CACHE_DIR": str(tmp_path / "uv-cache")},
+    )
+
+    async def go() -> None:
+        await asyncio.gather(env.ensure(), twin.ensure())
+
+    run(go())
+    assert len(uv_log.read_text(encoding="utf-8").splitlines()) == one_build
 
 
 def test_env_build_can_be_cancelled(env: EsptoolEnv, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -639,6 +660,73 @@ def test_uf2_failing_final_flush_is_a_failure(
 def test_uf2_success_message_asks_to_check_the_restart(drive: Path, uf2_file: Path) -> None:
     result = run(flash_uf2(RP, uf2_file, drive))
     assert result.ok and "disappeared" in result.message
+
+
+def test_uf2_one_copy_per_drive(drive: Path, uf2_file: Path) -> None:
+    async def go() -> tuple[Any, Any]:
+        gate = asyncio.Event()
+
+        async def before() -> None:
+            await gate.wait()
+
+        first = asyncio.ensure_future(flash_uf2(RP, uf2_file, drive, before=before))
+        await asyncio.sleep(0.3)
+        second = await flash_uf2(RP, uf2_file, drive)
+        gate.set()
+        return await first, second
+
+    first, second = run(go())
+    assert second.status == "failed" and "already being flashed" in second.message
+    assert first.ok
+    assert run(flash_uf2(RP, uf2_file, drive)).ok  # free again
+
+
+def test_uf2_file_changed_after_validation_is_not_copied(
+    drive: Path, uf2_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.services.micropython.flash import uf2
+
+    real = uf2.validate_firmware
+
+    async def validate_then_touch(board: Any, path: Path) -> Any:
+        check = await real(board, path)
+        stat = path.stat()
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+        return check
+
+    monkeypatch.setattr(uf2, "validate_firmware", validate_then_touch)
+    result = run(flash_uf2(RP, uf2_file, drive))
+    assert result.status == "failed" and "changed" in result.message
+    assert not (drive / "pico.uf2").exists()
+
+
+def test_uf2_never_raises_for_a_vanished_file(tmp_path: Path, drive: Path) -> None:
+    result = run(flash_uf2(RP, tmp_path / "gone.uf2", drive))
+    assert result.status == "failed"
+    res = copy_firmware(tmp_path / "gone.uf2", tmp_path / "out.uf2", None, None)
+    assert not res.done and res.error
+
+
+def test_uf2_unexpected_error_is_a_failed_result(
+    drive: Path, uf2_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.services.micropython.flash import uf2
+
+    def boom(*a: object, **kw: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(uf2, "copy_firmware", boom)
+    result = run(flash_uf2(RP, uf2_file, drive))
+    assert result.status == "failed" and "boom" in result.message
+
+
+def test_cancel_after_the_loop_closed_does_not_raise() -> None:
+    cancel = FlashCancel()
+    loop = asyncio.new_event_loop()
+    cancel._loop, cancel._event = loop, asyncio.Event()
+    loop.close()
+    cancel.cancel()
+    assert cancel.cancelled
 
 
 def test_validate_firmware_reads_uf2_whole(uf2_file: Path) -> None:
