@@ -22,9 +22,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 from untitled3000.services.micropython import DeviceSession  # noqa: E402
-from untitled3000.services.micropython.fake import FakeBoard, FakeDeviceServer  # noqa: E402
+from tests.fake_micropython import FakeBoard, FakeDeviceServer  # noqa: E402
 
 N = 5
 DATA = bytes(range(256)) * 256  # 64 KiB

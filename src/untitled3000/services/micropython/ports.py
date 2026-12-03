@@ -31,7 +31,8 @@ from untitled3000.services.micropython.errors import PortError
 from untitled3000.services.micropython.models import PortInfo
 
 if TYPE_CHECKING:
-    from untitled3000.services.micropython.fake import FakeBoard
+    from tests.fake_micropython import FakeBoard
+
     from untitled3000.services.micropython.rawrepl import Link
 
 VID_SILICON_LABS = 0x10C4

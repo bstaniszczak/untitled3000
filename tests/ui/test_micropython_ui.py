@@ -13,9 +13,9 @@ from typing import Any
 import pytest
 import wx
 
+from tests.fake_micropython import FakeBoard
 from tests.ui.conftest import pump, wait_project
 from untitled3000.services.micropython import register_fake
-from untitled3000.services.micropython.fake import FakeBoard
 
 _names = itertools.count(1)
 
