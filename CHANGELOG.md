@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-03
+
 ### Changed
 - Code Review (GitLab): **Request changes** in *Submit Review…* is available: it publishes
   your comments and sets your review state to "requested changes" (GitLab 16.9+; was
