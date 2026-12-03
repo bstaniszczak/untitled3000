@@ -638,6 +638,14 @@ def test_the_users_own_session_is_restored_in_full_in_an_untrusted_folder(env: E
     assert loaded.views()[0].plugin_state == {"sql": {"c": 1}}
 
 
+def test_own_session_with_int_keys_in_plugin_state_stays_own(env: Env) -> None:
+    misc = {"pane_layout": "MINE", "tree_views": {"p.t": {1: "open", "x": 2}}}
+    env.store().save(_session(env.root, misc=misc))
+    loaded, _ = env.store().load(env.root)  # untrusted: a foreign copy would be sanitised
+    assert loaded.misc["pane_layout"] == "MINE"
+    assert loaded.misc["tree_views"] == {"p.t": {"1": "open", "x": 2}}
+
+
 def test_a_sanitised_session_is_never_re_signed_with_its_dropped_parts(
     env: Env, tmp_path: Path
 ) -> None:

@@ -136,6 +136,16 @@ def test_signature_survives_a_json_round_trip(tmp_path: Path) -> None:
     assert signer.verify(again)
 
 
+def test_non_string_keys_verify_after_the_round_trip(tmp_path: Path) -> None:
+    import json
+
+    signer = ps.StateSigner(tmp_path / ps.KEY_FILE)
+    # plugin-supplied state (web panes, tree views) may use int keys, mixed with str ones
+    doc: dict[str, Any] = {"misc": {"web_panes": {1: "x", "a": {2: [3], "b": (4, 5)}}}}
+    doc[ps.SIGNATURE_KEY] = signer.sign(doc)
+    assert signer.verify(json.loads(json.dumps(doc, indent=2, ensure_ascii=False)))
+
+
 def test_an_existing_key_is_used_and_a_broken_one_signs_nothing(tmp_path: Path) -> None:
     key = tmp_path / ps.KEY_FILE
     key.write_text("ab" * 32 + "\n", encoding="ascii")

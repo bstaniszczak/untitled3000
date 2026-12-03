@@ -263,10 +263,14 @@ class StateSigner:
         return self._read()
 
     def sign(self, doc: dict[str, Any]) -> str | None:
+        """The signature of ``doc`` as it will read back from its JSON file: signed after a
+        JSON round trip, so what :meth:`verify` sees after loading is what was signed (a
+        plugin's state with int keys: ``{1: …}`` reads back as ``{"1": …}``)."""
         key = self._load(create=True)
         if key is None:
             return None
-        return _SIG_PREFIX + hmac.new(key, canonical(doc), hashlib.sha256).hexdigest()
+        body = canonical(json.loads(json.dumps(doc, ensure_ascii=False)))
+        return _SIG_PREFIX + hmac.new(key, body, hashlib.sha256).hexdigest()
 
     def verify(self, doc: dict[str, Any]) -> bool:
         """``doc`` carries this installation's signature of its content. Total: False for
