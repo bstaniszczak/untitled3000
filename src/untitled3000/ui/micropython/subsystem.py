@@ -28,6 +28,7 @@ def install(frame: MainFrame) -> None:
     from untitled3000.ui.extensions import StatusField
     from untitled3000.ui.micropython.bridge import DeviceBridge
     from untitled3000.ui.micropython.files import DeviceFilesPane
+    from untitled3000.ui.micropython.pins import PinChecks
     from untitled3000.ui.micropython.repl import ReplPane
     from untitled3000.ui.panes import PaneSpec
 
@@ -59,6 +60,9 @@ def install(frame: MainFrame) -> None:
     # the board session is created on first use (connect / run / sync)
     bridge = DeviceBridge(frame, repl, files)
     ext.provide("micropython", bridge)
+    pins = bridge.pins = PinChecks(
+        bridge
+    )  # pin diagnostics and hover for files that import machine
 
     def keys(focus: Any) -> dict[str, Any]:
         return {
@@ -73,4 +77,5 @@ def install(frame: MainFrame) -> None:
         files.apply_theme(t)
 
     ext.on_theme(theme)
+    ext.on_close(pins.close)
     ext.on_close(bridge.close)

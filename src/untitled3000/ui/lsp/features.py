@@ -836,9 +836,11 @@ class LspFeatures:
         pos = view.pos_of(offset)
         diag_lines = [_diagnostic_line(d) for d in self.bridge.diagnostics_at(view, pos)]
         entries = self.bridge.plugin_providers("hover", view)
+        native = self._native_hover_parts(view, offset)
         if doc is None and not entries:
-            if diag_lines:
-                self._show_hover(view, offset, "\n".join(diag_lines))
+            body = [p for p in ("\n".join(diag_lines), merge_hovers("", native)) if p]
+            if body:
+                self._show_hover(view, offset, "\n\n".join(body))
             elif not mouse:
                 self.frame.set_status_message("No language server for this tab")
             return
@@ -857,7 +859,7 @@ class LspFeatures:
             result, exc = got["lsp"], got["exc"]
             lsp_text = to_plain_text(result, max_width=100, max_lines=25) if result else ""
             parts, anchor = self._hover_parts(view, got["answers"], offset)
-            text = merge_hovers(lsp_text, parts)
+            text = merge_hovers(lsp_text, [*native, *parts])
             body = [p for p in ("\n".join(diag_lines), text) if p]
             if exc is not None and (body or mouse):
                 log.info("hover: %s", exc)
@@ -890,6 +892,20 @@ class LspFeatures:
             run = self._plugin_run(entries, view, offset, plugins_done)
             self._hover_run = run
             run.start()
+
+    def _native_hover_parts(self, view: EditorView, offset: int) -> list[HoverPart]:
+        """The built-in hover sources' texts (``LspBridge.add_native_hover``), plain text."""
+        out: list[HoverPart] = []
+        for i, source in enumerate(self.bridge.native_hovers):
+            try:
+                md = source.hover_markdown(view, offset) if source.applies(view) else ""
+            except Exception:
+                log.exception("hover source %r failed", source)
+                continue
+            if md:
+                text = to_plain_text({"kind": "markdown", "value": md}, max_width=100, max_lines=25)
+                out.append(HoverPart("", text, source.label, i))
+        return out
 
     def _hover_parts(
         self, view: EditorView, answers: Sequence[Any], offset: int
