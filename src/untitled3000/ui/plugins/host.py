@@ -37,9 +37,9 @@ import os
 import sys
 import types
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from untitled3000 import __version__
 from untitled3000.core.commands import CommandArgsError, CommandContext, CommandInfo
@@ -52,10 +52,8 @@ from untitled3000.core.events import (
     SettingsChanged,
 )
 from untitled3000.core.keymap import Binding
-from untitled3000.core.plugin_env import EnvSpec
 from untitled3000.core.plugin_manifest import (
     ContextMenuEntry,
-    Manifest,
     ManifestError,
     MenuContribution,
     check_compatible,
@@ -67,6 +65,12 @@ from untitled3000.core.plugin_store import InstalledPlugin, PluginStore
 from untitled3000.core.settings import LayerData, deep_merge
 from untitled3000.core.settings_scope import plugin_machine_keys, set_plugin_machine_keys
 from untitled3000.ui.plugins.log import PluginLog
+from untitled3000.ui.plugins.records import BUILTIN_PACKAGE as BUILTIN_PACKAGE
+from untitled3000.ui.plugins.records import CONTRIBUTING as CONTRIBUTING
+from untitled3000.ui.plugins.records import USER_PACKAGE as USER_PACKAGE
+from untitled3000.ui.plugins.records import PluginRecord as PluginRecord
+from untitled3000.ui.plugins.records import State as State
+from untitled3000.ui.plugins.records import builtin_plugins_dir as builtin_plugins_dir
 
 if TYPE_CHECKING:
     from untitled3000 import api
@@ -96,49 +100,6 @@ if TYPE_CHECKING:
     from untitled3000.ui.plugins.wx_api import PluginRuntime
 
 log = logging.getLogger(__name__)
-
-USER_PACKAGE = "u3k_plugins"
-BUILTIN_PACKAGE = "untitled3000.plugins"
-
-type State = Literal["inactive", "active", "failed", "disabled", "invalid", "env_missing"]
-#: states whose contributions (commands, keys, menus) are registered
-CONTRIBUTING: tuple[State, ...] = ("inactive", "env_missing")
-
-
-def builtin_plugins_dir() -> Path:
-    return Path(__file__).resolve().parents[2] / "plugins"
-
-
-@dataclass(eq=False)
-class PluginRecord:
-    name: str
-    path: Path
-    builtin: bool
-    manifest: Manifest | None = None
-    state: State = "inactive"
-    error: str = ""  # why it is invalid / failed
-    runtime: PluginRuntime | None = None
-    contributions: DisposableGroup = field(default_factory=DisposableGroup)
-    impls: dict[str, Callable[..., Any]] = field(default_factory=dict)
-    reported: bool = False  # an error was shown in the status bar already
-    contributed: bool = False
-    env_spec: EnvSpec | None = None  # what its Python environment is built from
-
-    @property
-    def title(self) -> str:
-        return self.manifest.title if self.manifest else self.name
-
-    @property
-    def version(self) -> str:
-        return self.manifest.version if self.manifest else ""
-
-    @property
-    def package(self) -> str:
-        return f"{BUILTIN_PACKAGE if self.builtin else USER_PACKAGE}.{self.name}"
-
-    @property
-    def owner(self) -> str:
-        return f"plugin:{self.name}"
 
 
 class PluginHost:
