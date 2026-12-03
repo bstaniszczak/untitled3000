@@ -458,6 +458,7 @@ def test_draft_notes_publish_and_verdicts(
     gl_fake.rest("POST", f"{MR}/3/draft_notes", gl_draft_note(803))
     gl_fake.rest("POST", f"{MR}/3/draft_notes/bulk_publish", None, status=204)
     gl_fake.rest("POST", f"{MR}/3/approve", {"approved": True})
+    gl_fake.graphql("ForgeRequestChanges", {"mergeRequestRequestChanges": {"errors": []}})
     warnings = run(gl_repo.submit_review(cr, review, verdict, "Summary"))  # type: ignore[arg-type]
     keys = [c["key"] for c in gl_fake.calls("POST")]
     assert keys[:2] == [f"POST {MR}/3/draft_notes", f"POST {MR}/3/draft_notes/bulk_publish"]
@@ -468,7 +469,33 @@ def test_draft_notes_publish_and_verdicts(
         assert warnings == ()
     else:
         assert len(keys) == 2
-        assert (len(warnings) == 1) == (verdict == "request_changes")
+        assert warnings == ()
+        asked = gl_fake.calls("graphql ForgeRequestChanges")
+        assert len(asked) == (1 if verdict == "request_changes" else 0)
+        if asked:
+            assert asked[0]["vars"] == {"path": "acme/tools/widgets", "iid": "3"}
+
+
+def test_request_changes_gitlab_refuses_is_a_warning(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    """The comments are published anyway; what GitLab answered is shown."""
+    cr = parse_merge_request(gl_mr(3))
+    gl_fake.rest("POST", f"{MR}/3/notes", gl_note(5, body="Please fix"))
+    gl_fake.graphql(
+        "ForgeRequestChanges",
+        {"mergeRequestRequestChanges": {"errors": ["Reviewer not found"]}},
+    )
+    (warning,) = run(gl_repo.submit_review(cr, None, "request_changes", "Please fix"))
+    assert "Reviewer not found" in warning and "published" in warning
+    # a server without the mutation: the GraphQL error becomes the warning, nothing raises
+    gl_fake.graphql(
+        "ForgeRequestChanges",
+        None,
+        errors=[{"message": "Field 'mergeRequestRequestChanges' doesn't exist on type 'Mutation'"}],
+    )
+    (warning,) = run(gl_repo.submit_review(cr, None, "request_changes", "Please fix"))
+    assert "doesn't exist" in warning
 
 
 def test_discard_approve_unapprove_merge(gl_fake: FakeForgeCli, gl_repo: ForgeRepo) -> None:

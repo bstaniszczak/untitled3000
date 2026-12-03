@@ -871,7 +871,7 @@ def test_gitlab_threads_draft_notes_and_approve(u3k, tmp_path: Path, dlg: Dlg) -
     u3k.run_command("forge.toggle_pane")
     assert pump(lambda: u3k.review_pane.built, timeout=5)
     assert u3k.panes.pane("review").caption == "Merge Requests"
-    # submit: approve publishes the drafts, then approves; "request changes" is off
+    # submit: approve publishes the drafts, then approves
     fake.rest("POST", f"{GL}/3/draft_notes", gl_draft_note(803))
     fake.rest("POST", f"{GL}/3/draft_notes/bulk_publish", None, status=204)
     fake.rest("POST", f"{GL}/3/approve", {"approved": True})
@@ -880,7 +880,7 @@ def test_gitlab_threads_draft_notes_and_approve(u3k, tmp_path: Path, dlg: Dlg) -
     wait_calls(fake, f"POST {GL}/3/approve")
     assert fake.calls(f"POST {GL}/3/draft_notes/bulk_publish")
     kw = next(v for k, v in dlg.calls if k == "submit")
-    assert not kw["can_request_changes"] and "GitLab" in kw["note"]
+    assert kw["can_request_changes"] and kw["note"] == ""
     # un-approve (GitLab only)
     fake.rest("POST", f"{GL}/3/unapprove", {})
     u3k.run_command("forge.unapprove")

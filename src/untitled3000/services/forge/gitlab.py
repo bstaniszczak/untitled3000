@@ -452,11 +452,18 @@ def parse_diff_entry(e: Mapping[str, Any]) -> ChangedFile:
 LIST_CACHE_SIZE = 32  # list pages kept per repository for conditional requests
 
 
+M_REQUEST_CHANGES = """
+mutation ForgeRequestChanges($path: ID!, $iid: String!) {
+  mergeRequestRequestChanges(input: {projectPath: $path, iid: $iid}) { errors }
+}
+"""
+
+
 class GitLabRepo(ForgeRepo):
     kind = "gitlab"
     comments_outside_diff = True
     can_unapprove = True
-    can_request_changes = False
+    can_request_changes = True  # GraphQL mergeRequestRequestChanges (GitLab 16.9+)
     viewed_local = True  # GitLab's "viewed" checkboxes are browser-local; ours are too
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -976,11 +983,32 @@ class GitLabRepo(ForgeRepo):
         if verdict == "approve":
             await self.approve(cr)
         elif verdict == "request_changes":
-            warnings.append(
-                "GitLab: 'request changes' is not available through the API; the review was "
-                "published as comments"
-            )
+            problem = await self._request_changes(cr)
+            if problem:
+                warnings.append(
+                    f"GitLab did not take 'request changes' ({problem}); your comments were "
+                    "published"
+                )
         return tuple(warnings)
+
+    async def _request_changes(self, cr: ChangeRequest) -> str:
+        """Set the viewer's review state to "requested changes" (GraphQL; REST has no such
+        call). Returns why GitLab did not take it ("" = done): an older server without the
+        mutation, or its own message (e.g. the author cannot request changes)."""
+        try:
+            data = await self.cli.graphql(
+                M_REQUEST_CHANGES,
+                {"path": self.ref.path, "iid": str(cr.number)},
+                host=self.ref.host,
+                write=True,
+            )
+        except ForgeError as e:
+            return e.summary
+        payload = data.get("mergeRequestRequestChanges")
+        errors = payload.get("errors") if isinstance(payload, dict) else None
+        if isinstance(errors, list) and errors:
+            return "; ".join(str(x) for x in errors)
+        return ""
 
     async def discard_review(self, cr: ChangeRequest, review: PendingReview) -> None:
         ids = review.draft_ids or tuple(

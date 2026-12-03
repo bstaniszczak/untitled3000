@@ -56,6 +56,10 @@ minor versions may still change settings, commands and the plugin API.
   `history.max_total_mb`, `history.max_file_kb`, `history.exclude`.
 
 ### Changed
+- Code Review (GitLab): **Request changes** in *Submit Review…* is available: it publishes
+  your comments and sets your review state to "requested changes" (GitLab 16.9+; was
+  disabled with "not available through its API"). A server that does not take it still
+  publishes the comments, and the editor says why the verdict was not set.
 - Code Review: the pane's filter (*Open*, *Waiting for my review* ...) is remembered per
   project, in the project's session.
 
