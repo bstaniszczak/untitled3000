@@ -65,7 +65,6 @@ from untitled3000.services.lsp.events import (
     ShowMessageEvent,
 )
 from untitled3000.services.lsp.mapping import Positions
-from untitled3000.services.lsp.mapping import file_lines as _file_lines  # noqa: F401
 from untitled3000.services.lsp.requests import ORIGINS_LIMIT, Requests
 from untitled3000.services.lsp.server_requests import ServerRequests, StaleEditError
 from untitled3000.services.lsp.servers import (
