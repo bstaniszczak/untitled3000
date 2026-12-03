@@ -1,0 +1,209 @@
+/*
+ * Untitled 3000 — the Pinout pane. Colours only from the editor's --u3k-* theme variables
+ * (pushed by the bridge for light and dark); the fallbacks are the dark defaults.
+ */
+:root {
+  --bg: var(--u3k-bg, #1e1f22);
+  --fg: var(--u3k-fg, #d4d4d4);
+  --muted: var(--u3k-muted, #8b8f97);
+  --border: var(--u3k-border, #3c3f45);
+  --accent: var(--u3k-accent, #4fa6ff);
+  --hover: var(--u3k-hover, #2a2b2e);
+  --panel-bg: var(--u3k-panel-bg, #2b2d30);
+  --panel-fg: var(--u3k-panel-fg, #bcbec4);
+  --input-bg: var(--u3k-input-bg, #25262a);
+  --input-fg: var(--u3k-input-fg, #d4d4d4);
+  --error: var(--u3k-error, #f14c4c);
+  --warning: var(--u3k-warning, #cca700);
+  --info: var(--u3k-info, #4fa6ff);
+  --font: var(--u3k-font, system-ui, "Segoe UI", -apple-system, "Noto Sans", sans-serif);
+  --font-size: var(--u3k-font-size, 10pt);
+  --mono: var(--u3k-mono, Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace);
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: var(--font-size);
+}
+.muted {
+  color: var(--muted);
+}
+
+#head {
+  flex: none;
+  padding: 6px 10px;
+  background: var(--panel-bg);
+  color: var(--panel-fg);
+  border-bottom: 1px solid var(--border);
+}
+#board-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+#board-name {
+  font-weight: bold;
+}
+#picker {
+  margin-left: auto;
+  max-width: 100%;
+}
+select,
+input[type="text"] {
+  background: var(--input-bg);
+  color: var(--input-fg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 4px;
+  font: inherit;
+}
+#filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+}
+#text {
+  flex: 1 1 12em;
+  min-width: 8em;
+}
+#caps {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+#summary {
+  margin-top: 4px;
+}
+.notice {
+  margin-top: 4px;
+}
+.notice.err {
+  color: var(--error);
+}
+
+#rows {
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+.row {
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
+}
+.row:hover,
+.row:focus {
+  background: var(--hover);
+  outline: none;
+}
+.row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.row.used {
+  border-left-color: var(--accent);
+}
+.row.mark-warning {
+  border-left-color: var(--warning);
+}
+.row.mark-error {
+  border-left-color: var(--error);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+.row .main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 5px;
+}
+.gpio {
+  font-family: var(--mono);
+  font-weight: bold;
+  min-width: 6.5ch;
+}
+.uses {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-left: auto;
+}
+.badge,
+.chip {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.85em;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.badge.cap {
+  color: var(--muted);
+}
+.badge.name {
+  color: var(--accent);
+  border-color: var(--accent);
+  font-family: var(--mono);
+}
+.badge.sev-error,
+.sev-error {
+  color: var(--error);
+  border-color: var(--error);
+}
+.badge.sev-warning,
+.sev-warning {
+  color: var(--warning);
+  border-color: var(--warning);
+}
+.badge.sev-info,
+.sev-info {
+  color: var(--info);
+  border-color: var(--info);
+}
+.note-text {
+  margin: 1px 0 0 7.5ch;
+  font-size: 0.9em;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+button.chip {
+  background: var(--input-bg);
+  color: var(--input-fg);
+  font-family: var(--mono);
+  cursor: pointer;
+}
+button.chip:hover,
+button.chip:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+button.chip.on {
+  background: var(--accent);
+  color: var(--bg);
+  border-color: var(--accent);
+}
+.empty {
+  padding: 12px 10px;
+}
+#unmapped {
+  flex: none;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}

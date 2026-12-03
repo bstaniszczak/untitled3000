@@ -6,8 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-
-from untitled3000.services.micropython.fake import FakeBoard
+from tests.fake_micropython import FakeBoard
 
 
 @pytest.fixture(autouse=True)

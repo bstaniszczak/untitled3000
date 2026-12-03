@@ -80,14 +80,14 @@ def test_dont_save_without_hot_exit_discards_parked_tabs_too(
     u3k.workspace.switch(b)
     wait_project(u3k)
     _open(u3k, b / "db.txt").AddText("EDIT B ")
-    sessions = u3k.app.sessions.sessions_dir
+    sessions, local = u3k.app.sessions.sessions_dir, u3k.app.local_state
     answers.save = "discard"
     assert u3k.Close()
     pump(lambda: False, timeout=0.1)
     assert answers.calls == [("save", ["db.txt", "da.txt"])]
     assert (a / "da.txt").read_bytes() == b"da\n"
     for root in (a, b):
-        session, buffers = SessionStore(sessions).load(root)
+        session, buffers = SessionStore(sessions, local=local).load(root)
         assert buffers == {}
         assert not any(v.dirty for v in session.views())
 
@@ -147,7 +147,7 @@ def test_autosave_skips_an_unchanged_session_and_reuses_texts(u3k: Any, tmp_path
     done: list[object] = []
     assert ws.save_async(lambda e: done.append(e), only_if_changed=True)
     assert pump(lambda: done == [None])
-    session_file = next(ws.store.dir_for(a).glob("session.json"))
+    session_file = ws.store.session_file(a)  # .untitled/local/session.json
     stamp = session_file.stat().st_mtime_ns
     texts = dict(ws._texts)
     assert ws.save_async(lambda e: done.append(e), only_if_changed=True)

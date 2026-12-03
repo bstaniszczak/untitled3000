@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from mpy_helpers import Recorder, make_session, run
+from tests.fake_micropython import FakeBoard, FakeDeviceServer
 
 from untitled3000.core import mpy_sync
 from untitled3000.core.mpy_paths import DevicePathMapper
@@ -27,7 +28,6 @@ from untitled3000.services.micropython import (
     ports,
     rawrepl,
 )
-from untitled3000.services.micropython.fake import FakeBoard, FakeDeviceServer
 
 
 def states(rec: Recorder) -> list[str]:

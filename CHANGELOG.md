@@ -41,6 +41,85 @@ minor versions may still change settings, commands and the plugin API.
   replaces the buffer text in one undo step. Settings `history.enabled`, `history.max_days`,
   `history.max_total_mb`, `history.max_file_kb`, `history.exclude`.
 
+## [0.7.1] - 2026-12-03
+
+The MicroPython board support below (pin data, pin checks, the Pinout pane) grew out of the
+*ESP Pin Doctor* plugin proposed by @pstankiewicz in the plugins repository - thank you.
+
+### Added
+- **MicroPython: which board a file is for.** The status bar shows the board of the active
+  Python file (when it imports `machine`, a board is connected or `micropython.board` is set):
+  a `# board: esp32s3` comment in the file, else the new setting `micropython.board` (project
+  file or user settings), else the connected board, else `esp32`; hover for the source, click
+  to pick. New command `micropython.select_board` (*MicroPython: Select Board…*) and setting
+  `micropython.board`.
+- **MicroPython: pin checks.** Python files that import `machine` are checked against their
+  board: squiggles, Problems pane and status counts for pins that do not exist, are wired to the
+  flash, lack ADC / touch / DAC, are input only but driven as outputs, strapping / UART0 / USB
+  pins, a pull on a pin without one and one pin used by two peripherals; hovering a pin shows
+  its capabilities, the board's notes and its other uses. New setting `micropython.pin_checks`
+  (default `true`; project override) turns it off.
+
+- **MicroPython: Pinout pane.** New command `micropython.toggle_pinout` (*MicroPython: Toggle
+  Pinout Pane*, in the MicroPython menu): the GPIO table of the board of the active file with
+  capabilities (ADC, touch, DAC ...), pin notes (flash, strapping, UART0, USB, PSRAM ...) and
+  the pins the file uses (click one to jump to it), filters (*used*, *free & safe*, ADC /
+  touch / DAC / PWM-safe) and a board picker.
+
+- **MicroPython: flash firmware.** New commands `micropython.flash_firmware` (*MicroPython:
+  Flash Firmware…*) and `micropython.cancel_flash` (*MicroPython: Cancel Firmware Flashing*),
+  new context key `micropython_flashing`. A dialog takes the board, the firmware file (checked
+  against the board before anything is written) and the serial port (ESP32 family: `.bin`,
+  esptool 5.7.0 from a private environment in the cache folder, created on first use; optional
+  erase first) or the BOOTSEL drive (Raspberry Pi Pico: `.uf2` copied to the drive). Progress
+  shows in the status bar, the REPL connection is closed while flashing and reopened after.
+
+### Changed
+- The MicroPython fake board server (for trying the editor without hardware) is now a
+  development tool run from a source checkout: `uv run python tools/fake_mpy_board.py --port
+  7777 --seed path/to/files` (was `python -m untitled3000.services.micropython.fake`); it is
+  no longer part of the installed package.
+- **A project's session now lives in the project folder** (file location change):
+  `<project>/.untitled/local/session.json` instead of
+  `<data>/sessions/<project>/session.json` — pane layout, tabs, carets, folds, tab groups,
+  floating windows, the tree's open folders, breakpoints and watches move with the folder
+  (a renamed or moved project keeps its tabs and finds its unsaved changes). The folder
+  ignores itself for git (`.untitled/local/.gitignore` with `*`); your `.gitignore` is not
+  touched, and the folder is hidden from the Files tree, Go to File, Find in Files, file
+  watching and MicroPython sync. `project.json` / `launch.json` stay committable.
+  - **Stays in the data folder:** unsaved changes and their undo history, the window without
+    a project, your default pane layout, the trusted folders.
+  - **Moved on first use:** the first save after the update writes the project copy and
+    removes the old one. When both of your own copies exist the newer wins. Older versions
+    opening the project later start with an empty layout and get unsaved changes back as
+    recovered tabs.
+  - **Fallback:** network shares, mapped network drives, drive roots, the home
+    folder, folders that cannot be written and a `.untitled` / `.untitled/local` that is a
+    link or junction keep the session in the data folder as before (logged once).
+  - **Sessions you did not write:** the session is signed by your installation. One it did
+    not sign (e.g. committed into a repository you cloned) never replaces your own copy in
+    the data folder. Without one, it restores only views in a folder that is not trusted:
+    tabs of files inside the project, carets, folds, tab groups, floating windows, open tree
+    folders — not the pane layout (your default is used, so no terminal starts),
+    breakpoints, watches, the last debug configuration, plugins' pane / tab state,
+    preview-only tabs or tabs outside the project. In a trusted folder it also restores the
+    layout, debug and plugin state, but still no tabs outside the project, on network shares
+    or naming devices, and no other project's unsaved text. A damaged or oversized session
+    file is ignored (never blocks opening the project) and replaced by the next save.
+- **Plugins' per-project storage** (`ctx.project_storage`, `project_storage_for`) moves to
+  `<project>/.untitled/local/plugin-storage/<plugin>.json` in **trusted** projects on a local
+  disk (moved by its first write; same fallback as above). Untrusted folders keep the data
+  folder copy, so a plugin is never fed a storage file a repository shipped; trusting a
+  folder also means using a storage file found in it.
+
+### Fixed
+- Code Review (GitLab): **Approve** failed with "401 Unauthorized — Run `glab auth login`"
+  although glab was logged in, for a merge request whose target branch had moved since the
+  last push (GitLab then refuses the head commit's own id). The editor now checks that the
+  merge request has no new commits and approves; with new commits it asks you to reload and
+  review them first. An approval GitLab refuses for another reason (approved already, not
+  allowed to approve) says so instead of asking you to log in.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added

@@ -87,6 +87,7 @@ class LspBridge:
         self.extra_stores: list[DiagnosticStore] = []  # not per project (settings, plugins)
         self.counted_stores: list[DiagnosticStore] = []  # extra stores in the status counts
         self._extra_subs: list[Disposable] = []
+        self.native_hovers: list[Any] = []  # in-process hover sources (see add_native_hover)
         self.hub.listeners.append(self._on_project_state)
         self._features: LspFeatures | None = None
         self._status_timer: Any = None  # re-render of the status field (dots, "ready")
@@ -306,10 +307,33 @@ class LspBridge:
         otherwise)."""
         if not view or view.lsp_doc is not None:
             return
-        if self.plugin_providers("hover", view) or self._extra_diagnostics(view):
+        if (
+            self.plugin_providers("hover", view)
+            or self._extra_diagnostics(view)
+            or self.native_hover_applies(view)
+        ):
             self.features.bind_hover(view)
         elif view.hover_bound and self._features is not None:
             self._features.unbind_hover(view)
+
+    def add_native_hover(self, source: Any) -> Disposable:
+        """Register an in-process hover source (a built-in feature, not a plugin): an object
+        with ``applies(view) -> bool`` and ``hover_markdown(view, byte_offset) -> str`` ("" =
+        nothing), both cheap and called on the GUI thread. Its text joins the language
+        server's and the plugins' hovers, under the header ``source.label``."""
+        self.native_hovers.append(source)
+        if hasattr(self.frame, "workspace"):  # not while the window is being built
+            self.plugin_hover_changed()
+
+        def remove() -> None:
+            if source in self.native_hovers:
+                self.native_hovers.remove(source)
+                self.plugin_hover_changed()
+
+        return Disposable(remove)
+
+    def native_hover_applies(self, view: EditorView) -> bool:
+        return any(s.applies(view) for s in self.native_hovers)
 
     def plugin_hover_changed(self) -> None:
         """Hover providers were registered or removed: every tab decides again."""

@@ -217,13 +217,17 @@ class PluginHost:
     @property
     def storages(self) -> PluginStorages:
         """The plugins' persistent storage (``ctx.storage``, API 1.3.0; created on first
-        use): files in the data folder, written in the background."""
+        use): files in the data folder (per project: in a trusted project's
+        ``.untitled/local/``), written in the background."""
         if self._storages is None:
             from untitled3000.services.plugin_storage import PluginStorages
 
             app = self.app
             self._storages = PluginStorages(
-                app.paths.data_dir, app.paths.sessions_dir, submit=app.runtime.run_blocking
+                app.paths.data_dir,
+                app.paths.sessions_dir,
+                submit=app.runtime.run_blocking,
+                local=getattr(app, "local_state", None),
             )
         return self._storages
 

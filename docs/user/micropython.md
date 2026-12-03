@@ -59,7 +59,7 @@ echoes it.
 All other shortcuts stay global while the REPL has the focus: the command palette
 (`Ctrl+Shift+P`), Goto Anything (`Ctrl+P`), save, tabs (`Ctrl+Tab`, `Alt+1`…), `Ctrl+K`
 chords, F-keys (e.g. F7 runs the current file). Your keymap can use the context keys
-`repl_focus` and `micropython_connected` in `when` clauses.
+`repl_focus`, `micropython_connected` and `micropython_flashing` in `when` clauses.
 
 **Pasting** one line types it. Several lines at a `>>>` prompt use MicroPython's paste
 mode, so indentation survives and the block runs as a whole; very long text (over 4096
@@ -185,20 +185,148 @@ uv pip install --target typings "micropython-esp32-stubs==1.24.*"
 basedpyright reads `typings/` by default; `typings/` is never synced to the board. The
 editor installs nothing itself.
 
+## Which board? (`board: …` in the status bar)
+
+Pin checks and hints need to know the board a file is for. The editor decides in this order:
+
+1. a comment in the first 30 lines of the file, e.g. `# board: esp32s3` (also `# board=pico_w`); the name is one word and nothing else
+   follows it on the line (`# Board: this is the demo` is just a remark);
+2. the setting `micropython.board` (project file over your user settings; empty = not set);
+3. the connected board (read from its `machine` string: `ESP32S3 module … with ESP32S3` is
+   `esp32s3`, `Raspberry Pi Pico W with RP2040` is `rp2040w`, an ESP32 with `spiram` is
+   `esp32-wrover`);
+4. nothing known: `esp32`, shown as `board: ESP32 ?` (the `?` marks this fallback).
+
+Known boards: `esp32`, `esp32-wrover`, `esp32s2`, `esp32s3`, `esp32c3`, `rp2040` (Pico),
+`rp2040w` (Pico W); aliases such as `s3`, `pico`, `pico_w` work too. A name the editor does
+not know is never ignored silently: the field shows `⚠` and its tooltip says
+`unknown board 'xyz'`; the next source then decides.
+
+The status bar shows the board of the active Python file when the file imports `machine`, a
+board is connected or `micropython.board` is set (otherwise the field is hidden). Hover for
+where the board came from; click it, or run **MicroPython: Select Board…**, to pick one. The
+choice is saved as `micropython.board` in the project's `.untitled/project.json` when a
+project is open, else in your user settings; **Detect from device / default** clears it. A
+comment in a file still wins over the setting.
+
+## Pinout pane
+
+**MicroPython: Toggle Pinout Pane** (also in the *MicroPython* menu) shows a dockable pane
+with the GPIO table of the board of the active file, one row per GPIO:
+
+- **Capabilities**: ADC channel (`ADC1_CH4`), touch (`T0`), DAC, RTC, input-only, no internal
+  pull. Only what the board data says.
+- **Notes** as coloured badges by kind (`flash`, `strap`, `uart0`, `usb`, `psram`, `wifi` ...;
+  red = does not work, yellow = works under conditions, blue = good to know); the note text
+  is under the row and in the tooltip. Board names of a pin (`LED`) sit next to its GPIO.
+- **Uses in the active file**: chips such as `i2c.scl :12` (role and line). Click one (or
+  Tab to it and press Enter) and the editor jumps there, selects the pin and gets the
+  focus. Rows with an error or warning in the file have a coloured left edge and list the
+  problem.
+- **Filters**: the text box (a GPIO number, `adc`, `touch`, `flash` ... all words must
+  match; Esc clears it), *used in this file*, *free & safe* (no error / warning note and not
+  used) and chips for the capabilities the board has (ADC, touch, DAC, PWM-safe = an output
+  pin without an error note).
+
+The header shows the board, where it came from (see *Which board?*) and a picker: the same
+choice as **MicroPython: Select Board…** (it writes `micropython.board`; *Detect from device
+/ default* clears it). The table follows what you do: another tab, edits (after a short
+pause), the picker, a connected board. When the active tab is not a Python file the table
+shows the board from the setting or the connected board, without uses. The pane costs
+nothing while it is hidden. It needs the web view runtime like the other web panes.
+
+## Flashing firmware
+
+**MicroPython: Flash Firmware…** writes MicroPython to a board. Download the firmware for your
+board from [micropython.org/download](https://micropython.org/download/) first (the dialog has
+the link). Choose:
+
+- **Board** - preselected when the active file, the `micropython.board` setting or the
+  connected board says which one it is; otherwise you pick it (flashing the wrong chip family
+  is never a default).
+- **Firmware file** - `.bin` for the ESP32 family, `.uf2` for the Raspberry Pi Pico. The file is
+  checked right away (extension, size, UF2 structure and chip family): a file for another chip
+  is rejected, and the Flash button stays off until the file is fine. The folder you browsed is
+  remembered.
+
+You are asked once before anything is written. The status bar shows the progress ("Flashing
+ESP32-S3: writing 43 %"; click it, or run **MicroPython: Cancel Firmware Flashing**, to stop).
+While it runs the REPL connection to that board is closed and the other MicroPython commands
+wait; afterwards the editor reconnects (it waits for the port to come back - boards with native
+USB re-enumerate). A failure shows the short reason, advice, and the tool's output under
+**Details**.
+
+**ESP32 family** (ESP32, S2, S3, C3) - choose the serial **port** (likely boards first; the one
+you are connected to is preselected) and a baud rate (460800; 115200 if the connection is
+unreliable). **Erase flash first** wipes the whole flash, including all files on the board
+(`boot.py`, `main.py`, your programs) - leave it off for an ordinary update. If it cannot
+connect: use a data cable (not a charge-only one), close other programs that use the port
+(Thonny, a terminal), and hold the **BOOT** button while pressing **RESET** (or while plugging
+the cable in), then try again. **Cancelling while the firmware is being written may leave the
+board without firmware** - flash it again before using it. The editor runs esptool 5.7.0 from a
+private environment it creates on first use (this needs internet once), in its cache folder
+under `mpy-tools/esptool`; nothing is installed system-wide and your project's environment is
+not touched.
+
+**Raspberry Pi Pico** - hold **BOOTSEL** while plugging the board in (or press RESET while
+holding it); a drive named `RPI-RP2` appears. Choose it in the dialog (Refresh if it is not
+listed yet); the `.uf2` file is copied to it and the board restarts by itself. A file for
+another chip is rejected.
+
 ## Settings
 
 All under `"micropython"` (reference: [settings](reference/settings.md)); a project can
 override the connection / run / sync keys in `.untitled/project.json`:
 `port`, `baudrate`, `interrupt_on_connect`, `reconnect_timeout_s`, `run_timeout_s`,
-`soft_reset_before_run`, `sync_root`, `device_root`, `sync_exclude`, `sync_delete_remote`;
+`soft_reset_before_run`, `board`, `pin_checks`, `sync_root`, `device_root`, `sync_exclude`, `sync_delete_remote`;
 editor UI: `repl_max_lines`, `open_repl_on_connect`, `reconnect_auto_s`.
+
+## Pin checks
+
+A Python file that imports `machine` is checked against its board (the status field shows
+which: a `# board: esp32s3` comment, `micropython.board`, the connected board, else ESP32 —
+shown with a `?`; then the checks still run, against ESP32). Problems appear like any other:
+squiggles, the gutter, hover text, F8, the Problems pane and the status-bar counts (source
+`micropython`). Nothing needs a connected board, and untitled tabs are checked too. The file is
+read, never run.
+
+**Errors:** a pin that does not exist on the board (`no-gpio`), is wired to the flash
+(`flash`), has no ADC / touch / DAC although it is used as one (`no-adc`,
+`no-touch`, `no-dac`; the message lists pins that do), is input only but driven as an output
+(`input-only`), or an ADC channel the board does not have.
+**Warnings:** pins that work only with care — strapping pins that misbehave when pulled,
+the UART0 pins used by the REPL, PSRAM pins on a WROVER, the native USB pins of the S2 / S3 /
+C3, the Pico W's wireless pins (`strap`, `uart0`, `psram`, `usb`, `wifi`), a pull-up / pull-down on a pin without one (`no-pull`),
+an ADC2 pin read while Wi-Fi is imported (`adc2-wifi`), one pin used by two different
+peripherals (`duplicate`) and a pin name the board does not know (`unknown-name`). Notes that
+are only worth knowing (for example the ESP32's GPIO 12) are shown on hover, not as problems.
+
+**What is understood:** `Pin`, `Signal`, `ADC`, `TouchPad`, `DAC`, `PWM`, `I2C` / `SPI` /
+`UART` / `I2S` (and the Soft variants) with their `scl` / `sda` / `tx` … arguments,
+`NeoPixel`, `OneWire`, `DHT11` / `DHT22`, with `machine.` in front or not. A pin is a number,
+a name assigned **once** at the top level of the file to a number or string (`LED = 2`), a
+board name (`Pin("LED")`) or a nested `Pin(...)`. A pin computed at run time, a name from
+another module (`from config import PIN`), a rebound name or arithmetic is skipped silently.
+Files over 1 MB are not checked. While the file has a syntax error the last result stays
+(squiggles may sit slightly off until the file parses again).
+
+**Hover** a pin expression: the GPIO number / name, what the pin can do (ADC channel, touch,
+DAC, RTC, input only, no pull), the board's notes for it with their severity (strapping,
+flash, UART0, USB …) and every other place in the file that uses the same pin ("also used at
+line 12 (adc)"). It appears next to the language server's hover and your plugins' hovers.
+
+Turn it all off with `micropython.pin_checks` (default `true`; a project can override it in
+`.untitled/project.json`): squiggles disappear and nothing runs. The check runs in the
+background about 0.4 s after you stop typing, right after opening or saving, and when the
+board changes; a file you are not looking at is checked when you switch to it.
 
 ## Trying it without a board
 
-A fake board for experiments (in-memory filesystem, a MicroPython-like REPL):
+A fake board for experiments (in-memory filesystem, a MicroPython-like REPL). It is a
+development tool, run from a source checkout (it is not part of the installed app):
 
 ```
-uv run python -m untitled3000.services.micropython.fake --port 7777 --seed path/to/files
+uv run python tools/fake_mpy_board.py --port 7777 --seed path/to/files
 ```
 
 then set `"micropython.port": "socket://127.0.0.1:7777"` (or pick "Other port…").

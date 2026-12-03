@@ -94,6 +94,7 @@ class StatusFields:
         self.fixed = fixed
         self.fields: list[StatusField] = []
         self._texts: dict[str, str] = {}
+        self._tips: dict[str, str] = {}
         self.bar: wx.StatusBar | None = None
         self._relayout: Callable[[], None] = lambda: None
         self._run_command: Callable[[str], object] = lambda _cid: None
@@ -110,6 +111,7 @@ class StatusFields:
             if spec in self.fields:
                 self.fields.remove(spec)
                 self._texts.pop(spec.name, None)
+                self._tips.pop(spec.name, None)
                 self._apply()
 
         return Disposable(remove)
@@ -152,6 +154,25 @@ class StatusFields:
         self.bar.SetStatusText(text, self.index(name))
         if spec.collapse_when_empty and bool(old) != bool(text):
             self._relayout()
+
+    def set_tip(self, name: str, tip: str) -> None:
+        """The tooltip of a field (shown while the mouse rests on it; ``""`` = none)."""
+        if name not in self._texts:
+            raise KeyError(name)
+        if tip:
+            self._tips[name] = tip
+        else:
+            self._tips.pop(name, None)
+
+    def tip_at(self, pos: wx.Point) -> str:
+        """The tooltip of the contributed field under ``pos`` (``""``: none)."""
+        bar = self.bar
+        if bar is None:
+            return ""
+        for i, f in enumerate(self.fields):
+            if self._texts.get(f.name) and bar.GetFieldRect(self.fixed + i).Contains(pos):
+                return self._tips.get(f.name, "")
+        return ""
 
     def widths(self) -> list[int]:
         return [

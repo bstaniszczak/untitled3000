@@ -10,6 +10,7 @@ import wx
 
 if TYPE_CHECKING:
     from untitled3000.core.mpy_sync import SyncPlan
+    from untitled3000.ui.micropython.flash import FlashController, FlashRequest
 
 TITLE = "MicroPython"
 
@@ -81,6 +82,65 @@ def show_text(parent: wx.Window | None, title: str, text: str) -> None:
     dlg.SetSizer(s)
     try:
         dlg.ShowModal()
+    finally:
+        dlg.Destroy()
+
+
+def flash_firmware(parent: wx.Window | None, ctl: FlashController) -> FlashRequest | None:
+    """The Flash Firmware dialog (None = cancelled)."""
+    from untitled3000.ui.micropython import flash
+
+    return flash.ask(parent, ctl)
+
+
+def show_flash_failure(
+    parent: wx.Window | None, message: str, hint: str, log: str, *, retry: bool = False
+) -> bool:
+    """A failed flash: the short message, the troubleshooting hint and the tool's log behind
+    a Details button. Returns True when Retry was chosen (offered when ``retry``)."""
+    dlg = wx.Dialog(
+        parent,
+        title="Flashing failed",
+        style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+    )
+    text = message + (f"\n\n{hint}" if hint else "")
+    label = wx.StaticText(dlg, label=text)
+    label.Wrap(480)
+    details = wx.TextCtrl(
+        dlg,
+        value=log or "(no output)",
+        size=(560, 220),
+        style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP,
+    )
+    details.SetFont(wx.Font(wx.FontInfo(9).Family(wx.FONTFAMILY_TELETYPE)))
+    details.Hide()
+    toggle = wx.Button(dlg, label="Details")
+    buttons = wx.BoxSizer(wx.HORIZONTAL)
+    buttons.Add(toggle)
+    buttons.AddStretchSpacer(1)
+    if retry:
+        again = wx.Button(dlg, wx.ID_RETRY, "Retry")
+        again.Bind(wx.EVT_BUTTON, lambda e: dlg.EndModal(wx.ID_RETRY))
+        buttons.Add(again, 0, wx.RIGHT, 8)
+    close = wx.Button(dlg, wx.ID_CLOSE, "Close")
+    close.Bind(wx.EVT_BUTTON, lambda e: dlg.EndModal(wx.ID_CLOSE))
+    buttons.Add(close)
+    s = wx.BoxSizer(wx.VERTICAL)
+    s.Add(label, 0, wx.EXPAND | wx.ALL, 12)
+    s.Add(details, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 12)
+    s.Add(buttons, 0, wx.EXPAND | wx.ALL, 12)
+
+    def toggled(_: wx.CommandEvent) -> None:
+        details.Show(not details.IsShown())
+        toggle.SetLabel("Hide details" if details.IsShown() else "Details")
+        dlg.Layout()
+        dlg.Fit()
+
+    toggle.Bind(wx.EVT_BUTTON, toggled)
+    dlg.SetSizerAndFit(s)
+    dlg.SetEscapeId(wx.ID_CLOSE)
+    try:
+        return dlg.ShowModal() == wx.ID_RETRY
     finally:
         dlg.Destroy()
 

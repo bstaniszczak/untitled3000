@@ -21,6 +21,98 @@ and **every key is optional**.
   inside WSL, an outside change is noticed within about five seconds.
 - An existing file is never overwritten — at most the `"docker"` section is added, as above.
 
+`.untitled/project.json` and `.untitled/launch.json` are meant to be committed. Next to them
+the editor keeps its own state of the project in a separate folder, which is not.
+
+## The local folder (`.untitled/local/`)
+
+Since 0.7.1 the editor remembers a project **in the project folder**:
+
+| File | What |
+|---|---|
+| `.untitled/local/session.json` | the project's session: pane layout, tabs, carets, folds, tab groups, floating windows, the tree's open folders, breakpoints and watches |
+| `.untitled/local/plugin-storage/<plugin>.json` | what plugins keep per project (only in [trusted folders](settings.md#trusted-folders)) |
+| `.untitled/local/.gitignore` | contains `*`: git ignores the whole folder (this file too), so nothing in it is ever committed and your own `.gitignore` is not touched |
+
+So the layout and the tabs move with the folder (rename it, move it, copy it to another
+disk — the tabs follow; unsaved changes are found too). The folder is hidden in the Files
+tree and never shows up in Go to File, Find in Files or a MicroPython sync.
+
+What stays in the editor's data folder: **unsaved changes** and their undo history (they may
+hold text you would not want in the project, and can be large), the window without a project,
+your default pane layout and the list of trusted folders. The editor also keeps the session
+there, as before, when the project folder cannot hold it: a network share, a
+mapped network drive, a drive root or your home folder, or a folder it cannot write to (the
+log then says so once). The first time you open a project with this version its session is
+moved into the project by the first save.
+
+### How the editor tells your session from someone else's (signing)
+
+A session file inside a project can come from anywhere: you wrote it, or it arrived with a
+repository you cloned, a folder a colleague sent you, an archive you unpacked. A session can
+ask for things you did not choose — a pane layout that shows the terminal (which starts a
+shell), breakpoint conditions, plugin state, tabs of files elsewhere on your disk or on a
+network share. So the editor has to know whether **it** wrote the file.
+
+- **The key.** The first time the editor saves a project session it creates a random secret
+  key in its data folder: `project-state.key` (Windows: `%APPDATA%\Untitled3000\`, Linux:
+  `~/.local/share/Untitled3000/`, macOS: `~/Library/Application Support/Untitled3000/`).
+  The key never leaves that folder: it is not written into any project, not sent anywhere,
+  and there is one per installation (per user account on a computer).
+- **Signing.** Every time the editor saves `.untitled/local/session.json` it adds a
+  `"signature"` line: a checksum (HMAC-SHA256) computed from the whole content of the session
+  **and** the key. Anyone can read the signature; nobody can compute a valid one for
+  different content without the key.
+- **Checking.** When a project is opened, the editor recomputes the checksum. If it matches,
+  the session is **yours** — written by this installation and not changed since — and it is
+  restored in full, whether or not the folder is trusted. If the signature is missing or
+  does not match, the session is **foreign** and the rules below apply.
+
+What signing is **not**: it is not encryption (the session stays a readable JSON file — do
+not put it in a public repository if your open tabs are private; the folder ignores itself
+for git for that reason), and it does not say *who* wrote a foreign session, only that this
+installation did not.
+
+When your own session counts as foreign, and what to do:
+
+| Situation | Why | What happens / what to do |
+|---|---|---|
+| You copied or synced the project to **another computer** (or another user account) | that installation has a different key | restored as foreign once; [trust the folder](settings.md#trusted-folders) to get the layout too. The next save signs it with that computer's key, and from then on it is that computer's own |
+| You **reinstalled** the editor or deleted its data folder | the key is gone; a new one is created | every project's session is foreign once, then signed again by the next save. To avoid this, keep `project-state.key` when you move or back up the data folder |
+| You **edited `session.json` by hand** | the content no longer matches the signature | foreign once; the next save signs what was restored |
+| The key file is damaged (empty, cut short) | no valid key | the editor replaces it with a new key; until then it keeps sessions in its data folder instead of writing unsigned ones into projects |
+
+A foreign session never becomes yours by itself: the editor signs only what it actually
+restored (for an untrusted folder that is the reduced, safe part), never the foreign file as
+it was.
+
+**Cloned repositories and other sessions you did not write.** A session your installation
+did not sign is *foreign*:
+
+- If the editor also has your own copy of the project's session (in its data folder), yours
+  is used and kept — a foreign file never replaces it, whatever it claims.
+- In a folder that is **not trusted**, a foreign session restores **only views**: the tabs of
+  files inside the project with their carets, folds and tab groups, floating editor windows
+  and the tree's open folders. It does not restore the pane layout (your default is used, so
+  no terminal starts), breakpoints, watches or the last debug configuration, plugins' pane
+  and tab state, preview-only tabs (they open as text), or tabs of files outside the project.
+- In a **trusted** folder it also restores the pane layout, debug state and plugins' state
+  (trusting a folder means trusting what is in it) — but still never tabs outside the
+  project, on network shares or naming devices, and never unsaved text of another project.
+- A session file the editor cannot read (damaged, far too large) is ignored and left where it
+  is; the next save replaces it.
+
+If `.untitled` or `.untitled/local` is a link or junction to another folder, the editor
+does not use it: the session and plugin storage stay in its data folder.
+
+**Plugin storage in trusted folders:** trusting a folder also means using the plugin state
+stored in it — a `.untitled/local/plugin-storage/` file that was force-added to git or came
+with a pull is read in place of the copy in the editor's data folder.
+
+**A session file someone force-added to git:** the folder's `.gitignore` cannot hide a file
+git already tracks, so git shows `.untitled/local/session.json` as modified after every save.
+Remove it from the repository (`git rm --cached .untitled/local/session.json`) to stop that.
+
 ## All keys
 
 ```jsonc

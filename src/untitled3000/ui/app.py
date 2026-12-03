@@ -218,8 +218,13 @@ class Application:
         from untitled3000.ui.updates import UpdateNotifier
 
         self.updates = UpdateNotifier(self)  # update check + What's new (after startup)
+        from untitled3000.core.project_state import LocalState
+
+        # a project's session and plugin storage live in its .untitled/local/ when it can
+        # hold them (core/project_state.py); hot-exit buffers stay in the data folder
+        self.local_state = LocalState(self.paths.data_dir, is_trusted=self.trust.is_trusted)
         store = NullSessionStore if separate else SessionStore
-        self.sessions = store(self.paths.sessions_dir)
+        self.sessions = store(self.paths.sessions_dir, local=self.local_state)
         self.state = GlobalState.load(self.paths.state_file)
         self.recent_projects = RecentProjects(self.paths.data_dir / "recent_projects.json").load()
         # sessions saved under a \\wsl$ spelling are now keyed by \\wsl.localhost (core.paths)

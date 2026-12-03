@@ -59,10 +59,12 @@ def test_storage_round_trip_and_files(u3k: Any, host: Any, rt: Any, tmp_path: Pa
         "version": 1,
         "items": {"recent": ["a", "b"]},
     }
-    # per project: none without a project; with the project's session, not in its folder
+    # per project: none without a project; in an untrusted folder with the project's session
+    # in the user data folder, not in the project (trusted folders: tests/services)
     assert rt.project_storage is None
     root = tmp_path / "proj"
     root.mkdir()
+    u3k.app.trust.store.untrust(root)  # the fixture trusts tmp_path
     u3k.open_folder(root)
     wait_project(u3k)
     project = rt.project_storage
@@ -70,7 +72,7 @@ def test_storage_round_trip_and_files(u3k: Any, host: Any, rt: Any, tmp_path: Pa
     project.set("db", "prod")
     host.storages.flush()
     files = list(u3k.app.paths.sessions_dir.glob(f"*/plugin-storage/{PLUGIN}.json"))
-    assert len(files) == 1 and not list(root.rglob("*.json"))
+    assert len(files) == 1 and not list(root.rglob(f"{PLUGIN}.json"))  # untrusted folder
     # uninstall: the files go
     host.storages.remove_plugin(PLUGIN).result(10)
     assert not file.exists() and not files[0].exists()

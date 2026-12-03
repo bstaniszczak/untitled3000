@@ -21,7 +21,7 @@ browser, commands) sits on top of `DeviceSession` — see *UI side* below.
 | `services/micropython/errors.py` | `MpyError` and subclasses |
 | `services/micropython/config.py` | `MicroPythonSettings` / `settings_from(get, project)` |
 | `services/micropython/stubs.py` | `stub_advice(info)`: stub package + basedpyright wiring (text only, installs nothing) |
-| `services/micropython/fake.py` | `FakeBoard`, `FakeSerial`, `FakeDeviceServer`, CLI |
+| `tests/fake_micropython.py` | test double, not shipped: `FakeBoard`, `FakeSerial`, `FakeDeviceServer`, CLI (`tools/fake_mpy_board.py`); `ports.register_fake` takes any `FakeBoardLike` |
 
 ## Decision: in-process device thread, own protocol client (not mpremote subprocesses)
 
@@ -235,7 +235,7 @@ Over TCP (also for mpremote): `FakeDeviceServer(board)` → `server.url` =
 `socket://127.0.0.1:<port>`. From a shell, to try the UI without hardware:
 
 ```
-uv run python -m untitled3000.services.micropython.fake --port 7777 --seed path/to/files
+uv run python tools/fake_mpy_board.py --port 7777 --seed path/to/files
 # then "micropython.port": "socket://127.0.0.1:7777"
 ```
 
@@ -331,3 +331,285 @@ typing, Ctrl+C, key routing, paste mode, run + stop, traceback links (`<stdin>` 
 synced module), sync with a `sync_root` subfolder + unticked file, upload current file,
 Device Files list / upload / download / mkdir / rename / delete, edit-on-device round trip,
 unplug → auto reconnect / manual reconnect, port picker memory, resets, stub help.
+
+## Boards and pin analysis (`core/mpy_boards/`, `core/mpy_pins.py`; pure, wx-free)
+
+**Board data.** `mpy_boards.BOARDS` maps an id (`esp32`, `esp32s2`, `esp32s3`, `esp32c3`,
+`rp2040` = Pico, `rp2040w` = Pico W) to a `Board`: `pins` (`gpio -> PinInfo`: `adc` label such
+as `ADC1_CH4` / `ADC2_CH0`, `touch`, `dac`, `rtc`, `input_only`, `no_pull`, `notes`),
+`named` (`Pin("LED")`; `None` = a name that is not a GPIO), rp2 ADC channel maps, and the
+flashing facts (`esptool_chip`, `firmware_offset`). A `Note` has a severity (`error` = does
+not work / crashes, `warning` = works under conditions, `info` = only worth knowing) and a
+tag; the tags `flash`, `psram`, `strap`, `uart0`, `usb`, `wifi` (CYW43) back the
+`PinInfo.flash` / `.psram` / `.strapping` / `.uart0` / `.usb` / `.cyw43` properties.
+`find_board(name)` accepts ids and aliases (`s3`, `pico_w` ...).
+
+`esp32` is the WROOM (GPIO 16 / 17 free); `esp32-wrover` is the same chip with the PSRAM
+warning on 16 / 17 - the board resolution (B2) should pick it when the device reports SPIRAM.
+Only the pins that crash or break something are warnings; strapping pins that are usually
+harmless (ESP32 GPIO 12, C3 GPIO 8) are `info` notes, shown on hover but not as diagnostics.
+
+A board is a **spec dict** (`mpy_boards/data.py`; pin lists as `"0-19,21-23"`), built by
+`board_from_spec` and added with `register(spec)` - another board is data, not code. A label
+or note on a GPIO outside `gpios` raises `ValueError`. Tests (`tests/core/test_mpy_boards.py`)
+pin datasheet facts per board; when you add a board add the same kind of spot checks. The pin
+tables are based on ESP Pin Doctor by Piotr Stankiewicz (used with permission); the module
+docstring of `data.py` lists the datasheets.
+
+**Analysis.** `analyze_pins(text, board, previous=None) -> PinAnalysis` reads the text with
+`ast` (nothing runs) and returns `uses` (`PinUse`: pin, role such as `pin` / `adc` /
+`i2c.scl`, whether it drives the pin, pull, position) and `diagnostics` (`PinDiagnostic`:
+severity `ERROR` / `WARNING`, message, `code` = note tag or `input-only`, `no-adc`,
+`no-touch`, `no-dac`, `no-gpio`, `no-pull`, `adc2-wifi`, `duplicate`, `unknown-name`).
+Only files importing `machine` are analysed; pins are literals, module-level constants
+assigned once, board names, or a nested `Pin(...)`; anything computed is skipped. Calls are
+matched by name (`Pin` and `machine.Pin` alike).
+
+Positions: `range` = 0-based line + UTF-8 byte columns (the `core.textpos.Span` the
+diagnostics store and Scintilla use), `char_range` = the same places in characters;
+`PinDiagnostic.to_diagnostic()` gives a `core.diagnostics.Diagnostic` (`source="micropython"`).
+While the text does not parse, pass the last result as `previous`: it comes back with
+`stale=True` (re-checked against the new board if the board changed). Work is bounded in AST
+nodes (`MAX_NODES`, source order; `truncated=True`) and text size (`MAX_CHARS`, then the
+result is stale / empty) - never in wall-clock time.
+
+## Board resolution (`core/mpy_board_resolve.py`; `ui/micropython/bridge.py`)
+
+One answer to "which board applies to this file" (consumers: pin diagnostics, hover, a pinout
+pane): `bridge.board_for(view) -> Resolution(board, source, problem)`.
+
+**Pure part** (wx-free, `tests/core/test_mpy_board_resolve.py`): `board_comment(text)` ->
+`(name, line)` (first 30 lines, `# board: x` / `# board=x`), `imports_machine(text)`,
+`board_from_machine(machine)` (the chip after `with` decides; `spiram` -> `esp32-wrover`;
+`Pico W` -> `rp2040w`; None for chips without data), `resolve_board(comment=, setting=,
+machine=)`. Precedence: comment, setting, device, `DEFAULT_BOARD` (`source == "default"`,
+`is_fallback`). An unknown name (`find_board` fails) adds `unknown board 'x' in …` to
+`Resolution.problem` and resolution continues; `describe()` / `field_text()` give the tooltip
+and status text.
+
+**Setting.** `micropython.board` (`MicroPythonSettings.board`, `""` = not set). The bridge
+reads the project's `project.json` `"micropython"` object in the background (`""` there
+overrides a user value, i.e. means "detect again") over the merged user settings.
+`bridge.set_board_setting(board)` writes `["micropython", "board"]` with
+`services.settings_writer` (shared `app.plugins.settings_writer`): to the project file when a
+project is open, else the user file (`""` removes it there).
+
+**Refreshing** (`bridge.refresh_board()`, GUI thread, no I/O): on `ActiveViewChanged`,
+`BufferOpened`, `BufferSaved`, `SettingsChanged`, `ProjectConfigChanged` and connect /
+disconnect. Edits are noticed by a 0.6 s timer that runs only while a Python file is
+active and compares the document's `change_counter` - the head (first 200 lines, 16 kB) is read
+again only after a change. The field (`ext.status`, name `board`, hidden while empty) is
+shown when the file imports `machine`, a board is connected or the setting is set; its
+tooltip comes from the new `StatusFields.set_tip` (status bar `EVT_MOTION`).
+`bridge.on_board_changed(cb)` -> `Disposable`: `cb(view, resolution)` when the active Python
+view's resolution changes. Command: `micropython.select_board`.
+
+## Pin diagnostics and pin hover (`ui/micropython/pins.py`; `core/mpy_pin_sched.py`, `core/mpy_pin_hover.py`)
+
+`PinChecks` (one per window, `frame.micropython.pins`, created by `subsystem.install`) shows
+`analyze_pins` results for the active Python files. API for other features (the Pinout pane):
+`pins.analysis_for(view) -> PinAnalysis | None` (None: not analysed: not Python, checks off,
+never active) and `pins.on_analysis_changed(cb) -> Disposable` with `cb(view, analysis)`;
+`analysis=None` when a view's analysis was dropped (checks off, closed, no longer Python).
+`pins.check(view)` forces a check; `pins.enabled()` is the `micropython.pin_checks` value.
+
+**Diagnostics path.** The controller owns a `DiagnosticStore` (server and source
+`micropython`, one URI per tab: the file's, or `untitled:<buffer id>`) and registers it the way
+the plugins' diagnostics are: `frame.lsp.watch_store(store, counted=True)` (squiggles, gutter,
+hover on a squiggle, F8, edits move the ranges, status counts) and
+`frame.problems.add_store(store)` (Problems pane). Nothing else is needed for those.
+
+**Scheduling.** `core/mpy_pin_sched.py`: `RunKey(buffer, change counter, board id, generation)`
+says what a run was made for; `needs_run(done, current)` / `is_current(started, current)`;
+`Settle(2)` is the typing debounce. A 0.25 s `dispatcher.call_later` tick (alive only while a
+Python file is active and checks are on) feeds the active view's counter to `Settle`; two quiet
+ticks and a moved key start a check. Opening, saving, `ActiveViewChanged`, `on_board_changed`
+(fires for the active view only) and settings changes call `check` at once; a view that is not
+active is checked when it becomes active (its `RunKey.board` is compared then). `check`
+snapshots `GetText()` on the GUI thread (a text without the word `machine`, or over
+`MAX_CHARS`, gets an empty analysis without a worker), runs `analyze_pins(text, board, previous)`
+with `app.runtime.run_blocking` and the future's callback posts the result through
+`dispatcher.post`. One run per buffer at a time; a result whose key is no longer current is
+dropped (`state.key = None` -> the next tick runs again). A `stale` result of the same board
+leaves the store alone (the store's `shift` already moved the squiggles with the edits), and
+the hover ignores a stale analysis or one older than the view's text.
+
+**Setting.** `micropython.pin_checks` (`MicroPythonSettings.pin_checks`, default true); the
+project's `project.json` `"micropython"` object overrides it (read once per project in the
+background and again on `ProjectConfigChanged`). Switching it off drops every state and clears
+the store; on, it checks the active view.
+
+**Hover.** `LspBridge.add_native_hover(source)`: an in-process hover source (not a plugin) with
+`label`, `applies(view)` and `hover_markdown(view, byte_offset)` (GUI thread, cheap).
+`LspFeatures.hover` converts its Markdown to plain text and merges it with the server's and the
+plugins' hovers (`merge_hovers`; the source's text first; with several sources each gets a
+`── label ──` header); `sync_plugin_hover` binds the mouse dwell for a tab with a native source
+that applies, even without diagnostics. The text is built by the pure
+`core.mpy_pin_hover.pin_hover(analysis, board, pos)` (GPIO, capabilities, the board's notes with
+severity, other uses of the same GPIO).
+
+**Tests.** `tests/core/test_mpy_pin_hover.py` (hover text, `RunKey`, `Settle`);
+`tests/ui/test_micropython_pins_ui.py` (GUI: diagnostics, `# board:` change, the setting,
+hover, untitled tab, closing).
+
+## Firmware flashing (`services/micropython/flash/`, `core/mpy_flash.py`; wx-free)
+
+The non-GUI part of "Flash Firmware…" (the dialog / command / status-bar progress, closing and
+reopening the device session are the UI step's job). Two methods, chosen by
+`core.mpy_flash.flash_method(board)`: `Board.esptool_chip` set (ESP32 family) -> **esptool**;
+`None` (RP2040) -> copy a **`.uf2`** to the BOOTSEL drive.
+
+| Module | Role |
+|---|---|
+| `core/mpy_flash.py` | pure: `plan_esptool` (argv steps), `check_firmware` (extension, size <= 32 MB, UF2 structure + family, ESP magic byte as a *warning*), `EsptoolProgress` (output chunks -> `ProgressEvent`), `classify_failure` (short user message), `find_uf2_drives` / `drives_for_board` (`INFO_UF2.TXT`) |
+| `flash/env.py` | `EsptoolEnv`: managed environment, `ESPTOOL_VERSION` (the ONE pin) |
+| `flash/esp.py` | `flash_esp(...)` |
+| `flash/uf2.py` | `list_uf2_drives()`, `flash_uf2(...)` |
+| `flash/firmware.py` | `validate_firmware(board, path)` (reads the file in a worker thread) |
+| `flash/models.py` | `FlashProgress`, `FlashResult`, `FlashCancel`, `SessionHook` |
+| `platform/__init__.py` | `removable_roots()`: drive letters (Windows, `GetLogicalDrives`) / FAT mount points (Linux `/proc/self/mounts`, macOS `getmntinfo`), read fresh |
+
+**API the UI calls** (all `async`, on the AsyncRuntime loop; callbacks run on the loop thread):
+
+```python
+await validate_firmware(board, path) -> FirmwareCheck            # errors block, warnings are shown
+EsptoolEnv().ready / await EsptoolEnv().ensure(progress) -> argv # prefix; FlashEnvError on failure
+await flash_esp(board, port, firmware, *, env, progress=None, erase=False, baud=460800,
+                cancel=None, before=None, after=None) -> FlashResult
+await list_uf2_drives() -> list[Uf2Drive]                        # core.mpy_flash.drives_for_board filters
+await flash_uf2(board, firmware, drive, *, progress=None, cancel=None, before=None, after=None)
+```
+
+`FlashProgress(phase, percent|None, text, step, steps)`, phases `preparing` (env build) /
+`connecting` / `erasing` / `writing` / `verifying` / `resetting`. `FlashResult(status, message,
+log, warnings)`: `status` is `ok` / `cancelled` / `failed`; `message` is short and readable,
+`log` is esptool's raw output tail. `FlashCancel().cancel()` works from any thread; cancelling
+the task also kills esptool (and re-raises). `before()` / `after()` are the seam to the device
+session: `before` closes it once the file and the environment are ready (a bad file never
+touches the session), `after` always runs afterwards, also after a failure or a cancel.
+One esptool flash per port at a time (a second one gets a `failed` result).
+
+**The esptool environment.** `<user cache>/mpy-tools/esptool/<key>/` (`U3K_HOME/cache/...` in
+tests): a virtual environment made by the *bundled uv* through `PluginEnvs` (the plugin
+environment machinery - same uv lookup, kill-on-cancel, no half-built folder), with
+`esptool==ESPTOOL_VERSION` installed. The key hashes the requirement, so bumping the pin builds
+a new environment and deletes the old one; an interrupted build is never "ready". Offline / uv
+missing -> `FlashEnvError` with a readable text; calling `ensure` again retries. Never a
+system-wide install and never the project's `.venv`. esptool is GPL-2.0-or-later: it is
+only *run* (`python -m esptool ...`, argv list, no shell) from that environment, never imported or
+bundled.
+
+**CLI.** Pinned: esptool 5.7.0 (verified with `python -m esptool --help`, `write-flash --help`,
+`erase-flash --help`). Global options go *before* the command: `--chip <esptool_chip> --port P
+--baud B erase-flash` / `write-flash 0x<firmware_offset> <file>` (v5 spelling; `erase_flash` /
+`write_flash` are deprecated aliases). Output is run with `PYTHONUNBUFFERED`, `PYTHONUTF8`,
+`NO_COLOR`; piped (no TTY) v5 prints one "Writing at 0x... NN%" line per update, v4 and TTY
+runs redraw with `
+` - `EsptoolProgress` accepts both (`(NN %)` and `NN.N%`). When bumping the
+pin, re-check: the command names, the output strings the parser and `classify_failure` match,
+and that `tests/fake_esptool.py` still looks like the real thing.
+
+**UF2.** `flash_uf2` copies in 64 KiB chunks in a worker thread (progress is marshalled back to
+the loop). The board reboots when the last block lands, so an error *after* the last byte (the
+drive vanished) is success; an error before it is a failure; cancelling removes the partial
+file (the board stays in BOOTSEL - copy again). The target must contain `INFO_UF2.TXT`.
+
+**Tests.** `tests/core/test_mpy_flash.py` (pure), `tests/services/micropython/test_mpy_flash_service.py`
+with `tests/fake_uv.py` (the environment), `tests/fake_esptool.py` (output with `
+` progress,
+failures, slow modes for cancelling) and a temp folder as the BOOTSEL drive. Nothing touches a
+serial port, the network or a real uv; `U3K_TEST_REAL_UV=1` adds one test that builds the real
+environment (downloads esptool from PyPI into a temp uv cache).
+
+## Pinout pane (`core/mpy_pinout.py`, `ui/micropython/pinout.py`, `data/webview/pinout/`)
+
+Command `micropython.toggle_pinout`, AUI pane `pinout` (right dock, hidden by default), one
+`WebPage` (label `pinout`) created on first show. **Free while hidden**: no web view, no
+timer, no analysis; `PinoutPane.layout_changed` (`ext.on_layout_change`) activates it when
+shown and deactivates it when hidden (also checked by its own timer, for the pane's close
+button).
+
+**Model** (`build_pinout(board, analysis | None, resolution | None, *, setting, file_active)`,
+pure, JSON-able; the page only renders and filters it). Top level: `type: "model"`, `board`
+(`id`, `name`, `chip`), `source` / `problem` (the `Resolution`), `setting` (the current
+`micropython.board`), `boards` (`id`, `name` of every board, for the picker), `filters`
+(the capability chips the board has data for: `adc`, `touch`, `dac`, `pwm`), `file`
+(`analysed`, `stale`, `hint`), `rows`, `unmapped`, `counts` (`total`, `used`, `errors`,
+`warnings`, `free`, `unmapped`). A row: `gpio`; `caps` (`{k, t}`); `notes` (`{sev, tag, text}`);
+`names` (`Board.named` of the pin); `uses` (`{i, role, line, pin}`, `i` = index into
+`analysis.uses`, `line` 1-based); `diags` (`{sev, code, message, line}`); `mark` (worst
+diagnostic); `worst` (worst note); `has` (filters matched; `pwm` = output-capable and no
+error note); `used`; `safe` (no error / warning note); `free` (safe and unused); `search`
+(lower-case text of GPIO, capabilities, tags, names). Uses / diagnostics whose pin is not a
+GPIO of the board (`Pin("LED")` on a Pico W, unknown names) go to `unmapped`. Page text
+is set with `textContent` only.
+
+**Messages.** Host -> page: the model (`u3k.onMessage`). Page -> host (`u3k.post`, validated
+by `mpy_pinout.parse_command`, handled after the callback via `Dispatcher.post`):
+`{type: "jump", use: <index>}` (selects the use's pin expression in the active editor, the
+editor gets the focus; ignored when that tab is no longer active) and `{type: "board",
+board: <id | "">}` (`bridge.set_board_setting`). The model is not re-sent when its JSON is
+unchanged (keeps the page's focus). `filter.js` (pure, `tests/core/test_pinout_js.py` under
+node) holds the client-side filtering.
+
+**Updates.** While active a 0.25 s timer compares `(active view, change_counter,
+micropython.board, connected machine)`; a change re-resolves the board (`board_for(view)`,
+else `resolve_board(setting, machine)` for a non-Python tab), asks the analysis source and
+sends the model. `ActiveViewChanged` refreshes at once. Analysis results arrive through
+`on_analysis_changed`; an analysis made for another board than the resolved one is not
+shown until the new one arrives.
+
+**The analysis source.** The pane codes against `AnalysisSource` (a Protocol:
+`analysis_for(view) -> PinAnalysis | None`, `on_analysis_changed(cb) -> Disposable`, `cb(view,
+analysis | None)`). `PinoutPane.source` is resolved on every use (the pane is created before
+the bridge and `PinChecks`): the shared controller `frame.micropython.pins` while
+`micropython.pin_checks` is on - a file is analysed once for the squiggles and the pane, the
+pane never asks for a run - else the pane's own `LocalAnalysisSource` (`request(view,
+board_id)` debounces 0.4 s, snapshots the text on the GUI thread, runs `analyze_pins` on a
+worker via `AsyncRuntime`, latest wins, the last analysis of up to 8 views is kept), because
+with the setting off the controller produces nothing. The source being the local one is part
+of the pane's refresh stamp, so toggling the setting re-fills the pane. The pane subscribes to
+both sources while shown; an analysis whose `board_id` differs from the board the pane resolved
+(`bridge.board_for`) is not shown until the matching one arrives (the controller reports it via
+`on_analysis_changed`); `None` (analysis dropped) empties the use marks.
+
+Tests: `tests/core/test_mpy_pinout.py`, `tests/core/test_pinout_js.py`, GUI
+`tests/ui/test_micropython_pinout_ui.py` (model for an ESP32 file, jump, picker, hidden = no
+work; the page's own DOM is not driven).
+
+## Firmware flashing UI (`ui/micropython/flash.py`, `core/mpy_flash_ui.py`)
+
+Commands `micropython.flash_firmware` / `micropython.cancel_flash`, context key
+`micropython_flashing` (documented in the subsystem's `CONTEXT_KEYS`). Pure part
+(`core/mpy_flash_ui.py`, tests `tests/core/test_mpy_flash_ui.py`): `can_flash(FlashForm)` ->
+reasons the Flash button is off, `preselect_board(source, id)` (nothing for the default
+fallback), `progress_text`, `confirm_text`, `troubleshooting_hint(message)`, and `LOCK`
+(`FlashLock`: one flash per application; the Flash command is disabled while it is held).
+
+`FlashController` (one per window, `bridge.flash_controller()`; `bridge.flashing` = it holds the
+lock): `start()` -> `dialogs.flash_firmware` (the modal `FlashDialog`; ports / BOOTSEL drives /
+the firmware check run on the AsyncRuntime, results through the dispatcher, a sequence number
+drops stale checks) -> `dialogs.confirm` -> `begin(request)`. `begin` runs one coroutine on the
+loop: UF2 -> `flash_uf2`; esptool -> `EsptoolEnv.ensure` (so an environment failure is told
+apart and offers *Retry*) then `flash_esp`. Progress goes through `post_latest` to
+`set_status_action` ("... - click to cancel"). Cancel: confirm -> `FlashCancel.cancel()` (+ the
+task is cancelled while the environment is being built). Test seams on the controller: `env`,
+`esptool_cmd`, `extra_env`, `drive_roots`.
+
+**Session.** `before` (service hook) disconnects the session when it was connected to the flashed
+port (a UF2 board: when the bridge had a port, connected / reconnecting / lost) and the bridge's
+auto-reconnect is stopped. The session is reopened from the result handler, not `after`: only
+there is the outcome known. After success - or a failure / cancel before esptool wrote anything -
+`_reconnect` retries `_connect_coro(..., flash_ok=True)` with the usual backoff for
+`max(10 s, micropython.reconnect_timeout_s)` (native-USB boards re-enumerate); after a failure
+that touched the flash the REPL stays disconnected and the message says so. While `bridge.flashing`
+`_connect_coro` raises `UiError` (so run / sync / file operations report "being flashed"), and
+`connect`, `run_source`, `repl_send`, `interrupt` refuse with a status message.
+
+**Closing.** `WorkspaceHook(close_warnings=...)` makes the window ask before closing during a
+flash; `DeviceBridge.close()` then cancels it (esptool is killed by the service, a UF2 copy stops
+between chunks). A project switch does not touch the flash: it belongs to the window, not the
+project. The last browsed folder is `app.state.misc["micropython.flash_folder"]`.
+
+**Tests.** `tests/ui/test_micropython_flash_ui.py` (GUI): fake esptool (`FAKE_ESPTOOL_MODE`),
+fake uv, a temp folder as the BOOTSEL drive, the fake board for the session close / reopen.

@@ -7,8 +7,9 @@ import threading
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+from tests.fake_micropython import FakeBoard
+
 from untitled3000.services.micropython import DeviceSession, MpyEvent, OutputEvent
-from untitled3000.services.micropython.fake import FakeBoard
 
 
 def run[T](coro: Coroutine[Any, Any, T], timeout: float = 30.0) -> T:

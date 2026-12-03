@@ -12,6 +12,7 @@ from forge_helpers import Scenario, commit_all, init_repo, run, sh, write
 
 from untitled3000.services.forge import (
     DiffPosition,
+    ForgeException,
     ForgeRepo,
     ForgeService,
     ForgeUnsupported,
@@ -494,6 +495,48 @@ def test_discard_approve_unapprove_merge(gl_fake: FakeForgeCli, gl_repo: ForgeRe
     gl_fake.rest("POST", f"{MR}/3/approve", {})
     assert run(gl_repo.submit_review(cr, None, "approve")) == ()
     assert not gl_fake.calls(f"POST {MR}/3/draft_notes/bulk_publish")
+
+
+@pytest.mark.parametrize("status", [401, 409])
+def test_approve_retries_without_the_sha_when_the_head_is_unchanged(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo, status: int
+) -> None:
+    """The target branch moved: GitLab refuses the head's own sha (409, formerly 401)."""
+    cr = parse_merge_request(gl_mr(3))
+    _view(gl_fake, gl_mr(3))
+    gl_fake.rest("POST", f"{MR}/3/approve", {"approved": True})
+    gl_fake.rest(
+        "POST",
+        f"{MR}/3/approve",
+        {"message": "Merge request diff changed since a version with this SHA."},
+        status=status,
+        body={"sha": "a" * 40},
+    )
+    run(gl_repo.approve(cr))
+    assert [c["body"] for c in gl_fake.calls(f"POST {MR}/3/approve")] == [{"sha": "a" * 40}, {}]
+
+
+def test_approve_is_not_repeated_when_the_merge_request_has_new_commits(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    cr = parse_merge_request(gl_mr(3))
+    _view(gl_fake, gl_mr(3, head_sha="c" * 40))
+    gl_fake.rest("POST", f"{MR}/3/approve", {"message": "SHA does not match"}, status=409)
+    with pytest.raises(ForgeException, match="new commits"):
+        run(gl_repo.approve(cr))
+    assert len(gl_fake.calls(f"POST {MR}/3/approve")) == 1
+
+
+def test_a_refused_approval_does_not_ask_to_log_in(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    """GitLab answers 401 to an approval it refuses (e.g. approved already)."""
+    cr = parse_merge_request(gl_mr(3))
+    _view(gl_fake, gl_mr(3))
+    gl_fake.rest("POST", f"{MR}/3/approve", {"message": "401 Unauthorized"}, status=401)
+    with pytest.raises(ForgeException, match="refused the approval") as info:
+        run(gl_repo.approve(cr))
+    assert not info.value.hint
 
 
 # ----------------------------------------------------------------------------- checkout

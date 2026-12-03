@@ -1,5 +1,5 @@
 {
-  "description": "--glob arguments for ripgrep: !<name> for each built-in name (sorted), then !<exclude> for each cleaned project exclude.",
+  "description": "--glob arguments for ripgrep: !<name> for each built-in name (sorted), then !**/<path> for each built-in path (.untitled/local, the editor's local state, at any depth), then !<exclude> for each cleaned project exclude.",
   "cases": [
     {
       "id": "excludes",
@@ -15,6 +15,7 @@
         "!.pytest_cache",
         "!.ruff_cache",
         "!__pycache__",
+        "!**/.untitled/local",
         "!node_modules",
         "!*.min.js"
       ]
@@ -29,7 +30,8 @@
         "!.mypy_cache",
         "!.pytest_cache",
         "!.ruff_cache",
-        "!__pycache__"
+        "!__pycache__",
+        "!**/.untitled/local"
       ]
     }
   ]

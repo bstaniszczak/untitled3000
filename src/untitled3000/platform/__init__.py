@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -218,6 +219,30 @@ def drive_type(path: str) -> DriveType:
     return "unknown"
 
 
+def removable_roots() -> list[str]:
+    r"""Roots of the mounted volumes a USB bootloader drive (a Pico in BOOTSEL mode) can
+    appear as, read fresh (no cache: the drive was mounted a moment ago).
+
+    Windows: the local and removable drive letters (not network drives, not optical).
+    Linux: mount points of FAT / exFAT file systems; macOS: the same, from ``getmntinfo``.
+    Only lists the roots (drive letters / mount points): it never reads the volumes, so it
+    does not block on them; the caller then reads ``INFO_UF2.TXT`` from each root.
+    """
+    if IS_WINDOWS:
+        from untitled3000.platform import windows
+
+        keep = (windows.DRIVE_REMOVABLE, windows.DRIVE_FIXED)
+        return [r for r in windows.logical_drive_roots() if windows.get_drive_type(r) in keep]
+    from untitled3000.platform import posixfs
+
+    try:
+        mounts = posixfs.read_mac_mounts() if IS_MACOS else posixfs.read_linux_mounts()
+    except OSError, ValueError:
+        return []
+    fat = {"vfat", "msdos", "exfat", "fat", "fat32", "fuseblk"}
+    return [point for point, fstype in mounts if fstype.lower() in fat]
+
+
 def reveal_command(path: str | os.PathLike[str]) -> list[str] | str | None:
     r"""Command that shows ``path`` selected in the system file manager (for
     ``subprocess.Popen``), or ``None`` where there is no such command (Linux: callers open
@@ -313,6 +338,29 @@ def user_path() -> UserPath | None:
     """The user ``PATH`` store on Windows; None elsewhere (Linux / macOS: the shell's start-up
     files decide, the editor does not edit them)."""
     return UserPath() if IS_WINDOWS else None
+
+
+#: IsReparseTagNameSurrogate: the reparse point stands for another named entity (a junction, a
+#: symbolic link, a WSL symbolic link) — unlike e.g. a OneDrive placeholder, which is the file
+_NAME_SURROGATE = 0x20000000
+
+
+def is_redirected(path: str | os.PathLike[str]) -> bool:
+    """``path`` leads somewhere else: a symbolic link, or on Windows a junction / another
+    name-surrogate reparse point (``os.path.islink`` does not see junctions). One ``lstat``,
+    never followed. False when ``path`` does not exist; True when it cannot be examined
+    (callers then leave it alone)."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError, NotADirectoryError:
+        return False
+    except OSError, ValueError:
+        return True
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    if IS_WINDOWS and getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return bool(getattr(st, "st_reparse_tag", 0) & _NAME_SURROGATE)
+    return False
 
 
 def make_directory_link(target: str | os.PathLike[str], link: str | os.PathLike[str]) -> None:

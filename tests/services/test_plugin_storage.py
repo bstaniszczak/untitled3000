@@ -13,7 +13,9 @@ from pathlib import Path
 import pytest
 
 from untitled3000.core.async_bridge import AsyncRuntime
+from untitled3000.core.paths import normalize_path
 from untitled3000.core.plugin_host import MAX_STORAGE_BYTES
+from untitled3000.core.project_state import LocalState
 from untitled3000.services.plugin_storage import PluginStorages, PluginStore
 
 
@@ -161,3 +163,161 @@ def test_a_failed_write_is_not_taken_for_written(
     fail[0] = False
     store.flush()  # the editor exits (or the next change): written again
     assert _items(file) == {"a": 1} and store.error == ""
+
+
+# --- per-project stores in .untitled/local (trusted folders) -----------------------------------
+
+
+def _local(tmp_path: Path, trusted: bool = True) -> LocalState:
+    return LocalState(
+        tmp_path / "data", is_trusted=lambda _r: trusted, path_class=lambda _p: "local"
+    )
+
+
+def _storages(tmp_path: Path, local: LocalState | None) -> PluginStorages:
+    data = tmp_path / "data"
+    return PluginStorages(data, data / "sessions", local=local)
+
+
+def test_a_trusted_projects_store_lives_in_its_local_folder(tmp_path: Path) -> None:
+    root = normalize_path(tmp_path / "proj")
+    root.mkdir()
+    storages = _storages(tmp_path, _local(tmp_path))
+    store = storages.project_store("demo", root)
+    store.set("k", 1)
+    file = root / ".untitled" / "local" / "plugin-storage" / "demo.json"
+    assert storages.project_file("demo", root) == file
+    assert _items(file) == {"k": 1}
+    assert (root / ".untitled" / "local" / ".gitignore").is_file()
+    assert not storages.data_project_file("demo", root).exists()
+
+
+def test_an_untrusted_project_keeps_the_data_folder_copy(tmp_path: Path) -> None:
+    # a repository may ship .untitled/local/plugin-storage/<p>.json: plugins never read it
+    root = normalize_path(tmp_path / "proj")
+    planted = root / ".untitled" / "local" / "plugin-storage" / "demo.json"
+    planted.parent.mkdir(parents=True)
+    planted.write_text('{"version":1,"items":{"cmd":"evil"}}', encoding="utf-8")
+    storages = _storages(tmp_path, _local(tmp_path, trusted=False))
+    store = storages.project_store("demo", root)
+    assert store.get("cmd") is None
+    store.set("k", 2)
+    assert _items(storages.data_project_file("demo", root)) == {"k": 2}
+    assert _items(planted) == {"cmd": "evil"}  # never written either
+
+
+def test_an_old_data_copy_is_read_then_moved_by_the_first_write(tmp_path: Path) -> None:
+    root = normalize_path(tmp_path / "proj")
+    root.mkdir()
+    old = _storages(tmp_path, None)  # an editor before this change
+    old.project_store("demo", root).set("k", "old")
+    old_file = old.project_file("demo", root)
+    storages = _storages(tmp_path, _local(tmp_path))
+    store = storages.project_store("demo", root)
+    assert store.get("k") == "old"  # read from the data folder
+    assert old_file.is_file()  # reading alone moves nothing
+    store.set("n", 1)
+    assert _items(storages.project_file("demo", root)) == {"k": "old", "n": 1}
+    assert not old_file.exists()
+
+
+def test_a_failed_project_write_falls_back_to_the_data_folder(tmp_path: Path) -> None:
+    root = normalize_path(tmp_path / "proj")
+    root.mkdir()
+    (root / ".untitled").write_text("a file: the folder cannot be made", encoding="utf-8")
+    local = _local(tmp_path)
+    storages = _storages(tmp_path, local)
+    store = storages.project_store("demo", root)
+    store.set("k", 1)
+    store.flush()
+    assert store.error == ""
+    assert _items(storages.data_project_file("demo", root)) == {"k": 1}
+    assert local.storage_file(root, "demo") is None  # the rest of the run: data folder
+    store.set("k", 2)
+    assert _items(storages.data_project_file("demo", root)) == {"k": 2}
+    assert storages.project_store("demo", root) is store  # one store per plugin and project
+
+
+_HOSTILE_STORES = {
+    "deep": b"[" * 200_000,  # RecursionError in the parser
+    "deep but parsable": b'{"version":1,"items":{"a":' + b"[" * 5000 + b"]" * 5000 + b"}}",
+    "huge int": b'{"version":1,"items":{"a":' + b"1" * 5000 + b"}}",  # int digit limit
+}
+
+
+@pytest.mark.parametrize("content", _HOSTILE_STORES.values(), ids=_HOSTILE_STORES.keys())
+def test_a_hostile_project_store_file_never_raises(tmp_path: Path, content: bytes) -> None:
+    root = normalize_path(tmp_path / "proj")
+    planted = root / ".untitled" / "local" / "plugin-storage" / "demo.json"
+    planted.parent.mkdir(parents=True)
+    planted.write_bytes(content)  # trusted folder: e.g. force-added, pulled
+    store = _storages(tmp_path, _local(tmp_path)).project_store("demo", root)
+    assert store.keys() == [] and store.get("a") is None
+    store.set("k", 1)
+    assert _items(planted) == {"k": 1}
+
+
+def test_an_oversized_store_file_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.services import plugin_storage
+
+    monkeypatch.setattr(plugin_storage, "MAX_FILE_BYTES", 64)
+    file = tmp_path / "p.json"
+    file.write_text('{"version":1,"items":{"a":"' + "x" * 100 + '"}}', encoding="utf-8")
+    store = PluginStore(file)
+    assert store.keys() == []
+    assert (tmp_path / "p.json.bak").is_file()  # kept aside, not lost
+
+
+@pytest.mark.parametrize(
+    "linked", [".untitled", ".untitled/local", ".untitled/local/plugin-storage"]
+)
+def test_a_linked_storage_folder_is_never_used(tmp_path: Path, linked: str) -> None:
+    from untitled3000 import platform
+
+    root = normalize_path(tmp_path / "proj")
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (root / linked).parent.mkdir(parents=True)
+    try:
+        platform.make_directory_link(victim, root / linked)
+    except OSError as e:  # pragma: no cover - a file system without links
+        pytest.skip(f"cannot make a link: {e}")
+    storages = _storages(tmp_path, _local(tmp_path))  # trusted
+    store = storages.project_store("demo", root)
+    store.set("k", 1)
+    store.flush()
+    assert list(victim.rglob("*")) == []  # nothing read or written behind the link
+    assert _items(storages.data_project_file("demo", root)) == {"k": 1}
+
+
+def test_a_folder_linked_after_the_store_was_made_is_not_written(tmp_path: Path) -> None:
+    from untitled3000 import platform
+
+    root = normalize_path(tmp_path / "proj")
+    root.mkdir()
+    local = _local(tmp_path)
+    store = _storages(tmp_path, local).project_store("demo", root)
+    store.get("k")  # in the project (nothing there yet)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    try:
+        platform.make_directory_link(victim, root / ".untitled")  # e.g. a git checkout
+    except OSError as e:  # pragma: no cover
+        pytest.skip(f"cannot make a link: {e}")
+    store.set("k", 1)
+    store.flush()
+    assert list(victim.rglob("*")) == []
+    assert store.file == _storages(tmp_path, None).data_project_file("demo", root)
+
+
+def test_uninstall_removes_the_project_files_used_in_this_run(tmp_path: Path) -> None:
+    root = normalize_path(tmp_path / "proj")
+    root.mkdir()
+    storages = _storages(tmp_path, _local(tmp_path))
+    storages.project_store("demo", root).set("k", 1)
+    file = storages.project_file("demo", root)
+    assert file.is_file()
+    storages.remove_plugin("demo").result(5)
+    assert not file.exists()
