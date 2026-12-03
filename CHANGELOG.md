@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
 ### Added
 - **Floating editor windows.** Drag a tab out of the window (or right-click it: *Move to New
   Window*) to give it a window of its own, e.g. on a second monitor; drag tabs between
