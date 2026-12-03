@@ -56,27 +56,23 @@ from untitled3000.core.providers import (
 )
 from untitled3000.core.text_edits import (
     TextEdit,
-    text_edits_from_lsp,
     to_replacements,
 )
 from untitled3000.core.textpos import Pos, Span, span_from_lsp
 from untitled3000.core.workspace_edit import (
-    DECLINED,
-    STALE,
     Origin,
 )
 from untitled3000.services.lsp.uris import uri_to_path
 from untitled3000.ui.completion_popup import CompletionPopup, PopupRow
 from untitled3000.ui.editor import tips
+from untitled3000.ui.lsp.code_edits import CodeEdits
 from untitled3000.ui.lsp.edits import (
     WorkspaceEdits,
-    apply_replacements,
 )
 from untitled3000.ui.lsp.helpers import (
     _SEVERITY_GLYPH,
     _diagnostic_line,
     _pos,
-    _range,
     _select_payload,
     line_text,
 )
@@ -160,6 +156,14 @@ class LspFeatures:
         self._goto_run: ProviderRun | None = None  # … their definition providers
         self._workspace_symbols = WorkspaceSymbols(frame, bridge, self._when_done, self._rel)
         self._edits = WorkspaceEdits(frame, self._rel)
+        self._code_edits = CodeEdits(
+            frame,
+            self._doc,
+            self._note_starting,
+            self._when_done,
+            self.snapshot,
+            self.apply_workspace_edit,
+        )
 
     # -- plumbing ---------------------------------------------------------------------------
     def _doc(self, view: EditorView | None) -> ViewDoc | None:
@@ -1170,191 +1174,15 @@ class LspFeatures:
         app = self.frame.app
         run_async(app.runtime, app.dispatcher, work(), on_done=found)
 
-    # -- rename -----------------------------------------------------------------------------
+    # -- rename, formatting, code actions (ui/lsp/code_edits.py) ----------------------------
     def rename(self, view: EditorView) -> None:
-        doc = self._doc(view)
-        if doc is None:
-            self.frame.set_status_message("No language server for this tab")
-            return
-        self._note_starting(doc)
-        snapshot = self.snapshot()  # the edit must fit the text as it is now
-        caret = view.GetCurrentPos()
-        pos = view.pos_of(caret)
-        fut = doc.manager.prepare_rename(doc.uri, _pos(pos))
+        self._code_edits.rename(view)
 
-        def prepared(result: Any) -> None:
-            if not view:
-                return
-            if result is None:
-                self.frame.set_status_message("Nothing to rename here")
-                return
-            placeholder = ""
-            if isinstance(result, dict) and "placeholder" in result:
-                placeholder = str(result["placeholder"])
-            elif isinstance(result, dict) and "start" in result:
-                span = span_from_lsp(result)
-                placeholder = view.GetTextRange(
-                    view.offset_of(span.start), view.offset_of(span.end)
-                )
-            if not placeholder:
-                start = view.WordStartPosition(caret, True)
-                end = view.WordEndPosition(caret, True)
-                placeholder = view.GetTextRange(start, end)
-            with wx.TextEntryDialog(self.frame, "New name:", "Rename Symbol", placeholder) as dlg:
-                if dlg.ShowModal() != wx.ID_OK:
-                    return
-                new_name = dlg.GetValue().strip()
-            if not new_name or new_name == placeholder:
-                return
-            fut2 = doc.manager.rename(doc.uri, _pos(pos), new_name)
-
-            def renamed(edit: Any) -> None:
-                if not edit:
-                    self.frame.set_status_message("The language server made no changes")
-                    return
-
-                def done(ok: bool, failure: str | None, files: int) -> None:
-                    if ok and self.frame:
-                        self.frame.set_status_message(f"Renamed to {new_name} in {files} file(s)")
-                    else:
-                        self._edit_failed("Rename", failure)
-
-                self.apply_workspace_edit(
-                    edit,
-                    root=doc.project.root,
-                    snapshot=snapshot,
-                    title=f"Rename {placeholder} \u2192 {new_name}" if placeholder else "Rename",
-                    rerun=lambda: self.rename(view) if view else None,
-                    on_done=done,
-                )
-
-            self._when_done(fut2, renamed, "Rename")
-
-        self._when_done(fut, prepared, "Rename")
-
-    # -- formatting -------------------------------------------------------------------------
     def format(self, view: EditorView, *, selection: bool = False) -> None:
-        doc = self._doc(view)
-        if doc is None:
-            self.frame.set_status_message("No language server for this tab")
-            return
-        self._note_starting(doc)
-        options = {"tabSize": view.GetTabWidth(), "insertSpaces": not view.GetUseTabs()}
-        counter = view.change_counter
-        if selection and view.GetSelectionStart() != view.GetSelectionEnd():
-            rng = _range(view.pos_of(view.GetSelectionStart()), view.pos_of(view.GetSelectionEnd()))
-            fut = doc.manager.range_formatting(doc.uri, rng, options)
-        else:
-            fut = doc.manager.formatting(doc.uri, options)
+        self._code_edits.format(view, selection=selection)
 
-        def arrived(edits: Any) -> None:
-            if not view:
-                return
-            if view.change_counter != counter:
-                self.frame.set_status_message("Formatting skipped: the text changed meanwhile")
-                return
-            if not edits:
-                self.frame.set_status_message("Already formatted")
-                return
-            apply_replacements(view, to_replacements(view, text_edits_from_lsp(edits)))
-            self.frame.set_status_message("Formatted")
-
-        self._when_done(fut, arrived, "Format")
-
-    # -- code actions -----------------------------------------------------------------------
     def code_actions(self, view: EditorView) -> None:
-        doc = self._doc(view)
-        if doc is None:
-            self.frame.set_status_message("No language server for this tab")
-            return
-        self._note_starting(doc)
-        snapshot = self.snapshot()  # the chosen action's edit must fit the text as it is now
-        a, b = view.GetSelectionStart(), view.GetSelectionEnd()
-        rng = _range(view.pos_of(a), view.pos_of(b))
-        fut = doc.manager.code_actions(doc.uri, rng, None)
-
-        def arrived(actions: Any) -> None:
-            if not actions:
-                self.frame.set_status_message("No code actions here")
-                return
-            items = [
-                QuickItem(
-                    str(act.get("title", "?")),
-                    str(act.get("kind", "") or ("command" if "command" in act else "")),
-                    ("action", act),
-                )
-                for act in actions
-            ]
-            preferred = [i for i, it in enumerate(items) if it.payload[1].get("isPreferred")]
-            if preferred:
-                items.insert(0, items.pop(preferred[0]))
-            self.frame.quick_panel().show(
-                items,
-                lambda it: self._run_action(doc, it.payload[1], snapshot),
-                placeholder="Code action",
-            )
-
-        self._when_done(fut, arrived, "Code actions")
-
-    def _run_action(
-        self, doc: ViewDoc, action: dict[str, Any], snapshot: dict[str, tuple[int, int]]
-    ) -> None:
-        if isinstance(action.get("command"), str):  # a bare Command
-            fut = doc.manager.execute_command(action["command"], action.get("arguments"))
-            self._when_done(fut, lambda _: None, "Command")
-            return
-        if "edit" not in action and "command" not in action and "data" in action:
-            fut = doc.manager.code_action_resolve(action)
-            self._when_done(
-                fut, lambda resolved: self._perform_action(doc, resolved, snapshot), "Action"
-            )
-            return
-        self._perform_action(doc, action, snapshot)
-
-    def _perform_action(
-        self, doc: ViewDoc, action: dict[str, Any], snapshot: dict[str, tuple[int, int]]
-    ) -> None:
-        def run_command() -> None:
-            command = action.get("command")
-            if isinstance(command, dict) and command.get("command"):
-                fut = doc.manager.execute_command(command["command"], command.get("arguments"))
-                self._when_done(fut, lambda _: None, "Command")
-
-        edit = action.get("edit")
-        if not edit:
-            run_command()
-            return
-
-        def done(ok: bool, failure: str | None, _files: int) -> None:
-            if ok and self.frame:
-                run_command()  # the spec: the edit first, then the command
-            else:
-                self._edit_failed(str(action.get("title", "Code action")), failure)
-
-        self.apply_workspace_edit(
-            edit,
-            root=doc.project.root,
-            snapshot=snapshot,
-            title=str(action.get("title", "")),
-            rerun=self._rerun_code_actions,
-            on_done=done,
-        )
-
-    def _rerun_code_actions(self) -> None:
-        view = self.frame.active_view()
-        if view is not None:
-            self.code_actions(view)
-
-    def _edit_failed(self, what: str, failure: str | None) -> None:
-        """A stale edit is a status message (just run it again); anything else a dialog."""
-        if not self.frame:
-            return
-        if failure == DECLINED:
-            self.frame.set_status_message(f"{what}: not applied")
-        elif failure is not None and failure.endswith(STALE):
-            self.frame.set_status_message(f"{what}: {failure}")
-        else:
-            self.frame.show_error(f"{what} failed: {failure}")
+        self._code_edits.code_actions(view)
 
     # -- problems ---------------------------------------------------------------------------
     def next_problem(self, view: EditorView | None, *, forward: bool = True) -> None:
