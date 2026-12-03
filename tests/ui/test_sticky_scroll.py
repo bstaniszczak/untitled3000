@@ -87,13 +87,16 @@ def test_max_lines_keeps_the_innermost(u3k: Any, tmp_path: Path) -> None:
 
 def test_click_on_a_pinned_line_goes_to_it(u3k: Any, tmp_path: Path) -> None:
     view = _py(u3k, tmp_path)
-    _scroll_to(view, 10)
-    assert pump(lambda: view._sticky.lines == [0, 1])
-    view._sticky.activate(1)  # def f
-    assert view.LineFromPosition(view.GetCurrentPos()) == 1
+    _scroll_to(view, 70)  # inside def g
+    assert pump(lambda: view._sticky.lines == [0, 62])
+    view._sticky.activate(1)  # def g
+    assert view.LineFromPosition(view.GetCurrentPos()) == 62
     # the header is the first row under its parent's pinned row
-    assert view.GetFirstVisibleLine() == view.VisibleFromDocLine(1) - 1
+    assert view.GetFirstVisibleLine() == view.VisibleFromDocLine(62) - 1
     assert pump(lambda: view._sticky.lines == [0])
+    view._sticky.activate(0)  # class A: at the very top nothing is pinned any more
+    assert view.LineFromPosition(view.GetCurrentPos()) == 0
+    assert pump(lambda: view._sticky.lines == [])
 
 
 def test_a_caret_put_under_the_panel_is_scrolled_out(u3k: Any, tmp_path: Path) -> None:
