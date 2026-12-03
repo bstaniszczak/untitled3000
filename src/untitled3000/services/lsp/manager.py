@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import contextlib
 import functools
 import logging
 import time
@@ -70,7 +69,6 @@ from untitled3000.services.lsp.events import (
     ShowMessageRequest,
     once,
 )
-from untitled3000.services.lsp.globs import glob_match
 from untitled3000.services.lsp.mapping import Positions
 from untitled3000.services.lsp.mapping import file_lines as _file_lines  # noqa: F401
 from untitled3000.services.lsp.servers import (
@@ -83,6 +81,7 @@ from untitled3000.services.lsp.servers import (
 )
 from untitled3000.services.lsp.state import Doc, Origin, Server
 from untitled3000.services.lsp.uris import uri_key, uri_to_path
+from untitled3000.services.lsp.watched import watch_match
 
 log = logging.getLogger(__name__)
 
@@ -832,46 +831,11 @@ class LspManager:
             events: list[T.FileEvent] = [
                 {"uri": uri, "type": typ}
                 for uri, typ in changes
-                if any(self._watch_match(w, uri, typ) for w in watchers)
+                if any(watch_match(w, uri, typ, self.root) for w in watchers)
             ]
             if events:
                 params: T.DidChangeWatchedFilesParams = {"changes": events}
                 c.notify("workspace/didChangeWatchedFiles", params)
-
-    def _watch_match(self, w: T.FileSystemWatcher, uri: str, typ: int) -> bool:
-        try:
-            return self._watch_match_unsafe(w, uri, typ)
-        except KeyError, TypeError, AttributeError, ValueError:
-            return False  # a malformed watcher from the server matches nothing
-
-    def _watch_match_unsafe(self, w: T.FileSystemWatcher, uri: str, typ: int) -> bool:
-        kind = w.get("kind", T.WatchKind.Create | T.WatchKind.Change | T.WatchKind.Delete)
-        bit = {
-            T.FileChangeType.Created: T.WatchKind.Create,
-            T.FileChangeType.Changed: T.WatchKind.Change,
-            T.FileChangeType.Deleted: T.WatchKind.Delete,
-        }.get(typ, 0)
-        if not kind & bit:
-            return False
-        path = uri_to_path(uri)
-        if path is None:
-            return False
-        pattern = w["globPattern"]
-        if isinstance(pattern, str):
-            candidates = [path.as_posix()]
-            with contextlib.suppress(ValueError):
-                candidates.append(normalize_path(path).relative_to(self.root).as_posix())
-            return any(glob_match(pattern, p) for p in candidates)
-        base = pattern["baseUri"]
-        base_uri = base if isinstance(base, str) else base["uri"]
-        base_path = uri_to_path(base_uri)
-        if base_path is None:
-            return False
-        try:
-            rel = normalize_path(path).relative_to(normalize_path(base_path))
-        except ValueError:
-            return False
-        return glob_match(pattern["pattern"], rel.as_posix())
 
     # == notifications & requests from servers ==============================================
     def on_notification(self, client: LanguageClient, method: str, params: Any) -> None:
