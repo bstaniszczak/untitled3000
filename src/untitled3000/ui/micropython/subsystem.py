@@ -20,7 +20,8 @@ CONTEXT_KEYS: dict[str, str] = {
     "micropython_connected": "true while this window is connected to a MicroPython board",
 }
 
-STATUS_FIELD = "device"  # the board field of the status bar
+STATUS_FIELD = "device"  # the connection field of the status bar
+BOARD_FIELD = "board"  # the board of the active file (ui/micropython/bridge.py)
 
 
 def install(frame: MainFrame) -> None:
@@ -46,6 +47,14 @@ def install(frame: MainFrame) -> None:
     # before the bridge: it shows its first status at once (click → connect / port menu)
     ext.add_status_field(
         StatusField(STATUS_FIELD, 170, order=10, menu=lambda: bridge.status_menu())
+    )
+
+    # the board the active Python file is checked against; a click picks it
+    def pick_board(_pos: Any) -> None:
+        frame.run_command("micropython.select_board", None, "menu")
+
+    ext.add_status_field(
+        StatusField(BOARD_FIELD, 130, order=11, collapse_when_empty=True, on_click=pick_board)
     )
     # the board session is created on first use (connect / run / sync)
     bridge = DeviceBridge(frame, repl, files)

@@ -372,3 +372,34 @@ While the text does not parse, pass the last result as `previous`: it comes back
 `stale=True` (re-checked against the new board if the board changed). Work is bounded in AST
 nodes (`MAX_NODES`, source order; `truncated=True`) and text size (`MAX_CHARS`, then the
 result is stale / empty) - never in wall-clock time.
+
+## Board resolution (`core/mpy_board_resolve.py`; `ui/micropython/bridge.py`)
+
+One answer to "which board applies to this file" (consumers: pin diagnostics, hover, a pinout
+pane): `bridge.board_for(view) -> Resolution(board, source, problem)`.
+
+**Pure part** (wx-free, `tests/core/test_mpy_board_resolve.py`): `board_comment(text)` ->
+`(name, line)` (first 30 lines, `# board: x` / `# board=x`), `imports_machine(text)`,
+`board_from_machine(machine)` (the chip after `with` decides; `spiram` -> `esp32-wrover`;
+`Pico W` -> `rp2040w`; None for chips without data), `resolve_board(comment=, setting=,
+machine=)`. Precedence: comment, setting, device, `DEFAULT_BOARD` (`source == "default"`,
+`is_fallback`). An unknown name (`find_board` fails) adds `unknown board 'x' in …` to
+`Resolution.problem` and resolution continues; `describe()` / `field_text()` give the tooltip
+and status text.
+
+**Setting.** `micropython.board` (`MicroPythonSettings.board`, `""` = not set). The bridge
+reads the project's `project.json` `"micropython"` object in the background (`""` there
+overrides a user value, i.e. means "detect again") over the merged user settings.
+`bridge.set_board_setting(board)` writes `["micropython", "board"]` with
+`services.settings_writer` (shared `app.plugins.settings_writer`): to the project file when a
+project is open, else the user file (`""` removes it there).
+
+**Refreshing** (`bridge.refresh_board()`, GUI thread, no I/O): on `ActiveViewChanged`,
+`BufferOpened`, `BufferSaved`, `SettingsChanged`, `ProjectConfigChanged` and connect /
+disconnect. Edits are noticed by a 0.6 s timer that runs only while a Python file is
+active and compares the document's `change_counter` - the head (first 200 lines, 16 kB) is read
+again only after a change. The field (`ext.status`, name `board`, hidden while empty) is
+shown when the file imports `machine`, a board is connected or the setting is set; its
+tooltip comes from the new `StatusFields.set_tip` (status bar `EVT_MOTION`).
+`bridge.on_board_changed(cb)` -> `Disposable`: `cb(view, resolution)` when the active Python
+view's resolution changes. Command: `micropython.select_board`.

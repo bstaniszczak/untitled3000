@@ -8,6 +8,14 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **MicroPython: which board a file is for.** The status bar shows the board of the active
+  Python file (when it imports `machine`, a board is connected or `micropython.board` is set):
+  a `# board: esp32s3` comment in the file, else the new setting `micropython.board` (project
+  file or user settings), else the connected board, else `esp32`; hover for the source, click
+  to pick. New command `micropython.select_board` (*MicroPython: Select Board…*) and setting
+  `micropython.board`.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added
