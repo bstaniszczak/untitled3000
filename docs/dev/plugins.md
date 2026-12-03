@@ -26,10 +26,17 @@ per-plugin tags), `core/semver.py`,
 
 | Module | Holds |
 | --- | --- |
-| `host.py` | `PluginHost`: discovery, contributions, activation / deactivation / reload, command, event, save-participant and provider bookkeeping, error reporting. Also re-exports the names of `records.py`. |
+| `host.py` | `PluginHost`: startup / shutdown, activation / deactivation, enable / disable / reload, install / uninstall, env ready / failed, error reporting, the lazily made services (`manager`, `envs`, `backends`, `storages`, ...). Owns one of each collaborator below. Also re-exports the names of `records.py`. |
+| `loader.py` | `PluginLoader` (`host.loader`): discovery, reading / checking a manifest (`read_manifest`), importing the entry module, the background import check, `purge_modules`. |
+| `contributions.py` | `PluginContributions` (`host.contributions`): keymap / settings `plugins` layers and machine keys (`rebuild_layers`), menu entries, declared panes, tree-view context menus, `restore_declared_panes`. `host.declared_panes` delegates here. |
+| `host_commands.py` | `PluginCommands` (`host.commands`): manifest command stubs (`contribute` / `uncontribute`), running a contributed command, `ctx.commands.register` (`register`). |
+| `event_hub.py` | `PluginEvents` (`host.event_hub`): `ctx.events` handlers, the editor-bus listeners, `emit_view_event`, `emit_trust_changed`, `on_syntax` activation (`activate_syntax`). |
+| `save_hub.py` | `PluginSaves` (`host.saves`): save participants (`add`, `participants`, `limits`, `will_save`). |
+| `provider_hub.py` | `PluginProviders` (`host.provider_hub`): hover / definition / completion providers (`registry`, `add`, `entries`, `run`, `note`). |
 | `records.py` | `PluginRecord`, `State`, `CONTRIBUTING`, the module package names, `builtin_plugins_dir`. |
 | `wx_api.py` | A façade only: re-exports every name of the `wx_*` modules below (importers may use either). |
-| `wx_runtime.py` | `PluginRuntime`, the `api.PluginContext` of one activation: guard, tasks, decorations, caret / undo bookkeeping, dispose. |
+| `wx_runtime.py` | `PluginRuntime`, the `api.PluginContext` of one activation: guard, tasks, site-packages, dispose. |
+| `wx_decorations.py` | `RuntimeDecorations` (`rt.decorations`): one activation's highlight indicators, decorated views, caret styles and open undo groups, undone by `PluginRuntime.dispose`. |
 | `wx_view.py` | `WxView` (`api.View` on an editor tab). |
 | `wx_window.py` | `WxWindow` (`api.Window` on a main frame): files, groups, quick panel, dialogs. |
 | `wx_context.py` | `ctx.commands`, `ctx.events`, `ctx.settings`, `ctx.log`, `_Task`, the `SystemExit` containment. |
@@ -2220,7 +2227,7 @@ untitled3000-plugins/
 - `PluginHost.start()` (from `__main__`, after the built-in commands): reads
   `plugins.json`, discovers the built-in and user plugins, registers *stub* commands
   (`CommandInfo` with `owner="plugin:<name>"`), the keymap layer `plugins` and the settings
-  layer `plugins` (`default → plugins → user → …`), menu entries (`extend_menu` →
+  layer `plugins` (`default → plugins → user → …`), menu entries (`contributions.extend_menu` →
   `core/plugin_manifest.merge_menu`, used by `MenuController.build` (`ui/menus.py`, `MainFrame.build_menu`); the window's
   subsystems contribute menu entries the same way — [extension points](extensions.md)). `on_startup` plugins and the background update check run after
   the first idle.
@@ -2247,9 +2254,9 @@ untitled3000-plugins/
   deactivation purges those modules so a reload re-imports from disk.
 - `PluginRuntime.guard` wraps every call into plugin code; `report()` writes the Plugins
   log and shows one status message per plugin until it is reloaded / re-enabled.
-- Save participants: `PluginHost.add_will_save` keeps the registrations
+- Save participants: `host.saves.add` (`PluginSaves`) keeps the registrations
   (`WillSaveEntry`: runtime, function, `ParticipantSpec`, timeout);
-  `MainFrame.save_view` asks `PluginHost.will_save(...)` for a `SaveRun` (None when no
+  `MainFrame.save_view` asks `host.saves.will_save(...)` for a `SaveRun` (None when no
   participant applies — the save then runs exactly the old code path). The run
   (`ui/plugins/save_run.py`, no wx) calls each participant on the GUI thread, runs an
   awaitable through `run_async` (results via the dispatcher) and enforces its timeout with
@@ -2270,7 +2277,7 @@ untitled3000-plugins/
   `install_into`; `find_uv`: bundled → `plugins.uv_path` → `PATH`), the GUI side is
   `ui/plugins/envs.py` (`PluginEnvsUI`: one job per plugin, its asyncio task cancelled
   through the runtime; progress lines coalesced with `post_latest`; `env: "project"`
-  answers in `<data>/plugin_envs.json`). `PluginHost._read_manifest` marks a plugin whose
+  answers in `<data>/plugin_envs.json`). `PluginLoader.read_manifest` marks a plugin whose
   private environment is not ready `env_missing` (contributed, never activated);
   `env_ready` loads it again. `PluginManagerUI` calls `envs.ensure` after an install /
   `_move` and `envs.remove` after an uninstall; `restore_missing` re-installs what
@@ -2306,9 +2313,9 @@ untitled3000-plugins/
   `plugins.forget_secrets` and the question after `plugins.uninstall` use
   `secrets.forget` / `offer_forget_after_uninstall`.
 - Trust (API 1.4.0): `SettingContribution.scope` (`core/plugin_manifest.py`), the registry
-  `core/settings_scope.set_plugin_machine_keys` fed by `PluginHost._update_machine_keys`
-  (from `_rebuild_layers`), `PluginRuntime.is_trusted` -> `app.trust.is_trusted`,
-  `PluginHost.emit_trust_changed` called from `WorkspaceTrust.changed`.
+  `core/settings_scope.set_plugin_machine_keys` fed by `PluginContributions.update_machine_keys`
+  (from `rebuild_layers`), `PluginRuntime.is_trusted` -> `app.trust.is_trusted`,
+  `host.event_hub.emit_trust_changed` called from `WorkspaceTrust.changed`.
 - Host services (API 1.3.0): `api/host.py` (`Pending`, `Storage`); the pure rules in
   `core/plugin_host.py` (setting keys and the file edit, storage keys / format / limit,
   dialog filters / start / extension; vectors `tests/vectors/plugin_host/`).
@@ -2364,7 +2371,7 @@ untitled3000-plugins/
   drawings → `wx.BitmapBundle.FromSVG`, a dark and a light set, `TreeCtrl.SetImages`).
   `PluginHost.declared_panes` lists declared tree views with the web panes (View menu,
   `restore_declared_panes`); `PluginUI.toggle_pane` / `pane_titles` serve
-  `plugins.toggle_pane` for both kinds; `PluginHost.tree_menu` collects the
+  `plugins.toggle_pane` for both kinds; `host.contributions.tree_menu` collects the
   `contributes.menus` entries of `"tree/<key>"`. The web surfaces' visibility handlers are
   the shared base `ui/plugins/web.Visibility`.
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;
