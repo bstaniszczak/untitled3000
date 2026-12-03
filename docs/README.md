@@ -77,6 +77,7 @@
 - [Settings, themes and syntaxes](dev/settings-themes.md) — incl. the settings import
   (`core/importers/`) and editing JSONC files in place (`core/jsonc_edit.py`)
 - [Threading and the async bridge](dev/threading.md)
+- [Local history (the store)](dev/local-history.md) — snapshots of files in the data folder: layout, schema, API, limits
 - [Platform modules](dev/platform.md) — the only OS-specific code (ctypes): Win32 helpers,
   POSIX file systems and PTYs, the credential stores behind plugin secrets
 - [Testing and benchmarks](dev/testing.md)
