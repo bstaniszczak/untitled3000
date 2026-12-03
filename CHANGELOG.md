@@ -49,6 +49,10 @@ minor versions may still change settings, commands and the plugin API.
   `history.enabled`, `history.max_days`,
   `history.max_total_mb`, `history.max_file_kb`, `history.exclude`.
 
+### Changed
+- Code Review: the pane's filter (*Open*, *Waiting for my review* ...) is remembered per
+  project, in the project's session.
+
 ## [0.7.2] - 2026-12-03
 
 ### Fixed

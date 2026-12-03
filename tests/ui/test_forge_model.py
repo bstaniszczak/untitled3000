@@ -244,3 +244,10 @@ def test_list_note() -> None:
     failed = note("gitlab", "assigned", loading=False, shown=1, error="HTTP 500")
     assert failed == "Could not load “Assigned to me”: HTTP 500"
     assert model.filter_label("review_requested") == "Review requested"
+
+
+def test_parse_filter_takes_only_known_filters() -> None:
+    assert model.parse_filter("waiting") == "waiting"
+    assert model.parse_filter("merged") == "merged"
+    for junk in (None, "", "nope", 3, ["waiting"], {"a": 1}):
+        assert model.parse_filter(junk) == "open"

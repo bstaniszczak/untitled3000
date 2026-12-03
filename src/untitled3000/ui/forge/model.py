@@ -42,6 +42,17 @@ FILTERS: tuple[tuple[PaneFilter, str], ...] = (
     ("closed", "Closed"),
     ("merged", "Merged"),
 )
+SESSION_FILTER_KEY = "forge_filter"  # Session.misc: the pane's filter, per project
+
+
+def parse_filter(value: object) -> PaneFilter:
+    """The pane filter saved in a session (``Session.misc``); anything unknown -> ``open``."""
+    for name, _ in FILTERS:
+        if name == value:
+            return name
+    return "open"
+
+
 WRAP = 100  # annotation body lines are wrapped at this many characters
 MAX_BODY_LINES = 12  # per comment in the editor annotation (the pane shows everything)
 

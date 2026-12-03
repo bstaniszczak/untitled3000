@@ -127,7 +127,9 @@ class ReviewPane(wx.Panel):
         self.header.SetFont(self.header.GetFont().Bold())
         self.hint = wx.StaticText(self, label="")
         self.choice = wx.Choice(self, choices=[label for _, label in model.FILTERS])
-        self.choice.SetSelection(0)
+        self.choice.SetSelection(
+            next((i for i, (f, _) in enumerate(model.FILTERS) if f == self.filter), 0)
+        )
         self.choice.Bind(wx.EVT_CHOICE, self._on_filter)
         self.buttons: dict[str, wx.Button] = {}
         top = wx.BoxSizer(wx.HORIZONTAL)
@@ -335,6 +337,17 @@ class ReviewPane(wx.Panel):
             self.choice.SetSelection(idx)
         self.filter = model.FILTERS[idx][0]
         self.load_list()
+
+    def restore_filter(self, value: object) -> None:
+        """The filter of the project's session (``Session.misc``; None / unknown: *Open*).
+        Loads the list only when the filter changed and the pane already shows one."""
+        name = model.parse_filter(value)
+        if name == self.filter:
+            return
+        if self._built:
+            self.set_filter(name)
+        else:
+            self.filter = name
 
     def _on_filter(self, evt: wx.CommandEvent) -> None:
         self.filter = model.FILTERS[max(0, self.choice.GetSelection())][0]
