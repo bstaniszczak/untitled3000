@@ -74,32 +74,38 @@ def copy_firmware(
     chunk: int = CHUNK,
 ) -> _Copy:
     """Blocking copy of ``firmware`` to ``target`` in ``chunk`` pieces, ``report`` at each.
-    Cancelled: the partial file is removed (best effort). An error while writing is a
-    failure; one after the last byte (the board rebooted and the drive vanished) is not."""
+    Cancelled: the partial file is removed (best effort). The target is opened unbuffered, so
+    a ``write()`` / ``flush()`` error means data did not arrive: a failure. Only what happens
+    after the last byte was written and flushed (``fsync``, the close: the board rebooted and
+    the drive vanished) is tolerated."""
     result = _Copy()
-    size = firmware.stat().st_size
     written = 0
     try:
-        with firmware.open("rb") as src, target.open("wb") as dst:
+        size = firmware.stat().st_size
+        with firmware.open("rb") as src, target.open("wb", buffering=0) as dst:
             while block := src.read(chunk):
                 if cancel is not None and cancel.cancelled:
                     result.cancelled = True
                     break
-                dst.write(block)
+                view = memoryview(block)
+                while view:
+                    n = dst.write(view)
+                    if not n:
+                        raise OSError("the drive accepted no data")
+                    view = view[n:]
                 written += len(block)
                 if report is not None:
                     pct = 100.0 * written / size if size else 100.0
                     report(FlashProgress("writing", min(pct, 100.0), "Copying"))
             if not result.cancelled:
+                dst.flush()
                 result.done = written >= size
                 with contextlib.suppress(OSError):  # the drive may be gone already
-                    dst.flush()
                     os.fsync(dst.fileno())
     except OSError as e:
-        # the final close / flush of a board that already rebooted is no failure
-        if written >= size and not result.cancelled:
-            result.done = True
-        else:
+        # only the close of a board that already rebooted is no failure
+        if not (result.done and not result.cancelled):
+            result.done = False
             result.error = e.strerror or str(e)
     if result.cancelled:
         with contextlib.suppress(OSError):
@@ -171,7 +177,11 @@ async def flash_uf2(
         )
     if progress is not None:
         progress(FlashProgress("resetting", None, "The board restarts"))
-    return FlashResult("ok", "Firmware copied. The board restarts.", warnings=check.warnings)
+    return FlashResult(
+        "ok",
+        "Firmware copied. The board restarts: check that the drive disappeared.",
+        warnings=check.warnings,
+    )
 
 
 def _deliver(progress: ProgressCallback, ev: FlashProgress) -> None:

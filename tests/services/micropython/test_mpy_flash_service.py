@@ -512,18 +512,77 @@ def test_uf2_error_mid_copy_is_a_failure(
     assert result.status == "failed" and "not ready" in result.message
 
 
+def _patch_target_open(monkeypatch: pytest.MonkeyPatch, **fail: Any) -> None:
+    """Make the file opened for writing fail: ``fail_write_at`` (n-th write), ``fail_flush``,
+    ``fail_close`` (all with an OSError)."""
+    real_open = Path.open
+
+    class Flaky:
+        def __init__(self, f: Any) -> None:
+            self.f, self.n = f, 0
+
+        def __enter__(self) -> Flaky:
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            self.f.close()
+            if fail.get("fail_close"):
+                raise OSError(19, "No such device")
+
+        def write(self, data: Any) -> int:
+            self.n += 1
+            if self.n == fail.get("fail_write_at"):
+                raise OSError(5, "The device is not ready")
+            return self.f.write(data)
+
+        def flush(self) -> None:
+            if fail.get("fail_flush"):
+                raise OSError(5, "The device is not ready")
+            self.f.flush()
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.f, name)
+
+    def fake_open(self: Path, mode: str = "r", *a: Any, **kw: Any) -> Any:
+        f = real_open(self, mode, *a, **kw)
+        return Flaky(f) if mode == "wb" else f
+
+    monkeypatch.setattr(Path, "open", fake_open)
+
+
 def test_uf2_drive_vanishing_after_the_last_byte_is_success(
     tmp_path: Path, uf2_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import os
-
     def gone(fd: int) -> None:
         raise OSError(19, "No such device")
 
     monkeypatch.setattr(os, "fsync", gone)
+    _patch_target_open(monkeypatch, fail_close=True)
     out = tmp_path / "out.uf2"
     res = copy_firmware(uf2_file, out, None, None)
     assert res.done and not res.error and not res.cancelled
+
+
+def test_uf2_failing_last_write_is_a_failure(
+    tmp_path: Path, uf2_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blocks = -(-len(uf2_file.read_bytes()) // 4096)  # the last write
+    _patch_target_open(monkeypatch, fail_write_at=blocks)
+    res = copy_firmware(uf2_file, tmp_path / "out.uf2", None, None, chunk=4096)
+    assert not res.done and "not ready" in res.error
+
+
+def test_uf2_failing_final_flush_is_a_failure(
+    tmp_path: Path, uf2_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_target_open(monkeypatch, fail_flush=True)
+    res = copy_firmware(uf2_file, tmp_path / "out.uf2", None, None)
+    assert not res.done and "not ready" in res.error
+
+
+def test_uf2_success_message_asks_to_check_the_restart(drive: Path, uf2_file: Path) -> None:
+    result = run(flash_uf2(RP, uf2_file, drive))
+    assert result.ok and "disappeared" in result.message
 
 
 def test_validate_firmware_reads_uf2_whole(uf2_file: Path) -> None:
