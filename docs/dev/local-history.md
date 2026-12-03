@@ -3,9 +3,8 @@
 Snapshots of files kept in the project (`.untitled/local/history/`) or in the user data folder, so a later UI can show a file's timeline,
 diff an old version against the current text, restore it and recover deleted files, and a
 later "agent changes review" can take a checkpoint before an agent edits files. This page
-describes the **store** (`services/local_history/`, pure policy in `core/history_policy.py`);
-nothing in the editor calls it yet — the save / reload / revert hooks and the UI come later.
-Both packages are wx-free.
+describes the **store** (`services/local_history/`, pure policy in `core/history_policy.py`)
+and, at the end, the editor's hooks and UI that use it. Both packages are wx-free.
 
 ## On disk
 
@@ -113,9 +112,13 @@ store prunes itself without looking into the other.
 * **SQLite itself**: `PRAGMA trusted_schema=OFF` and `SQLITE_DBCONFIG_DEFENSIVE` on every
   connection; a corrupt or not-a-database file is moved aside as always; any `sqlite3` /
   `OSError` is logged and answered with an empty result, never raised into the UI.
-* **Links**: `blobs/` and its `<aa>` folders are checked with `platform.is_redirected` before
-  a write and before the orphan sweep; `.untitled`, `local`, `history` and `index.db` before
-  the store is used at all (`LocalState.redirected`).
+* **Links** (`platform.is_redirected`, an `lstat`: a link is never followed to find out):
+  `blobs/`, `blobs/<aa>` and the blob file are checked before a blob is written, read
+  (`read` answers `None`: a link to `\\host\share` would connect with the user's
+  credentials) or deleted; the orphan sweep does nothing when `blobs/` itself is a link (it
+  could be another store's) and skips `<aa>` folders and files that are links;
+  `.untitled`, `local`, `history` and `index.db` are checked before the store is used at
+  all (`LocalState.redirected`).
 
 Residual risks: a forged index can show *wrong* text for a file (a diff the user judges) and
 can make the project store unusable (the data folder takes over); `index.db-wal` / `-shm`

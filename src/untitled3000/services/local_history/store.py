@@ -475,9 +475,20 @@ class ProjectStore:
     def blob_path(self, digest: str) -> Path:
         return self.blob_dir / digest[:2] / digest
 
+    def _redirected(self, *paths: Path) -> bool:
+        """An untrusted store: one of ``paths`` is a link / junction (``lstat`` only: the
+        link is not followed, so a link to ``\\\\host\\share`` connects nowhere)."""
+        return self.untrusted and any(self._is_redirected(p) for p in paths)
+
+    def _blob_redirected(self, path: Path) -> bool:
+        """``blobs/``, ``blobs/<aa>`` or the blob file itself is a link (untrusted store)."""
+        return self._redirected(self.blob_dir, path.parent, path)
+
     def _write_blob(self, digest: str, data: bytes) -> int:
         """Store ``data`` under ``digest`` unless already there; the stored size."""
         path = self.blob_path(digest)
+        if self._blob_redirected(path):
+            raise OSError(f"{path} or a folder above it is a link or junction: not written")
         try:
             size = path.stat().st_size
             if size > 0:
@@ -485,12 +496,8 @@ class ProjectStore:
         except OSError:
             pass
         packed = zlib.compress(data, 6)
-        if self.untrusted and (
-            self._is_redirected(self.blob_dir) or self._is_redirected(path.parent)
-        ):
-            raise OSError(f"{path.parent} is a link or junction: nothing is written there")
         path.parent.mkdir(parents=True, exist_ok=True)
-        if self.untrusted and self._is_redirected(path.parent):
+        if self._redirected(path.parent):
             raise OSError(f"{path.parent} is a link or junction: nothing is written there")
         atomic_write(path, packed, private=True, keep_mode=False)
         return len(packed)
@@ -499,6 +506,8 @@ class ProjectStore:
         if not policy.is_blob_name(digest):
             return 0
         path = self.blob_path(digest)
+        if self._blob_redirected(path):
+            return 0
         try:
             size = path.stat().st_size
             path.unlink()
@@ -710,14 +719,14 @@ class ProjectStore:
 
     def _remove_orphans(self, referenced: set[str], older_than: float) -> tuple[int, int]:
         """Delete blobs no row references and stale temp files (older than ``older_than``,
-        epoch seconds): leftovers of a crash between the blob and the row."""
+        epoch seconds): leftovers of a crash between the blob and the row. In an untrusted
+        store nothing is swept when ``blobs/`` itself is a link / junction (it could be
+        another store's), and a ``<aa>`` folder that is one is skipped."""
         count = freed = 0
+        if self._redirected(self.blob_dir):
+            return 0, 0
         try:
-            dirs = [
-                d
-                for d in self.blob_dir.iterdir()
-                if d.is_dir() and not (self.untrusted and self._is_redirected(d))
-            ]
+            dirs = [d for d in self.blob_dir.iterdir() if d.is_dir() and not self._redirected(d)]
         except OSError:
             return 0, 0
         for d in dirs:
@@ -728,6 +737,8 @@ class ProjectStore:
             for f in files:
                 is_blob = _HEX.match(f.name) is not None
                 if (is_blob and f.name in referenced) or not (is_blob or TMP_SUFFIX in f.name):
+                    continue
+                if self._redirected(f):  # stat() would follow it (e.g. to \\host\share)
                     continue
                 try:
                     st = f.stat()
@@ -874,12 +885,17 @@ class ProjectStore:
         return int(n)
 
     def read(self, rowid: int) -> bytes | None:
-        """The bytes of a snapshot; ``None`` when unknown or its blob is missing / damaged."""
+        """The bytes of a snapshot; ``None`` when unknown or its blob is missing / damaged
+        (or, in an untrusted store, reached through a link / junction)."""
         e = self.entry(rowid)
         if e is None:
             return None
+        path = self.blob_path(e.blob)
+        if self._blob_redirected(path):
+            log.warning("local history (%s): blob %s is a link: not read", self.id, e.blob[:12])
+            return None
         try:
-            data = self._unpack(self.blob_path(e.blob), e.size)
+            data = self._unpack(path, e.size)
         except (OSError, zlib.error, ValueError) as ex:
             log.warning("local history (%s): blob %s unreadable: %s", self.id, e.blob[:12], ex)
             return None
