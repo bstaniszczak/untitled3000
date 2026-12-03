@@ -71,6 +71,12 @@ def has_focus(frame: MainFrame, focus: wx.Window | None) -> bool:
     return tab is not None and tab.page.has_focus(focus)
 
 
+def is_history(frame: MainFrame) -> bool:
+    """The context key ``history_diff``: the active tab is a local history diff."""
+    tab = active_tab(frame)
+    return tab is not None and tab.controller.source.kind == "history"
+
+
 def open_source(
     frame: MainFrame,
     source: DiffSource,
