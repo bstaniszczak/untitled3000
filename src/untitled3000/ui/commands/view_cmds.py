@@ -126,6 +126,8 @@ def _sticky_scroll_on(ctx: CommandContext) -> bool:
     from untitled3000.core.sticky_scroll import DEFAULT_ENABLED
 
     if ctx.view is not None:
+        if ctx.view.no_sticky_scroll:
+            return False
         return bool(ctx.view.setting("editor.sticky_scroll", DEFAULT_ENABLED))
     return bool(ctx.window.app.settings.get("editor.sticky_scroll", DEFAULT_ENABLED))
 
@@ -134,12 +136,13 @@ def _sticky_scroll_on(ctx: CommandContext) -> bool:
     "view.toggle_sticky_scroll",
     title="View: Toggle Sticky Scroll",
     is_checked=_sticky_scroll_on,
+    is_enabled=lambda c: c.view is None or not c.view.no_sticky_scroll,
 )
 def toggle_sticky_scroll(ctx: CommandContext) -> None:
     """Turn sticky scroll (the header lines of the scopes around the top line, pinned at the
     top of the editor) on or off. Changes ``editor.sticky_scroll`` in the user settings, so
     it applies to every tab; a syntax-specific value in the settings still wins for that
-    syntax."""
+    syntax. Disabled in the diff view of a Claude proposal, which never has it."""
     window = ctx.window
     app = window.app
     new = not _sticky_scroll_on(ctx)

@@ -127,6 +127,8 @@ class EditorView(stc.StyledTextCtrl):
         # selections in the focused colours (``selection``) or not (``selection_inactive``)
         self._selection_active = False
         self.is_preview = False  # transient Goto Anything preview tab
+        # never sticky scroll (the diff of a Claude proposal): set before ``configure``
+        self.no_sticky_scroll = False
         self._collect_changes: list[tuple[str, int, int]] | None = None  # during undo/redo
         self.on_dirty_changed: ChangeListener | None = None
         self.on_caret_moved: ChangeListener | None = None
@@ -384,7 +386,7 @@ class EditorView(stc.StyledTextCtrl):
     def _sync_sticky(self) -> None:
         """Create / drop the sticky scroll state after a settings, theme, zoom or syntax change."""
         on = bool(self.setting("editor.sticky_scroll", sticky_core.DEFAULT_ENABLED))
-        if not on or self.is_large():
+        if not on or self.no_sticky_scroll or self.is_large():
             if self._sticky is not None:
                 self._sticky.dispose()
                 self._sticky = None

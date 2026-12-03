@@ -128,6 +128,7 @@ class DiffPage(wx.Panel):
         self.view = EditorView(
             self, Buffer(syntax="diff", title=session.tab_name, untitled_index=0)
         )
+        self.view.no_sticky_scroll = True  # a proposal's diff has no scopes worth pinning
         self.view.configure(frame.app.settings, frame.app.theme)
         self.view.set_syntax("diff")
         self.view.SetText(session.diff_text)

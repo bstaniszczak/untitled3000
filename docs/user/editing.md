@@ -104,6 +104,7 @@ leaves it hidden behind them.
   default 5; with more scopes the innermost ones are kept). Both can be set per syntax like
   other `editor.*` settings. **View: Toggle Sticky Scroll** (View menu) switches
   `editor.sticky_scroll` in your user settings.
+- It is always off in the diff view of a Claude proposal (and the command is disabled there).
 
 ## Line and text tools
 
