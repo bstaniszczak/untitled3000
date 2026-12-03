@@ -19,11 +19,13 @@ normalised, on Windows case-folded path) or ``__scratch__`` for the no-project w
 ``core/project_state.py``), signed, with ``"buffers_key"`` naming the ``<key>`` its buffers
 were written under; the hot-exit buffers always stay in ``<key>/buffers/`` here. A
 successful write there removes ``<key>/session.json`` (the move from older versions); a
-failed one writes ``<key>/session.json`` instead. Reading takes the newer of the two copies
-(the project's on a tie); a project copy written for another path (the folder was moved or
-copied) gets its tab paths rebased and finds its buffers under the old ``buffers_key``; a
-foreign copy (not signed by this installation) in an untrusted folder is restored as views
-only (``project_state.sanitize_foreign``).
+failed one writes ``<key>/session.json`` instead. Reading verifies the project copy first: a
+foreign one (not signed by this installation) never beats the data copy, which is then kept;
+of two own copies the newer one wins (the project's on a tie, a time stamp from the future
+counts as the oldest — ``project_state.choose``); a project copy written for another path
+(the folder was moved or copied) gets its tab paths rebased and finds its buffers under
+the old ``buffers_key``; a foreign copy in an untrusted folder is restored as views only
+(``project_state.sanitize_foreign``). The full table: docs/dev/sessions.md.
 
 Guarantees
 ----------
@@ -396,6 +398,10 @@ class SessionStore:
         self._written_undo: dict[tuple[str, str], tuple[bytes, tuple[int, int]]] = {}
         # key -> buffer ids this store wrote or loaded: the only files it may delete
         self._known: dict[str, set[str]] = {}
+        # keys whose data-folder session.json was read in place of a foreign project copy:
+        # writing the project does not delete it (a later load that finds the project copy
+        # verified as the user's own allows that again)
+        self._keep_data: set[str] = set()
 
     def dir_for(self, project_root: str | os.PathLike[str] | None) -> Path:
         """The folder in the user data folder with the hot-exit buffers (and the session
@@ -430,6 +436,8 @@ class SessionStore:
                 local.failed(root, e)
             else:
                 remove_stale_temp_files(target.parent, min_age_s=STALE_TEMP_S)
+                if d.name in self._keep_data:
+                    return  # read instead of a foreign project copy: never deleted for it
                 try:
                     (d / SESSION_FILE).unlink(missing_ok=True)
                 except OSError as e:  # harmless: the newer project copy wins when read
@@ -681,7 +689,21 @@ class SessionStore:
         local = self.local
         data_doc = self._load_doc(d / SESSION_FILE)
         project_doc = self._load_doc(project_file) if project_file is not None else None
-        which = project_state.choose(project_doc, data_doc)
+        # verified first: nothing in a document that is not the user's own is believed,
+        # its saved_at included (project_state.choose)
+        own = project_doc is not None and local is not None and local.signer.verify(project_doc)
+        which = project_state.choose(project_doc, data_doc, own=own)
+        if own:
+            self._keep_data.discard(d.name)
+        elif project_doc is not None and which == "data":
+            # the user's data copy stays until a project copy of their own replaces it
+            self._keep_data.add(d.name)
+            log.warning(
+                "session %s was not written by this editor: the user's own copy in %s is "
+                "used and kept",
+                project_file,
+                d / SESSION_FILE,
+            )
         if which is None:
             return Session(project_root=root), None
         if which == "data" or project_doc is None or local is None or root is None:
@@ -689,7 +711,6 @@ class SessionStore:
             return self._from_doc(data_doc, d / SESSION_FILE, root), None
         assert project_file is not None
         session = self._from_doc(project_doc, project_file, root)
-        own = local.signer.verify(project_doc)
         trusted = own or local.is_trusted(root)
         saved_root = project_doc.get("project_root")
         if isinstance(saved_root, str) and saved_root:

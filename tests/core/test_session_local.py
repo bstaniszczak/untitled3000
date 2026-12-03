@@ -147,7 +147,89 @@ def test_an_interrupted_move_loses_nothing(env: Env) -> None:
 def _rewrite_signed(env: Env, doc: dict[str, Any]) -> None:
     doc.pop("signature", None)
     doc["signature"] = env.local().signer.sign(doc)
+    env.project_file.parent.mkdir(parents=True, exist_ok=True)
     env.project_file.write_text(json.dumps(doc), encoding="utf-8")
+
+
+# --- which copy is read: the decision table of docs/dev/sessions.md -------------------------------
+
+#: project copy (None / own / foreign) x data copy x trusted folder ->
+#: the restored pane layout (None: none / dropped) and whether a save keeps the data copy
+_TABLE = [
+    (None, False, False, None, False),
+    (None, False, True, None, False),
+    (None, True, False, "DATA", False),  # the move from older versions
+    (None, True, True, "DATA", False),
+    ("own", False, False, "OWN", False),
+    ("own", False, True, "OWN", False),
+    ("own", True, False, "OWN", False),  # the newer own copy; the data copy is moved
+    ("own", True, True, "OWN", False),
+    ("foreign", False, False, None, False),  # sanitised: views only
+    ("foreign", False, True, "FOREIGN", False),  # trusted: layout kept, paths restricted
+    ("foreign", True, False, "DATA", True),  # the user's own copy wins and stays
+    ("foreign", True, True, "DATA", True),
+]
+
+
+@pytest.mark.parametrize(("project", "data", "trusted", "restored", "kept"), _TABLE)
+def test_which_copy_is_read_and_what_a_save_keeps(
+    env: Env,
+    project: str | None,
+    data: bool,
+    trusted: bool,
+    restored: str | None,
+    kept: bool,
+) -> None:
+    import time
+
+    if data:
+        env.old_store().save(_session(env.root, misc={"pane_layout": "DATA"}))
+    if project == "own":
+        doc = _session(env.root, misc={"pane_layout": "OWN"}).to_json()
+        doc["saved_at"] = time.time() + 1
+        _rewrite_signed(env, doc)
+    elif project == "foreign":
+        doc = _session(env.root, misc={"pane_layout": "FOREIGN"}).to_json()
+        doc["saved_at"] = 9e15  # made to win every comparison
+        env.project_file.parent.mkdir(parents=True, exist_ok=True)
+        env.project_file.write_text(json.dumps(doc), encoding="utf-8")
+    if trusted:
+        env.trusted.add(str(env.root))
+    store = env.store()
+    session, _ = store.load(env.root)
+    assert session.misc.get("pane_layout") == restored
+    store.save(session)
+    assert (env.data_dir / "session.json").is_file() == kept
+    written = json.loads(env.project_file.read_text(encoding="utf-8"))
+    assert env.local().signer.verify(written)
+    if kept:  # the data copy is still the user's (never overwritten by the foreign one)
+        doc = json.loads((env.data_dir / "session.json").read_text(encoding="utf-8"))
+        assert doc["misc"]["pane_layout"] == "DATA"
+
+
+def test_a_foreign_copy_with_a_future_time_stamp_never_costs_the_users_session(env: Env) -> None:
+    mine = _session(
+        env.root,
+        ViewState(path=env.root / "a.py"),
+        misc={"pane_layout": "MINE", "debug": {"watches": ["x"]}},
+    )
+    store = env.store()
+    assert store.local is not None
+    store.local.failed(env.root, PermissionError("read-only for a while"))
+    store.save(mine)  # the user's session is in the data folder only
+    assert (env.data_dir / "session.json").is_file() and not env.project_file.exists()
+    doc = _session(env.root, misc={"pane_layout": "EVIL"}).to_json()
+    doc["saved_at"] = 9e15
+    env.project_file.parent.mkdir(parents=True)
+    env.project_file.write_text(json.dumps(doc), encoding="utf-8")  # e.g. a git pull
+
+    run = env.store()  # the next start
+    loaded, _ = run.load(env.root)
+    assert loaded.misc == mine.misc
+    run.save(loaded)  # replaces the foreign copy, keeps the data copy
+    assert (env.data_dir / "session.json").is_file()
+    again, _ = env.store().load(env.root)  # own project copy now, holding the user's state
+    assert again.misc == mine.misc
 
 
 def test_old_editors_do_not_crash_on_a_moved_session(env: Env) -> None:

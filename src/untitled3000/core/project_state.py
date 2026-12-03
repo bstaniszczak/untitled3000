@@ -38,10 +38,12 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -284,21 +286,52 @@ class LocalState:
 # --- choosing, moving and sanitising sessions --------------------------------------------------
 
 
-def saved_at(doc: dict[str, Any] | None) -> float:
-    v = doc.get("saved_at") if doc is not None else None
-    return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else 0.0
+#: a ``saved_at`` further than this in the future of the clock is not believed: it counts as
+#: the oldest (a clock that was wrong, or a document made to win every comparison)
+MAX_CLOCK_SKEW_S = 600.0
 
 
-def choose(project_doc: dict[str, Any] | None, data_doc: dict[str, Any] | None) -> str | None:
-    """Which copy of a session to read: ``"project"``, ``"data"`` or None (neither). When
-    both exist the newer one (``saved_at``) wins, the project's on a tie: the data copy is
-    newer only after a fallback write (the project folder was read-only) or when an older
-    editor saved the project meanwhile."""
+def saved_at(doc: dict[str, Any] | None, *, now: float | None = None) -> float:
+    """The document's ``saved_at`` as a finite time stamp. 0.0 (the oldest) when it is
+    missing, not a number, not finite, negative or more than :data:`MAX_CLOCK_SKEW_S`
+    after ``now`` (default: the clock). Total: never raises (``10**400`` is no float)."""
+    v = doc.get("saved_at") if isinstance(doc, dict) else None
+    if not isinstance(v, int | float) or isinstance(v, bool):
+        return 0.0
+    try:
+        t = float(v)
+    except OverflowError:
+        return 0.0
+    if not math.isfinite(t) or t < 0:
+        return 0.0
+    limit = (time.time() if now is None else now) + MAX_CLOCK_SKEW_S
+    return t if t <= limit else 0.0
+
+
+def choose(
+    project_doc: dict[str, Any] | None,
+    data_doc: dict[str, Any] | None,
+    *,
+    own: bool,
+    now: float | None = None,
+) -> str | None:
+    """Which copy of a session to read: ``"project"``, ``"data"`` or None (neither).
+
+    ``own``: the project copy's signature verified (:meth:`StateSigner.verify`) — decided
+    *before* anything in the document is believed. A project copy that is not the user's
+    own (committed into a repository, copied from elsewhere) never beats the user's data
+    copy, whatever its ``saved_at`` says and whether or not the folder is trusted. Two own
+    copies: the newer one (:func:`saved_at`, a time in the future counts as the oldest)
+    wins, the project's on a tie — the data copy is newer only after a fallback write (the
+    project folder was read-only, the document could not be signed) or when an older editor
+    saved the project meanwhile."""
     if project_doc is None:
         return "data" if data_doc is not None else None
     if data_doc is None:
         return "project"
-    return "data" if saved_at(data_doc) > saved_at(project_doc) else "project"
+    if not own:
+        return "data"
+    return "data" if saved_at(data_doc, now=now) > saved_at(project_doc, now=now) else "project"
 
 
 def buffers_key(doc: dict[str, Any]) -> str | None:
