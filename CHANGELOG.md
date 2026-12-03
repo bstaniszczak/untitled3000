@@ -55,21 +55,27 @@ The MicroPython board support below (pin data, pin checks, the Pinout pane) grew
   - **Stays in the data folder:** unsaved changes and their undo history, the window without
     a project, your default pane layout, the trusted folders.
   - **Moved on first use:** the first save after the update writes the project copy and
-    removes the old one. When both exist the newer wins. Older versions opening the project
-    later start with an empty layout and get unsaved changes back as recovered tabs.
+    removes the old one. When both of your own copies exist the newer wins. Older versions
+    opening the project later start with an empty layout and get unsaved changes back as
+    recovered tabs.
   - **Fallback:** network shares, WSL folders, mapped network drives, drive roots, the home
-    folder and folders that cannot be written keep the session in the data folder as before
-    (a failed write is logged once).
-  - **Untrusted folders:** the session is signed by your installation. A session it did not
-    write (e.g. committed into a repository you cloned) restores only views in a folder that
-    is not trusted: tabs of files inside the project, carets, folds, tab groups, floating
-    windows, open tree folders — not the pane layout (your default is used, so no terminal
-    starts), breakpoints, watches, the last debug configuration, plugins' pane / tab state or
-    tabs outside the project.
+    folder, folders that cannot be written and a `.untitled` / `.untitled/local` that is a
+    link or junction keep the session in the data folder as before (logged once).
+  - **Sessions you did not write:** the session is signed by your installation. One it did
+    not sign (e.g. committed into a repository you cloned) never replaces your own copy in
+    the data folder. Without one, it restores only views in a folder that is not trusted:
+    tabs of files inside the project, carets, folds, tab groups, floating windows, open tree
+    folders — not the pane layout (your default is used, so no terminal starts),
+    breakpoints, watches, the last debug configuration, plugins' pane / tab state,
+    preview-only tabs or tabs outside the project. In a trusted folder it also restores the
+    layout, debug and plugin state, but still no tabs outside the project, on network shares
+    or naming devices, and no other project's unsaved text. A damaged or oversized session
+    file is ignored (never blocks opening the project) and replaced by the next save.
 - **Plugins' per-project storage** (`ctx.project_storage`, `project_storage_for`) moves to
   `<project>/.untitled/local/plugin-storage/<plugin>.json` in **trusted** projects on a local
   disk (moved by its first write; same fallback as above). Untrusted folders keep the data
-  folder copy, so a plugin is never fed a storage file a repository shipped.
+  folder copy, so a plugin is never fed a storage file a repository shipped; trusting a
+  folder also means using a storage file found in it.
 
 ## [0.7.0] - 2026-12-03
 

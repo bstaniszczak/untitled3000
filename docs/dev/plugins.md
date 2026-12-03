@@ -1705,8 +1705,13 @@ if ctx.project_storage is not None:
   **trusted** project on a local disk `<project>/.untitled/local/plugin-storage/<plugin>.json`
   (the folder ignores itself for git, so the store travels with the folder but is never
   committed); otherwise — untrusted folders, network shares, WSL, a read-only folder —
-  `<data folder>/sessions/<project>/plugin-storage/<plugin>.json` as before. A store
-  written by an older version is moved into the project by its first write. **Uninstalling**
+  `<data folder>/sessions/<project>/plugin-storage/<plugin>.json` as before; also when
+  `.untitled`, `.untitled/local` or `plugin-storage` is a link or junction. A store
+  written by an older version is moved into the project by its first write. Once a folder is
+  trusted, a project file that is already there (force-added, pulled) **shadows** the data
+  folder copy: trusting a folder also means using its stored plugin state. A store file
+  larger than 2 MB, or one that does not parse, reads as empty (set aside as `.bak`).
+  **Uninstalling**
   the plugin deletes the files of the stores used in that run; disabling or updating does not.
 - **Treat project storage as input you did not write.** Even in a trusted folder the file
   sits in the project: it is copied with the folder, and a repository can ship one
