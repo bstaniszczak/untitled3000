@@ -283,7 +283,7 @@ class PluginRuntime(api.PluginContext):
     ) -> Disposable:
         if self.stopped:
             raise RuntimeError("the plugin has stopped")
-        d = self.host.add_provider(
+        d = self.host.provider_hub.add(
             self,
             kind,
             fn,

@@ -2,9 +2,9 @@
 ``ctx.definition_provider``, API 1.2.0) and completion providers
 (``ctx.completion_provider``, API 1.3.0): the registry and one run of the providers.
 
-* :class:`ProviderRegistry` (``host.providers``) — the registered providers; which apply to
-  a file (``core/providers.py``: syntaxes / globs), in plugin-name order. Cheap when there
-  are none.
+* :class:`ProviderRegistry` (``host.provider_hub.registry``) — the registered providers;
+  which apply to a file (``core/providers.py``: syntaxes / globs), in plugin-name order.
+  Cheap when there are none.
 * :class:`ProviderRun` — asks the given providers for one position: each is called on the
   GUI thread (a call slower than ``SLOW_SYNC_MS`` is reported through ``on_slow``); an
   awaitable result runs on the editor's asyncio loop and comes back through the

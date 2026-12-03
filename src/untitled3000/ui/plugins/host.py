@@ -33,7 +33,6 @@ import importlib.util
 import inspect
 import itertools
 import logging
-import os
 import sys
 import types
 from collections.abc import Callable
@@ -65,6 +64,7 @@ from untitled3000.core.plugin_store import InstalledPlugin, PluginStore
 from untitled3000.core.settings import LayerData, deep_merge
 from untitled3000.core.settings_scope import plugin_machine_keys, set_plugin_machine_keys
 from untitled3000.ui.plugins.log import PluginLog
+from untitled3000.ui.plugins.provider_hub import PluginProviders
 from untitled3000.ui.plugins.records import BUILTIN_PACKAGE as BUILTIN_PACKAGE
 from untitled3000.ui.plugins.records import CONTRIBUTING as CONTRIBUTING
 from untitled3000.ui.plugins.records import USER_PACKAGE as USER_PACKAGE
@@ -88,13 +88,6 @@ if TYPE_CHECKING:
     from untitled3000.ui.plugins.diagnostics import PluginDiagnostics
     from untitled3000.ui.plugins.envs import PluginEnvsUI
     from untitled3000.ui.plugins.manager import PluginManagerUI
-    from untitled3000.ui.plugins.providers import (
-        Answer,
-        Kind,
-        ProviderEntry,
-        ProviderRegistry,
-        ProviderRun,
-    )
     from untitled3000.ui.plugins.save_run import SaveRun, Skipped, WillSaveEntry
     from untitled3000.ui.plugins.watch import PluginWatches
     from untitled3000.ui.plugins.wx_runtime import PluginRuntime
@@ -126,7 +119,7 @@ class PluginHost:
         self._backends: PluginBackendsUI | None = None
         self._secrets: SecretService | None = None
         self._resume: set[str] = set()  # were running before their environment went missing
-        self._providers: ProviderRegistry | None = None  # hover / definition (API 1.2.0)
+        self.provider_hub = PluginProviders(self)  # hover / definition (API 1.2.0)
         self._storages: PluginStorages | None = None  # ctx.storage (API 1.3.0)
         self._settings_writer: SettingsWriter | None = None  # ctx.settings.set (API 1.3.0)
         self._diagnostics: PluginDiagnostics | None = None  # ctx.diagnostics (API 1.3.0)
@@ -953,131 +946,6 @@ class PluginHost:
     def _save_skipped(self, entry: WillSaveEntry, skipped: Skipped) -> None:
         level = "error" if skipped.exc is not None else "warning"
         self.log.write(entry.plugin, level, f"save participant skipped: {skipped.why}", skipped.exc)
-
-    # == hover / definition (API 1.2.0) and completion (API 1.3.0) providers =====================
-    @property
-    def providers(self) -> ProviderRegistry:
-        """The registered providers (created on first use: no cost without them)."""
-        if self._providers is None:
-            from untitled3000.ui.plugins.providers import ProviderRegistry
-
-            self._providers = ProviderRegistry(self._providers_changed)
-        return self._providers
-
-    def add_provider(
-        self,
-        rt: PluginRuntime,
-        kind: Kind,
-        fn: Any,
-        *,
-        syntaxes: Any,
-        globs: Any,
-        timeout: Any,
-        trigger_characters: Any = (),
-    ) -> Disposable:
-        """``ctx.hover_provider`` / ``ctx.definition_provider`` /
-        ``ctx.completion_provider``: validate and register."""
-        label = rt.record.title if getattr(rt, "record", None) is not None else rt.name
-        return self.providers.add(
-            rt,
-            kind,
-            fn,
-            syntaxes=syntaxes,
-            globs=globs,
-            timeout=timeout,
-            label=label,
-            trigger_characters=trigger_characters,
-        )
-
-    def _providers_changed(self, kind: Kind) -> None:
-        """Hover providers came or went: the windows decide again which tabs watch the
-        mouse (coalesced: a plugin usually registers several at once)."""
-        if kind != "hover":
-            return
-
-        def resync() -> None:
-            for frame in list(getattr(self.app, "windows", ())):
-                if frame:
-                    frame.lsp.plugin_hover_changed()
-
-        self.app.dispatcher.post_latest(("plugins", "hover-providers"), resync)
-
-    def provider_entries(
-        self, kind: Kind, ed: EditorView, root: Path | None
-    ) -> list[ProviderEntry]:
-        """The providers of ``kind`` for the tab ``ed`` in a window whose project is
-        ``root`` (``[]`` at once when no plugin registered one)."""
-        if self._providers is None or not self._providers.entries:
-            return []
-        return self._providers.matching(
-            kind,
-            syntax=ed.buffer.syntax,
-            path=ed.buffer.path,
-            root=root,
-            case_sensitive=os.name != "nt",
-        )
-
-    def provider_run(
-        self,
-        entries: list[ProviderEntry],
-        ed: EditorView,
-        pos: int,
-        on_done: Callable[[list[Answer]], None],
-        on_answer: Callable[[Answer], None] | None = None,
-    ) -> ProviderRun:
-        """A run (not started) asking ``entries`` about character offset ``pos`` of ``ed``;
-        skipped and slow providers are noted in the Plugins log (never in the window) —
-        a completion provider's once per kind of trouble (it is asked as the user types)."""
-        from untitled3000.ui.plugins.providers import ProviderRun
-
-        return ProviderRun(
-            entries,
-            lambda e: e.fn(e.runtime.view(ed), pos),
-            runtime=self.app.runtime,
-            dispatcher=self.app.dispatcher,
-            on_done=on_done,
-            on_skip=self._provider_skipped,
-            on_slow=self._provider_slow,
-            on_answer=on_answer,
-        )
-
-    @staticmethod
-    def _first_time(e: ProviderEntry, key: str) -> bool:
-        """Log this trouble? Always for hovers / definitions (asked on demand), once per
-        kind of trouble for a completion provider."""
-        if e.kind != "completion":
-            return True
-        if key in e.logged:
-            return False
-        e.logged.add(key)
-        return True
-
-    def note_provider(self, e: ProviderEntry, key: str, message: str) -> None:
-        """A warning about provider ``e`` in the Plugins log (completion: once per
-        ``key``)."""
-        if self._first_time(e, key):
-            self.log.write(e.plugin, "warning", f"{e.kind} provider: {message}")
-
-    def _provider_skipped(self, e: ProviderEntry, why: str, exc: BaseException | None) -> None:
-        if exc is not None:
-            key = type(exc).__name__
-        else:
-            key = "timeout" if why.startswith("timed out") else "result"
-        if not self._first_time(e, key):
-            return
-        level = "error" if exc is not None else "warning"
-        once = " (logged once)" if e.kind == "completion" else ""
-        self.log.write(e.plugin, level, f"{e.kind} provider skipped{once}: {why}", exc)
-
-    def _provider_slow(self, e: ProviderEntry, ms: float) -> None:
-        if not self._first_time(e, "slow"):
-            return
-        self.log.write(
-            e.plugin,
-            "warning",
-            f"{e.kind} provider took {ms:.0f} ms on the GUI thread — return an awaitable "
-            "(a coroutine) for slow work",
-        )
 
     # == errors ==================================================================================
     def report(self, rec: PluginRecord, message: str, exc: BaseException | None = None) -> None:

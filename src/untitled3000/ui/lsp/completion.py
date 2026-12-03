@@ -239,7 +239,7 @@ class Completion:
                         r.begin, r.end, pos=here, line_start=line_start, line_text=text
                     )
                     if columns is None:
-                        host.note_provider(
+                        host.provider_hub.note(
                             entry,
                             "replace",
                             f"{it.label!r}: replace {r!r} is not on the caret's line around "
@@ -269,7 +269,7 @@ class Completion:
             req.run = None
             self._update(req)
 
-        run = host.provider_run(entries, view, here, finished, answered)
+        run = host.provider_hub.run(entries, view, here, finished, answered)
         req.run = run
         run.start()
 
