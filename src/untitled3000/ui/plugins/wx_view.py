@@ -1,0 +1,355 @@
+"""The plugin API's :class:`~untitled3000.api.View` on an editor tab (``WxView``), made on
+demand by :class:`~.wx_runtime.PluginRuntime` (``ui/plugins/wx_api.py`` re-exports it).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from untitled3000 import api
+from untitled3000.core import view_state
+from untitled3000.core.disposable import Disposable
+from untitled3000.core.document import live_view
+from untitled3000.core.view_scroll import SCROLL_AT, clamp_line, first_row_for
+from untitled3000.ui.plugins import decor, margins
+from untitled3000.ui.plugins.wx_positions import _int, _region, to_byte, to_bytes, to_chars
+
+if TYPE_CHECKING:
+    from untitled3000.ui.editor.view import EditorView
+    from untitled3000.ui.main_frame import MainFrame
+    from untitled3000.ui.plugins.wx_api import PluginRuntime
+
+
+CARET_INS_MASK = 0xF  # Scintilla SC_CARETSTYLE_INS_MASK: the caret style of insert mode
+
+
+# -- view ------------------------------------------------------------------------------------
+def _document(ed: EditorView) -> object:
+    """What a plugin's View stands for: the editor's document (``core/document.py``), so a
+    handle stays valid when its tab moves to another window as a new editor."""
+    return getattr(ed, "owner", ed)
+
+
+class WxView(api.View):
+    __slots__ = ("_ed", "_rt")
+
+    def __init__(self, ed: EditorView, rt: PluginRuntime) -> None:
+        self._ed = ed
+        self._rt = rt
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, WxView) and _document(other._ed) is _document(self._ed)
+
+    def __hash__(self) -> int:
+        return id(_document(self._ed))
+
+    def __repr__(self) -> str:
+        return f"<View {self.id} {self.path or 'untitled'}>"
+
+    @property
+    def editor(self) -> EditorView:
+        """The underlying widget (editor-internal; plugins don't use it)."""
+        ed = live_view(self._ed)  # a tab moved to another window: the view showing it now
+        if ed is None:
+            raise RuntimeError("the view was closed")
+        return ed
+
+    @property
+    def id(self) -> int:
+        return self.editor.buffer.id
+
+    @property
+    def path(self) -> Path | None:
+        return self.editor.buffer.path
+
+    @property
+    def syntax(self) -> str:
+        return self.editor.buffer.syntax
+
+    @property
+    def is_dirty(self) -> bool:
+        return bool(self.editor.dirty)
+
+    @property
+    def is_alive(self) -> bool:
+        return live_view(self._ed) is not None
+
+    def text(self) -> str:
+        return self.editor.GetText()
+
+    def substr(self, region: api.Region) -> str:
+        ed = self.editor
+        a, b = to_bytes(ed, (region.begin, region.end))
+        return ed.GetTextRange(a, b)
+
+    def length(self) -> int:
+        ed = self.editor
+        return ed.CountCharacters(0, ed.GetLength())
+
+    def line_count(self) -> int:
+        return self.editor.GetLineCount()
+
+    def line_of(self, pos: int) -> int:
+        ed = self.editor
+        return ed.LineFromPosition(to_byte(ed, pos))
+
+    def line_region(self, line: int) -> api.Region:
+        ed = self.editor
+        line = max(0, min(line, ed.GetLineCount() - 1))
+        a, b = to_chars(ed, (ed.PositionFromLine(line), ed.GetLineEndPosition(line)))
+        return api.Region(a, b)
+
+    def selections(self) -> list[api.Region]:
+        ed = self.editor
+        raw = ed.selections()
+        flat = to_chars(ed, [p for pair in raw for p in pair])
+        sels = [api.Region(flat[2 * i], flat[2 * i + 1]) for i in range(len(raw))]
+        main = ed.GetMainSelection()
+        if 0 < main < len(sels):
+            sels.insert(0, sels.pop(main))
+        return sels
+
+    def set_selections(
+        self, regions: Sequence[api.Region | tuple[int, int]], main: int = 0
+    ) -> None:
+        ed = self.editor
+        pairs = [_region(r) for r in regions]
+        if not pairs:
+            raise ValueError("set_selections needs at least one region")
+        flat = to_bytes(ed, [p for pair in pairs for p in pair])
+        ed.set_selections([(flat[2 * i], flat[2 * i + 1]) for i in range(len(pairs))], main)
+
+    def insert(self, pos: int, text: str) -> None:
+        ed = self.editor
+        ed.InsertText(to_byte(ed, pos), text)
+
+    def replace(self, region: api.Region, text: str) -> None:
+        ed = self.editor
+        a, b = to_bytes(ed, (region.begin, region.end))
+        ed.SetTargetRange(a, b)
+        ed.ReplaceTarget(text)
+
+    def edit(self) -> AbstractContextManager[None]:
+        return self.editor.undo_group()
+
+    def set_text(self, text: str, *, minimal: bool = True) -> bool:
+        if not isinstance(text, str):
+            raise TypeError(f"set_text needs a str, not {type(text).__name__}")
+        return self.editor.replace_all_text(text, minimal=minimal)
+
+    # -- scrolling (display rows ↔ document lines: Scintilla's contraction state) ----------
+    def visible_lines(self) -> tuple[int, int]:
+        ed = self.editor
+        count = ed.GetLineCount()
+        top = ed.GetFirstVisibleLine()
+        first = clamp_line(ed.DocLineFromVisible(top), count)
+        last = clamp_line(ed.DocLineFromVisible(top + self.page_lines() - 1), count)
+        return first, max(first, last)
+
+    def scroll_to_line(self, line: int, *, at: api.ScrollAt = "top") -> None:
+        if at not in SCROLL_AT:
+            raise ValueError(f'at must be "top", "center" or "bottom", not {at!r}')
+        ed = self.editor
+        line = clamp_line(_int("line", line), ed.GetLineCount())
+        rows = ed.WrapCount(line) if ed.GetLineVisible(line) else 1
+        row = ed.VisibleFromDocLine(line)
+        ed.SetFirstVisibleLine(first_row_for(row, rows, self.page_lines(), at))
+
+    def scroll_lines(self, n: int) -> None:
+        ed = self.editor
+        ed.SetFirstVisibleLine(max(ed.GetFirstVisibleLine() + _int("n", n), 0))
+
+    def page_lines(self) -> int:
+        return max(self.editor.LinesOnScreen(), 1)
+
+    def shift_line(self, line: int, n: int) -> int:
+        ed = self.editor
+        count = ed.GetLineCount()
+        row = ed.VisibleFromDocLine(clamp_line(_int("line", line), count)) + _int("n", n)
+        return clamp_line(ed.DocLineFromVisible(max(row, 0)), count)
+
+    def begin_undo_group(self) -> Disposable:
+        ed = self.editor
+        if self._rt.stopped:
+            return Disposable()
+        ed.BeginUndoAction()
+        return self._rt.open_undo_group(ed)
+
+    def set_caret(
+        self, style: api.CaretStyle | None = None, *, overtype: bool | None = None
+    ) -> None:
+        import wx.stc as stc
+
+        if style not in (None, "line", "block"):
+            raise ValueError(f'caret style must be "line" or "block", not {style!r}')
+        if overtype is not None and not isinstance(overtype, bool):
+            raise TypeError(f"overtype must be a bool, not {type(overtype).__name__}")
+        ed = self.editor
+        if self._rt.stopped:
+            return
+        self._rt.remember_caret(ed)
+        if style is not None:
+            base = stc.STC_CARETSTYLE_BLOCK if style == "block" else stc.STC_CARETSTYLE_LINE
+            # keep the flags above the insert-mode bits (overstrike / block-after styles)
+            ed.SetCaretStyle((ed.GetCaretStyle() & ~CARET_INS_MASK) | base)
+        if overtype is not None:
+            ed.SetOvertype(overtype)
+
+    # -- decorations ---------------------------------------------------------------------
+    def highlight(
+        self,
+        key: str,
+        regions: Iterable[api.Region],
+        *,
+        style: api.HighlightStyle = "box",
+        color: str | None = None,
+    ) -> None:
+        ed = self.editor
+        rs = list(regions)
+        flat = to_bytes(ed, [p for r in rs for p in (r.begin, r.end)])
+        ranges = [(flat[2 * i], flat[2 * i + 1]) for i in range(len(rs))]
+        self._rt.paint_indicator(ed, key, style, color, ranges)
+
+    def mark_lines(self, key: str, lines: Iterable[int], *, color: str | None = None) -> None:
+        ed = self.editor
+        last = ed.GetLineCount() - 1
+        ranges = []
+        for line in lines:
+            if 0 <= line <= last:
+                start, end = ed.PositionFromLine(line), ed.GetLineEndPosition(line)
+                if end == start:  # empty line: cover the line break so it shows
+                    end = ed.PositionFromLine(line + 1) if line < last else start
+                ranges.append((start, end))
+        self._rt.paint_indicator(ed, key, "line", color, ranges)
+
+    def annotate(self, key: str, line: int, text: str | None) -> None:
+        ed = self.editor
+        self._rt.touch(ed)
+        margins.track(ed, self._rt.host.app)  # notes follow edits (API 1.3.0)
+        decor.set_annotation(ed, (self._rt.name, key), line, text)
+
+    def clear_decorations(self, key: str | None = None) -> None:
+        self._rt.clear_view(self.editor, key)
+
+    # -- API 1.3: margin and region markers
+    def set_margin_markers(self, key: str, markers: Mapping[int, api.MarginMarker]) -> None:
+        from untitled3000.core import plugin_marks as pm
+
+        key = pm.check_key(key)
+        if not isinstance(markers, Mapping):
+            raise TypeError("markers must be a dict: line -> api.MarginMarker")
+        checked: dict[int, pm.MarginMark] = {}
+        for line, m in markers.items():
+            ln = pm.check_line(line)
+            if not isinstance(m, api.MarginMarker):
+                raise TypeError(f"a marker must be an api.MarginMarker, not {type(m).__name__}")
+            checked[ln] = pm.check_margin_marker(
+                m.text, m.icon, m.color, m.tooltip, m.command, m.args
+            )
+        ed = self.editor
+        if self._rt.stopped:
+            return
+        self._rt.touch(ed)
+        margins.set_marks(ed, self._rt.host.app, (self._rt.name, key), checked)
+
+    def clear_margin_markers(self, key: str | None = None) -> None:
+        if key is not None:
+            from untitled3000.core.plugin_marks import check_key
+
+            check_key(key)
+        margins.clear(self.editor, self._rt.name, key, regions=False)
+
+    def set_region_markers(self, key: str, regions: Sequence[api.RegionMarker]) -> None:
+        from untitled3000.core import plugin_marks as pm
+
+        key = pm.check_key(key)
+        if isinstance(regions, str | bytes) or not isinstance(regions, Sequence):
+            raise TypeError("regions must be a list of api.RegionMarker")
+        checked: list[pm.RegionMark] = []
+        for r in regions:
+            if not isinstance(r, api.RegionMarker):
+                raise TypeError(f"a region must be an api.RegionMarker, not {type(r).__name__}")
+            checked.append(
+                pm.check_region_marker(r.start_line, r.end_line, r.style, r.color, r.label)
+            )
+        ed = self.editor
+        if self._rt.stopped:
+            return
+        self._rt.touch(ed)
+        margins.set_regions(ed, self._rt.host.app, (self._rt.name, key), checked)
+
+    def clear_region_markers(self, key: str | None = None) -> None:
+        if key is not None:
+            from untitled3000.core.plugin_marks import check_key
+
+            check_key(key)
+        margins.clear(self.editor, self._rt.name, key, marks=False)
+
+    # -- API 1.2: view state
+    def get_state(self) -> dict[str, Any]:
+        return view_state.get_state(self.editor.buffer.plugin_state, self._rt.name)
+
+    def set_state(self, state: dict[str, Any]) -> None:
+        buffer = self.editor.buffer
+        states = view_state.set_state(buffer.plugin_state, self._rt.name, state)  # checks it
+        if not self._rt.stopped:
+            buffer.plugin_state = states
+
+    # -- API 1.3: the view's window and project
+    @property
+    def window(self) -> api.Window | None:
+        from untitled3000.ui.plugins.wx_api import WxWindow  # seam: WxWindow imports this module
+
+        found = _place_of(self._rt.host.app, self.editor)
+        return WxWindow(found[0], self._rt) if found is not None else None
+
+    @property
+    def project_root(self) -> Path | None:
+        found = _place_of(self._rt.host.app, self.editor)
+        return found[1] if found is not None else None
+
+    def activate(self, *, focus: bool = True) -> bool:
+        if not isinstance(focus, bool):
+            raise TypeError(f"focus must be a bool, not {type(focus).__name__}")
+        ed = live_view(self._ed)
+        if ed is None or self._rt.stopped:
+            return False
+        for frame in list(self._rt.host.app.windows):
+            if not frame or not any(v is ed for v in frame.views()):
+                continue  # elsewhere, or parked with a project the window does not show
+            if focus:
+                if frame.IsIconized():
+                    frame.Iconize(False)
+                frame.Raise()
+            area = frame.area_of_view(ed)  # its own area: a floating window's too
+            if area is None:
+                return False
+            if focus:
+                if area.floating:
+                    area.host.Raise()
+                frame.focus_area(area)  # before the selection: commands then act there
+            # one selection (select_page also moves the focus): not focus_view on top of it
+            area.notebook.select_page(ed.page or ed.GetParent(), focus=focus)
+            return True
+        return False
+
+
+def _place_of(app: Any, ed: EditorView) -> tuple[MainFrame, Path | None] | None:
+    """The window ``ed`` is in and its project's folder — the shown project's, or that of
+    the parked (warm) project the tab belongs to."""
+    for frame in list(app.windows):
+        if not frame:
+            continue
+        if any(v is ed for v in frame.views()):
+            return frame, frame.project_root
+        manager = getattr(frame, "workspace", None)
+        for ws in list(manager.warm.values()) if manager is not None else ():
+            nb = ws.notebook
+            if nb and any(
+                getattr(nb.GetPage(i), "view", None) is ed for i in range(nb.GetPageCount())
+            ):
+                return frame, ws.root
+    return None
