@@ -68,7 +68,12 @@ store prunes itself without looking into the other.
   (`deleted_files`) and as the target of *Restore Deleted File*; `safe_entry_path` accepts it
   only when it is a string inside the project root (no `..`, NUL, UNC / `\?\` / device
   spelling, no other drive, no Windows device names; reuses `project_state.safe_tab_path`).
-  Other rows are left out of every listing.
+  A project inside WSL (`\\wsl.localhost\<distro>\...`, Windows only) is compared by
+  distribution + Linux path instead: the row must use exactly the canonical spelling the
+  store writes (`display_path`; `\\wsl$\`, `\\?\UNC\...`, `//...` and every other UNC /
+  device form are refused), be in the root's distribution below its Linux path, and every
+  part must be a name Windows can open (`safe_parts`). Other rows are left out of every
+  listing.
 * **Blob names are hashes.** `blob` must match `[0-9a-f]{64}` (`is_blob_name`) before it names
   a file (read, delete, orphan sweep); a row that fails is skipped when reading and deleted by
   `prune`. Column types are checked (SQLite does not enforce them): a row with a text

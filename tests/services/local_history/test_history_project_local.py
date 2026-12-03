@@ -384,3 +384,21 @@ def test_snapshot_ids_of_unknown_projects_are_refused(tmp_path: Path, proj: Path
     for sid in ("../x:1", "ffffffffffffffff-p:1", "..:1", "x/y:1", ":1", "nocolon"):
         assert run(h.read(sid)) is None
         assert run(h.entry(sid)) is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="WSL paths are Windows paths")
+def test_versions_of_a_wsl_project_are_readable(tmp_path: Path) -> None:
+    r"""Review A1-2: the store of a project inside WSL is untrusted like every project store;
+    its rows (canonical ``\\wsl.localhost\`` paths) must be listed and readable."""
+    root = r"\\wsl.localhost\Ubuntu\home\me\p"
+    s = store_mod.ProjectStore(tmp_path / "h", root, store_id="w-p", untrusted=True)
+    f = root + r"\src\a.py"
+    sid = s.snapshot(f, b"one\n", "save", HistoryLimits())
+    assert sid is not None
+    (e,) = s.timeline(f)
+    assert e.id == sid and e.path == f
+    latest = s.latest(f)
+    assert latest is not None and latest.id == sid
+    rid = s.row_id(sid)
+    assert rid is not None and s.read(rid) == b"one\n"
+    assert [x.path for x in s.files()] == [f]
