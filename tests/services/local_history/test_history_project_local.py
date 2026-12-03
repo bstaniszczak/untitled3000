@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sqlite3
+import time
 import zlib
 from collections.abc import Awaitable
 from pathlib import Path
@@ -430,7 +431,150 @@ def test_garbage_index_does_not_raise(tmp_path: Path, proj: Path, data: Path):
     local_index(proj).write_bytes(b"this is not sqlite" * 1000)
     assert run(h.timeline(f)) == []
     assert run(h.read("0123456789abcdef-p:1")) is None
-    assert run(h.snapshot(f, b"fresh\n", "save"))  # a corrupt index is moved aside
+    sid = run(h.snapshot(f, b"fresh\n", "save"))  # the project's file is left alone
+    assert sid is not None and not sid.partition(":")[0].endswith(LOCAL_SUFFIX)
+
+
+GARBAGE = b"this is not sqlite" * 1000
+
+
+def corrupt_project(proj: Path) -> Path:
+    idx = local_index(proj)
+    idx.parent.mkdir(parents=True)
+    idx.write_bytes(GARBAGE)
+    (idx.parent / "index.db-wal").write_bytes(b"wal bytes")
+    (idx.parent / "index.db-shm").write_bytes(b"shm bytes")
+    return idx
+
+
+def tree_bytes(d: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(d)): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file()}
+
+
+def asking(data: Path, proj: Path, tmp_path: Path) -> tuple[LocalHistory, list[tuple[str, Path]]]:
+    asked: list[tuple[str, Path]] = []
+    h = LocalHistory(
+        data,
+        roots=lambda: [proj],
+        local_state=state(tmp_path),
+        on_corrupt=lambda root, index: asked.append((root, index)),
+    )
+    return h, asked
+
+
+def test_corrupt_project_store_is_untouched_until_the_user_decides(
+    tmp_path: Path, proj: Path, data: Path
+):
+    idx = corrupt_project(proj)
+    before = tree_bytes(idx.parent)
+    h, asked = asking(data, proj, tmp_path)
+    f = proj / "a.py"
+    sid = run(h.snapshot(f, b"one\n", "save"))
+    assert sid is not None and not sid.partition(":")[0].endswith(LOCAL_SUFFIX)  # data folder
+    assert run(h.snapshot(f, b"two\n", "save"))
+    assert [e.reason for e in run(h.timeline(f))] == ["save", "save"]  # nothing is lost
+    assert len(asked) == 1 and asked[0][1] == idx
+    assert tree_bytes(idx.parent) == before  # not renamed, not deleted, not created into
+    assert not list(idx.parent.glob("index.db.corrupt-*"))
+
+
+def test_replace_moves_the_damaged_file_aside_and_the_store_works(
+    tmp_path: Path, proj: Path, data: Path
+):
+    idx = corrupt_project(proj)
+    h, asked = asking(data, proj, tmp_path)
+    f = proj / "a.py"
+    assert run(h.snapshot(f, b"one\n", "save"))  # data folder
+    h.corrupt_asked(asked[0][0])
+
+    async def go() -> Any:
+        assert await h.resolve_corrupt(asked[0][0], replace=True)
+        return await h.snapshot(f, b"two\n", "save")
+
+    sid = run(go())
+    assert sid is not None and sid.partition(":")[0].endswith(LOCAL_SUFFIX)
+    (aside,) = idx.parent.glob("index.db.corrupt-*")
+    assert aside.read_bytes() == GARBAGE
+    assert [e.reason for e in run(h.timeline(f))] == ["save", "save"]  # both places merged
+    assert len(asked) == 1
+
+
+def test_keep_leaves_every_byte_and_uses_the_data_folder(tmp_path: Path, proj: Path, data: Path):
+    idx = corrupt_project(proj)
+    before = tree_bytes(idx.parent)
+    h, asked = asking(data, proj, tmp_path)
+    f = proj / "a.py"
+
+    async def go() -> Any:
+        first = await h.snapshot(f, b"one\n", "save")
+        assert await h.resolve_corrupt(asked[0][0], replace=False)
+        second = await h.snapshot(f, b"two\n", "save")
+        return first, second, await h.timeline(f)
+
+    first, second, timeline = run(go())
+    assert first and second and len(timeline) == 2
+    assert not second.partition(":")[0].endswith(LOCAL_SUFFIX)
+    assert tree_bytes(idx.parent) == before
+    assert len(asked) == 1
+
+
+def test_the_question_is_asked_once_per_project_and_session(tmp_path: Path, proj: Path, data: Path):
+    corrupt_project(proj)
+    h, asked = asking(data, proj, tmp_path)
+    f = proj / "a.py"
+    for i in range(5):
+        run(h.snapshot(f, f"v{i}\n".encode(), "save"))
+        run(h.timeline(f))
+    run(h.resolve_corrupt(str(proj), replace=False))
+    run(h.snapshot(f, b"later\n", "save"))
+    assert len(asked) == 1
+    # a new session (a new service) asks again: nothing is remembered
+    h2, asked2 = asking(data, proj, tmp_path)
+    run(h2.timeline(f))
+    assert len(asked2) == 1
+
+
+def test_a_save_while_the_question_is_open_does_not_wait(tmp_path: Path, proj: Path, data: Path):
+    corrupt_project(proj)
+    h, asked = asking(data, proj, tmp_path)  # nobody answers: the question stays open
+    f = proj / "a.py"
+
+    async def go() -> list[float]:
+        times = []
+        for i in range(3):
+            t = time.monotonic()
+            assert await h.snapshot(f, f"v{i}\n".encode(), "save")
+            times.append(time.monotonic() - t)
+        return times
+
+    assert max(run(go())) < 3  # no waiting for an answer
+    assert len(asked) == 1
+
+
+def test_failed_replace_keeps_the_data_folder(
+    tmp_path: Path, proj: Path, data: Path, monkeypatch: pytest.MonkeyPatch
+):
+    idx = corrupt_project(proj)
+    h, asked = asking(data, proj, tmp_path)
+    f = proj / "a.py"
+    run(h.snapshot(f, b"one\n", "save"))
+
+    real = os.replace
+
+    def no_move(src: Any, dst: Any) -> None:
+        if Path(src).name == "index.db":
+            raise OSError("locked")
+        real(src, dst)
+
+    monkeypatch.setattr(store_mod.os, "replace", no_move)
+
+    async def go() -> Any:
+        ok = await h.resolve_corrupt(asked[0][0], replace=True)
+        return ok, await h.snapshot(f, b"two\n", "save")
+
+    ok, sid = run(go())
+    assert not ok and sid and not sid.partition(":")[0].endswith(LOCAL_SUFFIX)
+    assert idx.read_bytes() == GARBAGE
 
 
 def test_oversized_index_is_not_opened(

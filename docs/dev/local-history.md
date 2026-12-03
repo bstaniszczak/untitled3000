@@ -28,7 +28,7 @@ network shares, drive roots, the home folder, read-only folders). Before a write
 `LocalState.ensure(root, "history", "blobs")` creates the folders and the self-ignoring
 `.gitignore`; a snapshot the policy skips (excluded, binary, too big) creates nothing. If the
 project store cannot be written (`OSError` from `ensure`, or the store's `write_error` after
-a failed `snapshot`: unwritable folder, newer schema, undeletable corrupt index, oversized
+a failed `snapshot`: unwritable folder, newer schema, oversized
 index) `LocalState.failed(root)` logs once and *that* snapshot and every later one of the
 project go to the data folder. **The on-disk format is the same in both places** (no
 migration, no format change): the project store only has another folder and another store id
@@ -113,8 +113,27 @@ store prunes itself without looking into the other.
 * **`encoding_info`** is reduced to `encoding` (a *text* codec: `rot13`, `hex`, `base64` ...
   are refused), `bom` (bool) and `eol` (one of the three line endings).
 * **SQLite itself**: `PRAGMA trusted_schema=OFF` and `SQLITE_DBCONFIG_DEFENSIVE` on every
-  connection; a corrupt or not-a-database file is moved aside as always; any `sqlite3` /
-  `OSError` is logged and answered with an empty result, never raised into the UI.
+  connection; any `sqlite3` / `OSError` is logged and answered with an empty result, never
+  raised into the UI.
+* **A corrupt / not-a-database project index is never moved aside on its own** (the data
+  folder's store still is, see Corrupt database). `ProjectStore` with `untrusted=True`
+  checks the 16-byte header before it opens SQLite at all (SQLite deletes the `-wal` /
+  `-shm` of a file it takes for no database) and treats `SQLITE_CORRUPT` / `NOTADB` as
+  `store.corrupt`: the store is unavailable, `on_corrupt(exc)` fires once. The service
+  (`LocalHistory(on_corrupt=(root, index_path))`) feeds `core/history_corrupt.py:
+  CorruptStores`, a thread-safe state machine per store id: found (`PENDING`) → asked
+  (`ASKED`) → `REPLACE` / `KEEP`; `found()` is true once per project and session, so the
+  question is asked once. While the state is not `REPLACE`, `_local_store` answers `None` for
+  reading and writing (nothing in the folder is opened or written) and versions go to the
+  data folder — without `LocalState.failed`, which would also move the session. The GUI
+  (`Application._history_corrupt_found` → `Dispatcher.post` → `dialogs.ask_replace_history`)
+  calls `corrupt_asked(root)` and then `resolve_corrupt(root, replace=...)` through the
+  runtime. Replace runs `ProjectStore.replace_corrupt()` on the history writer thread (same
+  move as `_quarantine`; a failed move = `KEEP`). Nothing is persisted: the next session
+  asks again. The callback only posts, the dialog never runs on the writer or the runtime
+  thread, so a save never waits for the answer. A file that is a real SQLite database but
+  damaged inside is opened by SQLite (it may touch the `-wal` as usual) before it is found
+  corrupt.
 * **Links** (`platform.is_redirected`, an `lstat`: a link is never followed to find out):
   `blobs/`, `blobs/<aa>` and the blob file are checked before a blob is written, read
   (`read` answers `None`: a link to `\\host\share` would connect with the user's
@@ -202,7 +221,7 @@ new versions of the file go to now.
 * **No call raises.** A corrupt / unreadable store, a full disk (one WARNING per store and
   process, then quiet), a locked database after the busy timeout: the call logs and returns
   `None` / `[]` / an empty result. A save must never fail because of history.
-* **Corrupt database**: detected at the first use (`quick_check`) or when a call hits
+* **Corrupt database** (data-folder store; a project store asks first, see Foreign stores): detected at the first use (`quick_check`) or when a call hits
   `SQLITE_CORRUPT` / `NOTADB`; the file (and its WAL files) is moved to
   `index.db.corrupt-<timestamp>` and a fresh one starts (the old blobs become orphans and are
   pruned later). If the file cannot be moved (another process has it open) the store is

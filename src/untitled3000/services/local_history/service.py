@@ -28,6 +28,7 @@ from pathspec import GitIgnoreSpec
 
 from untitled3000.core import history_policy as policy
 from untitled3000.core.async_bridge import DaemonThreadPool
+from untitled3000.core.history_corrupt import CorruptStores
 from untitled3000.core.history_policy import HistoryLimits
 from untitled3000.core.paths import default_paths
 from untitled3000.core.project_state import HISTORY_DIR, LocalState
@@ -64,14 +65,21 @@ class LocalHistory:
         roots: Callable[[], Iterable[str | os.PathLike[str]]] = lambda: (),
         prune_every: int = PRUNE_EVERY,
         local_state: LocalState | None = None,
+        on_corrupt: Callable[[str, Path], None] | None = None,
     ) -> None:
         """``limits`` is read at every call (settings may change); ``roots`` returns the
         open project roots; ``local_state`` decides which projects keep their history in
-        their own folder (None: every project uses the data folder)."""
+        their own folder (None: every project uses the data folder). ``on_corrupt(root,
+        index_path)``: the index in a project's own folder is damaged (called once per
+        project and session, on any thread, must not block — it posts the question to the
+        user); until :meth:`resolve_corrupt` the project's versions go to the data folder
+        and the damaged file is not touched."""
         self.base_dir = base_dir if base_dir is not None else history_dir()
         self._limits = limits
         self._roots = roots
         self._local = local_state
+        self._on_corrupt = on_corrupt
+        self._corrupt = CorruptStores()
         self._prune_every = prune_every
         self._stores: dict[str, ProjectStore] = {}
         self._pruning: set[str] = set()
@@ -85,12 +93,14 @@ class LocalHistory:
         roots: Callable[[], Iterable[str | os.PathLike[str]]] = lambda: (),
         base_dir: Path | None = None,
         local_state: LocalState | None = None,
+        on_corrupt: Callable[[str, Path], None] | None = None,
     ) -> LocalHistory:
         return cls(
             base_dir,
             limits=lambda: HistoryLimits.from_settings(settings.get),
             roots=roots,
             local_state=local_state,
+            on_corrupt=on_corrupt,
         )
 
     def shutdown(self) -> None:
@@ -121,13 +131,51 @@ class LocalHistory:
         if d is None or (not writing and not (d / "index.db").exists()):
             return None
         sid = policy.project_id(root) + LOCAL_SUFFIX
+        if self._corrupt.blocked(sid):  # damaged, the user has not allowed a replace
+            return None
         store = self._stores.get(sid)
         if store is None or store.directory != d:
             store = ProjectStore(
-                d, root, store_id=sid, untrusted=True, read_limit=self._foreign_read_limit
+                d,
+                root,
+                store_id=sid,
+                untrusted=True,
+                read_limit=self._foreign_read_limit,
+                on_corrupt=lambda _exc, sid=sid, root=root, d=d: self._corrupt_found(sid, root, d),
             )
             self._stores[sid] = store
         return store
+
+    def _corrupt_found(self, sid: str, root: str, directory: Path) -> None:
+        """A project's own index is damaged: ask the user, once per project and session."""
+        if self._corrupt.found(sid) and self._on_corrupt is not None:
+            try:
+                self._on_corrupt(root, directory / "index.db")
+            except Exception:
+                log.exception("local history: asking about a damaged index failed")
+
+    def corrupt_asked(self, root: str | os.PathLike[str]) -> None:
+        """The question about ``root``'s damaged index is on screen."""
+        self._corrupt.asked(policy.project_id(root) + LOCAL_SUFFIX)
+
+    async def resolve_corrupt(self, root: str | os.PathLike[str], *, replace: bool) -> bool:
+        """The user's answer. ``replace=False``: the project's versions stay in the data
+        folder this session and its history folder is not touched. ``replace=True``: the
+        damaged index is moved aside on the writer thread and the project's own store is
+        used again (True when that worked; on failure the data folder stays)."""
+        sid = policy.project_id(root) + LOCAL_SUFFIX
+        if not replace:
+            return self._corrupt.decide(sid, replace=False)
+
+        def work() -> bool:
+            store = self._stores.get(sid)
+            ok = store.replace_corrupt() if store is not None else True
+            if not ok:
+                self._corrupt.give_up(sid)
+                return False
+            return self._corrupt.decide(sid, replace=True)
+
+        return await self._write(work, False)
 
     def _foreign_read_limit(self) -> int:
         """The biggest version a project's own (untrusted) store may list and read now."""
@@ -288,8 +336,11 @@ class LocalHistory:
                     error: BaseException = local.write_error
                 except OSError as e:
                     error = e
-                # the project folder cannot be written: the data folder from now on
-                self._local.failed(Path(root), error)
+                if not local.corrupt:
+                    # the project folder cannot be written: the data folder from now on
+                    self._local.failed(Path(root), error)
+                # a damaged index waits for the user's answer: this version goes to the
+                # data folder, the project's folder stays usable for later
             data_store = self._store_for_root(root)
             return store_it(data_store), data_store
 

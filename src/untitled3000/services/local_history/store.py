@@ -32,7 +32,7 @@ import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NewType
+from typing import Any, NewType, NoReturn
 
 from pathspec import GitIgnoreSpec
 
@@ -250,6 +250,7 @@ class ProjectStore:
         untrusted: bool = False,
         is_redirected: Callable[[str | os.PathLike[str]], bool] = _is_redirected,
         read_limit: Callable[[], int] | None = None,
+        on_corrupt: Callable[[BaseException], None] | None = None,
     ) -> None:
         """``store_id``: the id snapshot ids carry (default: :func:`~history_policy.project_id`
         of ``root``). ``untrusted``: the folder lives in a project and may come from someone
@@ -258,7 +259,10 @@ class ProjectStore:
         (:data:`STATEMENT_BUDGET_S`), rows with a path outside ``root`` or bigger than
         ``read_limit()`` bytes are dropped (default: :func:`~history_policy.
         foreign_read_limit` of the default limits), a stored ``encoding_info`` is reduced
-        to what the UI uses, no link / junction is followed under ``blobs/``."""
+        to what the UI uses, no link / junction is followed under ``blobs/``. A corrupt
+        untrusted index is **not** moved aside: the store is unavailable, :attr:`corrupt`
+        is set and ``on_corrupt(error)`` is called once (on the calling thread, it must not
+        block); :meth:`replace_corrupt` does the move when the user agrees."""
         self.directory = directory
         self.root = root
         self.db_path = directory / "index.db"
@@ -270,6 +274,9 @@ class ProjectStore:
         #: the last failure of a ``snapshot`` call (None: it did not fail); the service
         #: falls back to the data folder when a project store fails
         self.write_error: BaseException | None = None
+        #: an untrusted index was found corrupt and left as it is (see ``replace_corrupt``)
+        self.corrupt = False
+        self._on_corrupt = on_corrupt
         self._ready = False
         self._unavailable = False
         self._init_lock = threading.Lock()
@@ -367,11 +374,16 @@ class ProjectStore:
                 if too_big:
                     self._unavailable = True
                     raise StoreUnavailable("index.db is unreasonably big")
+            if self.untrusted and not self._has_sqlite_header():
+                # a file that is no database: SQLite would delete its -wal / -shm on open
+                self._mark_corrupt(sqlite3.DatabaseError("file is not a database"))
             try:
                 self._init_db()
             except sqlite3.DatabaseError as e:
                 if not _corrupt(e):
                     raise
+                if self.untrusted:
+                    self._mark_corrupt(e)
                 self._quarantine(e)
                 self._init_db()
             self._ready = True
@@ -410,6 +422,47 @@ class ProjectStore:
         finally:
             conn.close()
 
+    def _has_sqlite_header(self) -> bool:
+        """The index is missing, empty or starts like a SQLite file (read without SQLite)."""
+        try:
+            with open(self.db_path, "rb") as f:
+                head = f.read(16)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return True  # unreadable for other reasons: SQLite reports it as before
+        return not head or head == b"SQLite format 3\x00"
+
+    def _mark_corrupt(self, exc: sqlite3.Error) -> NoReturn:
+        """An untrusted index is damaged: leave it alone, tell the owner once."""
+        first = not self.corrupt
+        self.corrupt = True
+        self._unavailable = True
+        self._ready = False
+        log.warning("local history (%s): corrupt index left untouched: %s", self.id, exc)
+        if first and self._on_corrupt is not None:
+            try:
+                self._on_corrupt(exc)
+            except Exception:
+                log.exception("local history: corrupt-index hook failed")
+        raise StoreUnavailable("index.db is damaged: not used until the user decides")
+
+    def replace_corrupt(self) -> bool:
+        """Move the damaged index aside (as for a trusted store) so a new one starts at the
+        next use. False: it could not be moved (the store stays unavailable)."""
+        with self._init_lock:
+            if not self.corrupt:
+                return True
+            try:
+                self._quarantine(sqlite3.DatabaseError("replaced at the user's request"))
+            except StoreUnavailable:
+                return False
+            self.corrupt = False
+            self._unavailable = False
+            self._ready = False
+            self._warned.discard("unavailable")
+            return True
+
     def _quarantine(self, exc: BaseException) -> None:
         """Move a corrupt database (and its WAL files) aside; a fresh one is made next."""
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -443,6 +496,14 @@ class ProjectStore:
                     self._unavailable = True
                     self._ready = False
                     self._warn_once("unavailable", StoreUnavailable(f"{what} took too long"))
+                    self._failed(what, e)
+                    return default
+                if _corrupt(e) and self.untrusted:
+                    with self._init_lock:
+                        try:
+                            self._mark_corrupt(e)
+                        except StoreUnavailable as u:
+                            self._warn_once("unavailable", u)
                     self._failed(what, e)
                     return default
                 if _corrupt(e) and attempt == 0:
