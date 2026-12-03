@@ -15,6 +15,12 @@ minor versions may still change settings, commands and the plugin API.
   file or user settings), else the connected board, else `esp32`; hover for the source, click
   to pick. New command `micropython.select_board` (*MicroPython: Select Board…*) and setting
   `micropython.board`.
+- **MicroPython: pin checks.** Python files that import `machine` are checked against their
+  board: squiggles, Problems pane and status counts for pins that do not exist, are wired to the
+  flash, lack ADC / touch / DAC, are input only but driven as outputs, strapping / UART0 / USB
+  pins, a pull on a pin without one and one pin used by two peripherals; hovering a pin shows
+  its capabilities, the board's notes and its other uses. New setting `micropython.pin_checks`
+  (default `true`; project override) turns it off.
 
 ### Changed
 - The MicroPython fake board server (for trying the editor without hardware) is now a

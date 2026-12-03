@@ -404,6 +404,54 @@ tooltip comes from the new `StatusFields.set_tip` (status bar `EVT_MOTION`).
 `bridge.on_board_changed(cb)` -> `Disposable`: `cb(view, resolution)` when the active Python
 view's resolution changes. Command: `micropython.select_board`.
 
+## Pin diagnostics and pin hover (`ui/micropython/pins.py`; `core/mpy_pin_sched.py`, `core/mpy_pin_hover.py`)
+
+`PinChecks` (one per window, `frame.micropython.pins`, created by `subsystem.install`) shows
+`analyze_pins` results for the active Python files. API for other features (the Pinout pane):
+`pins.analysis_for(view) -> PinAnalysis | None` (None: not analysed: not Python, checks off,
+never active) and `pins.on_analysis_changed(cb) -> Disposable` with `cb(view, analysis)`;
+`analysis=None` when a view's analysis was dropped (checks off, closed, no longer Python).
+`pins.check(view)` forces a check; `pins.enabled()` is the `micropython.pin_checks` value.
+
+**Diagnostics path.** The controller owns a `DiagnosticStore` (server and source
+`micropython`, one URI per tab: the file's, or `untitled:<buffer id>`) and registers it the way
+the plugins' diagnostics are: `frame.lsp.watch_store(store, counted=True)` (squiggles, gutter,
+hover on a squiggle, F8, edits move the ranges, status counts) and
+`frame.problems.add_store(store)` (Problems pane). Nothing else is needed for those.
+
+**Scheduling.** `core/mpy_pin_sched.py`: `RunKey(buffer, change counter, board id, generation)`
+says what a run was made for; `needs_run(done, current)` / `is_current(started, current)`;
+`Settle(2)` is the typing debounce. A 0.25 s `dispatcher.call_later` tick (alive only while a
+Python file is active and checks are on) feeds the active view's counter to `Settle`; two quiet
+ticks and a moved key start a check. Opening, saving, `ActiveViewChanged`, `on_board_changed`
+(fires for the active view only) and settings changes call `check` at once; a view that is not
+active is checked when it becomes active (its `RunKey.board` is compared then). `check`
+snapshots `GetText()` on the GUI thread (a text without the word `machine`, or over
+`MAX_CHARS`, gets an empty analysis without a worker), runs `analyze_pins(text, board, previous)`
+with `app.runtime.run_blocking` and the future's callback posts the result through
+`dispatcher.post`. One run per buffer at a time; a result whose key is no longer current is
+dropped (`state.key = None` -> the next tick runs again). A `stale` result of the same board
+leaves the store alone (the store's `shift` already moved the squiggles with the edits), and
+the hover ignores a stale analysis or one older than the view's text.
+
+**Setting.** `micropython.pin_checks` (`MicroPythonSettings.pin_checks`, default true); the
+project's `project.json` `"micropython"` object overrides it (read once per project in the
+background and again on `ProjectConfigChanged`). Switching it off drops every state and clears
+the store; on, it checks the active view.
+
+**Hover.** `LspBridge.add_native_hover(source)`: an in-process hover source (not a plugin) with
+`label`, `applies(view)` and `hover_markdown(view, byte_offset)` (GUI thread, cheap).
+`LspFeatures.hover` converts its Markdown to plain text and merges it with the server's and the
+plugins' hovers (`merge_hovers`; the source's text first; with several sources each gets a
+`── label ──` header); `sync_plugin_hover` binds the mouse dwell for a tab with a native source
+that applies, even without diagnostics. The text is built by the pure
+`core.mpy_pin_hover.pin_hover(analysis, board, pos)` (GPIO, capabilities, the board's notes with
+severity, other uses of the same GPIO).
+
+**Tests.** `tests/core/test_mpy_pin_hover.py` (hover text, `RunKey`, `Settle`);
+`tests/ui/test_micropython_pins_ui.py` (GUI: diagnostics, `# board:` change, the setting,
+hover, untitled tab, closing).
+
 ## Firmware flashing (`services/micropython/flash/`, `core/mpy_flash.py`; wx-free)
 
 The non-GUI part of "Flash Firmware…" (the dialog / command / status-bar progress, closing and

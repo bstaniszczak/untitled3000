@@ -213,8 +213,47 @@ comment in a file still wins over the setting.
 All under `"micropython"` (reference: [settings](reference/settings.md)); a project can
 override the connection / run / sync keys in `.untitled/project.json`:
 `port`, `baudrate`, `interrupt_on_connect`, `reconnect_timeout_s`, `run_timeout_s`,
-`soft_reset_before_run`, `board`, `sync_root`, `device_root`, `sync_exclude`, `sync_delete_remote`;
+`soft_reset_before_run`, `board`, `pin_checks`, `sync_root`, `device_root`, `sync_exclude`, `sync_delete_remote`;
 editor UI: `repl_max_lines`, `open_repl_on_connect`, `reconnect_auto_s`.
+
+## Pin checks
+
+A Python file that imports `machine` is checked against its board (the status field shows
+which: a `# board: esp32s3` comment, `micropython.board`, the connected board, else ESP32 —
+shown with a `?`; then the checks still run, against ESP32). Problems appear like any other:
+squiggles, the gutter, hover text, F8, the Problems pane and the status-bar counts (source
+`micropython`). Nothing needs a connected board, and untitled tabs are checked too. The file is
+read, never run.
+
+**Errors:** a pin that does not exist on the board (`no-gpio`), is wired to the flash
+(`flash`), has no ADC / touch / DAC although it is used as one (`no-adc`,
+`no-touch`, `no-dac`; the message lists pins that do), is input only but driven as an output
+(`input-only`), or an ADC channel the board does not have.
+**Warnings:** pins that work only with care — strapping pins that misbehave when pulled,
+the UART0 pins used by the REPL, PSRAM pins on a WROVER, the native USB pins of the S2 / S3 /
+C3, the Pico W's wireless pins (`strap`, `uart0`, `psram`, `usb`, `wifi`), a pull-up / pull-down on a pin without one (`no-pull`),
+an ADC2 pin read while Wi-Fi is imported (`adc2-wifi`), one pin used by two different
+peripherals (`duplicate`) and a pin name the board does not know (`unknown-name`). Notes that
+are only worth knowing (for example the ESP32's GPIO 12) are shown on hover, not as problems.
+
+**What is understood:** `Pin`, `Signal`, `ADC`, `TouchPad`, `DAC`, `PWM`, `I2C` / `SPI` /
+`UART` / `I2S` (and the Soft variants) with their `scl` / `sda` / `tx` … arguments,
+`NeoPixel`, `OneWire`, `DHT11` / `DHT22`, with `machine.` in front or not. A pin is a number,
+a name assigned **once** at the top level of the file to a number or string (`LED = 2`), a
+board name (`Pin("LED")`) or a nested `Pin(...)`. A pin computed at run time, a name from
+another module (`from config import PIN`), a rebound name or arithmetic is skipped silently.
+Files over 1 MB are not checked. While the file has a syntax error the last result stays
+(squiggles may sit slightly off until the file parses again).
+
+**Hover** a pin expression: the GPIO number / name, what the pin can do (ADC channel, touch,
+DAC, RTC, input only, no pull), the board's notes for it with their severity (strapping,
+flash, UART0, USB …) and every other place in the file that uses the same pin ("also used at
+line 12 (adc)"). It appears next to the language server's hover and your plugins' hovers.
+
+Turn it all off with `micropython.pin_checks` (default `true`; a project can override it in
+`.untitled/project.json`): squiggles disappear and nothing runs. The check runs in the
+background about 0.4 s after you stop typing, right after opening or saving, and when the
+board changes; a file you are not looking at is checked when you switch to it.
 
 ## Trying it without a board
 

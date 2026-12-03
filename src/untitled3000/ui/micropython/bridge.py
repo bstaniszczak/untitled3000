@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.micropython.files import DeviceFilesPane
+    from untitled3000.ui.micropython.pins import PinChecks
     from untitled3000.ui.micropython.repl import ReplPane
 
 log = logging.getLogger(__name__)
@@ -111,6 +112,7 @@ class DeviceBridge:
         self.running: Any = None  # concurrent future of micropython.run_current_file
         self.running_name = ""
         self.closed = False
+        self.pins: PinChecks | None = None  # pin diagnostics + hover (ui/micropython/pins.py)
         self.ports = model.PortMemory(self.app.paths.data_dir / "micropython.json")
         self.cache_root = self.app.paths.data_dir / "micropython" / "device-files"
         self._events: collections.deque[MpyEvent] = collections.deque()
