@@ -463,10 +463,34 @@ class Application:
             from untitled3000.services.local_history.recorder import HistoryRecorder
 
             history = LocalHistory.from_settings(
-                self.settings, roots=self._history_roots, local_state=self.local_state
+                self.settings,
+                roots=self._history_roots,
+                local_state=self.local_state,
+                on_corrupt=self._history_corrupt_found,
             )
             rec = self._history_recorder = HistoryRecorder(history, self.runtime.submit)
         return rec
+
+    def _history_corrupt_found(self, root: str, index: Path) -> None:
+        """A project's own history index is damaged (any thread): ask on the GUI thread."""
+        self.dispatcher.post(lambda: self._ask_history_corrupt(root, index))
+
+    def _ask_history_corrupt(self, root: str, index: Path) -> None:
+        """GUI thread, once per project and session (``docs/dev/local-history.md``)."""
+        rec = self._history_recorder
+        if rec is None:
+            return
+        from untitled3000.ui import dialogs
+
+        history = rec.history
+        history.corrupt_asked(root)
+        replace = dialogs.ask_replace_history(
+            self.active_window(), index, "index.db.corrupt-<time>"
+        )
+        try:
+            self.runtime.submit(history.resolve_corrupt(root, replace=replace))
+        except RuntimeError:  # shutting down
+            log.debug("history question answered after shutdown")
 
     def _history_roots(self) -> tuple[Path, ...]:
         """The open project roots, shown and parked, for the history's worker threads: the

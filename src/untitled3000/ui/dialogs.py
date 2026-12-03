@@ -169,6 +169,31 @@ def ask_trust_folder(parent: wx.Window | None, folder: str, reasons: list[str]) 
         dlg.Destroy()
 
 
+def ask_replace_history(parent: wx.Window | None, index: Path, aside: str) -> bool:
+    """The local history stored in a project's folder is damaged: Replace (True) moves it
+    aside as ``aside`` and starts a new one; Keep and use my data folder (also when the
+    dialog is closed) leaves the file as it is."""
+    message = (
+        f"The local history stored in this project's folder ({index.parent}) is damaged "
+        "and cannot be read.\n\n"
+        "Replace it with a new, empty one? The damaged file is kept next to it as "
+        f"{aside}.\n\n"
+        "Keep and use my data folder: nothing in the project's folder is changed; versions "
+        "go to your data folder until the editor is restarted."
+    )
+    dlg = wx.MessageDialog(
+        owner(parent),
+        message,
+        f"{TITLE} — Damaged local history",
+        wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING | wx.CENTRE,
+    )
+    dlg.SetYesNoLabels("&Replace", "&Keep and use my data folder")
+    try:
+        return dlg.ShowModal() == wx.ID_YES
+    finally:
+        dlg.Destroy()
+
+
 def ask_secret(
     parent: wx.Window | None,
     title: str,

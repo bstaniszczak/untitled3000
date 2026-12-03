@@ -64,8 +64,10 @@ minor versions may still change settings, commands and the plugin API.
   when a project falls back. History found in a project folder is treated as untrusted data:
   it is only ever shown in a diff or restored by your command, paths in it that lead
   outside the project are ignored, and an index that is not exactly the editor's own (or
-  answers too slowly) is not used. Saving, reloading and Git discards never wait for the
-  history. `history.max_total_mb` counts per place. Settings
+  answers too slowly) is not used; a damaged index in a project folder is left as it is and
+  the editor asks once per project and session whether to replace it (the damaged file is
+  kept next to it) or to keep using the data folder. Saving, reloading and Git discards
+  never wait for the history. `history.max_total_mb` counts per place. Settings
   `history.enabled`, `history.max_days`,
   `history.max_total_mb`, `history.max_file_kb`, `history.exclude`.
 

@@ -41,8 +41,14 @@ arrives inside a folder you did not create (an archive, a copied folder) is trea
 from a stranger: it is only shown in a diff and restored when you ask for it, and entries
 that point outside the project are ignored; a history index that is not exactly what the
 editor writes (or answers too slowly) is not used at all — the project's new versions go to
-the data folder, and the file is left as it is. Saving, reloading and discarding never wait
-for the history. Settings:
+the data folder, and the file is left as it is. A history file in the project that is
+**damaged** (not a database, corrupt) is not touched either: the editor asks once per
+project and session whether to *Replace* it with a new, empty one (the damaged file is kept
+next to it as `index.db.corrupt-<time>`) or *Keep and use my data folder* (closing the
+dialog means keep). Until you answer, and after Keep, the versions go to the data folder and
+nothing in the project's history folder is changed; the question comes back in the next
+session. A damaged history in the data folder is replaced without asking. Saving,
+reloading and discarding never wait for the history (or for your answer). Settings:
 
 | setting | default | meaning |
 |---|---|---|
