@@ -81,7 +81,7 @@
   },
 
   "history": {
-    // --- local history: versions of files kept in the editor's data folder (the store; nothing uses it yet) ---
+    // --- local history: versions of files kept in the editor's data folder (Local History: Show File History) ---
     "enabled": true, // keep versions of files (on save, before a reload or a revert) so they can be compared and restored; false = keep nothing new
     "max_days": 30, // delete versions older than this many days (the newest version of every file is always kept); 0 = no age limit
     "max_total_mb": 500, // disk space the history may use (compressed); above it the oldest versions are deleted first, the newest version of every file is always kept

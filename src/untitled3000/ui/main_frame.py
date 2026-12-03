@@ -561,6 +561,7 @@ class MainFrame(wx.Frame):
             "completion_visible": self.lsp.completion_visible(),
             "docs_active": self._docs_active(),
             "diff_focus": diffview.has_focus(self, focus),
+            "history_diff": diffview.is_history(self),
             "edit_preview_focus": self.edit_preview.has_focus(focus),
             **self.debug.context_keys(),
             **self.ext.context_keys(focus),  # the subsystems' keys (MicroPython, …)

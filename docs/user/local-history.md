@@ -1,0 +1,53 @@
+# Local history
+
+The editor keeps older versions of your files, so you can see what changed and get text
+back after a bad save, an outside change or a Git discard. It works without Git.
+
+## What is kept, and when
+
+* **On every save**: the saved text. The first time a file with no history is saved, the
+  content it replaces is kept too, so the very first edit can be undone.
+* **Before a reload after an outside change** (a `git checkout`, another program, an
+  agent): your unsaved text of the tab, if it had any, and then the new content on disk.
+* **Before a Git discard** (file, hunk or lines, from the Changes pane, the diff tab or the
+  commands): the file as it was on disk.
+
+Not kept: binary files, files bigger than `history.max_file_kb`, files matching
+`history.exclude` (`.git/`, `node_modules/`, `.venv/` …) and identical consecutive versions.
+Renames are not tracked: after a rename the file starts a new history and the old name
+shows up under *Restore Deleted File*. History is per project folder.
+
+## Where it is stored, limits, privacy
+
+Compressed copies of file contents live in the editor's data folder (`history/` next to the
+other user data, one folder per project). **They include everything you save, also secrets
+in files** — anyone who can read your user data folder can read them. Settings:
+
+| setting | default | meaning |
+|---|---|---|
+| `history.enabled` | `true` | `false`: nothing new is kept (existing versions can still be shown) |
+| `history.max_days` | `30` | older versions are deleted; `0` = no age limit |
+| `history.max_total_mb` | `500` | disk budget per project |
+| `history.max_file_kb` | `2048` | bigger files are skipped |
+| `history.exclude` | build / cache folders | `.gitignore`-style patterns |
+
+The newest version of every file is never deleted by the limits. To turn history off set
+`"history": { "enabled": false }`; delete the `history` folder to remove what exists.
+
+## Commands
+
+* **Local History: Show File History** (palette, File menu, tab menu, file tree menu):
+  the versions of the file, newest first, with time, reason, size and line count.
+  **Enter** opens the version in a diff tab (`DIFF: main.py (history 12:41)`): the version
+  on the left, the file's current text on the right (it follows saves of the file).
+  **Ctrl+Enter** restores the version.
+* **Local History: Restore This Version** (palette or File menu while a history diff tab is
+  active): replaces the text of the file's tab with the version — one undo step, nothing is
+  written until you save. A file that is not open is opened first.
+* **Local History: Restore Deleted File…**: the project's files that have history but are
+  gone from disk, with when they were last seen. The newest version opens as an unsaved
+  tab at the old path; Save writes it back. If the folder is gone too it opens as an
+  untitled tab.
+
+Restoring a single hunk is not available yet; copy the lines from the diff, or restore the
+whole version and undo what you do not want.

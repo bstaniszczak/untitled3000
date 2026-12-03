@@ -39,6 +39,7 @@
   (`gh` / `glab`): the Pull Requests pane, files changed + diffs, create (draft), checkout,
   merge, review comments in the editor, reply / resolve, suggestions, comments on a line or
   selection, pending reviews and submitting them
+- [Local history](user/local-history.md) — versions of your files: compare, restore, deleted files
 - [Importing settings from other editors](user/importing-settings.md) — from Sublime Text:
   settings, per-syntax settings, key bindings and colour schemes (`.sublime-color-scheme`,
   `.tmTheme`), with a preview of every change; mapping tables and limits

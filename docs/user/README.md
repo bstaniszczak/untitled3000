@@ -21,6 +21,7 @@
 19. [Claude Code: the IDE bridge (selection, diffs, diagnostics)](claude-code.md)
 20. [Docker: the Docker pane, logs, shells, tests, debugging in containers and container packages for code intelligence](docker.md)
 21. [Project configuration: every key of `.untitled/project.json`](project-json.md)
+22. [Local history: versions of your files, compare and restore](local-history.md)
 
 Reference (generated): [commands](reference/commands.md) ·
 [default key bindings](reference/keybindings.md) · [settings](reference/settings.md)
