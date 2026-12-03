@@ -188,7 +188,7 @@ def test_esp_flash_closes_the_session_and_reconnects(rig: Rig, board: FakeBoard)
     assert rig.ctl.last_result.ok, rig.ctl.last_result
     assert pump(lambda: br.state == "connected", timeout=15), br.state  # REPL is back
     assert not br.flashing
-    assert rig.say("Flashing ESP32:") and rig.say("flashed")
+    assert rig.say("Flashing ESP32 (WROOM, DevKitC):") and rig.say("flashed")
     calls = rig.esptool_calls()
     assert calls and "write-flash" in calls[-1] and "esp32" in calls[-1]
     assert "erase-flash" not in {a for c in calls for a in c}
