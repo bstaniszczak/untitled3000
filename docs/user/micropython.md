@@ -59,7 +59,7 @@ echoes it.
 All other shortcuts stay global while the REPL has the focus: the command palette
 (`Ctrl+Shift+P`), Goto Anything (`Ctrl+P`), save, tabs (`Ctrl+Tab`, `Alt+1`…), `Ctrl+K`
 chords, F-keys (e.g. F7 runs the current file). Your keymap can use the context keys
-`repl_focus` and `micropython_connected` in `when` clauses.
+`repl_focus`, `micropython_connected` and `micropython_flashing` in `when` clauses.
 
 **Pasting** one line types it. Several lines at a `>>>` prompt use MicroPython's paste
 mode, so indentation survives and the block runs as a whole; very long text (over 4096
@@ -207,6 +207,44 @@ where the board came from; click it, or run **MicroPython: Select Board…**, to
 choice is saved as `micropython.board` in the project's `.untitled/project.json` when a
 project is open, else in your user settings; **Detect from device / default** clears it. A
 comment in a file still wins over the setting.
+
+## Flashing firmware
+
+**MicroPython: Flash Firmware…** writes MicroPython to a board. Download the firmware for your
+board from [micropython.org/download](https://micropython.org/download/) first (the dialog has
+the link). Choose:
+
+- **Board** - preselected when the active file, the `micropython.board` setting or the
+  connected board says which one it is; otherwise you pick it (flashing the wrong chip family
+  is never a default).
+- **Firmware file** - `.bin` for the ESP32 family, `.uf2` for the Raspberry Pi Pico. The file is
+  checked right away (extension, size, UF2 structure and chip family): a file for another chip
+  is rejected, and the Flash button stays off until the file is fine. The folder you browsed is
+  remembered.
+
+You are asked once before anything is written. The status bar shows the progress ("Flashing
+ESP32-S3: writing 43 %"; click it, or run **MicroPython: Cancel Firmware Flashing**, to stop).
+While it runs the REPL connection to that board is closed and the other MicroPython commands
+wait; afterwards the editor reconnects (it waits for the port to come back - boards with native
+USB re-enumerate). A failure shows the short reason, advice, and the tool's output under
+**Details**.
+
+**ESP32 family** (ESP32, S2, S3, C3) - choose the serial **port** (likely boards first; the one
+you are connected to is preselected) and a baud rate (460800; 115200 if the connection is
+unreliable). **Erase flash first** wipes the whole flash, including all files on the board
+(`boot.py`, `main.py`, your programs) - leave it off for an ordinary update. If it cannot
+connect: use a data cable (not a charge-only one), close other programs that use the port
+(Thonny, a terminal), and hold the **BOOT** button while pressing **RESET** (or while plugging
+the cable in), then try again. **Cancelling while the firmware is being written may leave the
+board without firmware** - flash it again before using it. The editor runs esptool 5.7.0 from a
+private environment it creates on first use (this needs internet once), in its cache folder
+under `mpy-tools/esptool`; nothing is installed system-wide and your project's environment is
+not touched.
+
+**Raspberry Pi Pico** - hold **BOOTSEL** while plugging the board in (or press RESET while
+holding it); a drive named `RPI-RP2` appears. Choose it in the dialog (Refresh if it is not
+listed yet); the `.uf2` file is copied to it and the board restarts by itself. A file for
+another chip is rejected.
 
 ## Settings
 

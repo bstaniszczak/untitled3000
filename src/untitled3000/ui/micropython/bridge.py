@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.micropython.files import DeviceFilesPane
+    from untitled3000.ui.micropython.flash import FlashController
     from untitled3000.ui.micropython.repl import ReplPane
 
 log = logging.getLogger(__name__)
@@ -124,6 +125,7 @@ class DeviceBridge:
         self._board_seen: tuple[int | None, Resolution | None] = (None, None)
         self._board_stamp: tuple[int, int] | None = None  # (view id, change counter) last read
         self._board_timer: Cancellable | None = None
+        self._flash: FlashController | None = None  # firmware flashing (ui/micropython/flash.py)
         self._subs = [
             self.app.bus.on(BufferSaved, self._on_saved, owner="window"),
             self.app.bus.on(SettingsChanged, self._on_settings, owner="window"),
@@ -145,6 +147,29 @@ class DeviceBridge:
     def reconnecting(self) -> bool:
         return self._reconnect is not None
 
+    @property
+    def flashing(self) -> bool:
+        """This window is flashing firmware (the port is not ours to use)."""
+        return self._flash is not None and self._flash.active
+
+    def flash_controller(self) -> FlashController:
+        if self._flash is None:
+            from untitled3000.ui.micropython.flash import FlashController
+
+            self._flash = FlashController(self)
+        return self._flash
+
+    def flash_close_warnings(self) -> list[str]:
+        return self._flash.close_warnings() if self._flash is not None else []
+
+    def _refuse_while_flashing(self) -> bool:
+        if self.flashing:
+            self.frame.set_status_message(
+                "MicroPython: the board's firmware is being flashed — wait for it to finish "
+                "or cancel it (MicroPython: Cancel Firmware Flashing)"
+            )
+        return self.flashing
+
     def ui_setting(self, key: str, default: Any) -> Any:
         """A UI key of the ``micropython`` section (validated by type)."""
         v = self.app.settings.get(f"micropython.{key}", default)
@@ -161,6 +186,8 @@ class DeviceBridge:
         if self.closed:
             return
         self.closed = True
+        if self._flash is not None:
+            self._flash.close()
         self._stop_reconnect()
         self._stop_board_timer()
         for s in self._subs:
@@ -242,8 +269,13 @@ class DeviceBridge:
         root: Path | None,
         port: str | None = None,
         interrupt: bool | None = None,
+        *,
+        flash_ok: bool = False,
     ) -> tuple[Resolved, DeviceSession]:
-        """Connected session (connects when needed; ``port`` given → that port)."""
+        """Connected session (connects when needed; ``port`` given → that port). Refused while
+        firmware is being flashed (``flash_ok``: the flasher's own reopening)."""
+        if self.flashing and not flash_ok:
+            raise UiError("the board's firmware is being flashed — wait for it to finish")
         r = await self._resolve(snap, root)
         st = r.settings
         s = self.session
@@ -660,6 +692,8 @@ class DeviceBridge:
     def connect(self, port: str | None = None, *, remember: bool = False) -> None:
         """Connect (to ``port``, else the remembered / configured port). ``remember``: store
         ``port`` for this project (the port picker)."""
+        if self._refuse_while_flashing():
+            return
         self._stop_reconnect()
         self.lost = False
         snap, root = self._snapshot()
@@ -808,6 +842,8 @@ class DeviceBridge:
     # ------------------------------------------------------------------ REPL input
 
     def repl_send(self, data: bytes | str) -> None:
+        if self._refuse_while_flashing():
+            return
         s = self.session
         if s is None or not s.connected:
             self.frame.set_status_message(
@@ -819,6 +855,8 @@ class DeviceBridge:
     def interrupt(self) -> None:
         """Ctrl+C: stop the running file, cancel a file operation, or KeyboardInterrupt the
         program running in the REPL (``main.py``)."""
+        if self._refuse_while_flashing():
+            return
         s = self.session
         if s is None or not s.connected:
             self.frame.set_status_message("MicroPython: not connected")
@@ -845,6 +883,8 @@ class DeviceBridge:
         self.run_source(view.get_text(), view.buffer.path, name)
 
     def run_source(self, source: str, path: Path | None, name: str) -> None:
+        if self._refuse_while_flashing():
+            return
         if self.running is not None:
             self.frame.set_status_message(
                 f"MicroPython: {self.running_name} is still running — stop it first"
