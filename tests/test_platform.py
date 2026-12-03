@@ -80,3 +80,20 @@ def test_hide_from_taskbar_owns_the_window_and_drops_app_window() -> None:
     finally:
         winquiet.destroy(hwnd)
     assert not platform.hide_from_taskbar(hwnd)  # gone
+
+
+def test_is_redirected_sees_links_and_junctions(tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "file").write_text("x", encoding="utf-8")
+    assert not platform.is_redirected(tmp_path / "plain")
+    assert not platform.is_redirected(tmp_path / "file")
+    assert not platform.is_redirected(tmp_path / "missing")
+    assert not platform.is_redirected(tmp_path / "file" / "below")  # not a directory
+    try:
+        platform.make_directory_link(target, tmp_path / "link")  # a junction on Windows
+    except OSError as e:  # pragma: no cover - a file system without links
+        pytest.skip(f"cannot make a link: {e}")
+    assert platform.is_redirected(tmp_path / "link")
+    assert not platform.is_redirected(tmp_path / "link" / "x")  # below it: missing

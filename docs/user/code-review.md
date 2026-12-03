@@ -313,6 +313,8 @@ says so.
 - **Code Review: Submit Review…** — the verdict **Comment**, **Approve** or **Request
   changes**, and a summary (optional for Approve). Without pending comments this is a
   review of its own — e.g. a plain approval.
+  An approval applies to the commits you loaded: when the merge request got new commits in
+  the meantime, the editor asks you to reload and review them first.
 - **Code Review: Discard Pending Review…** — delete the pending review and its comments
   (asks first).
 

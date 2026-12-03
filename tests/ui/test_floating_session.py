@@ -431,7 +431,9 @@ def test_hot_exit_round_trip_keeps_floating_tabs_and_their_text(
     edited = _open_in(u3k, area, root / "b.txt")
     edited.AppendText("more\n")
     assert u3k.workspace.try_save_sync() is None
-    session, buffers = SessionStore(u3k.app.paths.sessions_dir).load(root)
+    session, buffers = SessionStore(u3k.app.paths.sessions_dir, local=u3k.app.local_state).load(
+        root
+    )
     [w] = floating_windows(session)
     [state] = w.views()
     assert state.path == root / "b.txt" and state.dirty
@@ -585,14 +587,14 @@ def test_dont_save_drops_the_text_of_parked_floating_tabs(
     u3k.new_file().AddText("draft")
     u3k.workspace.switch(b)
     wait_project(u3k)
-    sessions = u3k.app.sessions.sessions_dir
+    sessions, local = u3k.app.sessions.sessions_dir, u3k.app.local_state
     answers.save = "discard"
     assert u3k.Close()
     pump(lambda: False, timeout=0.1)
     [names] = [names for kind, names in answers.calls if kind == "save"]
     assert "na.txt" in names and any(n.startswith("untitled") for n in names)
     assert (a / "na.txt").read_bytes() == b"na text\n"
-    session, buffers = SessionStore(sessions).load(a)
+    session, buffers = SessionStore(sessions, local=local).load(a)
     assert buffers == {}
     [w] = floating_windows(session)
     assert [(v.display_name, v.dirty) for v in w.views()] == [("na.txt", False)]

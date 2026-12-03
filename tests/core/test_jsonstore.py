@@ -74,6 +74,35 @@ def test_load_json_missing_and_corrupt(tmp_path: Path) -> None:
     assert (tmp_path / "s.json.bak").read_text(encoding="utf-8") == "{]"  # newest backup
 
 
+@pytest.mark.parametrize(
+    "content",
+    [b"[" * 200_000, b'{"n": ' + b"9" * 5000 + b"}"],
+    ids=["nesting beyond the parser", "integer beyond the digit limit"],
+)
+def test_load_json_never_raises_for_hostile_content(tmp_path: Path, content: bytes) -> None:
+    f = tmp_path / "s.json"
+    f.write_bytes(content)
+    assert load_json(f) is None
+    assert (tmp_path / "s.json.bak").read_bytes() == content
+
+
+def test_load_json_limits_size_and_depth_and_reports_bad_files(tmp_path: Path) -> None:
+    f = tmp_path / "s.json"
+    bad: list[str] = []
+
+    def on_bad(path: Path, reason: str) -> None:
+        bad.append(reason)
+
+    f.write_text('{"a": [[[1]]]}', encoding="utf-8")
+    assert load_json(f, max_bytes=100, max_depth=4, on_bad=on_bad) == {"a": [[[1]]]}
+    assert load_json(f, max_depth=3, on_bad=on_bad) is None
+    assert load_json(f, max_bytes=5, on_bad=on_bad) is None
+    assert f.is_file()  # on_bad decides: nothing moved
+    assert [r.split()[0] for r in bad] == ["nested", "larger"]
+    assert jsonstore.too_deep([[]], 1) and not jsonstore.too_deep([[]], 2)
+    assert not jsonstore.too_deep(5, 0)
+
+
 def test_remove_stale_temp_files(tmp_path: Path) -> None:
     (tmp_path / ".state.json.abc.u3k-tmp").write_text("x", encoding="utf-8")
     (tmp_path / "keep.json").write_text("{}", encoding="utf-8")

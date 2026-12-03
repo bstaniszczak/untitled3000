@@ -1701,9 +1701,23 @@ if ctx.project_storage is not None:
 - Read once, then kept in memory (instant on the GUI thread); changes are written in the
   background, atomically, several in a row as one write; the editor waits for the last
   ones when it exits.
-- Where: `<data folder>/plugin-storage/<plugin>.json`, a project's in
-  `<data folder>/sessions/<project>/plugin-storage/<plugin>.json` — never inside the
-  project. **Uninstalling** the plugin deletes them; disabling or updating does not.
+- Where: `<data folder>/plugin-storage/<plugin>.json`. A project's (0.7.1): in a
+  **trusted** project on a local disk or inside WSL `<project>/.untitled/local/plugin-storage/<plugin>.json`
+  (the folder ignores itself for git, so the store travels with the folder but is never
+  committed); otherwise — untrusted folders, network shares, a read-only folder —
+  `<data folder>/sessions/<project>/plugin-storage/<plugin>.json` as before; also when
+  `.untitled`, `.untitled/local` or `plugin-storage` is a link or junction. A store
+  written by an older version is moved into the project by its first write. Once a folder is
+  trusted, a project file that is already there (force-added, pulled) **shadows** the data
+  folder copy: trusting a folder also means using its stored plugin state. A store file
+  larger than 2 MB, or one that does not parse, reads as empty (set aside as `.bak`).
+  **Uninstalling**
+  the plugin deletes the files of the stores used in that run; disabling or updating does not.
+- **Treat project storage as input you did not write.** Even in a trusted folder the file
+  sits in the project: it is copied with the folder, and a repository can ship one
+  (`git add -f`). Validate what you read (types, ranges) and never run a command, open a URL
+  or load code because a stored value says so without the user confirming it. In an
+  untrusted folder the editor serves the data folder copy, never the project's file.
 
 #### A backend's paths, a page's large data
 

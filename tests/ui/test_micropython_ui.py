@@ -13,9 +13,9 @@ from typing import Any
 import pytest
 import wx
 
+from tests.fake_micropython import FakeBoard
 from tests.ui.conftest import pump, wait_project
 from untitled3000.services.micropython import register_fake
-from untitled3000.services.micropython.fake import FakeBoard
 
 _names = itertools.count(1)
 
@@ -462,3 +462,84 @@ def test_stubs_help_text(u3k, board: FakeBoard, monkeypatch) -> None:
     u3k.run_command("micropython.stubs_help")
     assert "micropython-rp2-stubs==1.24.*" in shown[1]
     assert "uv pip install --target typings" in shown[1]
+
+
+# ------------------------------------------------------------------------------ board
+
+
+def _board_field(frame: Any) -> str:
+    return frame.ext.status.text("board")
+
+
+def test_board_field_shows_the_board_of_a_machine_file(u3k, tmp_path: Path) -> None:
+    plain = write(tmp_path / "proj" / "plain.py", "print('hi')\n")
+    esp = write(tmp_path / "proj" / "esp.py", "# board: s3\nimport machine\n")
+    pico = write(tmp_path / "proj" / "pico.py", "import machine\nmachine.Pin(2)\n")
+    br = u3k.micropython
+    u3k.open_file(plain)
+    assert pump(lambda: u3k.find_view(plain) is not None)
+    br.refresh_board()
+    assert _board_field(u3k) == ""  # an ordinary Python file: hidden
+    u3k.open_file(esp)
+    assert pump(lambda: _board_field(u3k) == "board: ESP32-S3")
+    assert "comment" in u3k.ext.status._tips["board"]
+    u3k.open_file(pico)
+    assert pump(lambda: _board_field(u3k) == "board: ESP32 ?")  # no board known: the default
+    assert "fallback" in u3k.ext.status._tips["board"]
+    view = u3k.find_view(esp)
+    assert br.board_for(view).board == "esp32s3"
+
+
+def test_board_comment_edit_updates_the_field_and_notifies(u3k, tmp_path: Path) -> None:
+    path = write(tmp_path / "proj" / "a.py", "import machine\n")
+    u3k.open_file(path)
+    assert pump(lambda: _board_field(u3k) == "board: ESP32 ?")
+    seen: list[str] = []
+    sub = u3k.micropython.on_board_changed(lambda view, res: seen.append(res.board))
+    view = u3k.find_view(path)
+    view.InsertText(0, "# board: pico_w\n")
+    assert pump(lambda: _board_field(u3k) == "board: Pico W", timeout=5)  # debounced
+    assert seen[-1] == "rp2040w"
+    view.InsertText(0, "# board: nope\n")
+    assert pump(lambda: _board_field(u3k).endswith("⚠"), timeout=5)
+    sub.dispose()
+
+
+def test_board_follows_the_connected_device(u3k, board: FakeBoard, tmp_path: Path) -> None:
+    board.machine = "ESP32S3 module (spiram octal) with ESP32S3"
+    path = write(tmp_path / "proj" / "d.py", "x = 1\n")
+    u3k.open_file(path)
+    assert pump(lambda: u3k.find_view(path) is not None)
+    connect(u3k, board)
+    assert pump(lambda: _board_field(u3k) == "board: ESP32-S3", timeout=5)
+    assert "connected board" in u3k.ext.status._tips["board"]
+    u3k.run_command("micropython.disconnect")
+    assert pump(lambda: _board_field(u3k) == "")  # nothing connected, no setting: hidden
+
+
+def test_select_board_writes_the_user_setting_without_a_project(u3k, tmp_path: Path) -> None:
+    path = write(tmp_path / "x.py", "x = 1\n")
+    u3k.open_file(path)
+    assert pump(lambda: u3k.find_view(path) is not None)
+    assert u3k.run_command("micropython.select_board")
+    assert pump(lambda: u3k.palette is not None and u3k.palette.IsShown(), timeout=5)
+    pal = u3k.palette
+    item = next(it for it in pal.items if it.payload == "esp32c3")
+    pal._on_select(item)
+    pal.dismiss(accepted=True)
+    assert pump(lambda: u3k.app.settings.get("micropython.board") == "esp32c3", timeout=5)
+    assert pump(lambda: _board_field(u3k) == "board: ESP32-C3", timeout=5)
+
+
+def test_select_board_writes_the_project_file(u3k, tmp_path: Path) -> None:
+    root = tmp_path / "proj"
+    root.mkdir()
+    path = write(root / "m.py", "import machine\n")
+    u3k.open_folder(root)
+    wait_project(u3k)
+    u3k.open_file(path)
+    assert pump(lambda: u3k.find_view(path) is not None)
+    u3k.micropython.set_board_setting("rp2040")
+    cfg = root / ".untitled" / "project.json"
+    assert pump(lambda: cfg.exists() and "rp2040" in cfg.read_text(encoding="utf-8"), timeout=5)
+    assert pump(lambda: _board_field(u3k) == "board: Pico", timeout=5)

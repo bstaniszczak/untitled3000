@@ -6,6 +6,7 @@ import threading
 import time
 
 import pytest
+from tests.fake_micropython import FakeBoard
 
 from untitled3000.services.micropython import ops, rawrepl
 from untitled3000.services.micropython.errors import (
@@ -15,7 +16,6 @@ from untitled3000.services.micropython.errors import (
     RemoteError,
     RemoteOSError,
 )
-from untitled3000.services.micropython.fake import FakeBoard
 from untitled3000.services.micropython.rawrepl import RawRepl
 
 

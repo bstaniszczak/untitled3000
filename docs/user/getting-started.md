@@ -382,7 +382,10 @@ float it; the **×** hides it. Each pane has a toggle command (palette / View me
 **The pane layout is remembered** — where each pane is docked, its size, tab stacks and
 also the position and size of floating (detached) panes:
 
-- with a project open, **per project** (restored when you switch to it);
+- with a project open, **per project** (restored when you switch to it), together with the
+  project's tabs, in the project folder: `.untitled/local/session.json` (see
+  [the local folder](project-json.md#the-local-folder-untitledlocal)), so it moves with the
+  folder;
 - without a project, as **your default layout** — new projects start with it.
 
 A floating pane that was on a monitor that is no longer connected comes back on the main

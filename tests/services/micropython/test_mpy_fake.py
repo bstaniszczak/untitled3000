@@ -7,8 +7,8 @@ import time
 
 import pytest
 from serial import SerialException
+from tests.fake_micropython import FakeBoard, FakeDeviceServer, FakeSerial
 
-from untitled3000.services.micropython.fake import FakeBoard, FakeDeviceServer, FakeSerial
 from untitled3000.services.micropython.ports import SocketLink
 
 
