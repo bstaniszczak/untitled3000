@@ -59,6 +59,20 @@ def test_granted_needs_the_manifest_and_the_users_acceptance() -> None:
     assert not_accepted([w], []) == (w,) and not_accepted([w], [w]) == ()
 
 
+def test_the_consent_question_names_the_permission_and_what_it_allows() -> None:
+    from untitled3000.core.plugin_permissions import consent_text, describe
+
+    w = WRITE_ANY_SETTING
+    install = consent_text("Settings Editor", "1.0.0", [w])
+    assert install.startswith("The plugin Settings Editor 1.0.0 asks for this permission:")
+    assert f"  • {w} — {PERMISSIONS[w]}" in install
+    assert "terminal profiles" in install and install.endswith("Install it with this permission?")
+    update = consent_text("Settings Editor", "1.1.0", [w], update_from="1.0.0")
+    assert update.startswith("The update of Settings Editor (1.0.0 → 1.1.0) adds a permission:")
+    assert update.endswith("Update it and give it this permission?")
+    assert describe([w]) == "may change any setting"
+
+
 # == keys =======================================================================================
 def test_own_keys_keep_the_old_rules_with_or_without_the_permission() -> None:
     for write_any in (False, True):

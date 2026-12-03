@@ -19,6 +19,14 @@ ending in one summary notice.
 installed version) compares the code with the recorded commit / tree hash; when the tag was
 moved or the archive replaced (:class:`~untitled3000.services.plugin_manager.CodeChanged`)
 nothing is installed until the user accepts ``old → new`` in a dialog.
+
+**Permissions are asked about** (API 1.6.0, ``core/plugin_permissions.py``): a plugin whose
+``plugin.json`` asks for a permission the user has not accepted for it
+(:class:`~untitled3000.services.plugin_manager.PermissionsNeeded`) is installed — or updated
+— only after the user accepted it in a dialog (:meth:`PluginManagerUI.ask_permissions`); the
+install is then made again with exactly the code that was looked at (a tag's commit / tree
+hash), and ``plugins.json`` records the accepted permissions. Also with
+``plugins.auto_update``: an update that adds a permission waits for the answer.
 """
 
 from __future__ import annotations
@@ -40,6 +48,7 @@ from untitled3000.core.plugin_store import InstalledPlugin, RefKind
 from untitled3000.services.plugin_manager import (
     CodeChanged,
     InstallResult,
+    PermissionsNeeded,
     PluginManager,
     UpdateInfo,
     recorded,
@@ -144,6 +153,8 @@ class PluginManagerUI:
         subdir: str = "",
         tag_prefix: str | None = None,
         then: Callable[[InstallResult], None] | None = None,
+        permissions: tuple[str, ...] = (),
+        expect: tuple[str, str] | None = None,
     ) -> bool:
         where = f"{url}#{subdir}" if subdir else url
         self._status(f"Installing a plugin from {where}…", timeout=0)
@@ -169,8 +180,34 @@ class PluginManagerUI:
             if then is not None:
                 then(result)
 
-        coro = self.service.install(url, ref=ref, kind=kind, subdir=subdir, tag_prefix=tag_prefix)
-        return self._run(where, coro, done, "Plugin install")
+        def asked(exc: BaseException) -> bool:
+            if not isinstance(exc, PermissionsNeeded):
+                return False
+            if self.ask_permissions(exc):
+                self.install(
+                    url,
+                    ref=ref,
+                    kind=kind,
+                    subdir=subdir,
+                    tag_prefix=tag_prefix,
+                    then=then,
+                    permissions=(*permissions, *exc.permissions),
+                    expect=exc.expect,
+                )
+            else:
+                self._status(f"Install of {exc.name} cancelled: its permission was not given", 8)
+            return True
+
+        coro = self.service.install(
+            url,
+            ref=ref,
+            kind=kind,
+            subdir=subdir,
+            tag_prefix=tag_prefix,
+            expect=expect,
+            permissions=permissions,
+        )
+        return self._run(where, coro, done, "Plugin install", on_error=asked)
 
     # -- update ----------------------------------------------------------------------------
     def update(self, names: list[str], *, then: Callable[[], None] | None = None) -> None:
@@ -233,15 +270,39 @@ class PluginManagerUI:
         pinned: bool | None,
         then: Callable[[str], None] | None,
         expect: tuple[str, str] | None = None,
+        permissions: tuple[str, ...] | None = None,
     ) -> bool:
         name = entry.name
 
         def changed(exc: BaseException) -> bool:
+            if isinstance(exc, PermissionsNeeded):
+                if self.ask_permissions(exc, update_from=entry.version or "?"):
+                    had = entry.permissions if permissions is None else permissions
+                    self._move(
+                        entry,
+                        to_ref,
+                        kind,
+                        pinned=pinned,
+                        then=then,
+                        expect=exc.expect or expect,
+                        permissions=(*had, *exc.permissions),
+                    )
+                else:
+                    self._status(f"Update of {name} cancelled: its new permission was not given", 8)
+                return True
             if not isinstance(exc, CodeChanged):
                 return False
             if self.ask_code_changed(name, exc):
                 accepted = (exc.ref, exc.new)
-                self._move(entry, to_ref, kind, pinned=pinned, then=then, expect=accepted)
+                self._move(
+                    entry,
+                    to_ref,
+                    kind,
+                    pinned=pinned,
+                    then=then,
+                    expect=accepted,
+                    permissions=permissions,
+                )
             else:
                 self._status(f"Update of {name} cancelled: its code changed", 8)
             return True
@@ -262,7 +323,9 @@ class PluginManagerUI:
             if then is not None:
                 then(name)
 
-        coro = self.service.update(entry, to_ref, kind=kind, pinned=pinned, expect=expect)
+        coro = self.service.update(
+            entry, to_ref, kind=kind, pinned=pinned, expect=expect, permissions=permissions
+        )
         return self._run(name, coro, done, f"Update of {name}", on_error=changed)
 
     def ask_code_changed(self, name: str, exc: CodeChanged) -> bool:
@@ -287,6 +350,30 @@ class PluginManagerUI:
             action="Install",
         )
         self.host.log.write(name, "info", "changed code accepted" if ok else "changed code refused")
+        return ok
+
+    def ask_permissions(self, exc: PermissionsNeeded, *, update_from: str | None = None) -> bool:
+        """Ask whether plugin ``exc.name`` may have the permissions it asks for, before it is
+        installed (``update_from`` None) or updated from ``update_from`` (GUI thread); the
+        answer is logged. No window: no."""
+        from untitled3000.core.plugin_permissions import consent_text
+
+        perms = ", ".join(exc.permissions)
+        self.host.log.write(exc.name, "warning", f"{exc.version} asks for the permission {perms}")
+        frame = self._frame()
+        if frame is None:
+            return False
+        from untitled3000.ui import dialogs
+
+        rec = self.host.records.get(exc.name)
+        title = rec.title if rec is not None else exc.name
+        ok = dialogs.confirm(
+            frame,
+            consent_text(title, exc.version, exc.permissions, update_from=update_from),
+            action="Update" if update_from is not None else "Install",
+        )
+        verdict = "accepted" if ok else "refused"
+        self.host.log.write(exc.name, "info", f"permission {perms} {verdict}")
         return ok
 
     def versions(self, name: str, then: Callable[[list[str]], None]) -> bool:
@@ -501,6 +588,7 @@ class PluginManagerUI:
                         tag_prefix=e.tag_prefix,
                         expected_name=e.name,
                         expect=recorded(e),
+                        permissions=e.permissions,
                     )
                 except CodeChanged as exc:
                     out.append((e, exc))
@@ -554,6 +642,7 @@ class PluginManagerUI:
             tag_prefix=e.tag_prefix,
             expected_name=e.name,
             expect=expect,
+            permissions=e.permissions,
         )
 
         def done(r: InstallResult) -> None:
