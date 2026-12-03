@@ -8,6 +8,12 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Changed
+- The MicroPython fake board server (for trying the editor without hardware) is now a
+  development tool run from a source checkout: `uv run python tools/fake_mpy_board.py --port
+  7777 --seed path/to/files` (was `python -m untitled3000.services.micropython.fake`); it is
+  no longer part of the installed package.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added

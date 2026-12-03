@@ -195,10 +195,11 @@ editor UI: `repl_max_lines`, `open_repl_on_connect`, `reconnect_auto_s`.
 
 ## Trying it without a board
 
-A fake board for experiments (in-memory filesystem, a MicroPython-like REPL):
+A fake board for experiments (in-memory filesystem, a MicroPython-like REPL). It is a
+development tool, run from a source checkout (it is not part of the installed app):
 
 ```
-uv run python -m untitled3000.services.micropython.fake --port 7777 --seed path/to/files
+uv run python tools/fake_mpy_board.py --port 7777 --seed path/to/files
 ```
 
 then set `"micropython.port": "socket://127.0.0.1:7777"` (or pick "Other port…").
