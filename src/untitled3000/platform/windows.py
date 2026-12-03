@@ -22,6 +22,8 @@ _user32.GetKeyState.restype = ctypes.c_short
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
 _kernel32.GetDriveTypeW.restype = ctypes.c_uint
+_kernel32.GetLogicalDrives.argtypes = []
+_kernel32.GetLogicalDrives.restype = ctypes.c_uint32
 _kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
 _kernel32.CreateMutexW.restype = ctypes.c_void_p
 _kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
@@ -60,6 +62,12 @@ def get_drive_type(root: str) -> int:
     if not root.endswith("\\"):
         root += "\\"
     return int(_kernel32.GetDriveTypeW(root))
+
+
+def logical_drive_roots() -> list[str]:
+    r"""Roots of the drive letters in use (``["C:\\", "E:\\"]``): ``GetLogicalDrives``."""
+    mask = int(_kernel32.GetLogicalDrives())
+    return [f"{chr(ord('A') + i)}:\\" for i in range(26) if mask >> i & 1]
 
 
 def create_mutex(name: str) -> int | None:
