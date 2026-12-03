@@ -68,15 +68,9 @@ minor versions may still change settings, commands and the plugin API.
   `history.max_total_mb`, `history.max_file_kb`, `history.exclude`.
 
 ### Changed
-- Code Review (GitLab): **Request changes** in *Submit Review…* is available: it publishes
-  your comments and sets your review state to "requested changes" (GitLab 16.9+; was
-  disabled with "not available through its API"). A server that does not take it still
-  publishes the comments, and the editor says why the verdict was not set.
 - Code Review: the pane's filter (*Open*, *Waiting for my review* ...) is remembered per
   project, in the project's session (a filter switched on by the review-requests counter in
   the status bar is shown but not remembered).
-
-## [0.7.2] - 2026-12-03
 
 ### Fixed
 - Code Review (GitLab): an approval that had to be sent without the head's `sha` (the
@@ -85,6 +79,18 @@ minor versions may still change settings, commands and the plugin API.
   you to reload and review (or says to revoke it by hand if GitLab refuses the revoke). With no
   known head the merge request's current head is used as the guard. The *request changes*
   warning says "your comments were published" only when something was.
+
+## [0.7.3] - 2026-12-03
+
+### Changed
+- Code Review (GitLab): **Request changes** in *Submit Review…* is available: it publishes
+  your comments and sets your review state to "requested changes" (GitLab 16.9+; was
+  disabled with "not available through its API"). A server that does not take it still
+  publishes the comments, and the editor says why the verdict was not set.
+
+## [0.7.2] - 2026-12-03
+
+### Fixed
 - Code Review: **Submit Review…** (approve, comment, request changes) always acted on the
   pull / merge request of the **current branch**, also when another one was selected in the
   pane - so approving a colleague's merge request from the list tried to approve your own
