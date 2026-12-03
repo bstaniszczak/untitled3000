@@ -634,15 +634,15 @@ def test_many_positions_on_one_long_line_convert_like_one() -> None:
 
 
 def test_closed_file_lines_are_cached_until_the_file_changes(tmp_path: Path) -> None:
-    from untitled3000.services.lsp import manager as M
+    from untitled3000.services.lsp import mapping as M
 
     f = tmp_path / "closed.py"
     f.write_bytes(b"a = 1\nb = 2\n")
-    first = M._file_lines(f)  # pyright: ignore[reportPrivateUsage]
+    first = M.file_lines(f)
     assert first is not None and first[:2] == ["a = 1", "b = 2"]
-    assert M._file_lines(f) is first  # pyright: ignore[reportPrivateUsage]
+    assert M.file_lines(f) is first
     f.write_bytes(b"changed = True\n")
     os.utime(f, ns=(1, 1))
-    again = M._file_lines(f)  # pyright: ignore[reportPrivateUsage]
+    again = M.file_lines(f)
     assert again is not first and again is not None and again[0] == "changed = True"
-    assert M._file_lines(tmp_path / "missing.py") is None  # pyright: ignore[reportPrivateUsage]
+    assert M.file_lines(tmp_path / "missing.py") is None
