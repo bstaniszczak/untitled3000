@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
+
 import pytest
 
 from untitled3000.core import history_policy as hp
@@ -149,3 +152,71 @@ def test_prune_shared_blob_frees_bytes_only_with_last_reference() -> None:
 def test_prune_age_then_size_order() -> None:
     rows = [_row(1, "a", 40, stored=50), _row(2, "a", 20, stored=50), _row(3, "a", 1, stored=50)]
     assert hp.prune_plan(rows, now_ms=NOW, max_days=30, max_total_bytes=60) == [1, 2]
+
+
+# --- foreign stores ------------------------------------------------------------------------------
+
+
+def test_is_blob_name_and_valid_row() -> None:
+    assert hp.is_blob_name("a" * 64)
+    for bad in ("A" * 64, "a" * 63, "../" + "a" * 61, "a" * 64 + "\n", None, 5, b"a" * 64):
+        assert not hp.is_blob_name(bad)
+    assert hp.valid_row(1, "k", 5, "a" * 64, 3)
+    good = "a" * 64
+    rows = [
+        (1, "k", "5", good, 3),
+        (1, "k", 5, "x", 3),
+        (1, None, 5, good, 3),
+        (True, "k", 5, good, 3),
+        (1, "k", 5, good, -1),
+        (1, "k", 5, good, None),
+    ]
+    for row in rows:
+        assert not hp.valid_row(*row)
+
+
+def test_safe_entry_path(tmp_path: Path) -> None:
+    root = str(tmp_path / "p")
+    assert hp.safe_entry_path(str(tmp_path / "p" / "a" / "b.py"), root)
+    for bad in (
+        str(tmp_path / "q" / "a.py"),
+        str(tmp_path / "p" / ".." / "q" / "a.py"),
+        "\\\\evil\\share\\a.py",
+        "//evil/share/a.py",
+        "\\\\?\\C:\\a.py",
+        "rel.py",
+        "",
+        "a\x00b",
+        "x" * 5000,
+        None,
+        7,
+    ):
+        assert not hp.safe_entry_path(bad, root)
+    assert not hp.safe_entry_path(str(tmp_path / "p" / "a.py"), None)
+
+
+def test_sanitize_encoding_info() -> None:
+    assert hp.sanitize_encoding_info(None) is None
+    assert hp.sanitize_encoding_info("x") is None
+    assert hp.sanitize_encoding_info({"encoding": "rot13", "evil": 1}) is None
+    assert hp.sanitize_encoding_info({"encoding": "nonsense-codec"}) is None
+    assert hp.sanitize_encoding_info({"encoding": "x" * 100}) is None
+    assert hp.sanitize_encoding_info(
+        {"encoding": "utf-8", "bom": True, "eol": "\r\n", "other": [1]}
+    ) == {"encoding": "utf-8", "bom": True, "eol": "\r\n"}
+    assert hp.sanitize_encoding_info({"bom": 1, "eol": "x"}) is None
+
+
+def test_merge_newest_first() -> None:
+    @dataclass
+    class E:
+        time_ms: int
+        blob: str
+        tag: str
+
+    a = [E(30, "c", "a1"), E(10, "a", "a2")]
+    b = [E(20, "b", "b1"), E(10, "a", "b2"), E(5, "z", "b3")]
+    assert [e.tag for e in hp.merge_newest_first([a, b])] == ["a1", "b1", "a2", "b3"]
+    assert hp.merge_newest_first([[], []]) == []
+    same = [E(1, "x", "p"), E(1, "x", "q")]  # two rows of one store are both kept
+    assert len(hp.merge_newest_first([same])) == 2

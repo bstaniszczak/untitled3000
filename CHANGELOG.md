@@ -31,14 +31,22 @@ minor versions may still change settings, commands and the plugin API.
   permission, or an update that adds one, first shows what it allows and installs only
   after you agree (also with `plugins.auto_update`); `plugins.json` records the answer
   (`"permissions"`) and *Plugins: Manage Installed Plugins* shows *may change any setting*.
-- **Local history.** The editor keeps versions of your files in its data folder: on every
+- **Local history.** The editor keeps versions of your files: on every
   save (the first save of a file also keeps the content it replaced), before a reload after
   an outside change (your unsaved text, then the new disk content) and before a Git
   discard. New commands `history.show_file` (*Local History: Show File History*, also in the
   tab menu and the file tree's menu), `history.restore_version` (context key `history_diff`:
   true while a history diff tab is active) and `history.restore_deleted` (*Restore Deleted
   File…*). A version opens in the diff tab as "history version ↔ current text"; restoring
-  replaces the buffer text in one undo step. Settings `history.enabled`, `history.max_days`,
+  replaces the buffer text in one undo step. The versions of a project's files are kept in
+  the project, in `.untitled/local/history/` (never committed, like the rest of that folder;
+  they move with the folder); files outside a project, projects on a network share, a
+  drive root or your home folder, folders that cannot be written and the window without a
+  project use the editor's data folder. Both places are read together, so nothing disappears
+  when a project falls back. History found in a project folder is treated as untrusted data:
+  it is only ever shown in a diff or restored by your command, and paths in it that lead
+  outside the project are ignored. `history.max_total_mb` counts per place. Settings
+  `history.enabled`, `history.max_days`,
   `history.max_total_mb`, `history.max_file_kb`, `history.exclude`.
 
 ## [0.7.1] - 2026-12-03

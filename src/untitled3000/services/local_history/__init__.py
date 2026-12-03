@@ -1,4 +1,7 @@
-"""Local history: snapshots of files, kept in the user data folder (docs/dev/local-history.md)."""
+"""Local history: snapshots of files, kept in the project or in the user data folder.
+
+See docs/dev/local-history.md.
+"""
 
 from untitled3000.services.local_history.service import LocalHistory, history_dir
 from untitled3000.services.local_history.store import (

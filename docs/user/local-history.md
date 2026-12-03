@@ -19,20 +19,36 @@ shows up under *Restore Deleted File*. History is per project folder.
 
 ## Where it is stored, limits, privacy
 
-Compressed copies of file contents live in the editor's data folder (`history/` next to the
-other user data, one folder per project). **They include everything you save, also secrets
-in files** — anyone who can read your user data folder can read them. Settings:
+Compressed copies of file contents are kept in one of two places:
+
+* **In the project**, in `.untitled/local/history/`, for files of an open project whose
+  folder can hold its own state (a local folder; not a network share, a drive root or your
+  home folder; writable). The folder ignores itself, so Git never sees it, and the history
+  moves with the project folder (rename, move or copy it, and the versions come along).
+* **In the editor's data folder** (`history/` next to the other user data, one folder per
+  project) for everything else: files outside a project, the window without a project,
+  projects that cannot hold it, and a project whose folder turned out not to be writable
+  (the log says so once; from then on that project's new versions go to the data folder).
+
+Showing the history, restoring a version and *Restore Deleted File* read **both** places
+and merge them by time, so versions kept earlier or during such a fallback never disappear.
+**The versions include everything you save, also secrets in files** — anyone who can read
+the project folder (or your user data folder) can read them. Do not send a project folder
+to someone without deleting `.untitled/local/history/` first if that matters. History that
+arrives inside a folder you did not create (an archive, a copied folder) is treated as data
+from a stranger: it is only shown in a diff and restored when you ask for it, and entries
+that point outside the project are ignored. Settings:
 
 | setting | default | meaning |
 |---|---|---|
 | `history.enabled` | `true` | `false`: nothing new is kept (existing versions can still be shown) |
 | `history.max_days` | `30` | older versions are deleted; `0` = no age limit |
-| `history.max_total_mb` | `500` | disk budget per project |
+| `history.max_total_mb` | `500` | disk budget **per place**: the project's `.untitled/local/history/` and the data folder's copy for that project are each kept within it |
 | `history.max_file_kb` | `2048` | bigger files are skipped |
 | `history.exclude` | build / cache folders | `.gitignore`-style patterns |
 
 The newest version of every file is never deleted by the limits. To turn history off set
-`"history": { "enabled": false }`; delete the `history` folder to remove what exists.
+`"history": { "enabled": false }`; delete the `history` folder (and the project's `.untitled/local/history/`) to remove what exists.
 
 ## Commands
 

@@ -363,3 +363,19 @@ def test_sanitize_foreign_keeps_floating_windows_inside_the_project(tmp_path: Pa
     [w] = floating_windows(s)
     [v] = w.views()
     assert v.path == root / "f.py" and v.plugin_state == {}
+
+
+def test_history_dir_follows_the_session_rules(tmp_path: Path) -> None:
+    root = normalize_path(tmp_path / "proj")
+    st = ps.LocalState(tmp_path / "data", path_class=local)
+    want = root / ".untitled" / "local" / "history"
+    assert st.history_dir(None, writing=True) is None
+    assert st.history_dir(root, writing=True) == want
+    assert st.history_dir(root, writing=False) == want
+    st.failed(root, PermissionError("read-only"))
+    assert st.history_dir(root, writing=True) is None  # no more writes ...
+    assert st.history_dir(root, writing=False) == want  # ... reading still looks there
+    remote_state = ps.LocalState(tmp_path / "data", path_class=remote)
+    assert remote_state.history_dir(root, writing=False) is None
+    linked = ps.LocalState(tmp_path / "data", path_class=local, is_redirected=lambda p: True)
+    assert linked.history_dir(root, writing=False) is None
