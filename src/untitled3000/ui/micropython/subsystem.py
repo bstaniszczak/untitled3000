@@ -18,6 +18,9 @@ CONTEXT_KEYS: dict[str, str] = {
     "repl_focus": "true when the focus is in the MicroPython REPL pane (it keeps typing, "
     "arrows, Tab, Ctrl+C / Ctrl+D / Ctrl+E …; other shortcuts stay global)",
     "micropython_connected": "true while this window is connected to a MicroPython board",
+    "micropython_flashing": "true while this window is flashing firmware to a board "
+    "(MicroPython: Flash Firmware…; other board operations wait, Cancel Firmware Flashing "
+    "is available)",
 }
 
 STATUS_FIELD = "device"  # the connection field of the status bar
@@ -25,7 +28,7 @@ BOARD_FIELD = "board"  # the board of the active file (ui/micropython/bridge.py)
 
 
 def install(frame: MainFrame) -> None:
-    from untitled3000.ui.extensions import StatusField
+    from untitled3000.ui.extensions import StatusField, WorkspaceHook
     from untitled3000.ui.micropython.bridge import DeviceBridge
     from untitled3000.ui.micropython.files import DeviceFilesPane
     from untitled3000.ui.micropython.pinout import PinoutPane
@@ -73,9 +76,12 @@ def install(frame: MainFrame) -> None:
         return {
             "repl_focus": bridge.repl_has_focus(focus),
             "micropython_connected": bridge.connected,
+            "micropython_flashing": bridge.flashing,
         }
 
     ext.add_context_keys(keys)
+    # closing the window while firmware is being written asks first (the bridge then stops it)
+    ext.add_workspace_hook(WorkspaceHook(close_warnings=bridge.flash_close_warnings))
 
     def theme(t: Any) -> None:
         repl.apply_theme(t)

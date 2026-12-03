@@ -28,6 +28,14 @@ minor versions may still change settings, commands and the plugin API.
   the pins the file uses (click one to jump to it), filters (*used*, *free & safe*, ADC /
   touch / DAC / PWM-safe) and a board picker.
 
+- **MicroPython: flash firmware.** New commands `micropython.flash_firmware` (*MicroPython:
+  Flash Firmware…*) and `micropython.cancel_flash` (*MicroPython: Cancel Firmware Flashing*),
+  new context key `micropython_flashing`. A dialog takes the board, the firmware file (checked
+  against the board before anything is written) and the serial port (ESP32 family: `.bin`,
+  esptool 5.7.0 from a private environment in the cache folder, created on first use; optional
+  erase first) or the BOOTSEL drive (Raspberry Pi Pico: `.uf2` copied to the drive). Progress
+  shows in the status bar, the REPL connection is closed while flashing and reopened after.
+
 ### Changed
 - The MicroPython fake board server (for trying the editor without hardware) is now a
   development tool run from a source checkout: `uv run python tools/fake_mpy_board.py --port

@@ -569,3 +569,40 @@ one assignment; the pane calls `request` only on a source that has it.
 Tests: `tests/core/test_mpy_pinout.py`, `tests/core/test_pinout_js.py`, GUI
 `tests/ui/test_micropython_pinout_ui.py` (model for an ESP32 file, jump, picker, hidden = no
 work; the page's own DOM is not driven).
+
+## Firmware flashing UI (`ui/micropython/flash.py`, `core/mpy_flash_ui.py`)
+
+Commands `micropython.flash_firmware` / `micropython.cancel_flash`, context key
+`micropython_flashing` (documented in the subsystem's `CONTEXT_KEYS`). Pure part
+(`core/mpy_flash_ui.py`, tests `tests/core/test_mpy_flash_ui.py`): `can_flash(FlashForm)` ->
+reasons the Flash button is off, `preselect_board(source, id)` (nothing for the default
+fallback), `progress_text`, `confirm_text`, `troubleshooting_hint(message)`, and `LOCK`
+(`FlashLock`: one flash per application; the Flash command is disabled while it is held).
+
+`FlashController` (one per window, `bridge.flash_controller()`; `bridge.flashing` = it holds the
+lock): `start()` -> `dialogs.flash_firmware` (the modal `FlashDialog`; ports / BOOTSEL drives /
+the firmware check run on the AsyncRuntime, results through the dispatcher, a sequence number
+drops stale checks) -> `dialogs.confirm` -> `begin(request)`. `begin` runs one coroutine on the
+loop: UF2 -> `flash_uf2`; esptool -> `EsptoolEnv.ensure` (so an environment failure is told
+apart and offers *Retry*) then `flash_esp`. Progress goes through `post_latest` to
+`set_status_action` ("... - click to cancel"). Cancel: confirm -> `FlashCancel.cancel()` (+ the
+task is cancelled while the environment is being built). Test seams on the controller: `env`,
+`esptool_cmd`, `extra_env`, `drive_roots`.
+
+**Session.** `before` (service hook) disconnects the session when it was connected to the flashed
+port (a UF2 board: when the bridge had a port, connected / reconnecting / lost) and the bridge's
+auto-reconnect is stopped. The session is reopened from the result handler, not `after`: only
+there is the outcome known. After success - or a failure / cancel before esptool wrote anything -
+`_reconnect` retries `_connect_coro(..., flash_ok=True)` with the usual backoff for
+`max(10 s, micropython.reconnect_timeout_s)` (native-USB boards re-enumerate); after a failure
+that touched the flash the REPL stays disconnected and the message says so. While `bridge.flashing`
+`_connect_coro` raises `UiError` (so run / sync / file operations report "being flashed"), and
+`connect`, `run_source`, `repl_send`, `interrupt` refuse with a status message.
+
+**Closing.** `WorkspaceHook(close_warnings=...)` makes the window ask before closing during a
+flash; `DeviceBridge.close()` then cancels it (esptool is killed by the service, a UF2 copy stops
+between chunks). A project switch does not touch the flash: it belongs to the window, not the
+project. The last browsed folder is `app.state.misc["micropython.flash_folder"]`.
+
+**Tests.** `tests/ui/test_micropython_flash_ui.py` (GUI): fake esptool (`FAKE_ESPTOOL_MODE`),
+fake uv, a temp folder as the BOOTSEL drive, the fake board for the session close / reopen.

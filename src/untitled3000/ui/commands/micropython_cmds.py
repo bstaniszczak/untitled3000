@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from untitled3000.core import mpy_flash_ui
 from untitled3000.core.commands import CommandContext, CommandSet, has_view
 
 commands = CommandSet(owner="builtin")
@@ -183,6 +184,33 @@ def download_file(ctx: CommandContext) -> None:
         w.quick_panel().show(items, chosen, placeholder="Download a file from the board…")
 
     br.walk("/", listed)
+
+
+# -- firmware --------------------------------------------------------------------------------
+@commands.command(
+    "micropython.flash_firmware",
+    title="MicroPython: Flash Firmware…",
+    is_enabled=lambda c: not mpy_flash_ui.LOCK.active,
+)
+def flash_firmware(ctx: CommandContext) -> None:
+    """Write MicroPython firmware to a board. Pick the board, the firmware file (`.bin` for
+    ESP32 boards, `.uf2` for the Raspberry Pi Pico), the serial port (ESP32: optionally erase
+    the flash first, which removes the board's files) or the BOOTSEL drive (Pico). The file
+    is checked against the board first; flashing asks once, shows progress in the status bar,
+    closes the REPL connection while it runs and reconnects afterwards. esptool runs from a
+    private environment created on first use (needs internet once)."""
+    _mpy(ctx).flash_controller().start()
+
+
+@commands.command(
+    "micropython.cancel_flash",
+    title="MicroPython: Cancel Firmware Flashing",
+    is_enabled=lambda c: bool(_mpy(c).flashing),
+)
+def cancel_flash(ctx: CommandContext) -> None:
+    """Stop the firmware flash that is running (asks first: a board stopped in the middle of
+    the write may be left without working firmware until it is flashed again)."""
+    _mpy(ctx).flash_controller().request_cancel()
 
 
 # -- help ------------------------------------------------------------------------------------
