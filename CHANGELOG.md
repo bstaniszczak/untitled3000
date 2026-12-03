@@ -44,6 +44,32 @@ The MicroPython board support below (pin data, pin checks, the Pinout pane) grew
   development tool run from a source checkout: `uv run python tools/fake_mpy_board.py --port
   7777 --seed path/to/files` (was `python -m untitled3000.services.micropython.fake`); it is
   no longer part of the installed package.
+- **A project's session now lives in the project folder** (file location change):
+  `<project>/.untitled/local/session.json` instead of
+  `<data>/sessions/<project>/session.json` — pane layout, tabs, carets, folds, tab groups,
+  floating windows, the tree's open folders, breakpoints and watches move with the folder
+  (a renamed or moved project keeps its tabs and finds its unsaved changes). The folder
+  ignores itself for git (`.untitled/local/.gitignore` with `*`); your `.gitignore` is not
+  touched, and the folder is hidden from the Files tree, Go to File, Find in Files, file
+  watching and MicroPython sync. `project.json` / `launch.json` stay committable.
+  - **Stays in the data folder:** unsaved changes and their undo history, the window without
+    a project, your default pane layout, the trusted folders.
+  - **Moved on first use:** the first save after the update writes the project copy and
+    removes the old one. When both exist the newer wins. Older versions opening the project
+    later start with an empty layout and get unsaved changes back as recovered tabs.
+  - **Fallback:** network shares, WSL folders, mapped network drives, drive roots, the home
+    folder and folders that cannot be written keep the session in the data folder as before
+    (a failed write is logged once).
+  - **Untrusted folders:** the session is signed by your installation. A session it did not
+    write (e.g. committed into a repository you cloned) restores only views in a folder that
+    is not trusted: tabs of files inside the project, carets, folds, tab groups, floating
+    windows, open tree folders — not the pane layout (your default is used, so no terminal
+    starts), breakpoints, watches, the last debug configuration, plugins' pane / tab state or
+    tabs outside the project.
+- **Plugins' per-project storage** (`ctx.project_storage`, `project_storage_for`) moves to
+  `<project>/.untitled/local/plugin-storage/<plugin>.json` in **trusted** projects on a local
+  disk (moved by its first write; same fallback as above). Untrusted folders keep the data
+  folder copy, so a plugin is never fed a storage file a repository shipped.
 
 ## [0.7.0] - 2026-12-03
 

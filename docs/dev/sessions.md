@@ -3,7 +3,10 @@
 ## Where things live
 
 - `core/session.py` — wx-free model (`Session`, `ViewState`, …) and `SessionStore`, which
-  writes `<data>/sessions/<slug>-<hash>/` atomically (details in its module docstring).
+  writes `<data>/sessions/<slug>-<hash>/` atomically (details in its module docstring) and,
+  for projects, `session.json` into `<project>/.untitled/local/` (below).
+- `core/project_state.py` — where a project's local state lives (`LocalState`), the
+  self-ignoring folder, signing, the two-copies rule, rebasing and sanitising (below).
 - `ui/workspace.py` — `capture()` turns the window into a `Session` + dirty buffer texts +
   undo histories (GUI thread, cheap); `WorkspaceManager` saves them in the executor
   (autosave every `session.autosave_seconds`) or synchronously on close / project switch,
@@ -30,6 +33,76 @@ and `\\?\UNC\…` map to it), case-folded on Windows. When a spelling's key chan
 `\\wsl$` roots, once canonicalisation came in), `SessionStore.adopt_legacy_keys()` renames
 the old folder at startup (`ui/app.py`, fed with the recent-projects file and the global
 state as stored) — never over an existing session, so hot-exit buffers are not lost.
+
+## The session in the project (`.untitled/local/`, 0.7.1)
+
+```
+<project>/.untitled/local/.gitignore               "*" — the folder ignores itself
+<project>/.untitled/local/session.json             the project's session document
+<project>/.untitled/local/plugin-storage/<p>.json  plugins' project storage (trusted only)
+<project>/.untitled/local/history/                 reserved: local history (later)
+<data>/sessions/<key>/buffers/…                    hot-exit buffers + undo — unchanged
+<data>/sessions/<key>/session.json                 no-project window; projects that
+                                                   cannot hold their own; older versions
+<data>/project-state.key                           the signing key (never in a project)
+```
+
+- **Where** (`LocalState.session_file`): a project folder holds its session when it is
+  *eligible* — `classify_path(root) == "local"` (not a share, WSL, a mapped network drive:
+  the layout keeper saves often) and not `is_broad_folder` (drive root, home) — and no write
+  into it failed in this run. Pure string checks: safe on the GUI thread.
+- **Write** (`SessionStore._write_doc`, in the executor or on close): `ensure_local_dir`
+  (creates the folder and its `.gitignore` when missing; an existing `.gitignore` is left
+  alone), the document gets `"buffers_key"` (the `<key>` its buffers went to) and
+  `"signature"` (HMAC-SHA256 of the canonical JSON with the per-installation key), atomic
+  write, then `<data>/sessions/<key>/session.json` is removed — that completes the move from
+  older versions. `OSError` → `LocalState.failed(root)` (one log line, sticky for the run) and
+  the data copy is written instead. Buffers are written first, garbage-collected after, as
+  before: the "a store deletes only buffer files it wrote or loaded" guarantee is unchanged.
+- **Read** (`SessionStore._read_session`, GUI thread at restore — a small local file, no
+  `stat`): both copies are read (`load_json`, corrupt / unknown-version files quarantined as
+  before); **the newer `saved_at` wins, the project's on a tie** (`project_state.choose`). The
+  data copy is newer only after a fallback write or when an older editor saved meanwhile — in
+  both cases it holds the latest tabs, and its hot-exit references are the live ones.
+- **Moved / renamed / copied folder**: the document's `project_root` differs from the root it
+  was found in → tab paths below the old root are rebased (`project_state.rebase`, also in
+  floating windows); buffers missing under the new key are read from `buffers_key`'s folder
+  (also `load_history`). Those files are never deleted by the new key's store (the original
+  folder may still exist and need them); restored tabs get new buffer ids, so the next save
+  writes them under the new key. Leftover: the old key's buffer files stay until that path is
+  opened again (then they come back as recovered tabs).
+- **Foreign sessions**: a project copy whose signature does not verify (committed into a
+  repository, copied from another computer, the key file lost) in a folder that is **not
+  trusted** goes through `project_state.sanitize_foreign` before anything reads it:
+
+  | restored | skipped |
+  |---|---|
+  | tabs of files inside the project (after rebasing), untitled tabs, carets, scroll, folds, syntax | `pane_layout` → the user's global default layout (a shown terminal pane starts a shell with `terminal.start_on_show`; plugin panes start their plugin) |
+  | tab groups and their layout (`tab_layout`) | `debug` (breakpoint conditions / log messages, watches, last launch configuration) |
+  | floating editor windows (geometry clamped to the screens as always) | `web_panes`, `tree_views` (plugin page / tree state) |
+  | sidebar visibility, width, expanded folders (relative, no `..`) | per tab `plugin_state` and `preview` |
+  | hot-exit text of the user's own buffers | tabs outside the project (a UNC path would authenticate to a server); one with unsaved text becomes a `recovered-<id>` tab |
+  | | `buffers_key` (could point at another project's unsaved text), unknown `misc` keys |
+
+  What the session can trigger otherwise was audited: terminals, Claude Code tabs and debug
+  sessions are not in the session (terminals start from the pane, debug sessions from a
+  command that asks for trust); web-view tabs are not saved; run configurations live in
+  `launch.json` (trust-gated). The next save writes (and signs) the sanitised state only.
+  A trusted folder, or a session signed by this installation, restores in full — as sessions
+  in the data folder always did.
+- **Never touched**: a separate editor (`NullSessionStore`) reads and writes nothing, neither
+  in the data folder nor in the project. Two owners of one project write the same file
+  atomically; the newer save wins, buffers are safe as before.
+- **Older editors** opening a moved project find no `session.json` in the data folder: an
+  empty session, their unsaved texts as recovered tabs; when they save, their (newer) copy is
+  read by this version and moved again.
+- The editor's own writes never reach the tree / index / search / watchers:
+  `.untitled/local` is a built-in ignored path (`core/ignore.BUILTIN_PATHS`), the Files tree
+  hides it, and `project.json`'s watcher compares the exact file.
+
+Tests: `tests/core/test_project_state.py` (incl. a real `git init`),
+`tests/core/test_session_local.py`, `tests/services/test_plugin_storage.py`,
+`tests/ui/test_project_local_state.py` (GUI).
 
 ## Single instance
 
@@ -240,7 +313,8 @@ Scintilla, plus a full hot exit round-trip).
 AUI perspective strings (docking, sizes, tab stacks, visibility, floating windows'
 `floatx/floaty/floatw/floath`). Two levels (ARCHITECTURE §11):
 
-- **Project** → `session.misc["pane_layout"]` (captured with every session save).
+- **Project** → `session.misc["pane_layout"]` (captured with every session save; in
+  `<project>/.untitled/local/session.json` since 0.7.1, see above).
 - **No project** → the global default `AppPaths.default_layout`
   (`<data>/layout/default.perspective`), which also seeds projects without a layout of their
   own (`PaneManager.load(None)` → `global_default` → built-in `remember_default`).

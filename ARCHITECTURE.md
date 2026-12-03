@@ -151,15 +151,24 @@ def select_all_occurrences(ctx: TextContext, *, whole_word: bool | None = None) 
 
 - **Project** = a folder. Optional `.untitled/project.json` (+ `launch.json`). No config →
   defaults. Recent projects list in user data.
-- **Session** per project, stored in `<user data>/sessions/<slug>-<hash(normalised path)>/`:
-  - `session.json`: layout (groups/splits), tabs (path or untitled id), per-view caret &
-    selections, first visible line, folds, sidebar state, active panel.
+- **Session** per project. Since 0.7.1 `session.json` lives **in the project**:
+  `<project>/.untitled/local/session.json` — a self-ignoring folder (its `.gitignore` is
+  `*`), signed with a per-installation key, hidden from tree / index / search / watchers
+  (`core/project_state.py`, docs/dev/sessions.md). Shares, WSL, mapped network drives,
+  drive roots / home and folders that cannot be written keep it in the user data folder;
+  when both copies exist the newer wins; a foreign (unsigned) copy in an untrusted folder
+  restores views only. The rest stays in `<user data>/sessions/<slug>-<hash(normalised path)>/`:
+  - `session.json` (no-project window, fallback): layout (groups/splits), tabs (path or
+    untitled id), per-view caret & selections, first visible line, folds, sidebar state,
+    active panel.
   - `buffers/<id>.txt` (+ meta): content of **unsaved/dirty buffers** (hot exit).
   - `buffers/<id>.undo`: that buffer's **undo/redo history** — Scintilla 5.0 has no undo
     export, so `core/undo_journal.py` mirrors it from modification notifications and the view
     replays it on restore (docs/dev/sessions.md).
   - Written atomically (temp file + `os.replace`), periodically on idle (dirty buffers) and on
-    project switch / close. Never in the repo.
+    project switch / close. Buffers are never in the project (they may hold sensitive text);
+    nothing of the session is ever committed. Plugins' per-project storage follows the
+    session into `.untitled/local/plugin-storage/` in trusted folders only.
 - **Global session**: open projects, last active project, window geometry.
 - **Project switch** (target < 200 ms warm; measured ~80 ms, independent of the tab count):
   every workspace owns its **own `EditorTabs`** (tabs, tab groups/splits, editors). Switching
@@ -621,7 +630,9 @@ these, because it does not deliver notifications across the WSL 9P bridge or net
   e.g. files left, outline right, or one tab stack).
 - **Pane layout is saved on two levels** (`ui/layout_keeper.py`, docs/dev/sessions.md):
   - **Project open → per project**: `AuiManager.SavePerspective()` in the project's session
-    (`misc.pane_layout`), applied with `LoadPerspective()` on project switch / start-up.
+    (`misc.pane_layout`, in `<project>/.untitled/local/session.json` — §7), applied with
+    `LoadPerspective()` on project switch / start-up. A foreign session in an untrusted
+    folder does not bring its layout: the global default is used.
   - **No project → global default**: the layout of the no-project window is saved in the
     user data dir (`<user data>/layout/default.perspective`), not in the scratch session.
   - **Inheritance**: a project without its own saved layout is **seeded from the global
