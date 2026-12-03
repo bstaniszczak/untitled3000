@@ -86,6 +86,7 @@
     { "command": "view.toggle_word_wrap" },
     { "command": "view.toggle_indent_guides" },
     { "command": "view.toggle_minimap" },
+    { "command": "view.toggle_sticky_scroll" },
     { "command": "view.toggle_outline" },
     { "command": "view.toggle_problems" },
     { "command": "view.toggle_edit_preview" },

@@ -8,6 +8,16 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Sticky scroll.** The header lines of the scopes around the first visible line (class,
+  def, if, for, ...) stay pinned at the top of the editor, outermost first, drawn with the
+  editor's font and syntax colours; a click on one jumps to it, the wheel scrolls the
+  editor, and a caret moved to the top of the view is never hidden behind them. It uses the
+  fold levels, so it works for every syntax with folding. New settings `editor.sticky_scroll`
+  (default `true`) and `editor.sticky_scroll_max_lines` (default 5, 1-10), overridable per
+  syntax; new command `view.toggle_sticky_scroll` (*View: Toggle Sticky Scroll*, View menu).
+  Off in large files.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added

@@ -122,6 +122,52 @@ def toggle_minimap(ctx: CommandContext) -> None:
     ctx.window.after_layout_change()
 
 
+def _sticky_scroll_on(ctx: CommandContext) -> bool:
+    from untitled3000.core.sticky_scroll import DEFAULT_ENABLED
+
+    if ctx.view is not None:
+        return bool(ctx.view.setting("editor.sticky_scroll", DEFAULT_ENABLED))
+    return bool(ctx.window.app.settings.get("editor.sticky_scroll", DEFAULT_ENABLED))
+
+
+@commands.command(
+    "view.toggle_sticky_scroll",
+    title="View: Toggle Sticky Scroll",
+    is_checked=_sticky_scroll_on,
+)
+def toggle_sticky_scroll(ctx: CommandContext) -> None:
+    """Turn sticky scroll (the header lines of the scopes around the top line, pinned at the
+    top of the editor) on or off. Changes ``editor.sticky_scroll`` in the user settings, so
+    it applies to every tab; a syntax-specific value in the settings still wins for that
+    syntax."""
+    window = ctx.window
+    app = window.app
+    new = not _sticky_scroll_on(ctx)
+    loader = app.settings_loader
+    fut = app.plugins.settings_writer.write(
+        loader.user_file,
+        ["editor", "sticky_scroll"],
+        new,
+        scope="user",
+        after=loader.read_user_layer,
+    )
+
+    def applied(out: tuple[bool, Any]) -> None:
+        changed, (data, errors) = out
+        if changed:
+            loader.set_user_layer(data, errors)  # every tab re-reads its settings
+
+    def done(f: Any) -> None:
+        exc = f.exception()
+        if exc is not None:
+            app.dispatcher.post(lambda: window.show_error(f"Could not save the setting: {exc}"))
+        else:
+            out = f.result()
+            app.dispatcher.post(lambda: applied(out))
+
+    fut.add_done_callback(done)
+
+
 @commands.command(
     "view.toggle_outline",
     title="View: Toggle Outline Pane",

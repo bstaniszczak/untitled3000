@@ -32,6 +32,8 @@
     "technology": "directwrite", // text rendering: "directwrite" (smooth, default) | "gdi"
     "minimap": true, // show the minimap (hidden automatically above files.large_file_threshold_mb)
     "minimap_width": 110, // minimap width in pixels
+    "sticky_scroll": true, // keep the header lines of the scopes around the first visible line (class, def, if, ...) pinned at the top of the editor; needs a syntax with folding, off in large files
+    "sticky_scroll_max_lines": 5, // most header lines sticky scroll pins (1–10; with more scopes the innermost ones are kept)
 
     // --- editing ---
     "tab_size": 4, // width of a tab / one indentation level, in columns

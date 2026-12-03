@@ -31,6 +31,8 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `editor.technology` | `"directwrite"` | *appearance.* text rendering: "directwrite" (smooth, default) \| "gdi" |
 | `editor.minimap` | `true` | *appearance.* show the minimap (hidden automatically above files.large_file_threshold_mb) |
 | `editor.minimap_width` | `110` | *appearance.* minimap width in pixels |
+| `editor.sticky_scroll` | `true` | *appearance.* keep the header lines of the scopes around the first visible line (class, def, if, ...) pinned at the top of the editor; needs a syntax with folding, off in large files |
+| `editor.sticky_scroll_max_lines` | `5` | *appearance.* most header lines sticky scroll pins (1–10; with more scopes the innermost ones are kept) |
 | `editor.tab_size` | `4` | *editing.* width of a tab / one indentation level, in columns |
 | `editor.translate_tabs_to_spaces` | `true` | *editing.* Tab key and auto-indent insert spaces instead of tab characters |
 | `editor.auto_indent` | `true` | *editing.* a new line keeps the previous line's indentation |
