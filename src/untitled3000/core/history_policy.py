@@ -17,14 +17,16 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, Protocol
 
 from pathspec import GitIgnoreSpec
 
 from untitled3000.core.ignore import compile_lines
 from untitled3000.core.paths import normalize_path, path_key, rel_under
+from untitled3000.core.project_state import safe_tab_path
 
 #: folder name (under ``history/``) of the store for files that belong to no project
 NOPROJECT_ID = "_noproject"
@@ -257,3 +259,98 @@ def prune_plan(
             if total <= max_total_bytes:
                 break
     return drop
+
+
+# ---------------------------------------------------------------------------- foreign stores
+#
+# A store inside a project folder (``.untitled/local/history/``) may come from someone else
+# (a copied folder). It is untrusted *data*: nothing in it is executed or applied by itself,
+# but every value read from it is checked before it names a file, a path or a codec.
+
+BLOB_NAME = re.compile(r"[0-9a-f]{64}")
+MAX_PATH_CHARS = 4096
+MAX_REASON_CHARS = 64
+MAX_TEXT_CHARS = 256
+MAX_META_CHARS = 2048
+_EOLS = ("\n", "\r\n", "\r")
+
+
+def is_blob_name(v: object) -> bool:
+    """``v`` is a SHA-256 hex digest (the only thing that may name a blob file)."""
+    return isinstance(v, str) and BLOB_NAME.fullmatch(v) is not None
+
+
+def _is_int(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def valid_row(rid: object, key: object, time_ms: object, blob: object, stored: object) -> bool:
+    """The fields :func:`prune_plan` needs have the right types (SQLite does not enforce
+    column types: a foreign index can hold anything)."""
+    return (
+        _is_int(rid)
+        and isinstance(key, str)
+        and _is_int(time_ms)
+        and is_blob_name(blob)
+        and isinstance(stored, int)
+        and stored >= 0
+    )
+
+
+def safe_entry_path(path: object, root: str | None) -> bool:
+    r"""A path read from a foreign index may be shown and (on an explicit command) restored
+    only when it is a string inside the project ``root``: no ``..``, no NUL, no UNC /
+    device spelling, no drive switch, no Windows device names (``core.project_state.
+    safe_tab_path``). Its existence is checked and it may be written, so a path that left the
+    project would be a way to touch (or connect to) something else."""
+    if not isinstance(path, str) or root is None:
+        return False
+    if not path or len(path) > MAX_PATH_CHARS or "\x00" in path:
+        return False
+    try:
+        return safe_tab_path(Path(path), Path(root))
+    except ValueError, OSError:
+        return False
+
+
+def sanitize_encoding_info(info: object) -> dict[str, Any] | None:
+    """The part of a foreign ``encoding_info`` the UI uses: ``encoding`` (a text codec
+    name), ``bom`` (bool) and ``eol`` (one of the three line endings); anything else is
+    dropped. ``None`` when nothing is left."""
+    if not isinstance(info, Mapping):
+        return None
+    out: dict[str, Any] = {}
+    enc = info.get("encoding")
+    if isinstance(enc, str) and 0 < len(enc) <= 40:
+        try:
+            b"x".decode(enc)  # LookupError for a name that is no text codec (rot13, hex ...)
+            out["encoding"] = enc
+        except LookupError, ValueError, TypeError:
+            pass
+    if isinstance(info.get("bom"), bool):
+        out["bom"] = info["bom"]
+    if info.get("eol") in _EOLS:
+        out["eol"] = info["eol"]
+    return out or None
+
+
+class Timed(Protocol):
+    @property
+    def time_ms(self) -> int: ...
+    @property
+    def blob(self) -> str: ...
+
+
+def merge_newest_first[T: Timed](lists: Sequence[Sequence[T]]) -> list[T]:
+    """Versions of one file kept in several stores (each list newest first, the most
+    authoritative store first), merged newest first. The order inside a list is kept; an
+    entry of a later list with the same time and content as one of an earlier list is the
+    same version recorded twice and is dropped."""
+    seen: set[tuple[int, str]] = set()
+    out: list[T] = []
+    for items in lists:
+        mine = {(e.time_ms, e.blob) for e in items}
+        out.extend(e for e in items if (e.time_ms, e.blob) not in seen)
+        seen |= mine
+    out.sort(key=lambda e: -e.time_ms)  # stable: equal times keep the store order
+    return out

@@ -5,7 +5,7 @@ What lives there (ARCHITECTURE §7, docs/dev/sessions.md)::
     .untitled/local/.gitignore                 "*": the folder ignores itself (never committed)
     .untitled/local/session.json               the project's session (layout, tabs, carets ...)
     .untitled/local/plugin-storage/<p>.json    plugins' per-project storage (trusted folders)
-    .untitled/local/history/                   reserved (local history, later)
+    .untitled/local/history/                   local history of the project's files
 
 Hot-exit buffers (``<data>/sessions/<key>/buffers/``), the no-project session, the global
 default layout and the trusted-folders list stay in the user data folder.
@@ -76,7 +76,7 @@ GITIGNORE = ".gitignore"
 GITIGNORE_TEXT = "# Untitled 3000: local editor state, never committed\n*\n"
 SESSION_FILE = "session.json"
 PLUGIN_STORAGE_DIR = "plugin-storage"
-HISTORY_DIR = "history"  # reserved for local history (not used yet)
+HISTORY_DIR = "history"  # local history (services/local_history)
 KEY_FILE = "project-state.key"
 SIGNATURE_KEY = "signature"
 BUFFERS_KEY = "buffers_key"
@@ -379,6 +379,23 @@ class LocalState:
         if self.redirected(root, PLUGIN_STORAGE_DIR, file=name):
             return None
         return local_dir(root) / PLUGIN_STORAGE_DIR / name
+
+    def history_dir(self, root: Path | None, *, writing: bool) -> Path | None:
+        """``.untitled/local/history/`` of ``root``, the home of its local history; None: the
+        user data folder (no project, not eligible, a link or junction on the way). For
+        ``writing`` also None once a write into the project failed (:meth:`failed`);
+        reading still looks there, so versions recorded before the failure stay visible.
+        A few ``lstat`` calls (blocking)."""
+        if root is None:
+            return None
+        if writing:
+            if not self.usable(root):
+                return None
+        elif not eligible(root, path_class=self._path_class):
+            return None
+        if self.redirected(root, HISTORY_DIR, file="index.db"):
+            return None
+        return local_dir(root) / HISTORY_DIR
 
     def ensure(self, root: Path, *sub: str) -> None:
         """Before a write into ``root``'s local folder (``sub``: folders below it); a link
