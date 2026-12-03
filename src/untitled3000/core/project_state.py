@@ -1,0 +1,390 @@
+r"""Per-project local state in the project folder: ``<project>/.untitled/local/``.
+
+What lives there (ARCHITECTURE §7, docs/dev/sessions.md)::
+
+    .untitled/local/.gitignore                 "*": the folder ignores itself (never committed)
+    .untitled/local/session.json               the project's session (layout, tabs, carets ...)
+    .untitled/local/plugin-storage/<p>.json    plugins' per-project storage (trusted folders)
+    .untitled/local/history/                   reserved (local history, later)
+
+Hot-exit buffers (``<data>/sessions/<key>/buffers/``), the no-project session, the global
+default layout and the trusted-folders list stay in the user data folder.
+
+**Where** (:class:`LocalState`): a project folder hosts its state when it is *eligible* —
+a local path (:func:`~untitled3000.core.paths.classify_path`: not a share, not WSL, not a
+mapped network drive; the layout keeper saves often) and not a broad folder (a drive root,
+the home folder) — and no write into it failed in this process. Otherwise the user data
+folder is used exactly as before (:meth:`LocalState.failed` logs the fallback once).
+
+**Self-ignoring folder** (:func:`ensure_local_dir`): before every write the editor makes
+sure ``.untitled/local/.gitignore`` exists (``*`` ignores everything in the folder, the
+``.gitignore`` too), so git never shows the folder and the project's own ``.gitignore`` is
+never touched. The editor's ignore rules hide it from the file tree, the index, Find in
+Files and file watching (``core/ignore.py``: :data:`LOCAL_REL`).
+
+**Signed sessions** (:class:`StateSigner`): a session the editor writes into a project
+carries an HMAC of its content made with a random key kept in the user data folder
+(``project-state.key``). A session that does not verify (a file someone committed into a
+repository, a project copied from another computer) is *foreign*: in a folder that is not
+trusted it is restored only as views (:func:`sanitize_foreign`).
+
+Pure logic plus small blocking helpers (call those off the GUI thread); wx-free.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from untitled3000.core.jsonstore import atomic_write_text
+from untitled3000.core.paths import (
+    PathClass,
+    classify_path,
+    is_broad_folder,
+    is_inside,
+    normalize_path,
+    path_key,
+    rel_under,
+    safe_parts,
+)
+from untitled3000.core.project import CONFIG_DIR
+
+if TYPE_CHECKING:
+    from untitled3000.core.session import Session, ViewState
+
+log = logging.getLogger(__name__)
+
+LOCAL_DIR = "local"
+#: the local state folder relative to the project root (``/`` separators)
+LOCAL_REL = f"{CONFIG_DIR}/{LOCAL_DIR}"
+GITIGNORE = ".gitignore"
+GITIGNORE_TEXT = "# Untitled 3000: local editor state, never committed\n*\n"
+SESSION_FILE = "session.json"
+PLUGIN_STORAGE_DIR = "plugin-storage"
+HISTORY_DIR = "history"  # reserved for local history (not used yet)
+KEY_FILE = "project-state.key"
+SIGNATURE_KEY = "signature"
+BUFFERS_KEY = "buffers_key"
+_SIG_PREFIX = "hmac-sha256:"
+_KEY_HEX = re.compile(r"^[0-9a-f]{64}$")
+#: session keys (``core.session.session_key``): a slug and a hash, or the scratch key
+_SESSION_KEY = re.compile(r"^(?:[a-z0-9-]{1,32}-[0-9a-f]{10}|__scratch__)$")
+
+
+# --- locations --------------------------------------------------------------------------------
+
+
+def local_dir(root: str | os.PathLike[str]) -> Path:
+    """``<root>/.untitled/local`` (no file system access)."""
+    return normalize_path(root) / CONFIG_DIR / LOCAL_DIR
+
+
+def is_local_state_path(path: str | os.PathLike[str], root: str | os.PathLike[str]) -> bool:
+    """``path`` is the local state folder of project ``root`` or lies inside it (lexical)."""
+    return is_inside(path, local_dir(root))
+
+
+def is_local_state_rel(rel: str) -> bool:
+    """``rel`` (relative to a project root, ``/`` separators) is :data:`LOCAL_REL` or below
+    it. Case-sensitive, like the other ignore rules."""
+    rel = rel.strip("/")
+    return rel == LOCAL_REL or rel.startswith(LOCAL_REL + "/")
+
+
+def eligible(
+    root: str | os.PathLike[str] | None,
+    *,
+    path_class: Callable[[str | os.PathLike[str]], PathClass] = classify_path,
+    home: str | os.PathLike[str] | None = None,
+) -> bool:
+    """May ``root`` hold its own local state? A local folder that is not a broad one (drive
+    root, the home folder or above it). No file system access (``classify_path`` asks the
+    drive type only), safe on the GUI thread."""
+    if root is None:
+        return False
+    try:
+        return path_class(root) == "local" and not is_broad_folder(root, home)
+    except OSError, ValueError:
+        return False
+
+
+def ensure_local_dir(root: str | os.PathLike[str]) -> Path:
+    """Create ``.untitled/local/`` with its self-ignoring ``.gitignore`` when missing (an
+    existing ``.gitignore`` is left as it is). Blocking; raises ``OSError``."""
+    d = local_dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    gi = d / GITIGNORE
+    try:
+        with open(gi, "rb"):
+            pass
+    except FileNotFoundError:
+        atomic_write_text(gi, GITIGNORE_TEXT, fsync=False)
+    return d
+
+
+# --- signing ------------------------------------------------------------------------------------
+
+
+def canonical(doc: dict[str, Any]) -> bytes:
+    """The bytes a signature covers: ``doc`` without its signature, keys sorted, compact."""
+    body = {k: v for k, v in doc.items() if k != SIGNATURE_KEY}
+    text = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return text.encode("utf-8", "surrogatepass")
+
+
+class StateSigner:
+    """HMAC-SHA256 of session documents with a random key in ``key_file`` (created on the first
+    signature; ``0o600``). Without a usable key nothing is signed and nothing verifies — the
+    sessions then restore like foreign ones in untrusted folders, never fail. Thread-safe."""
+
+    def __init__(self, key_file: Path) -> None:
+        self.key_file = key_file
+        self._key: bytes | None = None
+        self._lock = threading.Lock()
+
+    def _load(self, create: bool) -> bytes | None:
+        with self._lock:
+            if self._key is not None:
+                return self._key
+            key = self._read()
+            if key is None and create:
+                key = self._create()
+            self._key = key
+            return key
+
+    def _read(self) -> bytes | None:
+        try:
+            text = self.key_file.read_text(encoding="ascii").strip()
+        except OSError, UnicodeDecodeError:
+            return None
+        return bytes.fromhex(text) if _KEY_HEX.match(text) else None
+
+    def _create(self) -> bytes | None:
+        """A new key, written exclusively: when another editor process creates one at the
+        same moment, its key is used (a half-written one gives None — retried next time)."""
+        key = secrets.token_bytes(32)
+        try:
+            self.key_file.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            return self._read()
+        except OSError as e:
+            log.warning(
+                "cannot create %s: %s (sessions in projects stay unsigned)", self.key_file, e
+            )
+            return None
+        try:
+            with os.fdopen(fd, "w", encoding="ascii") as f:
+                f.write(key.hex() + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError as e:
+            log.warning("cannot write %s: %s", self.key_file, e)
+            with contextlib.suppress(OSError):
+                self.key_file.unlink()
+            return None
+        return key
+
+    def sign(self, doc: dict[str, Any]) -> str | None:
+        key = self._load(create=True)
+        if key is None:
+            return None
+        return _SIG_PREFIX + hmac.new(key, canonical(doc), hashlib.sha256).hexdigest()
+
+    def verify(self, doc: dict[str, Any]) -> bool:
+        sig = doc.get(SIGNATURE_KEY)
+        if not isinstance(sig, str) or not sig.startswith(_SIG_PREFIX):
+            return False
+        key = self._load(create=False)
+        if key is None:
+            return False
+        want = _SIG_PREFIX + hmac.new(key, canonical(doc), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(sig, want)
+
+
+# --- where a project's state goes ---------------------------------------------------------------
+
+
+class LocalState:
+    """Decides where a project's session and plugin storage live (see the module docs).
+
+    ``is_trusted(root)``: the trusted-folders check (``app.trust.is_trusted``); plugin
+    storage moves into a project only when it is trusted, and a foreign session is
+    sanitised only when it is not. Thread-safe; nothing here touches the file system except
+    :meth:`ensure` (blocking)."""
+
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        is_trusted: Callable[[Path], bool] = lambda _root: False,
+        path_class: Callable[[str | os.PathLike[str]], PathClass] = classify_path,
+        signer: StateSigner | None = None,
+    ) -> None:
+        self.signer = signer if signer is not None else StateSigner(data_dir / KEY_FILE)
+        self._is_trusted = is_trusted
+        self._path_class = path_class
+        self._failed: dict[str, str] = {}  # path key of a root -> why its folder failed
+        self._lock = threading.Lock()
+
+    def usable(self, root: Path | None) -> bool:
+        """``root`` hosts its own state now (eligible, and no write into it failed)."""
+        if root is None or not eligible(root, path_class=self._path_class):
+            return False
+        with self._lock:
+            return path_key(root) not in self._failed
+
+    def is_trusted(self, root: Path) -> bool:
+        try:
+            return bool(self._is_trusted(root))
+        except Exception:  # a broken check must not break loading
+            log.exception("trust check failed for %s", root)
+            return False
+
+    def session_file(self, root: Path | None) -> Path | None:
+        """``.untitled/local/session.json`` of ``root``; None: the user data folder."""
+        return local_dir(root) / SESSION_FILE if root is not None and self.usable(root) else None
+
+    def storage_file(self, root: Path, plugin: str) -> Path | None:
+        """``.untitled/local/plugin-storage/<plugin>.json`` of a *trusted* ``root``; None: the
+        user data folder (an untrusted folder's copy may come from a stranger)."""
+        if not self.usable(root) or not self.is_trusted(root):
+            return None
+        return local_dir(root) / PLUGIN_STORAGE_DIR / f"{plugin}.json"
+
+    def ensure(self, root: Path) -> None:
+        """Before a write into ``root``'s local folder (blocking; ``OSError``)."""
+        ensure_local_dir(root)
+
+    def failed(self, root: Path, error: BaseException) -> None:
+        """A write into ``root``'s folder failed: its state goes to the user data folder for
+        the rest of this run (said once in the log, not in a dialog)."""
+        key = path_key(root)
+        with self._lock:
+            if key in self._failed:
+                return
+            self._failed[key] = str(error)
+        log.warning(
+            "cannot write the local state of %s (%s); using the user data folder instead",
+            root,
+            error,
+        )
+
+
+# --- choosing, moving and sanitising sessions --------------------------------------------------
+
+
+def saved_at(doc: dict[str, Any] | None) -> float:
+    v = doc.get("saved_at") if doc is not None else None
+    return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else 0.0
+
+
+def choose(project_doc: dict[str, Any] | None, data_doc: dict[str, Any] | None) -> str | None:
+    """Which copy of a session to read: ``"project"``, ``"data"`` or None (neither). When
+    both exist the newer one (``saved_at``) wins, the project's on a tie: the data copy is
+    newer only after a fallback write (the project folder was read-only) or when an older
+    editor saved the project meanwhile."""
+    if project_doc is None:
+        return "data" if data_doc is not None else None
+    if data_doc is None:
+        return "project"
+    return "data" if saved_at(data_doc) > saved_at(project_doc) else "project"
+
+
+def buffers_key(doc: dict[str, Any]) -> str | None:
+    """The session key whose ``buffers/`` the document's hot-exit buffers were written to
+    (validated: it names a folder under ``sessions/``, never a path)."""
+    v = doc.get(BUFFERS_KEY)
+    return v if isinstance(v, str) and _SESSION_KEY.match(v) else None
+
+
+def _all_views(session: Session) -> tuple[list[ViewState], list[Any]]:
+    from untitled3000.core import window_session
+
+    windows = window_session.parse_windows(session.misc)
+    return [*session.views(), *(v for w in windows for v in w.views())], windows
+
+
+def rebase(session: Session, old_root: str | os.PathLike[str], new_root: Path) -> int:
+    """The project moved (renamed, copied) from ``old_root`` to ``new_root``: tab paths below
+    the old root point below the new one (main window and floating windows). Returns how
+    many paths changed. Lexical, no file system access."""
+    from untitled3000.core import window_session
+
+    if path_key(old_root) == path_key(new_root):
+        return 0
+    windows = window_session.parse_windows(session.misc)
+    n = 0
+    for v in [*session.views(), *(v for w in windows for v in w.views())]:
+        if v.path is None:
+            continue
+        rel = rel_under(str(v.path), str(old_root))
+        if rel is None:
+            continue
+        parts = safe_parts(rel)
+        if parts is None:
+            continue
+        v.path = new_root.joinpath(*parts)
+        n += 1
+    if n:
+        window_session.store_windows(session, windows)
+    return n
+
+
+#: ``misc`` keys a foreign session keeps in an untrusted folder: views only
+FOREIGN_MISC_KEEP = frozenset({"tab_layout", "windows", "active_window"})
+
+
+def sanitize_foreign(session: Session, root: Path) -> list[str]:
+    """A session that was not written by this editor installation (unsigned / not verified)
+    in a folder that is not trusted: keep what only restores views, drop the rest. In place;
+    returns what was dropped (for the log).
+
+    Kept: the tabs of files inside the project and untitled tabs (their text comes only from
+    the user's own hot-exit store), carets / scroll / folds / syntax, tab groups and their
+    layout, floating editor windows (geometry clamped to the screens as always), the
+    sidebar's visibility, width and expanded folders (relative ones only).
+    Dropped: the pane layout (the user's global default is used: a shown pane can start a
+    program, e.g. the terminal's ``terminal.start_on_show``), debug state (breakpoints with
+    conditions, watches, the last launch configuration), plugins' web pane / tree view
+    states, every tab's plugin state and preview state, tabs of files outside the project
+    (a UNC path would connect to a server with the user's credentials; a tab with unsaved
+    text becomes an untitled ``recovered-<id>`` tab instead: text is never dropped), and
+    every ``misc`` key this version does not know."""
+    from untitled3000.core import window_session
+
+    dropped: list[str] = [k for k in session.misc if k not in FOREIGN_MISC_KEEP]
+    for k in dropped:
+        del session.misc[k]
+    windows = window_session.parse_windows(session.misc)
+    outside = 0
+    for group in [*session.groups, *(g for w in windows for g in w.groups)]:
+        kept: list[ViewState] = []
+        for v in group.tabs:
+            v.plugin_state = {}
+            v.preview = None
+            if v.path is not None and not is_inside(v.path, root):
+                outside += 1
+                if v.buffer_id is None:
+                    continue
+                window_session._as_recovered(v)  # pyright: ignore[reportPrivateUsage]
+            kept.append(v)
+        group.tabs = kept
+        group.active = min(group.active, max(len(kept) - 1, 0))
+    window_session.store_windows(session, windows)
+    if outside:
+        dropped.append(f"{outside} tab(s) outside the project")
+    session.sidebar.expanded = [
+        e for e in session.sidebar.expanded if (p := safe_parts(e)) is not None and p
+    ]
+    return dropped
