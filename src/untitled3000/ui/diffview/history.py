@@ -79,7 +79,7 @@ class HistoryVersion:
         if info and info.get("encoding"):
             old = history_ui.decode_version(data, info)
         else:  # a snapshot without encoding info: detect like the editor does
-            old = decode_bytes(data, fallback)[0].lstrip("﻿")
+            old = decode_bytes(data, fallback)[0].lstrip("\ufeff")
         new = self.buffer_text
         if new is None:
             disk = await _read(self.file)

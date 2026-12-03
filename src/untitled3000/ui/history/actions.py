@@ -59,7 +59,7 @@ def _text_of(entry_bytes: bytes, entry: Entry, fallback: str) -> str:
     info = entry.encoding_info
     if info and info.get("encoding"):
         return history_ui.decode_version(entry_bytes, info)
-    return decode_bytes(entry_bytes, fallback)[0].lstrip("﻿")
+    return decode_bytes(entry_bytes, fallback)[0].lstrip("\ufeff")
 
 
 # -- the version list -------------------------------------------------------------------------

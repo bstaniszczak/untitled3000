@@ -60,7 +60,7 @@ def decode_version(data: bytes, info: Mapping[str, Any] | None) -> str:
     if enc == "utf-8" and data.startswith(codecs.BOM_UTF8):
         data = data[len(codecs.BOM_UTF8) :]
     text = data.decode(enc, "replace")
-    return text[1:] if text.startswith("﻿") else text
+    return text[1:] if text.startswith("\ufeff") else text
 
 
 def text_for_buffer(version_text: str, buffer_text: str) -> str:
