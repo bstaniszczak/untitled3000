@@ -11,6 +11,7 @@ from typing import Any
 import wx
 import wx.stc as stc
 
+from untitled3000.core import sticky_scroll as sticky_core
 from untitled3000.core.buffer import Buffer
 from untitled3000.core.document import DocumentOwner
 from untitled3000.core.selection import SelectionState
@@ -21,6 +22,7 @@ from untitled3000.core.textpos import Pos, to_offset
 from untitled3000.core.theme import Theme
 from untitled3000.core.undo_journal import JournalSnapshot, Op, UndoJournal, utf8_len
 from untitled3000.ui.editor import styling
+from untitled3000.ui.editor.sticky import StickyScroll
 from untitled3000.ui.fonts import mono_face
 
 _EOL_MODES = {"\r\n": stc.STC_EOL_CRLF, "\n": stc.STC_EOL_LF, "\r": stc.STC_EOL_CR}
@@ -147,6 +149,9 @@ class EditorView(stc.StyledTextCtrl):
         self.debug_doc: Any = None  # ui.debug.bridge._ViewHook (breakpoint margin, edits)
         self.page: Any = None  # the EditorPage holding this view (its parent may be a splitter)
         self.SetDropTarget(_EditorDropTarget(self))
+        # sticky scroll (ui/editor/sticky.py): None while the setting is off or the file large
+        self._sticky: StickyScroll | None = None
+        self._sticky_on = False
 
         self.SetModEventMask(stc.STC_MOD_INSERTTEXT | stc.STC_MOD_DELETETEXT)
         self.UsePopUp(stc.STC_POPUP_TEXT)  # until a frame installs on_context_menu
@@ -201,7 +206,11 @@ class EditorView(stc.StyledTextCtrl):
         self.Bind(stc.EVT_STC_CHARADDED, self._on_char_added)
         self.Bind(wx.EVT_CHAR, self._on_char)
         self.Bind(stc.EVT_STC_MARGINCLICK, self._on_margin_click)
-        self.Bind(stc.EVT_STC_ZOOM, lambda e: self._update_number_margin())
+        self.Bind(stc.EVT_STC_ZOOM, self._on_zoom)
+        self.Bind(wx.EVT_SIZE, self._on_size)
+        self.Bind(wx.EVT_MOVE, self._on_move)
+        self.Bind(wx.EVT_SHOW, self._on_show)
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
         self.Bind(wx.EVT_SET_FOCUS, self._on_set_focus)
         self.Bind(wx.EVT_KILL_FOCUS, self._on_kill_focus)
 
@@ -292,6 +301,7 @@ class EditorView(stc.StyledTextCtrl):
         self._show_numbers = bool(get("editor.line_numbers", True))
         self._update_number_margin()
         self.SetEOLMode(_EOL_MODES[self.buffer.fmt.eol])
+        self._sync_sticky()
         mb = float(get("session.undo_history_mb", 4) or 0)
         was_enabled = self.journal.enabled
         self.journal.limit_bytes = max(0, int(mb * 1024 * 1024))
@@ -369,6 +379,51 @@ class EditorView(stc.StyledTextCtrl):
             defer(self._settings, self._theme)
         else:
             self._reconfigure()
+
+    # -- sticky scroll (ui/editor/sticky.py) ------------------------------------------------
+    def _sync_sticky(self) -> None:
+        """Create / drop the sticky scroll state after a settings, theme, zoom or syntax change."""
+        on = bool(self.setting("editor.sticky_scroll", sticky_core.DEFAULT_ENABLED))
+        if not on or self.is_large():
+            if self._sticky is not None:
+                self._sticky.dispose()
+                self._sticky = None
+            self._sticky_on = False
+            return
+        if self._sticky is None:
+            self._sticky = StickyScroll(self)
+        self._sticky_on = True
+        self._sticky.configure(
+            sticky_core.clamp_max_lines(self.setting("editor.sticky_scroll_max_lines", 5))
+        )
+
+    def _on_zoom(self, evt: stc.StyledTextEvent) -> None:
+        self._update_number_margin()
+        if self._sticky is not None:
+            self._sticky.configure(self._sticky.max_lines)
+
+    def _on_size(self, evt: wx.SizeEvent) -> None:
+        evt.Skip()
+        if self._sticky is not None:
+            self._sticky.relayout()
+            self._sticky.refresh()
+
+    def _on_move(self, evt: wx.MoveEvent) -> None:
+        evt.Skip()
+        if self._sticky is not None:
+            self._sticky.relayout()
+
+    def _on_show(self, evt: wx.ShowEvent) -> None:
+        evt.Skip()
+        if self._sticky is not None and evt.GetEventObject() is self:
+            self._sticky.on_view_shown(evt.IsShown())
+
+    def _on_destroy(self, evt: wx.WindowDestroyEvent) -> None:
+        evt.Skip()
+        if evt.GetEventObject() is self and self._sticky is not None:
+            self._sticky.dispose()
+            self._sticky = None
+            self._sticky_on = False
 
     def _update_number_margin(self) -> None:
         if not getattr(self, "_show_numbers", True):
@@ -688,6 +743,8 @@ class EditorView(stc.StyledTextCtrl):
                 self.on_caret_moved(self)
         if updated & (stc.STC_UPDATE_V_SCROLL | stc.STC_UPDATE_CONTENT) and self.on_scrolled:
             self.on_scrolled(self)
+        if self._sticky_on and self._sticky is not None:
+            self._sticky.on_update_ui(updated)
         evt.Skip()
 
     def _match_braces(self) -> None:

@@ -494,6 +494,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `view.toggle_preview_panel` | View: Toggle Preview Panel | `Ctrl+K, Ctrl+Alt+V` |  | text | Collapse / expand the preview panel of a preview shown next to the editor all the time (a plugin's choice); in other tabs the same as *Toggle Preview*. |
 | `view.toggle_problems` | View: Toggle Problems Pane | `Ctrl+K, Ctrl+E` |  | window | Show/hide the Problems pane: errors and warnings from the language servers for the whole project. Enter / double-click opens a problem; the buttons filter by severity. |
 | `view.toggle_sidebar` | View: Toggle Files Pane | `Ctrl+K, Ctrl+B` |  | window | Show/hide the Files pane (file tree). Drag its title to dock it elsewhere or float it. |
+| `view.toggle_sticky_scroll` | View: Toggle Sticky Scroll |  |  | window | Turn sticky scroll (the header lines of the scopes around the top line, pinned at the top of the editor) on or off. Changes ``editor.sticky_scroll`` in the user settings, so it applies to every tab; a syntax-specific value in the settings still wins for that syntax. |
 | `view.toggle_whitespace` | View: Toggle Whitespace |  |  | text | Show/hide whitespace characters in this tab. |
 | `view.toggle_word_wrap` | View: Toggle Word Wrap |  |  | text | Toggle word wrap in this tab. |
 | `view.unsplit_all` | View: Single Group | `Alt+Shift+1` |  | window | Merge all tab groups back into one. |

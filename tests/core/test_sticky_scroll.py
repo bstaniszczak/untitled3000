@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from untitled3000.core import sticky_scroll as ss
 
@@ -30,8 +30,8 @@ class B:
 class Folds:
     """Fold structure of an indented text (a stand-in for Scintilla's fold levels)."""
 
-    def __init__(self, lines: list[str], hidden: set[int] | None = None) -> None:
-        self.lines = lines
+    def __init__(self, lines: Sequence[str], hidden: set[int] | None = None) -> None:
+        self.lines = list(lines)
         self.hidden = hidden or set()  # lines folded away (not shown)
 
     def indent(self, line: int) -> int:
