@@ -16,6 +16,12 @@ minor versions may still change settings, commands and the plugin API.
   to pick. New command `micropython.select_board` (*MicroPython: Select Board…*) and setting
   `micropython.board`.
 
+- **MicroPython: Pinout pane.** New command `micropython.toggle_pinout` (*MicroPython: Toggle
+  Pinout Pane*, in the MicroPython menu): the GPIO table of the board of the active file with
+  capabilities (ADC, touch, DAC ...), pin notes (flash, strapping, UART0, USB, PSRAM ...) and
+  the pins the file uses (click one to jump to it), filters (*used*, *free & safe*, ADC /
+  touch / DAC / PWM-safe) and a board picker.
+
 ### Changed
 - The MicroPython fake board server (for trying the editor without hardware) is now a
   development tool run from a source checkout: `uv run python tools/fake_mpy_board.py --port

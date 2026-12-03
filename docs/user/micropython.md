@@ -208,6 +208,32 @@ choice is saved as `micropython.board` in the project's `.untitled/project.json`
 project is open, else in your user settings; **Detect from device / default** clears it. A
 comment in a file still wins over the setting.
 
+## Pinout pane
+
+**MicroPython: Toggle Pinout Pane** (also in the *MicroPython* menu) shows a dockable pane
+with the GPIO table of the board of the active file, one row per GPIO:
+
+- **Capabilities**: ADC channel (`ADC1_CH4`), touch (`T0`), DAC, RTC, input-only, no internal
+  pull. Only what the board data says.
+- **Notes** as coloured badges by kind (`flash`, `strap`, `uart0`, `usb`, `psram`, `wifi` ...;
+  red = does not work, yellow = works under conditions, blue = good to know); the note text
+  is under the row and in the tooltip. Board names of a pin (`LED`) sit next to its GPIO.
+- **Uses in the active file**: chips such as `i2c.scl :12` (role and line). Click one (or
+  Tab to it and press Enter) and the editor jumps there, selects the pin and gets the
+  focus. Rows with an error or warning in the file have a coloured left edge and list the
+  problem.
+- **Filters**: the text box (a GPIO number, `adc`, `touch`, `flash` ... all words must
+  match; Esc clears it), *used in this file*, *free & safe* (no error / warning note and not
+  used) and chips for the capabilities the board has (ADC, touch, DAC, PWM-safe = an output
+  pin without an error note).
+
+The header shows the board, where it came from (see *Which board?*) and a picker: the same
+choice as **MicroPython: Select Board…** (it writes `micropython.board`; *Detect from device
+/ default* clears it). The table follows what you do: another tab, edits (after a short
+pause), the picker, a connected board. When the active tab is not a Python file the table
+shows the board from the setting or the connected board, without uses. The pane costs
+nothing while it is hidden. It needs the web view runtime like the other web panes.
+
 ## Settings
 
 All under `"micropython"` (reference: [settings](reference/settings.md)); a project can
