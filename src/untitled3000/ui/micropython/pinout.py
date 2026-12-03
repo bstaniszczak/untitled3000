@@ -10,10 +10,11 @@ window:
   ``micropython.board`` setting, the connected board); a change re-resolves the board and
   asks the analysis source for a new analysis. Hidden: no timer, no analysis, no page update.
 * **The analysis comes from an** :class:`AnalysisSource` - two methods, ``analysis_for(view)``
-  and ``on_analysis_changed(cb)``. :class:`LocalAnalysisSource` is the pane's own
-  implementation (debounced, ``analyze_pins`` on a worker thread, latest wins); the shared
-  pin-diagnostics controller exposes the same two methods and can replace it (see
-  ``PinoutPane.__init__``).
+  and ``on_analysis_changed(cb)``. Normally it is the shared pin-diagnostics controller
+  (``frame.micropython.pins``: a file is analysed once for the squiggles and the pane). With
+  ``micropython.pin_checks`` off that controller produces nothing, so the pane falls back to
+  its own :class:`LocalAnalysisSource` (debounced, ``analyze_pins`` on a worker thread, latest
+  wins) - the pane works whatever the setting.
 * Page messages are validated (``mpy_pinout.parse_command``) and handled after the web view's
   callback returns: ``jump`` selects the use in the editor, ``board`` writes the setting.
 """
@@ -58,9 +59,10 @@ class AnalysisSource(Protocol):
         ...
 
     def on_analysis_changed(
-        self, callback: Callable[[EditorView, PinAnalysis], None]
+        self, callback: Callable[[EditorView, PinAnalysis | None], None]
     ) -> Disposable:
-        """``callback(view, analysis)`` (GUI thread) whenever a new analysis is ready."""
+        """``callback(view, analysis)`` (GUI thread) whenever a new analysis is ready
+        (``None``: the view's analysis was dropped)."""
         ...
 
 
@@ -73,7 +75,7 @@ class LocalAnalysisSource:
     def __init__(self, frame: MainFrame) -> None:
         self.frame = frame
         self._cache: dict[int, PinAnalysis] = {}
-        self._listeners: list[Callable[[EditorView, PinAnalysis], None]] = []
+        self._listeners: list[Callable[[EditorView, PinAnalysis | None], None]] = []
         self._timer: Cancellable | None = None
         self._gen = 0
         self.runs = 0  # analyses started (tests)
@@ -82,7 +84,7 @@ class LocalAnalysisSource:
         return self._cache.get(id(view))
 
     def on_analysis_changed(
-        self, callback: Callable[[EditorView, PinAnalysis], None]
+        self, callback: Callable[[EditorView, PinAnalysis | None], None]
     ) -> Disposable:
         self._listeners.append(callback)
 
@@ -158,11 +160,7 @@ class PinoutPane(wx.Panel):
 
         self.frame = frame
         self.app = frame.app
-        self.local = LocalAnalysisSource(frame)
-        # SEAM: the analysis source. When the shared pin-diagnostics controller exists, make
-        # this one line `self.source: AnalysisSource = <that controller>` - the pane calls
-        # `request` only on a source that has it (the shared controller analyses by itself).
-        self.source: AnalysisSource = self.local
+        self.local = LocalAnalysisSource(frame)  # the fallback while pin_checks is off
         self.page = WebPage(
             self,
             root=package_data_dir() / "webview" / "pinout",
@@ -191,6 +189,15 @@ class PinoutPane(wx.Panel):
     def bridge(self) -> DeviceBridge:
         return self.frame.micropython
 
+    @property
+    def source(self) -> AnalysisSource:
+        """The shared pin-checks controller while it is on, else the pane's own analysis.
+        Resolved on every use: the pane is created before the bridge and its controller."""
+        pins = self.bridge.pins
+        if pins is not None and pins.enabled():
+            return pins
+        return self.local
+
     # -- showing / hiding -------------------------------------------------------------------
     def layout_changed(self) -> None:
         """After every layout change (``ext.on_layout_change``): start when shown, stop when
@@ -209,8 +216,12 @@ class PinoutPane(wx.Panel):
         self.page.ensure_built()
         self._subs = [
             self.app.bus.on(ActiveViewChanged, self._on_view, owner="window"),
-            self.source.on_analysis_changed(self._on_analysis),
+            self.local.on_analysis_changed(self._on_analysis),
         ]
+        pins = self.bridge.pins
+        if pins is not None:
+            # always subscribed: it also tells when a drop (checks switched off) empties a view
+            self._subs.append(pins.on_analysis_changed(self._on_analysis))
         self._stamp = None
         self.refresh()
         self._arm()
@@ -249,7 +260,7 @@ class PinoutPane(wx.Panel):
         if self.active and self:
             self.refresh()
 
-    def _on_analysis(self, view: EditorView, _analysis: PinAnalysis) -> None:
+    def _on_analysis(self, view: EditorView, _analysis: PinAnalysis | None) -> None:
         if self.active and self and view is self.frame.active_view():
             self._push()
 
@@ -265,7 +276,7 @@ class PinoutPane(wx.Panel):
         b = self.bridge
         machine = b.info.machine if b.connected and b.info is not None else ""
         counter = view.change_counter if view is not None else 0
-        return (id(view), counter, b.board_setting(), machine)
+        return (id(view), counter, b.board_setting(), machine, self.source is self.local)
 
     def _resolution(self, view: EditorView | None) -> Resolution:
         from untitled3000.core.mpy_board_resolve import resolve_board
@@ -284,10 +295,8 @@ class PinoutPane(wx.Panel):
         self._stamp = self._current_stamp()
         view = self._python_view()
         res = self._resolution(view)
-        if view is not None:
-            request = getattr(self.source, "request", None)
-            if request is not None:  # the shared controller analyses by itself
-                request(view, res.board)
+        if view is not None and self.source is self.local:  # the shared one analyses by itself
+            self.local.request(view, res.board)
         self._push(view, res)
 
     def _push(self, view: Any = False, res: Resolution | None = None) -> None:

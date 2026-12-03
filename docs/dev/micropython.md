@@ -504,7 +504,8 @@ bundled.
 --baud B erase-flash` / `write-flash 0x<firmware_offset> <file>` (v5 spelling; `erase_flash` /
 `write_flash` are deprecated aliases). Output is run with `PYTHONUNBUFFERED`, `PYTHONUTF8`,
 `NO_COLOR`; piped (no TTY) v5 prints one "Writing at 0x... NN%" line per update, v4 and TTY
-runs redraw with `` - `EsptoolProgress` accepts both (`(NN %)` and `NN.N%`). When bumping the
+runs redraw with `
+` - `EsptoolProgress` accepts both (`(NN %)` and `NN.N%`). When bumping the
 pin, re-check: the command names, the output strings the parser and `classify_failure` match,
 and that `tests/fake_esptool.py` still looks like the real thing.
 
@@ -514,7 +515,8 @@ drive vanished) is success; an error before it is a failure; cancelling removes 
 file (the board stays in BOOTSEL - copy again). The target must contain `INFO_UF2.TXT`.
 
 **Tests.** `tests/core/test_mpy_flash.py` (pure), `tests/services/micropython/test_mpy_flash_service.py`
-with `tests/fake_uv.py` (the environment), `tests/fake_esptool.py` (output with `` progress,
+with `tests/fake_uv.py` (the environment), `tests/fake_esptool.py` (output with `
+` progress,
 failures, slow modes for cancelling) and a temp folder as the BOOTSEL drive. Nothing touches a
 serial port, the network or a real uv; `U3K_TEST_REAL_UV=1` adds one test that builds the real
 environment (downloads esptool from PyPI into a temp uv cache).
@@ -557,14 +559,19 @@ sends the model. `ActiveViewChanged` refreshes at once. Analysis results arrive 
 `on_analysis_changed`; an analysis made for another board than the resolved one is not
 shown until the new one arrives.
 
-**The analysis-source seam.** The pane codes against `AnalysisSource` (a Protocol:
+**The analysis source.** The pane codes against `AnalysisSource` (a Protocol:
 `analysis_for(view) -> PinAnalysis | None`, `on_analysis_changed(cb) -> Disposable`, `cb(view,
-analysis)`). Until the shared pin-diagnostics controller exists it uses
-`LocalAnalysisSource` (`PinoutPane.__init__`: `self.source = self.local`): `request(view,
+analysis | None)`). `PinoutPane.source` is resolved on every use (the pane is created before
+the bridge and `PinChecks`): the shared controller `frame.micropython.pins` while
+`micropython.pin_checks` is on - a file is analysed once for the squiggles and the pane, the
+pane never asks for a run - else the pane's own `LocalAnalysisSource` (`request(view,
 board_id)` debounces 0.4 s, snapshots the text on the GUI thread, runs `analyze_pins` on a
-worker (`AsyncRuntime`, `asyncio.to_thread`), result back via the dispatcher, latest request
-wins, the last analysis of up to 8 views is kept. Swapping in the shared controller is that
-one assignment; the pane calls `request` only on a source that has it.
+worker via `AsyncRuntime`, latest wins, the last analysis of up to 8 views is kept), because
+with the setting off the controller produces nothing. The source being the local one is part
+of the pane's refresh stamp, so toggling the setting re-fills the pane. The pane subscribes to
+both sources while shown; an analysis whose `board_id` differs from the board the pane resolved
+(`bridge.board_for`) is not shown until the matching one arrives (the controller reports it via
+`on_analysis_changed`); `None` (analysis dropped) empties the use marks.
 
 Tests: `tests/core/test_mpy_pinout.py`, `tests/core/test_pinout_js.py`, GUI
 `tests/ui/test_micropython_pinout_ui.py` (model for an ESP32 file, jump, picker, hidden = no
