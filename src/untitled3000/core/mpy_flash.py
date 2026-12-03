@@ -148,10 +148,8 @@ def check_uf2(data: bytes, board: Board) -> FirmwareCheck:
         (end,) = struct.unpack_from("<I", data, off + UF2_BLOCK - 4)
         if start0 != UF2_MAGIC_START0 or start1 != UF2_MAGIC_START1 or end != UF2_MAGIC_END:
             return FirmwareCheck((f"Not a valid UF2 file: block {index} has wrong magic numbers.",))
-    if not data:
-        return FirmwareCheck(("The firmware file is empty.",))
     families = uf2_families(data) - {0}
-    accepted = _CHIP_FAMILIES.get(board.chip, ())
+    accepted = set(_CHIP_FAMILIES.get(board.chip, ()))
     if not families:
         return FirmwareCheck(
             warnings=(
@@ -159,11 +157,15 @@ def check_uf2(data: bytes, board: Board) -> FirmwareCheck:
                 f"{board.chip}.",
             )
         )
-    if accepted and not families & set(accepted):
-        names = ", ".join(sorted(UF2_FAMILIES.get(f, f"0x{f:08X}") for f in families))
-        return FirmwareCheck(
-            (f"This UF2 file is for {names}, not for {board.chip} ({board.name}).",)
-        )
+    # every family-flagged block must be for this board; mixed families are never right
+    foreign = families - accepted if accepted else (families if len(families) > 1 else set())
+    if foreign:
+        names = ", ".join(sorted(UF2_FAMILIES.get(f, f"0x{f:08X}") for f in foreign))
+        if len(families) > 1:
+            message = f"This UF2 file mixes chip families ({names} do not fit {board.chip})."
+        else:
+            message = f"This UF2 file is for {names}, not for {board.chip} ({board.name})."
+        return FirmwareCheck((message,))
     return FirmwareCheck()
 
 
@@ -215,14 +217,23 @@ _PERCENT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
 _WRITING = re.compile(r"Writing at 0x[0-9a-fA-F]+")
 
 
+class _Stream:
+    """The line assembler of one output stream (its own decoder and partial line)."""
+
+    def __init__(self) -> None:
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.buf = ""
+
+
 class EsptoolProgress:
     """Feed output chunks (bytes or str, split anywhere) to :meth:`feed`; get the
     :class:`ProgressEvent` s they complete. Unknown lines are only kept for the log
-    (:attr:`tail`). A line is complete at ``\\n`` or ``\\r`` (esptool redraws in place)."""
+    (:attr:`tail`). A line is complete at ``\\n`` or ``\\r`` (esptool redraws in place).
+    Every ``stream`` (stdout, stderr …) has its own partial line, so two streams fed
+    concurrently cannot interleave inside one line."""
 
     def __init__(self, tail_lines: int = 60) -> None:
-        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self._buf = ""
+        self._streams: dict[str, _Stream] = {}
         self._lines: deque[str] = deque(maxlen=tail_lines)
         self._last: tuple[str, int | None] | None = None
         self.connecting_seen = False
@@ -232,27 +243,34 @@ class EsptoolProgress:
         """The last lines (without progress redraws), for a log."""
         return "\n".join(self._lines)
 
-    def feed(self, chunk: bytes | str) -> list[ProgressEvent]:
-        text = self._decoder.decode(chunk) if isinstance(chunk, bytes) else chunk
+    def next_step(self) -> None:
+        """A new esptool run starts (erase, then write): "Connecting" is reported again."""
+        self.connecting_seen = False
+        self._last = None
+
+    def feed(self, chunk: bytes | str, stream: str = "stdout") -> list[ProgressEvent]:
+        st = self._streams.setdefault(stream, _Stream())
+        text = st.decoder.decode(chunk) if isinstance(chunk, bytes) else chunk
         events: list[ProgressEvent] = []
-        self._buf += _ANSI.sub("", text)
-        parts = re.split(r"[\r\n]", self._buf)
-        self._buf = parts.pop()
+        st.buf += _ANSI.sub("", text)
+        parts = re.split(r"[\r\n]", st.buf)
+        st.buf = parts.pop()
         for line in parts:
             if line.strip():
                 self._emit(events, self._line(line.strip()))
         # "Connecting......" has no line end for seconds: report it from the partial line
-        if not self.connecting_seen and self._buf.lstrip().startswith("Connecting"):
+        if not self.connecting_seen and st.buf.lstrip().startswith("Connecting"):
             self._emit(events, ProgressEvent("connecting", None, "Connecting"))
         return events
 
     def finish(self) -> list[ProgressEvent]:
-        """The end of the output: the unfinished last line, if any."""
+        """The end of the output: the unfinished last line of each stream, if any."""
         events: list[ProgressEvent] = []
-        rest = (self._buf + self._decoder.decode(b"", final=True)).strip()
-        self._buf = ""
-        if rest:
-            self._emit(events, self._line(rest))
+        for st in self._streams.values():
+            rest = (st.buf + st.decoder.decode(b"", final=True)).strip()
+            st.buf = ""
+            if rest:
+                self._emit(events, self._line(rest))
         return events
 
     def _emit(self, events: list[ProgressEvent], event: ProgressEvent | None) -> None:

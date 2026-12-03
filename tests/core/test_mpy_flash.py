@@ -141,6 +141,31 @@ def test_uf2_without_family_is_a_warning() -> None:
 
 
 # -- progress parser ----------------------------------------------------------------------------
+def test_uf2_with_mixed_families_is_rejected() -> None:
+    mixed = uf2(2) + uf2(1, family=0xC47E5767)
+    check = f.check_firmware(BOARDS["rp2040"], "x.uf2", len(mixed), mixed)
+    assert not check.ok and "mixes" in check.errors[0]
+    # two RP families (one of them not accepted for the RP2040) are mixed too
+    rp = uf2(2) + uf2(1, family=0xE48BFF59)
+    assert not f.check_firmware(BOARDS["rp2040"], "x.uf2", len(rp), rp).ok
+
+
+def test_progress_streams_do_not_interleave_in_a_line() -> None:
+    p = f.EsptoolProgress()
+    p.feed("Writing at 0x00001000... (1", "stdout")
+    p.feed("Warning: something\n", "stderr")
+    events = p.feed("0 %)\n", "stdout")
+    assert [(e.phase, e.percent) for e in events] == [("writing", 10.0)]
+    assert "Warning: something" in p.tail
+
+
+def test_progress_reports_connecting_again_in_the_next_step() -> None:
+    p = f.EsptoolProgress()
+    assert p.feed("Connecting....") and not p.feed("..")
+    p.next_step()
+    assert [e.phase for e in p.feed("Connecting....")] == ["connecting"]
+
+
 def feed_all(p: f.EsptoolProgress, text: str, size: int = 7) -> list[f.ProgressEvent]:
     out: list[f.ProgressEvent] = []
     data = text.encode()

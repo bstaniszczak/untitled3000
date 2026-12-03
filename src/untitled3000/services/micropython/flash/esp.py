@@ -213,6 +213,7 @@ async def _run_steps(
                 touched = touched or ev.phase in ("erasing", "writing")
                 _report(progress, FlashProgress(ev.phase, ev.percent, ev.text, index, total))
 
+        parser.next_step()
         argv = [*cmd, *step.args]
         log.info("flash: %s", " ".join(argv))
         emit([ProgressEvent("connecting", None, step.label)])
@@ -242,11 +243,15 @@ async def _run_one(
     (cannot start)."""
     async with process.running(argv, env=env) as proc:
 
-        async def pump(stream: asyncio.StreamReader | None) -> None:
+        async def pump(stream: asyncio.StreamReader | None, name: str) -> None:
+            # one parser, one line assembler per stream: no interleaving inside a line
             while stream is not None and (chunk := await stream.read(4096)):
-                emit(parser.feed(chunk))
+                emit(parser.feed(chunk, name))
 
-        pumps = [asyncio.ensure_future(pump(proc.stdout)), asyncio.ensure_future(pump(proc.stderr))]
+        pumps = [
+            asyncio.ensure_future(pump(proc.stdout, "stdout")),
+            asyncio.ensure_future(pump(proc.stderr, "stderr")),
+        ]
         waiting = asyncio.ensure_future(proc.wait())
         cancelling = asyncio.ensure_future(cancel.wait()) if cancel is not None else None
         every = [*pumps, waiting, *([cancelling] if cancelling else [])]
