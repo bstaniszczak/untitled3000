@@ -158,6 +158,9 @@ class DiffTab(wx.Panel):
         if not self.controller.source.live or own is None:
             return
         if normalize_path(own) == normalize_path(path):
+            sync = getattr(self.controller.source, "sync_buffer", None)
+            if sync is not None:  # a local history diff: its right side is the buffer's text
+                sync()
             self.controller.schedule_refresh()
 
     # -- DiffHost -----------------------------------------------------------------------------
