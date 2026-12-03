@@ -37,6 +37,7 @@ from urllib.parse import quote, urlencode
 
 from untitled3000.core.gitdiff import Hunk
 from untitled3000.core.review_lines import find_diff_line, gitlab_positions
+from untitled3000.services.forge.approval import approval_blocker
 from untitled3000.services.forge.errors import (
     ForgeAuthError,
     ForgeError,
@@ -171,13 +172,19 @@ def _mergeable(mr: Mapping[str, Any]) -> tuple[Mergeable, str]:
     return "unknown", raw
 
 
+def _opt_bool(v: Any) -> bool | None:
+    return v if isinstance(v, bool) else None
+
+
 def parse_merge_request(
     mr: Mapping[str, Any],
     *,
     approvals: Mapping[str, Any] | None = None,
     jobs: list[dict[str, Any]] | None = None,
+    viewer: str | None = None,
 ) -> ChangeRequest:
-    """A merge request (REST) [+ its approvals, pipeline jobs] → :class:`ChangeRequest`."""
+    """A merge request (REST) [+ its approvals, pipeline jobs, the viewer's login] →
+    :class:`ChangeRequest`."""
     refs = mr.get("diff_refs")
     refs_d = cast(dict[str, Any], refs) if isinstance(refs, dict) else {}
     labels_raw = mr.get("labels")
@@ -193,7 +200,10 @@ def parse_merge_request(
     reviews: list[Review] = []
     approvals_required = approvals_left = None
     decision = None
+    can_approve = has_approved = None
     if approvals is not None:
+        can_approve = _opt_bool(approvals.get("user_can_approve"))
+        has_approved = _opt_bool(approvals.get("user_has_approved"))
         for a in _dicts(approvals.get("approved_by")):
             who = _user(a.get("user"))
             reviews.append(Review(who, "approved", None))
@@ -252,6 +262,9 @@ def parse_merge_request(
         review_decision=cast(Any, decision),
         approvals_required=approvals_required,
         approvals_left=approvals_left,
+        viewer_can_approve=can_approve,
+        viewer_has_approved=has_approved,
+        viewer_is_author=(_user(mr.get("author")) == viewer) if viewer else None,
         mergeable=mergeable,
         merge_status=raw_status,
         checks=checks,
@@ -526,8 +539,8 @@ class GitLabRepo(ForgeRepo):
         return result
 
     async def get(self, number: int) -> ChangeRequest:
-        mr_data, approvals = await asyncio.gather(
-            self._api(f"{self._mr}/{number}"), self._approvals(number)
+        mr_data, approvals, viewer = await asyncio.gather(
+            self._api(f"{self._mr}/{number}"), self._approvals(number), self._viewer_or_none()
         )
         if not isinstance(mr_data, dict):
             raise ForgeException(f"merge request !{number} not found in {self.ref.path}")
@@ -550,7 +563,14 @@ class GitLabRepo(ForgeRepo):
                     )
                 except ForgeException:
                     jobs = None  # e.g. no access to a fork's pipeline
-        return parse_merge_request(mr, approvals=approvals, jobs=jobs)
+        return parse_merge_request(mr, approvals=approvals, jobs=jobs, viewer=viewer)
+
+    async def _viewer_or_none(self) -> str | None:
+        """The viewer's login for "did I write it"; not worth failing a view for."""
+        try:
+            return await self.viewer() or None
+        except ForgeException:
+            return None
 
     async def _approvals(self, number: int) -> dict[str, Any] | None:
         try:
@@ -986,20 +1006,29 @@ class GitLabRepo(ForgeRepo):
                 if e.status not in (401, 409):
                     raise
             # not logged in: this request fails with the login hint
-            if (await self.get(cr.number)).head_sha != cr.head_sha:
+            fresh = await self.get(cr.number)
+            if fresh.head_sha != cr.head_sha:
                 raise ForgeException(
                     f"merge request !{cr.number} has new commits: reload it and review them "
                     "before approving"
                 )
+            if approval_blocker(fresh):  # no point in asking again
+                raise self._refused(cr, fresh)
         try:
             await self._api(endpoint, method="POST", body={})
         except ForgeAuthError as e:
             if e.status != 401:
                 raise
-            raise ForgeException(
-                f"GitLab refused the approval of !{cr.number}: you may have approved it "
-                "already, or you are not allowed to approve this merge request"
-            ) from e
+            raise self._refused(cr, await self.get(cr.number)) from e
+
+    @staticmethod
+    def _refused(cr: ChangeRequest, fresh: ChangeRequest) -> ForgeException:
+        """The error for an approval GitLab refused, with the reason the merge request's
+        current approvals state gives (not a guess)."""
+        why = approval_blocker(fresh)
+        if not why:
+            why = "GitLab gave no reason (you may lack the rights to approve it)"
+        return ForgeException(f"GitLab refused the approval of !{cr.number}: {why}")
 
     async def unapprove(self, cr: ChangeRequest) -> None:
         await self._api(f"{self._mr}/{cr.number}/unapprove", method="POST")

@@ -60,7 +60,7 @@ from untitled3000.services.forge.suggestions import apply_to_text, parse_suggest
 PR_CORE = """
 fragment ForgePRCore on PullRequest {
   id number title body state isDraft url createdAt updatedAt
-  author { login }
+  author { login } viewerDidAuthor viewerLatestReview { state }
   headRefName baseRefName headRefOid baseRefOid isCrossRepository maintainerCanModify
   headRepository { nameWithOwner }
   additions deletions changedFiles mergeable mergeStateStatus reviewDecision
@@ -416,6 +416,14 @@ def _check_run(node: Mapping[str, Any]) -> CheckRun | None:
     return CheckRun(name, status, concl, _str(node.get("detailsUrl")), workflow)
 
 
+def _viewer_approved(mine: Any, latest: Any) -> bool | None:
+    """The viewer's latest review is an approval (None: the node did not say anything about
+    the viewer)."""
+    if isinstance(latest, dict):
+        return _str(cast(dict[str, Any], latest).get("state")).upper() == "APPROVED"
+    return False if isinstance(mine, bool) else None
+
+
 def parse_pull_request(node: Mapping[str, Any]) -> ChangeRequest:
     """A ``ForgePRCore`` / ``ForgePRFull`` node → :class:`ChangeRequest`."""
     commits = _nodes(node.get("commits"))
@@ -456,6 +464,8 @@ def parse_pull_request(node: Mapping[str, Any]) -> ChangeRequest:
     decision = _DECISION.get(_str(node.get("reviewDecision")).upper())
     head_repo = node.get("headRepository")
     base_sha = _str(node.get("baseRefOid"))
+    mine = node.get("viewerDidAuthor")
+    latest = node.get("viewerLatestReview")
     return ChangeRequest(
         provider="github",
         number=int(node.get("number") or 0),
@@ -490,6 +500,11 @@ def parse_pull_request(node: Mapping[str, Any]) -> ChangeRequest:
         source_repository=_str(cast(dict[str, Any], head_repo).get("nameWithOwner"))
         if isinstance(head_repo, dict)
         else "",
+        # GitHub tells cheaply only that the viewer wrote it (an author cannot approve);
+        # whether they have the rights to review is not known in advance
+        viewer_is_author=mine if isinstance(mine, bool) else None,
+        viewer_can_approve=(not mine) if isinstance(mine, bool) else None,
+        viewer_has_approved=_viewer_approved(mine, latest),
     )
 
 
