@@ -301,7 +301,7 @@ class WxView(api.View):
     # -- API 1.3: the view's window and project
     @property
     def window(self) -> api.Window | None:
-        from untitled3000.ui.plugins.wx_api import WxWindow  # seam: WxWindow imports this module
+        from untitled3000.ui.plugins.wx_window import WxWindow  # seam: WxWindow imports this module
 
         found = _place_of(self._rt.host.app, self.editor)
         return WxWindow(found[0], self._rt) if found is not None else None
