@@ -18,7 +18,8 @@ Everything lives in `src/untitled3000/services/lsp/` and is wx-free.
 | `globs.py` | LSP glob patterns (watched files), case-insensitive on Windows; a pattern that does not compile matches nothing (logged once) | `core/globs.py` (the pattern syntax) |
 | `watched.py` | file watcher tree events → `(uri, FileChangeType)` (a move: deleted + created), `coalesce` (one change per file), `watch_match` (does a server's registered watcher want a change) | `core/watch.py` events |
 | `servers.py` | `ServerSpec`, command resolution, `specs_from_settings`, `workspace/configuration` lookup, clangd options / `effective_command`, `wire_language_id` | `core/toolchain.py`, `core/cpp.py` |
-| `client.py` | `LanguageClient`: one server process (spawn, initialize, read loop, stderr drain, built-in server requests, shutdown) | jsonrpc, capabilities |
+| `services/rpc/` | shared with the DAP client: `StreamTransport` (spawn — no console window, job object —, read loop into a sans-IO connection, stderr drain into the client's logger + tail, writes, end of stream, kill / close) and `PendingRequests` (futures by id, timeout / cancel with an `on_abandon` hook, `fail_all`) | `services/process.py` only |
+| `client.py` | `LanguageClient`: one server process on a `StreamTransport` + `PendingRequests` (composition): `initialize` / `initialized`, `$/cancelRequest` both ways, built-in server requests, `shutdown` / `exit` | jsonrpc, capabilities, rpc |
 | `events.py` | event dataclasses for the UI sink | types |
 | `manager.py` | `LspManager`: the UI-facing API and the stateful core — document sync (`didOpen` / `didChange` debounce / `didSave` / `didClose`), server lifecycle (start, crash backoff, give-up, trust, `update_specs`, settings overlays), diagnostics and progress notifications, `workspace/didChangeWatchedFiles` forwarding. Composes the five modules below; re-exports (`__all__`) `StaleEditError`, `LspError`, `missing_message`, `MAX_CRASHES` / `CRASH_WINDOW` / `RESTART_BACKOFF`, `ORIGINS_LIMIT`, `Sink`, `Triggers` | all of the above |
 | `state.py` | `Doc` (open document: mirror, version, pending changes, stamps), `Server` (spec, client, crash history, opened docs, diagnostics per document), `Origin` (which server produced a converted result) | documents, client, servers |
@@ -232,6 +233,15 @@ routing), `window/workDoneProgress/create`, `workspace/workspaceFolders`; anythi
   0.5 s · 2^(n−1); at the 3rd crash within 60 s the server stays down (`crashed`,
   `will_restart=False`).
 - `stop()`: `shutdown` (2 s) → `exit` → wait ≤ 1 s → kill the process tree (job object).
+- Transport mechanics (`services/rpc/`, shared with the DAP client): a request's future lives
+  in `PendingRequests` until its answer; a timeout or a cancelled awaiting task forgets it
+  and sends `$/cancelRequest` (unless the server is gone); the end of stdout fails every
+  pending request with `ServerNotRunning("<name> exited (code N)")` and — unless `stop()`
+  asked for it — reports the exit with the stderr tail (`ClientHooks.on_exit`). A failing
+  read loop is logged and treated as the end of the server; the transport kills its process
+  tree first (`kill_on_reader_error=True`), so it cannot linger next to its restarted
+  successor. Stop while the process is being spawned kills it as soon as the spawn returns
+  (review D-12).
 
 ## Settings
 
@@ -309,7 +319,8 @@ Measured (Windows 11, clangd 21.1.4, the 3-file project of `test_real_clangd.py`
 | `tests/core/test_workspace_edit.py` | edit grouping, the policy (project root, trust, confirmation), encoding round trip, links out of the project, atomic writes with restore, reading closed files for a preview |
 | `tests/core/test_edit_preview.py`, `tests/core/test_edit_preview_session.py`, `tests/core/test_multi_edit_undo.py` | the edit preview's pure core: per-file diffs, selection, wire form; the pane's state machine and page-message validation; the undo check |
 | `tests/ui/test_edit_preview_ui.py` | the Edit Preview pane (GUI): apply, unchecked files, stale text, replaced preview, every cancel path |
-| `tests/services/lsp/test_client.py` | `LanguageClient`: stop while spawning, reader failure kills the process |
+| `tests/services/lsp/test_client.py` | `LanguageClient`: stop while spawning / while initializing, reader failure kills the process, a crash fails the pending requests (stderr tail in the exit message), timeout / cancel send `$/cancelRequest`, graceful stop, server requests |
+| `tests/services/test_rpc.py` | `services/rpc` without processes (in-memory stream + recording writer): dispatch and flush per chunk, end of stream once, reader failure / connection-error logging, write errors, close; `PendingRequests` resolve / reject / timeout / cancel / `fail_all` |
 | `tests/services/lsp/test_watched.py`, `tests/ui/test_lsp_hub_files.py`, `tests/ui/test_lsp_hub_docs.py` | watched files (events, coalescing, the hub's batching), documents shown in two views, the window for a server's edit |
 | `tests/ui/test_lsp_workspace_edit.py`, `tests/ui/test_lsp_completion_requests.py` (GUI) | applying edits in the editor; incomplete completion lists, accepting after Backspace |
 | `tests/services/lsp/test_real_servers.py` | `basedpyright-langserver --stdio` and `ruff server` from the environment, marker `lsp_integration` (`-m "not lsp_integration"` to skip) |
