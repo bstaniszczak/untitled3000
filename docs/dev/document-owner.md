@@ -80,7 +80,7 @@ definitions); **page** = per-tab page state outside the editor widget.
 | plugin view events (debounced `text_changed`, throttled `caret_moved`) | `ViewEvents._hooks / _due / _caret_*[id(ed)]` | view | **done**: `ViewEvents.view_moved` unhooks old, hooks new, carries pending events over |
 | plugin margin marks (`_u3k_plugin_margins`) | attribute on the view | buffer model + view hooks | **done**: `margins.view_moved` moves the `Marks`, `track(new)`, full repaint; the old view's attribute is cleared |
 | plugin annotations (`_u3k_plugin_annotations`) | attribute on the view | buffer | **done**: `decor.view_moved` moves them, `reapply(new)` |
-| plugin highlight indicators | ranges: document; definitions: per view | buffer + view | **done**: `PluginRuntime.view_moved` re-defines them in the new view (it remembers style and colour), swaps `_decorated` / `_carets` |
+| plugin highlight indicators | ranges: document; definitions: per view | buffer + view | **done**: `RuntimeDecorations.view_moved` (`rt.decorations`) re-defines them in the new view (it remembers style and colour), swaps `_decorated` / `_carets` |
 | plugin per-tab state | `buffer.plugin_state` | buffer | already on the buffer |
 | selections + main, Ctrl+D / Ctrl+U state (`_sel_state`) | Scintilla view / view | copy | `selections()` / `set_selections`; copy `_sel_state` |
 | scroll (first visible doc line, x offset) | Scintilla view | copy | as `workspace.apply_view_state` |

@@ -386,8 +386,8 @@ def _ed(path: str | None, syntax: str = "python") -> Any:
 
 
 def test_host_without_providers_is_free(host: PluginHost) -> None:
-    assert host.provider_entries("hover", _ed("/p/a.py"), None) == []
-    assert host._providers is None  # nothing created, nothing imported
+    assert host.provider_hub.entries("hover", _ed("/p/a.py"), None) == []
+    assert host.provider_hub._registry is None  # nothing created, nothing imported
 
 
 def test_host_logs_skips_and_slow_calls(host: PluginHost) -> None:
@@ -397,12 +397,12 @@ def test_host_logs_skips_and_slow_calls(host: PluginHost) -> None:
     def slow(v: Any, p: int) -> None:
         time.sleep(0.06)
 
-    host.add_provider(cast(Any, FakeRuntime("broken")), "hover", broken, **_free())
-    host.add_provider(cast(Any, FakeRuntime("slow")), "hover", slow, **_free())
+    host.provider_hub.add(cast(Any, FakeRuntime("broken")), "hover", broken, **_free())
+    host.provider_hub.add(cast(Any, FakeRuntime("slow")), "hover", slow, **_free())
     ed = _ed("/p/a.py")
-    entries = host.provider_entries("hover", ed, Path("/p"))
+    entries = host.provider_hub.entries("hover", ed, Path("/p"))
     done: list[list[Answer]] = []
-    host.provider_run(entries, ed, 3, done.append).start()
+    host.provider_hub.run(entries, ed, 3, done.append).start()
     assert done == [[]]
     text = host.log.text()
     assert "hover provider skipped: bad route table" in text
@@ -417,9 +417,9 @@ def test_host_resyncs_windows_once_per_burst(host: PluginHost) -> None:
     calls: list[str] = []
     frame = SimpleNamespace(lsp=SimpleNamespace(plugin_hover_changed=lambda: calls.append("x")))
     host.app.windows.append(cast(Any, frame))
-    host.add_provider(cast(Any, FakeRuntime("a")), "hover", lambda v, p: None, **_free())
-    host.add_provider(cast(Any, FakeRuntime("b")), "hover", lambda v, p: None, **_free())
-    host.add_provider(cast(Any, FakeRuntime("c")), "definition", lambda v, p: None, **_free())
+    host.provider_hub.add(cast(Any, FakeRuntime("a")), "hover", lambda v, p: None, **_free())
+    host.provider_hub.add(cast(Any, FakeRuntime("b")), "hover", lambda v, p: None, **_free())
+    host.provider_hub.add(cast(Any, FakeRuntime("c")), "definition", lambda v, p: None, **_free())
     cast(Any, host.app.dispatcher).run_pending()
     assert calls == ["x"]
 
@@ -432,14 +432,14 @@ def test_runtime_registers_into_its_subscriptions(host: PluginHost, tmp_path: Pa
     rt = PluginRuntime(host, rec)
     rt.hover_provider(lambda v, p: None, globs=["*.py"])
     rt.definition_provider(lambda v, p: None, syntaxes=["python"], timeout=3)
-    entries = host.providers.entries
+    entries = host.provider_hub.registry.entries
     assert [(e.kind, e.timeout_s, e.label) for e in entries] == [
         ("hover", 1.0, "jira"),
         ("definition", 3.0, "jira"),
     ]
     assert len(rt.subscriptions) == 2
     rt.dispose()
-    assert host.providers.entries == []
+    assert host.provider_hub.registry.entries == []
     with pytest.raises(RuntimeError):
         rt.hover_provider(lambda v, p: None)
 
@@ -530,19 +530,21 @@ def test_host_logs_a_completion_provider_once_per_trouble(host: PluginHost) -> N
         calls["n"] += 1
         raise ValueError(f"backend gone #{calls['n']}")
 
-    host.add_provider(cast(Any, FakeRuntime("sql")), "completion", broken, **_free())
-    host.add_provider(cast(Any, FakeRuntime("wrong")), "completion", lambda v, p: "x", **_free())
+    host.provider_hub.add(cast(Any, FakeRuntime("sql")), "completion", broken, **_free())
+    host.provider_hub.add(
+        cast(Any, FakeRuntime("wrong")), "completion", lambda v, p: "x", **_free()
+    )
     ed = _ed("/p/a.sql", "sql")
-    entries = host.provider_entries("completion", ed, Path("/p"))
+    entries = host.provider_hub.entries("completion", ed, Path("/p"))
     for _ in range(3):
-        host.provider_run(entries, ed, 3, lambda answers: None).start()
+        host.provider_hub.run(entries, ed, 3, lambda answers: None).start()
     text = host.log.text()
     assert text.count("completion provider skipped (logged once): backend gone #1") == 1
     assert "#2" not in text and "#3" not in text
     assert text.count("returned str, not a list of api.CompletionItem") == 1
     e = entries[0]
-    host.note_provider(e, "replace", "region off the line")
-    host.note_provider(e, "replace", "region off the line")
+    host.provider_hub.note(e, "replace", "region off the line")
+    host.provider_hub.note(e, "replace", "region off the line")
     assert host.log.text().count("region off the line") == 1
 
 
@@ -552,12 +554,12 @@ def test_runtime_registers_a_completion_provider(host: PluginHost, tmp_path: Pat
 
     rt = PluginRuntime(host, PluginRecord("sql", tmp_path, builtin=False))
     d = rt.completion_provider(lambda v, p: None, syntaxes=["sql"], trigger_characters=["."])
-    (e,) = host.providers.entries
+    (e,) = host.provider_hub.registry.entries
     assert (e.kind, e.timeout_s, e.trigger_characters) == ("completion", 1.0, (".",))
     with pytest.raises(ValueError):
         rt.completion_provider(lambda v, p: None, timeout=0)
     d.dispose()
-    assert host.providers.entries == []
+    assert host.provider_hub.registry.entries == []
     rt.dispose()
     with pytest.raises(RuntimeError):
         rt.completion_provider(lambda v, p: None)

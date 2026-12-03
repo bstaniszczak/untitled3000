@@ -1,5 +1,5 @@
 """Plugins' ``"scope": "machine"`` settings reach the settings layer: the host registers
-them (``PluginHost._update_machine_keys``) and applies the project layer again. Without
+them (``PluginContributions.update_machine_keys``) and applies the project layer again. Without
 windows: the host method runs on a stub that holds only what it uses."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing import Any
 from untitled3000.core.plugin_manifest import parse_manifest
 from untitled3000.core.settings import LayerData, Settings, SettingsLoader, read_project_layer
 from untitled3000.core.settings_scope import plugin_machine_keys
-from untitled3000.ui.plugins.host import PluginHost
+from untitled3000.ui.plugins.contributions import PluginContributions
 
 
 def _manifest(name: str, settings: dict[str, Any]) -> Any:
@@ -49,7 +49,7 @@ def test_runtime_install_update_and_removal_change_the_held_back_keys(tmp_path: 
         settings_problems=SimpleNamespace(project_changed=lambda: problems_calls.append(1)),
     )
     host = SimpleNamespace(app=app)
-    update = PluginHost._update_machine_keys
+    update = PluginContributions(host).update_machine_keys  # type: ignore[arg-type]
 
     m = _manifest(
         "demo",
@@ -61,12 +61,12 @@ def test_runtime_install_update_and_removal_change_the_held_back_keys(tmp_path: 
     settings.set_layer("plugins", LayerData(general=m.setting_defaults()))
     assert settings.get("demo.vice") == "evil.exe"  # not registered yet
 
-    update(host, {"demo": m.machine_setting_keys()})  # type: ignore[arg-type]
+    update({"demo": m.machine_setting_keys()})
     assert plugin_machine_keys() == {"demo": ("demo.vice",)}
     assert settings.get("demo.vice") == "" and settings.get("demo.colour") == "blue"
     assert loader.held_back == ["demo.vice"] and problems_calls == [1]
 
-    update(host, {"demo": m.machine_setting_keys()})  # type: ignore[arg-type]
+    update({"demo": m.machine_setting_keys()})
     assert problems_calls == [1]  # nothing changed: nothing reported again
 
     trusted.add(root)
@@ -75,7 +75,7 @@ def test_runtime_install_update_and_removal_change_the_held_back_keys(tmp_path: 
     trusted.clear()
     loader.reapply_project()
 
-    update(host, {})  # type: ignore[arg-type]  # the plugin was uninstalled
+    update({})  # the plugin was uninstalled
     assert plugin_machine_keys() == {}
     assert loader.held_back == []
     assert problems_calls == [1, 1]

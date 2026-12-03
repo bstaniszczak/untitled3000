@@ -48,7 +48,7 @@ class MenuController:
         spec = window.ext.extend_menu(spec)  # menu entries of the subsystems
         plugins = getattr(window.app, "plugins", None)
         if plugins is not None:
-            spec = plugins.extend_menu(spec)  # menu entries from plugin manifests
+            spec = plugins.contributions.extend_menu(spec)  # menu entries from plugin manifests
         spec = order_menus(spec)  # … always before Preferences and Help
         bar = wx.MenuBar()
         self.ids.clear()

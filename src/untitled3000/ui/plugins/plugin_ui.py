@@ -107,7 +107,7 @@ class PluginUI:
 
         def later() -> None:
             if frame:
-                self.host.restore_declared_panes(frame)
+                self.host.contributions.restore_declared_panes(frame)
 
         self.host.app.dispatcher.call_later(0.3, later)
 
@@ -210,7 +210,7 @@ class PluginUI:
 
             self._view_events = ViewEvents(
                 dispatcher=self.host.app.dispatcher,
-                emit=self.host.emit_view_event,
+                emit=self.host.event_hub.emit_view_event,
                 views=self._all_views,
                 delay=self._text_changed_delay,
             )
@@ -234,7 +234,7 @@ class PluginUI:
         decor.view_moved(old, new)
         for rec in list(self.host.records.values()):
             if rec.runtime is not None:
-                rec.runtime.view_moved(old, new)
+                rec.runtime.decorations.view_moved(old, new)
 
     def _all_views(self) -> list[EditorView]:
         out: list[EditorView] = []

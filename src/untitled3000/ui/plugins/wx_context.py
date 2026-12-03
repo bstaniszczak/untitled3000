@@ -44,7 +44,7 @@ class _Commands(api.Commands):
         when: str | None = None,
         description: str | None = None,
     ) -> Disposable:
-        d = self._rt.host.register_command(
+        d = self._rt.host.commands.register(
             self._rt.record,
             command_id,
             fn,
@@ -63,7 +63,7 @@ class _Events(api.Events):
     def on(self, name: str, handler: Callable[[api.Event], None]) -> Disposable:
         if name not in api.EVENTS:
             raise ValueError(f"unknown event {name!r} (one of {', '.join(api.EVENTS)})")
-        d = self._rt.host.add_handler(self._rt, name, handler)
+        d = self._rt.host.event_hub.add_handler(self._rt, name, handler)
         return self._rt.subscriptions.add(d)
 
 

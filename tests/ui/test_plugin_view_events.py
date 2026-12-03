@@ -15,7 +15,7 @@ import pytest
 from untitled3000 import api
 from untitled3000.core.async_bridge import ManualDispatcher
 from untitled3000.core.buffer import Buffer
-from untitled3000.ui.plugins.host import PluginHost
+from untitled3000.ui.plugins.event_hub import PluginEvents
 from untitled3000.ui.plugins.view_events import CARET_INTERVAL, ViewEvents
 from untitled3000.ui.plugins.wx_api import PluginRuntime, WxView
 
@@ -183,13 +183,12 @@ def test_events_on_hooks_the_editors_and_handlers_get_view_and_pos() -> None:
     ed.GetLength = lambda: 100  # type: ignore[attr-defined]
     ed.CountCharacters = lambda a, b: b - a  # type: ignore[attr-defined]
     d = ManualDispatcher()
-    host: Any = SimpleNamespace(_handlers={})
-    host.add_handler = lambda rt, name, fn: PluginHost.add_handler(host, rt, name, fn)
-    host._emit = lambda *a, **k: PluginHost._emit(host, *a, **k)
+    host: Any = SimpleNamespace()
+    host.event_hub = PluginEvents(host)
     host.ui = SimpleNamespace(
         view_events=ViewEvents(
             dispatcher=d,
-            emit=lambda kind, e: PluginHost.emit_view_event(host, kind, e),
+            emit=lambda kind, e: host.event_hub.emit_view_event(kind, e),
             views=lambda: [ed],
             clock=lambda: d.now,
             bind=fake_bind,  # type: ignore[arg-type]

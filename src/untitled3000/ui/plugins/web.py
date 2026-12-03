@@ -20,9 +20,9 @@ Registered in :class:`~untitled3000.ui.plugins.plugin_ui.PluginUI` (``host.ui.we
 windows opened later get the panes too; everything goes when the plugin stops.
 
 **Declared panes** (``contributes.panes`` in ``plugin.json``): the host lists them in the View
-menu (``PluginHost.menu_contributions``) and the palette (:meth:`WebPanes.titles`) while the
-plugin is not running; toggling one starts the plugin (:meth:`WebPanes.toggle`), which makes
-it (``ctx.web_pane`` with the declared id) or gets it made right after ``activate``
+menu (``PluginContributions.menu_contributions``) and the palette (:meth:`WebPanes.titles`)
+while the plugin is not running; toggling one starts the plugin (:meth:`WebPanes.toggle`),
+which makes it (``ctx.web_pane`` with the declared id) or gets it made right after ``activate``
 (:meth:`WebPanes.create_declared`). Such a pane adds no View menu entry of its own.
 """
 

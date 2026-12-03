@@ -429,7 +429,9 @@ class LspFeatures:
         """Ask the plugins' providers ``entries`` about byte ``offset`` (not started)."""
         from untitled3000.ui.plugins.wx_positions import to_char
 
-        return self.frame.app.plugins.provider_run(entries, view, to_char(view, offset), on_done)
+        return self.frame.app.plugins.provider_hub.run(
+            entries, view, to_char(view, offset), on_done
+        )
 
     def _cancel_hover_run(self) -> None:
         run, self._hover_run = self._hover_run, None
