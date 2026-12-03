@@ -1209,7 +1209,7 @@ class ReviewController:
             data = await repo.file_at_head(cr, path)
             if looks_binary(data):
                 raise _Refused(f"{path} is a binary file")
-            text = data.decode("utf-8", "replace").removeprefix("﻿")
+            text = data.decode("utf-8", "replace").removeprefix("\ufeff")
             if count_lines(text) > max_lines:
                 raise _Refused(
                     f"{path} has more than {max_lines} lines (setting diff.max_lines): "
