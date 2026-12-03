@@ -32,6 +32,7 @@ Since 0.7.1 the editor remembers a project **in the project folder**:
 |---|---|
 | `.untitled/local/session.json` | the project's session: pane layout, tabs, carets, folds, tab groups, floating windows, the tree's open folders, breakpoints and watches |
 | `.untitled/local/plugin-storage/<plugin>.json` | what plugins keep per project (only in [trusted folders](settings.md#trusted-folders)) |
+| `.untitled/local/history/` | the [local history](local-history.md) of the project's files (versions kept on save, before a reload, before a Git discard) |
 | `.untitled/local/.gitignore` | contains `*`: git ignores the whole folder (this file too), so nothing in it is ever committed and your own `.gitignore` is not touched |
 
 So the layout and the tabs move with the folder (rename it, move it, copy it to another
@@ -41,7 +42,7 @@ tree and never shows up in Go to File, Find in Files or a MicroPython sync.
 What stays in the editor's data folder: **unsaved changes** and their undo history (they may
 hold text you would not want in the project, and can be large), the window without a project,
 your default pane layout and the list of trusted folders. The editor also keeps the session
-there, as before, when the project folder cannot hold it: a network share, a
+and the local history there, as before, when the project folder cannot hold it: a network share, a
 mapped network drive, a drive root or your home folder, or a folder it cannot write to (the
 log then says so once). The first time you open a project with this version its session is
 moved into the project by the first save.

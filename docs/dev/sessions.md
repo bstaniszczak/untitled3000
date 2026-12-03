@@ -40,7 +40,7 @@ state as stored) — never over an existing session, so hot-exit buffers are not
 <project>/.untitled/local/.gitignore               "*" — the folder ignores itself
 <project>/.untitled/local/session.json             the project's session document
 <project>/.untitled/local/plugin-storage/<p>.json  plugins' project storage (trusted only)
-<project>/.untitled/local/history/                 reserved: local history (later)
+<project>/.untitled/local/history/                 local history (index.db + blobs/), see local-history.md
 <data>/sessions/<key>/buffers/…                    hot-exit buffers + undo — unchanged
 <data>/sessions/<key>/session.json                 no-project window; projects that
                                                    cannot hold their own; older versions

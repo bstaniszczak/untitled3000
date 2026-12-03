@@ -1,6 +1,6 @@
 # Local history (the store)
 
-Snapshots of files kept in the user data folder, so a later UI can show a file's timeline,
+Snapshots of files kept in the project (`.untitled/local/history/`) or in the user data folder, so a later UI can show a file's timeline,
 diff an old version against the current text, restore it and recover deleted files, and a
 later "agent changes review" can take a checkpoint before an agent edits files. This page
 describes the **store** (`services/local_history/`, pure policy in `core/history_policy.py`);
@@ -15,7 +15,81 @@ Both packages are wx-free.
         index.db                    # SQLite, WAL mode (+ index.db-wal / -shm while open)
         blobs/<aa>/<sha256>         # zlib-compressed bytes, <aa> = first two hex digits
     _noproject/                     # files outside every open project root
+
+<project>/.untitled/local/history/  # the same layout (index.db + blobs/) inside an eligible project
 ```
+
+**Which place** (`LocalHistory`, `LocalState.history_dir`): the same rules as the session
+(`docs/dev/sessions.md`). A file belongs to the deepest open project root containing it. Its
+versions are *written* to `<project>/.untitled/local/history/` when the project is eligible
+(`project_state.eligible`: a local, not-broad folder), no write into it failed in this
+process and `.untitled` / `.untitled/local` / `.../history` / `index.db` are no link or
+junction; otherwise to the data folder (files outside a project, the no-project window,
+network shares, drive roots, the home folder, read-only folders). Before a write
+`LocalState.ensure(root, "history", "blobs")` creates the folders and the self-ignoring
+`.gitignore`; a snapshot the policy skips (excluded, binary, too big) creates nothing. If the
+project store cannot be written (`OSError` from `ensure`, or the store's `write_error` after
+a failed `snapshot`: unwritable folder, newer schema, undeletable corrupt index, oversized
+index) `LocalState.failed(root)` logs once and *that* snapshot and every later one of the
+project go to the data folder. **The on-disk format is the same in both places** (no
+migration, no format change): the project store only has another folder and another store id
+(`<project-id>-p`, so ids of the two places never clash: `LOCAL_SUFFIX`).
+
+**Reading** (`timeline`, `latest`, `deleted_files`, `entries_for_checkpoint`) asks every place
+that has an index for the file's project (the project's first, the data folder's when it
+has an `index.db`) and merges: `history_policy.merge_newest_first` sorts by time, newest
+first, and drops an entry of a later place with the same `(time_ms, blob)` as one of an
+earlier place (the same version recorded twice). The project's place is read even after a
+write failure (versions recorded before stay visible) but not when it is a link / junction
+or the project is not eligible; reading never creates a folder. A snapshot id of the project
+place resolves through the open project roots (`<project-id>-p:<row>`), so an id of a project
+that is not open is unknown (`None`). `prune()` / `stats()` cover every data-folder store and
+the project stores of the open projects.
+
+**Retention applies per place**: `max_days` is global anyway; `max_total_mb` is the budget of
+one `index.db` + `blobs/`, so a project with versions in both places may use up to twice the
+budget (the newest version of every file is kept in both). Simple, predictable, and each
+store prunes itself without looking into the other.
+
+## Foreign stores (history inside a project folder)
+
+`.untitled/local/` is gitignored, but a folder can still arrive with someone else's history
+(an archive, a copied folder, a synced directory). The project store is therefore
+**untrusted data**, opened with `ProjectStore(..., untrusted=True)`:
+
+* **Nothing is executed or applied.** A version is only ever shown in a diff tab or restored
+  by the explicit command *Restore This Version* / *Restore Deleted File…* (which replaces a
+  buffer's text in one undo step; nothing is saved until the user saves). No hook, startup
+  step or index content writes a file, opens a tab or runs anything. That is why — unlike
+  sessions (`StateSigner`) — history needs **no signature**: the worst a forged history does
+  is to show text the user then has to choose to restore. Do not add an auto-apply path
+  without adding one.
+* **Paths never leave the project.** A row's `path` is used to check existence
+  (`deleted_files`) and as the target of *Restore Deleted File*; `safe_entry_path` accepts it
+  only when it is a string inside the project root (no `..`, NUL, UNC / `\?\` / device
+  spelling, no other drive, no Windows device names; reuses `project_state.safe_tab_path`).
+  Other rows are left out of every listing.
+* **Blob names are hashes.** `blob` must match `[0-9a-f]{64}` (`is_blob_name`) before it names
+  a file (read, delete, orphan sweep); a row that fails is skipped when reading and deleted by
+  `prune`. Column types are checked (SQLite does not enforce them): a row with a text
+  `time_ms`, a `None` size and so on is skipped, not raised on.
+* **Bounded.** An `index.db` over 512 MiB (`MAX_INDEX_BYTES`) is not opened (the store is
+  unavailable, the service falls back to the data folder); listings return at most 100 000
+  rows; a blob inflates to at most its recorded size and never above 256 MiB (a zlib bomb is
+  refused), and its SHA-256 must match; strings are capped.
+* **`encoding_info`** is reduced to `encoding` (a *text* codec: `rot13`, `hex`, `base64` ...
+  are refused), `bom` (bool) and `eol` (one of the three line endings).
+* **SQLite itself**: `PRAGMA trusted_schema=OFF` and `SQLITE_DBCONFIG_DEFENSIVE` on every
+  connection; a corrupt or not-a-database file is moved aside as always; any `sqlite3` /
+  `OSError` is logged and answered with an empty result, never raised into the UI.
+* **Links**: `blobs/` and its `<aa>` folders are checked with `platform.is_redirected` before
+  a write and before the orphan sweep; `.untitled`, `local`, `history` and `index.db` before
+  the store is used at all (`LocalState.redirected`).
+
+Residual risks: a forged index can show *wrong* text for a file (a diff the user judges) and
+can make the project store unusable (the data folder takes over); `index.db-wal` / `-shm`
+files in a folder are opened by SQLite with the database (a crafted WAL is a SQLite-level risk
+the defensive mode mitigates, not removes).
 
 * **project-id** = first 16 hex digits of the SHA-256 of `core.paths.path_key(root)`:
   normalised, case-folded on Windows, every WSL / UNC spelling of a folder gives one id.
@@ -77,6 +151,10 @@ await h.stats() -> StoreStats                               # snapshots, files, 
 h.shutdown()
 ```
 
+`snapshot` returns the id of the store it wrote to (the project's or the data folder's); `timeline_sync` /
+`latest_sync` are the blocking, merged twins for worker threads. `store_for(path)` is the store
+new versions of the file go to now.
+
 `Entry`: `id, path, time_ms, reason, size, blob, lines, checkpoint_id, encoding_info, stored`.
 
 * `snapshot` returns `None` when it stored nothing: history disabled, path excluded, file
@@ -116,7 +194,7 @@ callers use `run_async(...)` + `Dispatcher` as everywhere ([threading](threading
 |---|---|---|
 | `history.enabled` | `true` | `false`: nothing new is kept, reading still works |
 | `history.max_days` | `30` | older versions are pruned; `0` = no age limit |
-| `history.max_total_mb` | `500` | compressed bytes of the distinct blobs of a store (per project) |
+| `history.max_total_mb` | `500` | compressed bytes of the distinct blobs of a store (per project **and place**: the project's folder and the data folder each have one) |
 | `history.max_file_kb` | `2048` | bigger files are skipped |
 | `history.exclude` | `.git/`, `node_modules/`, `.venv/`, … | `.gitignore` patterns (the project's `core.ignore.compile_lines`), relative to the project root; outside a project matched against the path without its drive |
 
