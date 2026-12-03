@@ -204,14 +204,22 @@ class StateSigner:
         return _SIG_PREFIX + hmac.new(key, canonical(doc), hashlib.sha256).hexdigest()
 
     def verify(self, doc: dict[str, Any]) -> bool:
+        """``doc`` carries this installation's signature of its content. Total: False for
+        anything else (a non-ASCII signature, content that cannot be serialised)."""
         sig = doc.get(SIGNATURE_KEY)
         if not isinstance(sig, str) or not sig.startswith(_SIG_PREFIX):
             return False
         key = self._load(create=False)
         if key is None:
             return False
-        want = _SIG_PREFIX + hmac.new(key, canonical(doc), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(sig, want)
+        try:
+            body = canonical(doc)
+        except (TypeError, ValueError, RecursionError) as e:
+            log.info("session not verified: %s", e)
+            return False
+        want = _SIG_PREFIX + hmac.new(key, body, hashlib.sha256).hexdigest()
+        # bytes: compare_digest refuses str with non-ASCII characters (TypeError)
+        return hmac.compare_digest(sig.encode("utf-8", "surrogatepass"), want.encode("ascii"))
 
 
 # --- where a project's state goes ---------------------------------------------------------------

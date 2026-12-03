@@ -274,7 +274,10 @@ def test_loading_a_corrupt_project_copy_never_raises(env: Env) -> None:
     env.project_file.write_bytes(b"{not json")
     session, buffers = env.store().load(env.root)
     assert session.views() == [] and buffers == {}
-    assert (env.project_file.parent / "session.json.bak").read_bytes() == b"{not json"
+    # left in place (a rename in a working tree shows in git), a copy kept in the data folder
+    assert env.project_file.read_bytes() == b"{not json"
+    assert not (env.project_file.parent / "session.json.bak").exists()
+    assert (env.data_dir / "project-session.json.bak").read_bytes() == b"{not json"
     env.project_file.write_text('{"version": 99}', encoding="utf-8")
     env.old_store().save(_session(env.root, misc={"pane_layout": "DATA"}))
     session, _ = env.store().load(env.root)
@@ -282,6 +285,67 @@ def test_loading_a_corrupt_project_copy_never_raises(env: Env) -> None:
     env.project_file.write_text("[1, 2]", encoding="utf-8")
     session, _ = env.store().load(env.root)
     assert session.misc["pane_layout"] == "DATA"
+
+
+def _doc(**fields: Any) -> bytes:
+    return json.dumps({"version": 1, **fields}).encode()
+
+
+#: files someone else may have written; each is read in bounded time and memory
+_HOSTILE = {
+    "deep": b"[" * 200_000,  # RecursionError in the parser
+    "deep but parsable": b'{"version": 1, "misc": {"x": ' + b"[" * 5000 + b"]" * 5000 + b"}}",
+    "huge int": b'{"version": 1, "saved_at": ' + b"1" * 5000 + b"}",  # int digit limit
+    "int beyond float": _doc(saved_at=10**400),
+    "non-ASCII signature": _doc(signature="hmac-sha256:ą"),
+    "ratios beyond float": _doc(layout={"ratios": [10**400, 1e400]}),
+    "NUL in a path": _doc(groups=[{"tabs": [{"path": "a\0b.py"}]}]),
+    "not UTF-8": b'{"version": 1, "misc": "\xff"}',
+    "too large": _doc(misc={"pad": "x" * 2000}),  # with the limit lowered below
+}
+
+
+@pytest.fixture
+def small_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from untitled3000.core import session as session_mod
+
+    monkeypatch.setattr(session_mod, "MAX_SESSION_BYTES", 1024)
+
+
+@pytest.mark.parametrize("content", _HOSTILE.values(), ids=_HOSTILE.keys())
+@pytest.mark.usefixtures("small_limit")
+def test_a_hostile_project_copy_never_raises_and_is_left_in_place(env: Env, content: bytes) -> None:
+    env.old_store().save(_session(env.root, misc={"pane_layout": "DATA"}))
+    env.project_file.parent.mkdir(parents=True)
+    env.project_file.write_bytes(content)
+    for _ in range(2):  # not only the first open
+        session, _ = env.store().load(env.root)
+        assert session.misc.get("pane_layout") == "DATA"
+    assert env.project_file.read_bytes() == content  # never renamed in a working tree
+    assert list(env.project_file.parent.iterdir()) == [env.project_file]
+
+
+@pytest.mark.parametrize("content", _HOSTILE.values(), ids=_HOSTILE.keys())
+@pytest.mark.usefixtures("small_limit")
+def test_a_hostile_project_copy_alone_never_raises(env: Env, content: bytes) -> None:
+    env.project_file.parent.mkdir(parents=True)
+    env.project_file.write_bytes(content)
+    env.trusted.add(str(env.root))  # restored in full where it parses
+    session, buffers = env.store().load(env.root)
+    assert buffers == {}
+    for v in session.views():
+        assert v.path is None or "\0" not in str(v.path)
+
+
+@pytest.mark.parametrize("content", _HOSTILE.values(), ids=_HOSTILE.keys())
+@pytest.mark.usefixtures("small_limit")
+def test_a_hostile_data_copy_never_raises(env: Env, content: bytes) -> None:
+    env.data_dir.mkdir(parents=True)
+    (env.data_dir / "session.json").write_bytes(content)
+    session, buffers = env.store().load(env.root)
+    assert buffers == {}
+    for v in session.views():
+        assert v.path is None or "\0" not in str(v.path)
 
 
 def test_load_makes_no_stat_calls_on_the_project(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:

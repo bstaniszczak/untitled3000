@@ -238,6 +238,38 @@ def test_a_failed_project_write_falls_back_to_the_data_folder(tmp_path: Path) ->
     assert storages.project_store("demo", root) is store  # one store per plugin and project
 
 
+_HOSTILE_STORES = {
+    "deep": b"[" * 200_000,  # RecursionError in the parser
+    "deep but parsable": b'{"version":1,"items":{"a":' + b"[" * 5000 + b"]" * 5000 + b"}}",
+    "huge int": b'{"version":1,"items":{"a":' + b"1" * 5000 + b"}}",  # int digit limit
+}
+
+
+@pytest.mark.parametrize("content", _HOSTILE_STORES.values(), ids=_HOSTILE_STORES.keys())
+def test_a_hostile_project_store_file_never_raises(tmp_path: Path, content: bytes) -> None:
+    root = normalize_path(tmp_path / "proj")
+    planted = root / ".untitled" / "local" / "plugin-storage" / "demo.json"
+    planted.parent.mkdir(parents=True)
+    planted.write_bytes(content)  # trusted folder: e.g. force-added, pulled
+    store = _storages(tmp_path, _local(tmp_path)).project_store("demo", root)
+    assert store.keys() == [] and store.get("a") is None
+    store.set("k", 1)
+    assert _items(planted) == {"k": 1}
+
+
+def test_an_oversized_store_file_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.services import plugin_storage
+
+    monkeypatch.setattr(plugin_storage, "MAX_FILE_BYTES", 64)
+    file = tmp_path / "p.json"
+    file.write_text('{"version":1,"items":{"a":"' + "x" * 100 + '"}}', encoding="utf-8")
+    store = PluginStore(file)
+    assert store.keys() == []
+    assert (tmp_path / "p.json.bak").is_file()  # kept aside, not lost
+
+
 def test_uninstall_removes_the_project_files_used_in_this_run(tmp_path: Path) -> None:
     root = normalize_path(tmp_path / "proj")
     root.mkdir()

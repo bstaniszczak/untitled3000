@@ -35,8 +35,11 @@ Guarantees
 * A store deletes only buffer files it wrote or loaded itself, never another process's (a
   second editor that saved the same session meanwhile): buffer ids are random
   (``Buffer.session_id``), and files nobody references come back as recovered tabs.
-* Loading never raises: a corrupt/unknown ``session.json`` is moved to ``session.json.bak`` and
-  an empty session is returned. Hot-exit buffers are never silently dropped: buffers that no
+* Loading never raises, whatever a file holds: a corrupt/unknown ``session.json`` (also one
+  larger than :data:`MAX_SESSION_BYTES` or nested deeper than :data:`MAX_SESSION_DEPTH`) is
+  moved to ``session.json.bak`` and an empty session is returned — except a project's copy,
+  which is left in place (it may be tracked by git) and ignored, its bytes copied to
+  ``<key>/project-session.json.bak``. Hot-exit buffers are never silently dropped: buffers that no
   view references (crash between writes, corrupt session) come back as extra untitled tabs.
 
 Threads: :class:`SessionStore` methods are blocking file I/O — call them from the executor
@@ -49,13 +52,14 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+import math
 import os
 import re
 import shutil
 import threading
 import time
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -83,6 +87,14 @@ BUFFERS_DIR = "buffers"
 #: temp files of an interrupted write are removed once this old (younger: another process
 #: may be writing them right now)
 STALE_TEMP_S = 600.0
+#: a session.json larger than this is not read (treated as corrupt): a file someone else wrote
+#: (a repository's) is parsed on the GUI thread; the editor's own are a few KB to a few MB
+MAX_SESSION_BYTES = 16 * 1024 * 1024
+#: nesting deeper than this counts as corrupt (the editor's own documents nest ~15 levels
+#: plus what plugins keep per tab)
+MAX_SESSION_DEPTH = 512
+#: the copy of a bad project session.json kept in ``<key>/`` (the file itself is left alone)
+PROJECT_BAK = "project-session.json.bak"
 
 _EOL_TO_NAME = {"\n": "lf", "\r\n": "crlf", "\r": "cr"}
 _NAME_TO_EOL = {v: k for k, v in _EOL_TO_NAME.items()}
@@ -91,6 +103,7 @@ _BUFFER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 type Orientation = Literal["horizontal", "vertical"]
 type DirtyBuffers = Mapping[str, tuple[str, TextFormat]]
 type Histories = Mapping[str, JournalSnapshot]
+type Bad = Callable[[Path, str], object]  # what happens to a bad session file
 
 
 # --- tolerant field readers -------------------------------------------------------------------
@@ -125,7 +138,8 @@ def _list(v: Any) -> list[Any]:
 
 
 def _opt_path(v: Any) -> Path | None:
-    return Path(v) if isinstance(v, str) and v else None
+    # NUL: no file system has such a name, and os.path.abspath raises for it
+    return Path(v) if isinstance(v, str) and v and "\0" not in v else None
 
 
 def _preview(v: Any) -> dict[str, Any] | None:
@@ -279,12 +293,19 @@ class LayoutState:
     @classmethod
     def from_json(cls, d: dict[str, Any]) -> LayoutState:
         o = d.get("orientation")
-        ratios = [
-            float(r)
-            for r in _list(d.get("ratios"))
-            if isinstance(r, int | float) and not isinstance(r, bool) and r > 0
-        ]
+        ratios = [r for r in map(_ratio, _list(d.get("ratios"))) if r is not None]
         return cls("vertical" if o == "vertical" else "horizontal", ratios)
+
+
+def _ratio(v: Any) -> float | None:
+    """A positive finite number as a float (``10**400`` is none: no float holds it)."""
+    if not isinstance(v, int | float) or isinstance(v, bool):
+        return None
+    try:
+        r = float(v)
+    except OverflowError:
+        return None
+    return r if r > 0 and math.isfinite(r) else None
 
 
 @dataclass(slots=True)
@@ -563,7 +584,11 @@ class SessionStore:
         root = normalize_path(project_root) if project_root is not None else None
         d = self.sessions_dir / session_key(root)
         with self._lock:
-            session, alt = self._read_session(root, d)
+            try:
+                session, alt = self._read_session(root, d)
+            except Exception:  # the load boundary (GUI thread, project open): never raises
+                log.exception("cannot read the session of %s", root or "the no-project window")
+                session, alt = Session(project_root=root), None
             windows = window_session.parse_windows(session.misc)
             buffers: dict[str, tuple[str, TextFormat]] = {}
             bdir = d / BUFFERS_DIR
@@ -687,8 +712,12 @@ class SessionStore:
         sanitised) and the ``buffers/`` folder of another key its buffers may be in."""
         project_file = self.project_file(root)
         local = self.local
+
+        def set_aside(path: Path, reason: str) -> None:
+            self._set_aside(path, reason, d)
+
         data_doc = self._load_doc(d / SESSION_FILE)
-        project_doc = self._load_doc(project_file) if project_file is not None else None
+        project_doc = self._load_doc(project_file, set_aside) if project_file is not None else None
         # verified first: nothing in a document that is not the user's own is believed,
         # its saved_at included (project_state.choose)
         own = project_doc is not None and local is not None and local.signer.verify(project_doc)
@@ -710,7 +739,7 @@ class SessionStore:
             assert data_doc is not None
             return self._from_doc(data_doc, d / SESSION_FILE, root), None
         assert project_file is not None
-        session = self._from_doc(project_doc, project_file, root)
+        session = self._from_doc(project_doc, project_file, root, set_aside)
         trusted = own or local.is_trusted(root)
         saved_root = project_doc.get("project_root")
         if isinstance(saved_root, str) and saved_root:
@@ -732,27 +761,58 @@ class SessionStore:
         alt = self.sessions_dir / bkey / BUFFERS_DIR if bkey and bkey != d.name else None
         return session, alt
 
-    def _load_doc(self, path: Path) -> dict[str, Any] | None:
-        """A session document of a supported version, or None (bad files quarantined)."""
-        data = load_json(path)  # corrupt JSON is quarantined inside
-        if data is None:
+    def _load_doc(self, path: Path, bad: Bad = quarantine) -> dict[str, Any] | None:
+        """A session document of a supported version, or None. Never raises, whatever the
+        file holds: a bad file (corrupt, too large or too deep, not an object, an unknown
+        version) goes to ``bad`` (default: quarantined as ``.bak``)."""
+        try:
+            data = load_json(
+                path, max_bytes=MAX_SESSION_BYTES, max_depth=MAX_SESSION_DEPTH, on_bad=bad
+            )
+            if data is None:
+                return None
+            if not isinstance(data, dict):
+                bad(path, "session is not a JSON object")
+                return None
+            version = data.get("version")  # pyright: ignore[reportUnknownMemberType]
+            if version != SCHEMA_VERSION:
+                bad(path, f"unsupported session version {str(version)[:40]!r}")
+                return None
+            return data  # pyright: ignore[reportUnknownVariableType]
+        except Exception:  # the load boundary: a session never keeps a project from opening
+            log.exception("cannot read session %s", path)
+            bad(path, "unreadable session")
             return None
-        if not isinstance(data, dict):
-            quarantine(path, "session is not a JSON object")
-            return None
-        version = data.get("version")  # pyright: ignore[reportUnknownMemberType]
-        if version != SCHEMA_VERSION:
-            quarantine(path, f"unsupported session version {version!r}")
-            return None
-        return data  # pyright: ignore[reportUnknownVariableType]
 
-    def _from_doc(self, data: dict[str, Any], path: Path, root: Path | None) -> Session:
+    def _from_doc(
+        self, data: dict[str, Any], path: Path, root: Path | None, bad: Bad = quarantine
+    ) -> Session:
         try:
             return Session.from_json(data, root)
         except Exception:  # defensive: a bug in from_json must not block startup
             log.exception("cannot read session %s", path)
-            quarantine(path, "unreadable session")
+            bad(path, "unreadable session")
             return Session(project_root=root)
+
+    @staticmethod
+    def _set_aside(path: Path, reason: str, d: Path) -> None:
+        """A bad session.json in a project: left where it is — renaming a file in a
+        repository's working tree would show in git (it may be tracked; a folder without the
+        editor's own ``.gitignore`` would show the ``.bak``) — and ignored; the next save
+        replaces it. A copy of its bytes goes to ``<key>/project-session.json.bak`` in the
+        user data folder (the evidence of a damaged file of the user's own). Never raises."""
+        bak = d / PROJECT_BAK
+        try:
+            with path.open("rb") as f:
+                data = f.read(MAX_SESSION_BYTES + 1)
+            if len(data) <= MAX_SESSION_BYTES:
+                atomic_write_bytes(bak, data, fsync=False)
+            else:
+                bak = None
+        except OSError as e:
+            log.error("%s: %s; ignored (no copy kept: %s)", path, reason, e)
+            return
+        log.warning("%s: %s; ignored%s", path, reason, f" (copy in {bak})" if bak else "")
 
     def _load_session(self, path: Path, root: Path | None) -> Session:
         data = self._load_doc(path)

@@ -120,6 +120,7 @@ def test_signed_documents_verify_and_tampering_is_seen(tmp_path: Path) -> None:
     assert not signer.verify({**signed, "misc": {"x": [1, 2.5, "a"]}})
     assert not signer.verify({**signed, ps.SIGNATURE_KEY: "hmac-sha256:00"})
     assert not signer.verify({**signed, ps.SIGNATURE_KEY: 5})
+    assert not signer.verify({**signed, ps.SIGNATURE_KEY: "hmac-sha256:ą\ud800"})  # total
     other = ps.StateSigner(tmp_path / "other" / ps.KEY_FILE)  # another installation
     assert not other.verify(signed)
     assert not (tmp_path / "other" / ps.KEY_FILE).exists()  # verifying never makes a key
