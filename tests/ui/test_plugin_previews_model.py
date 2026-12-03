@@ -210,13 +210,13 @@ def test_content_condition_reads_the_start_of_the_text(plugin: Path) -> None:
         return SimpleNamespace(view=view)
 
     with pytest.MonkeyPatch.context() as mp:
-        from untitled3000.ui.plugins import wx_api
+        from untitled3000.ui.plugins import wx_runtime
 
         class FakeView:
             def __init__(self, ed: Any, _rt: Any) -> None:
                 self.syntax = ed.buffer.syntax
 
-        mp.setattr(wx_api, "WxView", FakeView)
+        mp.setattr(wx_runtime, "WxView", FakeView)
         assert cad.accepts(page("x = 1\nimport cad\n"))
         assert not cad.accepts(page("x = 1\n"))  # content first: applies not asked
         assert seen == ["python"]

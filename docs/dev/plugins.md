@@ -13,13 +13,31 @@ on every OS (pass `encoding=` anyway; `locale.getencoding()` still names the ANS
 
 Design: [ARCHITECTURE.md §10](../../ARCHITECTURE.md). Code: `src/untitled3000/api/`
 (the contract), `ui/plugins/host.py` (loading, activation, isolation),
-`ui/plugins/wx_api.py` (the API implementation), `ui/plugins/decor.py` (decorations),
+`ui/plugins/wx_api.py` (the API implementation; see the module map below),
+`ui/plugins/decor.py` (decorations),
 `ui/plugins/save_run.py` + `core/save_participants.py` + `core/minimal_edit.py` (save
 participants),
 `services/plugin_manager.py` + `ui/plugins/manager.py` (install / update),
 `core/plugin_manifest.py`, `core/plugin_store.py`, `core/plugin_source.py` (install spec,
 per-plugin tags), `core/semver.py`,
 `core/plugin_imports.py`.
+
+### Module map of the host side (`ui/plugins/`)
+
+| Module | Holds |
+| --- | --- |
+| `host.py` | `PluginHost`: discovery, contributions, activation / deactivation / reload, command, event, save-participant and provider bookkeeping, error reporting. Also re-exports the names of `records.py`. |
+| `records.py` | `PluginRecord`, `State`, `CONTRIBUTING`, the module package names, `builtin_plugins_dir`. |
+| `wx_api.py` | A façade only: re-exports every name of the `wx_*` modules below (importers may use either). |
+| `wx_runtime.py` | `PluginRuntime`, the `api.PluginContext` of one activation: guard, tasks, decorations, caret / undo bookkeeping, dispose. |
+| `wx_view.py` | `WxView` (`api.View` on an editor tab). |
+| `wx_window.py` | `WxWindow` (`api.Window` on a main frame): files, groups, quick panel, dialogs. |
+| `wx_context.py` | `ctx.commands`, `ctx.events`, `ctx.settings`, `ctx.log`, `_Task`, the `SystemExit` containment. |
+| `wx_fields.py` | Status bar fields and text input hooks. |
+| `wx_positions.py` | Character <-> UTF-8 byte offset conversion (`to_byte`, `to_char`, ...). |
+
+New code imports from the defining module; `wx_api` / `host` stay for existing importers
+(tests patch names where they are looked up: `wx_runtime.WxView`, not `wx_api.WxView`).
 
 ## A minimal plugin
 
@@ -2167,7 +2185,7 @@ untitled3000-plugins/
   keys: the pure `core/plugin_context.ContextStore` (global + per buffer id, namespace and
   value checks; vectors `tests/vectors/plugin_context/`), returned by a context provider for
   the focused editor or else the active tab; `BufferClosed` drops a view's keys, the runtime's
-  `dispose` a plugin's. Status fields: `wx_api._StatusField` = one `extensions.StatusField`
+  `dispose` a plugin's. Status fields: `wx_fields._StatusField` = one `extensions.StatusField`
   `plugin:<plugin>.<name>` per window (that is the key of the field in `frame.ext.status`, e.g.
   `plugin:vim.mode` — what a test reading the status bar asks for). Typed text: `EditorView._on_char` (EVT_CHAR, bound
   before Scintilla's own handler) → `on_text_input` (set in `MainFrame._add_view`) →

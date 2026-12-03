@@ -52,7 +52,7 @@ from untitled3000.core.watch import Changed, Created, Deleted, Moved, Rescan
 if TYPE_CHECKING:
     from untitled3000.core.watch import TreeEvent, TreeWatch, WatchEvent
     from untitled3000.ui.plugins.host import PluginHost
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 log = logging.getLogger(__name__)
 

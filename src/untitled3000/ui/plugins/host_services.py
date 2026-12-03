@@ -36,7 +36,7 @@ from untitled3000.core.paths import path_key
 
 if TYPE_CHECKING:
     from untitled3000.ui.main_frame import MainFrame
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 
 class PendingResult[T](api.Pending[T]):

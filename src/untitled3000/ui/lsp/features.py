@@ -471,7 +471,7 @@ class LspFeatures:
     def _ask_plugins(self, req: _Request, entries: list[Any]) -> None:
         """Run the plugins' providers ``entries`` for ``req``; each answer joins the list
         as it arrives."""
-        from untitled3000.ui.plugins.wx_api import to_char
+        from untitled3000.ui.plugins.wx_positions import to_char
 
         view = req.view
         offset = view.GetCurrentPos()
@@ -819,7 +819,7 @@ class LspFeatures:
         on_done: Callable[[list[Any]], None],
     ) -> ProviderRun:
         """Ask the plugins' providers ``entries`` about byte ``offset`` (not started)."""
-        from untitled3000.ui.plugins.wx_api import to_char
+        from untitled3000.ui.plugins.wx_positions import to_char
 
         return self.frame.app.plugins.provider_run(entries, view, to_char(view, offset), on_done)
 
@@ -898,7 +898,7 @@ class LspFeatures:
         first ``region`` around the hovered position (byte offset; None: none given)."""
         if not answers:
             return [], None
-        from untitled3000.ui.plugins.wx_api import to_byte, to_char
+        from untitled3000.ui.plugins.wx_positions import to_byte, to_char
 
         here = to_char(view, offset)
         parts: list[HoverPart] = []

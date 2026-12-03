@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     import concurrent.futures
 
     from untitled3000 import api
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 
 @dataclass(eq=False)

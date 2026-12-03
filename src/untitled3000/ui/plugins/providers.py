@@ -42,7 +42,7 @@ from untitled3000.core.providers import (
 if TYPE_CHECKING:
     import concurrent.futures
 
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 type Kind = Literal["hover", "definition", "completion"]
 KINDS: tuple[Kind, ...] = ("hover", "definition", "completion")
