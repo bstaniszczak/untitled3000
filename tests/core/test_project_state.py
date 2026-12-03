@@ -249,6 +249,17 @@ def test_rebase_moves_tab_paths_below_the_old_root(tmp_path: Path) -> None:
     assert ps.rebase(s, str(new), new) == 0
 
 
+def test_rebase_a_session_saved_on_another_system(tmp_path: Path) -> None:
+    # saved on Linux / macOS, opened here (on Windows Path("/x/a.py") is "\x\a.py")
+    new = normalize_path(tmp_path / "new")
+    s = _session(new, [ViewState(path=Path("/somewhere/else/src/a.py"))])
+    assert ps.rebase(s, "/somewhere/else", new) == 1
+    assert s.groups[0].tabs[0].path == new / "src" / "a.py"
+    w = _session(new, [ViewState(path=Path("C:\\old\\proj\\b.py"))])  # saved on Windows
+    assert ps.rebase(w, "C:\\old\\proj", new) == 1
+    assert w.groups[0].tabs[0].path == new / "b.py"
+
+
 def _window(*tabs: ViewState) -> FloatingWindowState:
     return FloatingWindowState(WindowGeometry(0, 0, 400, 300), [GroupState(list(tabs))], 0)
 

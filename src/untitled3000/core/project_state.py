@@ -60,6 +60,7 @@ from untitled3000.core.paths import (
     safe_parts,
 )
 from untitled3000.core.project import CONFIG_DIR
+from untitled3000.platform import IS_WINDOWS
 
 if TYPE_CHECKING:
     from untitled3000.core.session import Session, ViewState
@@ -369,7 +370,9 @@ def rebase(session: Session, old_root: str | os.PathLike[str], new_root: Path) -
     for v in [*session.views(), *(v for w in windows for v in w.views())]:
         if v.path is None:
             continue
-        rel = rel_under(str(v.path), str(old_root))
+        # on Windows a Path spells "/" as "\": a root saved on Linux / macOS
+        # ("/home/me/p") only matches with Windows rules, which accept both separators
+        rel = rel_under(str(v.path), str(old_root), windows=True if IS_WINDOWS else None)
         if rel is None:
             continue
         parts = safe_parts(rel)
