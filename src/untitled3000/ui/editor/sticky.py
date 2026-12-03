@@ -178,6 +178,7 @@ class StickyScroll:
         self.panel: StickyPanel | None = None
         self.lines: list[int] = []  # pinned document lines, outermost first
         self._busy = False
+        self._texts: list[bytes] = []  # the pinned lines' text as last drawn (cheap scroll key)
 
     # -- configuration --------------------------------------------------------------------
     def configure(self, max_lines: int) -> None:
@@ -228,14 +229,18 @@ class StickyScroll:
         if self._busy:
             return
         if updated & (stc.STC_UPDATE_V_SCROLL | stc.STC_UPDATE_CONTENT):
-            self.refresh()
+            self.refresh(content=bool(updated & stc.STC_UPDATE_CONTENT))
         if updated & stc.STC_UPDATE_H_SCROLL and self.lines and self.panel is not None:
             self.panel.Refresh()
         if self.lines and updated & (stc.STC_UPDATE_SELECTION | stc.STC_UPDATE_CONTENT):
             self._clear_caret()
 
-    def refresh(self, *, force: bool = False) -> None:
-        """Recompute the pinned lines; update the panel when they (or their text) changed."""
+    def refresh(self, *, force: bool = False, content: bool = True) -> None:
+        """Recompute the pinned lines; update the panel when they (or their text) changed.
+
+        ``content=False`` (a pure scroll: the document did not change, so neither did the
+        styles of the lines) compares the pinned lines and their text first and builds the
+        styled rows - one ``GetStyleAt`` per byte - only when those differ."""
         view = self.view
         first = view.GetFirstVisibleLine()
         top = view.DocLineFromVisible(first)
@@ -244,10 +249,14 @@ class StickyScroll:
         lines = self._pinned(first, top) if top > 0 else []
         if not lines and not self.lines and self.panel is None:
             return
-        rows = [self._row(line) for line in lines]
         panel = self.panel
-        if lines == self.lines and panel is not None and rows == panel.rows and not force:
+        same = lines == self.lines and panel is not None and not force
+        if same and not content and [self._text(n) for n in lines] == self._texts:
             return
+        rows = [self._row(line) for line in lines]
+        if same and rows == panel.rows:  # type: ignore[union-attr]
+            return
+        self._texts = [r[1] for r in rows]
         self.lines = lines
         if not lines:
             if panel is not None:
@@ -284,12 +293,17 @@ class StickyScroll:
         view = self.view
         return view.GetLineIndentPosition(line) >= view.GetLineEndPosition(line)
 
-    def _row(self, line: int) -> Row:
+    def _text(self, line: int) -> bytes:
         view = self.view
         start = view.PositionFromLine(line)
         end = min(view.GetLineEndPosition(line), start + MAX_LINE_BYTES)
         # not GetStyledText: on wxGTK it hands back bytes of a buffer that is already freed
-        text = bytes(view.GetTextRangeRaw(start, end))
+        return bytes(view.GetTextRangeRaw(start, end))
+
+    def _row(self, line: int) -> Row:
+        view = self.view
+        start = view.PositionFromLine(line)
+        text = self._text(line)
         styles = bytes(view.GetStyleAt(start + i) & 0xFF for i in range(len(text)))
         return line, text, styles
 

@@ -70,6 +70,9 @@ TICK_S = 600.0  # the periodic update check looks this often whether a check is 
 NOTICE_TIMEOUT_S = 300.0  # the clickable update notice stays this long (or until replaced)
 
 
+NEEDS_PERMISSION = "needs the permission"  # prefix of a restore failure to grant
+
+
 class PluginManagerUI:
     def __init__(self, host: PluginHost) -> None:
         self.host = host
@@ -592,6 +595,8 @@ class PluginManagerUI:
                     )
                 except CodeChanged as exc:
                     out.append((e, exc))
+                except PermissionsNeeded as exc:
+                    out.append((e, f"{NEEDS_PERMISSION} {', '.join(exc.permissions)}: {exc}"))
                 except Exception as exc:
                     out.append((e, str(exc) or type(exc).__name__))
                 else:
@@ -608,8 +613,14 @@ class PluginManagerUI:
                     changed.append((e, r))
                     continue
                 if isinstance(r, str):
-                    failed.append(e.name)
-                    self.host.log.write(e.name, "error", f"restoring from {e.repo_url}: {r}")
+                    needs = r.startswith(NEEDS_PERMISSION)
+                    failed.append(f"{e.name}: needs a permission" if needs else e.name)
+                    how = (
+                        " — reinstall it or use Manage Installed Plugins to grant it"
+                        if needs
+                        else ""
+                    )
+                    self.host.log.write(e.name, "error", f"restoring from {e.repo_url}: {r}{how}")
                     continue
                 self._restored(e, r)
                 restored += 1
