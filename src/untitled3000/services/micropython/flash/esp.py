@@ -143,15 +143,15 @@ async def _flash(
     if cancel is not None and cancel.cancelled:
         return FlashResult("cancelled", CANCEL_SAFE, warnings=warnings)
 
-    if before is not None:
-        try:
-            await before()
-        except Exception as e:
-            log.exception("flash: closing the device session failed")
-            return FlashResult(
-                "failed", f"Could not release the serial port: {e}", warnings=warnings
-            )
-    try:
+    try:  # ``after`` runs whenever ``before`` was started, even if it failed half-way
+        if before is not None:
+            try:
+                await before()
+            except Exception as e:
+                log.exception("flash: closing the device session failed")
+                return FlashResult(
+                    "failed", f"Could not release the serial port: {e}", warnings=warnings
+                )
         return await _run_steps(steps, cmd, progress, cancel, extra_env, warnings)
     finally:
         if after is not None:

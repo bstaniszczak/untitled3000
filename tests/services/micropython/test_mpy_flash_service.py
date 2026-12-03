@@ -267,6 +267,62 @@ def test_session_hooks_run_around_the_flash_even_on_failure(
     assert result.status == "failed" and order == []
 
 
+def test_after_runs_when_before_fails_half_way(env: EsptoolEnv, bin_file: Path) -> None:
+    order: list[str] = []
+
+    async def before() -> None:
+        order.append("before")
+        raise RuntimeError("closed, then boom")
+
+    async def after() -> None:
+        order.append("after")
+
+    result, _ = flash(env, bin_file, before=before, after=after)
+    assert result.status == "failed" and "Could not release" in result.message
+    assert order == ["before", "after"]
+
+
+def test_after_runs_when_the_task_is_cancelled_inside_before(
+    env: EsptoolEnv, bin_file: Path
+) -> None:
+    order: list[str] = []
+
+    async def before() -> None:
+        order.append("before")
+        await asyncio.sleep(30)
+
+    async def after() -> None:
+        order.append("after")
+
+    async def go() -> None:
+        task = asyncio.ensure_future(
+            flash_esp(
+                ESP, "COM7", bin_file, env=env, esptool_cmd=FAKE_CMD, before=before, after=after
+            )
+        )
+        await asyncio.sleep(0.3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    run(go())
+    assert order == ["before", "after"]
+
+
+def test_uf2_after_runs_when_before_fails(drive: Path, uf2_file: Path) -> None:
+    order: list[str] = []
+
+    async def before() -> None:
+        order.append("before")
+        raise RuntimeError("boom")
+
+    async def after() -> None:
+        order.append("after")
+
+    result = run(flash_uf2(RP, uf2_file, drive, before=before, after=after))
+    assert result.status == "failed" and order == ["before", "after"]
+
+
 def test_cancel_while_writing_kills_esptool_and_warns(
     env: EsptoolEnv, bin_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -140,13 +140,13 @@ async def flash_uf2(
         if progress is not None:
             loop.call_soon_threadsafe(_deliver, progress, ev)
 
-    if before is not None:
-        try:
-            await before()
-        except Exception as e:
-            log.exception("flash: closing the device session failed")
-            return FlashResult("failed", f"Could not release the board: {e}")
-    try:
+    try:  # ``after`` runs whenever ``before`` was started, even if it failed half-way
+        if before is not None:
+            try:
+                await before()
+            except Exception as e:
+                log.exception("flash: closing the device session failed")
+                return FlashResult("failed", f"Could not release the board: {e}")
         target = root / firmware.name
         res = await asyncio.to_thread(copy_firmware, firmware, target, cancel, report, chunk)
     finally:
