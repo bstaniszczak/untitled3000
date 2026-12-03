@@ -129,10 +129,16 @@ def setting_target(rt: PluginRuntime, key: Any) -> SettingTarget:
     schema. ``TypeError`` / ``ValueError``."""
     from untitled3000.core import settings_access as access
     from untitled3000.core.plugin_permissions import WRITE_ANY_SETTING
+    from untitled3000.core.settings_schema import editor_sections
 
     write_any = WRITE_ANY_SETTING in granted_permissions(rt.host, rt.record)
     known = {s.key: s for s in schema_specs(rt.host)} if write_any else {}
-    return access.setting_target(rt.name, key, write_any=write_any, known=known)
+    reserved = (
+        frozenset()
+        if rt.record.builtin
+        else editor_sections(rt.host.app.settings_loader.default_file)
+    )
+    return access.setting_target(rt.name, key, write_any=write_any, known=known, reserved=reserved)
 
 
 def write_setting(

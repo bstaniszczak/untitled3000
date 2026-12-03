@@ -241,6 +241,15 @@ def plugin_settings(plugin: str, contributions: Iterable[Contribution]) -> list[
 
 
 @functools.cache
+def editor_sections(path: Path) -> frozenset[str]:
+    """The top-level keys of the default settings file at ``path`` (``editor``, ``git``,
+    ``lsp``, ``theme`` …, also ``syntax``): the editor's own namespaces. A plugin may not
+    be named like one (``core.plugin_manifest``) and never writes one as its own
+    (``core.settings_access``)."""
+    return frozenset(jsonc.loads(path.read_text(encoding="utf-8")))
+
+
+@functools.cache
 def default_file_settings(path: Path) -> tuple[SettingSpec, ...]:
     """:func:`core_settings` of the default settings file at ``path`` — read and parsed
     once (about 2 ms), then cached for the process. The values are shared: copy them."""

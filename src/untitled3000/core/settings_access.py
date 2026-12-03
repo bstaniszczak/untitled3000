@@ -22,6 +22,10 @@ these before anything is written.
     there (:func:`check_project_trust`) — a machine-scoped setting, or the machine-scoped
     parts of an object (``lsp.servers.<name>.command``). ``unset`` is always allowed.
 
+* **A plugin named like an editor section** (``git``, ``lsp`` …; only a plugin installed
+  before the manifest check existed — it is refused now, and not loaded): none of its keys
+  is "its own"; all need the permission and the rules above.
+
 Errors are :class:`~untitled3000.core.plugin_host.SettingKeyError` (a ``ValueError``; codes
 ``foreign_key``, ``bad_key``, ``unknown_key``, ``untrusted``) and ``TypeError`` for a value
 of the wrong type.
@@ -32,7 +36,7 @@ Pure, no wx, no I/O.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,14 +70,28 @@ class SettingTarget:
 
 
 def setting_target(
-    plugin: str, key: object, *, write_any: bool, known: Mapping[str, SettingSpec]
+    plugin: str,
+    key: object,
+    *,
+    write_any: bool,
+    known: Mapping[str, SettingSpec],
+    reserved: Collection[str] = (),
 ) -> SettingTarget:
     """The setting ``key`` names when plugin ``plugin`` may write / inspect it;
     ``write_any``: it has the permission; ``known``: the schema by key (needed only with
     the permission). ``TypeError`` for a non-str key, :class:`SettingKeyError` otherwise.
 
     A key without a dot is short for one of the plugin's own — except, with the permission,
-    a top-level setting of the schema (``"theme"``) the plugin does not declare itself."""
+    a top-level setting of the schema (``"theme"``) the plugin does not declare itself.
+
+    ``reserved``: the editor's section names (``settings_schema.editor_sections``) when
+    the plugin is **not** a built-in. A plugin named like one (``git``; the manifest check
+    refuses that, this is the second layer for a plugin installed before it) owns no
+    namespace: every key, ``git.path`` and the short ``path`` alike, is the editor's —
+    foreign, so it needs the permission, must be a schema key and goes through the type and
+    trust checks (never a target with ``spec=None``)."""
+    if plugin in reserved:
+        return _editor_target(plugin, key, write_any=write_any, known=known)
     if (
         write_any
         and isinstance(key, str)
@@ -97,6 +115,26 @@ def setting_target(
     if spec is None:
         raise SettingKeyError("unknown_key", _unknown(key, known))
     return SettingTarget(key.split("."), spec)
+
+
+def _editor_target(
+    plugin: str, key: object, *, write_any: bool, known: Mapping[str, SettingSpec]
+) -> SettingTarget:
+    if not isinstance(key, str):
+        raise TypeError(f"a setting key is a str, not {type(key).__name__}")
+    if not key:
+        raise SettingKeyError("bad_key", "an empty setting key")
+    if not write_any:
+        raise SettingKeyError(
+            "foreign_key",
+            f"{key!r}: the name {plugin!r} is a section of the editor's settings, so these are "
+            f'the editor\'s own; they need the permission "{WRITE_ANY_SETTING}" in plugin.json',
+        )
+    full = key if "." in key or key in known else f"{plugin}.{key}"
+    spec = known.get(full)
+    if spec is None:
+        raise SettingKeyError("unknown_key", _unknown(full, known))
+    return SettingTarget(full.split("."), spec)
 
 
 def _unknown(key: str, known: Mapping[str, SettingSpec]) -> str:

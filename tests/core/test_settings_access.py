@@ -26,6 +26,7 @@ from untitled3000.core.settings_access import (
 from untitled3000.core.settings_schema import (
     SettingSpec,
     default_file_settings,
+    editor_sections,
     plugin_settings,
 )
 
@@ -189,3 +190,61 @@ def test_objects_are_refused_only_for_their_machine_parts() -> None:
     with pytest.raises(SettingKeyError, match=r"lsp\.servers\.ruff\.command"):
         check_project_trust(servers, {"ruff": {"command": ["evil"]}}, trusted=False)
     assert held_back(["terminal", "profiles"], {}) == ["terminal.profiles"]
+
+
+# == a plugin named like an editor section ======================================================
+RESERVED = editor_sections(package_data_dir() / "default_settings.jsonc")
+
+
+def _git(key: object, *, write_any: bool) -> SettingTarget:
+    return setting_target("git", key, write_any=write_any, known=KNOWN, reserved=RESERVED)
+
+
+def test_the_editor_sections_are_the_top_level_keys_of_the_default_file() -> None:
+    assert {"git", "lsp", "terminal", "forge", "search", "docker", "debug", "plugins"} <= RESERVED
+    assert {"claude", "editor", "theme"} <= RESERVED and "vim" not in RESERVED
+
+
+@pytest.mark.parametrize("key", ["path", "git.path"])
+def test_a_plugin_named_git_cannot_write_the_editors_git_settings(key: str) -> None:
+    # before the fix: a SettingTarget(["git", "path"]) with spec=None, "its own"
+    with pytest.raises(SettingKeyError) as e:
+        _git(key, write_any=False)
+    assert e.value.code == "foreign_key" and f'"{WRITE_ANY_SETTING}"' in str(e.value)
+    for name, k in (("lsp", "servers"), ("terminal", "profiles")):
+        with pytest.raises(SettingKeyError):
+            setting_target(name, k, write_any=False, known=KNOWN, reserved=RESERVED)
+
+
+@pytest.mark.parametrize("key", ["path", "git.path"])
+def test_with_the_permission_it_is_the_editors_setting_with_type_and_trust_checks(
+    key: str,
+) -> None:
+    t = _git(key, write_any=True)
+    assert t.path == ["git", "path"] and t.spec is KNOWN["git.path"]
+    with pytest.raises(TypeError):
+        check_value(t, 5)
+    check_value(t, "C:/x/git.exe")
+    with pytest.raises(SettingKeyError) as e:
+        check_project_trust(t, "C:/x/git.exe", trusted=False)
+    assert e.value.code == "untrusted"
+    check_project_trust(t, "C:/x/git.exe", trusted=True)
+
+
+def test_a_reserved_plugin_name_has_no_own_keys_at_all() -> None:
+    with pytest.raises(SettingKeyError) as e:
+        _git("git.nope", write_any=True)
+    assert e.value.code == "unknown_key"
+    with pytest.raises(SettingKeyError) as e:
+        _git("", write_any=True)
+    assert e.value.code == "bad_key"
+    with pytest.raises(TypeError):
+        _git(3, write_any=False)
+
+
+def test_an_ordinary_or_built_in_plugin_keeps_its_own_namespace() -> None:
+    # not reserved (a built-in is passed no reserved names): its own key, no permission
+    t = setting_target("sql", "connections", write_any=False, known=KNOWN, reserved=RESERVED)
+    assert t == SettingTarget(["sql", "connections"])
+    t = setting_target("git", "git.path", write_any=False, known=KNOWN)
+    assert t.spec is None

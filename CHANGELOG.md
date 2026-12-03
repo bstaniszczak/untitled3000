@@ -77,6 +77,12 @@ minor versions may still change settings, commands and the plugin API.
   the status bar is shown but not remembered).
 
 ### Fixed
+- **Security: a plugin named like an editor settings section could write that section
+  without a permission.** A plugin named `git`, `lsp`, `terminal` ... counted `git.path`
+  as "its own" setting (no `settings.write_any`, no type or trust check). Now a plugin
+  whose name is a top-level section of the editor's default settings is refused at install
+  / load (`plugin.json` error: choose another name), and one installed earlier is not
+  loaded; built-in plugins are exempt (none is named like a section).
 - The session of a project inside WSL restores its tabs. Project-local state (0.7.1) dropped
   every tab of the stored session of such a project as a UNC path; now the canonical
   `\\wsl.localhost\<distro>\...` spelling inside the project's own distribution is
