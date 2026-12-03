@@ -50,7 +50,7 @@ minor versions may still change settings, commands and the plugin API.
   after you agree (also with `plugins.auto_update`); `plugins.json` records the answer
   (`"permissions"`) and *Plugins: Manage Installed Plugins* shows *may change any setting*.
 - **Local history.** The editor keeps versions of your files: on every
-  save (the first save of a file also keeps the content it replaced), before a reload after
+  save (also the content it replaced, when that is not the newest version yet), before a reload after
   an outside change (your unsaved text, then the new disk content) and before a Git
   discard. New commands `history.show_file` (*Local History: Show File History*, also in the
   tab menu and the file tree's menu), `history.restore_version` (context key `history_diff`:
@@ -62,8 +62,10 @@ minor versions may still change settings, commands and the plugin API.
   drive root or your home folder, folders that cannot be written and the window without a
   project use the editor's data folder. Both places are read together, so nothing disappears
   when a project falls back. History found in a project folder is treated as untrusted data:
-  it is only ever shown in a diff or restored by your command, and paths in it that lead
-  outside the project are ignored. `history.max_total_mb` counts per place. Settings
+  it is only ever shown in a diff or restored by your command, paths in it that lead
+  outside the project are ignored, and an index that is not exactly the editor's own (or
+  answers too slowly) is not used. Saving, reloading and Git discards never wait for the
+  history. `history.max_total_mb` counts per place. Settings
   `history.enabled`, `history.max_days`,
   `history.max_total_mb`, `history.max_file_kb`, `history.exclude`.
 

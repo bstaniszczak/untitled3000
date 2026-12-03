@@ -73,10 +73,28 @@ store prunes itself without looking into the other.
   a file (read, delete, orphan sweep); a row that fails is skipped when reading and deleted by
   `prune`. Column types are checked (SQLite does not enforce them): a row with a text
   `time_ms`, a `None` size and so on is skipped, not raised on.
+* **Exactly our schema.** Before anything is written to it (no WAL switch, no migration),
+  `ProjectStore._check_schema` compares the file's `sqlite_schema` (type, name, table and
+  SQL text of every object, read with `LIMIT 64`) with what this editor's migrations create
+  for its `user_version` (`store.expected_schema`, built on an in-memory database). Any
+  difference — a view (a `snapshot` view over an endless recursive CTE hangs a plain
+  `SELECT`), a trigger (an `INSTEAD OF INSERT` trigger makes inserts vanish), a virtual
+  table, an extra column / table / index, an expression index, `sqlite_stat1`, an unknown
+  or newer `user_version` — makes the store unavailable for the process: one warning, the
+  service writes the project's versions to the data folder (`LocalState.failed`), and the
+  foreign file is never changed, moved or "repaired". The data-folder stores are the
+  user's own and are not checked like that.
+* **Every statement has a deadline.** An untrusted store's connections are
+  `_BoundedConnection`s: each `execute` gets `STATEMENT_BUDGET_S` (5 s) plus the 5 s busy
+  timeout (waiting for another process's lock is no hang) for running and fetching,
+  enforced by SQLite's progress handler; a statement past it fails with `SQLITE_INTERRUPT`
+  and the store is unavailable for the rest of the process. So the single history writer
+  thread can never be held for good by one store.
 * **Bounded.** An `index.db` over 512 MiB (`MAX_INDEX_BYTES`) is not opened (the store is
   unavailable, the service falls back to the data folder); listings return at most 100 000
-  rows; a blob inflates to at most its recorded size and never above 256 MiB (a zlib bomb is
-  refused), and its SHA-256 must match; strings are capped.
+  rows (`MAX_ROWS`), a prune reads at most the newest 200 000 (`PRUNE_MAX_ROWS`, see
+  Pruning); a blob inflates to at most its recorded size and never above 256 MiB (a zlib
+  bomb is refused), and its SHA-256 must match; strings are capped.
 * **`encoding_info`** is reduced to `encoding` (a *text* codec: `rot13`, `hex`, `base64` ...
   are refused), `bom` (bool) and `eol` (one of the three line endings).
 * **SQLite itself**: `PRAGMA trusted_schema=OFF` and `SQLITE_DBCONFIG_DEFENSIVE` on every
@@ -204,7 +222,13 @@ Binary files (a NUL byte in the first 8 KB, except UTF-16 / UTF-32 text) are alw
 oldest rows until the bytes still referenced fit `max_total_mb` (a blob shared by several
 rows frees its bytes only with its last reference). **The newest version of every file is
 never pruned.** It runs on the writer thread, once after a store is first used in a process and
-after every 50 snapshots of a store, and on `prune()`.
+after every 50 snapshots of a store, and on `prune()`. One prune reads at most the newest
+`PRUNE_MAX_ROWS` (200 000) rows — a file with a row among them has its newest row among them
+too, so the protection holds; in a bigger store the older rows get only the age rule, in SQL
+(`_prune_tail`: past `max_days` and not the newest of their file, at most 200 000 per prune),
+and the size budget looks at the rows read. A blob is deleted when no row references it any
+more (one indexed lookup per candidate); the orphan sweep runs only when the store has at
+most 200 000 distinct blobs.
 
 Crash safety: a snapshot writes the **blob first, then the row**; a prune deletes the **rows
 first** (one transaction), then the blobs nothing references (a second transaction, so a
@@ -233,15 +257,23 @@ after inserting the row). A crash can therefore only leave *orphan blobs* (and s
   checkpoint_id=None, encoding_info=None)` is the generic fire-and-forget call (agent
   review uses it); it never raises and returns at once, work runs on the runtime / the
   store's writer thread. Pure decisions and row texts: `core/history_ui.py`.
+* **Invariant: a save, a git discard and a reload never wait on the history store** — not
+  on opening it (`quick_check`, a migration's `BEGIN IMMEDIATE`), not on a query, not on a
+  lock. Where the content *before* the operation is needed, the editor reads the file
+  itself (bounded by `max_file_kb`) and hands the bytes to the recorder; the store decides
+  later, on its writer thread, whether they are new (a snapshot with the same bytes as the
+  file's newest version is skipped). Tested with a store whose every call blocks and with
+  hostile `index.db` files (`tests/services/local_history/test_history_hostile_store.py`).
 * Hook points: `ui/documents.py:_write_view` — the async write runs
-  `_write_recorded` in its worker thread: `prior_disk` (blocking: only when the store has
-  nothing of the file; one stat + one lookup + one read, bounded by `max_file_kb`), the
-  write, then `record_saved` (bytes, or text encoded with the buffer's format). A sync
+  `_write_recorded` in its worker thread: `prior_disk` (one stat + one read, bounded by
+  `max_file_kb`; no store access), the write, then `record_saved` (fire and forget: the
+  replaced content, then the saved bytes or text encoded with the buffer's format). A sync
   save (closing) skips the prior read. `reload_view.done` → `_record_reload`: the dirty
   buffer text (`reload`), then the disk content read again (`reload`).
   `ui/git/bridge.py:discard` / `apply_selection` and `WorkingChanges` / `Untracked`
   discard (`GitSource.before_discard`, set by `DiffTab`) → `snapshot_before_revert`
-  (`revert`). Branch switches are not hooked.
+  (`revert`): awaits only the file read, the snapshot itself is fired. Branch switches are
+  not hooked.
 * Diff source: `ui/diffview/history.py:HistoryVersion` (kind `history`, computed document,
   no caps). The UI keeps `buffer_text` current through `buffer_provider` /
   `sync_buffer()` (GUI thread) — `DiffTab.file_saved` and `ui/history/actions.open_diff`

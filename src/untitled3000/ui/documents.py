@@ -99,9 +99,11 @@ def _write_recorded(
     target: Path, payload: str | bytes, fmt: TextFormat, *, atomic: bool, history: Any
 ) -> os.stat_result:
     """:func:`_write_payload` for a save with local history (worker thread): the content
-    being replaced is kept first when the history has none of the file yet, the saved bytes
-    after the write succeeded. Neither can fail or delay the write beyond that one-time
-    read (both helpers swallow their errors)."""
+    being replaced is read first (one file read, bounded by ``history.max_file_kb``), the
+    write runs, then both are handed to the history (fire and forget; the store keeps the
+    old content only when it is new to it). The history store is never consulted here: a
+    slow, locked or hostile store cannot delay or fail the write (both helpers swallow
+    their errors)."""
     prior = history.prior_disk(target)
     st = _write_payload(target, payload, fmt, atomic=atomic)
     history.record_saved(target, payload, fmt, prior)

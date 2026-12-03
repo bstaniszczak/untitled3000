@@ -47,6 +47,12 @@ log = logging.getLogger(__name__)
 MAX_READ_BYTES = 256 * 1024 * 1024  # one version, uncompressed (a zlib bomb is cut here)
 MAX_INDEX_BYTES = 512 * 1024 * 1024  # an untrusted index.db bigger than this is not opened
 MAX_ROWS = 100_000  # most rows one listing returns
+PRUNE_MAX_ROWS = 200_000  # most index rows one prune reads (the newest ones)
+#: an untrusted store: one SQL statement (running and fetching its rows) may take this long;
+#: then it is interrupted and the store is not used again in this process
+STATEMENT_BUDGET_S = 5.0
+_PROGRESS_STEPS = 1000  # SQLite VM instructions between two deadline checks
+_MAX_SCHEMA_OBJECTS = 64  # rows of a foreign sqlite_schema read for the comparison
 
 #: ``<project-id>:<row id>`` — opaque to callers
 SnapshotId = NewType("SnapshotId", str)
@@ -90,6 +96,54 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_migrate_to_1]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
+
+_SCHEMA_QUERY = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name"
+_expected: dict[int, list[tuple[Any, ...]]] = {}
+
+
+def expected_schema(version: int) -> list[tuple[Any, ...]]:
+    """The ``sqlite_schema`` rows (type, name, table, SQL text) of a database this editor
+    made at ``user_version == version``: the migrations up to it, run on an in-memory
+    database (cached)."""
+    rows = _expected.get(version)
+    if rows is None:
+        conn = sqlite3.connect(":memory:")
+        try:
+            for step in MIGRATIONS[:version]:
+                step(conn)
+            rows = conn.execute(_SCHEMA_QUERY).fetchall()
+        finally:
+            conn.close()
+        _expected[version] = rows
+    return rows
+
+
+class _BoundedConnection(sqlite3.Connection):
+    """A connection whose every ``execute`` gets a deadline (``budget_s`` seconds from the
+    call, for running the statement and fetching its rows), enforced by SQLite's progress
+    handler: a statement past it fails with ``SQLITE_INTERRUPT``. ``budget_s`` None: no
+    deadline (the user's own stores in the data folder)."""
+
+    budget_s: float | None = None
+    _deadline: float = 0.0
+
+    def arm(self, budget_s: float) -> None:
+        self.budget_s = budget_s
+        self._deadline = time.monotonic() + budget_s
+        self.set_progress_handler(self._tick, _PROGRESS_STEPS)
+
+    def _tick(self) -> int:
+        return 1 if time.monotonic() > self._deadline else 0
+
+    def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:  # pyright: ignore[reportIncompatibleMethodOverride]
+        if self.budget_s is not None:
+            self._deadline = time.monotonic() + self.budget_s
+        return super().execute(sql, parameters)
+
+
+def _interrupted(exc: BaseException) -> bool:
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and (code & 0xFF) == sqlite3.SQLITE_INTERRUPT
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,23 +285,44 @@ class ProjectStore:
         finally:
             conn.close()
 
-    def _open(self, *, init: bool = False) -> sqlite3.Connection:
+    def _open(self) -> sqlite3.Connection:
         # isolation_level=None: autocommit, transactions are explicit (BEGIN IMMEDIATE)
-        conn = sqlite3.connect(self.db_path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+        conn = sqlite3.connect(
+            self.db_path,
+            timeout=BUSY_TIMEOUT_MS / 1000,
+            isolation_level=None,
+            factory=_BoundedConnection,
+        )
         try:
+            if self.untrusted:  # before anything reads the foreign schema
+                # + the busy timeout: waiting for another process's lock is no hang
+                conn.arm(STATEMENT_BUDGET_S + BUSY_TIMEOUT_MS / 1000)
             conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-            if init:
-                self._set_wal(conn)
-            conn.execute("PRAGMA synchronous=NORMAL")
             # the file may be foreign: a view / trigger in its schema must not run SQL
             # functions that touch the outside
             conn.execute("PRAGMA trusted_schema=OFF")
             with contextlib.suppress(AttributeError, sqlite3.Error):
                 conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
+            conn.execute("PRAGMA synchronous=NORMAL")
         except sqlite3.Error:
             conn.close()
             raise
         return conn
+
+    def _check_schema(self, conn: sqlite3.Connection) -> None:
+        """An untrusted index must hold exactly what this editor creates — the tables,
+        indexes and their SQL text of its ``user_version`` (:func:`expected_schema`): a
+        view, trigger, virtual table, extra column, expression index or any other object
+        could make a plain query endless or huge (a ``snapshot`` view over a recursive
+        CTE). Read-only; raises :class:`StoreUnavailable` (the file is left as it is)."""
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if not isinstance(version, int) or not 0 <= version <= SCHEMA_VERSION:
+            self._unavailable = True
+            raise StoreUnavailable(f"index schema {version} is not one this editor knows")
+        rows = conn.execute(_SCHEMA_QUERY + " LIMIT ?", (_MAX_SCHEMA_OBJECTS,)).fetchall()
+        if rows != expected_schema(version):
+            self._unavailable = True
+            raise StoreUnavailable("index.db has an unexpected schema: not used")
 
     @staticmethod
     def _set_wal(conn: sqlite3.Connection) -> None:
@@ -294,8 +369,11 @@ class ProjectStore:
             self._ready = True
 
     def _init_db(self) -> None:
-        conn = self._open(init=True)
+        conn = self._open()
         try:
+            if self.untrusted:  # before anything is written to the file (WAL, migration)
+                self._check_schema(conn)
+            self._set_wal(conn)
             conn.execute("BEGIN IMMEDIATE")
             try:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -353,6 +431,12 @@ class ProjectStore:
                 self._failed(what, e)
                 return default
             except sqlite3.DatabaseError as e:
+                if self.untrusted and _interrupted(e):  # past STATEMENT_BUDGET_S
+                    self._unavailable = True
+                    self._ready = False
+                    self._warn_once("unavailable", StoreUnavailable(f"{what} took too long"))
+                    self._failed(what, e)
+                    return default
                 if _corrupt(e) and attempt == 0:
                     try:
                         with self._init_lock:
@@ -536,7 +620,15 @@ class ProjectStore:
             try:
                 rows: list[Row] = []
                 bad: list[int] = []  # rows a foreign / damaged index filled with junk
-                for r in conn.execute("SELECT id, key, time_ms, blob, stored FROM snapshot"):
+                seen = 0
+                # the newest PRUNE_MAX_ROWS rows: a file with a row among them has its
+                # newest row among them too, so prune_plan protects the right one
+                for r in conn.execute(
+                    "SELECT id, key, time_ms, blob, stored FROM snapshot"
+                    " ORDER BY time_ms DESC, id DESC LIMIT ?",
+                    (PRUNE_MAX_ROWS,),
+                ):
+                    seen += 1
                     if policy.valid_row(*r):
                         rows.append(Row(*r))
                     elif isinstance(r[0], int):
@@ -555,6 +647,9 @@ class ProjectStore:
                     conn.execute(
                         f"DELETE FROM snapshot WHERE id IN ({','.join('?' * len(chunk))})", chunk
                     )
+                tail = 0
+                if seen >= PRUNE_MAX_ROWS and rows and limits.max_days > 0:
+                    tail = self._prune_tail(conn, rows[-1].time_ms, t, limits.max_days)
                 conn.execute("COMMIT")
             except BaseException:
                 with contextlib.suppress(sqlite3.Error):
@@ -564,25 +659,49 @@ class ProjectStore:
             # its row in (the blob is kept) or re-checks the blob after inserting it
             conn.execute("BEGIN IMMEDIATE")
             try:
+                blobs = freed = 0
+                for digest in candidates:
+                    used = conn.execute(
+                        "SELECT 1 FROM snapshot WHERE blob=? LIMIT 1", (digest,)
+                    ).fetchone()
+                    if used is None:
+                        freed += self._delete_blob(digest)
+                        blobs += 1
                 referenced = {
                     r[0]
-                    for r in conn.execute("SELECT DISTINCT blob FROM snapshot")
+                    for r in conn.execute(
+                        "SELECT DISTINCT blob FROM snapshot LIMIT ?", (PRUNE_MAX_ROWS + 1,)
+                    )
                     if isinstance(r[0], str)
                 }
-                blobs = freed = 0
-                for digest in candidates - referenced:
-                    n = self._delete_blob(digest)
-                    blobs += 1
-                    freed += n
-                b, f = self._remove_orphans(referenced, t / 1000 - orphan_grace_s)
+                b = f = 0
+                if len(referenced) <= PRUNE_MAX_ROWS:  # else: too many to know which are orphans
+                    b, f = self._remove_orphans(referenced, t / 1000 - orphan_grace_s)
                 conn.execute("COMMIT")
             except BaseException:
                 with contextlib.suppress(sqlite3.Error):
                     conn.execute("ROLLBACK")
                 raise
-            return PruneResult(len(doomed), blobs + b, freed + f)
+            return PruneResult(len(doomed) + tail, blobs + b, freed + f)
 
         return self._run(work, PruneResult(), "prune")
+
+    @staticmethod
+    def _prune_tail(conn: sqlite3.Connection, oldest_seen: int, now_ms: int, max_days: int) -> int:
+        """A store with more than :data:`PRUNE_MAX_ROWS` rows: of the rows older than every
+        row the prune read, delete (in SQL, at most ``PRUNE_MAX_ROWS``) those past
+        ``max_days`` that are not the newest of their file — the age rule of
+        :func:`~history_policy.prune_plan` without reading them. Their blobs become orphans
+        (removed by a later sweep). The size budget only looks at the rows read."""
+        cutoff = now_ms - max_days * 86_400_000
+        cur = conn.execute(
+            "DELETE FROM snapshot WHERE id IN (SELECT s.id FROM snapshot s"
+            " WHERE s.time_ms < ? AND s.time_ms < ? AND EXISTS (SELECT 1 FROM snapshot n"
+            " WHERE n.key = s.key AND (n.time_ms > s.time_ms"
+            " OR (n.time_ms = s.time_ms AND n.id > s.id))) LIMIT ?)",
+            (oldest_seen, cutoff, PRUNE_MAX_ROWS),
+        )
+        return max(cur.rowcount, 0)
 
     def _remove_orphans(self, referenced: set[str], older_than: float) -> tuple[int, int]:
         """Delete blobs no row references and stale temp files (older than ``older_than``,

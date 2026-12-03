@@ -14,26 +14,6 @@ def test_encoding_info_of() -> None:
     assert h.encoding_info_of(fmt) == {"encoding": "utf-16-le", "bom": True, "eol": "\r\n"}
 
 
-def test_should_keep_previous_only_for_an_unknown_existing_file() -> None:
-    def keep(**over: object) -> bool:
-        args: dict[str, object] = {
-            "enabled": True,
-            "has_snapshot": False,
-            "exists": True,
-            "size": 10,
-            "max_bytes": 100,
-        }
-        args.update(over)
-        return h.should_keep_previous(**args)  # type: ignore[arg-type]
-
-    assert keep()
-    assert not keep(enabled=False)
-    assert not keep(has_snapshot=True)
-    assert not keep(exists=False)
-    assert not keep(size=0)
-    assert not keep(size=101)
-
-
 def test_decode_version_uses_the_encoding_info() -> None:
     data = "zażółć\n".encode("cp1250")
     assert h.decode_version(data, {"encoding": "cp1250"}) == "zażółć\n"

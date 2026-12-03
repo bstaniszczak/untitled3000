@@ -168,6 +168,30 @@ def test_prune_by_age_keeps_newest(st: ProjectStore, root: Path) -> None:
     assert len(blob_files(st)) == 3
 
 
+def test_prune_reads_a_bounded_number_of_rows(
+    st: ProjectStore, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More rows than one prune reads: the newest PRUNE_MAX_ROWS get the full plan, the
+    older ones the age rule in SQL — never a file's newest version."""
+    monkeypatch.setattr(store_mod, "PRUNE_MAX_ROWS", 4)
+    fill(st, root, "old.py", 3, age_days=60)  # all beyond the rows read
+    fill(st, root, "lone.py", 1, age_days=90)  # its only (newest) version: kept
+    fill(st, root, "new.py", 4, age_days=1)  # the 4 rows read
+    r = st.prune(LIM)
+    assert r.rows == 2  # old.py's two older versions, deleted by the tail rule
+    assert len(st.timeline(root / "old.py")) == 1
+    assert len(st.timeline(root / "lone.py")) == 1
+    assert len(st.timeline(root / "new.py")) == 4
+    # their blobs are orphans now; no sweep while the store has more distinct blobs than a
+    # prune reads (which are orphans is not known) ...
+    st.prune(LIM, orphan_grace_s=-1)
+    assert len(blob_files(st)) == 8
+    # ... a sweep removes them once it can know
+    monkeypatch.setattr(store_mod, "PRUNE_MAX_ROWS", 100)
+    st.prune(LIM, orphan_grace_s=-1)
+    assert len(blob_files(st)) == 6
+
+
 def test_prune_by_size_oldest_first(st: ProjectStore, root: Path) -> None:
     fill(st, root, "a.py", 5, age_days=3, size=2000)
     fill(st, root, "b.py", 5, age_days=2, size=2000)

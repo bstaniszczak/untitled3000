@@ -67,8 +67,26 @@ def test_save_keeps_the_previous_disk_content_once(tmp_path: Path, runtime: Asyn
     rec.record_saved(f, b"new\n", TextFormat(), prior)
     wait_for(lambda: len(versions(rec, f)) == 2)
     assert versions(rec, f) == [("save", b"new\n"), ("save", b"old\n")]
-    # the file has history now: the next save keeps only its own bytes
-    assert rec.prior_disk(f) is None
+    # the next save: the content it replaces is the newest version already (not kept twice)
+    prior = rec.prior_disk(f)
+    assert prior == b"new\n"
+    f.write_bytes(b"newer\n")
+    rec.record_saved(f, b"newer\n", TextFormat(), prior)
+    wait_for(lambda: len(versions(rec, f)) == 3)
+    time.sleep(0.2)
+    assert [d for _r, d in versions(rec, f)] == [b"newer\n", b"new\n", b"old\n"]
+
+
+def test_save_keeps_a_change_made_outside_the_editor(tmp_path: Path, runtime: AsyncRuntime) -> None:
+    rec = make(tmp_path, runtime)
+    f = tmp_path / "proj" / "a.py"
+    rec.record_saved(f, b"mine\n", TextFormat())
+    wait_for(lambda: len(versions(rec, f)) == 1)
+    f.write_bytes(b"theirs\n")  # not seen by the editor (e.g. while it was closed)
+    prior = rec.prior_disk(f)
+    rec.record_saved(f, b"mine again\n", TextFormat(), prior)
+    wait_for(lambda: len(versions(rec, f)) == 3)
+    assert [d for _r, d in versions(rec, f)] == [b"mine again\n", b"theirs\n", b"mine\n"]
 
 
 def test_save_of_text_encodes_with_the_format(tmp_path: Path, runtime: AsyncRuntime) -> None:
@@ -128,7 +146,8 @@ def test_snapshot_before_revert(tmp_path: Path, runtime: AsyncRuntime) -> None:
     f = tmp_path / "proj" / "a.py"
     f.write_bytes(b"work\n")
     runtime.submit(rec.snapshot_before_revert(f)).result(timeout=5)
-    assert versions(rec, f) == [("revert", b"work\n")]
+    f.write_bytes(b"discarded\n")  # the bytes were read before: the store keeps those
+    wait_for(lambda: versions(rec, f) == [("revert", b"work\n")])
     # a vanished file is skipped quietly
     runtime.submit(rec.snapshot_before_revert(tmp_path / "proj" / "gone.py")).result(timeout=5)
 

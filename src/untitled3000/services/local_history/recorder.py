@@ -4,10 +4,16 @@ versions into the local history (wx-free).
 * Everything is **fire and forget** and **never raises**: a store problem is logged, a save
   is never slowed down or failed by it. Calls are cheap on any thread — the work (encoding,
   reading a file, the store) runs on the async runtime and the history's writer thread.
+* **A save, a git discard and a reload never wait on the store** (not on opening it, a
+  query or a lock): where the content *before* the operation is needed, the caller reads
+  the file itself (:meth:`prior_disk`, :meth:`snapshot_before_revert`: one bounded file
+  read) and hands the bytes over; whether they are new is decided later, on the history's
+  writer thread (a snapshot with the same bytes as the file's newest version is skipped).
 * :meth:`record` is the generic call (``path``, bytes, ``reason``, optional
   ``checkpoint_id``); the rest are the editor's hook helpers built on it.
-* :meth:`prior_disk` is the one **blocking** helper (a store lookup and a file read); it is
-  meant for a worker thread only (the save's write runs in one).
+* :meth:`prior_disk` is the one **blocking** helper (a file read, bounded by
+  ``history.max_file_kb``); it is meant for a worker thread only (the save's write runs in
+  one).
 """
 
 from __future__ import annotations
@@ -62,6 +68,14 @@ class HistoryRecorder:
         except Exception:
             return False
 
+    @property
+    def max_file_bytes(self) -> int:
+        """``history.max_file_kb`` in bytes (0 when unknown: nothing is worth copying)."""
+        try:
+            return self.history._limits().max_file_bytes
+        except Exception:
+            return 0
+
     async def _safe(self, work: Callable[[], Coroutine[Any, Any, Any]]) -> None:
         try:
             await work()
@@ -110,8 +124,20 @@ class HistoryRecorder:
             log.exception("local history: recording the file on disk failed")
 
     async def snapshot_before_revert(self, path: str | os.PathLike[str]) -> None:
-        """The file as it is on disk, about to be thrown away (git discard): ``revert``."""
-        await self.snapshot_disk(path, history_ui.REVERT)
+        """The file as it is on disk, about to be thrown away (git discard): ``revert``.
+        Waits only for reading the file (bounded by ``history.max_file_kb``); the store
+        keeps the bytes afterwards, so a slow or broken store never holds the discard.
+        Never raises."""
+        try:
+            limits = self.history._limits()
+            if not limits.enabled:
+                return
+            data = await asyncio.to_thread(_read_limited, Path(path), limits.max_file_bytes)
+        except Exception:
+            log.exception("local history: reading the file before a discard failed")
+            return
+        if data is not None:
+            self.record(path, data, history_ui.REVERT)
 
     def record_disk(
         self,
@@ -127,28 +153,15 @@ class HistoryRecorder:
     # ------------------------------------------------------------------ the editor's hooks
 
     def prior_disk(self, path: Path) -> bytes | None:
-        """**Blocking (worker thread only).** The content a save is about to overwrite, when
-        the history has nothing of ``path`` yet (so the first edit of a file can be undone
-        from the history); else ``None``. Never raises."""
+        """**Blocking (worker thread only).** The content a save is about to overwrite (one
+        file read, ``None`` when history is off or the file is missing, empty or over
+        ``history.max_file_kb``). The store is **not** asked: :meth:`record_saved` hands
+        the bytes to it, and it keeps them only when they differ from the file's newest
+        version (so the first edit of a file, or a change made outside the editor, can be
+        undone from the history). Never raises."""
         try:
             limits = self.history._limits()
             if not limits.enabled:
-                return None
-            try:
-                st = path.stat()
-                exists, size = True, st.st_size
-            except OSError:
-                exists, size = False, 0
-            if not exists or not 0 < size <= limits.max_file_bytes:
-                return None  # nothing to keep: skip the store lookup
-            known = self.history.latest_sync(path) is not None
-            if not history_ui.should_keep_previous(
-                enabled=True,
-                has_snapshot=known,
-                exists=exists,
-                size=size,
-                max_bytes=limits.max_file_bytes,
-            ):
                 return None
             return _read_limited(path, limits.max_file_bytes)
         except Exception:
@@ -164,7 +177,8 @@ class HistoryRecorder:
     ) -> None:
         """After a successful write: the saved bytes (``payload`` is what was written: bytes
         as they are, text encoded with ``fmt``), after ``prior`` (the content the save
-        replaced, when the history had none) — in that order. Any thread."""
+        replaced, :meth:`prior_disk`; skipped by the store when it is already the file's
+        newest version) — in that order. Any thread; returns at once."""
         if not self.enabled:
             return
         info = history_ui.encoding_info_of(fmt)

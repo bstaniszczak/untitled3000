@@ -38,15 +38,6 @@ def encoding_info_of(fmt: TextFormat) -> dict[str, Any]:
     return {"encoding": fmt.encoding, "bom": fmt.bom, "eol": fmt.eol}
 
 
-def should_keep_previous(
-    *, enabled: bool, has_snapshot: bool, exists: bool, size: int, max_bytes: int
-) -> bool:
-    """Take a snapshot of the content a *save* is about to overwrite? Only when history is
-    on, the store knows nothing of the file yet (so the first edit is recoverable), the file
-    exists and is within the size limit."""
-    return enabled and not has_snapshot and exists and 0 < size <= max_bytes
-
-
 def decode_version(data: bytes, info: Mapping[str, Any] | None) -> str:
     """The text of a stored version: decoded with its ``encoding_info`` (default UTF-8), a
     BOM dropped (the editor keeps it as a flag, not in the text), bad bytes replaced."""

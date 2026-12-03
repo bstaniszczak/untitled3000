@@ -295,6 +295,7 @@ def test_hostile_rows_are_dropped(tmp_path: Path, proj: Path, data: Path):
     _insert(con, key, str(f), good, stored="many")
     _insert(con, key, str(f), good, reason=b"\x00\x01")
     con.close()
+    f.write_bytes(b"real\n")  # on disk: only the rows' (bad) paths could count as deleted
     t = run(h.timeline(f))
     assert [run(h.read(e.id)) for e in t] == [b"real\n"]
     assert [e.path for e in run(h.deleted_files(proj))] == []  # nothing outside is checked
