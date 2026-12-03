@@ -44,7 +44,7 @@ class _Commands(api.Commands):
         when: str | None = None,
         description: str | None = None,
     ) -> Disposable:
-        d = self._rt.host.register_command(
+        d = self._rt.host.commands.register(
             self._rt.record,
             command_id,
             fn,

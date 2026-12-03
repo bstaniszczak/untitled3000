@@ -27,7 +27,6 @@
 
 from __future__ import annotations
 
-import inspect
 import logging
 import sys
 from collections.abc import Callable
@@ -36,8 +35,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from untitled3000 import __version__
-from untitled3000.core.commands import CommandArgsError, CommandContext, CommandInfo
-from untitled3000.core.disposable import Disposable, DisposableGroup
+from untitled3000.core.disposable import Disposable
 from untitled3000.core.events import (
     ActiveViewChanged,
     BufferClosed,
@@ -54,6 +52,7 @@ from untitled3000.core.plugin_manifest import (
 from untitled3000.core.plugin_store import InstalledPlugin, PluginStore
 from untitled3000.core.settings import LayerData, deep_merge
 from untitled3000.core.settings_scope import plugin_machine_keys, set_plugin_machine_keys
+from untitled3000.ui.plugins.host_commands import PluginCommands
 from untitled3000.ui.plugins.loader import PluginLoader
 from untitled3000.ui.plugins.log import PluginLog
 from untitled3000.ui.plugins.provider_hub import PluginProviders
@@ -102,6 +101,7 @@ class PluginHost:
         self._handlers: dict[str, list[tuple[PluginRuntime, Callable[[api.Event], None]]]] = {}
         self._bus: list[Disposable] = []
         self.loader = PluginLoader(self)  # discovery, manifests, modules
+        self.commands = PluginCommands(self)  # manifest stubs, ctx.commands.register
         self.saves = PluginSaves(self)  # save participants (API 1.1.0)
         self.started = False
         self._manager: PluginManagerUI | None = None
@@ -235,7 +235,7 @@ class PluginHost:
         for rec in self.loader.discover():
             self.records[rec.name] = rec
             if rec.state in CONTRIBUTING:
-                self._contribute(rec)
+                self.commands.contribute(rec)
         self._rebuild_layers()
         bus = self.app.bus
         self._bus = [
@@ -298,41 +298,6 @@ class PluginHost:
             self._diagnostics.close()
 
     # == contributions ===========================================================================
-    def _contribute(self, rec: PluginRecord) -> None:
-        assert rec.manifest is not None
-        reg = self.app.registry
-        group = DisposableGroup()
-        for c in rec.manifest.commands:
-            if c.id in reg:
-                self.log.write(rec.name, "error", f"command {c.id} already exists — skipped")
-                continue
-            group.add(
-                reg.register(
-                    CommandInfo(
-                        c.id,
-                        self._stub(rec.name, c.id),
-                        c.title,
-                        c.kind,
-                        c.when,
-                        owner=rec.owner,
-                        description=c.description,
-                    )
-                )
-            )
-        rec.contributions = group
-        rec.contributed = True
-
-    def _uncontribute(self, rec: PluginRecord) -> None:
-        rec.contributions.dispose()
-        rec.contributions = DisposableGroup()
-        rec.contributed = False
-
-    def _stub(self, name: str, command_id: str) -> Callable[..., None]:
-        def run_plugin_command(ctx: CommandContext, **args: Any) -> None:
-            self._run_contributed(name, command_id, ctx, args)
-
-        return run_plugin_command
-
     def _rebuild_layers(self) -> None:
         """Keymap and settings ``plugins`` layers + menus from every contributing plugin."""
         bindings: list[Binding] = []
@@ -507,88 +472,6 @@ class PluginHost:
             rec.state = "inactive"
         self.loader.purge_modules(rec)
         self.log.write(name, "info", "deactivated")
-
-    # == commands ================================================================================
-    def _run_contributed(
-        self, name: str, command_id: str, ctx: CommandContext, args: dict[str, Any]
-    ) -> None:
-        rec = self.records.get(name)
-        if rec is None:
-            return
-        if rec.state == "env_missing":
-            self.envs.notice_missing(rec)
-            return
-        if rec.state != "active":
-            if rec.state == "failed":
-                self._notice(f"Plugin {rec.title} failed to start — see Plugins: Show Log")
-                return
-            if not self.activate(name, f"on_command:{command_id}"):
-                return
-        fn = rec.impls.get(command_id)
-        if fn is None:
-            self.report(rec, f"{command_id}: the plugin did not register this command")
-            return
-        self._call_command(rec, command_id, fn, ctx, args)
-
-    def _call_command(
-        self,
-        rec: PluginRecord,
-        command_id: str,
-        fn: Callable[..., Any],
-        ctx: CommandContext,
-        args: dict[str, Any],
-    ) -> None:
-        rt = rec.runtime
-        if rt is None:
-            self._notice(f"Plugin {rec.title} is not running")
-            return
-        api_ctx = rt.command_context(ctx)
-        try:
-            bound = inspect.signature(fn).bind(api_ctx, **args)
-        except TypeError as e:
-            raise CommandArgsError(f"{command_id}: {e}") from None
-        rt.guard(f"command {command_id}", lambda: fn(*bound.args, **bound.kwargs))
-
-    def register_command(
-        self,
-        rec: PluginRecord,
-        command_id: str,
-        fn: Callable[..., Any],
-        *,
-        title: str | None,
-        kind: api.CommandKind,
-        when: str | None,
-        description: str | None,
-    ) -> Disposable:
-        """``ctx.commands.register``: a manifest command gets its implementation, any other
-        id becomes a new command owned by the plugin."""
-        if not callable(fn):
-            raise TypeError("a command must be a function")
-        if rec.manifest is not None and any(c.id == command_id for c in rec.manifest.commands):
-            rec.impls[command_id] = fn
-
-            def drop() -> None:
-                if rec.impls.get(command_id) is fn:
-                    del rec.impls[command_id]
-
-            return Disposable(drop)
-        if command_id in self.app.registry:
-            raise ValueError(f"command {command_id!r} already exists")
-
-        def run_plugin_command(ctx: CommandContext, **args: Any) -> None:
-            self._call_command(rec, command_id, fn, ctx, args)
-
-        return self.app.registry.register(
-            CommandInfo(
-                command_id,
-                run_plugin_command,
-                title,
-                kind,
-                when,
-                owner=rec.owner,
-                description=description or inspect.getdoc(fn) or None,
-            )
-        )
 
     # == events ==================================================================================
     def add_handler(
@@ -772,13 +655,13 @@ class PluginHost:
         if rec.state == "active":
             self.deactivate(rec.name)
         if rec.contributed:
-            self._uncontribute(rec)
+            self.commands.uncontribute(rec)
 
     def _load(self, rec: PluginRecord, *, activate: bool = False) -> None:
         rec.reported = False
         self.loader.read_manifest(rec)
         if rec.state in CONTRIBUTING:
-            self._contribute(rec)
+            self.commands.contribute(rec)
         self._rebuild_layers()
         if rec.state != "inactive" or rec.manifest is None:
             return
