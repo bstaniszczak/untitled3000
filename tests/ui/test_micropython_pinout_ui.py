@@ -125,10 +125,12 @@ def test_a_hidden_pane_does_no_work(u3k: Any, tmp_path: Path) -> None:
     assert pump(lambda: pane.last_model is not None, timeout=5)
     assert u3k.run_command("micropython.toggle_pinout")  # hide again
     assert pump(lambda: not pane.active)
-    sent = pane.sent
+    model = pane.last_model
     view.AppendText("y = 2\n")
     pump(lambda: False, timeout=1.5)
-    assert pane.sent == sent  # hidden: no page update (the shared checks keep running)
+    # hidden: no new model is built (pane.sent is no guide: the page's late "ready" replays
+    # the last model by itself); the shared checks keep running
+    assert pane.last_model is model
     assert pane.local.runs == 0  # the file was analysed by the shared controller only
 
 
