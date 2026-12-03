@@ -317,7 +317,7 @@ class PluginStorages:
             file,
             f"{plugin} @ {root}",
             fallback=data_file,
-            prepare=lambda: local.ensure(r),
+            prepare=lambda: local.ensure(r, STORAGE_DIR),  # a link / junction there raises
             on_failed=lambda e: local.failed(r, e),
         )
 

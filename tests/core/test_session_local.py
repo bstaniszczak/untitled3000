@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import threading
 from pathlib import Path
@@ -350,11 +351,25 @@ def test_a_hostile_data_copy_never_raises(env: Env, content: bytes) -> None:
 
 def test_load_makes_no_stat_calls_on_the_project(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     # restore runs on the GUI thread: like tests/ui/test_lazy_tabs, no exists / is_dir / stat
+    # — except the safety check for links / junctions (platform.is_redirected): one lstat
+    # of .untitled, .untitled/local and session.json each, cheap on the local disks that
+    # hold their own state
+    from untitled3000 import platform
+
     env.store().save(_session(env.root, _dirty(env.root, "a.py", "b1")), {"b1": ("t", FMT)})
-    store = env.store()
+    lstats: list[Path] = []
+
+    def recording(p: str | os.PathLike[str]) -> bool:
+        lstats.append(Path(p))
+        return platform.is_redirected(p)
+
+    store = SessionStore(
+        env.data / "sessions",
+        local=ps.LocalState(env.data, path_class=lambda _p: "local", is_redirected=recording),
+    )
     calls: list[str] = []
     me = threading.get_ident()
-    for name in ("exists", "is_dir", "is_file", "stat"):
+    for name in ("exists", "is_dir", "is_file", "stat", "lstat", "is_symlink", "is_junction"):
         real = getattr(Path, name)
 
         def guarded(self: Path, *a: Any, _real: Any = real, _name: str = name, **kw: Any) -> Any:
@@ -366,7 +381,62 @@ def test_load_makes_no_stat_calls_on_the_project(env: Env, monkeypatch: pytest.M
     session, buffers = store.load(env.root)
     monkeypatch.undo()
     assert calls == []
+    local = env.root / ".untitled" / "local"
+    assert lstats == [env.root / ".untitled", local, local / "session.json"]
     assert buffers["b1"][0] == "t" and session.views()[0].dirty
+
+
+# --- links and junctions in the project ----------------------------------------------------------
+
+
+def _link(target: Path, link: Path) -> None:
+    from untitled3000 import platform
+
+    target.mkdir(parents=True, exist_ok=True)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        platform.make_directory_link(target, link)  # a junction on Windows, else a symlink
+    except OSError as e:  # pragma: no cover - a file system without links
+        pytest.skip(f"cannot make a link: {e}")
+
+
+@pytest.mark.parametrize("linked", [".untitled", ".untitled/local"])
+def test_a_linked_state_folder_is_never_used(env: Env, tmp_path: Path, linked: str) -> None:
+    victim = tmp_path / "victim"
+    victim_local = victim / "local" if linked == ".untitled" else victim
+    victim_local.mkdir(parents=True)
+    theirs = victim_local / "session.json"
+    theirs.write_text(json.dumps({"version": 1, "misc": {"pane_layout": "THEIRS"}}), "utf-8")
+    old_tmp = victim_local / "x.u3k-tmp"
+    old_tmp.write_text("someone's", encoding="utf-8")
+    os.utime(old_tmp, (1, 1))  # "stale"
+    _link(victim, env.root / linked)
+
+    store = env.store()
+    loaded, _ = store.load(env.root)
+    assert "pane_layout" not in loaded.misc  # never read through the link
+    store.save(_session(env.root, misc={"pane_layout": "MINE"}))
+    assert json.loads(theirs.read_text("utf-8"))["misc"]["pane_layout"] == "THEIRS"
+    assert old_tmp.is_file() and not (victim_local / ".gitignore").exists()
+    assert sorted(p.name for p in victim_local.iterdir()) == ["session.json", "x.u3k-tmp"]
+    assert (env.data_dir / "session.json").is_file()  # the user data folder instead
+    assert env.store().load(env.root)[0].misc["pane_layout"] == "MINE"
+    store.delete(env.root)
+    assert theirs.is_file()  # delete never goes through the link either
+
+
+def test_a_linked_session_file_is_never_read(env: Env, tmp_path: Path) -> None:
+    secret = tmp_path / "elsewhere.json"
+    secret.write_text(json.dumps({"version": 1, "misc": {"pane_layout": "X"}}), "utf-8")
+    env.project_file.parent.mkdir(parents=True)
+    try:
+        env.project_file.symlink_to(secret)
+    except OSError as e:  # Windows without the privilege to make symbolic links
+        pytest.skip(f"cannot make a symbolic link: {e}")
+    store = env.store()
+    assert store.load(env.root)[0].misc == {}
+    store.save(_session(env.root, misc={"pane_layout": "MINE"}))
+    assert json.loads(secret.read_text("utf-8"))["misc"]["pane_layout"] == "X"
 
 
 # --- moved / copied projects ---------------------------------------------------------------------

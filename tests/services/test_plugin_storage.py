@@ -270,6 +270,48 @@ def test_an_oversized_store_file_is_not_read(
     assert (tmp_path / "p.json.bak").is_file()  # kept aside, not lost
 
 
+@pytest.mark.parametrize(
+    "linked", [".untitled", ".untitled/local", ".untitled/local/plugin-storage"]
+)
+def test_a_linked_storage_folder_is_never_used(tmp_path: Path, linked: str) -> None:
+    from untitled3000 import platform
+
+    root = normalize_path(tmp_path / "proj")
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (root / linked).parent.mkdir(parents=True)
+    try:
+        platform.make_directory_link(victim, root / linked)
+    except OSError as e:  # pragma: no cover - a file system without links
+        pytest.skip(f"cannot make a link: {e}")
+    storages = _storages(tmp_path, _local(tmp_path))  # trusted
+    store = storages.project_store("demo", root)
+    store.set("k", 1)
+    store.flush()
+    assert list(victim.rglob("*")) == []  # nothing read or written behind the link
+    assert _items(storages.data_project_file("demo", root)) == {"k": 1}
+
+
+def test_a_folder_linked_after_the_store_was_made_is_not_written(tmp_path: Path) -> None:
+    from untitled3000 import platform
+
+    root = normalize_path(tmp_path / "proj")
+    root.mkdir()
+    local = _local(tmp_path)
+    store = _storages(tmp_path, local).project_store("demo", root)
+    store.get("k")  # in the project (nothing there yet)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    try:
+        platform.make_directory_link(victim, root / ".untitled")  # e.g. a git checkout
+    except OSError as e:  # pragma: no cover
+        pytest.skip(f"cannot make a link: {e}")
+    store.set("k", 1)
+    store.flush()
+    assert list(victim.rglob("*")) == []
+    assert store.file == _storages(tmp_path, None).data_project_file("demo", root)
+
+
 def test_uninstall_removes_the_project_files_used_in_this_run(tmp_path: Path) -> None:
     root = normalize_path(tmp_path / "proj")
     root.mkdir()

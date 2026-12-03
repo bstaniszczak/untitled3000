@@ -48,6 +48,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from untitled3000 import platform
 from untitled3000.core.jsonstore import atomic_write_text
 from untitled3000.core.paths import (
     PathClass,
@@ -121,11 +122,46 @@ def eligible(
         return False
 
 
-def ensure_local_dir(root: str | os.PathLike[str]) -> Path:
-    """Create ``.untitled/local/`` with its self-ignoring ``.gitignore`` when missing (an
-    existing ``.gitignore`` is left as it is). Blocking; raises ``OSError``."""
-    d = local_dir(root)
-    d.mkdir(parents=True, exist_ok=True)
+def state_dirs(root: str | os.PathLike[str], *sub: str) -> list[Path]:
+    """``.untitled``, ``.untitled/local`` and ``sub`` below it: every folder a project's
+    state passes through (no file system access)."""
+    d = normalize_path(root) / CONFIG_DIR
+    out = [d, d / LOCAL_DIR]
+    for part in sub:
+        out.append(out[-1] / part)
+    return out
+
+
+def redirected_dir(
+    root: str | os.PathLike[str],
+    *sub: str,
+    is_redirected: Callable[[str | os.PathLike[str]], bool] = platform.is_redirected,
+) -> Path | None:
+    """The first folder of :func:`state_dirs` that is a symbolic link, a junction or another
+    redirecting reparse point (``platform.is_redirected``), None when none is. A repository
+    can ship such a link (git stores symlinks); the editor would then read and write state
+    somewhere else entirely. One ``lstat`` per folder (blocking, cheap on a local disk)."""
+    for d in state_dirs(root, *sub):
+        if is_redirected(d):
+            return d
+    return None
+
+
+def ensure_local_dir(
+    root: str | os.PathLike[str],
+    *sub: str,
+    is_redirected: Callable[[str | os.PathLike[str]], bool] = platform.is_redirected,
+) -> Path:
+    """Create ``.untitled/local/`` (and ``sub`` folders below it) with its self-ignoring
+    ``.gitignore`` when missing (an existing ``.gitignore`` is left as it is). Each folder is
+    checked before it is used: a link or junction raises ``OSError`` (nothing is created
+    behind it). Returns ``.untitled/local``. Blocking; raises ``OSError``."""
+    dirs = state_dirs(root, *sub)
+    for i, folder in enumerate(dirs):
+        if is_redirected(folder):
+            raise OSError(f"{folder} is a link or junction: the editor does not write there")
+        folder.mkdir(parents=i == 0, exist_ok=True)
+    d = dirs[1]
     gi = d / GITIGNORE
     try:
         with open(gi, "rb"):
@@ -231,8 +267,10 @@ class LocalState:
 
     ``is_trusted(root)``: the trusted-folders check (``app.trust.is_trusted``); plugin
     storage moves into a project only when it is trusted, and a foreign session is
-    sanitised only when it is not. Thread-safe; nothing here touches the file system except
-    :meth:`ensure` (blocking)."""
+    sanitised only when it is not. Thread-safe. :meth:`session_file` / :meth:`storage_file`
+    ``lstat`` the folders on the way (:func:`redirected_dir`: a link or junction there makes
+    the project use the user data folder, for reading too) and the file; :meth:`ensure`
+    creates them (blocking)."""
 
     def __init__(
         self,
@@ -241,12 +279,37 @@ class LocalState:
         is_trusted: Callable[[Path], bool] = lambda _root: False,
         path_class: Callable[[str | os.PathLike[str]], PathClass] = classify_path,
         signer: StateSigner | None = None,
+        is_redirected: Callable[[str | os.PathLike[str]], bool] = platform.is_redirected,
     ) -> None:
         self.signer = signer if signer is not None else StateSigner(data_dir / KEY_FILE)
         self._is_trusted = is_trusted
         self._path_class = path_class
+        self._is_redirected = is_redirected
         self._failed: dict[str, str] = {}  # path key of a root -> why its folder failed
+        self._redirect_logged: set[str] = set()
         self._lock = threading.Lock()
+
+    def redirected(self, root: Path, *sub: str, file: str | None = None) -> bool:
+        """A folder on the way to ``root``'s state (``sub`` below ``.untitled/local``), or
+        ``file`` in the last of them, is a link or junction (said once per project in the
+        log). Blocking: a few ``lstat`` calls."""
+        where = redirected_dir(root, *sub, is_redirected=self._is_redirected)
+        if where is None and file is not None:
+            f = state_dirs(root, *sub)[-1] / file
+            where = f if self._is_redirected(f) else None
+        if where is None:
+            return False
+        key = path_key(root)
+        with self._lock:
+            new = key not in self._redirect_logged
+            self._redirect_logged.add(key)
+        if new:
+            log.warning(
+                "%s is a link or junction: the state of %s stays in the user data folder",
+                where,
+                root,
+            )
+        return True
 
     def usable(self, root: Path | None) -> bool:
         """``root`` hosts its own state now (eligible, and no write into it failed)."""
@@ -263,19 +326,27 @@ class LocalState:
             return False
 
     def session_file(self, root: Path | None) -> Path | None:
-        """``.untitled/local/session.json`` of ``root``; None: the user data folder."""
-        return local_dir(root) / SESSION_FILE if root is not None and self.usable(root) else None
+        """``.untitled/local/session.json`` of ``root``; None: the user data folder (also
+        when a folder on the way or the file is a link / junction — a few ``lstat``)."""
+        if root is None or not self.usable(root) or self.redirected(root, file=SESSION_FILE):
+            return None
+        return local_dir(root) / SESSION_FILE
 
     def storage_file(self, root: Path, plugin: str) -> Path | None:
         """``.untitled/local/plugin-storage/<plugin>.json`` of a *trusted* ``root``; None: the
-        user data folder (an untrusted folder's copy may come from a stranger)."""
+        user data folder (an untrusted folder's copy may come from a stranger; a link or
+        junction on the way)."""
         if not self.usable(root) or not self.is_trusted(root):
             return None
-        return local_dir(root) / PLUGIN_STORAGE_DIR / f"{plugin}.json"
+        name = f"{plugin}.json"
+        if self.redirected(root, PLUGIN_STORAGE_DIR, file=name):
+            return None
+        return local_dir(root) / PLUGIN_STORAGE_DIR / name
 
-    def ensure(self, root: Path) -> None:
-        """Before a write into ``root``'s local folder (blocking; ``OSError``)."""
-        ensure_local_dir(root)
+    def ensure(self, root: Path, *sub: str) -> None:
+        """Before a write into ``root``'s local folder (``sub``: folders below it); a link
+        or junction on the way raises (blocking; ``OSError``)."""
+        ensure_local_dir(root, *sub, is_redirected=self._is_redirected)
 
     def failed(self, root: Path, error: BaseException) -> None:
         """A write into ``root``'s folder failed: its state goes to the user data folder for

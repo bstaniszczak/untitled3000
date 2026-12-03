@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -337,6 +338,29 @@ def user_path() -> UserPath | None:
     """The user ``PATH`` store on Windows; None elsewhere (Linux / macOS: the shell's start-up
     files decide, the editor does not edit them)."""
     return UserPath() if IS_WINDOWS else None
+
+
+#: IsReparseTagNameSurrogate: the reparse point stands for another named entity (a junction, a
+#: symbolic link, a WSL symbolic link) — unlike e.g. a OneDrive placeholder, which is the file
+_NAME_SURROGATE = 0x20000000
+
+
+def is_redirected(path: str | os.PathLike[str]) -> bool:
+    """``path`` leads somewhere else: a symbolic link, or on Windows a junction / another
+    name-surrogate reparse point (``os.path.islink`` does not see junctions). One ``lstat``,
+    never followed. False when ``path`` does not exist; True when it cannot be examined
+    (callers then leave it alone)."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError, NotADirectoryError:
+        return False
+    except OSError, ValueError:
+        return True
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    if IS_WINDOWS and getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return bool(getattr(st, "st_reparse_tag", 0) & _NAME_SURROGATE)
+    return False
 
 
 def make_directory_link(target: str | os.PathLike[str], link: str | os.PathLike[str]) -> None:

@@ -704,8 +704,11 @@ class SessionStore:
             self._known.pop(key, None)
             shutil.rmtree(d, ignore_errors=True)
             if project_root is not None and self.local is not None:
-                with contextlib.suppress(OSError):
-                    (project_state.local_dir(project_root) / SESSION_FILE).unlink(missing_ok=True)
+                root = normalize_path(project_root)
+                # never through a link / junction: that would delete another folder's file
+                if not self.local.redirected(root, file=SESSION_FILE):
+                    with contextlib.suppress(OSError):
+                        (project_state.local_dir(root) / SESSION_FILE).unlink(missing_ok=True)
 
     def _read_session(self, root: Path | None, d: Path) -> tuple[Session, Path | None]:
         """Lock held: the session to restore (see the module docs: which copy, rebased,
