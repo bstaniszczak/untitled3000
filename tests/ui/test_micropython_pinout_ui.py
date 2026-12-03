@@ -122,10 +122,35 @@ def test_a_hidden_pane_does_no_work(u3k: Any, tmp_path: Path) -> None:
     assert not pane.active and not pane.page.built  # the web view is created on first show
     assert pane.local.runs == 0 and pane.sent == 0 and pane.last_model is None
     _show(u3k)
-    assert pump(lambda: pane.local.runs >= 1, timeout=5)
+    assert pump(lambda: pane.last_model is not None, timeout=5)
     assert u3k.run_command("micropython.toggle_pinout")  # hide again
     assert pump(lambda: not pane.active)
-    runs, sent = pane.local.runs, pane.sent
+    sent = pane.sent
     view.AppendText("y = 2\n")
     pump(lambda: False, timeout=1.5)
-    assert pane.local.runs == runs and pane.sent == sent
+    assert pane.sent == sent  # hidden: no page update (the shared checks keep running)
+    assert pane.local.runs == 0  # the file was analysed by the shared controller only
+
+
+def test_the_pane_uses_the_shared_analysis(u3k: Any, tmp_path: Path) -> None:
+    view = _open(u3k, write(tmp_path / "esp.py", ESP))
+    pane = _show(u3k)
+    pins = u3k.micropython.pins
+    assert pane.source is pins
+    assert pump(lambda: pins.analysis_for(view) is not None, timeout=5)
+    assert pump(lambda: pane._analysis is pins.analysis_for(view), timeout=5)
+    assert pane.local.runs == 0  # not analysed a second time
+
+
+def test_the_pane_falls_back_to_its_own_analysis_when_pin_checks_are_off(
+    u3k: Any, tmp_path: Path
+) -> None:
+    from untitled3000.core.settings import parse_settings_object
+
+    off = parse_settings_object({"micropython": {"pin_checks": False}})
+    u3k.app.settings.set_layer("user", off)
+    view = _open(u3k, write(tmp_path / "esp.py", ESP))
+    pane = _show(u3k)
+    assert pane.source is pane.local
+    assert pump(lambda: pane.local.runs >= 1 and pane._analysis is not None, timeout=5)
+    assert u3k.micropython.pins.analysis_for(view) is None
