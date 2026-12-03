@@ -56,7 +56,6 @@ from untitled3000.services.lsp.client import LanguageClient
 from untitled3000.services.lsp.convert import PositionMapper
 from untitled3000.services.lsp.documents import DocumentMirror
 from untitled3000.services.lsp.events import (
-    ApplyEditRequest,
     DiagnosticsEvent,
     LogMessageEvent,
     LspEvent,
@@ -66,12 +65,11 @@ from untitled3000.services.lsp.events import (
     ServerState,
     ServerStateEvent,
     ShowMessageEvent,
-    ShowMessageRequest,
-    once,
 )
 from untitled3000.services.lsp.mapping import Positions
 from untitled3000.services.lsp.mapping import file_lines as _file_lines  # noqa: F401
 from untitled3000.services.lsp.routing import first, gather
+from untitled3000.services.lsp.server_requests import ServerRequests, StaleEditError
 from untitled3000.services.lsp.servers import (
     SWITCH_SOURCE_HEADER,
     ServerSpec,
@@ -81,7 +79,7 @@ from untitled3000.services.lsp.servers import (
     wire_language_id,
 )
 from untitled3000.services.lsp.state import Doc, Origin, Server
-from untitled3000.services.lsp.uris import uri_key, uri_to_path
+from untitled3000.services.lsp.uris import uri_key
 from untitled3000.services.lsp.watched import watch_match
 
 log = logging.getLogger(__name__)
@@ -91,6 +89,19 @@ MAX_CRASHES = 3  # within CRASH_WINDOW seconds, then the server stays down
 CRASH_WINDOW = 60.0
 RESTART_BACKOFF = 0.5  # seconds, doubled per recent crash
 ORIGINS_LIMIT = 5000
+
+__all__ = [
+    "CRASH_WINDOW",
+    "MAX_CRASHES",
+    "ORIGINS_LIMIT",
+    "RESTART_BACKOFF",
+    "LspError",
+    "LspManager",
+    "Sink",
+    "StaleEditError",
+    "Triggers",
+    "missing_message",
+]
 
 type Sink = Callable[[LspEvent], None]
 type Triggers = tuple[frozenset[str], frozenset[str]]  # (completion, signature help)
@@ -135,6 +146,9 @@ class LspManager:
         self._servers: dict[str, Server] = {s.name: Server(s) for s in specs}
         self._docs: dict[str, Doc] = {}
         self._pos = Positions(self._docs, self._loop)
+        self._server_requests = ServerRequests(
+            loop=self._loop, emit=self._emit, doc=self._doc, pos=self._pos
+        )
         self._origins: OrderedDict[int, tuple[Any, Origin]] = OrderedDict()
         self._closed = False
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -900,92 +914,10 @@ class LspManager:
         srv = self._server_of(client)
         if srv is None:
             raise ResponseError(ErrorCode.INTERNAL_ERROR, "server was replaced")
-        if method == "workspace/applyEdit":
-            return await self._apply_edit(srv, client, cast(T.ApplyWorkspaceEditParams, params))
-        if method == "window/showMessageRequest":
-            smr = cast(T.ShowMessageRequestParams, params)
-            fut: asyncio.Future[Any] = self._loop.create_future()
-            reply = once(functools.partial(self._reply_threadsafe, fut))
-            self._emit(
-                ShowMessageRequest(
-                    srv.name,
-                    smr.get("type", 3),
-                    smr.get("message", ""),
-                    list(smr.get("actions") or []),
-                    _reply=lambda action: reply(action),
-                )
-            )
-            return await fut
-        raise ResponseError(ErrorCode.METHOD_NOT_FOUND, f"unsupported request: {method}")
-
-    async def _apply_edit(
-        self, srv: Server, client: LanguageClient, params: T.ApplyWorkspaceEditParams
-    ) -> T.ApplyWorkspaceEditResult:
-        raw = params.get("edit") or {}
-        stale = self._stale(raw)
-        if stale is not None:  # computed for text the server no longer has: never shown
-            log.info("LSP %s: workspace/applyEdit refused: %s", srv.name, stale)
-            return {"applied": False, "failureReason": stale}
-        edit = await self._pos.to_utf8(client, lambda m: convert.workspace_edit(m, raw))
-        stale = self._stale(raw)  # typing went on while files were read for the conversion
-        if stale is not None:
-            return {"applied": False, "failureReason": stale}
-        stamps: dict[str, int | None] = {}
-        for uri in _edit_uris(raw):
-            doc = self._doc(uri)
-            if doc is not None:  # the text the server has (typing not yet sent is newer)
-                stamps[self._pos.ui_uri(uri)] = doc.synced_stamp
-        fut: asyncio.Future[Any] = self._loop.create_future()
-        reply = once(functools.partial(self._reply_threadsafe, fut))
-
-        def answer(applied: bool, failure: str | None = None) -> None:
-            res: T.ApplyWorkspaceEditResult = {"applied": bool(applied)}
-            if failure:
-                res["failureReason"] = failure
-            reply(res)
-
-        self._emit(
-            ApplyEditRequest(srv.name, edit, params.get("label"), stamps=stamps, _reply=answer)
-        )
-        return await fut
-
-    def _raise_if_stale(self, edit: Any) -> None:
-        reason = self._stale(edit)
-        if reason is not None:
-            raise StaleEditError(reason)
+        return await self._server_requests.handle(srv, client, method, params)
 
     def _stale(self, edit: Any) -> str | None:
-        """Why ``edit`` (as the server sent it) does not fit the open documents' text: a
-        ``TextDocumentEdit`` for a version other than the document's current one (or with
-        edits not yet sent to the server), or a document out of sync. None: it fits (or
-        names no versions)."""
-        if not isinstance(edit, dict):
-            return None
-        for uri in _edit_uris(edit):
-            doc = self._doc(uri)
-            if doc is not None and doc.desynced:
-                return f"{_name(uri)}: the language server's copy is out of sync — run it again"
-        for ch in edit.get("documentChanges") or []:
-            if not isinstance(ch, dict) or "kind" in ch:
-                continue
-            td = ch.get("textDocument") or {}
-            version = td.get("version")
-            doc = self._doc(str(td.get("uri", "")))
-            if doc is None or not isinstance(version, int) or isinstance(version, bool):
-                continue  # not open (the file on disk is meant) or no version given
-            if version != doc.version:
-                return f"{_name(doc.uri)}: the file changed — run it again"
-        return None
-
-    def _reply_threadsafe(self, fut: asyncio.Future[Any], value: Any) -> None:
-        def settle() -> None:
-            if not fut.done():
-                fut.set_result(value)
-
-        try:
-            self._loop.call_soon_threadsafe(settle)
-        except RuntimeError:
-            log.debug("LSP reply after loop shutdown dropped")
+        return self._server_requests.stale(edit)
 
     # == request routing ====================================================================
     async def _capable(self, uri: str | None, feature: str) -> list[tuple[Server, LanguageClient]]:
@@ -1138,7 +1070,7 @@ class LspManager:
             if not isinstance(raw, dict):
                 return None
             edit = cast(T.WorkspaceEdit, raw)
-            self._raise_if_stale(edit)
+            self._server_requests.raise_if_stale(edit)
             return await self._pos.to_utf8(c, lambda m: convert.workspace_edit(m, edit))
 
         servers = await self._capable(uri, "rename")
@@ -1232,7 +1164,7 @@ class LspManager:
         if not isinstance(raw, dict):
             return action
         resolved = cast(T.CodeAction, raw)
-        self._raise_if_stale(resolved.get("edit"))
+        self._server_requests.raise_if_stale(resolved.get("edit"))
         out = await self._pos.to_utf8(c, lambda m: convert.code_action(m, origin.uri, resolved))
         self._remember(out, Origin(origin.server, c, origin.uri, resolved))
         return out
@@ -1320,31 +1252,6 @@ def _overlaps(a: T.Range, b: T.Range) -> bool:
         return p["line"], p["character"]
 
     return key(a["start"]) <= key(b["end"]) and key(b["start"]) <= key(a["end"])
-
-
-def _edit_uris(edit: Any) -> list[str]:
-    """The documents a raw ``WorkspaceEdit`` changes with text edits."""
-    if not isinstance(edit, dict):
-        return []
-    out = [str(u) for u in (edit.get("changes") or {})]
-    for ch in edit.get("documentChanges") or []:
-        if isinstance(ch, dict) and "kind" not in ch:
-            out.append(str((ch.get("textDocument") or {}).get("uri", "")))
-    return out
-
-
-def _name(uri: str) -> str:
-    path = uri_to_path(uri)
-    return path.name if path is not None and path.name else uri
-
-
-class StaleEditError(Exception):
-    """A server's edit was computed for another version of a document than the one open
-    now (``TextDocumentEdit.version``): applying it would damage the text."""
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason)
-        self.message = reason
 
 
 def _commands_of(c: LanguageClient) -> set[str]:
