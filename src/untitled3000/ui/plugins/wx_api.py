@@ -33,6 +33,12 @@ from untitled3000.core.disposable import Disposable
 from untitled3000.core.document import live_view
 from untitled3000.core.view_scroll import SCROLL_AT, clamp_line, first_row_for
 from untitled3000.ui.plugins import decor, margins
+from untitled3000.ui.plugins.wx_positions import _int as _int
+from untitled3000.ui.plugins.wx_positions import _region as _region
+from untitled3000.ui.plugins.wx_positions import to_byte as to_byte
+from untitled3000.ui.plugins.wx_positions import to_bytes as to_bytes
+from untitled3000.ui.plugins.wx_positions import to_char as to_char
+from untitled3000.ui.plugins.wx_positions import to_chars as to_chars
 
 if TYPE_CHECKING:
     from untitled3000.services.plugin_env import EnvInfo
@@ -42,65 +48,6 @@ if TYPE_CHECKING:
 
 DEFAULT_HIGHLIGHT = "#e5c07b"
 CARET_INS_MASK = 0xF  # Scintilla SC_CARETSTYLE_INS_MASK: the caret style of insert mode
-
-
-# -- positions -------------------------------------------------------------------------------
-def to_byte(ed: EditorView, pos: int) -> int:
-    if pos <= 0:
-        return 0
-    b = ed.PositionRelative(0, pos)
-    return ed.GetLength() if b < 0 or (b == 0 and pos > 0) else b
-
-
-def to_char(ed: EditorView, byte: int) -> int:
-    byte = max(0, min(byte, ed.GetLength()))
-    return ed.CountCharacters(0, byte)
-
-
-def to_bytes(ed: EditorView, positions: Sequence[int]) -> list[int]:
-    """:func:`to_byte` of many positions, in one pass: sorted, each step starts at the
-    previous position instead of the start of the document (N hits cost one scan of the
-    text, not N; W-24)."""
-    out = [0] * len(positions)
-    char = byte = 0  # the anchor: char offset ``char`` is byte offset ``byte``
-    length = -1
-    for i in sorted(range(len(positions)), key=lambda i: positions[i]):
-        pos = positions[i]
-        if pos <= 0:
-            continue
-        if pos != char:
-            b = ed.PositionRelative(byte, pos - char)
-            if b < 0 or b <= byte:  # past the end
-                if length < 0:
-                    length = ed.GetLength()
-                b = length
-            char, byte = pos, b
-        out[i] = byte
-    return out
-
-
-def to_chars(ed: EditorView, offsets: Sequence[int]) -> list[int]:
-    """:func:`to_char` of many byte offsets, in one pass (see :func:`to_bytes`)."""
-    size = ed.GetLength()
-    out = [0] * len(offsets)
-    char = byte = 0
-    for i in sorted(range(len(offsets)), key=lambda i: offsets[i]):
-        b = max(0, min(offsets[i], size))
-        if b != byte:
-            char += ed.CountCharacters(byte, b)
-            byte = b
-        out[i] = char
-    return out
-
-
-def _int(what: str, value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{what} must be an int, not {type(value).__name__}")
-    return value
-
-
-def _region(r: api.Region | tuple[int, int]) -> tuple[int, int]:
-    return (r.a, r.b) if isinstance(r, api.Region) else (int(r[0]), int(r[1]))
 
 
 # -- view ------------------------------------------------------------------------------------
