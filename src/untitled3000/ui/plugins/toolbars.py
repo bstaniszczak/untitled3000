@@ -23,7 +23,7 @@ from untitled3000.core.providers import make_selector
 from untitled3000.core.when import compile_when
 
 if TYPE_CHECKING:
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 ITEM_TYPES = (api.ToolbarButton, api.ToolbarChoice, api.ToolbarLabel, api.ToolbarToggle)
 ICON_SUFFIXES = (".png", ".svg")
@@ -212,7 +212,7 @@ class PluginTabToolbar(api.TabToolbar):
 
 
 def _editor(view: Any) -> Any:
-    from untitled3000.ui.plugins.wx_api import WxView
+    from untitled3000.ui.plugins.wx_view import WxView
 
     if not isinstance(view, WxView):
         raise TypeError("view must be an api.View of this editor")

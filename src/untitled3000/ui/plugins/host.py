@@ -12,7 +12,7 @@
   file being opened / activated, or ``on_startup``: the entry module is imported (user
   plugins as the package ``u3k_plugins.<name>``, built-ins as
   ``untitled3000.plugins.<name>``), ``@api.command`` functions of the entry module are
-  registered, then ``activate(ctx)`` runs with a :class:`~.wx_api.PluginRuntime`.
+  registered, then ``activate(ctx)`` runs with a :class:`~.wx_runtime.PluginRuntime`.
 * **Isolation** — an exception anywhere in plugin code is caught, written to the Plugins
   log with its traceback and reported once in the status bar; a plugin whose
   ``activate`` raised is marked *failed* (its commands say so) until it is reloaded.
@@ -97,7 +97,7 @@ if TYPE_CHECKING:
     )
     from untitled3000.ui.plugins.save_run import SaveRun, Skipped, WillSaveEntry
     from untitled3000.ui.plugins.watch import PluginWatches
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 log = logging.getLogger(__name__)
 
@@ -514,7 +514,7 @@ class PluginHost:
         if rec.state != "inactive" or rec.manifest is None:
             return False
         from untitled3000.api import COMMAND_ATTR  # the API loads with the first plugin
-        from untitled3000.ui.plugins.wx_api import PluginRuntime
+        from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
         rt = PluginRuntime(self, rec)
         rec.runtime = rt
@@ -795,7 +795,7 @@ class PluginHost:
             return  # nobody listens: do not count characters to the caret
         pos = None
         if name == "caret_moved":
-            from untitled3000.ui.plugins.wx_api import to_char
+            from untitled3000.ui.plugins.wx_positions import to_char
 
             pos = to_char(ed, ed.GetCurrentPos())
         self._emit(name, ed, ed.buffer.path, pos=pos)

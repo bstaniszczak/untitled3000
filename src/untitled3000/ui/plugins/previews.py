@@ -52,7 +52,7 @@ from untitled3000.ui.plugins.web import _Base, check_entry, theme_payload
 if TYPE_CHECKING:
     from untitled3000.core.theme import Theme
     from untitled3000.ui.editor.page import EditorPage
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
     from untitled3000.ui.webview.page import WebPage
 
 SESSION_METHODS = (
@@ -414,7 +414,7 @@ class PluginPreviewContent(PreviewContent):
                 return
             args = (rt.view(ed),)
             if name == "caret_moved":
-                from untitled3000.ui.plugins.wx_api import to_char
+                from untitled3000.ui.plugins.wx_positions import to_char
 
                 args = (*args, to_char(ed, ed.GetCurrentPos()))
         what = f"{self.provider.key} preview {name}"

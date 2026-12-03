@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
     from untitled3000.ui.plugins.plugin_ui import PluginUI
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 LOADING = "Loading…"
 

@@ -34,7 +34,7 @@ from untitled3000.services.plugin_backend_transports import project_launch
 
 if TYPE_CHECKING:
     from untitled3000.ui.plugins.host import PluginHost, PluginRecord
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 
 class PluginBackendsUI:

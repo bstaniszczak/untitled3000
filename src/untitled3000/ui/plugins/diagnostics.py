@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 log = logging.getLogger(__name__)
 
@@ -141,7 +141,7 @@ class _Collection(api.DiagnosticCollection):
     def _target(self, target: object) -> tuple[str, EditorView | None, Path | None]:
         """``(uri, open view or None, path or None)``."""
         from untitled3000.core.paths import normalize_path
-        from untitled3000.ui.plugins.wx_api import WxView
+        from untitled3000.ui.plugins.wx_view import WxView
 
         if isinstance(target, WxView):
             ed = target.editor  # RuntimeError: closed
