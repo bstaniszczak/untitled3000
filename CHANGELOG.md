@@ -8,6 +8,9 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+The MicroPython board support below (pin data, pin checks, the Pinout pane) grew out of the
+*ESP Pin Doctor* plugin proposed by @pstankiewicz in the plugins repository - thank you.
+
 ### Added
 - **MicroPython: which board a file is for.** The status bar shows the board of the active
   Python file (when it imports `machine`, a board is connected or `micropython.board` is set):
