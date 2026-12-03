@@ -40,7 +40,6 @@ import concurrent.futures
 import functools
 import logging
 import time
-from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -53,7 +52,6 @@ from untitled3000.services.lsp import capabilities as caps_mod
 from untitled3000.services.lsp import convert
 from untitled3000.services.lsp import types as T
 from untitled3000.services.lsp.client import LanguageClient
-from untitled3000.services.lsp.convert import PositionMapper
 from untitled3000.services.lsp.documents import DocumentMirror
 from untitled3000.services.lsp.events import (
     DiagnosticsEvent,
@@ -68,17 +66,16 @@ from untitled3000.services.lsp.events import (
 )
 from untitled3000.services.lsp.mapping import Positions
 from untitled3000.services.lsp.mapping import file_lines as _file_lines  # noqa: F401
-from untitled3000.services.lsp.routing import first, gather
+from untitled3000.services.lsp.requests import ORIGINS_LIMIT, Requests
 from untitled3000.services.lsp.server_requests import ServerRequests, StaleEditError
 from untitled3000.services.lsp.servers import (
-    SWITCH_SOURCE_HEADER,
     ServerSpec,
     effective_command,
     effective_settings,
     resolve_command,
     wire_language_id,
 )
-from untitled3000.services.lsp.state import Doc, Origin, Server
+from untitled3000.services.lsp.state import Doc, Server
 from untitled3000.services.lsp.uris import uri_key
 from untitled3000.services.lsp.watched import watch_match
 
@@ -88,7 +85,6 @@ LspError = ResponseError  # error responses surface as this exception
 MAX_CRASHES = 3  # within CRASH_WINDOW seconds, then the server stays down
 CRASH_WINDOW = 60.0
 RESTART_BACKOFF = 0.5  # seconds, doubled per recent crash
-ORIGINS_LIMIT = 5000
 
 __all__ = [
     "CRASH_WINDOW",
@@ -149,7 +145,16 @@ class LspManager:
         self._server_requests = ServerRequests(
             loop=self._loop, emit=self._emit, doc=self._doc, pos=self._pos
         )
-        self._origins: OrderedDict[int, tuple[Any, Origin]] = OrderedDict()
+        self._requests = Requests(
+            docs=self._docs,
+            doc=self._doc,
+            servers_for=self._servers_for,
+            servers=lambda: self._servers,
+            flush=self._flush,
+            pos=self._pos,
+            raise_if_stale=self._server_requests.raise_if_stale,
+            timeout=lambda: self._timeout,
+        )
         self._closed = False
         self._tasks: set[asyncio.Task[Any]] = set()
         # Snapshots readable from any thread (replaced, never mutated).
@@ -275,41 +280,45 @@ class LspManager:
     def completion(
         self, uri: str, pos: T.Position, context: T.CompletionContext | None = None
     ) -> concurrent.futures.Future[T.CompletionList | None]:
-        return self._submit(self._completion(uri, pos, context))
+        return self._submit(self._requests.completion(uri, pos, context))
 
     def completion_resolve(
         self, item: T.CompletionItem
     ) -> concurrent.futures.Future[T.CompletionItem]:
         """Resolve an item of a :meth:`completion` result — pass the very object received."""
-        return self._submit(self._completion_resolve(item))
+        return self._submit(self._requests.completion_resolve(item))
 
     def hover(self, uri: str, pos: T.Position) -> concurrent.futures.Future[T.Hover | None]:
-        return self._submit(self._hover(uri, pos))
+        return self._submit(self._requests.hover(uri, pos))
 
     def signature_help(
         self, uri: str, pos: T.Position, context: T.SignatureHelpContext | None = None
     ) -> concurrent.futures.Future[T.SignatureHelp | None]:
         """Parameter label offsets in the result are UTF-8 byte offsets into the label."""
-        return self._submit(self._signature_help(uri, pos, context))
+        return self._submit(self._requests.signature_help(uri, pos, context))
 
     def definition(self, uri: str, pos: T.Position) -> concurrent.futures.Future[list[T.Location]]:
-        return self._submit(self._locations("definition", "textDocument/definition", uri, pos))
+        return self._submit(
+            self._requests.locations("definition", "textDocument/definition", uri, pos)
+        )
 
     def declaration(self, uri: str, pos: T.Position) -> concurrent.futures.Future[list[T.Location]]:
-        return self._submit(self._locations("declaration", "textDocument/declaration", uri, pos))
+        return self._submit(
+            self._requests.locations("declaration", "textDocument/declaration", uri, pos)
+        )
 
     def type_definition(
         self, uri: str, pos: T.Position
     ) -> concurrent.futures.Future[list[T.Location]]:
         return self._submit(
-            self._locations("type_definition", "textDocument/typeDefinition", uri, pos)
+            self._requests.locations("type_definition", "textDocument/typeDefinition", uri, pos)
         )
 
     def implementation(
         self, uri: str, pos: T.Position
     ) -> concurrent.futures.Future[list[T.Location]]:
         return self._submit(
-            self._locations("implementation", "textDocument/implementation", uri, pos)
+            self._requests.locations("implementation", "textDocument/implementation", uri, pos)
         )
 
     def references(
@@ -317,7 +326,9 @@ class LspManager:
     ) -> concurrent.futures.Future[list[T.Location]]:
         ctx: T.ReferenceContext = {"includeDeclaration": include_declaration}
         return self._submit(
-            self._locations("references", "textDocument/references", uri, pos, {"context": ctx})
+            self._requests.locations(
+                "references", "textDocument/references", uri, pos, {"context": ctx}
+            )
         )
 
     def prepare_rename(
@@ -325,22 +336,22 @@ class LspManager:
     ) -> concurrent.futures.Future[T.PrepareRenameResult | None]:
         """``Range`` / ``{range, placeholder}`` / ``{defaultBehavior: true}`` (also when the
         renaming server has no prepare support) or ``None`` (cannot rename here)."""
-        return self._submit(self._prepare_rename(uri, pos))
+        return self._submit(self._requests.prepare_rename(uri, pos))
 
     def rename(
         self, uri: str, pos: T.Position, new_name: str
     ) -> concurrent.futures.Future[T.WorkspaceEdit | None]:
-        return self._submit(self._rename(uri, pos, new_name))
+        return self._submit(self._requests.rename(uri, pos, new_name))
 
     def formatting(
         self, uri: str, options: T.FormattingOptions
     ) -> concurrent.futures.Future[list[T.TextEdit]]:
-        return self._submit(self._formatting(uri, None, options))
+        return self._submit(self._requests.formatting(uri, None, options))
 
     def range_formatting(
         self, uri: str, rng: T.Range, options: T.FormattingOptions
     ) -> concurrent.futures.Future[list[T.TextEdit]]:
-        return self._submit(self._formatting(uri, rng, options))
+        return self._submit(self._requests.formatting(uri, rng, options))
 
     def code_actions(
         self,
@@ -354,35 +365,35 @@ class LspManager:
         server gets its own diagnostics overlapping ``rng``. Diagnostic objects received in
         a :class:`DiagnosticsEvent` are routed back to the server that sent them."""
         diags = list(diagnostics) if diagnostics is not None else None
-        return self._submit(self._code_actions(uri, rng, diags, only, trigger_kind))
+        return self._submit(self._requests.code_actions(uri, rng, diags, only, trigger_kind))
 
     def code_action_resolve(self, action: T.CodeAction) -> concurrent.futures.Future[T.CodeAction]:
         """Resolve (fill ``edit``) an action of a :meth:`code_actions` result — pass the very
         object received. Returns it unchanged when its server has no resolve support."""
-        return self._submit(self._code_action_resolve(action))
+        return self._submit(self._requests.code_action_resolve(action))
 
     def execute_command(
         self, command: str, arguments: list[Any] | None = None
     ) -> concurrent.futures.Future[Any]:
         """``workspace/executeCommand`` on the server that advertises ``command``."""
-        return self._submit(self._execute_command(command, arguments))
+        return self._submit(self._requests.execute_command(command, arguments))
 
     def document_symbols(
         self, uri: str
     ) -> concurrent.futures.Future[list[T.DocumentSymbol] | list[T.SymbolInformation]]:
-        return self._submit(self._document_symbols(uri))
+        return self._submit(self._requests.document_symbols(uri))
 
     def workspace_symbols(
         self, query: str
     ) -> concurrent.futures.Future[list[T.SymbolInformation | T.WorkspaceSymbol]]:
-        return self._submit(self._workspace_symbols(query))
+        return self._submit(self._requests.workspace_symbols(query))
 
     def switch_source_header(self, uri: str) -> concurrent.futures.Future[str | None]:
         """clangd's ``textDocument/switchSourceHeader``: the URI of the header of a source
         file (or the source of a header), ``None`` if unknown. No capability announces it, so
         every ready server of the document's language is asked; one that does not know the
         method counts as "no answer". Disable with the feature name ``switch_source_header``."""
-        return self._submit(self._switch_source_header(uri))
+        return self._submit(self._requests.switch_source_header(uri))
 
     def stop(self) -> concurrent.futures.Future[None]:
         """Shut every server down (``shutdown`` ≤ 2 s → ``exit`` → kill tree)."""
@@ -918,346 +929,3 @@ class LspManager:
 
     def _stale(self, edit: Any) -> str | None:
         return self._server_requests.stale(edit)
-
-    # == request routing ====================================================================
-    async def _capable(self, uri: str | None, feature: str) -> list[tuple[Server, LanguageClient]]:
-        """Servers for ``uri``'s language (all servers for workspace requests) that are ready
-        and offer ``feature``; waits for servers that are still starting. Flushes pending
-        changes (of ``uri``, or of all documents) last."""
-        doc = self._doc(uri) if uri is not None else None
-        if doc is not None:
-            candidates = self._servers_for(doc.language_id)
-        else:
-            candidates = [s for s in self._servers.values() if s.client is not None]
-        clients = [(s, s.client) for s in candidates if s.client is not None]
-        ready = await asyncio.gather(*(self._wait_ready(c) for _s, c in clients))
-        out = [
-            (s, c)
-            for (s, c), ok in zip(clients, ready, strict=True)
-            if ok and s.client is c and c.supports(feature)
-        ]
-        self._flush_for(doc)
-        return out
-
-    async def _wait_ready(self, client: LanguageClient) -> bool:
-        """A starting server delays a request by at most ``request_timeout``."""
-        try:
-            return await asyncio.wait_for(client.wait_ready(), self._timeout)
-        except TimeoutError:
-            return False
-
-    def _flush_for(self, doc: Doc | None) -> None:
-        """Before a request: flush ``doc``, or every document for workspace requests."""
-        for d in [doc] if doc is not None else list(self._docs.values()):
-            self._flush(d)
-
-    def _remember(self, converted: Any, origin: Origin) -> None:
-        self._origins[id(converted)] = (converted, origin)
-        while len(self._origins) > ORIGINS_LIMIT:
-            self._origins.popitem(last=False)
-
-    def _origin(self, obj: Any) -> Origin | None:
-        hit = self._origins.get(id(obj))
-        if hit is None or hit[0] is not obj:
-            return None
-        return hit[1]
-
-    def _tdp(self, c: LanguageClient, uri: str, pos: T.Position) -> T.TextDocumentPositionParams:
-        return {"textDocument": {"uri": uri}, "position": self._pos.from_utf8(c).pos(uri, pos)}
-
-    # == request implementations ============================================================
-    async def _completion(
-        self, uri: str, pos: T.Position, context: T.CompletionContext | None
-    ) -> T.CompletionList | None:
-        async def ask(srv: Server, c: LanguageClient) -> T.CompletionList | None:
-            params = cast(T.CompletionParams, self._tdp(c, uri, pos))
-            if context is not None:
-                params["context"] = context
-            raw = await c.request("textDocument/completion", params, timeout=self._timeout)
-            lst = convert.normalize_completion(raw)
-            if lst is None:
-                return None
-            out = await self._pos.to_utf8(c, lambda m: convert.completion_list(m, uri, lst))
-            for conv, orig in zip(out["items"], lst["items"], strict=True):
-                self._remember(conv, Origin(srv.name, c, uri, orig))
-            return out
-
-        servers = await self._capable(uri, "completion")
-        return await first(servers, ask, lambda r: not r["items"], None)
-
-    async def _completion_resolve(self, item: T.CompletionItem) -> T.CompletionItem:
-        origin = self._origin(item)
-        if (
-            origin is None
-            or not origin.client.running
-            or not origin.client.supports("completion_resolve")
-        ):
-            return item
-        c = origin.client
-        raw = await c.request("completionItem/resolve", origin.raw, timeout=self._timeout)
-        if not isinstance(raw, dict):
-            return item
-        resolved = cast(T.CompletionItem, raw)
-        out = await self._pos.to_utf8(c, lambda m: convert.completion_item(m, origin.uri, resolved))
-        self._remember(out, Origin(origin.server, c, origin.uri, resolved))
-        return out
-
-    async def _hover(self, uri: str, pos: T.Position) -> T.Hover | None:
-        async def ask(srv: Server, c: LanguageClient) -> T.Hover | None:
-            raw = await c.request(
-                "textDocument/hover", self._tdp(c, uri, pos), timeout=self._timeout
-            )
-            if not isinstance(raw, dict) or "contents" not in raw:
-                return None
-            h = cast(T.Hover, raw)
-            return await self._pos.to_utf8(c, lambda m: convert.hover(m, uri, h))
-
-        servers = await self._capable(uri, "hover")
-        return await first(servers, ask, _hover_empty, None)
-
-    async def _signature_help(
-        self, uri: str, pos: T.Position, context: T.SignatureHelpContext | None
-    ) -> T.SignatureHelp | None:
-        async def ask(srv: Server, c: LanguageClient) -> T.SignatureHelp | None:
-            params = cast(T.SignatureHelpParams, self._tdp(c, uri, pos))
-            if context is not None:
-                params["context"] = context
-            raw = await c.request("textDocument/signatureHelp", params, timeout=self._timeout)
-            if not isinstance(raw, dict):
-                return None
-            sh = cast(T.SignatureHelp, raw)
-            return convert.signature_help(self._label_mapper(c, to_utf8=True), sh)
-
-        servers = await self._capable(uri, "signature_help")
-        return await first(servers, ask, lambda r: not r.get("signatures"), None)
-
-    @staticmethod
-    def _label_mapper(c: LanguageClient, *, to_utf8: bool) -> PositionMapper:
-        return PositionMapper(c.encoding, to_utf8=to_utf8, lines=lambda _u, _n: None)
-
-    async def _locations(
-        self,
-        feature: str,
-        method: str,
-        uri: str,
-        pos: T.Position,
-        extra: dict[str, Any] | None = None,
-    ) -> list[T.Location]:
-        async def ask(srv: Server, c: LanguageClient) -> list[T.Location]:
-            params: dict[str, Any] = {**self._tdp(c, uri, pos), **(extra or {})}
-            raw = await c.request(method, params, timeout=self._timeout)
-            return await self._pos.to_utf8(c, lambda m: convert.locations(m, raw))
-
-        servers = await self._capable(uri, feature)
-        return await first(servers, ask, lambda r: not r, [])
-
-    async def _prepare_rename(self, uri: str, pos: T.Position) -> T.PrepareRenameResult | None:
-        async def ask(srv: Server, c: LanguageClient) -> T.PrepareRenameResult | None:
-            if not c.supports("prepare_rename"):
-                return {"defaultBehavior": True}
-            raw = await c.request(
-                "textDocument/prepareRename", self._tdp(c, uri, pos), timeout=self._timeout
-            )
-            return await self._pos.to_utf8(c, lambda m: convert.prepare_rename(m, uri, raw))
-
-        servers = await self._capable(uri, "rename")
-        return await first(servers, ask, lambda r: False, None)
-
-    async def _rename(self, uri: str, pos: T.Position, new_name: str) -> T.WorkspaceEdit | None:
-        async def ask(srv: Server, c: LanguageClient) -> T.WorkspaceEdit | None:
-            params = {**self._tdp(c, uri, pos), "newName": new_name}
-            raw = await c.request("textDocument/rename", params, timeout=self._timeout)
-            if not isinstance(raw, dict):
-                return None
-            edit = cast(T.WorkspaceEdit, raw)
-            self._server_requests.raise_if_stale(edit)
-            return await self._pos.to_utf8(c, lambda m: convert.workspace_edit(m, edit))
-
-        servers = await self._capable(uri, "rename")
-        return await first(
-            servers, ask, lambda r: not (r.get("changes") or r.get("documentChanges")), None
-        )
-
-    async def _formatting(
-        self, uri: str, rng: T.Range | None, options: T.FormattingOptions
-    ) -> list[T.TextEdit]:
-        feature = "formatting" if rng is None else "range_formatting"
-
-        async def ask(srv: Server, c: LanguageClient) -> list[T.TextEdit] | None:
-            params: dict[str, Any] = {"textDocument": {"uri": uri}, "options": options}
-            method = "textDocument/formatting"
-            if rng is not None:
-                params["range"] = convert.range_(self._pos.from_utf8(c), uri, rng)
-                method = "textDocument/rangeFormatting"
-            raw = await c.request(method, params, timeout=self._timeout)
-            if raw is None:
-                return None
-            return await self._pos.to_utf8(c, lambda m: convert.text_edits(m, uri, raw))
-
-        servers = await self._capable(uri, feature)
-        return await first(servers, ask, lambda r: not r, [])
-
-    async def _code_actions(
-        self,
-        uri: str,
-        rng: T.Range,
-        diagnostics: list[T.Diagnostic] | None,
-        only: Sequence[str] | None,
-        trigger_kind: int | None,
-    ) -> list[T.CodeAction | T.Command]:
-        key = uri_key(uri)
-
-        async def ask(srv: Server, c: LanguageClient) -> list[T.CodeAction | T.Command]:
-            m = self._pos.from_utf8(c)
-            r = convert.range_(m, uri, rng)
-            if diagnostics is None:
-                diags = [d for d in srv.raw_diagnostics.get(key, []) if _overlaps(d["range"], r)]
-            else:
-                origins = srv.diag_origin.get(key, {})
-                foreign = {
-                    id(d)
-                    for s in self._servers.values()
-                    if s is not srv
-                    for d, _raw in s.diag_origin.get(key, {}).values()
-                }
-                diags = []
-                for d in diagnostics:
-                    hit = origins.get(id(d))
-                    if hit is not None and hit[0] is d:
-                        diags.append(hit[1])
-                    elif id(d) not in foreign:
-                        diags.append(convert.diagnostic(m, uri, d))
-            ctx: T.CodeActionContext = {"diagnostics": diags}
-            if only:
-                ctx["only"] = list(only)
-            if trigger_kind is not None:
-                ctx["triggerKind"] = trigger_kind
-            params: T.CodeActionParams = {"textDocument": {"uri": uri}, "range": r, "context": ctx}
-            raw = await c.request("textDocument/codeAction", params, timeout=self._timeout)
-            out: list[T.CodeAction | T.Command] = []
-            for item in raw if isinstance(raw, list) else []:
-                if convert.is_command(item):
-                    out.append(cast(T.Command, item))
-                    self._remember(item, Origin(srv.name, c, uri, item))
-                    continue
-                action = cast(T.CodeAction, item)
-                conv = await self._pos.to_utf8(
-                    c, lambda mm, a=action: convert.code_action(mm, uri, a)
-                )
-                self._remember(conv, Origin(srv.name, c, uri, action))
-                out.append(conv)
-            return out
-
-        servers = await self._capable(uri, "code_actions")
-        return await gather(servers, ask)
-
-    async def _code_action_resolve(self, action: T.CodeAction) -> T.CodeAction:
-        origin = self._origin(action)
-        if (
-            origin is None
-            or not origin.client.running
-            or not origin.client.supports("code_action_resolve")
-        ):
-            return action
-        c = origin.client
-        raw = await c.request("codeAction/resolve", origin.raw, timeout=self._timeout)
-        if not isinstance(raw, dict):
-            return action
-        resolved = cast(T.CodeAction, raw)
-        self._server_requests.raise_if_stale(resolved.get("edit"))
-        out = await self._pos.to_utf8(c, lambda m: convert.code_action(m, origin.uri, resolved))
-        self._remember(out, Origin(origin.server, c, origin.uri, resolved))
-        return out
-
-    async def _execute_command(self, command: str, arguments: list[Any] | None) -> Any:
-        target: LanguageClient | None = None
-        for srv in self._servers.values():
-            c = srv.client
-            if c is None or not await self._wait_ready(c) or not c.supports("execute_command"):
-                continue
-            if command in _commands_of(c):
-                target = c
-                break
-        if target is None:
-            raise ResponseError(ErrorCode.METHOD_NOT_FOUND, f"no server provides {command!r}")
-        self._flush_for(None)  # commands usually act on documents
-        params: T.ExecuteCommandParams = {"command": command}
-        if arguments is not None:
-            params["arguments"] = arguments
-        return await target.request("workspace/executeCommand", params, timeout=self._timeout)
-
-    async def _document_symbols(
-        self, uri: str
-    ) -> list[T.DocumentSymbol] | list[T.SymbolInformation]:
-        async def ask(
-            srv: Server, c: LanguageClient
-        ) -> list[T.DocumentSymbol] | list[T.SymbolInformation]:
-            params: T.DocumentSymbolParams = {"textDocument": {"uri": uri}}
-            raw = await c.request("textDocument/documentSymbol", params, timeout=self._timeout)
-            return await self._pos.to_utf8(c, lambda m: convert.document_symbols(m, uri, raw))
-
-        servers = await self._capable(uri, "document_symbols")
-        empty: list[T.DocumentSymbol] = []
-        return await first(servers, ask, lambda r: not r, empty)
-
-    async def _workspace_symbols(self, query: str) -> list[T.SymbolInformation | T.WorkspaceSymbol]:
-        async def ask(
-            srv: Server, c: LanguageClient
-        ) -> list[T.SymbolInformation | T.WorkspaceSymbol]:
-            params: T.WorkspaceSymbolParams = {"query": query}
-            raw = await c.request("workspace/symbol", params, timeout=self._timeout)
-            return await self._pos.to_utf8(c, lambda m: convert.workspace_symbols(m, raw))
-
-        servers = await self._capable(None, "workspace_symbols")
-        return await gather(servers, ask)
-
-    async def _switch_source_header(self, uri: str) -> str | None:
-        doc = self._doc(uri)
-        if doc is None:
-            return None
-        clients = [
-            (s, s.client)
-            for s in self._servers_for(doc.language_id)
-            if s.client is not None and SWITCH_SOURCE_HEADER not in s.spec.disabled_features
-        ]
-        ready = await asyncio.gather(*(self._wait_ready(c) for _s, c in clients))
-        servers = [
-            (s, c) for (s, c), ok in zip(clients, ready, strict=True) if ok and s.client is c
-        ]
-        self._flush_for(doc)
-
-        async def ask(srv: Server, c: LanguageClient) -> str | None:
-            try:
-                raw = await c.request(
-                    "textDocument/switchSourceHeader", {"uri": uri}, timeout=self._timeout
-                )
-            except ResponseError as e:
-                if e.code == ErrorCode.METHOD_NOT_FOUND:
-                    return None
-                raise
-            return self._pos.ui_uri(raw) if isinstance(raw, str) and raw else None
-
-        return await first(servers, ask, lambda r: not r, None)
-
-
-def _hover_empty(h: T.Hover) -> bool:
-    c = h.get("contents")
-    if isinstance(c, dict):
-        return not c.get("value")
-    return not c
-
-
-def _overlaps(a: T.Range, b: T.Range) -> bool:
-    def key(p: T.Position) -> tuple[int, int]:
-        return p["line"], p["character"]
-
-    return key(a["start"]) <= key(b["end"]) and key(b["start"]) <= key(a["end"])
-
-
-def _commands_of(c: LanguageClient) -> set[str]:
-    out = set((c.capabilities.get("executeCommandProvider") or {}).get("commands") or [])
-    for reg in c.registrations.values():
-        if reg.get("method") == "workspace/executeCommand":
-            opts = reg.get("registerOptions") or {}
-            out.update(opts.get("commands") or [])
-    return out
