@@ -348,6 +348,7 @@ def fold(ctx: CommandContext) -> None:
     header = _fold_header(v, v.LineFromPosition(v.GetCurrentPos()))
     if header >= 0 and v.GetFoldExpanded(header):
         v.ToggleFold(header)
+        v.refresh_sticky()
 
 
 @commands.command("editor.unfold", title="Code Folding: Unfold", kind="text")
@@ -357,18 +358,23 @@ def unfold(ctx: CommandContext) -> None:
     header = _fold_header(v, v.LineFromPosition(v.GetCurrentPos()))
     if header >= 0 and not v.GetFoldExpanded(header):
         v.ToggleFold(header)
+        v.refresh_sticky()
 
 
 @commands.command("editor.fold_all", title="Code Folding: Fold All", kind="text")
 def fold_all(ctx: CommandContext) -> None:
     """Fold all foldable blocks in the file."""
-    _view(ctx).FoldAll(stc.STC_FOLDACTION_CONTRACT)
+    v = _view(ctx)
+    v.FoldAll(stc.STC_FOLDACTION_CONTRACT)
+    v.refresh_sticky()
 
 
 @commands.command("editor.unfold_all", title="Code Folding: Unfold All", kind="text")
 def unfold_all(ctx: CommandContext) -> None:
     """Unfold every folded block."""
-    _view(ctx).FoldAll(stc.STC_FOLDACTION_EXPAND)
+    v = _view(ctx)
+    v.FoldAll(stc.STC_FOLDACTION_EXPAND)
+    v.refresh_sticky()
 
 
 # -- goto --------------------------------------------------------------------------------------

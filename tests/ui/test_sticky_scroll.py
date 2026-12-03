@@ -205,3 +205,29 @@ def test_toggle_command_flips_the_user_setting(u3k: Any, tmp_path: Path) -> None
     assert pump(lambda: view._sticky is None)
     u3k.run_command("view.toggle_sticky_scroll")
     assert pump(lambda: view._sticky is not None)
+
+
+def test_fold_all_and_unfold_all_refresh_the_panel(u3k: Any, tmp_path: Path) -> None:
+    view = _py(u3k, tmp_path)
+    _scroll_to(view, 70)  # inside def g
+    assert pump(lambda: view._sticky.lines == [0, 62])
+    (panel,) = _panels(view)
+    u3k.run_command("editor.fold_all")
+    # everything is folded: no document line at the top is inside a scope any more, and
+    # nothing but the command told the panel
+    assert view._sticky.lines == [] and not panel.IsShown()
+    u3k.run_command("editor.unfold_all")
+    _scroll_to(view, 70)
+    assert pump(lambda: view._sticky.lines == [0, 62] and panel.IsShown())
+
+
+def test_editing_a_pinned_header_shows_the_new_text(u3k: Any, tmp_path: Path) -> None:
+    view = _py(u3k, tmp_path)
+    _scroll_to(view, 10)
+    assert pump(lambda: view._sticky.lines == [0, 1])
+    (panel,) = _panels(view)
+    # same line count: the cheap key (pinned lines unchanged) must still see the new text
+    view.SetTargetRange(view.PositionFromLine(1), view.GetLineEndPosition(1))
+    view.ReplaceTarget("    def renamed(self):")
+    _scroll_to(view, 11)
+    assert pump(lambda: panel.rows and panel.rows[1][1] == b"    def renamed(self):")
