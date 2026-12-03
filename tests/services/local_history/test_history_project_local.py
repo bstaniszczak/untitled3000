@@ -303,6 +303,27 @@ def test_hostile_rows_are_dropped(tmp_path: Path, proj: Path, data: Path):
     assert len(run(h2.timeline(f))) == 1
 
 
+def test_rows_with_junk_times_are_dropped_and_hide_nothing(tmp_path: Path, proj: Path, data: Path):
+    """Review A1-5: a time_ms far in the future, negative or text is no version, is pruned,
+    and does not hide the file's real newest version (a junk row sorts first: it used to
+    keep a really deleted file out of Restore Deleted File)."""
+    h, f, con = _foreign(tmp_path, proj, data)
+    from untitled3000.core.history_policy import store_key
+
+    for t in (2**62, -5, "soon"):
+        _insert(con, store_key(f), str(f), "d" * 64, time_ms=t)
+    con.close()
+    (e,) = run(h.timeline(f))
+    assert run(h.read(e.id)) == b"real\n"
+    latest = run(h.latest(f))
+    assert latest is not None and latest.id == e.id
+    assert [d.path for d in run(h.deleted_files(proj))] == [str(f)]  # a.py is not on disk
+    run(h.prune())  # (the prune after opening may have run already: count what is left)
+    con = sqlite3.connect(local_index(proj))
+    assert con.execute("SELECT count(*) FROM snapshot").fetchone()[0] == 1
+    con.close()
+
+
 def test_hostile_rows_never_make_prune_touch_files_outside(tmp_path: Path, proj: Path, data: Path):
     h, f, con = _foreign(tmp_path, proj, data)
     from untitled3000.core.history_policy import store_key

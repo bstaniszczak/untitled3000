@@ -296,13 +296,23 @@ def _is_int(v: object) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+#: the latest time a version may carry (3000-01-01 UTC, ms): every later or negative time is
+#: junk (``datetime.fromtimestamp`` fails on it on Windows; it would be "newest" for ever)
+MAX_TIME_MS = 32_503_680_000_000
+
+
+def valid_time(time_ms: object) -> bool:
+    """``time_ms`` is an int between the epoch and :data:`MAX_TIME_MS`."""
+    return _is_int(time_ms) and 0 <= time_ms <= MAX_TIME_MS  # pyright: ignore[reportOperatorIssue]
+
+
 def valid_row(rid: object, key: object, time_ms: object, blob: object, stored: object) -> bool:
-    """The fields :func:`prune_plan` needs have the right types (SQLite does not enforce
-    column types: a foreign index can hold anything)."""
+    """The fields :func:`prune_plan` needs have the right types and ranges (SQLite does not
+    enforce column types: a foreign index can hold anything)."""
     return (
         _is_int(rid)
         and isinstance(key, str)
-        and _is_int(time_ms)
+        and valid_time(time_ms)
         and is_blob_name(blob)
         and isinstance(stored, int)
         and stored >= 0

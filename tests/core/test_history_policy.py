@@ -170,7 +170,11 @@ def test_is_blob_name_and_valid_row() -> None:
         (True, "k", 5, good, 3),
         (1, "k", 5, good, -1),
         (1, "k", 5, good, None),
+        (1, "k", -1, good, 3),  # review A1-5: times outside the epoch .. year 3000
+        (1, "k", 2**62, good, 3),
+        (1, "k", hp.MAX_TIME_MS + 1, good, 3),
     ]
+    assert hp.valid_row(1, "k", hp.MAX_TIME_MS, good, 3) and hp.valid_row(1, "k", 0, good, 3)
     for row in rows:
         assert not hp.valid_row(*row)
 

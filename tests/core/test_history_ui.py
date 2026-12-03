@@ -80,6 +80,17 @@ def test_deleted_row() -> None:
     assert row.detail.endswith("10 B · 2 lines")
 
 
+def test_times_that_cannot_be_shown_never_raise() -> None:
+    """Review A1-5: a foreign row's time_ms must not break opening the list."""
+    for t in (2**62, -(2**40), -1):
+        h.format_time(t, NOW)
+        h.format_time(NOW, t)
+        h.short_time(t)
+        h.version_row(time_ms=t, now_ms=NOW, reason="save", size=1, lines=1, buffer_lines=1)
+        h.deleted_row(rel_path="a", time_ms=t, now_ms=NOW, size=1, lines=None)
+    assert h.format_time(2**62, NOW) == "?" and h.short_time(2**62) == "?"
+
+
 def test_buffer_copy_limit() -> None:
     """Review C-3: the size check happens before a buffer is copied on the GUI thread."""
     assert h.buffer_copy_limit(1000, "utf-8") == 1000

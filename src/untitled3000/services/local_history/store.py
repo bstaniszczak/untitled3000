@@ -97,6 +97,9 @@ SCHEMA_VERSION = len(MIGRATIONS)
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 
+#: rows whose time a listing can believe (history_policy.valid_time): a junk row with a text
+#: or out-of-range time_ms sorts first and would hide the real newest version of its file
+_TIME_OK = f"typeof(time_ms) = 'integer' AND time_ms BETWEEN 0 AND {policy.MAX_TIME_MS}"
 _SCHEMA_QUERY = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name"
 _expected: dict[int, list[tuple[Any, ...]]] = {}
 
@@ -828,7 +831,10 @@ class ProjectStore:
         key = policy.store_key(path)
 
         def work(conn: sqlite3.Connection) -> list[Entry]:
-            q = f"SELECT {self._COLS} FROM snapshot WHERE key=? ORDER BY time_ms DESC, id DESC"
+            q = (
+                f"SELECT {self._COLS} FROM snapshot WHERE key=? AND {_TIME_OK}"
+                " ORDER BY time_ms DESC, id DESC"
+            )
             args: list[Any] = [key, MAX_ROWS if limit is None else min(limit, MAX_ROWS)]
             return self._entries(conn.execute(q + " LIMIT ?", args))
 
@@ -843,7 +849,7 @@ class ProjectStore:
         key = policy.store_key(path)
 
         def work(conn: sqlite3.Connection) -> Entry | None:
-            q = f"SELECT {self._COLS} FROM snapshot WHERE key=?"
+            q = f"SELECT {self._COLS} FROM snapshot WHERE key=? AND {_TIME_OK}"
             args: list[Any] = [key]
             if isinstance(before, int):
                 q += " AND time_ms < ?"
@@ -927,7 +933,8 @@ class ProjectStore:
         def work(conn: sqlite3.Connection) -> list[Entry]:
             q = (
                 f"SELECT {self._COLS} FROM (SELECT *, ROW_NUMBER() OVER"
-                " (PARTITION BY key ORDER BY time_ms DESC, id DESC) AS n FROM snapshot)"
+                " (PARTITION BY key ORDER BY time_ms DESC, id DESC) AS n FROM snapshot"
+                f" WHERE {_TIME_OK})"
                 " WHERE n = 1 ORDER BY time_ms DESC, id DESC LIMIT ?"
             )
             return self._entries(conn.execute(q, (MAX_ROWS,)))

@@ -83,18 +83,31 @@ def format_age(now_ms: int, then_ms: int) -> str:
     return f"{days} day{'s' if days != 1 else ''} ago"
 
 
+def _local(time_ms: int) -> dt.datetime | None:
+    """The local time of ``time_ms``; None when the platform cannot represent it (a
+    negative or far-future time raises on Windows)."""
+    try:
+        return dt.datetime.fromtimestamp(time_ms / 1000)
+    except OverflowError, OSError, ValueError, TypeError:
+        return None
+
+
 def format_time(time_ms: int, now_ms: int | None = None) -> str:
-    """The local clock time of a version; with the date when it is not from today."""
-    when = dt.datetime.fromtimestamp(time_ms / 1000)
-    today = dt.datetime.fromtimestamp(now_ms / 1000).date() if now_ms is not None else None
-    if today is not None and when.date() == today:
+    """The local clock time of a version; with the date when it is not from today; ``?``
+    for a time that cannot be shown. Never raises."""
+    when = _local(time_ms)
+    if when is None:
+        return "?"
+    now = _local(now_ms) if now_ms is not None else None
+    if now is not None and when.date() == now.date():
         return when.strftime("%H:%M:%S")
     return when.strftime("%Y-%m-%d %H:%M")
 
 
 def short_time(time_ms: int) -> str:
-    """``12:41`` (the tab title of a history diff)."""
-    return dt.datetime.fromtimestamp(time_ms / 1000).strftime("%H:%M")
+    """``12:41`` (the tab title of a history diff); ``?`` for a time that cannot be shown."""
+    when = _local(time_ms)
+    return when.strftime("%H:%M") if when is not None else "?"
 
 
 def format_size(n: int) -> str:

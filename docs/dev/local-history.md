@@ -76,7 +76,10 @@ store prunes itself without looking into the other.
 * **Blob names are hashes.** `blob` must match `[0-9a-f]{64}` (`is_blob_name`) before it names
   a file (read, delete, orphan sweep); a row that fails is skipped when reading and deleted by
   `prune`. Column types are checked (SQLite does not enforce them): a row with a text
-  `time_ms`, a `None` size and so on is skipped, not raised on.
+  `time_ms`, a `None` size and so on is skipped, not raised on. `time_ms` must lie between
+  the epoch and 3000-01-01 (`valid_time`, `MAX_TIME_MS`); the listing queries filter such
+  junk in SQL too (`_TIME_OK`), so a junk row that sorts first cannot hide a file's real
+  newest version, and `prune` deletes it. The UI's time formatting never raises (`?`).
 * **Exactly our schema.** Before anything is written to it (no WAL switch, no migration),
   `ProjectStore._check_schema` compares the file's `sqlite_schema` (type, name, table and
   SQL text of every object, read with `LIMIT 64`) with what this editor's migrations create
