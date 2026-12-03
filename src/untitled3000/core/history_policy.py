@@ -1,0 +1,259 @@
+"""Local history: the pure decisions (limits, skipping, pruning, store keys; no I/O).
+
+The store itself (``services/local_history``) does the disk and SQLite work; everything that
+can be decided from values alone lives here so it is unit-testable:
+
+* :class:`HistoryLimits` — the ``history.*`` settings, read once per call
+  (:meth:`HistoryLimits.from_settings`), tolerant of wrong types.
+* :func:`project_id` / :func:`store_key` — the folder name of a project's store and the key of
+  a file inside it (normalised, case-folded on Windows, WSL / UNC spellings unified).
+* :func:`skip_reason` — why a snapshot is not taken (disabled, excluded, too big, binary).
+* :func:`prune_plan` — which index rows to delete: older than ``max_days``, then oldest first
+  until the stored bytes fit ``max_total_mb``; the newest version of a file is never chosen.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from pathspec import GitIgnoreSpec
+
+from untitled3000.core.ignore import compile_lines
+from untitled3000.core.paths import normalize_path, path_key, rel_under
+
+#: folder name (under ``history/``) of the store for files that belong to no project
+NOPROJECT_ID = "_noproject"
+
+#: the reasons the editor uses; the column is an open string (a plugin or a later feature
+#: may add one), these are the ones with a meaning today
+REASONS: tuple[str, ...] = ("save", "reload", "agent", "revert", "manual")
+
+DEFAULT_EXCLUDE: tuple[str, ...] = (
+    ".git/",
+    "node_modules/",
+    ".venv/",
+    "venv/",
+    "__pycache__/",
+    ".mypy_cache/",
+    ".ruff_cache/",
+    ".pytest_cache/",
+    ".tox/",
+    "*.pyc",
+)
+
+BINARY_SNIFF_BYTES = 8192
+_WIDE_ENCODINGS = ("utf-16", "utf-32", "utf_16", "utf_32", "utf16", "utf32")
+_WIDE_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
+
+_MB = 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryLimits:
+    enabled: bool = True
+    max_days: int = 30
+    max_total_bytes: int = 500 * _MB
+    max_file_bytes: int = 2048 * 1024
+    exclude: tuple[str, ...] = DEFAULT_EXCLUDE
+
+    @classmethod
+    def from_settings(cls, get: Callable[[str, Any], Any]) -> HistoryLimits:
+        """Read ``history.*`` through ``get(key, default)`` (``Settings.get``). A value of
+        the wrong type falls back to its default; sizes and days are clamped at 0."""
+        d = cls()
+        exclude = get("history.exclude", None)
+        return cls(
+            enabled=_bool(get("history.enabled", d.enabled), d.enabled),
+            max_days=_int(get("history.max_days", d.max_days), d.max_days),
+            max_total_bytes=int(
+                _num(get("history.max_total_mb", d.max_total_bytes / _MB), d.max_total_bytes / _MB)
+                * _MB
+            ),
+            max_file_bytes=int(
+                _num(get("history.max_file_kb", d.max_file_bytes / 1024), d.max_file_bytes / 1024)
+                * 1024
+            ),
+            exclude=(
+                tuple(str(x) for x in exclude if isinstance(x, str))
+                if isinstance(exclude, list)
+                else d.exclude
+            ),
+        )
+
+
+def _bool(v: object, default: bool) -> bool:
+    return v if isinstance(v, bool) else default
+
+
+def _num(v: object, default: float) -> float:
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return default
+    return max(0.0, float(v))
+
+
+def _int(v: object, default: int) -> int:
+    return int(_num(v, default))
+
+
+# ---------------------------------------------------------------------------- keys
+
+
+def project_id(root: str | os.PathLike[str] | None) -> str:
+    """Folder name of the store of project ``root``: 16 hex digits of the SHA-256 of the
+    :func:`~untitled3000.core.paths.path_key` (normalised, case-folded on Windows), so
+    ``C:\\Work\\P``, ``c:/work/p/`` and the WSL spellings of one folder share a store.
+    ``None`` → :data:`NOPROJECT_ID`."""
+    if root is None:
+        return NOPROJECT_ID
+    return hashlib.sha256(path_key(root).encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def store_key(path: str | os.PathLike[str]) -> str:
+    """The key of a file in the index (``path_key``: one string per file on this OS)."""
+    return path_key(path)
+
+
+def display_path(path: str | os.PathLike[str]) -> str:
+    """The normalised path with its original case, for showing."""
+    return str(normalize_path(path))
+
+
+def project_for(
+    path: str | os.PathLike[str], roots: Iterable[str | os.PathLike[str]]
+) -> str | None:
+    """The deepest of ``roots`` that contains ``path`` (as given), or ``None``."""
+    best: str | None = None
+    p = str(normalize_path(path))
+    for r in roots:
+        rs = str(normalize_path(r))
+        if rel_under(p, rs) is not None and (best is None or len(rs) > len(best)):
+            best = rs
+    return best
+
+
+# ---------------------------------------------------------------------------- skipping
+
+
+def looks_binary(data: bytes, encoding: str | None = None) -> bool:
+    """NUL byte in the first :data:`BINARY_SNIFF_BYTES` — except UTF-16 / UTF-32 text, whose
+    code units are full of NULs (named by ``encoding`` or announced by a BOM)."""
+    if encoding is not None and encoding.lower().replace("_", "-").startswith(
+        tuple(e.replace("_", "-") for e in _WIDE_ENCODINGS)
+    ):
+        return False
+    if data.startswith(_WIDE_BOMS):
+        return False
+    return b"\x00" in data[:BINARY_SNIFF_BYTES]
+
+
+def compile_exclude(patterns: Sequence[str]) -> GitIgnoreSpec:
+    """Gitignore-style spec of the ``history.exclude`` list (bad lines skipped and logged)."""
+    lines = [p.strip().replace("\\", "/") for p in patterns]
+    return compile_lines([p for p in lines if p and not p.startswith("#")], "history.exclude")
+
+
+def relative_for_match(path: str, root: str | None) -> str:
+    """``path`` relative to ``root`` with ``/``; without a project the path itself without
+    drive / leading separators (so ``node_modules/`` still matches below it)."""
+    if root is not None:
+        rel = rel_under(path, root)
+        if rel is not None:
+            return rel
+    s = path.replace("\\", "/")
+    s = re.sub(r"^(?:[A-Za-z]:)?/+", "", s)
+    return s
+
+
+def is_excluded(spec: GitIgnoreSpec, rel: str) -> bool:
+    return bool(rel) and spec.match_file(rel)
+
+
+def skip_reason(
+    limits: HistoryLimits,
+    *,
+    rel: str,
+    data: bytes,
+    spec: GitIgnoreSpec | None = None,
+    encoding: str | None = None,
+) -> str | None:
+    """Why a snapshot of ``data`` (the file ``rel``, relative to its project) is not taken:
+    ``"disabled"``, ``"excluded"``, ``"too_big"``, ``"binary"``; ``None`` = take it."""
+    if not limits.enabled:
+        return "disabled"
+    if spec is None:
+        spec = compile_exclude(limits.exclude)
+    if is_excluded(spec, rel):
+        return "excluded"
+    if len(data) > limits.max_file_bytes:
+        return "too_big"
+    if looks_binary(data, encoding):
+        return "binary"
+    return None
+
+
+def count_lines(data: bytes) -> int:
+    """Number of lines (a last line without a line break counts)."""
+    if not data:
+        return 0
+    return data.count(b"\n") + (0 if data.endswith(b"\n") else 1)
+
+
+# ---------------------------------------------------------------------------- pruning
+
+
+@dataclass(frozen=True, slots=True)
+class Row:
+    """What :func:`prune_plan` needs to know of an index row."""
+
+    id: int
+    key: str  # store_key of the file
+    time_ms: int
+    blob: str
+    stored: int  # bytes the blob takes on disk
+
+
+def prune_plan(
+    rows: Iterable[Row], *, now_ms: int, max_days: int, max_total_bytes: int
+) -> list[int]:
+    """Ids of the rows to delete. The newest row (greatest ``(time_ms, id)``) of every file
+    is never chosen. First every other row older than ``max_days`` (0 = no age limit); then,
+    while the bytes of the distinct blobs still referenced exceed ``max_total_bytes``, the
+    oldest remaining ones (a blob is counted once however many rows share it: deleting a row
+    frees bytes only when it was the blob's last reference)."""
+    rows = list(rows)
+    newest: dict[str, Row] = {}
+    for r in rows:
+        cur = newest.get(r.key)
+        if cur is None or (r.time_ms, r.id) > (cur.time_ms, cur.id):
+            newest[r.key] = r
+    protected = {r.id for r in newest.values()}
+    drop: list[int] = []
+    keep: list[Row] = []
+    cutoff = now_ms - max_days * 86_400_000 if max_days > 0 else None
+    for r in rows:
+        if r.id not in protected and cutoff is not None and r.time_ms < cutoff:
+            drop.append(r.id)
+        else:
+            keep.append(r)
+    refs: dict[str, int] = {}
+    sizes: dict[str, int] = {}
+    for r in keep:
+        refs[r.blob] = refs.get(r.blob, 0) + 1
+        sizes[r.blob] = r.stored
+    total = sum(sizes.values())
+    if total > max_total_bytes:
+        for r in sorted(
+            (r for r in keep if r.id not in protected), key=lambda r: (r.time_ms, r.id)
+        ):
+            drop.append(r.id)
+            refs[r.blob] -= 1
+            if refs[r.blob] == 0:
+                total -= sizes[r.blob]
+            if total <= max_total_bytes:
+                break
+    return drop

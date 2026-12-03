@@ -78,6 +78,15 @@
     "undo_history_mb": 4, // undo/redo history kept with each unsaved tab across restarts (hot exit): at most this many MB of edited text per tab, oldest steps are dropped first; 0 = don't keep it
   },
 
+  "history": {
+    // --- local history: versions of files kept in the editor's data folder (the store; nothing uses it yet) ---
+    "enabled": true, // keep versions of files (on save, before a reload or a revert) so they can be compared and restored; false = keep nothing new
+    "max_days": 30, // delete versions older than this many days (the newest version of every file is always kept); 0 = no age limit
+    "max_total_mb": 500, // disk space the history may use (compressed); above it the oldest versions are deleted first, the newest version of every file is always kept
+    "max_file_kb": 2048, // files bigger than this many kB are not kept
+    "exclude": [".git/", "node_modules/", ".venv/", "venv/", "__pycache__/", ".mypy_cache/", ".ruff_cache/", ".pytest_cache/", ".tox/", "*.pyc"], // files that get no history: .gitignore-style patterns, relative to the project folder ("build/" = any folder of that name, "*.log" = any file of that kind); binary files (a NUL byte at the start) are never kept
+  },
+
   "import": {
     "source_data_dir": "", // Sublime Text data folder to import from (the one with Packages\User); empty = the standard place (%APPDATA%\Sublime Text, ~/.config/sublime-text …). Used by the "Preferences: Import … from Sublime Text" commands
     "source_install_dir": "", // Sublime Text program folder (its Packages folder holds the bundled colour schemes); empty = the standard place (C:\Program Files\Sublime Text, /opt/sublime_text …)
