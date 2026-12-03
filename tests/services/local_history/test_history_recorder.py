@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -150,6 +151,34 @@ def test_snapshot_before_revert(tmp_path: Path, runtime: AsyncRuntime) -> None:
     wait_for(lambda: versions(rec, f) == [("revert", b"work\n")])
     # a vanished file is skipped quietly
     runtime.submit(rec.snapshot_before_revert(tmp_path / "proj" / "gone.py")).result(timeout=5)
+
+
+def test_drain_waits_for_the_last_save_before_exit(
+    tmp_path: Path, runtime: AsyncRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Suspected review item: a save while closing is recorded fire-and-forget and the
+    runtime then cancels its tasks; ``drain`` (called by Application.shutdown first) lets
+    it finish, bounded."""
+    from untitled3000.services.local_history.store import ProjectStore
+
+    original = ProjectStore._run  # pyright: ignore[reportPrivateUsage]
+
+    def slow(self: ProjectStore, fn: Any, default: Any, what: str) -> Any:
+        time.sleep(0.3)
+        return original(self, fn, default, what)
+
+    monkeypatch.setattr(ProjectStore, "_run", slow)
+    rec = make(tmp_path, runtime)
+    f = tmp_path / "proj" / "a.py"
+    rec.record_saved(f, "closing save\n", TextFormat())
+    assert rec.drain(10.0)
+    monkeypatch.setattr(ProjectStore, "_run", original)
+    assert versions(rec, f) == [("save", b"closing save\n")]  # already there, no wait
+    assert rec.drain(0.0)  # nothing pending: returns at once
+
+    monkeypatch.setattr(ProjectStore, "_run", slow)
+    rec.record_saved(f, "late\n", TextFormat())
+    assert not rec.drain(0.05)  # bounded: a slow store never holds the exit
 
 
 def test_a_stopped_runtime_never_raises(tmp_path: Path) -> None:

@@ -276,7 +276,10 @@ after inserting the row). A crash can therefore only leave *orphan blobs* (and s
   `services/local_history/recorder.py:HistoryRecorder`. `record(path, data, reason, *,
   checkpoint_id=None, encoding_info=None)` is the generic fire-and-forget call (agent
   review uses it); it never raises and returns at once, work runs on the runtime / the
-  store's writer thread. Pure decisions and row texts: `core/history_ui.py`.
+  store's writer thread. Pure decisions and row texts: `core/history_ui.py`. At exit
+  `Application.shutdown` calls `recorder.drain(HISTORY_DRAIN_S = 2 s)` before the runtime
+  cancels its tasks, so the versions of the saves made while closing are kept (a slow
+  store holds the exit at most that long).
 * **Invariant: a save, a git discard and a reload never wait on the history store** — not
   on opening it (`quick_check`, a migration's `BEGIN IMMEDIATE`), not on a query, not on a
   lock. Where the content *before* the operation is needed, the editor reads the file

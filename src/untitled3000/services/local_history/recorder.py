@@ -19,8 +19,10 @@ versions into the local history (wx-free).
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import logging
 import os
+import threading
 from collections.abc import Callable, Coroutine, Mapping
 from pathlib import Path
 from typing import Any
@@ -51,15 +53,43 @@ class HistoryRecorder:
         """``submit(coro)`` schedules a coroutine on the async runtime (thread-safe)."""
         self.history = history
         self._submit = submit
+        self._pending: set[concurrent.futures.Future[Any]] = set()
+        self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ plumbing
 
     def _fire(self, coro: Coroutine[Any, Any, Any]) -> None:
         try:
-            self._submit(coro)
+            fut = self._submit(coro)
         except Exception:  # runtime stopped (exit): history is best effort
             coro.close()
             log.debug("local history: not recorded (runtime stopped)")
+            return
+        if isinstance(fut, concurrent.futures.Future):
+            with self._lock:
+                self._pending.add(fut)
+            fut.add_done_callback(self._forget)
+
+    def _forget(self, fut: concurrent.futures.Future[Any]) -> None:
+        with self._lock:
+            self._pending.discard(fut)
+
+    def drain(self, timeout: float) -> bool:
+        """Wait at most ``timeout`` seconds for the recordings asked for so far — at exit,
+        before the runtime cancels its tasks and the process ends, so the last save (a
+        sync save while closing) is kept. True: all done. Never raises."""
+        with self._lock:
+            pending = list(self._pending)
+        if not pending:
+            return True
+        try:
+            _done, late = concurrent.futures.wait(pending, timeout=max(0.0, timeout))
+        except Exception:
+            log.exception("local history: waiting for recordings failed")
+            return False
+        if late:
+            log.warning("local history: %d recording(s) not finished at exit", len(late))
+        return not late
 
     @property
     def enabled(self) -> bool:

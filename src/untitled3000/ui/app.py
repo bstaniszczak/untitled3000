@@ -43,6 +43,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: at exit: the longest wait for local history versions still being recorded (the last
+#: save); a slow or broken store never holds the exit longer
+HISTORY_DRAIN_S = 2.0
+
 USER_SETTINGS_TEMPLATE = """// Untitled 3000 — user settings.
 // See "Preferences: Open Default Settings" for all keys. Example:
 //   "editor": { "font_size": 13, "rulers": [100] },
@@ -554,6 +558,8 @@ class Application:
             self.watcher.close()
         except Exception:
             log.exception("watcher close failed")
+        if self._history_recorder is not None:  # before the runtime cancels its tasks
+            self._history_recorder.drain(HISTORY_DRAIN_S)
         self.runtime.shutdown()
         if self._history_recorder is not None:
             self._history_recorder.history.shutdown()
