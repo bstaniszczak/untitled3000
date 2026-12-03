@@ -7,7 +7,7 @@ Port names (``micropython.port``):
 * ``"COM5"``, ``"/dev/ttyACM0"`` — a serial port (pyserial),
 * ``"socket://host:port"`` — a TCP connection (e.g. the fake board server, a network
   serial bridge); ``rfc2217://`` and other pyserial URLs also work,
-* ``"fake:<name>"`` — an in-process :class:`~.fake.FakeBoard` registered with
+* ``"fake:<name>"`` — an in-process board (:class:`FakeBoardLike`) registered with
   :func:`register_fake` (tests, UI tests).
 
 Everything here blocks briefly (port enumeration ~10-50 ms on Windows, opening a port up
@@ -25,14 +25,12 @@ import socket
 import sys
 import threading
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from untitled3000.services.micropython.errors import PortError
 from untitled3000.services.micropython.models import PortInfo
 
 if TYPE_CHECKING:
-    from tests.fake_micropython import FakeBoard
-
     from untitled3000.services.micropython.rawrepl import Link
 
 VID_SILICON_LABS = 0x10C4
@@ -61,7 +59,20 @@ _USB_IDS: dict[tuple[int, int | None], tuple[str, int]] = {
     (0x1209, None): ("pid.codes board", 50),
 }
 
-_fakes: dict[str, FakeBoard] = {}
+
+class FakeBoardLike(Protocol):
+    """What ``fake:<name>`` ports need from a registered in-process board (tests, UI tests)."""
+
+    machine: str
+    platform: str
+
+    def open(self, name: str | None = None) -> Link:
+        """The host end of the board's "USB cable"; raises ``serial.SerialException`` when
+        the board is unplugged."""
+        ...
+
+
+_fakes: dict[str, FakeBoardLike] = {}
 _fakes_lock = threading.Lock()
 
 
@@ -75,7 +86,7 @@ def guess_board(vid: int | None, pid: int | None) -> tuple[str | None, int]:
     return hit
 
 
-def register_fake(name: str, board: FakeBoard) -> Callable[[], None]:
+def register_fake(name: str, board: FakeBoardLike) -> Callable[[], None]:
     """Make ``board`` reachable as port ``"fake:<name>"``; returns an unregister function."""
     with _fakes_lock:
         _fakes[name] = board
