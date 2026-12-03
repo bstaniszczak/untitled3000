@@ -170,7 +170,11 @@ def test_is_blob_name_and_valid_row() -> None:
         (True, "k", 5, good, 3),
         (1, "k", 5, good, -1),
         (1, "k", 5, good, None),
+        (1, "k", -1, good, 3),  # review A1-5: times outside the epoch .. year 3000
+        (1, "k", 2**62, good, 3),
+        (1, "k", hp.MAX_TIME_MS + 1, good, 3),
     ]
+    assert hp.valid_row(1, "k", hp.MAX_TIME_MS, good, 3) and hp.valid_row(1, "k", 0, good, 3)
     for row in rows:
         assert not hp.valid_row(*row)
 
@@ -193,6 +197,33 @@ def test_safe_entry_path(tmp_path: Path) -> None:
     ):
         assert not hp.safe_entry_path(bad, root)
     assert not hp.safe_entry_path(str(tmp_path / "p" / "a.py"), None)
+
+
+WSL_ROOT = "\\\\wsl.localhost\\Ubuntu\\home\\me\\p"
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="WSL paths are Windows paths")
+def test_safe_entry_path_in_a_wsl_project() -> None:
+    assert hp.safe_entry_path(WSL_ROOT + "\\src\\a.py", WSL_ROOT)
+    assert hp.safe_entry_path(WSL_ROOT + "\\a.py", hp.display_path("//wsl$/Ubuntu/home/me/p/"))
+    for bad in (
+        "\\\\wsl$\\Ubuntu\\home\\me\\p\\a.py",  # not the spelling the store writes
+        "\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home\\me\\p\\a.py",
+        "//wsl.localhost/Ubuntu/home/me/p/a.py",
+        "\\\\WSL.LOCALHOST\\Ubuntu\\home\\me\\p\\a.py",
+        WSL_ROOT + "\\..\\q\\a.py",
+        "\\\\wsl.localhost\\Debian\\home\\me\\p\\a.py",  # another distribution
+        "\\\\wsl.localhost\\Ubuntu\\home\\me\\q\\a.py",  # outside the root
+        "\\\\wsl.localhost\\Ubuntu\\home\\me\\pp\\a.py",
+        WSL_ROOT + "\\con.txt",
+        WSL_ROOT + "\\a.py:stream",
+        "\\\\evil\\share\\a.py",
+        "\\\\?\\C:\\a.py",
+        "\\\\.\\pipe\\x",
+        "C:\\Users\\me\\a.py",
+        "/home/me/p/a.py",
+    ):
+        assert not hp.safe_entry_path(bad, WSL_ROOT), bad
 
 
 def test_sanitize_encoding_info() -> None:

@@ -43,6 +43,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: at exit: the longest wait for local history versions still being recorded (the last
+#: save); a slow or broken store never holds the exit longer
+HISTORY_DRAIN_S = 2.0
+
 USER_SETTINGS_TEMPLATE = """// Untitled 3000 — user settings.
 // See "Preferences: Open Default Settings" for all keys. Example:
 //   "editor": { "font_size": 13, "rulers": [100] },
@@ -180,6 +184,8 @@ class Application:
         self.theme: Theme = parse_theme({"name": "fallback", "ui": {}, "scopes": {}})
         self.windows: list[MainFrame] = []
         self._history_recorder: HistoryRecorder | None = None
+        #: the open project roots for the history's threads (made on the GUI thread)
+        self._history_roots_snapshot: tuple[Path, ...] = ()
         self.recent_commands: list[str] = []
         self.wsl_distros: list[Distro] = []  # last WSL discovery (Open Folder picker cache)
         self.error_sink: Callable[[str], None] | None = None
@@ -446,7 +452,11 @@ class Application:
     @property
     def history_recorder(self) -> HistoryRecorder:
         """The local history's recorder (``docs/dev/local-history.md``), created on first
-        use: nothing is opened and no thread started until something is recorded or shown."""
+        use: nothing is opened and no thread started until something is recorded or shown.
+        On the GUI thread it also refreshes the project roots the history routes by (every
+        save, reload, discard and history command passes here first)."""
+        if wx.IsMainThread():
+            self.refresh_history_roots()
         rec = self._history_recorder
         if rec is None:
             from untitled3000.services.local_history import LocalHistory
@@ -458,15 +468,23 @@ class Application:
             rec = self._history_recorder = HistoryRecorder(history, self.runtime.submit)
         return rec
 
-    def _history_roots(self) -> list[Path]:
-        """The open project roots, shown and parked (read from the history's threads: plain
-        attributes only, no widget calls)."""
+    def _history_roots(self) -> tuple[Path, ...]:
+        """The open project roots, shown and parked, for the history's worker threads: the
+        snapshot :meth:`refresh_history_roots` made on the GUI thread (one atomic read —
+        walking the windows from a worker could meet them half-changed, and a failure there
+        sent the version to the no-project store)."""
+        return self._history_roots_snapshot
+
+    def refresh_history_roots(self) -> None:
+        """GUI thread: snapshot the open project roots (shown and parked) for the history."""
         roots: list[Path] = []
-        for w in list(self.windows):
+        for w in self.windows:
+            if not w:  # destroyed meanwhile
+                continue
             if w.project_root is not None:
                 roots.append(w.project_root)
-            roots += [ws.root for ws in list(w.workspace.warm.values()) if ws.root is not None]
-        return roots
+            roots += [ws.root for ws in w.workspace.warm.values() if ws.root is not None]
+        self._history_roots_snapshot = tuple(roots)
 
     def active_window(self) -> MainFrame | None:
         for w in self.windows:
@@ -499,6 +517,7 @@ class Application:
     def prune_indexes(self) -> None:
         """Close the indexes (and their tree watches) of projects no window has open any
         more, shown or parked."""
+        self.refresh_history_roots()  # a project closed / switched: route by the new set
         used: set[str] = set()
         for w in self.windows:
             if not w:
@@ -554,6 +573,8 @@ class Application:
             self.watcher.close()
         except Exception:
             log.exception("watcher close failed")
+        if self._history_recorder is not None:  # before the runtime cancels its tasks
+            self._history_recorder.drain(HISTORY_DRAIN_S)
         self.runtime.shutdown()
         if self._history_recorder is not None:
             self._history_recorder.history.shutdown()

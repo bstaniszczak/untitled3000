@@ -168,6 +168,30 @@ def test_prune_by_age_keeps_newest(st: ProjectStore, root: Path) -> None:
     assert len(blob_files(st)) == 3
 
 
+def test_prune_reads_a_bounded_number_of_rows(
+    st: ProjectStore, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More rows than one prune reads: the newest PRUNE_MAX_ROWS get the full plan, the
+    older ones the age rule in SQL — never a file's newest version."""
+    monkeypatch.setattr(store_mod, "PRUNE_MAX_ROWS", 4)
+    fill(st, root, "old.py", 3, age_days=60)  # all beyond the rows read
+    fill(st, root, "lone.py", 1, age_days=90)  # its only (newest) version: kept
+    fill(st, root, "new.py", 4, age_days=1)  # the 4 rows read
+    r = st.prune(LIM)
+    assert r.rows == 2  # old.py's two older versions, deleted by the tail rule
+    assert len(st.timeline(root / "old.py")) == 1
+    assert len(st.timeline(root / "lone.py")) == 1
+    assert len(st.timeline(root / "new.py")) == 4
+    # their blobs are orphans now; no sweep while the store has more distinct blobs than a
+    # prune reads (which are orphans is not known) ...
+    st.prune(LIM, orphan_grace_s=-1)
+    assert len(blob_files(st)) == 8
+    # ... a sweep removes them once it can know
+    monkeypatch.setattr(store_mod, "PRUNE_MAX_ROWS", 100)
+    st.prune(LIM, orphan_grace_s=-1)
+    assert len(blob_files(st)) == 6
+
+
 def test_prune_by_size_oldest_first(st: ProjectStore, root: Path) -> None:
     fill(st, root, "a.py", 5, age_days=3, size=2000)
     fill(st, root, "b.py", 5, age_days=2, size=2000)
@@ -428,3 +452,32 @@ def test_5mb_file_near_the_limit(st: ProjectStore, root: Path) -> None:
     assert snap(st, root, "big2.txt", data + b"x", limits=lim) is None  # one byte over
     assert st.read(st.row_id(sid) or 0) == data
     assert st.stats().stored_bytes < limit // 10  # compressed
+
+
+@pytest.mark.parametrize("which", ["blobs", "aa", "file"])
+def test_untrusted_store_follows_no_link_under_blobs(
+    tmp_path: Path, root: Path, which: str
+) -> None:
+    r"""Review A1-4: a link at blobs/, blobs/<aa> or the blob file is never read through
+    (a link to \\host\share would connect with the user's credentials), and no blob is
+    deleted through one; with blobs/ itself a link nothing is swept (it may be another
+    store's)."""
+    links: set[str] = set()
+    s = ProjectStore(
+        tmp_path / "h", str(root), untrusted=True, is_redirected=lambda p: str(p) in links
+    )
+    sid = snap(s, root, "a.py", b"one\n", now_ms=1)
+    snap(s, root, "a.py", b"two\n")
+    assert sid is not None
+    rid = s.row_id(sid)
+    assert rid is not None and s.read(rid) == b"one\n"
+    (e,) = [x for x in s.timeline(root / "a.py") if x.id == sid]
+    path = s.blob_path(e.blob)
+    orphan = s.blob_dir / "ff" / ("f" * 64)
+    orphan.parent.mkdir(parents=True)
+    orphan.write_bytes(b"x")
+    links.add(str({"blobs": s.blob_dir, "aa": path.parent, "file": path}[which]))
+    assert s.read(rid) is None
+    s.prune(HistoryLimits(max_days=1), orphan_grace_s=-1)  # the old row goes
+    assert path.exists()  # its blob is not deleted through the link
+    assert orphan.exists() == (which == "blobs")  # swept unless blobs/ is a link

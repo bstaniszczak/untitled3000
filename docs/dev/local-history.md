@@ -3,9 +3,8 @@
 Snapshots of files kept in the project (`.untitled/local/history/`) or in the user data folder, so a later UI can show a file's timeline,
 diff an old version against the current text, restore it and recover deleted files, and a
 later "agent changes review" can take a checkpoint before an agent edits files. This page
-describes the **store** (`services/local_history/`, pure policy in `core/history_policy.py`);
-nothing in the editor calls it yet — the save / reload / revert hooks and the UI come later.
-Both packages are wx-free.
+describes the **store** (`services/local_history/`, pure policy in `core/history_policy.py`)
+and, at the end, the editor's hooks and UI that use it. Both packages are wx-free.
 
 ## On disk
 
@@ -23,8 +22,8 @@ Both packages are wx-free.
 (`docs/dev/sessions.md`). A file belongs to the deepest open project root containing it. Its
 versions are *written* to `<project>/.untitled/local/history/` when the project is eligible
 (`project_state.eligible`: a local, not-broad folder), no write into it failed in this
-process and `.untitled` / `.untitled/local` / `.../history` / `index.db` are no link or
-junction; otherwise to the data folder (files outside a project, the no-project window,
+process and `.untitled` / `.untitled/local` / `.../history` / `index.db` (and its
+`-wal` / `-shm` / `-journal` files) are no link or junction; otherwise to the data folder (files outside a project, the no-project window,
 network shares, drive roots, the home folder, read-only folders). Before a write
 `LocalState.ensure(root, "history", "blobs")` creates the folders and the self-ignoring
 `.gitignore`; a snapshot the policy skips (excluded, binary, too big) creates nothing. If the
@@ -68,27 +67,66 @@ store prunes itself without looking into the other.
   (`deleted_files`) and as the target of *Restore Deleted File*; `safe_entry_path` accepts it
   only when it is a string inside the project root (no `..`, NUL, UNC / `\?\` / device
   spelling, no other drive, no Windows device names; reuses `project_state.safe_tab_path`).
-  Other rows are left out of every listing.
+  A project inside WSL (`\\wsl.localhost\<distro>\...`, Windows only) is compared by
+  distribution + Linux path instead: the row must use exactly the canonical spelling the
+  store writes (`display_path`; `\\wsl$\`, `\\?\UNC\...`, `//...` and every other UNC /
+  device form are refused), be in the root's distribution below its Linux path, and every
+  part must be a name Windows can open (`safe_parts`). Other rows are left out of every
+  listing.
 * **Blob names are hashes.** `blob` must match `[0-9a-f]{64}` (`is_blob_name`) before it names
   a file (read, delete, orphan sweep); a row that fails is skipped when reading and deleted by
   `prune`. Column types are checked (SQLite does not enforce them): a row with a text
-  `time_ms`, a `None` size and so on is skipped, not raised on.
+  `time_ms`, a `None` size and so on is skipped, not raised on. `time_ms` must lie between
+  the epoch and 3000-01-01 (`valid_time`, `MAX_TIME_MS`); the listing queries filter such
+  junk in SQL too (`_TIME_OK`), so a junk row that sorts first cannot hide a file's real
+  newest version, and `prune` deletes it. The UI's time formatting never raises (`?`).
+* **Exactly our schema.** Before anything is written to it (no WAL switch, no migration),
+  `ProjectStore._check_schema` compares the file's `sqlite_schema` (type, name, table and
+  SQL text of every object, read with `LIMIT 64`) with what this editor's migrations create
+  for its `user_version` (`store.expected_schema`, built on an in-memory database). Any
+  difference — a view (a `snapshot` view over an endless recursive CTE hangs a plain
+  `SELECT`), a trigger (an `INSTEAD OF INSERT` trigger makes inserts vanish), a virtual
+  table, an extra column / table / index, an expression index, `sqlite_stat1`, an unknown
+  or newer `user_version` — makes the store unavailable for the process: one warning, the
+  service writes the project's versions to the data folder (`LocalState.failed`), and the
+  foreign file is never changed, moved or "repaired". The data-folder stores are the
+  user's own and are not checked like that.
+* **Every statement has a deadline.** An untrusted store's connections are
+  `_BoundedConnection`s: each `execute` gets `STATEMENT_BUDGET_S` (5 s) plus the 5 s busy
+  timeout (waiting for another process's lock is no hang) for running and fetching,
+  enforced by SQLite's progress handler; a statement past it fails with `SQLITE_INTERRUPT`
+  and the store is unavailable for the rest of the process. So the single history writer
+  thread can never be held for good by one store.
 * **Bounded.** An `index.db` over 512 MiB (`MAX_INDEX_BYTES`) is not opened (the store is
   unavailable, the service falls back to the data folder); listings return at most 100 000
-  rows; a blob inflates to at most its recorded size and never above 256 MiB (a zlib bomb is
-  refused), and its SHA-256 must match; strings are capped.
+  rows (`MAX_ROWS`), a prune reads at most the newest 200 000 (`PRUNE_MAX_ROWS`, see
+  Pruning); a blob inflates to at most its recorded size and never above 256 MiB (a zlib
+  bomb is refused), its compressed file is read only up to `size + size/100 + 1 KiB`, and
+  its SHA-256 must match; strings are capped.
+* **Version size.** In an untrusted store a row whose recorded `size` is over
+  `history_policy.foreign_read_limit(history.max_file_bytes)` =
+  `max(history.max_file_kb, 2048) KiB` (read at every call; never above 256 MiB) is left
+  out of every listing and `entry` / `read` answer `None` — what this editor could have
+  written there, so a forged row cannot make Compare / Restore inflate, decode and diff
+  hundreds of MB. The floor of 2048 KiB (the default) keeps versions visible when the
+  user lowers the setting later.
 * **`encoding_info`** is reduced to `encoding` (a *text* codec: `rot13`, `hex`, `base64` ...
   are refused), `bom` (bool) and `eol` (one of the three line endings).
 * **SQLite itself**: `PRAGMA trusted_schema=OFF` and `SQLITE_DBCONFIG_DEFENSIVE` on every
   connection; a corrupt or not-a-database file is moved aside as always; any `sqlite3` /
   `OSError` is logged and answered with an empty result, never raised into the UI.
-* **Links**: `blobs/` and its `<aa>` folders are checked with `platform.is_redirected` before
-  a write and before the orphan sweep; `.untitled`, `local`, `history` and `index.db` before
-  the store is used at all (`LocalState.redirected`).
+* **Links** (`platform.is_redirected`, an `lstat`: a link is never followed to find out):
+  `blobs/`, `blobs/<aa>` and the blob file are checked before a blob is written, read
+  (`read` answers `None`: a link to `\\host\share` would connect with the user's
+  credentials) or deleted; the orphan sweep does nothing when `blobs/` itself is a link (it
+  could be another store's) and skips `<aa>` folders and files that are links;
+  `.untitled`, `local`, `history`, `index.db` and the files SQLite opens and writes next
+  to it (`index.db-wal`, `-shm`, `-journal`: `project_state.HISTORY_DB_FILES`) are checked
+  before the store is used at all, for reading too (`LocalState.history_dir`).
 
 Residual risks: a forged index can show *wrong* text for a file (a diff the user judges) and
 can make the project store unusable (the data folder takes over); `index.db-wal` / `-shm`
-files in a folder are opened by SQLite with the database (a crafted WAL is a SQLite-level risk
+files (not links) in a folder are opened by SQLite with the database (a crafted WAL is a SQLite-level risk
 the defensive mode mitigates, not removes).
 
 * **project-id** = first 16 hex digits of the SHA-256 of `core.paths.path_key(root)`:
@@ -204,7 +242,13 @@ Binary files (a NUL byte in the first 8 KB, except UTF-16 / UTF-32 text) are alw
 oldest rows until the bytes still referenced fit `max_total_mb` (a blob shared by several
 rows frees its bytes only with its last reference). **The newest version of every file is
 never pruned.** It runs on the writer thread, once after a store is first used in a process and
-after every 50 snapshots of a store, and on `prune()`.
+after every 50 snapshots of a store, and on `prune()`. One prune reads at most the newest
+`PRUNE_MAX_ROWS` (200 000) rows — a file with a row among them has its newest row among them
+too, so the protection holds; in a bigger store the older rows get only the age rule, in SQL
+(`_prune_tail`: past `max_days` and not the newest of their file, at most 200 000 per prune),
+and the size budget looks at the rows read. A blob is deleted when no row references it any
+more (one indexed lookup per candidate); the orphan sweep runs only when the store has at
+most 200 000 distinct blobs.
 
 Crash safety: a snapshot writes the **blob first, then the row**; a prune deletes the **rows
 first** (one transaction), then the blobs nothing references (a second transaction, so a
@@ -232,16 +276,30 @@ after inserting the row). A crash can therefore only leave *orphan blobs* (and s
   `services/local_history/recorder.py:HistoryRecorder`. `record(path, data, reason, *,
   checkpoint_id=None, encoding_info=None)` is the generic fire-and-forget call (agent
   review uses it); it never raises and returns at once, work runs on the runtime / the
-  store's writer thread. Pure decisions and row texts: `core/history_ui.py`.
+  store's writer thread. Pure decisions and row texts: `core/history_ui.py`. At exit
+  `Application.shutdown` calls `recorder.drain(HISTORY_DRAIN_S = 2 s)` before the runtime
+  cancels its tasks, so the versions of the saves made while closing are kept (a slow
+  store holds the exit at most that long).
+* **Invariant: a save, a git discard and a reload never wait on the history store** — not
+  on opening it (`quick_check`, a migration's `BEGIN IMMEDIATE`), not on a query, not on a
+  lock. Where the content *before* the operation is needed, the editor reads the file
+  itself (bounded by `max_file_kb`) and hands the bytes to the recorder; the store decides
+  later, on its writer thread, whether they are new (a snapshot with the same bytes as the
+  file's newest version is skipped). Tested with a store whose every call blocks and with
+  hostile `index.db` files (`tests/services/local_history/test_history_hostile_store.py`).
 * Hook points: `ui/documents.py:_write_view` — the async write runs
-  `_write_recorded` in its worker thread: `prior_disk` (blocking: only when the store has
-  nothing of the file; one stat + one lookup + one read, bounded by `max_file_kb`), the
-  write, then `record_saved` (bytes, or text encoded with the buffer's format). A sync
-  save (closing) skips the prior read. `reload_view.done` → `_record_reload`: the dirty
-  buffer text (`reload`), then the disk content read again (`reload`).
+  `_write_recorded` in its worker thread: `prior_disk` (one stat + one read, bounded by
+  `max_file_kb`; no store access), the write, then `record_saved` (fire and forget: the
+  replaced content, then the saved bytes or text encoded with the buffer's format). A sync
+  save (closing) skips the prior read. `reload_view.done` → `_record_reload`: the buffer
+  text, dirty or clean (`reload`; skipped by the store when it is the newest version, so
+  a clean buffer adds one only when the history lacked its text), then the disk content
+  read again (`reload`). The buffer is copied on the GUI thread only when `GetLength()`
+  is within `history_ui.buffer_copy_limit` (`max_file_kb`; 3× for non-UTF-8 encodings).
   `ui/git/bridge.py:discard` / `apply_selection` and `WorkingChanges` / `Untracked`
   discard (`GitSource.before_discard`, set by `DiffTab`) → `snapshot_before_revert`
-  (`revert`). Branch switches are not hooked.
+  (`revert`): awaits only the file read, the snapshot itself is fired. Branch switches are
+  not hooked.
 * Diff source: `ui/diffview/history.py:HistoryVersion` (kind `history`, computed document,
   no caps). The UI keeps `buffer_text` current through `buffer_provider` /
   `sync_buffer()` (GUI thread) — `DiffTab.file_saved` and `ui/history/actions.open_diff`

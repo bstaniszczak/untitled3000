@@ -14,26 +14,6 @@ def test_encoding_info_of() -> None:
     assert h.encoding_info_of(fmt) == {"encoding": "utf-16-le", "bom": True, "eol": "\r\n"}
 
 
-def test_should_keep_previous_only_for_an_unknown_existing_file() -> None:
-    def keep(**over: object) -> bool:
-        args: dict[str, object] = {
-            "enabled": True,
-            "has_snapshot": False,
-            "exists": True,
-            "size": 10,
-            "max_bytes": 100,
-        }
-        args.update(over)
-        return h.should_keep_previous(**args)  # type: ignore[arg-type]
-
-    assert keep()
-    assert not keep(enabled=False)
-    assert not keep(has_snapshot=True)
-    assert not keep(exists=False)
-    assert not keep(size=0)
-    assert not keep(size=101)
-
-
 def test_decode_version_uses_the_encoding_info() -> None:
     data = "zażółć\n".encode("cp1250")
     assert h.decode_version(data, {"encoding": "cp1250"}) == "zażółć\n"
@@ -98,3 +78,23 @@ def test_deleted_row() -> None:
     assert row.text == "src/old.py"
     assert row.hint == "last seen 2 days ago"
     assert row.detail.endswith("10 B · 2 lines")
+
+
+def test_times_that_cannot_be_shown_never_raise() -> None:
+    """Review A1-5: a foreign row's time_ms must not break opening the list."""
+    for t in (2**62, -(2**40), -1):
+        h.format_time(t, NOW)
+        h.format_time(NOW, t)
+        h.short_time(t)
+        h.version_row(time_ms=t, now_ms=NOW, reason="save", size=1, lines=1, buffer_lines=1)
+        h.deleted_row(rel_path="a", time_ms=t, now_ms=NOW, size=1, lines=None)
+    assert h.format_time(2**62, NOW) == "?" and h.short_time(2**62) == "?"
+
+
+def test_buffer_copy_limit() -> None:
+    """Review C-3: the size check happens before a buffer is copied on the GUI thread."""
+    assert h.buffer_copy_limit(1000, "utf-8") == 1000
+    assert h.buffer_copy_limit(1000, "UTF_8") == 1000
+    assert h.buffer_copy_limit(1000, "cp1250") == 3000  # "€" is 3 bytes in UTF-8, 1 here
+    assert h.buffer_copy_limit(1000, "utf-16-le") == 3000
+    assert h.buffer_copy_limit(0, "utf-8") == 0

@@ -196,6 +196,24 @@ def test_link_or_junction_keeps_it_in_the_data_folder(tmp_path: Path, proj: Path
     assert len(run(h.timeline(f))) == 1
 
 
+@pytest.mark.parametrize("name", ["index.db-wal", "index.db-shm", "index.db-journal"])
+def test_a_linked_journal_file_keeps_it_in_the_data_folder(
+    tmp_path: Path, proj: Path, data: Path, name: str
+):
+    """Suspected review item: SQLite opens and writes index.db-wal / -shm / -journal next
+    to the database; a link there (in a copied folder) would make it write elsewhere."""
+    f = proj / "a.py"
+    h = make(data, proj, state(tmp_path))
+    assert run(h.snapshot(f, b"one\n", "save"))
+    st = state(tmp_path, is_redirected=lambda p: Path(str(p)).name == name)
+    assert st.history_dir(proj, writing=True) is None
+    assert st.history_dir(proj, writing=False) is None
+    h2 = make(data, proj, st)
+    assert run(h2.timeline(f)) == []  # not opened, not even for reading
+    sid = run(h2.snapshot(f, b"two\n", "save"))
+    assert sid is not None and not sid.partition(":")[0].endswith(LOCAL_SUFFIX)
+
+
 def test_link_hides_an_existing_project_store(tmp_path: Path, proj: Path, data: Path):
     f = proj / "a.py"
     h = make(data, proj, state(tmp_path))
@@ -295,11 +313,33 @@ def test_hostile_rows_are_dropped(tmp_path: Path, proj: Path, data: Path):
     _insert(con, key, str(f), good, stored="many")
     _insert(con, key, str(f), good, reason=b"\x00\x01")
     con.close()
+    f.write_bytes(b"real\n")  # on disk: only the rows' (bad) paths could count as deleted
     t = run(h.timeline(f))
     assert [run(h.read(e.id)) for e in t] == [b"real\n"]
     assert [e.path for e in run(h.deleted_files(proj))] == []  # nothing outside is checked
     h2 = make(data, proj, state(tmp_path))
     assert len(run(h2.timeline(f))) == 1
+
+
+def test_rows_with_junk_times_are_dropped_and_hide_nothing(tmp_path: Path, proj: Path, data: Path):
+    """Review A1-5: a time_ms far in the future, negative or text is no version, is pruned,
+    and does not hide the file's real newest version (a junk row sorts first: it used to
+    keep a really deleted file out of Restore Deleted File)."""
+    h, f, con = _foreign(tmp_path, proj, data)
+    from untitled3000.core.history_policy import store_key
+
+    for t in (2**62, -5, "soon"):
+        _insert(con, store_key(f), str(f), "d" * 64, time_ms=t)
+    con.close()
+    (e,) = run(h.timeline(f))
+    assert run(h.read(e.id)) == b"real\n"
+    latest = run(h.latest(f))
+    assert latest is not None and latest.id == e.id
+    assert [d.path for d in run(h.deleted_files(proj))] == [str(f)]  # a.py is not on disk
+    run(h.prune())  # (the prune after opening may have run already: count what is left)
+    con = sqlite3.connect(local_index(proj))
+    assert con.execute("SELECT count(*) FROM snapshot").fetchone()[0] == 1
+    con.close()
 
 
 def test_hostile_rows_never_make_prune_touch_files_outside(tmp_path: Path, proj: Path, data: Path):
@@ -331,6 +371,34 @@ def test_hostile_blob_that_inflates_is_refused(tmp_path: Path, proj: Path, data:
     con.close()
     e = next(x for x in run(h.timeline(f)) if x.blob == digest)
     assert run(h.read(e.id)) is None
+
+
+def test_a_foreign_version_bigger_than_the_file_limit_is_not_offered(
+    tmp_path: Path, proj: Path, data: Path
+):
+    """Review A1-3: a forged row with a huge size and a blob that compresses to almost
+    nothing must not be listed, nor read (Compare / Restore would inflate and diff it)."""
+    h, f, con = _foreign(tmp_path, proj, data)
+    import hashlib
+
+    from untitled3000.core.history_policy import foreign_read_limit, store_key
+
+    big = b"x" * (foreign_read_limit(HistoryLimits().max_file_bytes) + 1)
+    digest = hashlib.sha256(big).hexdigest()
+    p = h.store_for(f).blob_path(digest)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(zlib.compress(big))
+    _insert(con, store_key(f), str(f), digest, time_ms=5, size=len(big), stored=p.stat().st_size)
+    rid = con.execute("SELECT max(id) FROM snapshot").fetchone()[0]
+    con.close()
+    listed = {e.blob for e in run(h.timeline(f))}
+    assert listed and digest not in listed
+    sid = f"{h.store_for(f).id}:{rid}"
+    assert run(h.entry(sid)) is None and run(h.read(sid)) is None
+    # a user who raised history.max_file_kb sees such versions (it could have written them)
+    h2 = make(data, proj, state(tmp_path), HistoryLimits(max_file_bytes=len(big)))
+    assert digest in {e.blob for e in run(h2.timeline(f))}
+    assert run(h2.read(sid)) == big
 
 
 def test_hostile_encoding_info_is_reduced(tmp_path: Path, proj: Path, data: Path):
@@ -383,3 +451,21 @@ def test_snapshot_ids_of_unknown_projects_are_refused(tmp_path: Path, proj: Path
     for sid in ("../x:1", "ffffffffffffffff-p:1", "..:1", "x/y:1", ":1", "nocolon"):
         assert run(h.read(sid)) is None
         assert run(h.entry(sid)) is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="WSL paths are Windows paths")
+def test_versions_of_a_wsl_project_are_readable(tmp_path: Path) -> None:
+    r"""Review A1-2: the store of a project inside WSL is untrusted like every project store;
+    its rows (canonical ``\\wsl.localhost\`` paths) must be listed and readable."""
+    root = r"\\wsl.localhost\Ubuntu\home\me\p"
+    s = store_mod.ProjectStore(tmp_path / "h", root, store_id="w-p", untrusted=True)
+    f = root + r"\src\a.py"
+    sid = s.snapshot(f, b"one\n", "save", HistoryLimits())
+    assert sid is not None
+    (e,) = s.timeline(f)
+    assert e.id == sid and e.path == f
+    latest = s.latest(f)
+    assert latest is not None and latest.id == sid
+    rid = s.row_id(sid)
+    assert rid is not None and s.read(rid) == b"one\n"
+    assert [x.path for x in s.files()] == [f]

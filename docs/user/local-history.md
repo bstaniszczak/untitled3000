@@ -5,10 +5,12 @@ back after a bad save, an outside change or a Git discard. It works without Git.
 
 ## What is kept, and when
 
-* **On every save**: the saved text. The first time a file with no history is saved, the
-  content it replaces is kept too, so the very first edit can be undone.
+* **On every save**: the saved text, and before it the content the save replaces when that
+  is not already the newest version (the first save of a file, or a change made by another
+  program the editor did not see), so the very first edit can be undone.
 * **Before a reload after an outside change** (a `git checkout`, another program, an
-  agent): your unsaved text of the tab, if it had any, and then the new content on disk.
+  agent): the text of the tab — your unsaved edits, or the text as it was opened when the
+  history did not have it yet — and then the new content on disk.
 * **Before a Git discard** (file, hunk or lines, from the Changes pane, the diff tab or the
   commands): the file as it was on disk.
 
@@ -37,7 +39,10 @@ the project folder (or your user data folder) can read them. Do not send a proje
 to someone without deleting `.untitled/local/history/` first if that matters. History that
 arrives inside a folder you did not create (an archive, a copied folder) is treated as data
 from a stranger: it is only shown in a diff and restored when you ask for it, and entries
-that point outside the project are ignored. Settings:
+that point outside the project are ignored; a history index that is not exactly what the
+editor writes (or answers too slowly) is not used at all — the project's new versions go to
+the data folder, and the file is left as it is. Saving, reloading and discarding never wait
+for the history. Settings:
 
 | setting | default | meaning |
 |---|---|---|

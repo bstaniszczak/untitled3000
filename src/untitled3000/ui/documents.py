@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import wx
 
-from untitled3000.core import textops
+from untitled3000.core import history_ui, textops
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.buffer import Buffer
 from untitled3000.core.document import live_view
@@ -99,9 +99,11 @@ def _write_recorded(
     target: Path, payload: str | bytes, fmt: TextFormat, *, atomic: bool, history: Any
 ) -> os.stat_result:
     """:func:`_write_payload` for a save with local history (worker thread): the content
-    being replaced is kept first when the history has none of the file yet, the saved bytes
-    after the write succeeded. Neither can fail or delay the write beyond that one-time
-    read (both helpers swallow their errors)."""
+    being replaced is read first (one file read, bounded by ``history.max_file_kb``), the
+    write runs, then both are handed to the history (fire and forget; the store keeps the
+    old content only when it is new to it). The history store is never consulted here: a
+    slow, locked or hostile store cannot delay or fail the write (both helpers swallow
+    their errors)."""
     prior = history.prior_disk(target)
     st = _write_payload(target, payload, fmt, atomic=atomic)
     history.record_saved(target, payload, fmt, prior)
@@ -1048,14 +1050,16 @@ class DocumentController:
         run_async(self.app.runtime, self.app.dispatcher, read(), on_done=done, on_error=failed)
 
     def _record_reload(self, view: EditorView, path: Path, loaded: LoadedText) -> None:
-        """Local history, just before a reload replaces the buffer: the buffer's text when
-        it has unsaved edits, then the new disk content (``reload``). Best effort, async."""
+        """Local history, just before a reload replaces the buffer: the buffer's text (with
+        unsaved edits or not: the store skips it when it is the file's newest version), then
+        the new disk content (``reload``). Best effort, async; the buffer is copied only
+        when its size fits ``history.max_file_kb`` (checked before the copy)."""
         history = self._history()
         if history is None:
             return
         fmt = view.buffer.fmt
         text: str | bytes | None = None
-        if view.dirty:
+        if view.GetLength() <= history_ui.buffer_copy_limit(history.max_file_bytes, fmt.encoding):
             text = with_bom(view.GetTextRaw(), fmt) if fmt.encoding == "utf-8" else view.get_text()
         history.record_reload(path, text, loaded.fmt, fmt)
 

@@ -47,6 +47,12 @@ log = logging.getLogger(__name__)
 MAX_READ_BYTES = 256 * 1024 * 1024  # one version, uncompressed (a zlib bomb is cut here)
 MAX_INDEX_BYTES = 512 * 1024 * 1024  # an untrusted index.db bigger than this is not opened
 MAX_ROWS = 100_000  # most rows one listing returns
+PRUNE_MAX_ROWS = 200_000  # most index rows one prune reads (the newest ones)
+#: an untrusted store: one SQL statement (running and fetching its rows) may take this long;
+#: then it is interrupted and the store is not used again in this process
+STATEMENT_BUDGET_S = 5.0
+_PROGRESS_STEPS = 1000  # SQLite VM instructions between two deadline checks
+_MAX_SCHEMA_OBJECTS = 64  # rows of a foreign sqlite_schema read for the comparison
 
 #: ``<project-id>:<row id>`` — opaque to callers
 SnapshotId = NewType("SnapshotId", str)
@@ -90,6 +96,57 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_migrate_to_1]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
+
+#: rows whose time a listing can believe (history_policy.valid_time): a junk row with a text
+#: or out-of-range time_ms sorts first and would hide the real newest version of its file
+_TIME_OK = f"typeof(time_ms) = 'integer' AND time_ms BETWEEN 0 AND {policy.MAX_TIME_MS}"
+_SCHEMA_QUERY = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name"
+_expected: dict[int, list[tuple[Any, ...]]] = {}
+
+
+def expected_schema(version: int) -> list[tuple[Any, ...]]:
+    """The ``sqlite_schema`` rows (type, name, table, SQL text) of a database this editor
+    made at ``user_version == version``: the migrations up to it, run on an in-memory
+    database (cached)."""
+    rows = _expected.get(version)
+    if rows is None:
+        conn = sqlite3.connect(":memory:")
+        try:
+            for step in MIGRATIONS[:version]:
+                step(conn)
+            rows = conn.execute(_SCHEMA_QUERY).fetchall()
+        finally:
+            conn.close()
+        _expected[version] = rows
+    return rows
+
+
+class _BoundedConnection(sqlite3.Connection):
+    """A connection whose every ``execute`` gets a deadline (``budget_s`` seconds from the
+    call, for running the statement and fetching its rows), enforced by SQLite's progress
+    handler: a statement past it fails with ``SQLITE_INTERRUPT``. ``budget_s`` None: no
+    deadline (the user's own stores in the data folder)."""
+
+    budget_s: float | None = None
+    _deadline: float = 0.0
+
+    def arm(self, budget_s: float) -> None:
+        self.budget_s = budget_s
+        self._deadline = time.monotonic() + budget_s
+        self.set_progress_handler(self._tick, _PROGRESS_STEPS)
+
+    def _tick(self) -> int:
+        return 1 if time.monotonic() > self._deadline else 0
+
+    def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:  # pyright: ignore[reportIncompatibleMethodOverride]
+        if self.budget_s is not None:
+            self._deadline = time.monotonic() + self.budget_s
+        return super().execute(sql, parameters)
+
+
+def _interrupted(exc: BaseException) -> bool:
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and (code & 0xFF) == sqlite3.SQLITE_INTERRUPT
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,12 +249,16 @@ class ProjectStore:
         store_id: str | None = None,
         untrusted: bool = False,
         is_redirected: Callable[[str | os.PathLike[str]], bool] = _is_redirected,
+        read_limit: Callable[[], int] | None = None,
     ) -> None:
         """``store_id``: the id snapshot ids carry (default: :func:`~history_policy.project_id`
         of ``root``). ``untrusted``: the folder lives in a project and may come from someone
-        else: a huge index is not opened, rows with a path outside ``root`` are dropped, a
-        stored ``encoding_info`` is reduced to what the UI uses, no link / junction is
-        followed under ``blobs/``."""
+        else: a huge index is not opened, an index whose schema is not exactly this
+        editor's is refused (nothing in it is changed), every statement has a deadline
+        (:data:`STATEMENT_BUDGET_S`), rows with a path outside ``root`` or bigger than
+        ``read_limit()`` bytes are dropped (default: :func:`~history_policy.
+        foreign_read_limit` of the default limits), a stored ``encoding_info`` is reduced
+        to what the UI uses, no link / junction is followed under ``blobs/``."""
         self.directory = directory
         self.root = root
         self.db_path = directory / "index.db"
@@ -205,6 +266,7 @@ class ProjectStore:
         self.id = store_id if store_id is not None else policy.project_id(root)
         self.untrusted = untrusted
         self._is_redirected = is_redirected
+        self._read_limit = read_limit
         #: the last failure of a ``snapshot`` call (None: it did not fail); the service
         #: falls back to the data folder when a project store fails
         self.write_error: BaseException | None = None
@@ -231,23 +293,44 @@ class ProjectStore:
         finally:
             conn.close()
 
-    def _open(self, *, init: bool = False) -> sqlite3.Connection:
+    def _open(self) -> sqlite3.Connection:
         # isolation_level=None: autocommit, transactions are explicit (BEGIN IMMEDIATE)
-        conn = sqlite3.connect(self.db_path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+        conn = sqlite3.connect(
+            self.db_path,
+            timeout=BUSY_TIMEOUT_MS / 1000,
+            isolation_level=None,
+            factory=_BoundedConnection,
+        )
         try:
+            if self.untrusted:  # before anything reads the foreign schema
+                # + the busy timeout: waiting for another process's lock is no hang
+                conn.arm(STATEMENT_BUDGET_S + BUSY_TIMEOUT_MS / 1000)
             conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-            if init:
-                self._set_wal(conn)
-            conn.execute("PRAGMA synchronous=NORMAL")
             # the file may be foreign: a view / trigger in its schema must not run SQL
             # functions that touch the outside
             conn.execute("PRAGMA trusted_schema=OFF")
             with contextlib.suppress(AttributeError, sqlite3.Error):
                 conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
+            conn.execute("PRAGMA synchronous=NORMAL")
         except sqlite3.Error:
             conn.close()
             raise
         return conn
+
+    def _check_schema(self, conn: sqlite3.Connection) -> None:
+        """An untrusted index must hold exactly what this editor creates — the tables,
+        indexes and their SQL text of its ``user_version`` (:func:`expected_schema`): a
+        view, trigger, virtual table, extra column, expression index or any other object
+        could make a plain query endless or huge (a ``snapshot`` view over a recursive
+        CTE). Read-only; raises :class:`StoreUnavailable` (the file is left as it is)."""
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if not isinstance(version, int) or not 0 <= version <= SCHEMA_VERSION:
+            self._unavailable = True
+            raise StoreUnavailable(f"index schema {version} is not one this editor knows")
+        rows = conn.execute(_SCHEMA_QUERY + " LIMIT ?", (_MAX_SCHEMA_OBJECTS,)).fetchall()
+        if rows != expected_schema(version):
+            self._unavailable = True
+            raise StoreUnavailable("index.db has an unexpected schema: not used")
 
     @staticmethod
     def _set_wal(conn: sqlite3.Connection) -> None:
@@ -294,8 +377,11 @@ class ProjectStore:
             self._ready = True
 
     def _init_db(self) -> None:
-        conn = self._open(init=True)
+        conn = self._open()
         try:
+            if self.untrusted:  # before anything is written to the file (WAL, migration)
+                self._check_schema(conn)
+            self._set_wal(conn)
             conn.execute("BEGIN IMMEDIATE")
             try:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -353,6 +439,12 @@ class ProjectStore:
                 self._failed(what, e)
                 return default
             except sqlite3.DatabaseError as e:
+                if self.untrusted and _interrupted(e):  # past STATEMENT_BUDGET_S
+                    self._unavailable = True
+                    self._ready = False
+                    self._warn_once("unavailable", StoreUnavailable(f"{what} took too long"))
+                    self._failed(what, e)
+                    return default
                 if _corrupt(e) and attempt == 0:
                     try:
                         with self._init_lock:
@@ -386,9 +478,20 @@ class ProjectStore:
     def blob_path(self, digest: str) -> Path:
         return self.blob_dir / digest[:2] / digest
 
+    def _redirected(self, *paths: Path) -> bool:
+        """An untrusted store: one of ``paths`` is a link / junction (``lstat`` only: the
+        link is not followed, so a link to ``\\\\host\\share`` connects nowhere)."""
+        return self.untrusted and any(self._is_redirected(p) for p in paths)
+
+    def _blob_redirected(self, path: Path) -> bool:
+        """``blobs/``, ``blobs/<aa>`` or the blob file itself is a link (untrusted store)."""
+        return self._redirected(self.blob_dir, path.parent, path)
+
     def _write_blob(self, digest: str, data: bytes) -> int:
         """Store ``data`` under ``digest`` unless already there; the stored size."""
         path = self.blob_path(digest)
+        if self._blob_redirected(path):
+            raise OSError(f"{path} or a folder above it is a link or junction: not written")
         try:
             size = path.stat().st_size
             if size > 0:
@@ -396,12 +499,8 @@ class ProjectStore:
         except OSError:
             pass
         packed = zlib.compress(data, 6)
-        if self.untrusted and (
-            self._is_redirected(self.blob_dir) or self._is_redirected(path.parent)
-        ):
-            raise OSError(f"{path.parent} is a link or junction: nothing is written there")
         path.parent.mkdir(parents=True, exist_ok=True)
-        if self.untrusted and self._is_redirected(path.parent):
+        if self._redirected(path.parent):
             raise OSError(f"{path.parent} is a link or junction: nothing is written there")
         atomic_write(path, packed, private=True, keep_mode=False)
         return len(packed)
@@ -410,6 +509,8 @@ class ProjectStore:
         if not policy.is_blob_name(digest):
             return 0
         path = self.blob_path(digest)
+        if self._blob_redirected(path):
+            return 0
         try:
             size = path.stat().st_size
             path.unlink()
@@ -536,7 +637,15 @@ class ProjectStore:
             try:
                 rows: list[Row] = []
                 bad: list[int] = []  # rows a foreign / damaged index filled with junk
-                for r in conn.execute("SELECT id, key, time_ms, blob, stored FROM snapshot"):
+                seen = 0
+                # the newest PRUNE_MAX_ROWS rows: a file with a row among them has its
+                # newest row among them too, so prune_plan protects the right one
+                for r in conn.execute(
+                    "SELECT id, key, time_ms, blob, stored FROM snapshot"
+                    " ORDER BY time_ms DESC, id DESC LIMIT ?",
+                    (PRUNE_MAX_ROWS,),
+                ):
+                    seen += 1
                     if policy.valid_row(*r):
                         rows.append(Row(*r))
                     elif isinstance(r[0], int):
@@ -555,6 +664,9 @@ class ProjectStore:
                     conn.execute(
                         f"DELETE FROM snapshot WHERE id IN ({','.join('?' * len(chunk))})", chunk
                     )
+                tail = 0
+                if seen >= PRUNE_MAX_ROWS and rows and limits.max_days > 0:
+                    tail = self._prune_tail(conn, rows[-1].time_ms, t, limits.max_days)
                 conn.execute("COMMIT")
             except BaseException:
                 with contextlib.suppress(sqlite3.Error):
@@ -564,36 +676,60 @@ class ProjectStore:
             # its row in (the blob is kept) or re-checks the blob after inserting it
             conn.execute("BEGIN IMMEDIATE")
             try:
+                blobs = freed = 0
+                for digest in candidates:
+                    used = conn.execute(
+                        "SELECT 1 FROM snapshot WHERE blob=? LIMIT 1", (digest,)
+                    ).fetchone()
+                    if used is None:
+                        freed += self._delete_blob(digest)
+                        blobs += 1
                 referenced = {
                     r[0]
-                    for r in conn.execute("SELECT DISTINCT blob FROM snapshot")
+                    for r in conn.execute(
+                        "SELECT DISTINCT blob FROM snapshot LIMIT ?", (PRUNE_MAX_ROWS + 1,)
+                    )
                     if isinstance(r[0], str)
                 }
-                blobs = freed = 0
-                for digest in candidates - referenced:
-                    n = self._delete_blob(digest)
-                    blobs += 1
-                    freed += n
-                b, f = self._remove_orphans(referenced, t / 1000 - orphan_grace_s)
+                b = f = 0
+                if len(referenced) <= PRUNE_MAX_ROWS:  # else: too many to know which are orphans
+                    b, f = self._remove_orphans(referenced, t / 1000 - orphan_grace_s)
                 conn.execute("COMMIT")
             except BaseException:
                 with contextlib.suppress(sqlite3.Error):
                     conn.execute("ROLLBACK")
                 raise
-            return PruneResult(len(doomed), blobs + b, freed + f)
+            return PruneResult(len(doomed) + tail, blobs + b, freed + f)
 
         return self._run(work, PruneResult(), "prune")
 
+    @staticmethod
+    def _prune_tail(conn: sqlite3.Connection, oldest_seen: int, now_ms: int, max_days: int) -> int:
+        """A store with more than :data:`PRUNE_MAX_ROWS` rows: of the rows older than every
+        row the prune read, delete (in SQL, at most ``PRUNE_MAX_ROWS``) those past
+        ``max_days`` that are not the newest of their file — the age rule of
+        :func:`~history_policy.prune_plan` without reading them. Their blobs become orphans
+        (removed by a later sweep). The size budget only looks at the rows read."""
+        cutoff = now_ms - max_days * 86_400_000
+        cur = conn.execute(
+            "DELETE FROM snapshot WHERE id IN (SELECT s.id FROM snapshot s"
+            " WHERE s.time_ms < ? AND s.time_ms < ? AND EXISTS (SELECT 1 FROM snapshot n"
+            " WHERE n.key = s.key AND (n.time_ms > s.time_ms"
+            " OR (n.time_ms = s.time_ms AND n.id > s.id))) LIMIT ?)",
+            (oldest_seen, cutoff, PRUNE_MAX_ROWS),
+        )
+        return max(cur.rowcount, 0)
+
     def _remove_orphans(self, referenced: set[str], older_than: float) -> tuple[int, int]:
         """Delete blobs no row references and stale temp files (older than ``older_than``,
-        epoch seconds): leftovers of a crash between the blob and the row."""
+        epoch seconds): leftovers of a crash between the blob and the row. In an untrusted
+        store nothing is swept when ``blobs/`` itself is a link / junction (it could be
+        another store's), and a ``<aa>`` folder that is one is skipped."""
         count = freed = 0
+        if self._redirected(self.blob_dir):
+            return 0, 0
         try:
-            dirs = [
-                d
-                for d in self.blob_dir.iterdir()
-                if d.is_dir() and not (self.untrusted and self._is_redirected(d))
-            ]
+            dirs = [d for d in self.blob_dir.iterdir() if d.is_dir() and not self._redirected(d)]
         except OSError:
             return 0, 0
         for d in dirs:
@@ -604,6 +740,8 @@ class ProjectStore:
             for f in files:
                 is_blob = _HEX.match(f.name) is not None
                 if (is_blob and f.name in referenced) or not (is_blob or TMP_SUFFIX in f.name):
+                    continue
+                if self._redirected(f):  # stat() would follow it (e.g. to \\host\share)
                     continue
                 try:
                     st = f.stat()
@@ -620,17 +758,32 @@ class ProjectStore:
 
     # ------------------------------------------------------------------ reading
 
+    def max_read(self) -> int:
+        """The most bytes one version may have to be listed and read: 256 MiB for the
+        user's own stores, :func:`~history_policy.foreign_read_limit` for an untrusted one."""
+        if not self.untrusted:
+            return MAX_READ_BYTES
+        try:
+            limit = (
+                self._read_limit() if self._read_limit is not None else policy.foreign_read_limit(0)
+            )
+        except Exception:
+            log.exception("local history: reading the size limit failed")
+            limit = policy.FOREIGN_READ_FLOOR
+        return min(int(limit), MAX_READ_BYTES)
+
     def _entries(self, rows: Iterable[tuple[Any, ...]]) -> list[Entry]:
         """Entries of ``rows``; a row with a wrong-typed field, a bad blob name or (untrusted
-        store) a path outside the project is left out."""
+        store) a path outside the project or a size over :meth:`max_read` is left out."""
+        limit = self.max_read()
         out: list[Entry] = []
         for r in rows:
-            e = self._entry(r)
+            e = self._entry(r, limit)
             if e is not None:
                 out.append(e)
         return out
 
-    def _entry(self, r: tuple[Any, ...]) -> Entry | None:
+    def _entry(self, r: tuple[Any, ...], limit: int | None = None) -> Entry | None:
         # SQLite does not enforce column types and the file may be foreign: check everything
         # that later names a file, a path or a codec (docs/dev/local-history.md)
         if not (
@@ -644,6 +797,8 @@ class ProjectStore:
             and (r[8] is None or isinstance(r[8], str))
             and len(r[1]) <= policy.MAX_PATH_CHARS
         ):
+            return None
+        if r[5] > (limit if limit is not None else self.max_read()):
             return None
         if self.untrusted and not policy.safe_entry_path(r[1], self.root):
             return None
@@ -676,7 +831,10 @@ class ProjectStore:
         key = policy.store_key(path)
 
         def work(conn: sqlite3.Connection) -> list[Entry]:
-            q = f"SELECT {self._COLS} FROM snapshot WHERE key=? ORDER BY time_ms DESC, id DESC"
+            q = (
+                f"SELECT {self._COLS} FROM snapshot WHERE key=? AND {_TIME_OK}"
+                " ORDER BY time_ms DESC, id DESC"
+            )
             args: list[Any] = [key, MAX_ROWS if limit is None else min(limit, MAX_ROWS)]
             return self._entries(conn.execute(q + " LIMIT ?", args))
 
@@ -691,7 +849,7 @@ class ProjectStore:
         key = policy.store_key(path)
 
         def work(conn: sqlite3.Connection) -> Entry | None:
-            q = f"SELECT {self._COLS} FROM snapshot WHERE key=?"
+            q = f"SELECT {self._COLS} FROM snapshot WHERE key=? AND {_TIME_OK}"
             args: list[Any] = [key]
             if isinstance(before, int):
                 q += " AND time_ms < ?"
@@ -733,12 +891,17 @@ class ProjectStore:
         return int(n)
 
     def read(self, rowid: int) -> bytes | None:
-        """The bytes of a snapshot; ``None`` when unknown or its blob is missing / damaged."""
+        """The bytes of a snapshot; ``None`` when unknown or its blob is missing / damaged
+        (or, in an untrusted store, reached through a link / junction)."""
         e = self.entry(rowid)
         if e is None:
             return None
+        path = self.blob_path(e.blob)
+        if self._blob_redirected(path):
+            log.warning("local history (%s): blob %s is a link: not read", self.id, e.blob[:12])
+            return None
         try:
-            data = self._unpack(self.blob_path(e.blob), e.size)
+            data = self._unpack(path, e.size)
         except (OSError, zlib.error, ValueError) as ex:
             log.warning("local history (%s): blob %s unreadable: %s", self.id, e.blob[:12], ex)
             return None
@@ -750,12 +913,14 @@ class ProjectStore:
     @staticmethod
     def _unpack(path: Path, size: int) -> bytes:
         """The decompressed blob, never more than ``min(size, MAX_READ_BYTES)`` bytes (the
-        size the index claims; a blob that inflates beyond it — a zlib bomb — is refused)."""
-        with open(path, "rb") as f:
-            packed = f.read(MAX_READ_BYTES + 1)
-        if len(packed) > MAX_READ_BYTES:
-            raise ValueError("blob file is too big")
+        size the index claims; a blob that inflates beyond it — a zlib bomb — is refused).
+        The compressed file is read only up to what zlib can need for that many bytes."""
         limit = min(size, MAX_READ_BYTES)
+        packed_limit = limit + limit // 100 + 1024  # zlib's worst-case growth is far less
+        with open(path, "rb") as f:
+            packed = f.read(packed_limit + 1)
+        if len(packed) > packed_limit:
+            raise ValueError("blob file is too big")
         inflater = zlib.decompressobj()
         data = inflater.decompress(packed, limit + 1)
         if len(data) > limit or inflater.unconsumed_tail:
@@ -768,7 +933,8 @@ class ProjectStore:
         def work(conn: sqlite3.Connection) -> list[Entry]:
             q = (
                 f"SELECT {self._COLS} FROM (SELECT *, ROW_NUMBER() OVER"
-                " (PARTITION BY key ORDER BY time_ms DESC, id DESC) AS n FROM snapshot)"
+                " (PARTITION BY key ORDER BY time_ms DESC, id DESC) AS n FROM snapshot"
+                f" WHERE {_TIME_OK})"
                 " WHERE n = 1 ORDER BY time_ms DESC, id DESC LIMIT ?"
             )
             return self._entries(conn.execute(q, (MAX_ROWS,)))

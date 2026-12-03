@@ -25,8 +25,9 @@ from typing import Any, Protocol
 from pathspec import GitIgnoreSpec
 
 from untitled3000.core.ignore import compile_lines
-from untitled3000.core.paths import normalize_path, path_key, rel_under
+from untitled3000.core.paths import is_wsl_path, normalize_path, path_key, rel_under, safe_parts
 from untitled3000.core.project_state import safe_tab_path
+from untitled3000.platform import IS_WINDOWS
 
 #: folder name (under ``history/``) of the store for files that belong to no project
 NOPROJECT_ID = "_noproject"
@@ -273,6 +274,17 @@ MAX_REASON_CHARS = 64
 MAX_TEXT_CHARS = 256
 MAX_META_CHARS = 2048
 _EOLS = ("\n", "\r\n", "\r")
+#: a foreign version may be as big as ``history.max_file_kb`` allows, but never less than
+#: the default limit (lowering the setting does not hide versions recorded before)
+FOREIGN_READ_FLOOR = HistoryLimits().max_file_bytes
+
+
+def foreign_read_limit(max_file_bytes: int) -> int:
+    """The most bytes one version of an untrusted (project) store may have to be listed and
+    read: ``max(history.max_file_kb, 2048 KiB)`` — what this editor could have written there
+    — so a forged row cannot make Compare / Restore inflate, decode and diff hundreds of MB.
+    The store's absolute cap (256 MiB) applies on top."""
+    return max(int(max_file_bytes), FOREIGN_READ_FLOOR)
 
 
 def is_blob_name(v: object) -> bool:
@@ -284,13 +296,23 @@ def _is_int(v: object) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+#: the latest time a version may carry (3000-01-01 UTC, ms): every later or negative time is
+#: junk (``datetime.fromtimestamp`` fails on it on Windows; it would be "newest" for ever)
+MAX_TIME_MS = 32_503_680_000_000
+
+
+def valid_time(time_ms: object) -> bool:
+    """``time_ms`` is an int between the epoch and :data:`MAX_TIME_MS`."""
+    return _is_int(time_ms) and 0 <= time_ms <= MAX_TIME_MS  # pyright: ignore[reportOperatorIssue]
+
+
 def valid_row(rid: object, key: object, time_ms: object, blob: object, stored: object) -> bool:
-    """The fields :func:`prune_plan` needs have the right types (SQLite does not enforce
-    column types: a foreign index can hold anything)."""
+    """The fields :func:`prune_plan` needs have the right types and ranges (SQLite does not
+    enforce column types: a foreign index can hold anything)."""
     return (
         _is_int(rid)
         and isinstance(key, str)
-        and _is_int(time_ms)
+        and valid_time(time_ms)
         and is_blob_name(blob)
         and isinstance(stored, int)
         and stored >= 0
@@ -308,9 +330,23 @@ def safe_entry_path(path: object, root: str | None) -> bool:
     if not path or len(path) > MAX_PATH_CHARS or "\x00" in path:
         return False
     try:
+        if IS_WINDOWS and is_wsl_path(root):
+            return _safe_wsl_entry(path, root)
         return safe_tab_path(Path(path), Path(root))
     except ValueError, OSError:
         return False
+
+
+def _safe_wsl_entry(path: str, root: str) -> bool:
+    r"""A project inside WSL (``\\wsl.localhost\<distro>\...``): the store writes every path
+    in the canonical spelling (:func:`display_path`). Only that spelling is accepted —
+    ``\\wsl$\``, ``\\?\UNC\...``, ``..`` or any other UNC / device form is refused — and it
+    must be in the root's distribution, below the root's Linux path, every part a name
+    Windows can open (:func:`~untitled3000.core.paths.safe_parts`)."""
+    if not is_wsl_path(path) or display_path(path) != path:
+        return False
+    rel = rel_under(path, root)
+    return rel is not None and safe_parts(rel, windows=True) is not None
 
 
 def sanitize_encoding_info(info: object) -> dict[str, Any] | None:
