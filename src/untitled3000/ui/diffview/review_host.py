@@ -25,8 +25,9 @@ VIEWED_STORE = "u3k-forge"  # per-project store of GitLab "viewed" marks (no plu
 
 
 def viewed_store(app: Any, root: Path) -> Any:
-    """The project's store of local "viewed" marks (the plugins' per-project storage files,
-    outside the project folder; None when there is none)."""
+    """The project's store of local "viewed" marks (the plugins' per-project storage files:
+    a trusted project's ``.untitled/local/``, else the data folder; None when there is
+    none)."""
     try:
         return app.plugins.storages.project_store(VIEWED_STORE, root)
     except Exception as e:  # a stand-in app (tests) / no data folder

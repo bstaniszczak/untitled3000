@@ -252,6 +252,8 @@ class ProjectOpener:
 
     def _ready(self, root: Path, prep: ProjectPrep) -> None:
         from untitled3000.core.ignore import tree_ignored_mode
+        from untitled3000.core.project import CONFIG_DIR
+        from untitled3000.core.project_state import LOCAL_DIR
         from untitled3000.ui.main_frame import is_hidden
         from untitled3000.ui.sidebar import DEFAULT_IGNORED, Sidebar
 
@@ -273,9 +275,11 @@ class ProjectOpener:
                 on_open=frame.open_file,
                 # the project's ignore rules: greyed out / hidden / shown (files.tree_ignored)
                 ignored=pindex.is_ignored,
-                # never shown: .git, caches; hidden files with files.show_hidden off
+                # never shown: .git, caches, the editor's own .untitled/local; hidden files
+                # with files.show_hidden off
                 hidden=lambda p, is_dir: (
                     p.name in DEFAULT_IGNORED
+                    or (p.name == LOCAL_DIR and p.parent.name == CONFIG_DIR)
                     or (not app.settings.get("files.show_hidden", True) and is_hidden(p))
                 ),
                 mode=lambda: tree_ignored_mode(app.settings.get("files.tree_ignored", "dim")),

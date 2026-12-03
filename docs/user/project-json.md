@@ -21,6 +21,39 @@ and **every key is optional**.
   inside WSL, an outside change is noticed within about five seconds.
 - An existing file is never overwritten — at most the `"docker"` section is added, as above.
 
+`.untitled/project.json` and `.untitled/launch.json` are meant to be committed. Next to them
+the editor keeps its own state of the project in a separate folder, which is not.
+
+## The local folder (`.untitled/local/`)
+
+Since 0.7.1 the editor remembers a project **in the project folder**:
+
+| File | What |
+|---|---|
+| `.untitled/local/session.json` | the project's session: pane layout, tabs, carets, folds, tab groups, floating windows, the tree's open folders, breakpoints and watches |
+| `.untitled/local/plugin-storage/<plugin>.json` | what plugins keep per project (only in [trusted folders](settings.md#trusted-folders)) |
+| `.untitled/local/.gitignore` | contains `*`: git ignores the whole folder (this file too), so nothing in it is ever committed and your own `.gitignore` is not touched |
+
+So the layout and the tabs move with the folder (rename it, move it, copy it to another
+disk — the tabs follow; unsaved changes are found too). The folder is hidden in the Files
+tree and never shows up in Go to File, Find in Files or a MicroPython sync.
+
+What stays in the editor's data folder: **unsaved changes** and their undo history (they may
+hold text you would not want in the project, and can be large), the window without a project,
+your default pane layout and the list of trusted folders. The editor also keeps the session
+there, as before, when the project folder cannot hold it: a network share, a WSL folder, a
+mapped network drive, a drive root or your home folder, or a folder it cannot write to (the
+log then says so once). The first time you open a project with this version its session is
+moved into the project by the first save.
+
+**Cloned repositories:** a session in a repository you cloned may have been written by
+someone else. In a folder that is not trusted, such a session restores **only views**: the
+tabs of files inside the project with their carets, folds and tab groups, floating editor
+windows and the tree's open folders. It does not restore the pane layout (your default is
+used, so no terminal starts), breakpoints, watches or the last debug configuration, plugins'
+pane and tab state, or tabs of files outside the project. Your own sessions are signed by
+your installation and restore in full, trusted or not.
+
 ## All keys
 
 ```jsonc

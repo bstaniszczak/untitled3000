@@ -3,7 +3,9 @@
 Sources, strongest first:
 
 1. **Built-in names** (:data:`BUILTIN_IGNORES`): ``.git``, ``__pycache__``, tool caches —
-   matched against every path component.
+   matched against every path component; and **built-in paths** (:data:`BUILTIN_PATHS`,
+   consecutive components at any depth): ``.untitled/local``, the editor's own per-project
+   state (``core/project_state.py``) — never indexed, searched, watched or synced.
 2. **Project excludes** (``"exclude"`` in the project config): gitignore-syntax patterns
    anchored at the project root — ``node_modules`` (any depth), ``*.min.js``, ``build/``
    (directories only), ``/out`` (root only). Negations (``!x``) are not supported here.
@@ -42,6 +44,9 @@ BUILTIN_IGNORES: tuple[str, ...] = (
     ".ruff_cache",
     ".pytest_cache",
 )
+#: folders the editor writes itself, matched as consecutive components at any depth
+#: (``core/project_state.LOCAL_REL``)
+BUILTIN_PATHS: tuple[str, ...] = (".untitled/local",)
 IGNORE_FILES: tuple[str, ...] = (".gitignore", ".ignore", ".rgignore")  # increasing precedence
 
 
@@ -171,11 +176,13 @@ class IgnoreRules:
         excludes: Iterable[str] = (),
         *,
         builtin: Sequence[str] = BUILTIN_IGNORES,
+        builtin_paths: Sequence[str] = BUILTIN_PATHS,
         use_ignore_files: bool = True,
         git: tuple[str, str] | None = None,
     ) -> None:
         self.root = os.path.abspath(os.fspath(root))
         self.builtin = frozenset(builtin)
+        self.builtin_paths = tuple(p.strip("/") for p in builtin_paths if p.strip("/"))
         self.excludes = clean_excludes(excludes)
         self.use_ignore_files = use_ignore_files
         self._exclude_spec = (
@@ -261,12 +268,23 @@ class IgnoreRules:
 
     # -- queries ---------------------------------------------------------------------------
 
+    def _builtin_path(self, rel: str) -> bool:
+        """``rel`` is a built-in path or below one, at any depth (a nested project's
+        ``.untitled/local`` is editor state too)."""
+        if not self.builtin_paths:
+            return False
+        wrapped = f"/{rel}/"
+        return any(f"/{p}/" in wrapped for p in self.builtin_paths)
+
     def is_excluded(self, rel: str, is_dir: bool) -> bool:
-        """Built-in names + project excludes only (what ``rg --glob !…`` receives)."""
+        """Built-in names and paths + project excludes only (what ``rg --glob !…``
+        receives)."""
         rel = rel.strip("/")
         if not rel:
             return False
         if self.builtin and not self.builtin.isdisjoint(rel.split("/")):
+            return True
+        if self._builtin_path(rel):
             return True
         spec = self._exclude_spec
         return spec is not None and spec.match_file(rel + "/" if is_dir else rel)
@@ -290,6 +308,8 @@ class IgnoreRules:
         if name in self.builtin:
             return True
         rel = f"{parent_rel}/{name}" if parent_rel else name
+        if self._builtin_path(rel):
+            return True
         spec = self._exclude_spec
         if spec is not None and spec.match_file(rel + "/" if is_dir else rel):
             return True
@@ -326,5 +346,7 @@ class IgnoreRules:
         return False
 
     def rg_globs(self) -> list[str]:
-        """``--glob`` arguments for ripgrep implementing built-ins + project excludes."""
-        return [f"!{p}" for p in (*sorted(self.builtin), *self.excludes)]
+        """``--glob`` arguments for ripgrep implementing built-ins + project excludes (a
+        built-in path at any depth: ``**/``)."""
+        paths = [f"**/{p}" for p in self.builtin_paths]
+        return [f"!{p}" for p in (*sorted(self.builtin), *paths, *self.excludes)]
