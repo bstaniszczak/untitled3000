@@ -230,4 +230,4 @@ def test_editing_a_pinned_header_shows_the_new_text(u3k: Any, tmp_path: Path) ->
     view.SetTargetRange(view.PositionFromLine(1), view.GetLineEndPosition(1))
     view.ReplaceTarget("    def renamed(self):")
     _scroll_to(view, 11)
-    assert pump(lambda: panel.rows and panel.rows[1][1] == b"    def renamed(self):")
+    assert pump(lambda: bool(panel.rows) and panel.rows[1][1] == b"    def renamed(self):")
