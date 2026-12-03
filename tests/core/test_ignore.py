@@ -168,6 +168,28 @@ def test_entry_fast_path_matches_full_check(tmp_path: Path) -> None:
         assert r.is_ignored_entry(parent, name, is_dir) == r.is_ignored(rel, is_dir), rel
 
 
+def test_editor_local_state_folder_is_always_excluded(tmp_path: Path) -> None:
+    # .untitled/local (core/project_state.py): never indexed, searched, watched or synced,
+    # whatever the ignore files say and also without them (plugin watches, MicroPython sync)
+    write(tmp_path, ".gitignore", "!.untitled/\n")
+    for use_files in (True, False):
+        r = IgnoreRules.for_root(tmp_path, use_ignore_files=use_files)
+        assert r.is_ignored(".untitled/local", True)
+        assert r.is_ignored(".untitled/local/session.json", False)
+        assert r.is_ignored(".untitled/local/plugin-storage/x.json", False)
+        assert r.is_ignored("sub/.untitled/local/session.json", False)  # a nested project
+        assert r.is_excluded(".untitled/local", True)
+        assert r.is_ignored_entry(".untitled", "local", True)
+        assert not r.is_ignored(".untitled", True)
+        assert not r.is_ignored(".untitled/project.json", False)
+        assert not r.is_ignored(".untitled/launch.json", False)
+        assert not r.is_ignored(".untitled/localx", True)
+        assert not r.is_ignored("local", True)
+        assert not r.is_ignored("x.untitled/local", True)
+    assert "!**/.untitled/local" in IgnoreRules.for_root(tmp_path).rg_globs()
+    assert IgnoreRules(tmp_path, builtin_paths=()).is_ignored(".untitled/local/a", False) is False
+
+
 def test_rg_globs(tmp_path: Path) -> None:
     r = IgnoreRules.for_root(tmp_path, ["node_modules", "*.min.js"], use_ignore_files=False)
     globs = r.rg_globs()

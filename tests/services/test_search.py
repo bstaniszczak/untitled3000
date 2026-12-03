@@ -152,6 +152,22 @@ def test_include_exclude_globs(proj: Path, rg: str | None) -> None:
     assert sorted({r.rel for r in res}) == ["src/sub/c.py"]
 
 
+def test_editor_local_state_is_never_searched(tmp_path: Path, rg: str | None) -> None:
+    # .untitled/local holds the editor's session and plugin storage: no search hits there,
+    # not even with an include glob that names it, while project.json still is searched
+    root = tmp_path / "p"
+    write(root, "a.txt", "needle\n")
+    write(root, ".untitled/project.json", '{"name": "needle"}\n')
+    write(root, ".untitled/local/session.json", '{"needle": 1}\n')
+    write(root, ".untitled/local/plugin-storage/x.json", '{"needle": 2}\n')
+    write(root, "sub/.untitled/local/session.json", '{"needle": 3}\n')
+    scope = SearchScope.for_root(root, [])
+    res, _, _ = run(SearchQuery("needle"), [scope], rg)
+    assert sorted({r.rel for r in res}) == [".untitled/project.json", "a.txt"]
+    res, _, _ = run(SearchQuery("needle", include=("*.json",)), [scope], rg)
+    assert sorted({r.rel for r in res}) == [".untitled/project.json"]
+
+
 def test_binary_and_large_files_skipped(tmp_path: Path, rg: str | None) -> None:
     write(tmp_path, "bin.dat", b"hello\x00\x01\x02")
     write(tmp_path, "big.txt", "hello\n" + "x" * 5000)
