@@ -1,8 +1,10 @@
-"""Sessions and hot exit (ARCHITECTURE §7). Stored in the user data dir, never in the repo.
+"""Sessions and hot exit (ARCHITECTURE §7).
 
 Layout under ``sessions_dir`` (``AppPaths.sessions_dir``)::
 
-    <key>/session.json        layout, tabs, carets, folds, sidebar ...  ("version": 1)
+    <key>/session.json        layout, tabs, carets, folds, sidebar ...  ("version": 1) — of
+                              the no-project window, and of projects that cannot hold
+                              their own (see below)
     <key>/buffers/<id>.txt    text of an unsaved (dirty) buffer, always UTF-8
     <key>/buffers/<id>.json   its TextFormat (encoding / BOM / EOL to use when saving)
     <key>/buffers/<id>.undo   optional undo/redo history of that buffer (``JournalSnapshot``,
@@ -10,6 +12,18 @@ Layout under ``sessions_dir`` (``AppPaths.sessions_dir``)::
 
 ``<key>`` is ``<slug>-<hash>`` of the project root (readable folder name + short hash of the
 normalised, on Windows case-folded path) or ``__scratch__`` for the no-project window.
+
+**A project's session.json in the project** (a store with a
+:class:`~untitled3000.core.project_state.LocalState`): written to
+``<project>/.untitled/local/session.json`` when the folder can hold it (local, writable —
+``core/project_state.py``), signed, with ``"buffers_key"`` naming the ``<key>`` its buffers
+were written under; the hot-exit buffers always stay in ``<key>/buffers/`` here. A
+successful write there removes ``<key>/session.json`` (the move from older versions); a
+failed one writes ``<key>/session.json`` instead. Reading takes the newer of the two copies
+(the project's on a tie); a project copy written for another path (the folder was moved or
+copied) gets its tab paths rebased and finds its buffers under the old ``buffers_key``; a
+foreign copy (not signed by this installation) in an untrusted folder is restored as views
+only (``project_state.sanitize_foreign``).
 
 Guarantees
 ----------
@@ -44,6 +58,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from untitled3000.core import project_state
 from untitled3000.core.jsonstore import (
     atomic_write_bytes,
     atomic_write_json,
@@ -362,9 +377,16 @@ def _legacy_session_key(project_root: str | os.PathLike[str]) -> str:
 
 
 class SessionStore:
-    def __init__(self, sessions_dir: Path) -> None:
+    def __init__(
+        self, sessions_dir: Path, *, local: project_state.LocalState | None = None
+    ) -> None:
         self.sessions_dir = sessions_dir
+        # where projects keep their own session.json (None: everything in sessions_dir)
+        self.local = local
         self._lock = threading.Lock()
+        # (key, buffer id) -> the buffers/ folder of another key a buffer was loaded from
+        # (a moved project: its session names the key it was saved under)
+        self._alt_buffers: dict[tuple[str, str], Path] = {}
         # (key, buffer id) -> (content hash, format, text, encoded size) already on disk:
         # skip rewriting unchanged buffers (the format alone can change: encoding, BOM, line
         # endings); the same text object again (the editor reuses it while the tab is
@@ -376,7 +398,44 @@ class SessionStore:
         self._known: dict[str, set[str]] = {}
 
     def dir_for(self, project_root: str | os.PathLike[str] | None) -> Path:
+        """The folder in the user data folder with the hot-exit buffers (and the session
+        file of projects that do not hold their own)."""
         return self.sessions_dir / session_key(project_root)
+
+    def project_file(self, project_root: str | os.PathLike[str] | None) -> Path | None:
+        """``<project>/.untitled/local/session.json`` when the project holds its own session
+        now, else None (no file system access)."""
+        if self.local is None or project_root is None:
+            return None
+        return self.local.session_file(normalize_path(project_root))
+
+    def session_file(self, project_root: str | os.PathLike[str] | None) -> Path:
+        """Where the next save writes the session document."""
+        return self.project_file(project_root) or self.dir_for(project_root) / SESSION_FILE
+
+    def _write_doc(self, root: Path | None, d: Path, doc: dict[str, Any]) -> None:
+        """Lock held: write a session document — into the project when it holds its own
+        (then the user data copy goes: moved), else (or when that fails) into ``d``."""
+        target = self.project_file(root)
+        local = self.local
+        if target is not None and local is not None and root is not None:
+            signed = {**doc, project_state.BUFFERS_KEY: d.name}
+            try:
+                local.ensure(root)
+                sig = local.signer.sign(signed)
+                if sig is not None:
+                    signed[project_state.SIGNATURE_KEY] = sig
+                atomic_write_json(target, signed)
+            except OSError as e:
+                local.failed(root, e)
+            else:
+                remove_stale_temp_files(target.parent, min_age_s=STALE_TEMP_S)
+                try:
+                    (d / SESSION_FILE).unlink(missing_ok=True)
+                except OSError as e:  # harmless: the newer project copy wins when read
+                    log.info("old session copy %s not removed: %s", d / SESSION_FILE, e)
+                return
+        atomic_write_json(d / SESSION_FILE, doc)
 
     def save(
         self,
@@ -431,7 +490,8 @@ class SessionStore:
                 self._save_history(key, bdir, bid, digest, size, histories.get(bid))
             doc = session.to_json()
             doc["saved_at"] = time.time()
-            atomic_write_json(d / SESSION_FILE, doc)
+            pr = session.project_root
+            self._write_doc(normalize_path(pr) if pr is not None else None, d, doc)
             self._collect_garbage(key, bdir, set(buffers))
 
     def _save_history(
@@ -495,7 +555,7 @@ class SessionStore:
         root = normalize_path(project_root) if project_root is not None else None
         d = self.sessions_dir / session_key(root)
         with self._lock:
-            session = self._load_session(d / SESSION_FILE, root)
+            session, alt = self._read_session(root, d)
             windows = window_session.parse_windows(session.misc)
             buffers: dict[str, tuple[str, TextFormat]] = {}
             bdir = d / BUFFERS_DIR
@@ -504,6 +564,10 @@ class SessionStore:
                     view.dirty = False
                     continue
                 loaded = self._read_buffer(bdir, view.buffer_id)
+                if loaded is None and alt is not None:  # a moved project's buffers
+                    loaded = self._read_buffer(alt, view.buffer_id)
+                    if loaded is not None:
+                        self._alt_buffers[(d.name, view.buffer_id)] = alt
                 if loaded is None:
                     log.warning("hot-exit buffer %s missing for %s", view.buffer_id, view.path)
                     view.buffer_id, view.dirty = None, False
@@ -523,7 +587,9 @@ class SessionStore:
         if not is_valid_buffer_id(buffer_id):
             return None
         root = normalize_path(project_root) if project_root is not None else None
-        path = self.sessions_dir / session_key(root) / BUFFERS_DIR / f"{buffer_id}.undo"
+        key = session_key(root)
+        bdir = self._alt_buffers.get((key, buffer_id), self.sessions_dir / key / BUFFERS_DIR)
+        path = bdir / f"{buffer_id}.undo"
         try:
             data = path.read_bytes()
         except OSError:
@@ -570,10 +636,11 @@ class SessionStore:
         root = normalize_path(project_root) if project_root is not None else None
         d = self.sessions_dir / session_key(root)
         with self._lock:
-            if (d / SESSION_FILE).exists():
+            project_file = self.project_file(root)
+            if (d / SESSION_FILE).exists() or (project_file is not None and project_file.exists()):
                 from untitled3000.core import window_session  # here: it imports this module
 
-                session = self._load_session(d / SESSION_FILE, root)
+                session, _alt = self._read_session(root, d)
                 windows = window_session.parse_windows(session.misc)
                 for g in [*session.groups, *(g for w in windows for g in w.groups)]:
                     g.tabs = [t for t in g.tabs if not (t.buffer_id in ids and t.path is None)]
@@ -584,7 +651,7 @@ class SessionStore:
                 window_session.store_windows(session, windows)
                 doc = session.to_json()
                 doc["saved_at"] = time.time()
-                atomic_write_json(d / SESSION_FILE, doc)
+                self._write_doc(root, d, doc)
             bdir = d / BUFFERS_DIR
             for bid in ids:
                 for suffix in (".txt", ".json", ".undo"):
@@ -595,7 +662,7 @@ class SessionStore:
             self._known.get(d.name, set()).difference_update(ids)
 
     def delete(self, project_root: str | os.PathLike[str] | None) -> None:
-        """Forget a project's session and hot-exit buffers."""
+        """Forget a project's session and hot-exit buffers (the copy in the project too)."""
         d = self.dir_for(project_root)
         with self._lock:
             key = d.name
@@ -603,24 +670,72 @@ class SessionStore:
             self._written_undo = {k: v for k, v in self._written_undo.items() if k[0] != key}
             self._known.pop(key, None)
             shutil.rmtree(d, ignore_errors=True)
+            if project_root is not None and self.local is not None:
+                with contextlib.suppress(OSError):
+                    (project_state.local_dir(project_root) / SESSION_FILE).unlink(missing_ok=True)
 
-    def _load_session(self, path: Path, root: Path | None) -> Session:
+    def _read_session(self, root: Path | None, d: Path) -> tuple[Session, Path | None]:
+        """Lock held: the session to restore (see the module docs: which copy, rebased,
+        sanitised) and the ``buffers/`` folder of another key its buffers may be in."""
+        project_file = self.project_file(root)
+        local = self.local
+        data_doc = self._load_doc(d / SESSION_FILE)
+        project_doc = self._load_doc(project_file) if project_file is not None else None
+        which = project_state.choose(project_doc, data_doc)
+        if which is None:
+            return Session(project_root=root), None
+        if which == "data" or project_doc is None or local is None or root is None:
+            assert data_doc is not None
+            return self._from_doc(data_doc, d / SESSION_FILE, root), None
+        assert project_file is not None
+        session = self._from_doc(project_doc, project_file, root)
+        own = local.signer.verify(project_doc)
+        trusted = own or local.is_trusted(root)
+        saved_root = project_doc.get("project_root")
+        if isinstance(saved_root, str) and saved_root:
+            moved = project_state.rebase(session, saved_root, root)
+            if moved:
+                log.info(
+                    "session of %s was saved at %s: %d tab paths moved", root, saved_root, moved
+                )
+        if not trusted:
+            dropped = project_state.sanitize_foreign(session, root)
+            log.warning(
+                "session %s was not written by this editor and the folder is not trusted: "
+                "restored as views only (dropped: %s)",
+                project_file,
+                ", ".join(dropped) or "nothing",
+            )
+            return session, None
+        bkey = project_state.buffers_key(project_doc)
+        alt = self.sessions_dir / bkey / BUFFERS_DIR if bkey and bkey != d.name else None
+        return session, alt
+
+    def _load_doc(self, path: Path) -> dict[str, Any] | None:
+        """A session document of a supported version, or None (bad files quarantined)."""
         data = load_json(path)  # corrupt JSON is quarantined inside
         if data is None:
-            return Session(project_root=root)
+            return None
         if not isinstance(data, dict):
             quarantine(path, "session is not a JSON object")
-            return Session(project_root=root)
-        version = data.get("version")
+            return None
+        version = data.get("version")  # pyright: ignore[reportUnknownMemberType]
         if version != SCHEMA_VERSION:
             quarantine(path, f"unsupported session version {version!r}")
-            return Session(project_root=root)
+            return None
+        return data  # pyright: ignore[reportUnknownVariableType]
+
+    def _from_doc(self, data: dict[str, Any], path: Path, root: Path | None) -> Session:
         try:
             return Session.from_json(data, root)
         except Exception:  # defensive: a bug in from_json must not block startup
             log.exception("cannot read session %s", path)
             quarantine(path, "unreadable session")
             return Session(project_root=root)
+
+    def _load_session(self, path: Path, root: Path | None) -> Session:
+        data = self._load_doc(path)
+        return Session(project_root=root) if data is None else self._from_doc(data, path, root)
 
     def _read_buffer(self, bdir: Path, bid: str) -> tuple[str, TextFormat] | None:
         try:
