@@ -1120,9 +1120,19 @@ class FakeBoard:
         )
         mods["uos"] = osmod
 
-        impl = types.SimpleNamespace(
-            name="micropython", version=(*self.version, ""), _machine=self.machine, _mpy=6
-        )
+        class Implementation:
+            """``sys.implementation``; ``_machine`` follows ``board.machine`` set after the
+            modules were built (a test changes it before connecting)."""
+
+            name = "micropython"
+            version = (*self.version, "")
+            _mpy = 6
+
+            @property
+            def _machine(self) -> str:
+                return board.machine
+
+        impl = Implementation()
 
         def print_exception(e: BaseException, file: Any = None) -> None:
             (file or stdout).write(board._format_exc(e))
