@@ -5,10 +5,11 @@ Everything runs on the GUI thread; requests are ``concurrent.futures.Future``\\ 
 manager, answered through ``dispatcher.post``. Results that arrive after the user moved on
 (another tab, newer request) are dropped.
 
-**Completion** asks the language server and the plugins' completion providers (API 1.3.0,
-``ui/plugins/providers.py``) side by side — a :class:`_Request` collects their answers and
-the popup shows what has arrived, merged into one list (``core/plugin_completion.py``),
-taking later answers as they come. Typing on filters it client-side; the request and the
+**Completion** (``ui/lsp/completion.py``) asks the language server and the plugins'
+completion providers (API 1.3.0, ``ui/plugins/providers.py``) side by side — a
+:class:`_Request` collects their answers and the popup shows what has arrived, merged
+into one list (``core/plugin_completion.py``), taking later answers as they come. Typing
+on filters it client-side; the request and the
 list end when the caret leaves the word (another line, before its start, a character
 that is neither a word character nor a trigger), another tab or Esc — a plugin's
 coroutine still running is cancelled then.
