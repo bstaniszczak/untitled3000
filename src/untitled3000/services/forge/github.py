@@ -23,7 +23,7 @@ from typing import Any, cast
 from urllib.parse import quote
 
 from untitled3000.core.paths import is_wsl_path
-from untitled3000.services.forge.errors import ForgeException, ForgeUnsupported
+from untitled3000.services.forge.errors import ForgeException, ForgeNotFound, ForgeUnsupported
 from untitled3000.services.forge.models import (
     ChangedFile,
     ChangeRequest,
@@ -51,7 +51,7 @@ from untitled3000.services.forge.models import (
     Verdict,
     ViewedState,
 )
-from untitled3000.services.forge.provider import ForgeRepo
+from untitled3000.services.forge.provider import ForgeRepo, decode_file_payload
 from untitled3000.services.forge.runner import NETWORK_TIMEOUT
 from untitled3000.services.forge.suggestions import apply_to_text, parse_suggestions
 
@@ -1077,6 +1077,17 @@ class GitHubRepo(ForgeRepo):
 
     def _head_repo(self, cr: ChangeRequest) -> str:
         return cr.source_repository or self.ref.path
+
+    async def file_at_head(self, cr: ChangeRequest, path: str) -> bytes:
+        """The contents API at the head commit (on the head repository: a fork's)."""
+        if not cr.head_sha:
+            raise ForgeException(f"{cr.ref} has no head commit")
+        endpoint = f"repos/{self._head_repo(cr)}/contents/{quote(path, safe='/')}?ref={cr.head_sha}"
+        try:
+            data = await self._api(endpoint)
+        except ForgeNotFound as e:
+            raise ForgeException(f"{path} does not exist at the head commit of {cr.ref}") from e
+        return decode_file_payload(data, path)
 
     async def commit_suggestion(
         self,

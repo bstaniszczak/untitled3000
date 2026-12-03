@@ -13,6 +13,8 @@ All methods are coroutines for the AsyncRuntime loop. Line numbers are 1-based.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import hashlib
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
@@ -57,6 +59,37 @@ from untitled3000.services.git.repo import GitRepo
 if TYPE_CHECKING:
     from untitled3000.core.patch_lines import PatchMap
     from untitled3000.services.forge.patch import PatchThread
+
+
+#: The largest file :meth:`ForgeRepo.file_at_head` returns (bytes). GitHub's contents API
+#: sends at most 1 MB as JSON anyway.
+MAX_HEAD_FILE_BYTES = 2 * 1024 * 1024
+
+
+def decode_file_payload(data: Any, path: str, *, max_bytes: int = MAX_HEAD_FILE_BYTES) -> bytes:
+    """The bytes of a host's "file at a commit" JSON (``encoding`` base64 + ``content``, as
+    GitHub's contents API and GitLab's files API send it). Raises :class:`ForgeException`
+    with a message for a user: not a file, too large, no content, damaged."""
+    info = cast("dict[str, Any]", data) if isinstance(data, dict) else {}
+    kind = info.get("type")
+    if not info or (isinstance(kind, str) and kind != "file"):
+        raise ForgeException(f"{path} is not a regular file at the head commit")
+    size = info.get("size")
+    if isinstance(size, int) and not isinstance(size, bool) and size > max_bytes:
+        raise ForgeException(
+            f"{path} is too large to load from the host ({size // 1024} KiB, "
+            f"limit {max_bytes // 1024} KiB)"
+        )
+    raw = info.get("content")
+    if info.get("encoding") != "base64" or not isinstance(raw, str):
+        raise ForgeException(f"{path} is too large to load from the host")
+    try:
+        out = base64.b64decode(raw)
+    except (binascii.Error, ValueError) as e:
+        raise ForgeException(f"the host sent damaged content for {path}") from e
+    if len(out) > max_bytes:
+        raise ForgeException(f"{path} is too large to load from the host")
+    return out
 
 
 class ViewedStore(Protocol):
@@ -709,6 +742,13 @@ class ForgeRepo(ABC):
         )
 
     # ------------------------------------------------------------------ the diff view
+
+    async def file_at_head(self, cr: ChangeRequest, path: str) -> bytes:
+        """The content of ``path`` at the change request's head commit, asked from the host
+        (the commit need not be in the local repository). Raises :class:`ForgeException`
+        with a readable message: the file is missing at that commit, is not a regular file or
+        is too large (:data:`MAX_HEAD_FILE_BYTES`)."""
+        raise ForgeUnsupported(f"reading files from the host is not supported for {self.kind}")
 
     async def has_commit(self, sha: str) -> bool:
         """``sha`` is a commit of the local repository."""
