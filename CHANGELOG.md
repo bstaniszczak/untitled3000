@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-03
+
 The MicroPython board support below (pin data, pin checks, the Pinout pane) grew out of the
 *ESP Pin Doctor* plugin proposed by @pstankiewicz in the plugins repository - thank you.
 
