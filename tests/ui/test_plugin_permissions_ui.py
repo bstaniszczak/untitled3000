@@ -127,6 +127,9 @@ def test_a_granted_plugin_writes_the_editors_settings(
     (root / ".untitled").mkdir(parents=True)
     u3k.open_folder(root)
     wait_project(u3k)
+    # the fixture trusts tmp_path, which contains the project: stop that
+    u3k.app.trust.store.untrust(root)
+    assert not u3k.app.trust.is_trusted(root)
     with pytest.raises(ValueError, match="not trusted"):
         rt.settings.set("git.path", "C:/evil/git.exe", scope="project")
     done = rt.settings.set("editor.tab_size", 2, scope="project")
