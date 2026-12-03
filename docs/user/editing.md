@@ -87,6 +87,24 @@ running one. Searching uses ripgrep when available (`search.rg_path`, PATH or a 
 install, else the copy bundled with the installed editor), otherwise a slower built-in
 search with the same results.
 
+## Sticky scroll
+
+When you scroll down inside a class, function, `if`, `for`, ... the header lines of the
+scopes around the top line stay pinned at the top of the editor, outermost first, with the
+editor's colours, so you always see where you are. Click a pinned line to jump to it (the
+caret goes there and it is scrolled to the top); the mouse wheel over the pinned lines
+scrolls the editor as usual. When the end of a scope reaches the pinned lines, its header
+leaves them. Moving the caret to the top of the view (Page Up, Find Next, Go to Line) never
+leaves it hidden behind them.
+
+- It works for every syntax that has folding (the fold margin shows blocks); plain text and
+  other syntaxes without folding show nothing. It is off in large files
+  (`files.large_file_threshold_mb`).
+- Settings: `editor.sticky_scroll` (on / off) and `editor.sticky_scroll_max_lines` (1-10,
+  default 5; with more scopes the innermost ones are kept). Both can be set per syntax like
+  other `editor.*` settings. **View: Toggle Sticky Scroll** (View menu) switches
+  `editor.sticky_scroll` in your user settings.
+
 ## Line and text tools
 
 | Keys | Command |
@@ -185,6 +203,7 @@ plugin is not running (yet), the tab says so and offers **Open as Text**.
 - **Minimap** pane (right by default; dock or float it like any pane): shows the active tab;
   click or drag to scroll, the wheel scrolls the editor. Empty for files above
   `files.large_file_threshold_mb`. **View: Toggle Minimap Pane**.
+- **Sticky scroll**: see [Sticky scroll](#sticky-scroll). **View: Toggle Sticky Scroll**.
 - Per-tab toggles (palette or View menu): line numbers, whitespace, word wrap, indent guides;
   **View: Set Syntax…**, **View: Set Indentation…**.
 - Font size: **Ctrl+=** / **Ctrl+-** / **Ctrl+0**; full screen **F11** (while a debug session runs, F11 is

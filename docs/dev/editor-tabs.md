@@ -93,3 +93,45 @@ nested `{"orientation", "ratios", "children"}`, a group is its index in `groups`
 placeholders with `AddPage(..., group=id)`, drops empty groups, shows every group's saved tab
 (`select_in_group`) and selects the active group's. Old single-group sessions restore as
 before. Parking a workspace keeps its container (groups, splits, sizes) as it is.
+
+## Sticky scroll (`ui/editor/sticky.py`, `core/sticky_scroll.py`)
+
+The header lines of the scopes around the first visible line stay pinned over the top of an
+`EditorView` (settings `editor.sticky_scroll`, `editor.sticky_scroll_max_lines`; command
+`view.toggle_sticky_scroll`). One `StickyScroll` per **view** (a tab moved to another window
+is a new view and builds its own); `EditorView._sticky` is `None` while the setting is off or
+the file is large, so then nothing exists and `_on_update_ui` does one attribute test.
+
+- **Logic** (`core/sticky_scroll.py`, no wx): `pinned_headers(line_under, fold_parent,
+  last_child, is_blank, max_lines)`. The panel covers the first `n` rows, so the headers
+  wanted are those of the line *under* them; the result is the smallest `n` consistent with
+  its own height. Push-out: a scope's header stays while the last line of its block is still
+  visible under the panel and goes when it scrolls under it (no animation; recomputed per
+  scroll step). A header counts only if `GetLastChild` shows its block really reaches the
+  line; blank headers are skipped; more than `max_lines` keeps the innermost.
+- **Source** = Scintilla fold levels (`GetFoldParent` / `GetLastChild`), so any lexer with
+  folding works and one without shows nothing. The top line is
+  `DocLineFromVisible(GetFirstVisibleLine())` (wrapped and folded lines handled by Scintilla).
+  Fold levels above the top line exist once that text is styled; a jump far down a file
+  (scroll bar, Go to Line) reaches our `UPDATEUI` before the paint that would style it, so
+  `_pinned` first `Colourise`s up to the rows under the panel when `GetEndStyled()` is behind
+  (the work the paint does next anyway). `GetLastChild` styles forward by itself.
+- **Panel** (`StickyPanel`): a *sibling* of the view in its parent, raised over it (not a
+  child: Scintilla's Direct2D painting draws over its own child windows). Created lazily with
+  the first header, hidden when none. Buffered paint with the editor's fonts (`StyleGet*` per
+  style + zoom), the style bytes of each header line (`GetStyledText`), the margins' widths
+  (line numbers aligned with the gutter), tab stops and `GetXOffset`; the bottom border is
+  `popup_border` (falls back to `indent_guide`, `foreground`) - no theme keys of its own. It
+  never takes the focus; a click calls `StickyScroll.activate` (caret to the header, scrolled
+  to the top below its parents' rows), the wheel is handed to the view.
+- **Updates**: per `EVT_STC_UPDATEUI` (`StickyScroll.on_update_ui`): with a scroll / content
+  flag `refresh()` (a few Scintilla calls per scope level; nothing when the top line is 0 and
+  nothing is pinned); the panel is rebuilt and repainted only when the pinned line numbers or
+  their text/styles changed; an `H_SCROLL` repaints the panel; with lines pinned a caret move
+  costs three calls (is the caret under the panel?). Also on `configure` (settings / theme /
+  syntax), zoom, view size / move / show. Never any work per keystroke beyond that check.
+- **Caret under the panel**: after a caret move (`UPDATEUI` selection / content flag, never
+  for a wheel scroll) a caret in the first `n` rows is scrolled out (`_clear_caret`: first
+  visible row = caret row - `n`, at most 3 rounds because `n` can change). One place covers
+  Page Up, Find Next, Go to Line and Go to Definition.
+- Tests: `tests/core/test_sticky_scroll.py` (logic), `tests/ui/test_sticky_scroll.py` (GUI).
