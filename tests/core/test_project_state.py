@@ -60,6 +60,7 @@ def test_eligible_classifies_real_windows_paths() -> None:
     assert not ps.eligible(r"\\server\share\p")
 
 
+@pytest.mark.skipif(not IS_WINDOWS, reason="WSL paths are Windows paths")
 def test_a_wsl_project_holds_its_state_but_not_a_broad_wsl_folder() -> None:
     # WSL is "remote" for change notifications, yet it is this machine's disk
     assert ps.eligible(r"\\wsl.localhost\Ubuntu\home\me\p", path_class=remote)

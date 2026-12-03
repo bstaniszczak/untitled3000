@@ -122,7 +122,8 @@ def eligible(
     if root is None:
         return False
     try:
-        here = path_class(root) == "local" or is_wsl_path(root)
+        # WSL paths (\\wsl.localhost\...) exist on Windows only
+        here = path_class(root) == "local" or (IS_WINDOWS and is_wsl_path(root))
         return here and not is_broad_folder(root, home)
     except OSError, ValueError:
         return False
