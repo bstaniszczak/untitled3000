@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import copy
 import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -35,7 +36,9 @@ from untitled3000.core.async_bridge import run_async
 from untitled3000.core.paths import path_key
 
 if TYPE_CHECKING:
+    from untitled3000.core.settings_schema import SettingSpec
     from untitled3000.ui.main_frame import MainFrame
+    from untitled3000.ui.plugins.host import PluginHost
     from untitled3000.ui.plugins.wx_api import PluginRuntime
 
 
@@ -161,6 +164,35 @@ def write_setting(
 
     fut.add_done_callback(done)
     return pending
+
+
+def schema_specs(host: PluginHost) -> list[SettingSpec]:
+    """Every setting (``core.settings_schema``): the editor's (the default file, parsed once
+    per process), then the contributing plugins' by plugin name. Shared values: copy them."""
+    from untitled3000.core.settings_schema import default_file_settings, plugin_settings
+
+    out = list(default_file_settings(host.app.settings_loader.default_file))
+    for name, rec in sorted(host.records.items()):
+        if rec.contributed and rec.manifest is not None:
+            out += plugin_settings(name, rec.manifest.settings)
+    return out
+
+
+def setting_infos(rt: PluginRuntime) -> list[api.SettingInfo]:
+    """``ctx.settings.schema()``: :func:`schema_specs` as fresh copies."""
+    return [
+        api.SettingInfo(
+            s.key,
+            copy.deepcopy(s.default),
+            s.type,
+            s.description,
+            s.section,
+            s.scope,
+            s.source,
+            dict(s.docs),
+        )
+        for s in schema_specs(rt.host)
+    ]
 
 
 # == clipboard ==================================================================================

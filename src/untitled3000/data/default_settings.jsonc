@@ -117,7 +117,7 @@
     "auto_complete": true, // completions pop up while you type an identifier or after a trigger character such as "."; false = not while you type an identifier (a trigger character such as "." still opens it; Ctrl+Space always)
     "hover_delay_ms": 500, // show type / documentation when the mouse rests over code this long (0 = never; Ctrl+K Ctrl+I shows it at the caret)
     // --- language servers ---
-    "servers": {
+    "servers": { // the language servers by name (add your own: "name": {"command": [...], "languages": [...]}); merged with the built-in servers field by field
       "basedpyright": {
         "command": ["basedpyright-langserver", "--stdio"], // server command line; the program is looked up in the project's .venv / venv, then on PATH, then among the tools bundled with the installed editor, then next to the editor. Note: lsp.servers merges with the built-in servers field by field, so set only what you change (e.g. lsp.servers.basedpyright.command); turn a built-in server off with "enabled": false
         "languages": ["python"], // syntaxes (language ids) this server is started for; it starts with the first such file
@@ -265,7 +265,7 @@
     // What a new terminal runs. Add your own under "profiles", e.g. "python": {"name": "Python", "command": ["python"]}; see docs/user/terminal.md.
     "default_profile": "", // profile of a new terminal (an id from terminal.profiles); empty = automatic: PowerShell on Windows, your shell on Linux / macOS, WSL for a project inside WSL; a project's .untitled/project.json "terminal": {"default_profile": "…"} wins
     "claude_profile": "claude", // the profile "Terminal: New Claude Code" starts (and the IDE bridge uses); a project's .untitled/project.json "terminal": {"claude_profile": "…"} wins
-    "profiles": {
+    "profiles": { // what a new terminal can run, by profile id (add your own, e.g. "python": {"name": "Python", "command": ["python"]}); merged with the built-in profiles field by field
       "powershell": {
         "name": "PowerShell", // shown in the profile list and on the terminal's tab
         "kind": "shell", // "shell" = run the command; "wsl" = a shell inside WSL (for a project inside WSL: in its own distribution and Linux folder); "claude" = Claude Code (the IDE bridge can find it); "compose" = a shell inside a docker compose service (see the compose profile)

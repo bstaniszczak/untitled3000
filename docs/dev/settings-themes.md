@@ -40,9 +40,9 @@ likewise turns `OSError` / `UnicodeDecodeError` into `KeymapError`, so a broken
 - `build_schema(default_tree, plugin_tree=…, open_namespaces=…, syntaxes=…)` turns the
   default tree (`default_tree_from_text`: read from the text, an object that appears twice is
   merged rather than "last one wins") into `SchemaNode`s. Objects whose default is `{}` and
-  `null` defaults are open; `_WILDCARDS` (`lsp.servers`, `terminal.profiles`) take free
+  `null` defaults are open; `MAP_SETTINGS` (`lsp.servers`, `terminal.profiles`) take free
   names checked against the union of the shipped entries' keys; `_OPEN` lists values that are
-  not checked at all; `_ALSO` lists extra accepted types (`files.watch.force_polling`: a
+  not checked at all; `ALSO_TYPES` lists extra accepted types (`files.watch.force_polling`: a
   list too).
 - `check_settings_text(text, schema, kind=…, theme_names=…)` → `SettingsProblem`s (message,
   key, char offsets, 0-based line / UTF-8 byte column, severity, code). `kind`:
@@ -56,7 +56,7 @@ likewise turns `OSError` / `UnicodeDecodeError` into `KeymapError`, so a broken
   lists it in every window; `LspBridge.watch_store` paints it on any view of those files
   (with or without a language server) and shifts it with edits until the next check.
 
-**A new open section** (free keys) → add its path to `_WILDCARDS` / `_OPEN` or give it a `{}`
+**A new open section** (free keys) → add its path to `MAP_SETTINGS` / `_OPEN` or give it a `{}`
 default; `tests/core/test_settings_check.py` runs the whole default file through the
 checker in three layouts, so a false positive fails there.
 

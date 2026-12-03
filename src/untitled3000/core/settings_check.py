@@ -55,20 +55,21 @@ KINDS: tuple[Kind, ...] = ("settings", "syntax", "project")
 ERROR, WARNING, INFO = 1, 2, 3  # LSP DiagnosticSeverity values
 
 
-# Named entries with a common shape: the key is free, its value is checked against the union
-# of the shipped entries' keys.
-_WILDCARDS = ("lsp.servers", "terminal.profiles")
+#: Named entries with a common shape: the key is free, its value is checked against the union
+#: of the shipped entries' keys. ``core.settings_schema`` lists each as one setting.
+MAP_SETTINGS = ("lsp.servers", "terminal.profiles")
 # Values that are not checked at all (server-specific objects).
 _OPEN = ("lsp.servers.*.settings", "lsp.servers.*.initialization_options")
-# Types a setting accepts besides its default's.
-_ALSO: Mapping[str, tuple[str, ...]] = {
+#: Types a setting accepts besides its default's (also for plugins' writes,
+#: ``core.settings_access``).
+ALSO_TYPES: Mapping[str, tuple[str, ...]] = {
     "files.watch.force_polling": ("list",),
     "terminal.profiles.*.command": ("string",),
     "terminal.profiles.*.args": ("string",),
     "terminal.profiles.*.platforms": ("string",),
     "claude.enabled": ("boolean",),
 }
-# Settings that take only these values (strings / booleans; other types: ``_ALSO``).
+# Settings that take only these values (strings / booleans; other types: ``ALSO_TYPES``).
 _CHOICES: Mapping[str, tuple[str | bool, ...]] = {
     "claude.enabled": ("auto", True, False),
     "diff.layout": ("unified", "split"),
@@ -93,7 +94,7 @@ class SchemaNode:
     wildcard: SchemaNode | None = None  # free names, each with this shape
     default: Any = None
     open: bool = False  # anything goes (no type, no keys checked)
-    also: tuple[str, ...] = ()  # more accepted types (``_ALSO``)
+    also: tuple[str, ...] = ()  # more accepted types (``ALSO_TYPES``)
 
     @property
     def is_namespace(self) -> bool:
@@ -172,7 +173,7 @@ def build_schema(
         root.children.setdefault(k, _from_value(v))
     for name in open_namespaces:
         root.children.setdefault(name, SchemaNode(default={}, open=True))
-    for pattern in _WILDCARDS:
+    for pattern in MAP_SETTINGS:
         for n in _at(root, pattern):
             if n.children:
                 n.wildcard = _union(n.children.values())
@@ -180,7 +181,7 @@ def build_schema(
     for pattern in _OPEN:
         for n in _at(root, pattern):
             n.children, n.wildcard, n.open = None, None, True
-    for pattern, types in _ALSO.items():
+    for pattern, types in ALSO_TYPES.items():
         for n in _at(root, pattern):
             n.also = types
     schema = Schema(root, frozenset(syntaxes))

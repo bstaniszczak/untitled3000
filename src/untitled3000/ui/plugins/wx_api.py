@@ -734,6 +734,12 @@ class _Settings(api.Settings):
             has_project="project" in layers,
         )
 
+    # -- API 1.6: the settings schema
+    def schema(self) -> list[api.SettingInfo]:
+        from untitled3000.ui.plugins.host_services import setting_infos
+
+        return setting_infos(self._rt)
+
 
 def _no_exit(e: BaseException) -> BaseException:
     """A plugin's ``SystemExit`` as an ordinary error (it must not end the editor)."""

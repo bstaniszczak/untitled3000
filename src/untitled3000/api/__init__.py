@@ -45,6 +45,8 @@ the events ``text_changed`` / ``caret_moved`` (:attr:`Event.pos`) and tab groups
 that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
 :data:`VERSION`) before using them.
 
+1.6.0 added the settings schema (:meth:`Settings.schema`, :class:`SettingInfo`).
+
 1.5.0 added floating editor windows to the tab groups: :attr:`TabGroup.window`;
 :meth:`Window.groups` now lists the groups of the floating windows too (after the main
 window's), :meth:`Window.active_group` and :meth:`Window.focus_group` cover them. A plugin
@@ -124,9 +126,12 @@ from .host import (
     Clipboard,
     FileFilter,
     Pending,
+    SettingInfo,
+    SettingInfoScope,
     SettingLayer,
     SettingLayers,
     SettingScope,
+    SettingType,
     Storage,
 )
 
@@ -245,9 +250,12 @@ __all__ = [
     "ScrollAt",
     "Secrets",
     "SecretsError",
+    "SettingInfo",
+    "SettingInfoScope",
     "SettingLayer",
     "SettingLayers",
     "SettingScope",
+    "SettingType",
     "Settings",
     "StackFrame",
     "StatusField",
@@ -277,7 +285,7 @@ __all__ = [
     "command",
 ]
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 """API version (semver): a new major number = a breaking change for plugins."""
 
 type CommandKind = Literal["application", "window", "text"]
@@ -963,6 +971,20 @@ class Settings(abc.ABC):
         that file's list stays (:meth:`get` would hand you the project's list alone, or a
         merged object). Instant (the editor's loaded settings; a :meth:`set` is visible
         once its :class:`Pending` is done)."""
+
+    # -- API 1.6: the settings schema
+    @abc.abstractmethod
+    def schema(self) -> Sequence[SettingInfo]:
+        """**Every setting** (:class:`SettingInfo`: key, default, JSON type, description,
+        section, scope, source): the editor's own in the order of its default settings
+        file, then the settings the plugins contribute (``contributes.settings`` of every
+        enabled plugin, by plugin name, each in its manifest's order). Needs no permission.
+        Added in API 1.6.0.
+
+        A new list of copies on every call (change them freely); quick (the editor's part
+        is read once). Plugins enabled, disabled or installed later change the plugin part:
+        ask again after ``settings_changed``. Per-syntax sections (``"syntax"``) are not
+        listed."""
 
 
 class Events(abc.ABC):
