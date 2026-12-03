@@ -423,6 +423,7 @@ class SessionStore:
         # writing the project does not delete it (a later load that finds the project copy
         # verified as the user's own allows that again)
         self._keep_data: set[str] = set()
+        self._unsigned_logged: set[str] = set()  # keys whose "cannot be signed" was logged
 
     def dir_for(self, project_root: str | os.PathLike[str] | None) -> Path:
         """The folder in the user data folder with the hot-exit buffers (and the session
@@ -442,16 +443,21 @@ class SessionStore:
 
     def _write_doc(self, root: Path | None, d: Path, doc: dict[str, Any]) -> None:
         """Lock held: write a session document — into the project when it holds its own
-        (then the user data copy goes: moved), else (or when that fails) into ``d``."""
+        (then the user data copy goes: moved), else (or when that fails, or the document
+        cannot be signed: no usable key) into ``d``."""
         target = self.project_file(root)
         local = self.local
+        sig: str | None = None
+        signed = {**doc, project_state.BUFFERS_KEY: d.name}
         if target is not None and local is not None and root is not None:
-            signed = {**doc, project_state.BUFFERS_KEY: d.name}
+            sig = local.signer.sign(signed)
+            if sig is None and d.name not in self._unsigned_logged:
+                self._unsigned_logged.add(d.name)
+                log.warning("session of %s cannot be signed: kept in the user data folder", root)
+        if target is not None and local is not None and root is not None and sig is not None:
+            signed[project_state.SIGNATURE_KEY] = sig
             try:
                 local.ensure(root)
-                sig = local.signer.sign(signed)
-                if sig is not None:
-                    signed[project_state.SIGNATURE_KEY] = sig
                 atomic_write_json(target, signed)
             except OSError as e:
                 local.failed(root, e)

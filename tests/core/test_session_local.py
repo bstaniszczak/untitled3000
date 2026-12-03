@@ -256,6 +256,30 @@ def test_a_failed_write_falls_back_to_the_data_folder_and_says_so_once(
     assert loaded.misc["pane_layout"] == "B"
 
 
+def test_a_session_that_cannot_be_signed_stays_in_the_data_folder(env: Env, tmp_path: Path) -> None:
+    store = env.store()
+    store.save(_session(env.root, misc={"pane_layout": "SIGNED"}))
+    before = env.project_file.read_bytes()
+    # the key is gone and cannot be made again (its folder is a file now)
+    blocked = tmp_path / "blocked"
+    blocked.write_text("x", encoding="utf-8")
+    keyless = SessionStore(
+        env.data / "sessions",
+        local=ps.LocalState(
+            env.data,
+            path_class=lambda _p: "local",
+            signer=ps.StateSigner(blocked / ps.KEY_FILE),
+        ),
+    )
+    mine = _session(env.root, misc={"pane_layout": "MINE", "debug": {"watches": ["w"]}})
+    keyless.save(mine)
+    keyless.save(mine)
+    assert env.project_file.read_bytes() == before  # never written unsigned
+    assert (env.data_dir / "session.json").is_file()  # the user's copy, not deleted
+    loaded, _ = env.store().load(env.root)  # untrusted folder, key back: nothing sanitised
+    assert loaded.misc == mine.misc
+
+
 def test_after_a_fallback_the_newer_data_copy_wins(env: Env) -> None:
     env.store().save(_session(env.root, misc={"pane_layout": "PROJECT"}))
     failing = env.store()

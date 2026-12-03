@@ -80,6 +80,8 @@ KEY_FILE = "project-state.key"
 SIGNATURE_KEY = "signature"
 BUFFERS_KEY = "buffers_key"
 _SIG_PREFIX = "hmac-sha256:"
+#: an invalid key file younger than this may be another process's create in progress
+KEY_SETTLE_S = 10.0
 _KEY_HEX = re.compile(r"^[0-9a-f]{64}$")
 #: session keys (``core.session.session_key``): a slug and a hash, or the scratch key
 _SESSION_KEY = re.compile(r"^(?:[a-z0-9-]{1,32}-[0-9a-f]{10}|__scratch__)$")
@@ -183,8 +185,10 @@ def canonical(doc: dict[str, Any]) -> bytes:
 
 class StateSigner:
     """HMAC-SHA256 of session documents with a random key in ``key_file`` (created on the first
-    signature; ``0o600``). Without a usable key nothing is signed and nothing verifies — the
-    sessions then restore like foreign ones in untrusted folders, never fail. Thread-safe."""
+    signature; ``0o600``; an existing file without a valid key is replaced atomically).
+    Without a usable key nothing is signed and nothing verifies; a session that cannot be
+    signed is written to the user data folder instead (``SessionStore._write_doc``), never
+    unsigned into the project. Thread-safe."""
 
     def __init__(self, key_file: Path) -> None:
         self.key_file = key_file
@@ -216,7 +220,7 @@ class StateSigner:
             self.key_file.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(self.key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
-            return self._read()
+            return self._read() or self._replace_invalid()
         except OSError as e:
             log.warning(
                 "cannot create %s: %s (sessions in projects stay unsigned)", self.key_file, e
@@ -233,6 +237,30 @@ class StateSigner:
                 self.key_file.unlink()
             return None
         return key
+
+    def _replace_invalid(self) -> bytes | None:
+        """The key file exists but holds no key (empty, cut short, damaged): replaced with a
+        new key atomically (temp file + ``os.replace``: never seen half-written) once it is
+        older than :data:`KEY_SETTLE_S` — a younger one may be another editor process's
+        exclusive create in progress (None now; retried on the next signature). Returns the
+        key on disk afterwards (another process's, if it replaced it at the same moment)."""
+        try:
+            age = time.time() - self.key_file.stat().st_mtime
+        except OSError:
+            return None
+        if age < KEY_SETTLE_S:
+            return None
+        log.warning(
+            "%s holds no valid key: replaced (older project sessions are foreign)", self.key_file
+        )
+        try:
+            atomic_write_text(self.key_file, secrets.token_bytes(32).hex() + "\n")
+        except OSError as e:
+            log.warning(
+                "cannot replace %s: %s (sessions stay in the user data folder)", self.key_file, e
+            )
+            return None
+        return self._read()
 
     def sign(self, doc: dict[str, Any]) -> str | None:
         key = self._load(create=True)

@@ -145,10 +145,26 @@ def test_an_existing_key_is_used_and_a_broken_one_signs_nothing(tmp_path: Path) 
     assert key.read_text(encoding="ascii").strip() == "ab" * 32  # not replaced
     bad = tmp_path / "bad.key"
     bad.write_text("not a key", encoding="ascii")
-    assert ps.StateSigner(bad).sign(doc) is None  # an existing file is never overwritten
+    # young: maybe another process's create in progress — nothing signed, file left alone
+    assert ps.StateSigner(bad).sign(doc) is None
+    assert bad.read_text(encoding="ascii") == "not a key"
     blocked = tmp_path / "file"
     blocked.write_text("x", encoding="ascii")
     assert ps.StateSigner(blocked / ps.KEY_FILE).sign(doc) is None  # cannot create: unsigned
+
+
+@pytest.mark.parametrize("content", ["", "ab" * 10, "not a key at all"])
+def test_an_invalid_old_key_file_heals_atomically(tmp_path: Path, content: str) -> None:
+    key = tmp_path / ps.KEY_FILE
+    key.write_text(content, encoding="ascii")  # e.g. a crash between create and write
+    os.utime(key, (1, 1))
+    signer = ps.StateSigner(key)
+    doc = {"v": 1}
+    sig = signer.sign(doc)
+    assert sig is not None and sig.startswith("hmac-sha256:")
+    assert len(key.read_text(encoding="ascii").strip()) == 64
+    assert ps.StateSigner(key).verify({**doc, ps.SIGNATURE_KEY: sig})  # the key on disk
+    assert [p.name for p in tmp_path.iterdir()] == [ps.KEY_FILE]  # no temp file left
 
 
 # --- LocalState ---------------------------------------------------------------------------------
