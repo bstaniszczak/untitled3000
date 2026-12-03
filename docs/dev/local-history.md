@@ -99,7 +99,15 @@ store prunes itself without looking into the other.
   unavailable, the service falls back to the data folder); listings return at most 100 000
   rows (`MAX_ROWS`), a prune reads at most the newest 200 000 (`PRUNE_MAX_ROWS`, see
   Pruning); a blob inflates to at most its recorded size and never above 256 MiB (a zlib
-  bomb is refused), and its SHA-256 must match; strings are capped.
+  bomb is refused), its compressed file is read only up to `size + size/100 + 1 KiB`, and
+  its SHA-256 must match; strings are capped.
+* **Version size.** In an untrusted store a row whose recorded `size` is over
+  `history_policy.foreign_read_limit(history.max_file_bytes)` =
+  `max(history.max_file_kb, 2048) KiB` (read at every call; never above 256 MiB) is left
+  out of every listing and `entry` / `read` answer `None` — what this editor could have
+  written there, so a forged row cannot make Compare / Restore inflate, decode and diff
+  hundreds of MB. The floor of 2048 KiB (the default) keeps versions visible when the
+  user lowers the setting later.
 * **`encoding_info`** is reduced to `encoding` (a *text* codec: `rot13`, `hex`, `base64` ...
   are refused), `bom` (bool) and `eol` (one of the three line endings).
 * **SQLite itself**: `PRAGMA trusted_schema=OFF` and `SQLITE_DBCONFIG_DEFENSIVE` on every

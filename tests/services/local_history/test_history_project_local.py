@@ -334,6 +334,34 @@ def test_hostile_blob_that_inflates_is_refused(tmp_path: Path, proj: Path, data:
     assert run(h.read(e.id)) is None
 
 
+def test_a_foreign_version_bigger_than_the_file_limit_is_not_offered(
+    tmp_path: Path, proj: Path, data: Path
+):
+    """Review A1-3: a forged row with a huge size and a blob that compresses to almost
+    nothing must not be listed, nor read (Compare / Restore would inflate and diff it)."""
+    h, f, con = _foreign(tmp_path, proj, data)
+    import hashlib
+
+    from untitled3000.core.history_policy import foreign_read_limit, store_key
+
+    big = b"x" * (foreign_read_limit(HistoryLimits().max_file_bytes) + 1)
+    digest = hashlib.sha256(big).hexdigest()
+    p = h.store_for(f).blob_path(digest)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(zlib.compress(big))
+    _insert(con, store_key(f), str(f), digest, time_ms=5, size=len(big), stored=p.stat().st_size)
+    rid = con.execute("SELECT max(id) FROM snapshot").fetchone()[0]
+    con.close()
+    listed = {e.blob for e in run(h.timeline(f))}
+    assert listed and digest not in listed
+    sid = f"{h.store_for(f).id}:{rid}"
+    assert run(h.entry(sid)) is None and run(h.read(sid)) is None
+    # a user who raised history.max_file_kb sees such versions (it could have written them)
+    h2 = make(data, proj, state(tmp_path), HistoryLimits(max_file_bytes=len(big)))
+    assert digest in {e.blob for e in run(h2.timeline(f))}
+    assert run(h2.read(sid)) == big
+
+
 def test_hostile_encoding_info_is_reduced(tmp_path: Path, proj: Path, data: Path):
     h, f, con = _foreign(tmp_path, proj, data)
     from untitled3000.core.history_policy import store_key

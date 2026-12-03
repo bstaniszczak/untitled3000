@@ -274,6 +274,17 @@ MAX_REASON_CHARS = 64
 MAX_TEXT_CHARS = 256
 MAX_META_CHARS = 2048
 _EOLS = ("\n", "\r\n", "\r")
+#: a foreign version may be as big as ``history.max_file_kb`` allows, but never less than
+#: the default limit (lowering the setting does not hide versions recorded before)
+FOREIGN_READ_FLOOR = HistoryLimits().max_file_bytes
+
+
+def foreign_read_limit(max_file_bytes: int) -> int:
+    """The most bytes one version of an untrusted (project) store may have to be listed and
+    read: ``max(history.max_file_kb, 2048 KiB)`` — what this editor could have written there
+    — so a forged row cannot make Compare / Restore inflate, decode and diff hundreds of MB.
+    The store's absolute cap (256 MiB) applies on top."""
+    return max(int(max_file_bytes), FOREIGN_READ_FLOOR)
 
 
 def is_blob_name(v: object) -> bool:

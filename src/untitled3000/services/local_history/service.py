@@ -123,9 +123,15 @@ class LocalHistory:
         sid = policy.project_id(root) + LOCAL_SUFFIX
         store = self._stores.get(sid)
         if store is None or store.directory != d:
-            store = ProjectStore(d, root, store_id=sid, untrusted=True)
+            store = ProjectStore(
+                d, root, store_id=sid, untrusted=True, read_limit=self._foreign_read_limit
+            )
             self._stores[sid] = store
         return store
+
+    def _foreign_read_limit(self) -> int:
+        """The biggest version a project's own (untrusted) store may list and read now."""
+        return policy.foreign_read_limit(self._limits().max_file_bytes)
 
     def _root_of(self, path: str | os.PathLike[str]) -> str | None:
         try:

@@ -246,12 +246,16 @@ class ProjectStore:
         store_id: str | None = None,
         untrusted: bool = False,
         is_redirected: Callable[[str | os.PathLike[str]], bool] = _is_redirected,
+        read_limit: Callable[[], int] | None = None,
     ) -> None:
         """``store_id``: the id snapshot ids carry (default: :func:`~history_policy.project_id`
         of ``root``). ``untrusted``: the folder lives in a project and may come from someone
-        else: a huge index is not opened, rows with a path outside ``root`` are dropped, a
-        stored ``encoding_info`` is reduced to what the UI uses, no link / junction is
-        followed under ``blobs/``."""
+        else: a huge index is not opened, an index whose schema is not exactly this
+        editor's is refused (nothing in it is changed), every statement has a deadline
+        (:data:`STATEMENT_BUDGET_S`), rows with a path outside ``root`` or bigger than
+        ``read_limit()`` bytes are dropped (default: :func:`~history_policy.
+        foreign_read_limit` of the default limits), a stored ``encoding_info`` is reduced
+        to what the UI uses, no link / junction is followed under ``blobs/``."""
         self.directory = directory
         self.root = root
         self.db_path = directory / "index.db"
@@ -259,6 +263,7 @@ class ProjectStore:
         self.id = store_id if store_id is not None else policy.project_id(root)
         self.untrusted = untrusted
         self._is_redirected = is_redirected
+        self._read_limit = read_limit
         #: the last failure of a ``snapshot`` call (None: it did not fail); the service
         #: falls back to the data folder when a project store fails
         self.write_error: BaseException | None = None
@@ -739,17 +744,32 @@ class ProjectStore:
 
     # ------------------------------------------------------------------ reading
 
+    def max_read(self) -> int:
+        """The most bytes one version may have to be listed and read: 256 MiB for the
+        user's own stores, :func:`~history_policy.foreign_read_limit` for an untrusted one."""
+        if not self.untrusted:
+            return MAX_READ_BYTES
+        try:
+            limit = (
+                self._read_limit() if self._read_limit is not None else policy.foreign_read_limit(0)
+            )
+        except Exception:
+            log.exception("local history: reading the size limit failed")
+            limit = policy.FOREIGN_READ_FLOOR
+        return min(int(limit), MAX_READ_BYTES)
+
     def _entries(self, rows: Iterable[tuple[Any, ...]]) -> list[Entry]:
         """Entries of ``rows``; a row with a wrong-typed field, a bad blob name or (untrusted
-        store) a path outside the project is left out."""
+        store) a path outside the project or a size over :meth:`max_read` is left out."""
+        limit = self.max_read()
         out: list[Entry] = []
         for r in rows:
-            e = self._entry(r)
+            e = self._entry(r, limit)
             if e is not None:
                 out.append(e)
         return out
 
-    def _entry(self, r: tuple[Any, ...]) -> Entry | None:
+    def _entry(self, r: tuple[Any, ...], limit: int | None = None) -> Entry | None:
         # SQLite does not enforce column types and the file may be foreign: check everything
         # that later names a file, a path or a codec (docs/dev/local-history.md)
         if not (
@@ -763,6 +783,8 @@ class ProjectStore:
             and (r[8] is None or isinstance(r[8], str))
             and len(r[1]) <= policy.MAX_PATH_CHARS
         ):
+            return None
+        if r[5] > (limit if limit is not None else self.max_read()):
             return None
         if self.untrusted and not policy.safe_entry_path(r[1], self.root):
             return None
@@ -869,12 +891,14 @@ class ProjectStore:
     @staticmethod
     def _unpack(path: Path, size: int) -> bytes:
         """The decompressed blob, never more than ``min(size, MAX_READ_BYTES)`` bytes (the
-        size the index claims; a blob that inflates beyond it — a zlib bomb — is refused)."""
-        with open(path, "rb") as f:
-            packed = f.read(MAX_READ_BYTES + 1)
-        if len(packed) > MAX_READ_BYTES:
-            raise ValueError("blob file is too big")
+        size the index claims; a blob that inflates beyond it — a zlib bomb — is refused).
+        The compressed file is read only up to what zlib can need for that many bytes."""
         limit = min(size, MAX_READ_BYTES)
+        packed_limit = limit + limit // 100 + 1024  # zlib's worst-case growth is far less
+        with open(path, "rb") as f:
+            packed = f.read(packed_limit + 1)
+        if len(packed) > packed_limit:
+            raise ValueError("blob file is too big")
         inflater = zlib.decompressobj()
         data = inflater.decompress(packed, limit + 1)
         if len(data) > limit or inflater.unconsumed_tail:
