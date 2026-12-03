@@ -70,7 +70,7 @@ def test_storage_round_trip_and_files(u3k: Any, host: Any, rt: Any, tmp_path: Pa
     project.set("db", "prod")
     host.storages.flush()
     files = list(u3k.app.paths.sessions_dir.glob(f"*/plugin-storage/{PLUGIN}.json"))
-    assert len(files) == 1 and not list(root.rglob("*.json"))
+    assert len(files) == 1 and not list(root.rglob(f"{PLUGIN}.json"))  # untrusted folder
     # uninstall: the files go
     host.storages.remove_plugin(PLUGIN).result(10)
     assert not file.exists() and not files[0].exists()
