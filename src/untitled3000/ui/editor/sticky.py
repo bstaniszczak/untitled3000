@@ -296,9 +296,9 @@ class StickyScroll:
     def _text(self, line: int) -> bytes:
         view = self.view
         start = view.PositionFromLine(line)
-        end = min(view.GetLineEndPosition(line), start + MAX_LINE_BYTES)
+        end = min(view.GetLineEndPosition(line), start + MAX_LINE_BYTES + 1)  # +1: see clip_utf8
         # not GetStyledText: on wxGTK it hands back bytes of a buffer that is already freed
-        return bytes(view.GetTextRangeRaw(start, end))
+        return core.clip_utf8(bytes(view.GetTextRangeRaw(start, end)), MAX_LINE_BYTES)
 
     def _row(self, line: int) -> Row:
         view = self.view
