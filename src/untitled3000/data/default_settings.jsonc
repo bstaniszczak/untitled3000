@@ -222,6 +222,7 @@
     "baudrate": 115200, // serial speed; only matters for boards behind a USB-UART chip (ESP32 / ESP8266 with CP210x or CH340); native USB boards ignore it
     "interrupt_on_connect": true, // on connect, stop the running program (Ctrl+C) to read the board's version and show its banner; false = attach to the REPL without disturbing main.py
     "reconnect_timeout_s": 10, // after a hard reset, wait this long for the board to come back before reporting it disconnected
+    "board": "", // MicroPython board your files are checked against (pin numbers, capabilities): "esp32", "esp32-wrover", "esp32s2", "esp32s3", "esp32c3", "rp2040", "rp2040w" (aliases like "s3", "pico", "pico_w" work too); empty = detect from the connected board, else "esp32". A "# board: <name>" comment in the first 30 lines of a file wins over this; "MicroPython: Select Board…" sets it
     // --- run ---
     "run_timeout_s": 0, // stop "run current file on the board" after this many seconds (0 = no limit; stop it any time with Ctrl+C)
     "soft_reset_before_run": false, // soft-reset the board before running a file, so it starts with a fresh interpreter (main.py is not run)
