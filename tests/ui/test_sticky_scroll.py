@@ -12,6 +12,7 @@ from typing import Any
 import wx
 
 from tests.ui.conftest import pump
+from untitled3000 import platform
 from untitled3000.ui.editor.move import move_view
 from untitled3000.ui.editor.sticky import StickyPanel
 
@@ -231,3 +232,14 @@ def test_editing_a_pinned_header_shows_the_new_text(u3k: Any, tmp_path: Path) ->
     view.ReplaceTarget("    def renamed(self):")
     _scroll_to(view, 11)
     assert pump(lambda: bool(panel.rows) and panel.rows[1][1] == b"    def renamed(self):")
+
+
+def test_the_view_does_not_draw_over_its_siblings(u3k: Any, tmp_path: Path) -> None:
+    # the panel is a sibling over the view: without WS_CLIPSIBLINGS on the view's native
+    # window every paint and scroll of the editor wipes the pinned lines off the screen
+    if not platform.IS_WINDOWS:
+        return
+    from untitled3000.platform import winclip
+
+    view = _py(u3k, tmp_path)
+    assert winclip.style(int(view.GetHandle())) & winclip.WS_CLIPSIBLINGS

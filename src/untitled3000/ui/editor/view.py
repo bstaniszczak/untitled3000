@@ -11,6 +11,7 @@ from typing import Any
 import wx
 import wx.stc as stc
 
+from untitled3000 import platform
 from untitled3000.core import sticky_scroll as sticky_core
 from untitled3000.core.buffer import Buffer
 from untitled3000.core.document import DocumentOwner
@@ -106,6 +107,9 @@ class EditorView(stc.StyledTextCtrl):
         window, ``ui/editor/move.py``) - this view shares its Scintilla document and its
         per-buffer state; ``buffer`` must be the owner's. None: a new document."""
         super().__init__(parent, style=wx.BORDER_NONE)
+        # the sticky scroll panel is a sibling raised over this window: without this every
+        # paint and scroll of the editor draws over it (wx.CLIP_SIBLINGS is not passed on)
+        platform.clip_siblings(int(self.GetHandle()))
         if owner is None:
             owner = DocumentOwner[EditorView](buffer)
         elif owner.buffer is not buffer:
