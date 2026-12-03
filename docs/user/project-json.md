@@ -46,9 +46,48 @@ mapped network drive, a drive root or your home folder, or a folder it cannot wr
 log then says so once). The first time you open a project with this version its session is
 moved into the project by the first save.
 
-**Cloned repositories:** a session in a repository you cloned may have been written by
-someone else. Your own sessions are signed by your installation and restore in full, trusted
-or not; a session your installation did not sign is *foreign*:
+### How the editor tells your session from someone else's (signing)
+
+A session file inside a project can come from anywhere: you wrote it, or it arrived with a
+repository you cloned, a folder a colleague sent you, an archive you unpacked. A session can
+ask for things you did not choose — a pane layout that shows the terminal (which starts a
+shell), breakpoint conditions, plugin state, tabs of files elsewhere on your disk or on a
+network share. So the editor has to know whether **it** wrote the file.
+
+- **The key.** The first time the editor saves a project session it creates a random secret
+  key in its data folder: `project-state.key` (Windows: `%APPDATA%\Untitled3000\`, Linux:
+  `~/.local/share/Untitled3000/`, macOS: `~/Library/Application Support/Untitled3000/`).
+  The key never leaves that folder: it is not written into any project, not sent anywhere,
+  and there is one per installation (per user account on a computer).
+- **Signing.** Every time the editor saves `.untitled/local/session.json` it adds a
+  `"signature"` line: a checksum (HMAC-SHA256) computed from the whole content of the session
+  **and** the key. Anyone can read the signature; nobody can compute a valid one for
+  different content without the key.
+- **Checking.** When a project is opened, the editor recomputes the checksum. If it matches,
+  the session is **yours** — written by this installation and not changed since — and it is
+  restored in full, whether or not the folder is trusted. If the signature is missing or
+  does not match, the session is **foreign** and the rules below apply.
+
+What signing is **not**: it is not encryption (the session stays a readable JSON file — do
+not put it in a public repository if your open tabs are private; the folder ignores itself
+for git for that reason), and it does not say *who* wrote a foreign session, only that this
+installation did not.
+
+When your own session counts as foreign, and what to do:
+
+| Situation | Why | What happens / what to do |
+|---|---|---|
+| You copied or synced the project to **another computer** (or another user account) | that installation has a different key | restored as foreign once; [trust the folder](settings.md#trusted-folders) to get the layout too. The next save signs it with that computer's key, and from then on it is that computer's own |
+| You **reinstalled** the editor or deleted its data folder | the key is gone; a new one is created | every project's session is foreign once, then signed again by the next save. To avoid this, keep `project-state.key` when you move or back up the data folder |
+| You **edited `session.json` by hand** | the content no longer matches the signature | foreign once; the next save signs what was restored |
+| The key file is damaged (empty, cut short) | no valid key | the editor replaces it with a new key; until then it keeps sessions in its data folder instead of writing unsigned ones into projects |
+
+A foreign session never becomes yours by itself: the editor signs only what it actually
+restored (for an untrusted folder that is the reduced, safe part), never the foreign file as
+it was.
+
+**Cloned repositories and other sessions you did not write.** A session your installation
+did not sign is *foreign*:
 
 - If the editor also has your own copy of the project's session (in its data folder), yours
   is used and kept — a foreign file never replaces it, whatever it claims.
