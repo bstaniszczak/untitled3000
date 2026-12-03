@@ -38,6 +38,16 @@ def encoding_info_of(fmt: TextFormat) -> dict[str, Any]:
     return {"encoding": fmt.encoding, "bom": fmt.bom, "eol": fmt.eol}
 
 
+def buffer_copy_limit(max_file_bytes: int, encoding: str) -> int:
+    """The biggest buffer (Scintilla's UTF-8 length, ``GetLength()``) worth copying for a
+    version: its encoded bytes may not exceed ``max_file_bytes`` (the store skips bigger
+    ones). UTF-8 is exact; any other encoding needs at least a third of the UTF-8 bytes
+    (a 3- or 4-byte UTF-8 character takes 1-4 bytes elsewhere), hence three times the limit."""
+    if max_file_bytes <= 0:
+        return 0
+    return max_file_bytes if encoding.lower().replace("_", "-") == "utf-8" else 3 * max_file_bytes
+
+
 def decode_version(data: bytes, info: Mapping[str, Any] | None) -> str:
     """The text of a stored version: decoded with its ``encoding_info`` (default UTF-8), a
     BOM dropped (the editor keeps it as a flag, not in the text), bad bytes replaced."""

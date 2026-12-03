@@ -202,10 +202,13 @@ class HistoryRecorder:
         fmt: TextFormat,
         buffer_fmt: TextFormat | None = None,
     ) -> None:
-        """An outside change is about to replace the buffer: keep the buffer's content when
-        it had unsaved edits (``buffer_text``; bytes = already encoded; ``buffer_fmt`` its
-        format), then the new disk content read with ``fmt`` (``reload``), in that order.
-        Any thread."""
+        """An outside change is about to replace the buffer: keep the buffer's content
+        (``buffer_text``, dirty or clean; bytes = already encoded; ``buffer_fmt`` its
+        format; None = not copied, e.g. too big) — the store skips it when it is already
+        the file's newest version, so a clean buffer adds a version only when the history
+        did not have its text (a file opened and never saved from the editor) — then the
+        new disk content read with ``fmt`` (``reload``), in that order. Any thread; returns
+        at once."""
         if not self.enabled:
             return
         info = history_ui.encoding_info_of(fmt)

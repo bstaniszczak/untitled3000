@@ -9,7 +9,8 @@ back after a bad save, an outside change or a Git discard. It works without Git.
   is not already the newest version (the first save of a file, or a change made by another
   program the editor did not see), so the very first edit can be undone.
 * **Before a reload after an outside change** (a `git checkout`, another program, an
-  agent): your unsaved text of the tab, if it had any, and then the new content on disk.
+  agent): the text of the tab — your unsaved edits, or the text as it was opened when the
+  history did not have it yet — and then the new content on disk.
 * **Before a Git discard** (file, hunk or lines, from the Changes pane, the diff tab or the
   commands): the file as it was on disk.
 

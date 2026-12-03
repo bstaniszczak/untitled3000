@@ -281,8 +281,11 @@ after inserting the row). A crash can therefore only leave *orphan blobs* (and s
   `_write_recorded` in its worker thread: `prior_disk` (one stat + one read, bounded by
   `max_file_kb`; no store access), the write, then `record_saved` (fire and forget: the
   replaced content, then the saved bytes or text encoded with the buffer's format). A sync
-  save (closing) skips the prior read. `reload_view.done` → `_record_reload`: the dirty
-  buffer text (`reload`), then the disk content read again (`reload`).
+  save (closing) skips the prior read. `reload_view.done` → `_record_reload`: the buffer
+  text, dirty or clean (`reload`; skipped by the store when it is the newest version, so
+  a clean buffer adds one only when the history lacked its text), then the disk content
+  read again (`reload`). The buffer is copied on the GUI thread only when `GetLength()`
+  is within `history_ui.buffer_copy_limit` (`max_file_kb`; 3× for non-UTF-8 encodings).
   `ui/git/bridge.py:discard` / `apply_selection` and `WorkingChanges` / `Untracked`
   discard (`GitSource.before_discard`, set by `DiffTab`) → `snapshot_before_revert`
   (`revert`): awaits only the file read, the snapshot itself is fired. Branch switches are

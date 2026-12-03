@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import wx
 
-from untitled3000.core import textops
+from untitled3000.core import history_ui, textops
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.buffer import Buffer
 from untitled3000.core.document import live_view
@@ -1050,14 +1050,16 @@ class DocumentController:
         run_async(self.app.runtime, self.app.dispatcher, read(), on_done=done, on_error=failed)
 
     def _record_reload(self, view: EditorView, path: Path, loaded: LoadedText) -> None:
-        """Local history, just before a reload replaces the buffer: the buffer's text when
-        it has unsaved edits, then the new disk content (``reload``). Best effort, async."""
+        """Local history, just before a reload replaces the buffer: the buffer's text (with
+        unsaved edits or not: the store skips it when it is the file's newest version), then
+        the new disk content (``reload``). Best effort, async; the buffer is copied only
+        when its size fits ``history.max_file_kb`` (checked before the copy)."""
         history = self._history()
         if history is None:
             return
         fmt = view.buffer.fmt
         text: str | bytes | None = None
-        if view.dirty:
+        if view.GetLength() <= history_ui.buffer_copy_limit(history.max_file_bytes, fmt.encoding):
             text = with_bom(view.GetTextRaw(), fmt) if fmt.encoding == "utf-8" else view.get_text()
         history.record_reload(path, text, loaded.fmt, fmt)
 

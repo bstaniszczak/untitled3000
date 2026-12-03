@@ -78,3 +78,12 @@ def test_deleted_row() -> None:
     assert row.text == "src/old.py"
     assert row.hint == "last seen 2 days ago"
     assert row.detail.endswith("10 B · 2 lines")
+
+
+def test_buffer_copy_limit() -> None:
+    """Review C-3: the size check happens before a buffer is copied on the GUI thread."""
+    assert h.buffer_copy_limit(1000, "utf-8") == 1000
+    assert h.buffer_copy_limit(1000, "UTF_8") == 1000
+    assert h.buffer_copy_limit(1000, "cp1250") == 3000  # "€" is 3 bytes in UTF-8, 1 here
+    assert h.buffer_copy_limit(1000, "utf-16-le") == 3000
+    assert h.buffer_copy_limit(0, "utf-8") == 0

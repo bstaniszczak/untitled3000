@@ -51,7 +51,7 @@ minor versions may still change settings, commands and the plugin API.
   (`"permissions"`) and *Plugins: Manage Installed Plugins* shows *may change any setting*.
 - **Local history.** The editor keeps versions of your files: on every
   save (also the content it replaced, when that is not the newest version yet), before a reload after
-  an outside change (your unsaved text, then the new disk content) and before a Git
+  an outside change (the tab's text, then the new disk content) and before a Git
   discard. New commands `history.show_file` (*Local History: Show File History*, also in the
   tab menu and the file tree's menu), `history.restore_version` (context key `history_diff`:
   true while a history diff tab is active) and `history.restore_deleted` (*Restore Deleted

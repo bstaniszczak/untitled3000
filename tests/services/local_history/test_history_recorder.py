@@ -157,3 +157,22 @@ def test_a_stopped_runtime_never_raises(tmp_path: Path) -> None:
     rec = make(tmp_path, rt)
     rt.shutdown()
     rec.record(tmp_path / "proj" / "a.py", b"x", "save")  # must not raise
+
+
+def test_reload_of_a_clean_buffer_keeps_its_text_when_the_history_lacks_it(
+    tmp_path: Path, runtime: AsyncRuntime
+) -> None:
+    """Review C-1: a file opened (never saved from the editor) and rewritten outside: the
+    text the editor held is kept before the new disk content."""
+    rec = make(tmp_path, runtime)
+    f = tmp_path / "proj" / "a.py"
+    f.write_bytes(b"rewritten\n")
+    rec.record_reload(f, "as opened\n", TextFormat())  # clean buffer, no history yet
+    wait_for(lambda: len(versions(rec, f)) == 2)
+    assert versions(rec, f) == [("reload", b"rewritten\n"), ("reload", b"as opened\n")]
+    # the next reload of the (clean) buffer: its text is the newest version already
+    f.write_bytes(b"again\n")
+    rec.record_reload(f, "rewritten\n", TextFormat())
+    wait_for(lambda: len(versions(rec, f)) == 3)
+    time.sleep(0.2)
+    assert [d for _r, d in versions(rec, f)] == [b"again\n", b"rewritten\n", b"as opened\n"]
