@@ -14,6 +14,7 @@ from untitled3000.core.mpy_pinout import (
     HINT_NOT_MPY,
     HINT_STALE,
     build_pinout,
+    parse_command,
 )
 from untitled3000.core.mpy_pins import analyze_pins
 
@@ -141,3 +142,22 @@ def test_header_carries_source_problem_and_setting() -> None:
     assert model["source"] == "comment" and "unknown board" in model["problem"]
     assert model["setting"] == "x"
     assert build_pinout(board, None, None)["source"] == "default"
+
+
+def test_parse_command() -> None:
+    assert parse_command({"type": "jump", "use": 3}) == ("jump", 3)
+    assert parse_command({"type": "board", "board": "esp32s3"}) == ("board", "esp32s3")
+    assert parse_command({"type": "board", "board": ""}) == ("board", "")
+    for bad in (
+        None,
+        "jump",
+        {},
+        {"type": "jump"},
+        {"type": "jump", "use": -1},
+        {"type": "jump", "use": True},
+        {"type": "jump", "use": "1"},
+        {"type": "board", "board": "nope"},
+        {"type": "board", "board": 3},
+        {"type": "other"},
+    ):
+        assert parse_command(bad) is None

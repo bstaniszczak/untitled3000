@@ -190,3 +190,20 @@ def build_pinout(
             "unmapped": len(unmapped),
         },
     }
+
+
+def parse_command(data: Any) -> tuple[str, int | str] | None:
+    """Validate a message from the page: ``("jump", <use index>)`` or ``("board", <id>)``
+    (``""`` = detect again); None for anything else (never trust the page)."""
+    if not isinstance(data, dict):
+        return None
+    kind = data.get("type")
+    if kind == "jump":
+        use = data.get("use")
+        if isinstance(use, int) and not isinstance(use, bool) and use >= 0:
+            return ("jump", use)
+    elif kind == "board":
+        board = data.get("board")
+        if isinstance(board, str) and (board == "" or board in BOARDS):
+            return ("board", board)
+    return None
