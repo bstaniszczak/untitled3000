@@ -1,10 +1,13 @@
 """One language server process: lifecycle, JSON-RPC plumbing, built-in server requests.
 
 :class:`LanguageClient` runs on the async loop only (not thread-safe; the manager is its
-only user). It spawns the server (``services.process.spawn``: no console window, job
-object), pumps stdout through :class:`~untitled3000.core.jsonrpc.Connection`,
-drains stderr into the log (keeping a short tail for crash messages) and answers the
-server→client requests that need no UI:
+only user). The process and its pipes are a
+:class:`~untitled3000.services.rpc.StreamTransport` (spawn — no console window, job object —,
+stdout read loop through :class:`~untitled3000.core.jsonrpc.Connection`, stderr drained into
+this module's log with a short tail kept for crash messages, kill); the requests waiting for
+an answer a :class:`~untitled3000.services.rpc.PendingRequests`. This class adds JSON-RPC /
+LSP on top: ``initialize`` / ``initialized``, ``$/cancelRequest`` both ways, ``shutdown`` /
+``exit``, and answers the server→client requests that need no UI:
 
 * ``workspace/configuration`` — from the spec's settings, by dotted section path;
 * ``client/registerCapability`` / ``client/unregisterCapability`` — stored in
@@ -23,7 +26,6 @@ import asyncio
 import contextlib
 import logging
 import os
-from collections import deque
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -34,6 +36,7 @@ from untitled3000.services import process
 from untitled3000.services.lsp import capabilities as caps_mod
 from untitled3000.services.lsp import types as T
 from untitled3000.services.lsp.servers import ServerSpec, lookup_section
+from untitled3000.services.rpc import PendingRequests, StreamTransport
 
 log = logging.getLogger(__name__)
 
@@ -91,14 +94,20 @@ class LanguageClient:
         self.registrations: dict[str, T.Registration] = {}
         self.pid: int | None = None
         self._conn = jsonrpc.Connection()
-        self._proc: process.Process | None = None
-        self._futures: dict[jsonrpc.RequestId, asyncio.Future[Any]] = {}
+        self._io = StreamTransport[jsonrpc.Event](
+            self.name,
+            self._conn,
+            self._dispatch,
+            self._on_eof,
+            logger=log,
+            task_prefix="lsp",
+            kill_on_reader_error=True,
+            stderr_tail=STDERR_TAIL,
+        )
+        self._pending = PendingRequests[jsonrpc.RequestId]()
         self._incoming: dict[jsonrpc.RequestId, asyncio.Task[None]] = {}
-        self._tasks: list[asyncio.Task[None]] = []
         self._ready: asyncio.Future[bool] | None = None
-        self._stderr: deque[str] = deque(maxlen=STDERR_TAIL)
         self._initialized = False
-        self._exited = False
         self._stopping = False
 
     # -- state -----------------------------------------------------------------------------
@@ -108,7 +117,15 @@ class LanguageClient:
 
     @property
     def stderr_tail(self) -> list[str]:
-        return list(self._stderr)
+        return self._io.stderr_tail
+
+    @property
+    def _proc(self) -> process.Process | None:
+        return self._io.proc
+
+    @property
+    def _exited(self) -> bool:
+        return self._io.at_eof
 
     def supports(self, feature: str) -> bool:
         return caps_mod.supports(
@@ -133,9 +150,7 @@ class LanguageClient:
         self._ready.add_done_callback(_consume_exception)
         env = {**os.environ, **self.spec.env} if self.spec.env else None
         try:
-            self._proc = await process.spawn(
-                self.argv, cwd=self.root, env=env, stdin=True, stdout=True, stderr=True
-            )
+            proc = await self._io.spawn(self.argv, cwd=self.root, env=env)
         except OSError as e:
             self._fail_ready(e)
             raise
@@ -144,14 +159,11 @@ class LanguageClient:
             # the process must not outlive this call (it would run until the editor exits)
             err = ServerNotRunning(f"{self.name} was stopped while starting")
             self._fail_ready(err)
-            await asyncio.shield(process.kill_tree(self._proc))
+            await asyncio.shield(self._io.kill())
             raise err
-        self.pid = self._proc.pid
+        self.pid = proc.pid
         self.hooks.on_spawned(self)
-        self._tasks = [
-            asyncio.create_task(self._read_loop(), name=f"lsp-{self.name}-stdout"),
-            asyncio.create_task(self._drain_stderr(), name=f"lsp-{self.name}-stderr"),
-        ]
+        self._io.open_process()
         params = caps_mod.initialize_params(
             self.root,
             initialization_options=self.spec.initialization_options,
@@ -181,7 +193,8 @@ class LanguageClient:
     async def stop(self, timeout: float = 2.0) -> None:
         """``shutdown`` (bounded by ``timeout``) → ``exit`` → wait briefly → kill the tree."""
         self._stopping = True
-        if self._proc is None:
+        proc = self._io.proc
+        if proc is None:
             return
         if self._initialized and not self._exited:
             try:
@@ -189,20 +202,14 @@ class LanguageClient:
             except Exception as e:
                 log.debug("%s: shutdown failed: %r", self.name, e)
             self._send_notification("exit", None)
-        if self._proc.returncode is None:
+        if proc.returncode is None:
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(asyncio.shield(self._proc.wait()), 1.0)
+                await asyncio.wait_for(asyncio.shield(proc.wait()), 1.0)
         await self._kill()
 
     async def _kill(self) -> None:
-        if self._proc is not None:
-            await process.kill_tree(self._proc)
-        for t in self._tasks:
-            if not t.done():
-                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                    await asyncio.wait_for(asyncio.shield(t), 1.0)
-            if not t.done():
-                t.cancel()
+        await self._io.kill()
+        await self._io.close()
         for t in list(self._incoming.values()):
             t.cancel()
 
@@ -230,104 +237,44 @@ class LanguageClient:
     async def _request(self, method: str, params: Any, timeout: float | None) -> Any:
         if self._exited:
             raise ServerNotRunning(f"{self.name} has exited")
-        fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         rid = self._conn.send_request(method, params)
-        self._futures[rid] = fut
-        self._flush()
-        try:
-            if timeout is None:
-                return await fut
-            async with asyncio.timeout(timeout):
-                return await fut
-        except BaseException:
-            if self._futures.pop(rid, None) is not None and not self._exited:
+        fut = self._pending.add(rid)
+        self._io.flush()
+
+        def abandon() -> None:  # timeout / the awaiting task was cancelled
+            if not self._exited:
                 self._conn.cancel(rid)
-                self._flush()
-            raise
+                self._io.flush()
+
+        return await self._pending.wait(rid, fut, timeout, abandon)
 
     def _send_notification(self, method: str, params: Any) -> None:
         if self._exited:
             return
         self._conn.send_notification(method, params)
-        self._flush()
+        self._io.flush()
 
-    def _flush(self) -> None:
-        data = self._conn.data_to_send()
-        proc = self._proc
-        if not data or proc is None or proc.stdin is None or self._exited:
-            return
-        try:
-            if proc.stdin.is_closing():
-                return
-            proc.stdin.write(data)
-        except (OSError, RuntimeError) as e:
-            log.debug("%s: write failed: %r", self.name, e)
-
-    # -- receiving -------------------------------------------------------------------------
-    async def _read_loop(self) -> None:
-        assert self._proc is not None and self._proc.stdout is not None
-        stdout = self._proc.stdout
-        try:
-            while True:
-                data = await stdout.read(process.CHUNK_SIZE)
-                if not data:
-                    break
-                for ev in self._conn.receive(data):
-                    self._dispatch(ev)
-                self._flush()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("%s: reader failed", self.name)
-            # treated as the end of the server below (and maybe restarted): the process
-            # must go too, or it lingers next to its successor
-            with contextlib.suppress(Exception):
-                await process.kill_tree(self._proc)
-        await self._on_eof()
-
+    # -- receiving (the transport's read loop calls these) ---------------------------------
     async def _on_eof(self) -> None:
-        self._exited = True
-        proc = self._proc
-        rc: int | None = None
-        if proc is not None:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(asyncio.shield(proc.wait()), 2.0)
-            rc = proc.returncode
+        proc = self._io.proc
+        rc = proc.returncode if proc is not None else None
         err = ServerNotRunning(f"{self.name} exited (code {rc})")
-        for fut in self._futures.values():
-            if not fut.done():
-                fut.set_exception(err)
-        self._futures.clear()
+        self._pending.fail_all(err)
         self._fail_ready(err)
         if not self._stopping:
-            tail = "\n".join(self._stderr)
+            tail = "\n".join(self._io.stderr_tail)
             message = f"exited with code {rc}" + (f"\n{tail}" if tail else "")
             try:
                 self.hooks.on_exit(self, rc, message)
             except Exception:
                 log.exception("%s: on_exit hook failed", self.name)
 
-    async def _drain_stderr(self) -> None:
-        assert self._proc is not None and self._proc.stderr is not None
-        try:
-            async for batch in process.iter_lines(self._proc.stderr):
-                for raw in batch:
-                    line = raw.decode("utf-8", "replace")
-                    self._stderr.append(line)
-                    log.debug("%s stderr: %s", self.name, line)
-        except OSError, ValueError:
-            pass
-
     def _dispatch(self, ev: jsonrpc.Event) -> None:
         match ev:
             case jsonrpc.Response(id=rid, result=result):
-                fut = self._futures.pop(rid, None)
-                if fut is not None and not fut.done():
-                    fut.set_result(result)
+                self._pending.resolve(rid, result)
             case jsonrpc.ErrorResponse(id=rid, error=error):
-                fut = self._futures.pop(rid, None)
-                if fut is not None and not fut.done():
-                    fut.set_exception(error)
+                self._pending.reject(rid, error)
             case jsonrpc.Request():
                 task = asyncio.create_task(self._answer(ev))
                 self._incoming[ev.id] = task
@@ -359,7 +306,7 @@ class LanguageClient:
             self._conn.send_response(req.id, result)
         finally:
             self._incoming.pop(req.id, None)
-            self._flush()
+            self._io.flush()
 
     async def _handle_request(self, method: str, params: Any) -> Any:
         if method == "workspace/configuration":
