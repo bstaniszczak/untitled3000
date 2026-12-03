@@ -484,6 +484,43 @@ def rebase(session: Session, old_root: str | os.PathLike[str], new_root: Path) -
     return n
 
 
+def safe_tab_path(path: Path, root: Path) -> bool:
+    r"""A tab path a foreign session may open: inside ``root`` (lexically), no UNC / device
+    spelling (``\\server\share``, ``\\?\``, ``\\.\``: opening it would connect to a server
+    with the user's credentials or talk to a device), and on Windows every part below the
+    root a name Windows stores as a file (no ``CON``, ``NUL``, ``COM1``, ``a.py:stream`` …: an
+    asynchronous read of a device can hang a worker)."""
+    s = str(path)
+    if s.startswith(("\\\\", "//")) or not is_inside(path, root):
+        return False
+    rel = rel_under(s, str(root), windows=True if IS_WINDOWS else None)
+    return rel is not None and safe_parts(rel) is not None
+
+
+def restrict_paths(session: Session, root: Path) -> int:
+    """For a session that is not the user's own, trusted folder or not: tabs whose path is
+    not :func:`safe_tab_path` are dropped — one with unsaved text becomes an untitled
+    ``recovered-<id>`` tab (text is never dropped). Main window and floating windows; in
+    place; returns how many tabs were affected."""
+    from untitled3000.core import window_session
+
+    windows = window_session.parse_windows(session.misc)
+    n = 0
+    for group in [*session.groups, *(g for w in windows for g in w.groups)]:
+        kept: list[ViewState] = []
+        for v in group.tabs:
+            if v.path is not None and not safe_tab_path(v.path, root):
+                n += 1
+                if v.buffer_id is None:
+                    continue
+                window_session._as_recovered(v)  # pyright: ignore[reportPrivateUsage]
+            kept.append(v)
+        group.tabs = kept
+        group.active = min(group.active, max(len(kept) - 1, 0))
+    window_session.store_windows(session, windows)
+    return n
+
+
 #: ``misc`` keys a foreign session keeps in an untrusted folder: views only
 FOREIGN_MISC_KEEP = frozenset({"tab_layout", "windows", "active_window"})
 
@@ -510,21 +547,12 @@ def sanitize_foreign(session: Session, root: Path) -> list[str]:
     for k in dropped:
         del session.misc[k]
     windows = window_session.parse_windows(session.misc)
-    outside = 0
     for group in [*session.groups, *(g for w in windows for g in w.groups)]:
-        kept: list[ViewState] = []
         for v in group.tabs:
             v.plugin_state = {}
             v.preview = None
-            if v.path is not None and not is_inside(v.path, root):
-                outside += 1
-                if v.buffer_id is None:
-                    continue
-                window_session._as_recovered(v)  # pyright: ignore[reportPrivateUsage]
-            kept.append(v)
-        group.tabs = kept
-        group.active = min(group.active, max(len(kept) - 1, 0))
     window_session.store_windows(session, windows)
+    outside = restrict_paths(session, root)
     if outside:
         dropped.append(f"{outside} tab(s) outside the project")
     session.sidebar.expanded = [

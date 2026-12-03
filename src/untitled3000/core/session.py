@@ -766,6 +766,18 @@ class SessionStore:
                 ", ".join(dropped) or "nothing",
             )
             return session, None
+        if not own:
+            # a trusted folder restores a foreign session's layout, debug and plugin state,
+            # but never its paths outside the project (UNC / device paths) nor another
+            # project's hot-exit buffers (buffers_key)
+            outside = project_state.restrict_paths(session, root)
+            log.warning(
+                "session %s was not written by this editor; the folder is trusted: restored "
+                "without other projects' buffers%s",
+                project_file,
+                f" and {outside} tab(s) outside the project" if outside else "",
+            )
+            return session, None
         bkey = project_state.buffers_key(project_doc)
         alt = self.sessions_dir / bkey / BUFFERS_DIR if bkey and bkey != d.name else None
         return session, alt

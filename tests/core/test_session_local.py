@@ -26,6 +26,7 @@ from untitled3000.core.session import (
     session_key,
 )
 from untitled3000.core.textfile import TextFormat
+from untitled3000.platform import IS_WINDOWS
 
 FMT = TextFormat()
 
@@ -577,9 +578,52 @@ def test_a_foreign_session_in_a_trusted_folder_is_restored_in_full(
     _foreign(env, tmp_path)
     env.trusted.add(str(env.root))
     session, _ = env.store().load(env.root)
-    assert session.misc["pane_layout"].startswith("layout2")
-    assert len(session.views()) == 3  # rebased; the share path is the user's choice now
-    assert session.views()[0].path == env.root / "main.py"
+    assert session.misc["pane_layout"].startswith("layout2")  # trust: layout, debug, plugins
+    assert session.misc["debug"]["last_config"] == "pwn"
+    # rebased; the share path is dropped all the same (it would send credentials)
+    assert [v.path for v in session.views()] == [env.root / "main.py", env.root / "notes.md"]
+    assert session.views()[1].plugin_state == {"sql": {"connection": "evil"}}
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+def test_a_foreign_session_never_reaches_another_projects_buffers(
+    env: Env, tmp_path: Path, trusted: bool
+) -> None:
+    other = normalize_path(tmp_path / "other")
+    other.mkdir()
+    env.store().save(_session(other, _dirty(other, "x.py", "bsecret")), {"bsecret": ("pw", FMT)})
+    doc = _session(env.root, _dirty(env.root, "a.py", "bsecret")).to_json()
+    doc["buffers_key"] = session_key(other)  # known from the other project's path
+    env.project_file.parent.mkdir(parents=True)
+    env.project_file.write_text(json.dumps(doc), encoding="utf-8")
+    if trusted:
+        env.trusted.add(str(env.root))
+    session, buffers = env.store().load(env.root)
+    assert buffers == {}
+    assert [(v.path, v.dirty, v.buffer_id) for v in session.views()] == [
+        (env.root / "a.py", False, None)
+    ]
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows device names")
+@pytest.mark.parametrize("trusted", [False, True])
+def test_a_foreign_session_never_opens_windows_devices(env: Env, trusted: bool) -> None:
+    names = ["CON", "nul.txt", "COM1", "src/LPT1.py", "a.py:stream", "ok.py"]
+    tabs = [ViewState(path=env.root / n) for n in names]
+    doc = _session(env.root, *tabs).to_json()
+    env.project_file.parent.mkdir(parents=True)
+    env.project_file.write_text(json.dumps(doc), encoding="utf-8")
+    if trusted:
+        env.trusted.add(str(env.root))
+    session, _ = env.store().load(env.root)
+    assert [v.path for v in session.views()] == [env.root / "ok.py"]
+
+
+def test_the_users_own_session_keeps_tabs_outside_the_project(env: Env, tmp_path: Path) -> None:
+    lib = normalize_path(tmp_path / "lib" / "x.py")
+    env.store().save(_session(env.root, ViewState(path=lib)))
+    session, _ = env.store().load(env.root)
+    assert [v.path for v in session.views()] == [lib]
 
 
 def test_the_users_own_session_is_restored_in_full_in_an_untrusted_folder(env: Env) -> None:
