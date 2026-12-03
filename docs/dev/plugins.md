@@ -87,6 +87,7 @@ manifest still loads in an older editor.
 | `requires` | no | Python packages the plugin needs: PEP 508 requirements (`["requests>=2.31", "psycopg[binary]>=3.2"]`), each package once; no options (`-e`, `--index-url`). See [Python packages](#python-packages-requires-env) |
 | `env` | no | where `requires` come from: `"plugin"` (default) = a private environment the editor creates at install time; `"project"` = the project's own environment |
 | `web` | no | options of your [web views](#web-views-api-120) (API 1.2.0): `{"wasm": true}` lets your pages compile WebAssembly (adds `'wasm-unsafe-eval'` to their CSP; default `false`) |
+| `permissions` | no | `["settings.write_any"]` (API 1.6.0): what your plugin asks the user for beyond its own things — see [Permissions](#permissions-api-160). An unknown name, a non-string or a duplicate refuses the manifest |
 | `backends` | no | `{"<name>": {"module": "backend.server", "envs": ["plugin", "project"]}}` — modules that run as [plugin backends](plugin-backends.md) in their own Python process (API 1.2.0); `envs` default `["plugin"]`. Their package is skipped by the import check below |
 | `contributes.commands` | no | `[{id, title, description, kind, when}]` — `kind` = `window` (default) / `text` / `application`; no `title` = hidden from the palette |
 | `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
@@ -119,7 +120,7 @@ A command listed in the manifest must be **implemented** at activation (with
 `when` win. A command registered at activation but *not* in the manifest becomes a normal
 command of yours (visible only after activation).
 
-## The API (`untitled3000.api`, `VERSION = "1.5.0"`)
+## The API (`untitled3000.api`, `VERSION = "1.6.0"`)
 
 The module docstrings are the reference; the overview. **1.1.0** (editor 0.3.0) added save
 participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environment`
@@ -1601,6 +1602,88 @@ def save(entry: dict, scope: api.SettingScope) -> None:
   `source`: the highest layer that sets it (`"project"`, `"user"`, `"default"`) or None.
 - Instant (the loaded settings); after `set` the new value is there once its `Pending`
   is done. The values are copies. Per-syntax sections are not layers here.
+
+#### The settings schema (API 1.6.0)
+
+`ctx.settings.schema() -> Sequence[api.SettingInfo]` lists **every setting** — for a
+settings form, a search over settings, a "reset to default" button. No permission needed.
+
+```python
+for info in ctx.settings.schema():
+    # SettingInfo(key="editor.font_size", default=11, type="integer",
+    #             description="editor font size in points (…)", section="appearance",
+    #             scope="any", source="core", docs={})
+    ...
+```
+
+- Order: the editor's settings as in its default settings file, then the settings of the
+  enabled plugins (`contributes.settings`), by plugin name, each in manifest order.
+- `type`: the JSON type of the default — `"boolean"`, `"integer"`, `"number"`, `"string"`,
+  `"array"`, `"object"`, `"null"` (a `null` default takes any value). `scope`: `"machine"`
+  when a project's `project.json` sets it only in a trusted folder (also `lsp.servers`,
+  which holds commands), else `"any"`. `source`: `"core"` or the plugin's name. `section`:
+  the heading in the default settings file (`""` for plugin settings).
+- **One setting** = a value the default settings file writes on one line (a scalar, a
+  list, `{}`, an inline object) — the rows of the
+  [settings reference](../user/reference/settings.md) — except `lsp.servers` and
+  `terminal.profiles`: their keys are names the user chooses, so each is **one** entry of
+  type `object`, and `docs` holds the descriptions of its parts, keyed by the path below
+  it (`{"basedpyright.command": "server command line; …", "basedpyright.settings": "the
+  server's own settings, …"}`; a `.` inside a key is written `\.`, a `\` as `\\`).
+  Namespaces (`editor`, `files.watch`) are the prefixes of `key`, not entries.
+- Every call returns new copies; the editor's part is parsed once per process. Per-syntax
+  sections are not listed.
+
+#### Permissions (API 1.6.0)
+
+A plugin works with its own things; for more it asks the user in `plugin.json`:
+
+```json
+"permissions": ["settings.write_any"]
+```
+
+The only permission so far is **`settings.write_any`**: `ctx.settings.set`, `unset` and
+`inspect` then take any `key` of `schema()` — the editor's settings and other plugins' —
+not only `<your name>.…`:
+
+```python
+ctx.settings.set("editor.font_size", 14)                        # user settings
+ctx.settings.set("lsp.servers", servers, scope="project")       # a whole object
+ctx.settings.unset("editor.font_size")                          # back to the default
+```
+
+- **The user decides.** Installing your plugin shows the permission and what it allows and
+  installs only after the user agreed; an update that **adds** a permission asks the same
+  before it replaces the old version (also with `plugins.auto_update`). `plugins.json`
+  records the answer, and the editor grants a permission only when the installed
+  manifest asks for it **and** the user accepted it — editing `plugin.json` on disk gives
+  nothing. A plugin put into the plugins folder by hand gets it when the user adds
+  `"permissions": ["settings.write_any"]` to its entry in `plugins.json`. Built-in plugins
+  get what they ask for. The plugin list shows *may change any setting*.
+- **Checked at once** (nothing written): a key not in the schema — also a namespace
+  (`"editor"`), a key inside a setting (`"lsp.servers.ruff"`: write `"lsp.servers"`
+  whole) or `"syntax.…"` (per-syntax settings are not writable in 1.6) — raises
+  `ValueError`; a value of another JSON type than the default's `TypeError` (any number
+  for a number setting; the extra types the settings check accepts, e.g. `true` for
+  `claude.enabled`; `null` only for a `null` default — use `unset` to restore a default);
+  `scope="project"` in a folder that is **not trusted** with a `"machine"` setting
+  (`git.path`), or an object with such parts (`lsp.servers.<name>.command`), raises
+  `ValueError` naming them — the editor would ignore it there. `unset` works in any
+  folder. A dotless key stays short for one of yours, except a top-level editor setting
+  (`"theme"`) you do not declare yourself.
+- Your own settings keep the rules of [Writing your own settings](#writing-your-own-settings)
+  either way. Without the permission any other key raises `ValueError` naming the
+  permission; `inspect("editor.font_size")` is a cheap way to ask whether you have it.
+- Writes go through the same in-place writer as your own settings (comments and layout
+  kept, `settings_changed`, a `Pending`).
+
+**For plugin authors — why it is a permission.** A setting can choose a program the editor
+runs (`git.path`, `search.rg_path`, `lsp.servers.*.command`, terminal profiles), so a plugin
+that may write any setting can make the editor run anything. A plugin already runs Python
+inside the editor, so this is not more power than it has — but it is *visible*: the user
+sees it before installing and no update adds it silently. Ask for it only when your plugin
+is about editing settings; write machine-scoped settings only when the user asked for that
+very change, never on your own.
 
 #### The clipboard
 
