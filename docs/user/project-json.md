@@ -47,12 +47,32 @@ log then says so once). The first time you open a project with this version its 
 moved into the project by the first save.
 
 **Cloned repositories:** a session in a repository you cloned may have been written by
-someone else. In a folder that is not trusted, such a session restores **only views**: the
-tabs of files inside the project with their carets, folds and tab groups, floating editor
-windows and the tree's open folders. It does not restore the pane layout (your default is
-used, so no terminal starts), breakpoints, watches or the last debug configuration, plugins'
-pane and tab state, or tabs of files outside the project. Your own sessions are signed by
-your installation and restore in full, trusted or not.
+someone else. Your own sessions are signed by your installation and restore in full, trusted
+or not; a session your installation did not sign is *foreign*:
+
+- If the editor also has your own copy of the project's session (in its data folder), yours
+  is used and kept — a foreign file never replaces it, whatever it claims.
+- In a folder that is **not trusted**, a foreign session restores **only views**: the tabs of
+  files inside the project with their carets, folds and tab groups, floating editor windows
+  and the tree's open folders. It does not restore the pane layout (your default is used, so
+  no terminal starts), breakpoints, watches or the last debug configuration, plugins' pane
+  and tab state, preview-only tabs (they open as text), or tabs of files outside the project.
+- In a **trusted** folder it also restores the pane layout, debug state and plugins' state
+  (trusting a folder means trusting what is in it) — but still never tabs outside the
+  project, on network shares or naming devices, and never unsaved text of another project.
+- A session file the editor cannot read (damaged, far too large) is ignored and left where it
+  is; the next save replaces it.
+
+If `.untitled` or `.untitled/local` is a link or junction to another folder, the editor
+does not use it: the session and plugin storage stay in its data folder.
+
+**Plugin storage in trusted folders:** trusting a folder also means using the plugin state
+stored in it — a `.untitled/local/plugin-storage/` file that was force-added to git or came
+with a pull is read in place of the copy in the editor's data folder.
+
+**A session file someone force-added to git:** the folder's `.gitignore` cannot hide a file
+git already tracks, so git shows `.untitled/local/session.json` as modified after every save.
+Remove it from the repository (`git rm --cached .untitled/local/session.json`) to stop that.
 
 ## All keys
 

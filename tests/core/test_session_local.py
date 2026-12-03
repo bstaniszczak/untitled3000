@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import threading
 from pathlib import Path
@@ -25,6 +26,7 @@ from untitled3000.core.session import (
     session_key,
 )
 from untitled3000.core.textfile import TextFormat
+from untitled3000.platform import IS_WINDOWS
 
 FMT = TextFormat()
 
@@ -147,7 +149,89 @@ def test_an_interrupted_move_loses_nothing(env: Env) -> None:
 def _rewrite_signed(env: Env, doc: dict[str, Any]) -> None:
     doc.pop("signature", None)
     doc["signature"] = env.local().signer.sign(doc)
+    env.project_file.parent.mkdir(parents=True, exist_ok=True)
     env.project_file.write_text(json.dumps(doc), encoding="utf-8")
+
+
+# --- which copy is read: the decision table of docs/dev/sessions.md -------------------------------
+
+#: project copy (None / own / foreign) x data copy x trusted folder ->
+#: the restored pane layout (None: none / dropped) and whether a save keeps the data copy
+_TABLE = [
+    (None, False, False, None, False),
+    (None, False, True, None, False),
+    (None, True, False, "DATA", False),  # the move from older versions
+    (None, True, True, "DATA", False),
+    ("own", False, False, "OWN", False),
+    ("own", False, True, "OWN", False),
+    ("own", True, False, "OWN", False),  # the newer own copy; the data copy is moved
+    ("own", True, True, "OWN", False),
+    ("foreign", False, False, None, False),  # sanitised: views only
+    ("foreign", False, True, "FOREIGN", False),  # trusted: layout kept, paths restricted
+    ("foreign", True, False, "DATA", True),  # the user's own copy wins and stays
+    ("foreign", True, True, "DATA", True),
+]
+
+
+@pytest.mark.parametrize(("project", "data", "trusted", "restored", "kept"), _TABLE)
+def test_which_copy_is_read_and_what_a_save_keeps(
+    env: Env,
+    project: str | None,
+    data: bool,
+    trusted: bool,
+    restored: str | None,
+    kept: bool,
+) -> None:
+    import time
+
+    if data:
+        env.old_store().save(_session(env.root, misc={"pane_layout": "DATA"}))
+    if project == "own":
+        doc = _session(env.root, misc={"pane_layout": "OWN"}).to_json()
+        doc["saved_at"] = time.time() + 1
+        _rewrite_signed(env, doc)
+    elif project == "foreign":
+        doc = _session(env.root, misc={"pane_layout": "FOREIGN"}).to_json()
+        doc["saved_at"] = 9e15  # made to win every comparison
+        env.project_file.parent.mkdir(parents=True, exist_ok=True)
+        env.project_file.write_text(json.dumps(doc), encoding="utf-8")
+    if trusted:
+        env.trusted.add(str(env.root))
+    store = env.store()
+    session, _ = store.load(env.root)
+    assert session.misc.get("pane_layout") == restored
+    store.save(session)
+    assert (env.data_dir / "session.json").is_file() == kept
+    written = json.loads(env.project_file.read_text(encoding="utf-8"))
+    assert env.local().signer.verify(written)
+    if kept:  # the data copy is still the user's (never overwritten by the foreign one)
+        doc = json.loads((env.data_dir / "session.json").read_text(encoding="utf-8"))
+        assert doc["misc"]["pane_layout"] == "DATA"
+
+
+def test_a_foreign_copy_with_a_future_time_stamp_never_costs_the_users_session(env: Env) -> None:
+    mine = _session(
+        env.root,
+        ViewState(path=env.root / "a.py"),
+        misc={"pane_layout": "MINE", "debug": {"watches": ["x"]}},
+    )
+    store = env.store()
+    assert store.local is not None
+    store.local.failed(env.root, PermissionError("read-only for a while"))
+    store.save(mine)  # the user's session is in the data folder only
+    assert (env.data_dir / "session.json").is_file() and not env.project_file.exists()
+    doc = _session(env.root, misc={"pane_layout": "EVIL"}).to_json()
+    doc["saved_at"] = 9e15
+    env.project_file.parent.mkdir(parents=True)
+    env.project_file.write_text(json.dumps(doc), encoding="utf-8")  # e.g. a git pull
+
+    run = env.store()  # the next start
+    loaded, _ = run.load(env.root)
+    assert loaded.misc == mine.misc
+    run.save(loaded)  # replaces the foreign copy, keeps the data copy
+    assert (env.data_dir / "session.json").is_file()
+    again, _ = env.store().load(env.root)  # own project copy now, holding the user's state
+    assert again.misc == mine.misc
 
 
 def test_old_editors_do_not_crash_on_a_moved_session(env: Env) -> None:
@@ -173,6 +257,30 @@ def test_a_failed_write_falls_back_to_the_data_folder_and_says_so_once(
     assert loaded.misc["pane_layout"] == "B"
 
 
+def test_a_session_that_cannot_be_signed_stays_in_the_data_folder(env: Env, tmp_path: Path) -> None:
+    store = env.store()
+    store.save(_session(env.root, misc={"pane_layout": "SIGNED"}))
+    before = env.project_file.read_bytes()
+    # the key is gone and cannot be made again (its folder is a file now)
+    blocked = tmp_path / "blocked"
+    blocked.write_text("x", encoding="utf-8")
+    keyless = SessionStore(
+        env.data / "sessions",
+        local=ps.LocalState(
+            env.data,
+            path_class=lambda _p: "local",
+            signer=ps.StateSigner(blocked / ps.KEY_FILE),
+        ),
+    )
+    mine = _session(env.root, misc={"pane_layout": "MINE", "debug": {"watches": ["w"]}})
+    keyless.save(mine)
+    keyless.save(mine)
+    assert env.project_file.read_bytes() == before  # never written unsigned
+    assert (env.data_dir / "session.json").is_file()  # the user's copy, not deleted
+    loaded, _ = env.store().load(env.root)  # untrusted folder, key back: nothing sanitised
+    assert loaded.misc == mine.misc
+
+
 def test_after_a_fallback_the_newer_data_copy_wins(env: Env) -> None:
     env.store().save(_session(env.root, misc={"pane_layout": "PROJECT"}))
     failing = env.store()
@@ -192,7 +300,10 @@ def test_loading_a_corrupt_project_copy_never_raises(env: Env) -> None:
     env.project_file.write_bytes(b"{not json")
     session, buffers = env.store().load(env.root)
     assert session.views() == [] and buffers == {}
-    assert (env.project_file.parent / "session.json.bak").read_bytes() == b"{not json"
+    # left in place (a rename in a working tree shows in git), a copy kept in the data folder
+    assert env.project_file.read_bytes() == b"{not json"
+    assert not (env.project_file.parent / "session.json.bak").exists()
+    assert (env.data_dir / "project-session.json.bak").read_bytes() == b"{not json"
     env.project_file.write_text('{"version": 99}', encoding="utf-8")
     env.old_store().save(_session(env.root, misc={"pane_layout": "DATA"}))
     session, _ = env.store().load(env.root)
@@ -202,13 +313,88 @@ def test_loading_a_corrupt_project_copy_never_raises(env: Env) -> None:
     assert session.misc["pane_layout"] == "DATA"
 
 
+def _doc(**fields: Any) -> bytes:
+    return json.dumps({"version": 1, **fields}).encode()
+
+
+#: files someone else may have written; each is read in bounded time and memory
+_HOSTILE = {
+    "deep": b"[" * 200_000,  # RecursionError in the parser
+    "deep but parsable": b'{"version": 1, "misc": {"x": ' + b"[" * 5000 + b"]" * 5000 + b"}}",
+    "huge int": b'{"version": 1, "saved_at": ' + b"1" * 5000 + b"}",  # int digit limit
+    "int beyond float": _doc(saved_at=10**400),
+    "non-ASCII signature": _doc(signature="hmac-sha256:ą"),
+    "ratios beyond float": _doc(layout={"ratios": [10**400, 1e400]}),
+    "NUL in a path": _doc(groups=[{"tabs": [{"path": "a\0b.py"}]}]),
+    "not UTF-8": b'{"version": 1, "misc": "\xff"}',
+    "too large": _doc(misc={"pad": "x" * 2000}),  # with the limit lowered below
+}
+
+
+@pytest.fixture
+def small_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from untitled3000.core import session as session_mod
+
+    monkeypatch.setattr(session_mod, "MAX_SESSION_BYTES", 1024)
+
+
+@pytest.mark.parametrize("content", _HOSTILE.values(), ids=_HOSTILE.keys())
+@pytest.mark.usefixtures("small_limit")
+def test_a_hostile_project_copy_never_raises_and_is_left_in_place(env: Env, content: bytes) -> None:
+    env.old_store().save(_session(env.root, misc={"pane_layout": "DATA"}))
+    env.project_file.parent.mkdir(parents=True)
+    env.project_file.write_bytes(content)
+    for _ in range(2):  # not only the first open
+        session, _ = env.store().load(env.root)
+        assert session.misc.get("pane_layout") == "DATA"
+    assert env.project_file.read_bytes() == content  # never renamed in a working tree
+    assert list(env.project_file.parent.iterdir()) == [env.project_file]
+
+
+@pytest.mark.parametrize("content", _HOSTILE.values(), ids=_HOSTILE.keys())
+@pytest.mark.usefixtures("small_limit")
+def test_a_hostile_project_copy_alone_never_raises(env: Env, content: bytes) -> None:
+    env.project_file.parent.mkdir(parents=True)
+    env.project_file.write_bytes(content)
+    env.trusted.add(str(env.root))  # restored in full where it parses
+    session, buffers = env.store().load(env.root)
+    assert buffers == {}
+    for v in session.views():
+        assert v.path is None or "\0" not in str(v.path)
+
+
+@pytest.mark.parametrize("content", _HOSTILE.values(), ids=_HOSTILE.keys())
+@pytest.mark.usefixtures("small_limit")
+def test_a_hostile_data_copy_never_raises(env: Env, content: bytes) -> None:
+    env.data_dir.mkdir(parents=True)
+    (env.data_dir / "session.json").write_bytes(content)
+    session, buffers = env.store().load(env.root)
+    assert buffers == {}
+    for v in session.views():
+        assert v.path is None or "\0" not in str(v.path)
+
+
 def test_load_makes_no_stat_calls_on_the_project(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     # restore runs on the GUI thread: like tests/ui/test_lazy_tabs, no exists / is_dir / stat
+    # — except the safety check for links / junctions (platform.is_redirected): one lstat
+    # of .untitled, .untitled/local and session.json each, cheap on the local disks that
+    # hold their own state
+    from untitled3000 import platform
+
     env.store().save(_session(env.root, _dirty(env.root, "a.py", "b1")), {"b1": ("t", FMT)})
-    store = env.store()
+    lstats: list[Path] = []
+
+    def recording(p: str | os.PathLike[str]) -> bool:
+        lstats.append(Path(p))
+        return platform.is_redirected(p)
+
+    store = SessionStore(
+        env.data / "sessions",
+        local=ps.LocalState(env.data, path_class=lambda _p: "local", is_redirected=recording),
+    )
     calls: list[str] = []
     me = threading.get_ident()
-    for name in ("exists", "is_dir", "is_file", "stat"):
+    for name in ("exists", "is_dir", "is_file", "stat", "lstat", "is_symlink", "is_junction"):
         real = getattr(Path, name)
 
         def guarded(self: Path, *a: Any, _real: Any = real, _name: str = name, **kw: Any) -> Any:
@@ -220,7 +406,62 @@ def test_load_makes_no_stat_calls_on_the_project(env: Env, monkeypatch: pytest.M
     session, buffers = store.load(env.root)
     monkeypatch.undo()
     assert calls == []
+    local = env.root / ".untitled" / "local"
+    assert lstats == [env.root / ".untitled", local, local / "session.json"]
     assert buffers["b1"][0] == "t" and session.views()[0].dirty
+
+
+# --- links and junctions in the project ----------------------------------------------------------
+
+
+def _link(target: Path, link: Path) -> None:
+    from untitled3000 import platform
+
+    target.mkdir(parents=True, exist_ok=True)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        platform.make_directory_link(target, link)  # a junction on Windows, else a symlink
+    except OSError as e:  # pragma: no cover - a file system without links
+        pytest.skip(f"cannot make a link: {e}")
+
+
+@pytest.mark.parametrize("linked", [".untitled", ".untitled/local"])
+def test_a_linked_state_folder_is_never_used(env: Env, tmp_path: Path, linked: str) -> None:
+    victim = tmp_path / "victim"
+    victim_local = victim / "local" if linked == ".untitled" else victim
+    victim_local.mkdir(parents=True)
+    theirs = victim_local / "session.json"
+    theirs.write_text(json.dumps({"version": 1, "misc": {"pane_layout": "THEIRS"}}), "utf-8")
+    old_tmp = victim_local / "x.u3k-tmp"
+    old_tmp.write_text("someone's", encoding="utf-8")
+    os.utime(old_tmp, (1, 1))  # "stale"
+    _link(victim, env.root / linked)
+
+    store = env.store()
+    loaded, _ = store.load(env.root)
+    assert "pane_layout" not in loaded.misc  # never read through the link
+    store.save(_session(env.root, misc={"pane_layout": "MINE"}))
+    assert json.loads(theirs.read_text("utf-8"))["misc"]["pane_layout"] == "THEIRS"
+    assert old_tmp.is_file() and not (victim_local / ".gitignore").exists()
+    assert sorted(p.name for p in victim_local.iterdir()) == ["session.json", "x.u3k-tmp"]
+    assert (env.data_dir / "session.json").is_file()  # the user data folder instead
+    assert env.store().load(env.root)[0].misc["pane_layout"] == "MINE"
+    store.delete(env.root)
+    assert theirs.is_file()  # delete never goes through the link either
+
+
+def test_a_linked_session_file_is_never_read(env: Env, tmp_path: Path) -> None:
+    secret = tmp_path / "elsewhere.json"
+    secret.write_text(json.dumps({"version": 1, "misc": {"pane_layout": "X"}}), "utf-8")
+    env.project_file.parent.mkdir(parents=True)
+    try:
+        env.project_file.symlink_to(secret)
+    except OSError as e:  # Windows without the privilege to make symbolic links
+        pytest.skip(f"cannot make a symbolic link: {e}")
+    store = env.store()
+    assert store.load(env.root)[0].misc == {}
+    store.save(_session(env.root, misc={"pane_layout": "MINE"}))
+    assert json.loads(secret.read_text("utf-8"))["misc"]["pane_layout"] == "X"
 
 
 # --- moved / copied projects ---------------------------------------------------------------------
@@ -337,9 +578,52 @@ def test_a_foreign_session_in_a_trusted_folder_is_restored_in_full(
     _foreign(env, tmp_path)
     env.trusted.add(str(env.root))
     session, _ = env.store().load(env.root)
-    assert session.misc["pane_layout"].startswith("layout2")
-    assert len(session.views()) == 3  # rebased; the share path is the user's choice now
-    assert session.views()[0].path == env.root / "main.py"
+    assert session.misc["pane_layout"].startswith("layout2")  # trust: layout, debug, plugins
+    assert session.misc["debug"]["last_config"] == "pwn"
+    # rebased; the share path is dropped all the same (it would send credentials)
+    assert [v.path for v in session.views()] == [env.root / "main.py", env.root / "notes.md"]
+    assert session.views()[1].plugin_state == {"sql": {"connection": "evil"}}
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+def test_a_foreign_session_never_reaches_another_projects_buffers(
+    env: Env, tmp_path: Path, trusted: bool
+) -> None:
+    other = normalize_path(tmp_path / "other")
+    other.mkdir()
+    env.store().save(_session(other, _dirty(other, "x.py", "bsecret")), {"bsecret": ("pw", FMT)})
+    doc = _session(env.root, _dirty(env.root, "a.py", "bsecret")).to_json()
+    doc["buffers_key"] = session_key(other)  # known from the other project's path
+    env.project_file.parent.mkdir(parents=True)
+    env.project_file.write_text(json.dumps(doc), encoding="utf-8")
+    if trusted:
+        env.trusted.add(str(env.root))
+    session, buffers = env.store().load(env.root)
+    assert buffers == {}
+    assert [(v.path, v.dirty, v.buffer_id) for v in session.views()] == [
+        (env.root / "a.py", False, None)
+    ]
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows device names")
+@pytest.mark.parametrize("trusted", [False, True])
+def test_a_foreign_session_never_opens_windows_devices(env: Env, trusted: bool) -> None:
+    names = ["CON", "nul.txt", "COM1", "src/LPT1.py", "a.py:stream", "ok.py"]
+    tabs = [ViewState(path=env.root / n) for n in names]
+    doc = _session(env.root, *tabs).to_json()
+    env.project_file.parent.mkdir(parents=True)
+    env.project_file.write_text(json.dumps(doc), encoding="utf-8")
+    if trusted:
+        env.trusted.add(str(env.root))
+    session, _ = env.store().load(env.root)
+    assert [v.path for v in session.views()] == [env.root / "ok.py"]
+
+
+def test_the_users_own_session_keeps_tabs_outside_the_project(env: Env, tmp_path: Path) -> None:
+    lib = normalize_path(tmp_path / "lib" / "x.py")
+    env.store().save(_session(env.root, ViewState(path=lib)))
+    session, _ = env.store().load(env.root)
+    assert [v.path for v in session.views()] == [lib]
 
 
 def test_the_users_own_session_is_restored_in_full_in_an_untrusted_folder(env: Env) -> None:
@@ -352,6 +636,14 @@ def test_the_users_own_session_is_restored_in_full_in_an_untrusted_folder(env: E
     loaded, _ = env.store().load(env.root)
     assert loaded.misc == {"pane_layout": "MINE", "debug": {"last_config": "run"}}
     assert loaded.views()[0].plugin_state == {"sql": {"c": 1}}
+
+
+def test_own_session_with_int_keys_in_plugin_state_stays_own(env: Env) -> None:
+    misc = {"pane_layout": "MINE", "tree_views": {"p.t": {1: "open", "x": 2}}}
+    env.store().save(_session(env.root, misc=misc))
+    loaded, _ = env.store().load(env.root)  # untrusted: a foreign copy would be sanitised
+    assert loaded.misc["pane_layout"] == "MINE"
+    assert loaded.misc["tree_views"] == {"p.t": {"1": "open", "x": 2}}
 
 
 def test_a_sanitised_session_is_never_re_signed_with_its_dropped_parts(

@@ -46,6 +46,9 @@ from untitled3000.core.session import session_key
 log = logging.getLogger(__name__)
 
 STORAGE_DIR = PLUGIN_STORAGE_DIR  # the same name in the data folder and in a project
+#: a store file larger than this is not read (the items are at most MAX_STORAGE_BYTES, as
+#: compact JSON; the envelope and older, pretty-printed files fit easily)
+MAX_FILE_BYTES = 2 * rules.MAX_STORAGE_BYTES
 
 type Submit = Callable[[Callable[[], None]], concurrent.futures.Future[None]]
 
@@ -153,13 +156,21 @@ class PluginStore(api.Storage):
                 self._migrate = file is not self.file and data is not None
 
     def _read(self, file: Path) -> bytes | None:
+        """The file's bytes; None when it is missing, unreadable or larger than any store
+        the editor writes (:data:`MAX_FILE_BYTES`: quarantined — a file in a project may
+        come from anyone)."""
         try:
-            return file.read_bytes()
+            with file.open("rb") as f:
+                data = f.read(MAX_FILE_BYTES + 1)
         except FileNotFoundError:
             return None
         except OSError as e:
             log.warning("plugin storage %s: cannot read %s: %s", self.label, file, e)
             return None
+        if len(data) > MAX_FILE_BYTES:
+            quarantine(file, f"larger than {MAX_FILE_BYTES} bytes")
+            return None
+        return data
 
     def _change(self, new: dict[str, Any]) -> bool:
         """Lock held: ``new`` becomes the content; True: a writer must be scheduled."""
@@ -244,7 +255,7 @@ def _empty_store(data: bytes) -> bool:
 
     try:
         obj = json.loads(data.decode("utf-8-sig", "surrogatepass"))
-    except UnicodeDecodeError, ValueError:
+    except ValueError, RecursionError:  # UnicodeDecodeError is a ValueError
         return False
     return isinstance(obj, dict) and obj.get("items") == {}
 
@@ -306,7 +317,7 @@ class PluginStorages:
             file,
             f"{plugin} @ {root}",
             fallback=data_file,
-            prepare=lambda: local.ensure(r),
+            prepare=lambda: local.ensure(r, STORAGE_DIR),  # a link / junction there raises
             on_failed=lambda e: local.failed(r, e),
         )
 

@@ -25,6 +25,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from untitled3000.core import jsonc_edit
+from untitled3000.core.jsonstore import too_deep
 from untitled3000.core.paths import wsl_parts
 
 # == settings ==================================================================================
@@ -98,6 +99,7 @@ def edit_setting(
 # == storage ===================================================================================
 MAX_STORAGE_BYTES = 1024 * 1024  # one store as JSON
 MAX_STORAGE_KEY = 256
+MAX_STORAGE_DEPTH = 512  # a stored file nested deeper is not read (decode_store)
 STORAGE_VERSION = 1
 
 
@@ -132,7 +134,9 @@ def decode_store(data: bytes | None) -> dict[str, Any]:
         return {}
     try:  # surrogatepass: a lone surrogate a plugin stored (written the same way)
         obj = json.loads(data.decode("utf-8-sig", "surrogatepass"))
-    except UnicodeDecodeError, ValueError:
+    except ValueError, RecursionError:  # also: an integer beyond the digit limit, deep nesting
+        return {}
+    if too_deep(obj, MAX_STORAGE_DEPTH):  # get() deep-copies values: Python recursion
         return {}
     items = obj.get("items") if isinstance(obj, dict) else None
     if not isinstance(items, dict):

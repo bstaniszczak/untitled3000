@@ -155,9 +155,16 @@ def select_all_occurrences(ctx: TextContext, *, whole_word: bool | None = None) 
   `<project>/.untitled/local/session.json` — a self-ignoring folder (its `.gitignore` is
   `*`), signed with a per-installation key, hidden from tree / index / search / watchers
   (`core/project_state.py`, docs/dev/sessions.md). Shares, WSL, mapped network drives,
-  drive roots / home and folders that cannot be written keep it in the user data folder;
-  when both copies exist the newer wins; a foreign (unsigned) copy in an untrusted folder
-  restores views only. The rest stays in `<user data>/sessions/<slug>-<hash(normalised path)>/`:
+  drive roots / home, folders that cannot be written, a `.untitled` / `.untitled/local`
+  that is a link or junction, and documents that cannot be signed keep it in the user data
+  folder. The signature is checked **before** anything in a project copy is believed: a
+  foreign (unverified) copy never beats the user's data copy (which is then kept); of two own
+  copies the newer wins (a time stamp from the future counts as the oldest). A foreign copy
+  restores views only in an untrusted folder; in a trusted one also layout / debug / plugin
+  state, but never tabs outside the project, UNC / device paths or `buffers_key`. Loading
+  never raises (size / nesting caps; a bad project copy is ignored, not renamed). Full
+  decision table: docs/dev/sessions.md. The rest stays in
+  `<user data>/sessions/<slug>-<hash(normalised path)>/`:
   - `session.json` (no-project window, fallback): layout (groups/splits), tabs (path or
     untitled id), per-view caret & selections, first visible line, folds, sidebar state,
     active panel.
@@ -168,7 +175,8 @@ def select_all_occurrences(ctx: TextContext, *, whole_word: bool | None = None) 
   - Written atomically (temp file + `os.replace`), periodically on idle (dirty buffers) and on
     project switch / close. Buffers are never in the project (they may hold sensitive text);
     nothing of the session is ever committed. Plugins' per-project storage follows the
-    session into `.untitled/local/plugin-storage/` in trusted folders only.
+    session into `.untitled/local/plugin-storage/` in trusted folders only (trusting a
+    folder also means using a storage file found there, e.g. one force-added to git).
 - **Global session**: open projects, last active project, window geometry.
 - **Project switch** (target < 200 ms warm; measured ~80 ms, independent of the tab count):
   every workspace owns its **own `EditorTabs`** (tabs, tab groups/splits, editors). Switching

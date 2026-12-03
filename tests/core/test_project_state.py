@@ -120,6 +120,7 @@ def test_signed_documents_verify_and_tampering_is_seen(tmp_path: Path) -> None:
     assert not signer.verify({**signed, "misc": {"x": [1, 2.5, "a"]}})
     assert not signer.verify({**signed, ps.SIGNATURE_KEY: "hmac-sha256:00"})
     assert not signer.verify({**signed, ps.SIGNATURE_KEY: 5})
+    assert not signer.verify({**signed, ps.SIGNATURE_KEY: "hmac-sha256:ą\ud800"})  # total
     other = ps.StateSigner(tmp_path / "other" / ps.KEY_FILE)  # another installation
     assert not other.verify(signed)
     assert not (tmp_path / "other" / ps.KEY_FILE).exists()  # verifying never makes a key
@@ -135,6 +136,16 @@ def test_signature_survives_a_json_round_trip(tmp_path: Path) -> None:
     assert signer.verify(again)
 
 
+def test_non_string_keys_verify_after_the_round_trip(tmp_path: Path) -> None:
+    import json
+
+    signer = ps.StateSigner(tmp_path / ps.KEY_FILE)
+    # plugin-supplied state (web panes, tree views) may use int keys, mixed with str ones
+    doc: dict[str, Any] = {"misc": {"web_panes": {1: "x", "a": {2: [3], "b": (4, 5)}}}}
+    doc[ps.SIGNATURE_KEY] = signer.sign(doc)
+    assert signer.verify(json.loads(json.dumps(doc, indent=2, ensure_ascii=False)))
+
+
 def test_an_existing_key_is_used_and_a_broken_one_signs_nothing(tmp_path: Path) -> None:
     key = tmp_path / ps.KEY_FILE
     key.write_text("ab" * 32 + "\n", encoding="ascii")
@@ -144,10 +155,26 @@ def test_an_existing_key_is_used_and_a_broken_one_signs_nothing(tmp_path: Path) 
     assert key.read_text(encoding="ascii").strip() == "ab" * 32  # not replaced
     bad = tmp_path / "bad.key"
     bad.write_text("not a key", encoding="ascii")
-    assert ps.StateSigner(bad).sign(doc) is None  # an existing file is never overwritten
+    # young: maybe another process's create in progress — nothing signed, file left alone
+    assert ps.StateSigner(bad).sign(doc) is None
+    assert bad.read_text(encoding="ascii") == "not a key"
     blocked = tmp_path / "file"
     blocked.write_text("x", encoding="ascii")
     assert ps.StateSigner(blocked / ps.KEY_FILE).sign(doc) is None  # cannot create: unsigned
+
+
+@pytest.mark.parametrize("content", ["", "ab" * 10, "not a key at all"])
+def test_an_invalid_old_key_file_heals_atomically(tmp_path: Path, content: str) -> None:
+    key = tmp_path / ps.KEY_FILE
+    key.write_text(content, encoding="ascii")  # e.g. a crash between create and write
+    os.utime(key, (1, 1))
+    signer = ps.StateSigner(key)
+    doc = {"v": 1}
+    sig = signer.sign(doc)
+    assert sig is not None and sig.startswith("hmac-sha256:")
+    assert len(key.read_text(encoding="ascii").strip()) == 64
+    assert ps.StateSigner(key).verify({**doc, ps.SIGNATURE_KEY: sig})  # the key on disk
+    assert [p.name for p in tmp_path.iterdir()] == [ps.KEY_FILE]  # no temp file left
 
 
 # --- LocalState ---------------------------------------------------------------------------------
@@ -187,14 +214,32 @@ def test_a_failing_trust_check_counts_as_untrusted(tmp_path: Path) -> None:
 
 def test_choose_the_newer_copy_the_projects_on_a_tie() -> None:
     p, d = {"saved_at": 10.0}, {"saved_at": 5}
-    assert ps.choose(None, None) is None
-    assert ps.choose(p, None) == "project"
-    assert ps.choose(None, d) == "data"
-    assert ps.choose(p, d) == "project"
-    assert ps.choose({"saved_at": 1}, d) == "data"  # a fallback write / an older editor
-    assert ps.choose({"saved_at": 5}, d) == "project"
-    assert ps.choose({}, {}) == "project"
-    assert ps.choose({"saved_at": "x"}, {"saved_at": True}) == "project"
+    assert ps.choose(None, None, own=True) is None
+    assert ps.choose(p, None, own=True) == "project"
+    assert ps.choose(None, d, own=True) == "data"
+    assert ps.choose(p, d, own=True) == "project"
+    assert ps.choose({"saved_at": 1}, d, own=True) == "data"  # a fallback write / older editor
+    assert ps.choose({"saved_at": 5}, d, own=True) == "project"
+    assert ps.choose({}, {}, own=True) == "project"
+    assert ps.choose({"saved_at": "x"}, {"saved_at": True}, own=True) == "project"
+
+
+def test_a_foreign_project_copy_never_beats_the_data_copy() -> None:
+    d = {"saved_at": 5}
+    for p in ({"saved_at": 9e15}, {"saved_at": 10.0}, {}):
+        assert ps.choose(p, d, own=False) == "data"
+    assert ps.choose({"saved_at": 9e15}, None, own=False) == "project"  # nothing else
+
+
+def test_saved_at_is_total_and_never_in_the_future() -> None:
+    now = 1_800_000_000.0
+    assert ps.saved_at({"saved_at": now - 5}, now=now) == now - 5
+    assert ps.saved_at({"saved_at": now + 60}, now=now) == now + 60  # a small skew is fine
+    for bad in (9e15, 10**400, float("inf"), float("nan"), -1, True, "1", None, [1]):
+        assert ps.saved_at({"saved_at": bad}, now=now) == 0.0
+    assert ps.saved_at(None) == 0.0
+    # an own copy with a time stamp from the future counts as the oldest
+    assert ps.choose({"saved_at": 9e15}, {"saved_at": 5}, own=True) == "data"
 
 
 def test_buffers_key_is_a_folder_name_never_a_path() -> None:
@@ -228,6 +273,17 @@ def test_rebase_moves_tab_paths_below_the_old_root(tmp_path: Path) -> None:
     [w] = floating_windows(s)
     assert [v.path for v in w.views()] == [new / "b.py"]
     assert ps.rebase(s, str(new), new) == 0
+
+
+def test_rebase_a_session_saved_on_another_system(tmp_path: Path) -> None:
+    # saved on Linux / macOS, opened here (on Windows Path("/x/a.py") is "\x\a.py")
+    new = normalize_path(tmp_path / "new")
+    s = _session(new, [ViewState(path=Path("/somewhere/else/src/a.py"))])
+    assert ps.rebase(s, "/somewhere/else", new) == 1
+    assert s.groups[0].tabs[0].path == new / "src" / "a.py"
+    w = _session(new, [ViewState(path=Path("C:\\old\\proj\\b.py"))])  # saved on Windows
+    assert ps.rebase(w, "C:\\old\\proj", new) == 1
+    assert w.groups[0].tabs[0].path == new / "b.py"
 
 
 def _window(*tabs: ViewState) -> FloatingWindowState:
@@ -276,6 +332,18 @@ def test_sanitize_foreign_keeps_views_only(tmp_path: Path) -> None:
     assert tabs[2].buffer_id == "b2"
     expected = ["src", "a/b"] if IS_WINDOWS else ["src", "C:/x", "a/b"]
     assert s.sidebar.expanded == expected
+
+
+def test_sanitize_foreign_drops_preview_only_and_fake_titles(tmp_path: Path) -> None:
+    root = normalize_path(tmp_path / "repo")
+    tab = ViewState(path=root / "secret.py", display_name="readme.md", preview_only="p.sqlite")
+    s = _session(root, [tab])
+    set_windows(s, [_window(ViewState(path=root / "f.db", preview_only="p.sqlite"))])
+    ps.sanitize_foreign(s, root)
+    [v] = s.groups[0].tabs
+    assert v.preview_only is None and v.display_name == "secret.py"
+    [w] = floating_windows(s)
+    assert [x.preview_only for x in w.views()] == [None]
 
 
 def test_sanitize_foreign_keeps_floating_windows_inside_the_project(tmp_path: Path) -> None:

@@ -8,8 +8,10 @@
   up. App state is private (new files ``0o600``); ``user_file=True`` is for files the user
   owns (``settings.jsonc`` kept in a dotfiles repo): a symlink stays a link to the written
   file and the file keeps its permission bits.
-* :func:`load_json` never raises for unreadable/corrupt files: a corrupt file is moved aside to
-  ``<name>.bak`` (so the next save does not destroy the evidence) and ``None`` is returned.
+* :func:`load_json` never raises for unreadable/corrupt files (whatever they contain): a
+  corrupt file is moved aside to ``<name>.bak`` (so the next save does not destroy the
+  evidence) and ``None`` is returned. Callers reading files someone else may have written
+  cap the size and the nesting (``max_bytes`` / ``max_depth``).
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +37,7 @@ __all__ = [
     "load_json",
     "quarantine",
     "remove_stale_temp_files",
+    "too_deep",
 ]
 
 
@@ -68,20 +72,57 @@ def atomic_write_json(path: Path, value: Any, *, fsync: bool = True) -> None:
     atomic_write_text(path, text, fsync=fsync)
 
 
-def load_json(path: Path) -> Any | None:
-    """Parsed JSON, or ``None`` if the file is missing, unreadable or corrupt (moved to .bak)."""
+def load_json(
+    path: Path,
+    *,
+    max_bytes: int | None = None,
+    max_depth: int | None = None,
+    on_bad: Callable[[Path, str], object] | None = None,
+) -> Any | None:
+    """Parsed JSON, or ``None`` if the file is missing, unreadable or bad. Never raises for
+    any file content: invalid UTF-8 / JSON, an integer literal beyond Python's digit limit,
+    nesting too deep for the parser, more than ``max_bytes`` (only that much is read) or
+    nesting deeper than ``max_depth`` all count as bad. A bad file goes to ``on_bad(path,
+    reason)`` — default :func:`quarantine` (moved to ``.bak``)."""
     try:
-        data = path.read_bytes()
+        with path.open("rb") as f:
+            data = f.read() if max_bytes is None else f.read(max_bytes + 1)
     except FileNotFoundError:
         return None
     except OSError as e:
         log.warning("cannot read %s: %s", path, e)
         return None
-    try:
-        return json.loads(data.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
-        quarantine(path, f"corrupt JSON ({e})")
+    bad = on_bad if on_bad is not None else quarantine
+    if max_bytes is not None and len(data) > max_bytes:
+        bad(path, f"larger than {max_bytes} bytes")
         return None
+    try:
+        value = json.loads(data.decode("utf-8-sig"))
+    except (ValueError, RecursionError) as e:  # UnicodeDecodeError, JSONDecodeError: ValueError
+        bad(path, f"corrupt JSON ({type(e).__name__}: {str(e)[:200]})")
+        return None
+    if max_depth is not None and too_deep(value, max_depth):
+        bad(path, f"nested deeper than {max_depth} levels")
+        return None
+    return value
+
+
+def too_deep(value: Any, limit: int) -> bool:
+    """``value`` (parsed JSON) nests lists / objects more than ``limit`` levels deep.
+    Iterative: any depth is fine for the check itself."""
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    while stack:
+        v, depth = stack.pop()
+        if isinstance(v, dict):
+            children: Any = v.values()  # pyright: ignore[reportUnknownMemberType]
+        elif isinstance(v, list):
+            children = v
+        else:
+            continue
+        if depth > limit:
+            return True
+        stack.extend((c, depth + 1) for c in children)  # pyright: ignore[reportUnknownVariableType]
+    return False
 
 
 def quarantine(path: Path, reason: str) -> Path | None:
