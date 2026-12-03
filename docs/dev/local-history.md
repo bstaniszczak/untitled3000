@@ -146,3 +146,32 @@ after inserting the row). A crash can therefore only leave *orphan blobs* (and s
 * Agent review: take `snapshot(path, bytes_before, "agent", checkpoint_id=cp)` for every file
   an action is about to change, then `entries_for_checkpoint(cp)` lists the "before" versions;
   `latest(path, before=...)` finds the version a given time / snapshot replaced.
+
+## The editor side (recorder, hooks, diff source)
+
+* `Application.history_recorder` (lazy; `LocalHistory.from_settings` with the open project
+  roots — shown and parked — shut down after the runtime) is a
+  `services/local_history/recorder.py:HistoryRecorder`. `record(path, data, reason, *,
+  checkpoint_id=None, encoding_info=None)` is the generic fire-and-forget call (agent
+  review uses it); it never raises and returns at once, work runs on the runtime / the
+  store's writer thread. Pure decisions and row texts: `core/history_ui.py`.
+* Hook points: `ui/documents.py:_write_view` — the async write runs
+  `_write_recorded` in its worker thread: `prior_disk` (blocking: only when the store has
+  nothing of the file; one stat + one lookup + one read, bounded by `max_file_kb`), the
+  write, then `record_saved` (bytes, or text encoded with the buffer's format). A sync
+  save (closing) skips the prior read. `reload_view.done` → `_record_reload`: the dirty
+  buffer text (`reload`), then the disk content read again (`reload`).
+  `ui/git/bridge.py:discard` / `apply_selection` and `WorkingChanges` / `Untracked`
+  discard (`GitSource.before_discard`, set by `DiffTab`) → `snapshot_before_revert`
+  (`revert`). Branch switches are not hooked.
+* Diff source: `ui/diffview/history.py:HistoryVersion` (kind `history`, computed document,
+  no caps). The UI keeps `buffer_text` current through `buffer_provider` /
+  `sync_buffer()` (GUI thread) — `DiffTab.file_saved` and `ui/history/actions.open_diff`
+  call it before a refresh; unsaved edits show up on the next save or re-open. Context key
+  `history_diff` = `diffview.is_history(frame)`.
+* **Hunk restore is not built.** It needs (a) `DiffController.stage` to hand the source
+  the document's hunk row ranges (today `apply` gets git hunk indexes + an `FileDiff`),
+  and (b) `apply` running on the GUI thread (it runs on the runtime; the buffer is a
+  widget) — i.e. a host op for "apply text to buffer" next to `run(write=True)`.
+* UI: `ui/history/actions.py` (panel, diff, restore, deleted), commands in
+  `ui/commands/history_cmds.py`.

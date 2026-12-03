@@ -8,6 +8,17 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Local history.** The editor keeps versions of your files in its data folder: on every
+  save (the first save of a file also keeps the content it replaced), before a reload after
+  an outside change (your unsaved text, then the new disk content) and before a Git
+  discard. New commands `history.show_file` (*Local History: Show File History*, also in the
+  tab menu and the file tree's menu), `history.restore_version` (context key `history_diff`:
+  true while a history diff tab is active) and `history.restore_deleted` (*Restore Deleted
+  File…*). A version opens in the diff tab as "history version ↔ current text"; restoring
+  replaces the buffer text in one undo step. Settings `history.enabled`, `history.max_days`,
+  `history.max_total_mb`, `history.max_file_kb`, `history.exclude`.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added

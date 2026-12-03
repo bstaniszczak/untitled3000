@@ -298,6 +298,14 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `help.tutorial` | Help: Tutorial |  |  | window | Show the tutorial — a tour of the editor's main features on a small Django project — in the documentation tab (the first page of the user guide). |
 | `help.whats_new` | Help: What's New |  |  | window | Show the changelog (CHANGELOG.md, shipped with the editor) in the documentation tab: what changed in each version, newest first. |
 
+## `history.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `history.restore_deleted` | Local History: Restore Deleted File… |  |  | window | List the files of the project that have local history but are gone from disk (with when they were last seen); the one you choose opens as an unsaved tab bound to its old path — Save writes it back. |
+| `history.restore_version` | Local History: Restore This Version |  |  | window | Replace the text of the file's tab with the version shown in the active local history diff — one undo step; nothing is written to disk until you save. The file is opened first when it is not open. |
+| `history.show_file` | Local History: Show File History |  | `path`: str | None = `None` | window | List the saved versions of the file (the active tab's, the tab or tree item the menu was opened on; `path`), newest first, with when, why and how big. Enter compares the version with the file's current text in a diff tab; Ctrl+Enter restores it into the tab. Versions are kept on every save, before a reload after an outside change and before a Git discard (settings `history.*`). |
+
 ## `line_tools.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |

@@ -82,40 +82,40 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 
 | Key | Default | Description |
 |---|---|---|
-| `history.enabled` | `true` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* keep versions of files (on save, before a reload or a revert) so they can be compared and restored; false = keep nothing new |
-| `history.max_days` | `30` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* delete versions older than this many days (the newest version of every file is always kept); 0 = no age limit |
-| `history.max_total_mb` | `500` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* disk space the history may use (compressed); above it the oldest versions are deleted first, the newest version of every file is always kept |
-| `history.max_file_kb` | `2048` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* files bigger than this many kB are not kept |
-| `history.exclude` | `[".git/", "node_modules/", ".venv/", "venv/", "__pycache__/", ".mypy_cache/", ".ruff_cache/", ".pytest_cache/", ".tox/", "*.pyc"]` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* files that get no history: .gitignore-style patterns, relative to the project folder ("build/" = any folder of that name, "*.log" = any file of that kind); binary files (a NUL byte at the start) are never kept |
+| `history.enabled` | `true` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* keep versions of files (on save, before a reload or a revert) so they can be compared and restored; false = keep nothing new |
+| `history.max_days` | `30` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* delete versions older than this many days (the newest version of every file is always kept); 0 = no age limit |
+| `history.max_total_mb` | `500` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* disk space the history may use (compressed); above it the oldest versions are deleted first, the newest version of every file is always kept |
+| `history.max_file_kb` | `2048` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* files bigger than this many kB are not kept |
+| `history.exclude` | `[".git/", "node_modules/", ".venv/", "venv/", "__pycache__/", ".mypy_cache/", ".ruff_cache/", ".pytest_cache/", ".tox/", "*.pyc"]` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* files that get no history: .gitignore-style patterns, relative to the project folder ("build/" = any folder of that name, "*.log" = any file of that kind); binary files (a NUL byte at the start) are never kept |
 
 ## `import`
 
 | Key | Default | Description |
 |---|---|---|
-| `import.source_data_dir` | `""` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* Sublime Text data folder to import from (the one with Packages\User); empty = the standard place (%APPDATA%\Sublime Text, ~/.config/sublime-text …). Used by the "Preferences: Import … from Sublime Text" commands |
-| `import.source_install_dir` | `""` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* Sublime Text program folder (its Packages folder holds the bundled colour schemes); empty = the standard place (C:\Program Files\Sublime Text, /opt/sublime_text …) |
+| `import.source_data_dir` | `""` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* Sublime Text data folder to import from (the one with Packages\User); empty = the standard place (%APPDATA%\Sublime Text, ~/.config/sublime-text …). Used by the "Preferences: Import … from Sublime Text" commands |
+| `import.source_install_dir` | `""` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* Sublime Text program folder (its Packages folder holds the bundled colour schemes); empty = the standard place (C:\Program Files\Sublime Text, /opt/sublime_text …) |
 
 ## `ui`
 
 | Key | Default | Description |
 |---|---|---|
-| `ui.dark_mode` | `"auto"` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* dark or light native controls (scroll bars, buttons, fields, menus, dialogs) on Windows, macOS and Linux (a GTK theme with a dark variant, e.g. Adwaita / Yaru): "auto" (follow the editor theme) \| "on" \| "off"; a change applies at once to the open windows |
+| `ui.dark_mode` | `"auto"` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* dark or light native controls (scroll bars, buttons, fields, menus, dialogs) on Windows, macOS and Linux (a GTK theme with a dark variant, e.g. Adwaita / Yaru): "auto" (follow the editor theme) \| "on" \| "off"; a change applies at once to the open windows |
 
 ## `markdown`
 
 | Key | Default | Description |
 |---|---|---|
-| `markdown.preview.layout` | `"tabs"` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* how a Markdown tab shows its preview: "tabs" = Edit / Preview tabs at the bottom of the tab, "side_by_side" = editor left, preview right (switch per tab: Markdown: Toggle Side-by-Side Preview) |
-| `markdown.preview.scroll_sync` | `true` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* the Markdown preview and the editor scroll together |
-| `markdown.preview.debounce_ms` | `150` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* re-render the preview this long after the last edit |
-| `markdown.preview.linkify` | `true` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* turn bare URLs (https://…) into links |
-| `markdown.preview.breaks` | `false` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* a single line break in the text becomes a line break in the preview (GitHub comments style) |
-| `markdown.preview.typographer` | `false` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* smart quotes and dashes (“…”, –, —) |
-| `markdown.preview.front_matter` | `"table"` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* YAML front matter at the top: "table" shows it as a small table, "hide" hides it |
-| `markdown.preview.task_toggle` | `false` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* clicking a task-list checkbox in the preview ticks it in the text |
-| `markdown.preview.font_face` | `""` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* preview text font; empty = the default sans-serif font |
-| `markdown.preview.font_size` | `11` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* preview text size in points |
-| `markdown.preview.dev_tools` | `false` | *local history: versions of files kept in the editor's data folder (the store; nothing uses it yet).* allow opening the browser developer tools in the preview (F12 / right click → Inspect); for debugging |
+| `markdown.preview.layout` | `"tabs"` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* how a Markdown tab shows its preview: "tabs" = Edit / Preview tabs at the bottom of the tab, "side_by_side" = editor left, preview right (switch per tab: Markdown: Toggle Side-by-Side Preview) |
+| `markdown.preview.scroll_sync` | `true` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* the Markdown preview and the editor scroll together |
+| `markdown.preview.debounce_ms` | `150` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* re-render the preview this long after the last edit |
+| `markdown.preview.linkify` | `true` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* turn bare URLs (https://…) into links |
+| `markdown.preview.breaks` | `false` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* a single line break in the text becomes a line break in the preview (GitHub comments style) |
+| `markdown.preview.typographer` | `false` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* smart quotes and dashes (“…”, –, —) |
+| `markdown.preview.front_matter` | `"table"` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* YAML front matter at the top: "table" shows it as a small table, "hide" hides it |
+| `markdown.preview.task_toggle` | `false` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* clicking a task-list checkbox in the preview ticks it in the text |
+| `markdown.preview.font_face` | `""` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* preview text font; empty = the default sans-serif font |
+| `markdown.preview.font_size` | `11` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* preview text size in points |
+| `markdown.preview.dev_tools` | `false` | *local history: versions of files kept in the editor's data folder (Local History: Show File History).* allow opening the browser developer tools in the preview (F12 / right click → Inspect); for debugging |
 
 ## `lsp`
 
