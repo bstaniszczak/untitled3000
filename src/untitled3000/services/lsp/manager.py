@@ -41,7 +41,7 @@ import functools
 import logging
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -52,7 +52,7 @@ from untitled3000.core.paths import normalize_path
 from untitled3000.services.lsp import capabilities as caps_mod
 from untitled3000.services.lsp import convert
 from untitled3000.services.lsp import types as T
-from untitled3000.services.lsp.client import LanguageClient, ServerNotRunning
+from untitled3000.services.lsp.client import LanguageClient
 from untitled3000.services.lsp.convert import PositionMapper
 from untitled3000.services.lsp.documents import DocumentMirror
 from untitled3000.services.lsp.events import (
@@ -71,6 +71,7 @@ from untitled3000.services.lsp.events import (
 )
 from untitled3000.services.lsp.mapping import Positions
 from untitled3000.services.lsp.mapping import file_lines as _file_lines  # noqa: F401
+from untitled3000.services.lsp.routing import first, gather
 from untitled3000.services.lsp.servers import (
     SWITCH_SOURCE_HEADER,
     ServerSpec,
@@ -90,7 +91,6 @@ MAX_CRASHES = 3  # within CRASH_WINDOW seconds, then the server stays down
 CRASH_WINDOW = 60.0
 RESTART_BACKOFF = 0.5  # seconds, doubled per recent crash
 ORIGINS_LIMIT = 5000
-_SOFT_ERRORS = (T.LSPErrorCodes.RequestCancelled, T.LSPErrorCodes.ContentModified)
 
 type Sink = Callable[[LspEvent], None]
 type Triggers = tuple[frozenset[str], frozenset[str]]  # (completion, signature help)
@@ -1019,62 +1019,6 @@ class LspManager:
         for d in [doc] if doc is not None else list(self._docs.values()):
             self._flush(d)
 
-    async def _first[R, D](
-        self,
-        servers: list[tuple[Server, LanguageClient]],
-        ask: Callable[[Server, LanguageClient], Awaitable[R | None]],
-        is_empty: Callable[[R], bool],
-        default: D,
-    ) -> R | D:
-        """Ask all ``servers`` at once; first non-empty answer in configured order wins."""
-        if not servers:
-            return default
-        tasks = [asyncio.ensure_future(ask(s, c)) for s, c in servers]
-        fallback: R | None = None
-        errors: list[BaseException] = []
-        try:
-            for (srv, _c), task in zip(servers, tasks, strict=True):
-                try:
-                    result = await task
-                except (ResponseError, ServerNotRunning, TimeoutError) as e:
-                    if not (isinstance(e, ResponseError) and e.code in _SOFT_ERRORS):
-                        log.info("LSP %s: request failed: %r", srv.name, e)
-                        errors.append(e)
-                    continue
-                if result is None:
-                    continue
-                if not is_empty(result):
-                    return result
-                if fallback is None:
-                    fallback = result
-            if fallback is not None:
-                return fallback
-            if errors and len(errors) == len(tasks):
-                raise errors[0]
-            return default
-        finally:
-            for t in tasks:
-                if not t.done():
-                    t.cancel()
-
-    async def _gather[R](
-        self,
-        servers: list[tuple[Server, LanguageClient]],
-        ask: Callable[[Server, LanguageClient], Awaitable[list[R]]],
-    ) -> list[R]:
-        """Ask all ``servers`` at once and concatenate their answers in configured order."""
-        results = await asyncio.gather(*(ask(s, c) for s, c in servers), return_exceptions=True)
-        out: list[R] = []
-        for (srv, _c), res in zip(servers, results, strict=True):
-            if isinstance(res, BaseException):
-                if isinstance(res, asyncio.CancelledError):
-                    raise res
-                if not (isinstance(res, ResponseError) and res.code in _SOFT_ERRORS):
-                    log.info("LSP %s: request failed: %r", srv.name, res)
-                continue
-            out.extend(res)
-        return out
-
     def _remember(self, converted: Any, origin: Origin) -> None:
         self._origins[id(converted)] = (converted, origin)
         while len(self._origins) > ORIGINS_LIMIT:
@@ -1107,7 +1051,7 @@ class LspManager:
             return out
 
         servers = await self._capable(uri, "completion")
-        return await self._first(servers, ask, lambda r: not r["items"], None)
+        return await first(servers, ask, lambda r: not r["items"], None)
 
     async def _completion_resolve(self, item: T.CompletionItem) -> T.CompletionItem:
         origin = self._origin(item)
@@ -1137,7 +1081,7 @@ class LspManager:
             return await self._pos.to_utf8(c, lambda m: convert.hover(m, uri, h))
 
         servers = await self._capable(uri, "hover")
-        return await self._first(servers, ask, _hover_empty, None)
+        return await first(servers, ask, _hover_empty, None)
 
     async def _signature_help(
         self, uri: str, pos: T.Position, context: T.SignatureHelpContext | None
@@ -1153,7 +1097,7 @@ class LspManager:
             return convert.signature_help(self._label_mapper(c, to_utf8=True), sh)
 
         servers = await self._capable(uri, "signature_help")
-        return await self._first(servers, ask, lambda r: not r.get("signatures"), None)
+        return await first(servers, ask, lambda r: not r.get("signatures"), None)
 
     @staticmethod
     def _label_mapper(c: LanguageClient, *, to_utf8: bool) -> PositionMapper:
@@ -1173,7 +1117,7 @@ class LspManager:
             return await self._pos.to_utf8(c, lambda m: convert.locations(m, raw))
 
         servers = await self._capable(uri, feature)
-        return await self._first(servers, ask, lambda r: not r, [])
+        return await first(servers, ask, lambda r: not r, [])
 
     async def _prepare_rename(self, uri: str, pos: T.Position) -> T.PrepareRenameResult | None:
         async def ask(srv: Server, c: LanguageClient) -> T.PrepareRenameResult | None:
@@ -1185,7 +1129,7 @@ class LspManager:
             return await self._pos.to_utf8(c, lambda m: convert.prepare_rename(m, uri, raw))
 
         servers = await self._capable(uri, "rename")
-        return await self._first(servers, ask, lambda r: False, None)
+        return await first(servers, ask, lambda r: False, None)
 
     async def _rename(self, uri: str, pos: T.Position, new_name: str) -> T.WorkspaceEdit | None:
         async def ask(srv: Server, c: LanguageClient) -> T.WorkspaceEdit | None:
@@ -1198,7 +1142,7 @@ class LspManager:
             return await self._pos.to_utf8(c, lambda m: convert.workspace_edit(m, edit))
 
         servers = await self._capable(uri, "rename")
-        return await self._first(
+        return await first(
             servers, ask, lambda r: not (r.get("changes") or r.get("documentChanges")), None
         )
 
@@ -1219,7 +1163,7 @@ class LspManager:
             return await self._pos.to_utf8(c, lambda m: convert.text_edits(m, uri, raw))
 
         servers = await self._capable(uri, feature)
-        return await self._first(servers, ask, lambda r: not r, [])
+        return await first(servers, ask, lambda r: not r, [])
 
     async def _code_actions(
         self,
@@ -1273,7 +1217,7 @@ class LspManager:
             return out
 
         servers = await self._capable(uri, "code_actions")
-        return await self._gather(servers, ask)
+        return await gather(servers, ask)
 
     async def _code_action_resolve(self, action: T.CodeAction) -> T.CodeAction:
         origin = self._origin(action)
@@ -1322,7 +1266,7 @@ class LspManager:
 
         servers = await self._capable(uri, "document_symbols")
         empty: list[T.DocumentSymbol] = []
-        return await self._first(servers, ask, lambda r: not r, empty)
+        return await first(servers, ask, lambda r: not r, empty)
 
     async def _workspace_symbols(self, query: str) -> list[T.SymbolInformation | T.WorkspaceSymbol]:
         async def ask(
@@ -1333,7 +1277,7 @@ class LspManager:
             return await self._pos.to_utf8(c, lambda m: convert.workspace_symbols(m, raw))
 
         servers = await self._capable(None, "workspace_symbols")
-        return await self._gather(servers, ask)
+        return await gather(servers, ask)
 
     async def _switch_source_header(self, uri: str) -> str | None:
         doc = self._doc(uri)
@@ -1361,7 +1305,7 @@ class LspManager:
                 raise
             return self._pos.ui_uri(raw) if isinstance(raw, str) and raw else None
 
-        return await self._first(servers, ask, lambda r: not r, None)
+        return await first(servers, ask, lambda r: not r, None)
 
 
 def _hover_empty(h: T.Hover) -> bool:
