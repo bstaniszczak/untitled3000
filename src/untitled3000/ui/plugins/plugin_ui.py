@@ -107,7 +107,7 @@ class PluginUI:
 
         def later() -> None:
             if frame:
-                self.host.restore_declared_panes(frame)
+                self.host.contributions.restore_declared_panes(frame)
 
         self.host.app.dispatcher.call_later(0.3, later)
 

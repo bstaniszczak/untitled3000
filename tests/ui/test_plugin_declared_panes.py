@@ -16,7 +16,7 @@ import pytest
 from tests.plugin_helpers import FIXTURES
 from tests.ui.test_plugin_web_model import FakeHost
 from untitled3000.core.plugin_manifest import PaneContribution, parse_manifest
-from untitled3000.ui.plugins.host import PluginHost
+from untitled3000.ui.plugins.contributions import PluginContributions
 from untitled3000.ui.plugins.wx_api import PluginRuntime
 
 
@@ -113,7 +113,7 @@ def _record(name: str, state: str, panes: list[dict[str, Any]]) -> Any:
 
 def _host(*records: Any) -> Any:
     host: Any = SimpleNamespace(records={r.name: r for r in records}, activated=[])
-    host.declared_panes = lambda: PluginHost.declared_panes(host)
+    host.contributions = PluginContributions(host)
     host.activate = lambda name, reason: host.activated.append((name, reason)) or True
     return host
 
@@ -123,7 +123,7 @@ def test_view_menu_entries_for_declared_panes() -> None:
         _record("sql", "inactive", [{"id": "results", "title": "Results"}]),
         _record("off", "disabled", [{"id": "x", "title": "X"}]),
     )
-    entries = PluginHost.menu_contributions(host)
+    entries = host.contributions.menu_contributions()
     assert [(e.menu, e.command, dict(e.args), e.caption) for e in entries] == [
         ("View", "plugins.toggle_pane", {"pane": "sql.results"}, "Results")
     ]
@@ -137,5 +137,5 @@ def test_a_layout_that_shows_a_declared_pane_starts_its_plugin() -> None:
     )
     shown = {"plugin.sql.results", "plugin.running.y"}
     frame = SimpleNamespace(panes=SimpleNamespace(absent_shown=lambda name: name in shown))
-    PluginHost.restore_declared_panes(host, frame)  # type: ignore[arg-type]
+    host.contributions.restore_declared_panes(frame)  # type: ignore[arg-type]
     assert host.activated == [("sql", "on_pane:sql.results")]

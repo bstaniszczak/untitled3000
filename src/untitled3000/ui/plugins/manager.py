@@ -516,7 +516,7 @@ class PluginManagerUI:
         self.host.envs.cancel(name)
         self.host._unload(rec)  # deactivate first: nothing of it runs while it is deleted
         rec.state, rec.error = "disabled", "being uninstalled"  # never activated meanwhile
-        self.host._rebuild_layers()
+        self.host.contributions.rebuild_layers()
         from untitled3000.core import fileops
 
         path = rec.path

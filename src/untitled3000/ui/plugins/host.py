@@ -31,19 +31,12 @@ import logging
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from untitled3000 import __version__
 from untitled3000.core.disposable import Disposable
-from untitled3000.core.keymap import Binding
-from untitled3000.core.plugin_manifest import (
-    ContextMenuEntry,
-    MenuContribution,
-    merge_menu,
-)
 from untitled3000.core.plugin_store import InstalledPlugin, PluginStore
-from untitled3000.core.settings import LayerData, deep_merge
-from untitled3000.core.settings_scope import plugin_machine_keys, set_plugin_machine_keys
+from untitled3000.ui.plugins.contributions import PluginContributions
 from untitled3000.ui.plugins.event_hub import PluginEvents
 from untitled3000.ui.plugins.host_commands import PluginCommands
 from untitled3000.ui.plugins.loader import PluginLoader
@@ -92,6 +85,7 @@ class PluginHost:
         self._bus: list[Disposable] = []
         self.loader = PluginLoader(self)  # discovery, manifests, modules
         self.commands = PluginCommands(self)  # manifest stubs, ctx.commands.register
+        self.contributions = PluginContributions(self)  # layers, menus, declared panes
         self.saves = PluginSaves(self)  # save participants (API 1.1.0)
         self.started = False
         self._manager: PluginManagerUI | None = None
@@ -226,7 +220,7 @@ class PluginHost:
             self.records[rec.name] = rec
             if rec.state in CONTRIBUTING:
                 self.commands.contribute(rec)
-        self._rebuild_layers()
+        self.contributions.rebuild_layers()
         self._bus = self.event_hub.subscribe(self.app.bus)
         if defer:
             self.app.dispatcher.call_later(0.2, self._after_startup)
@@ -281,105 +275,9 @@ class PluginHost:
             self._diagnostics.close()
 
     # == contributions ===========================================================================
-    def _rebuild_layers(self) -> None:
-        """Keymap and settings ``plugins`` layers + menus from every contributing plugin."""
-        bindings: list[Binding] = []
-        tree: dict[str, Any] = {}
-        machine: dict[str, list[str]] = {}
-        for rec in self.records.values():
-            if not rec.contributed or rec.manifest is None:
-                continue
-            try:  # one broken manifest must not keep the editor from starting
-                own = [
-                    Binding(k.keys, k.command, dict(k.args), k.when, rec.owner)
-                    for k in rec.manifest.keymap
-                ]
-                defaults = rec.manifest.setting_defaults()
-                machine[rec.name] = rec.manifest.machine_setting_keys()
-            except Exception as e:
-                log.exception("plugin %s: its key bindings / settings were skipped", rec.name)
-                self.log.write(rec.name, "error", f"key bindings and settings skipped: {e}")
-                continue
-            bindings += own
-            deep_merge(tree, defaults)
-        self.app.keymap.set_layer("plugins", bindings)
-        self.app.settings.set_layer("plugins", LayerData(general=tree))
-        self._update_machine_keys(machine)
-        for w in self.app.windows:
-            if w:
-                w.rebuild_menus()
-
-    def _update_machine_keys(self, machine: dict[str, list[str]]) -> None:
-        """Settings the plugins declare ``"scope": "machine"``: a plugin that is gone or
-        no longer contributes loses its keys; the project layer is applied again so an
-        untrusted folder's values for them are held back (or applied again)."""
-        changed = False
-        for name in set(plugin_machine_keys()) - machine.keys():
-            changed |= set_plugin_machine_keys(name, ())
-        for name, keys in machine.items():
-            changed |= set_plugin_machine_keys(name, keys)
-        if not changed:
-            return
-        loader = getattr(self.app, "settings_loader", None)
-        if loader is None:
-            return
-        before = list(loader.held_back)
-        loader.reapply_project()
-        problems = getattr(self.app, "settings_problems", None)
-        if problems is not None and loader.held_back != before:
-            problems.project_changed()  # the ignored keys of an untrusted folder
-
-    def menu_contributions(self) -> list[MenuContribution]:
-        """The manifests' menu entries, plus a *View* entry per declared web pane (API
-        1.2.0: it works before the plugin runs)."""
-        out: list[MenuContribution] = []
-        for rec in self.records.values():
-            if rec.contributed and rec.manifest is not None:
-                out.extend(rec.manifest.menu)
-        for key, title in self.declared_panes():
-            out.append(MenuContribution("View", "plugins.toggle_pane", {"pane": key}, title))
-        return out
-
     def declared_panes(self) -> list[tuple[str, str]]:
-        """``(key, title)`` of the web panes and tree views the contributing plugins'
-        manifests declare (``contributes.panes``, ``contributes.tree_views``), key
-        ``<plugin>.<id>``."""
-        return [
-            (f"{rec.name}.{p.id}", p.title)
-            for rec in self.records.values()
-            if rec.contributed and rec.manifest is not None
-            for p in (*rec.manifest.panes, *rec.manifest.tree_views)
-        ]
-
-    def tree_menu(self, key: str) -> list[ContextMenuEntry]:
-        """The context menu entries of tree view ``key`` (``contributes.menus`` →
-        ``"tree/<key>"`` of every contributing plugin, in load order; API 1.3.0)."""
-        location = f"tree/{key}"
-        return [
-            e
-            for rec in self.records.values()
-            if rec.contributed and rec.manifest is not None
-            for e in rec.manifest.context_menu(location)
-        ]
-
-    def restore_declared_panes(self, frame: MainFrame) -> None:
-        """``frame``'s layout was just loaded: a plugin whose declared pane it shows starts,
-        so the pane is back where it was (other panes come with their plugins anyway)."""
-        if not frame:
-            return
-        for rec in list(self.records.values()):
-            if rec.state != "inactive" or rec.manifest is None:
-                continue
-            for p in (*rec.manifest.panes, *rec.manifest.tree_views):
-                key = f"{rec.name}.{p.id}"
-                if frame.panes.absent_shown(f"plugin.{key}"):
-                    self.activate(rec.name, f"on_pane:{key}")
-                    break
-
-    def extend_menu(self, spec: list[Any]) -> list[Any]:
-        """``default_menu.jsonc`` spec plus the plugins' menu entries: appended (after a
-        separator) to the top-level menu with that caption, or in a new menu before Help."""
-        return merge_menu(spec, self.menu_contributions())
+        """``(key, title)`` of the panes and tree views the manifests declare."""
+        return self.contributions.declared_panes()
 
     # == activation ==============================================================================
     def activate(self, name: str, reason: str = "api") -> bool:
@@ -508,7 +406,7 @@ class PluginHost:
             if entry is not None:
                 self.store.put(replace(entry, enabled=False))
         self.store.save()
-        self._rebuild_layers()
+        self.contributions.rebuild_layers()
         self.log.write(name, "info", "disabled")
 
     def reload(self, name: str) -> bool:
@@ -533,7 +431,7 @@ class PluginHost:
         self.loader.read_manifest(rec)
         if rec.state in CONTRIBUTING:
             self.commands.contribute(rec)
-        self._rebuild_layers()
+        self.contributions.rebuild_layers()
         if rec.state != "inactive" or rec.manifest is None:
             return
         if activate or rec.manifest.activates_on_startup():
@@ -586,7 +484,7 @@ class PluginHost:
         rec = self.records.pop(name, None)
         if rec is not None:
             self._unload(rec)
-            self._rebuild_layers()
+            self.contributions.rebuild_layers()
         self.store.remove(name)
         self.store.save()
         self.forget_view_state(name)
