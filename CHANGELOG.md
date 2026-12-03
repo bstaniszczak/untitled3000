@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-03
+
 ### Fixed
 - Code Review: **Submit Review…** (approve, comment, request changes) always acted on the
   pull / merge request of the **current branch**, also when another one was selected in the
