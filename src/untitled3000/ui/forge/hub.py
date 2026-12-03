@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.forge import model
     from untitled3000.ui.forge.inbox import InboxController
     from untitled3000.ui.forge.model import ForgeStatus, Problem
+    from untitled3000.ui.forge.problems import ReviewProblems
     from untitled3000.ui.git.hub import RepoState
 
 else:
@@ -93,6 +94,8 @@ class ForgeHub:
         self.listeners: list[Listener] = []
         self._service: ForgeService | None = None
         self._inbox: InboxController | None = None
+        self._problems: ReviewProblems | None = None
+        self.refresh_requested: set[str] = set()  # states whose next good load clears entries
         # tests: the fake gh / glab (services/forge/fake.py) instead of the real CLIs
         self.gh_argv: Sequence[str] | None = None
         self.glab_argv: Sequence[str] | None = None
@@ -143,6 +146,15 @@ class ForgeHub:
     def trust_changed(self) -> None:
         """A folder was trusted or no longer is (nothing cached here depends on it; the
         git runner forgets its configuration listings in ``RepoHub.trust_changed``)."""
+
+    @property
+    def problems(self) -> ReviewProblems:
+        """Failed operations as Problems pane entries (``ui/forge/problems.py``)."""
+        if self._problems is None:
+            from untitled3000.ui.forge.problems import ReviewProblems
+
+            self._problems = ReviewProblems()
+        return self._problems
 
     @property
     def inbox(self) -> InboxController:
@@ -261,6 +273,9 @@ class ForgeHub:
             fs.status = "ok"
             fs.problem = None
             fs.error = ""
+            if self._problems is not None:
+                self._problems.load_ok(fs.key, user_refresh=fs.key in self.refresh_requested)
+            self.refresh_requested.discard(fs.key)
             fs.branch_key = key
             changed = (cr, threads, pending, files) != (
                 fs.current,
@@ -294,6 +309,9 @@ class ForgeHub:
                 fs.version += 1
             else:
                 fs.error = problem.message  # keep what we had; say it is stale
+            if fs.repo is not None:  # a state that worked before: "cannot load", one entry
+                self.problems.load_failed(fs.key, problem.message, problem.hint)
+            self.refresh_requested.discard(fs.key)
             log.info("forge load failed: %s", exc)
             self._notify(fs)
             self._again_check(fs)
@@ -315,10 +333,13 @@ class ForgeHub:
         on_done: Callable[[T], None] | None = None,
         on_error: Callable[[BaseException], None] | None = None,
         reload: bool = True,
+        what: str = "",
+        cr: ChangeRequest | None = None,
     ) -> concurrent.futures.Future[T] | None:
         """Run a forge operation (``label`` shown meanwhile); afterwards reload the current
         branch's change request (``reload=False`` for reads). Errors: ``on_error``, else
-        :meth:`report`."""
+        :meth:`report`. ``what`` names the operation (and ``cr`` the change request it is
+        about): a failure becomes a Problems entry, a success clears the same kind's."""
         if self.closed:
             coro.close()
             return None
@@ -332,26 +353,36 @@ class ForgeHub:
 
         def done(result: T) -> None:
             finish()
+            if what and self._problems is not None:
+                self._problems.operation_ok(fs.key, what, cr)
             if on_done is not None:
                 on_done(result)
 
         def failed(exc: BaseException) -> None:
             finish()
-            (on_error or (lambda e: self.report(fs, e)))(exc)
+            (on_error or (lambda e: self.report(fs, e, what=what, cr=cr)))(exc)
 
         if label:
             fs.busy = label
             self._notify(fs)
         return run_async(self.app.runtime, self.app.dispatcher, coro, on_done=done, on_error=failed)
 
-    def report(self, fs: ForgeState | None, exc: BaseException) -> None:
-        """Show a failed operation readably (status bar; the hint in the message)."""
+    def report(
+        self,
+        fs: ForgeState | None,
+        exc: BaseException,
+        *,
+        what: str = "",
+        cr: ChangeRequest | None = None,
+    ) -> None:
+        """Show a failed operation: a short status-bar message ending with a pointer, and an
+        entry in the Problems pane (message, hint, the change request) that stays."""
         problem = model.classify_error(exc)
-        text = problem.message
-        if problem.hint:
-            text += f" — {problem.hint}"
-        what = fs.noun if fs is not None else "code review"
-        self.app.show_error(f"{what[:1].upper() + what[1:]}: {text}")
+        noun = fs.noun if fs is not None else "code review"
+        self.problems.operation_failed(fs.key if fs is not None else "", what, problem, cr)
+        self.app.show_error(
+            self.problems.status_text(f"{noun[:1].upper() + noun[1:]}: {problem.message}")
+        )
         if fs is not None and problem.status == "not_logged_in":
             self._reset(fs)
             fs.status = "not_logged_in"

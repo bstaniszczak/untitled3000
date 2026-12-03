@@ -175,8 +175,10 @@ def ask_submit(
     pending: int,
     can_request_changes: bool = True,
     note: str = "",
+    approve_blocked: str = "",
 ) -> SubmitInput | None:
-    """Finish the review: Comment / Approve / Request changes + a summary."""
+    """Finish the review: Comment / Approve / Request changes + a summary.
+    ``approve_blocked``: why the viewer cannot approve (Approve is disabled, the reason shown)."""
     dlg = wx.Dialog(
         parent, title=f"Submit Review — {noun}", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
     )
@@ -190,9 +192,15 @@ def ask_submit(
         radio = wx.RadioBox(dlg, choices=choices, majorDimension=1, style=wx.RA_SPECIFY_COLS)
         if not can_request_changes:
             radio.EnableItem(2, False)
+        if approve_blocked:
+            radio.EnableItem(1, False)
         s.Add(radio, 0, wx.EXPAND | wx.ALL, 8)
-        if note:
-            s.Add(wx.StaticText(dlg, label=note), 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        for line in (
+            f"Approve is not available: {approve_blocked}." if approve_blocked else "",
+            note,
+        ):
+            if line:
+                s.Add(wx.StaticText(dlg, label=line), 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         btns = dlg.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         ok = dlg.FindWindow(wx.ID_OK)
         if isinstance(ok, wx.Button):

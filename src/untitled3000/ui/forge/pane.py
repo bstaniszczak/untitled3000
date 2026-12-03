@@ -426,7 +426,7 @@ class ReviewPane(wx.Panel):
                 self.rows, self.cursor = [], None
                 self.list_loaded = False
             self._fill_list()
-            self.bridge.report(exc)
+            self.bridge.report(exc, what="Loading the list")
 
         self.bridge.hub.run(
             fs,
@@ -434,6 +434,7 @@ class ReviewPane(wx.Panel):
             on_done=done,
             on_error=failed,
             reload=False,
+            what="Loading the list",
         )
 
     def _remember(
@@ -614,13 +615,25 @@ class ReviewPane(wx.Panel):
             self._body_html = body
             self._show_details()
 
+        shown = (
+            self.selected if self.selected is not None and self.selected.number == number else None
+        )
+
         def failed(exc: BaseException) -> None:
             if gen != self._details_gen:
                 return
             self.loading_details = False
-            self.bridge.report(exc)
+            self.bridge.report(exc, what="Loading the details", cr=shown)
 
-        self.bridge.hub.run(fs, work(), on_done=done, on_error=failed, reload=False)
+        self.bridge.hub.run(
+            fs,
+            work(),
+            on_done=done,
+            on_error=failed,
+            reload=False,
+            what="Loading the details",
+            cr=shown,
+        )
 
     def _show_details(self) -> None:
         if not self._built:

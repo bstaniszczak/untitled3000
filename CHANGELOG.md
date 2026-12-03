@@ -9,6 +9,12 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Code Review errors stay in the Problems pane.** A failed approve / submit / comment /
+  reply / resolve / merge / checkout / create appears as a *Code Review* entry (message,
+  hint, `!330 title`); Enter shows the change request in the Code Review pane. Cleared when
+  the same operation succeeds or on *Code Review: Refresh*; capped at 50; a failing
+  background reload is one replaced "cannot load" warning per repository. The status-bar
+  message is short and points to Problems.
 - **Sticky scroll.** The header lines of the scopes around the first visible line (class,
   def, if, for, ...) stay pinned at the top of the editor, outermost first, drawn with the
   editor's font and syntax colours; a click on one jumps to it, the wheel scrolls the
