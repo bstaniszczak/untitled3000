@@ -73,6 +73,14 @@ from untitled3000.ui.lsp.edits import (
     WorkspaceEdits,
     apply_replacements,
 )
+from untitled3000.ui.lsp.helpers import (
+    _SEVERITY_GLYPH,
+    _diagnostic_line,
+    _pos,
+    _range,
+    _select_payload,
+    line_text,
+)
 from untitled3000.ui.palette import QuickItem
 
 if TYPE_CHECKING:
@@ -87,19 +95,6 @@ log = logging.getLogger(__name__)
 MAX_ROWS = 50
 DOC_DELAY = 0.08
 WS_SYMBOL_DELAY = 0.15
-_SEVERITY_GLYPH = {1: "✕", 2: "⚠", 3: "i", 4: "·"}
-
-
-def _pos(p: Pos) -> dict[str, int]:
-    return {"line": p.line, "character": p.col}
-
-
-def _range(a: Pos, b: Pos) -> dict[str, dict[str, int]]:
-    return {"start": _pos(a), "end": _pos(b)}
-
-
-def line_text(view: EditorView, line: int) -> str:
-    return view.GetLine(line).rstrip("\r\n")
 
 
 @dataclass(eq=False)
@@ -1503,38 +1498,3 @@ class LspFeatures:
             rerun=rerun,
             on_done=on_done,
         )
-
-
-def _diagnostic_line(d: Any) -> str:
-    text = f"{_SEVERITY_GLYPH.get(int(d.severity), '?')} {d.message}"
-    if d.source:
-        code = f"({d.code_text})" if d.code_text else ""
-        text += f"  [{d.source}{code}]"
-    return text
-
-
-def _select(view: EditorView, a: Pos, b: Pos) -> None:
-    start, end = view.offset_of(a), view.offset_of(b)
-    view.EnsureVisibleEnforcePolicy(view.LineFromPosition(start))
-    view.set_selections([(start, end)])
-    view.VerticalCentreCaret()
-
-
-def _char_offset(view: EditorView, line: int, column: int) -> int:
-    """Byte offset of 0-based ``line`` / character ``column`` (clamped to the text and to
-    the line's end)."""
-    line = max(0, min(line, view.GetLineCount() - 1))
-    start, end = view.PositionFromLine(line), view.GetLineEndPosition(line)
-    pos = view.PositionRelative(start, column) if column > 0 else start
-    return end if pos < 0 or pos > end or (pos == 0 and column > 0) else pos
-
-
-def _select_payload(view: EditorView, payload: tuple[Any, ...]) -> None:
-    """Select a location row's target (see ``LspFeatures._jump``)."""
-    if payload[0] == "pos":
-        _select(view, payload[2], payload[3])
-        return
-    pos = _char_offset(view, payload[2], payload[3])
-    view.EnsureVisibleEnforcePolicy(view.LineFromPosition(pos))
-    view.set_selections([(pos, pos)])
-    view.VerticalCentreCaret()
