@@ -282,7 +282,7 @@ Above the diff of an open pull / merge request:
 
 - **The review bar**: *No pending review* / *Review in progress: 3 pending comments*,
   **Review changes…** / **Submit review…** (a summary and the verdict **Comment**,
-  **Approve** or **Request changes** — GitLab: Comment and Approve, see below) and
+  **Approve** or **Request changes**) and
   **Discard review** (asks first). On GitLab the right-click menu also has *Revoke My
   Approval*.
 - **Viewed** (the checkbox, **v**, or **Diff: Toggle Viewed**, `diff.toggle_viewed`): mark
@@ -325,7 +325,7 @@ says so.
 | | GitHub | GitLab |
 |---|---|---|
 | pending review | a pending review | your draft notes |
-| verdicts | Comment, Approve, Request changes | Comment, Approve (*Request changes* is not in GitLab's API: the dialog disables it) |
+| verdicts | Comment, Approve, Request changes | Comment, Approve, Request changes (GitLab 16.9 or newer; an older server publishes your comments and the editor says that the verdict was not taken) |
 | un-approve | — (dismissing needs admin rights) | **Code Review: Revoke Approval (GitLab)** |
 | comment on unchanged lines | only inside the diff | any line of a changed file |
 | comment on removed lines | in the diff tab (`LEFT`) | in the diff tab (`old_line`) |
