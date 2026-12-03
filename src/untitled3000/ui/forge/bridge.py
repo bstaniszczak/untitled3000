@@ -808,7 +808,7 @@ class ForgeBridge:
         fs = self.need_repo()
         if fs is None:
             return None
-        sel = self.pane.selected if self.pane_shown() else None
+        sel = self.pane.selection_for(fs) if self.pane_shown() else None
         if sel is not None:
             return fs, sel
         return self.need_current(open_only=False)
