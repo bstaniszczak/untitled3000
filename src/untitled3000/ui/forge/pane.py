@@ -243,6 +243,10 @@ class ReviewPane(wx.Panel):
         key = fs.key if fs is not None and fs.ok else None
         if key != self._fs_key:
             self._fs_key = key
+            # replies still in flight belong to the previous repository
+            self._list_gen += 1
+            self._details_gen += 1
+            self.loading_list = self.loading_details = False
             self._fs_version = fs.version if fs is not None else -1
             self.rows, self.cursor, self.selected = [], None, None
             self.list_loaded = False
@@ -259,6 +263,10 @@ class ReviewPane(wx.Panel):
             sel = self.selected
             if sel is not None and fs.current is not None and fs.current.number == sel.number:
                 self.load_details(sel.number)
+
+    def selection_for(self, fs: ForgeState) -> ChangeRequest | None:
+        """The selected change request, only when it belongs to ``fs``'s repository."""
+        return self.selected if fs.ok and fs.key == self._fs_key else None
 
     def _show_header(self) -> None:
         fs = self.fs
@@ -368,6 +376,7 @@ class ReviewPane(wx.Panel):
         repo = fs.repo
         self._list_gen += 1
         gen = self._list_gen
+        fs_key = fs.key
         filt = self.filter
         key = (fs.key, filt)
         self.list_error = None
@@ -391,6 +400,8 @@ class ReviewPane(wx.Panel):
 
         def done(page: Any) -> None:
             if not self:
+                return
+            if fs_key != self._fs_key:  # a reply for another repository
                 return
             items = list(page.items)
             if not more:
@@ -419,7 +430,7 @@ class ReviewPane(wx.Panel):
                     self.select_number(cur.number)
 
         def failed(exc: BaseException) -> None:
-            if gen != self._list_gen or not self:
+            if gen != self._list_gen or not self or fs_key != self._fs_key:
                 return
             self.loading_list = False
             problem = model.classify_error(exc)
@@ -595,6 +606,7 @@ class ReviewPane(wx.Panel):
         repo = fs.repo
         self._details_gen += 1
         gen = self._details_gen
+        fs_key = fs.key
         self.loading_details = True
 
         async def work() -> tuple[Any, ...]:
@@ -609,7 +621,7 @@ class ReviewPane(wx.Panel):
             return full, threads, comments, body, files
 
         def done(result: tuple[Any, ...]) -> None:
-            if gen != self._details_gen or not self:
+            if gen != self._details_gen or not self or fs_key != self._fs_key:
                 return
             self.loading_details = False
             full, threads, comments, body, files = result
@@ -624,7 +636,7 @@ class ReviewPane(wx.Panel):
         )
 
         def failed(exc: BaseException) -> None:
-            if gen != self._details_gen:
+            if gen != self._details_gen or fs_key != self._fs_key:
                 return
             self.loading_details = False
             self.bridge.report(exc, what="Loading the details", cr=shown)

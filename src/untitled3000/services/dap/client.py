@@ -74,7 +74,8 @@ class DebugAdapterClient:
             self._on_eof,
             logger=log,
             task_prefix="dap",
-            quiet_connection_errors=True,
+            kill_on_reader_error=True,  # a failed reader must not leave the debuggee running
+            quiet_connection_errors=True,  # a plain connection loss is not a reader failure
             stderr_tail=STDERR_TAIL,
         )
         self._pending = PendingRequests[int]()

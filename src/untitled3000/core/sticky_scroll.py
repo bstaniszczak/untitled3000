@@ -93,3 +93,16 @@ def pinned_headers(
             return previous[:n]
         previous = found
     return previous[:limit]  # not reached: ``headers`` never returns more than ``limit``
+
+
+def clip_utf8(data: bytes, limit: int) -> bytes:
+    """``data`` cut to at most ``limit`` bytes, backed off to a UTF-8 character boundary.
+
+    ``data`` should hold at least one byte past ``limit`` when the line is longer (the byte
+    after the cut tells whether the cut falls inside a character)."""
+    if len(data) <= limit:
+        return data
+    cut = max(0, limit)
+    while cut > 0 and data[cut] & 0xC0 == 0x80:  # a continuation byte: still inside a character
+        cut -= 1
+    return data[:cut]

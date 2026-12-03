@@ -404,6 +404,12 @@ class EditorView(stc.StyledTextCtrl):
         if self._sticky is not None:
             self._sticky.configure(self._sticky.max_lines)
 
+    def refresh_sticky(self) -> None:
+        """Pinned headers again, now: folding changes which document line is at the top
+        without a scroll or content notification."""
+        if self._sticky is not None:
+            self._sticky.refresh(force=True)
+
     def _on_size(self, evt: wx.SizeEvent) -> None:
         evt.Skip()
         if self._sticky is not None:
@@ -824,6 +830,7 @@ class EditorView(stc.StyledTextCtrl):
             line = self.LineFromPosition(evt.GetPosition())
             if self.GetFoldLevel(line) & stc.STC_FOLDLEVELHEADERFLAG:
                 self.ToggleFold(line)
+                self.refresh_sticky()
         evt.Skip()
 
     # -- multiple selections (core/selection.py) ---------------------------------------------

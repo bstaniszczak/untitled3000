@@ -87,6 +87,14 @@ minor versions may still change settings, commands and the plugin API.
   you to reload and review (or says to revoke it by hand if GitLab refuses the revoke). With no
   known head the merge request's current head is used as the guard. The *request changes*
   warning says "your comments were published" only when something was.
+- Code Review errors in the Problems pane belong to their repository: a window lists only its
+  own repository's entries, and they go when the last window showing it closes or switches
+  to another repository (they no longer show up, unlabelled, in other projects).
+- Code Review: a slow reply for one repository can no longer be applied after the window moved
+  to another one (Comment / Conversation Comment went to the other repository's same-numbered
+  pull request).
+- Sticky scroll: Fold All / Unfold All, Fold / Unfold and a click on the fold margin update
+  the pinned headers at once (they could show scopes the top line was no longer in).
 
 ## [0.7.3] - 2026-12-03
 

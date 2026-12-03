@@ -187,11 +187,11 @@ def test_events_and_reverse_requests(runtime: AsyncRuntime, tmp_path: Path) -> N
     assert "terminated" in [e for e, _ in hooks.events]
 
 
-def test_reader_failure_ends_the_connection_but_leaves_the_process_to_stop(
+def test_reader_failure_ends_the_connection_and_kills_the_adapter_at_once(
     runtime: AsyncRuntime, tmp_path: Path
 ) -> None:
-    """Unlike LanguageClient, a reader failure does not kill the adapter by itself: it is
-    reported like an exit (the session then stops the client, which kills the tree)."""
+    """A reader failure is reported like an exit, but the adapter (and the debuggee under
+    it) is killed first, not after the reap timeout."""
     hooks = Hooks()
     c = _fake(tmp_path, hooks)
 
@@ -211,8 +211,8 @@ def test_reader_failure_ends_the_connection_but_leaves_the_process_to_stop(
         return proc
 
     proc = _run(runtime, scenario())
-    assert hooks.alive_at_exit == [True]
-    assert proc.returncode is not None  # stop() killed it
+    assert hooks.alive_at_exit == [False]  # already dead when the exit was reported
+    assert proc.returncode is not None
 
 
 def test_stop_while_spawning_kills_the_new_process(

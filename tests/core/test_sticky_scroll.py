@@ -258,3 +258,19 @@ def test_headers_callbacks_are_cheap() -> None:
         max_lines=5,
     )
     assert calls < 60
+
+
+def test_clip_utf8_never_cuts_a_character() -> None:
+    from untitled3000.core.sticky_scroll import clip_utf8
+
+    text = ("a" * 998 + "żółw").encode("utf-8")  # "ż" starts at byte 998, 2 bytes
+    assert clip_utf8(text, 1000) == ("a" * 998).encode() + "ż".encode()
+    assert clip_utf8(text, 999) == ("a" * 998).encode()  # would split "ż"
+    assert clip_utf8(b"abc", 1000) == b"abc"
+    assert clip_utf8(b"abcd", 3) == b"abc"
+    emoji = ("x" + "\U0001f600" * 3).encode("utf-8")  # 4-byte characters
+    for limit in range(len(emoji)):
+        clipped = clip_utf8(emoji, limit)
+        clipped.decode("utf-8")  # always valid
+        assert len(clipped) <= limit
+    assert clip_utf8(b"\x80\x80\x80", 1) == b""

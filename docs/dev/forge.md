@@ -664,8 +664,11 @@ means the real CLI on PATH.
   `GitLabRepo.approve` uses it to name the reason of a refusal.
 * Failed user operations: `ForgeHub.run(…, what=, cr=)` / `ForgeHub.report` add an entry to
   `hub.problems` (`ui/forge/problems.py`, rules in `core/review_problems.py`: one entry per
-  (repo, operation, change request), cap 50, one "cannot load" per repo). The store is listed
-  by every window's Problems pane (`ProblemsPane.add_store`), rows are `forge-review:<id>`
+  (repo, operation, change request), cap 50, one "cannot load" per repo). Each window's
+  Problems pane lists its own store (`hub.problems.window_store`, `ProblemsPane.add_store`)
+  with only the entries of the repository the window shows (`RepoViewers`; `follow` on every
+  repository switch, `release` on close); entries of a repository nobody shows any more are
+  cleared, and `show_problem` ignores another repository's entry. Rows are `forge-review:<id>`
   pseudo URIs handled through `ProblemsPane.add_pseudo` (`ForgeBridge.show_problem`).
   `ForgeBridge.refresh` sets `hub.refresh_requested`; the next good load clears the repo's
   operation entries.
