@@ -17,6 +17,20 @@ minor versions may still change settings, commands and the plugin API.
   (default `true`) and `editor.sticky_scroll_max_lines` (default 5, 1-10), overridable per
   syntax; new command `view.toggle_sticky_scroll` (*View: Toggle Sticky Scroll*, View menu).
   Off in large files.
+- **Plugin API 1.6.0: the settings schema and the `settings.write_any` permission**
+  (`api.VERSION` `"1.5.0"` -> `"1.6.0"`, additive). `Settings.schema()` lists every setting
+  as a `SettingInfo` (`key`, `default`, `type`, `description`, `section`, `scope`,
+  `source`, `docs`): the editor's in the order of the default settings file, then the
+  plugins' - what a graphical settings form needs; no permission. `lsp.servers` and
+  `terminal.profiles` are one entry each, with descriptions of their parts in `docs`.
+  New manifest field `"permissions"` (`["settings.write_any"]`; an unknown name refuses the
+  manifest): once the user accepted it, `Settings.set`, `unset` and `inspect` work for
+  every setting of the schema, checked against the default's JSON type and, for a project,
+  the folder's trust. `Settings.schema` is a new abstract method of `api.Settings`.
+- **Plugins ask before they get a permission.** Installing a plugin that asks for a
+  permission, or an update that adds one, first shows what it allows and installs only
+  after you agree (also with `plugins.auto_update`); `plugins.json` records the answer
+  (`"permissions"`) and *Plugins: Manage Installed Plugins* shows *may change any setting*.
 
 ## [0.7.0] - 2026-12-03
 

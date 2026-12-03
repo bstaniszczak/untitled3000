@@ -89,9 +89,9 @@ class _Settings(api.Settings):
         return write_setting(self._rt, key, None, scope=scope, remove=True)
 
     def inspect(self, key: str) -> api.SettingLayers:
-        from untitled3000.core.plugin_host import setting_path
+        from untitled3000.ui.plugins.host_services import setting_target
 
-        full = ".".join(setting_path(self._rt.name, key))  # TypeError / ValueError
+        full = setting_target(self._rt, key).key  # TypeError / ValueError
         settings = self._rt.host.app.settings
         layers = settings.layer_values(full)
         return api.SettingLayers(
@@ -104,6 +104,12 @@ class _Settings(api.Settings):
             has_user="user" in layers,
             has_project="project" in layers,
         )
+
+    # -- API 1.6: the settings schema
+    def schema(self) -> list[api.SettingInfo]:
+        from untitled3000.ui.plugins.host_services import setting_infos
+
+        return setting_infos(self._rt)
 
 
 def _no_exit(e: BaseException) -> BaseException:

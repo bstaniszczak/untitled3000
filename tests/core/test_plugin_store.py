@@ -101,6 +101,23 @@ def test_tree_hash_of_a_zip_install_round_trips(tmp_path: Path) -> None:
     assert PluginStore(path).load().get("z") == store.get("z")
 
 
+def test_accepted_permissions_round_trip_and_are_optional(tmp_path: Path) -> None:
+    path = tmp_path / "plugins.json"
+    store = PluginStore(path)
+    store.put(InstalledPlugin("a", repo_url="u", permissions=("settings.write_any",)))
+    store.put(InstalledPlugin("b", repo_url="u"))
+    store.save()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["a"]["permissions"] == ["settings.write_any"]
+    assert "permissions" not in data["b"]  # written only when set
+    again = PluginStore(path).load()
+    assert again.get("a") == store.get("a") and again.get("b") == store.get("b")
+    path.write_text('{"x": {"permissions": "settings.write_any"}, "y": {"permissions": [1, "p"]}}')
+    loaded = PluginStore(path).load()
+    assert loaded.get("x").permissions == ()  # type: ignore[union-attr]
+    assert loaded.get("y").permissions == ("p",)  # type: ignore[union-attr]
+
+
 def test_remove(tmp_path: Path) -> None:
     store = PluginStore(tmp_path / "p.json")
     store.put(InstalledPlugin("x"))

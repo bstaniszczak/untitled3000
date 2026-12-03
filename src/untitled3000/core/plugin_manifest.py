@@ -24,6 +24,7 @@ from untitled3000.core import webview as web_rules
 from untitled3000.core import when as when_mod
 from untitled3000.core.keymap import KeymapError, normalize_key
 from untitled3000.core.plugin_env import ENV_KINDS, EnvKind, parse_requirement
+from untitled3000.core.plugin_permissions import PERMISSIONS, valid_list
 
 _q = jsonc.quote
 
@@ -51,6 +52,7 @@ _TOP_KEYS = {
     "env",
     "web",
     "backends",
+    "permissions",
     "$schema",
 }
 _WEB_KEYS = {"wasm"}
@@ -190,6 +192,9 @@ class Manifest:
     env: EnvKind = "plugin"  # where they come from: a private venv, or the project's
     web_wasm: bool = False  # "web": {"wasm": true} — its pages may compile WebAssembly
     backends: tuple[BackendContribution, ...] = ()  # out-of-process backends (API 1.2.0)
+    # what it asks the user for (API 1.6.0, core.plugin_permissions): granted only when
+    # accepted at install / update
+    permissions: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
 
     @property
@@ -335,6 +340,7 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
         env = "plugin"
     web_wasm = _web(obj.get("web", {}), problems, warnings)
     backends = _backends(obj.get("backends", {}), problems, warnings)
+    permissions = _permissions(obj.get("permissions", []), problems)
 
     if problems:
         raise ManifestError(source, problems)
@@ -360,8 +366,30 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
         env=env,
         web_wasm=web_wasm,
         backends=tuple(backends),
+        permissions=tuple(permissions),
         warnings=tuple(warnings),
     )
+
+
+def _permissions(raw: Any, problems: list[str]) -> list[str]:
+    """``permissions`` (API 1.6.0): ``["settings.write_any"]`` — each a known permission
+    (:data:`~untitled3000.core.plugin_permissions.PERMISSIONS`), listed once. An unknown one
+    refuses the manifest: this editor could not grant it."""
+    if not isinstance(raw, list):
+        problems.append(f'"permissions" must be a list of strings, not {_q(raw)}')
+        return []
+    out: list[str] = []
+    for i, p in enumerate(raw):
+        where = f"permissions[{i}]: "
+        if not isinstance(p, str):
+            problems.append(f"{where}must be a string, not {_q(p)}")
+        elif p not in PERMISSIONS:
+            problems.append(f"{where}{_q(p)} is not a permission (valid: {valid_list()})")
+        elif p in out:
+            problems.append(f"{where}{_q(p)} is listed twice")
+        else:
+            out.append(p)
+    return out
 
 
 def _web(raw: Any, problems: list[str], warnings: list[str]) -> bool:

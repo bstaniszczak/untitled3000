@@ -109,6 +109,22 @@ installed and the new commit (*installed: 3f2a9c1b0e → now: 9d41e07a2c*) and a
 tag or a branch's new commits are new code by design and are not asked about this way (the
 log shows the old and new commit of every update).
 
+**Permissions.** A plugin normally changes only its own settings. One that asks for more —
+a settings editor that may change **any of your settings** (permission
+`settings.write_any`) — says so before it is installed: a dialog names the permission and
+what it allows (*"The plugin Settings Editor 1.0.0 asks for this permission: •
+settings.write_any — change any of your settings … including the ones that choose programs
+the editor runs (git, language servers, terminal profiles). Install it with this
+permission?"*). **Install** installs it with the permission, **Cancel** installs nothing.
+An **update** that adds a permission asks the same way before the old version is replaced
+(*"The update of Settings Editor (1.0.0 → 1.1.0) adds a permission …"*) — also with
+`plugins.auto_update`. Your answer is in the Plugins log and in `plugins.json`
+(`"permissions"`); **Plugins: Manage Installed Plugins** shows *may change any setting*
+for such a plugin. Plugins run with the editor's full rights anyway — the permission makes
+what a plugin does through the editor visible; give it only to plugins you trust. Even
+with it, a plugin cannot put a setting that runs a program into the `project.json` of a
+folder you have not trusted.
+
 ## Plugins that need Python packages
 
 Some plugins need Python packages from PyPI (a database driver, a parser …); their
