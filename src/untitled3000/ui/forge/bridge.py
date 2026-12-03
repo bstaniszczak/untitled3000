@@ -904,6 +904,7 @@ class ForgeBridge:
             label=f"{word[:-1]}ing…",
             done=f"{word} the thread",
             cr=cr,
+            what="Changing the thread's resolved state",
         )
 
     def edit(self, fs: ForgeState, cr: ChangeRequest, comment: Comment) -> None:
@@ -1630,7 +1631,12 @@ class ForgeBridge:
             return
         what = "draft" if draft else "ready for review"
         self.run(
-            fs, repo.set_draft(cr, draft), label="Updating…", done=f"{cr.ref} is {what}", cr=cr
+            fs,
+            repo.set_draft(cr, draft),
+            label="Updating…",
+            done=f"{cr.ref} is {what}",
+            cr=cr,
+            what="Changing the draft state",
         )
 
     def checkout(self, cr: ChangeRequest | None = None) -> None:
@@ -1737,7 +1743,9 @@ class ForgeBridge:
                 cr=full,
             )
 
-        self.hub.run(fs, repo.get(c.number), on_done=ask, reload=False)
+        self.hub.run(
+            fs, repo.get(c.number), on_done=ask, reload=False, what="Preparing the merge", cr=c
+        )
 
     def create(self) -> None:
         fs = self.need_repo()
