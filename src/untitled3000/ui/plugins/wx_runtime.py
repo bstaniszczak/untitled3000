@@ -167,7 +167,7 @@ class PluginRuntime(api.PluginContext):
         languages: Sequence[str] | None = None,
         timeout: float | None = None,
     ) -> Disposable:
-        d = self.host.add_will_save(
+        d = self.host.saves.add(
             self, participant, order=order, languages=languages, timeout=timeout
         )
         return self.subscriptions.add(d)

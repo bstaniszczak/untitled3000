@@ -310,7 +310,7 @@ def host(tmp_path: Path, runtime: AsyncRuntime) -> PluginHost:
 
 def _register(host: PluginHost, name: str, fn: Any = None, **kw: Any) -> api.Disposable:
     rt = cast(Any, FakeRuntime(name))
-    return host.add_will_save(
+    return host.saves.add(
         rt,
         fn or (lambda s: None),
         order=kw.get("order", 100),
@@ -324,20 +324,20 @@ def test_host_orders_by_order_name_and_setting(host: PluginHost) -> None:
     _register(host, "isort_format", order=10, languages=("python",))
     _register(host, "md", order=1, languages=["markdown"])
     _register(host, "everything")
-    names = [e.plugin for e in host.save_participants("python")]
+    names = [e.plugin for e in host.saves.participants("python")]
     assert names == ["isort_format", "black_format", "everything"]
     host.app.settings.set_layer(
         "user", parse_settings_object({"plugins.save_order": ["everything", "black_format"]})
     )
-    names = [e.plugin for e in host.save_participants("python")]
+    names = [e.plugin for e in host.saves.participants("python")]
     assert names == ["everything", "black_format", "isort_format"]
-    assert [e.plugin for e in host.save_participants("markdown")] == ["everything", "md"]
+    assert [e.plugin for e in host.saves.participants("markdown")] == ["everything", "md"]
 
 
 def test_host_without_participants_is_free(host: PluginHost) -> None:
     ed = SimpleNamespace(buffer=SimpleNamespace(syntax="python"))
-    assert host.save_participants("python") == []
-    run = host.will_save(
+    assert host.saves.participants("python") == []
+    run = host.saves.will_save(
         cast(Any, ed), path=Path("a.py"), reason="manual", project_root=None, on_done=print
     )
     assert run is None
@@ -347,9 +347,9 @@ def test_host_disposal_and_stopped_plugins(host: PluginHost) -> None:
     d = _register(host, "a")
     _register(host, "b")
     d.dispose()
-    assert [e.plugin for e in host.save_participants("plain")] == ["b"]
-    host.save_participants("plain")[0].runtime.stopped = True
-    assert host.save_participants("plain") == []
+    assert [e.plugin for e in host.saves.participants("plain")] == ["b"]
+    host.saves.participants("plain")[0].runtime.stopped = True
+    assert host.saves.participants("plain") == []
 
 
 def test_host_will_save_builds_the_run(host: PluginHost, tmp_path: Path) -> None:
@@ -366,7 +366,7 @@ def test_host_will_save_builds_the_run(host: PluginHost, tmp_path: Path) -> None
     )
     ed = SimpleNamespace(buffer=SimpleNamespace(syntax="plain"))
     done: list[str] = []
-    run = host.will_save(
+    run = host.saves.will_save(
         cast(Any, ed),
         path=tmp_path / "a.py",
         reason="close",
@@ -395,7 +395,7 @@ def test_host_logs_skipped_participants(host: PluginHost) -> None:
 
     _register(host, "broken", broken)
     ed = SimpleNamespace(buffer=SimpleNamespace(syntax="plain"))
-    run = host.will_save(
+    run = host.saves.will_save(
         cast(Any, ed), path=Path("a.txt"), reason="manual", project_root=None, on_done=print
     )
     assert run is not None
@@ -422,6 +422,6 @@ def test_host_validates_registration(host: PluginHost, kw: dict[str, Any], error
 
 def test_host_refuses_a_non_callable(host: PluginHost) -> None:
     with pytest.raises(TypeError):
-        host.add_will_save(
+        host.saves.add(
             cast(Any, FakeRuntime("p")), cast(Any, "nope"), order=1, languages=None, timeout=None
         )

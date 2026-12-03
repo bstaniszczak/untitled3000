@@ -526,7 +526,7 @@ class DocumentController:
         syntax = view.buffer.syntax
         if syntax == "plain" and target != view.buffer.path:  # first save as .py …
             syntax = detect_syntax(target, self.app.settings.get("files.associations") or {})
-        run = self.app.plugins.will_save(
+        run = self.app.plugins.saves.will_save(
             view,
             path=target,
             reason=reason,
@@ -891,7 +891,7 @@ class DocumentController:
             return "cancel"
         if answer == "save":
             # one deadline for the save participants of all these files
-            budget = self.app.plugins.save_limits().close_budget_s
+            budget = self.app.plugins.saves.limits().close_budget_s
             self.close_deadline = time.monotonic() + budget
             try:
                 ok = all(self.save_view(v, sync=True, reason="close") for v in views)
