@@ -47,7 +47,7 @@ def test_eligible_only_for_local_folders_that_are_not_broad(tmp_path: Path) -> N
     proj = tmp_path / "proj"
     assert ps.eligible(proj, path_class=local)
     assert not ps.eligible(None, path_class=local)
-    assert not ps.eligible(proj, path_class=remote)  # share, WSL, mapped network drive
+    assert not ps.eligible(proj, path_class=remote)  # share, mapped network drive
     home = tmp_path / "home"
     assert not ps.eligible(home, path_class=local, home=home)  # the home folder
     assert not ps.eligible(tmp_path, path_class=local, home=home)  # above it
@@ -57,9 +57,17 @@ def test_eligible_only_for_local_folders_that_are_not_broad(tmp_path: Path) -> N
 
 @pytest.mark.skipif(not IS_WINDOWS, reason="Windows path classes")
 def test_eligible_classifies_real_windows_paths() -> None:
-    assert not ps.eligible(r"\\wsl.localhost\Ubuntu\home\me\p")
-    assert not ps.eligible(r"\\wsl$\Ubuntu\home\me\p")
     assert not ps.eligible(r"\\server\share\p")
+
+
+def test_a_wsl_project_holds_its_state_but_not_a_broad_wsl_folder() -> None:
+    # WSL is "remote" for change notifications, yet it is this machine's disk
+    assert ps.eligible(r"\\wsl.localhost\Ubuntu\home\me\p", path_class=remote)
+    assert ps.eligible(r"\\wsl$\Ubuntu\home\me\p", path_class=remote)
+    assert ps.eligible("//wsl.localhost/Ubuntu/srv/app", path_class=remote)
+    for broad in ("", "home", r"home\me", "root"):
+        assert not ps.eligible("\\\\wsl.localhost\\Ubuntu\\" + broad, path_class=remote)
+    assert not ps.eligible(r"\\server\share\p", path_class=remote)
 
 
 def test_ensure_local_dir_writes_a_self_ignoring_gitignore(tmp_path: Path) -> None:

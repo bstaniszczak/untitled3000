@@ -1702,9 +1702,9 @@ if ctx.project_storage is not None:
   background, atomically, several in a row as one write; the editor waits for the last
   ones when it exits.
 - Where: `<data folder>/plugin-storage/<plugin>.json`. A project's (0.7.1): in a
-  **trusted** project on a local disk `<project>/.untitled/local/plugin-storage/<plugin>.json`
+  **trusted** project on a local disk or inside WSL `<project>/.untitled/local/plugin-storage/<plugin>.json`
   (the folder ignores itself for git, so the store travels with the folder but is never
-  committed); otherwise — untrusted folders, network shares, WSL, a read-only folder —
+  committed); otherwise — untrusted folders, network shares, a read-only folder —
   `<data folder>/sessions/<project>/plugin-storage/<plugin>.json` as before; also when
   `.untitled`, `.untitled/local` or `plugin-storage` is a link or junction. A store
   written by an older version is moved into the project by its first write. Once a folder is

@@ -55,6 +55,7 @@ from untitled3000.core.paths import (
     classify_path,
     is_broad_folder,
     is_inside,
+    is_wsl_path,
     normalize_path,
     path_key,
     rel_under,
@@ -113,13 +114,16 @@ def eligible(
     path_class: Callable[[str | os.PathLike[str]], PathClass] = classify_path,
     home: str | os.PathLike[str] | None = None,
 ) -> bool:
-    """May ``root`` hold its own local state? A local folder that is not a broad one (drive
-    root, the home folder or above it). No file system access (``classify_path`` asks the
-    drive type only), safe on the GUI thread."""
+    """May ``root`` hold its own local state? A local folder, or a folder inside WSL (this
+    machine's disk, although ``classify_path`` calls it remote because its change
+    notifications cannot be trusted), that is not a broad one (drive root, the home folder
+    or above it; in WSL ``/``, ``/home``, ``/home/<user>``, ``/root``). No file system
+    access (``classify_path`` asks the drive type only), safe on the GUI thread."""
     if root is None:
         return False
     try:
-        return path_class(root) == "local" and not is_broad_folder(root, home)
+        here = path_class(root) == "local" or is_wsl_path(root)
+        return here and not is_broad_folder(root, home)
     except OSError, ValueError:
         return False
 

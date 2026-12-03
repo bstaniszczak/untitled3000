@@ -48,8 +48,9 @@ state as stored) — never over an existing session, so hot-exit buffers are not
 ```
 
 - **Where** (`LocalState.session_file`): a project folder holds its session when it is
-  *eligible* — `classify_path(root) == "local"` (not a share, WSL, a mapped network drive:
-  the layout keeper saves often) and not `is_broad_folder` (drive root, home) — and no write
+  *eligible* — `classify_path(root) == "local"` or a folder inside WSL (Marcin 2026-12-03:
+  WSL is this machine's disk; not a share or a mapped network drive: the layout keeper
+  saves often) and not `is_broad_folder` (drive root, home) — and no write
   into it failed in this run, and neither `.untitled`, `.untitled/local` nor `session.json`
   is a link or junction (`platform.is_redirected`: one `lstat` each — symbolic links, and on
   Windows junctions and other name-surrogate reparse points, which `os.path.islink` misses;
@@ -119,7 +120,7 @@ state as stored) — never over an existing session, so hot-exit buffers are not
 
   In the last row the data copy is deleted only in a later run, once the project copy
   verifies as the user's own at load (then it is a normal "own + data" pair). A project that
-  is not eligible (share, WSL, link / junction, failed write) reads and writes only the data
+  is not eligible (share, link / junction, failed write) reads and writes only the data
   copy. A bad (unreadable) copy counts as absent.
 - **Foreign sessions, field by field** — every field the loader consumes
   (`Session.from_json`, `ui/workspace.restore`, `ui/lazy_tabs`, `main_frame.add_restored_view`).

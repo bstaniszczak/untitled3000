@@ -154,7 +154,7 @@ def select_all_occurrences(ctx: TextContext, *, whole_word: bool | None = None) 
 - **Session** per project. Since 0.7.1 `session.json` lives **in the project**:
   `<project>/.untitled/local/session.json` — a self-ignoring folder (its `.gitignore` is
   `*`), signed with a per-installation key, hidden from tree / index / search / watchers
-  (`core/project_state.py`, docs/dev/sessions.md). Shares, WSL, mapped network drives,
+  (`core/project_state.py`, docs/dev/sessions.md). Shares, mapped network drives,
   drive roots / home, folders that cannot be written, a `.untitled` / `.untitled/local`
   that is a link or junction, and documents that cannot be signed keep it in the user data
   folder. The signature is checked **before** anything in a project copy is believed: a

@@ -41,7 +41,7 @@ tree and never shows up in Go to File, Find in Files or a MicroPython sync.
 What stays in the editor's data folder: **unsaved changes** and their undo history (they may
 hold text you would not want in the project, and can be large), the window without a project,
 your default pane layout and the list of trusted folders. The editor also keeps the session
-there, as before, when the project folder cannot hold it: a network share, a WSL folder, a
+there, as before, when the project folder cannot hold it: a network share, a
 mapped network drive, a drive root or your home folder, or a folder it cannot write to (the
 log then says so once). The first time you open a project with this version its session is
 moved into the project by the first save.

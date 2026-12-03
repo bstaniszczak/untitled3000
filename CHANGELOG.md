@@ -58,7 +58,7 @@ The MicroPython board support below (pin data, pin checks, the Pinout pane) grew
     removes the old one. When both of your own copies exist the newer wins. Older versions
     opening the project later start with an empty layout and get unsaved changes back as
     recovered tabs.
-  - **Fallback:** network shares, WSL folders, mapped network drives, drive roots, the home
+  - **Fallback:** network shares, mapped network drives, drive roots, the home
     folder, folders that cannot be written and a `.untitled` / `.untitled/local` that is a
     link or junction keep the session in the data folder as before (logged once).
   - **Sessions you did not write:** the session is signed by your installation. One it did
