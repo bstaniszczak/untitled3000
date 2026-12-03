@@ -35,8 +35,16 @@ from typing import TYPE_CHECKING, Any
 import wx
 
 from untitled3000.core.async_bridge import Cancellable, run_async
-from untitled3000.core.events import BufferSaved, SettingsChanged
-from untitled3000.core.paths import normalize_path
+from untitled3000.core.disposable import Disposable
+from untitled3000.core.events import (
+    ActiveViewChanged,
+    BufferOpened,
+    BufferSaved,
+    ProjectConfigChanged,
+    SettingsChanged,
+)
+from untitled3000.core.mpy_board_resolve import Resolution
+from untitled3000.core.paths import normalize_path, path_key
 from untitled3000.core.textpos import Pos
 from untitled3000.ui.micropython import dialogs, model
 
@@ -59,6 +67,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 RECONNECT_DELAYS = (0.5, 1.0, 2.0, 3.0, 5.0)  # s between automatic reconnect attempts
+BOARD_FIELD = "board"  # the status field (ui/micropython/subsystem.py)
+BOARD_POLL_S = 0.6  # the active Python file is checked for edits this often
 
 
 class UiError(Exception):
@@ -107,9 +117,20 @@ class DeviceBridge:
         self._reconnect: _Reconnect | None = None
         self._connecting: Any = None
         self._status_text = ""
+        # the board of the active file (see "board resolution" below)
+        self._board_listeners: list[Callable[[EditorView | None, Resolution], None]] = []
+        self._project_board: str | None = None  # "micropython.board" of the project.json
+        self._project_board_key: str | None = None  # the project it was read for
+        self._board_seen: tuple[int | None, Resolution | None] = (None, None)
+        self._board_stamp: tuple[int, int] | None = None  # (view id, change counter) last read
+        self._board_timer: Cancellable | None = None
         self._subs = [
             self.app.bus.on(BufferSaved, self._on_saved, owner="window"),
             self.app.bus.on(SettingsChanged, self._on_settings, owner="window"),
+            self.app.bus.on(BufferSaved, self._board_event, owner="window"),
+            self.app.bus.on(BufferOpened, self._board_event, owner="window"),
+            self.app.bus.on(ActiveViewChanged, self._board_event, owner="window"),
+            self.app.bus.on(ProjectConfigChanged, self._on_project_config, owner="window"),
         ]
         self.update_status()
 
@@ -141,6 +162,7 @@ class DeviceBridge:
             return
         self.closed = True
         self._stop_reconnect()
+        self._stop_board_timer()
         for s in self._subs:
             s.dispose()
         s = self.session
@@ -151,8 +173,12 @@ class DeviceBridge:
     # ------------------------------------------------------------------ settings
 
     def _on_settings(self, ev: SettingsChanged) -> None:
-        if not self.closed and "micropython.repl_max_lines" in ev.keys:
+        if self.closed:
+            return
+        if "micropython.repl_max_lines" in ev.keys:
             self.repl.set_max_lines(int(self.ui_setting("repl_max_lines", 5000)))
+        if any(k == "micropython" or k.startswith("micropython.board") for k in ev.keys):
+            self.refresh_board()
 
     def _snapshot(self) -> tuple[dict[str, Any], Path | None]:
         """The user's ``micropython`` section + the project root, read on the GUI thread."""
@@ -349,6 +375,8 @@ class DeviceBridge:
                 self.repl.info("Disconnected.")
             self.files.on_disconnected()
         self.repl.set_header(self.header_text(), self.state, lost=self.lost)
+        if ev.state in ("connected", "disconnected"):
+            self.refresh_board()  # the device is a source of the board
 
     def header_text(self) -> str:
         if self._reconnect is not None:
@@ -381,6 +409,238 @@ class DeviceBridge:
             self._status_text = text
             self.frame.ext.status.set("device", text)  # ui/micropython/subsystem.py
         self.repl.set_header(self.header_text(), self.state, lost=self.lost)
+
+    # ------------------------------------------------------------------ board
+
+    def on_board_changed(
+        self, callback: Callable[[EditorView | None, Resolution], None]
+    ) -> Disposable:
+        """``callback(view, resolution)`` whenever the resolved board of the active Python
+        view changes: another file became active, its ``# board:`` comment was edited or saved,
+        ``micropython.board`` changed, a board was connected / disconnected."""
+        self._board_listeners.append(callback)
+
+        def remove() -> None:
+            if callback in self._board_listeners:
+                self._board_listeners.remove(callback)
+
+        return Disposable(remove)
+
+    def board_setting(self) -> str:
+        """``micropython.board`` as the project's ``project.json`` ``"micropython"`` object
+        (read in the background; ``""`` there = detect again) over the user settings;
+        ``""`` = not set."""
+        if self._project_board is not None:
+            return self._project_board
+        v = self.app.settings.get("micropython.board", "")
+        return v.strip() if isinstance(v, str) else ""
+
+    def _head_text(self, view: EditorView) -> str:
+        """The first lines of the view (cheap: no copy of a big document)."""
+        from untitled3000.core.mpy_board_resolve import HEAD_CHARS, HEAD_LINES
+
+        last = min(view.GetLineCount(), HEAD_LINES) - 1
+        end = view.GetLineEndPosition(last)
+        if end > HEAD_CHARS:  # cut at a line start: never inside a UTF-8 sequence
+            end = view.PositionFromLine(view.LineFromPosition(HEAD_CHARS))
+        return view.GetTextRange(0, end) if end > 0 else ""
+
+    def board_for(self, view: EditorView) -> Resolution:
+        """Which board ``view`` is checked against: its ``# board:`` comment, the
+        ``micropython.board`` setting, the connected device, else the default board (see
+        :mod:`untitled3000.core.mpy_board_resolve`). Reads only the first lines of the view."""
+        from untitled3000.core.mpy_board_resolve import board_comment, resolve_board
+
+        found = board_comment(self._head_text(view))
+        machine = self.info.machine if self.connected and self.info is not None else ""
+        return resolve_board(
+            comment=found[0] if found else None, setting=self.board_setting(), machine=machine
+        )
+
+    def _board_event(self, ev: Any) -> None:
+        if not self.closed:
+            self.refresh_board()
+
+    def _on_project_config(self, ev: ProjectConfigChanged) -> None:
+        root = self.frame.project_root
+        if not self.closed and root is not None and path_key(root) == path_key(ev.root):
+            self._project_board_key = None  # read again
+            self.refresh_board()
+
+    def _load_project_board(self, root: Path) -> None:
+        key = path_key(root)
+        self._project_board_key = key
+        self._project_board = None
+
+        async def read() -> str | None:
+            from untitled3000.core.project import load_project_config
+
+            cfg, _err = await asyncio.to_thread(
+                load_project_config, root / ".untitled" / "project.json"
+            )
+            v = cfg.micropython.get("board")
+            return v.strip() if isinstance(v, str) else None
+
+        def done(board: str | None) -> None:
+            if self._project_board_key == key and board != self._project_board:
+                self._project_board = board
+                self.refresh_board()
+
+        self._submit(read(), "MicroPython: read the project board", done, lambda e: None)
+
+    def refresh_board(self) -> None:
+        """Recompute the board of the active view: status field, tooltip, listeners.
+        Cheap (the head of one view); called on tab / save / settings / connection events and
+        by the debounce timer while a Python file is being edited."""
+        from untitled3000.core.mpy_board_resolve import describe, field_text, imports_machine
+
+        if self.closed:
+            return
+        root = self.frame.project_root
+        if root is not None and self._project_board_key != path_key(root):
+            self._load_project_board(root)
+        elif root is None and self._project_board_key is not None:
+            self._project_board_key = None
+            self._project_board = None
+        view = self.frame.active_view()
+        if view is None or view.buffer.syntax != "python":
+            self._board_shown(view, None, "", "")
+            self._stop_board_timer()
+            return
+        self._arm_board_timer(view)
+        head = self._head_text(view)
+        if not (self.connected or self.board_setting() or imports_machine(head)):
+            self._board_shown(view, None, "", "")  # an ordinary Python file
+            return
+        res = self.board_for(view)
+        self._board_shown(view, res, field_text(res), describe(res))
+
+    def _board_shown(
+        self, view: EditorView | None, res: Resolution | None, text: str, tip: str
+    ) -> None:
+        status = self.frame.ext.status
+        status.set(BOARD_FIELD, text)
+        status.set_tip(BOARD_FIELD, tip)
+        seen = (id(view) if view is not None and res is not None else None, res)
+        if seen == self._board_seen:
+            return
+        self._board_seen = seen
+        if res is not None:
+            for cb in list(self._board_listeners):
+                try:
+                    cb(view, res)
+                except Exception:
+                    log.exception("board listener failed")
+
+    def _arm_board_timer(self, view: EditorView) -> None:
+        """While a Python file is active, look at its change counter twice a second; the
+        head is read again only after an edit (no work per keystroke)."""
+        if self._board_timer is not None:
+            return
+
+        def tick() -> None:
+            self._board_timer = None
+            if self.closed:
+                return
+            v = self.frame.active_view()
+            if v is None:
+                return
+            counter = getattr(getattr(v, "owner", None), "change_counter", 0)
+            stamp = (id(v), counter)
+            if stamp != self._board_stamp:
+                self._board_stamp = stamp
+                self.refresh_board()  # re-arms the timer
+            else:
+                self._arm_board_timer(v)
+
+        owner = getattr(view, "owner", None)
+        self._board_stamp = (id(view), getattr(owner, "change_counter", 0))
+        self._board_timer = self.app.dispatcher.call_later(BOARD_POLL_S, tick)
+
+    def _stop_board_timer(self) -> None:
+        t, self._board_timer = self._board_timer, None
+        if t is not None:
+            t.cancel()
+
+    def select_board(self) -> None:
+        """Quick panel over the known boards (+ "Detect from device / default"); the choice
+        is written to the project's ``.untitled/project.json`` (``micropython.board``) when a
+        project is open, else to the user settings."""
+        from untitled3000.core.mpy_boards import BOARDS
+        from untitled3000.ui.palette import QuickItem
+
+        current = self.board_setting()
+        items = [
+            QuickItem(b.name, b.id + (" · current" if b.id == current else ""), b.id)
+            for b in BOARDS.values()
+        ]
+        items.append(
+            QuickItem(
+                "Detect from device / default",
+                "current" if not current else "",
+                "",
+                detail="Clear micropython.board: the connected board decides, else the default",
+            )
+        )
+
+        def chosen(it: QuickItem) -> None:
+            self.set_board_setting(str(it.payload))
+
+        where = "project" if self.frame.project_root is not None else "user settings"
+        self.frame.quick_panel().show(
+            items, chosen, placeholder=f"MicroPython board ({where}: micropython.board)…"
+        )
+
+    def set_board_setting(self, board: str) -> None:
+        """Write ``micropython.board`` (``""`` clears it) to the project file, else the user
+        settings file, in the background (``services.settings_writer``)."""
+        from untitled3000.core.project import CONFIG_DIR, CONFIG_FILE
+        from untitled3000.core.settings import read_project_layer
+
+        app = self.app
+        loader = app.settings_loader
+        root = self.frame.project_root
+        path = ["micropython", "board"]
+        if root is not None:
+            file = root / CONFIG_DIR / CONFIG_FILE
+            remove = False  # "" in the project overrides a user value: detect again
+        else:
+            file = loader.user_file
+            remove = not board
+        after: Callable[[], Any] = (
+            (lambda: read_project_layer(file)) if root is not None else loader.read_user_layer
+        )
+        fut = app.plugins.settings_writer.write(
+            file, path, board, scope="user", remove=remove, after=after
+        )
+
+        def applied(out: tuple[bool, Any]) -> None:
+            changed, layer = out
+            if self.closed:
+                return
+            if changed:
+                if root is None:
+                    data, errors = layer
+                    loader.set_user_layer(data, errors)
+                else:
+                    loaded = loader.project_file
+                    if loaded is not None and path_key(loaded) == path_key(file):
+                        loader.set_project_layer(layer)
+                    app.project_config_changed(root)
+            self.refresh_board()
+            self.frame.set_status_message(
+                f"MicroPython: board set to {board}" if board else "MicroPython: board detected"
+            )
+
+        def done(f: Any) -> None:
+            exc = f.exception()
+            if exc is not None:
+                app.dispatcher.post(lambda: self.report("MicroPython: set the board", exc))
+            else:
+                out = f.result()
+                app.dispatcher.post(lambda: applied(out))
+
+        fut.add_done_callback(done)
 
     # ------------------------------------------------------------------ panes
 

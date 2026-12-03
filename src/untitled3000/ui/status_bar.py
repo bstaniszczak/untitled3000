@@ -80,6 +80,7 @@ class StatusBarController:
         else:  # a floating window: the built-in fields only (the subsystems' stay in main)
             self.bar = area.host.CreateStatusBar(len(STATUS_FIELDS))
         self.bar.Bind(wx.EVT_LEFT_UP, self.on_click)
+        self.bar.Bind(wx.EVT_MOTION, self.on_motion)
         self.bar.Bind(wx.EVT_SIZE, self.on_size)
 
     @property
@@ -270,6 +271,19 @@ class StatusBarController:
         if self.alive:
             self.set_message(f"⚠ {message}", timeout=10)
             wx.Bell()
+
+    def on_motion(self, evt: wx.MouseEvent) -> None:
+        """The tooltip of the subsystem field under the mouse (``StatusFields.set_tip``)."""
+        evt.Skip()
+        if self.area is not None:
+            return
+        tip = self.window.ext.status.tip_at(evt.GetPosition())
+        current = self.bar.GetToolTipText()
+        if tip != current:
+            if tip:
+                self.bar.SetToolTip(tip)
+            else:
+                self.bar.UnsetToolTip()
 
     # -- clicks -----------------------------------------------------------------------------
     def on_click(self, evt: wx.MouseEvent) -> None:

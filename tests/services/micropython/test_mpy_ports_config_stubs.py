@@ -72,6 +72,7 @@ def test_settings_defaults_match_the_shipped_file() -> None:
     assert shipped.port == "auto" and shipped.baudrate == 115200
     assert "typings/" in shipped.sync_exclude
     assert shipped.run_timeout is None
+    assert shipped.board == ""
 
 
 def test_settings_project_overrides_and_validation(tmp_path: Path) -> None:
@@ -93,6 +94,39 @@ def test_settings_project_overrides_and_validation(tmp_path: Path) -> None:
     assert m.to_local("/app/lib/a.py") == tmp_path / "firmware" / "lib" / "a.py"
     assert m.to_local("<stdin>") == tmp_path / "x.py"
     assert MicroPythonSettings().local_root(tmp_path) == tmp_path
+
+
+def test_board_setting_user_and_project_override() -> None:
+    assert settings_from(lambda k, d: d).board == ""
+    assert settings_from(lambda k, d: "esp32s3" if k == "micropython.board" else d).board == (
+        "esp32s3"
+    )
+    user = lambda k, d: "esp32s3" if k == "micropython.board" else d  # noqa: E731
+    assert settings_from(user, {"board": "pico"}).board == "pico"  # the project wins
+    assert settings_from(user, {"board": 3}).board == "esp32s3"  # wrong type: user value stays
+    assert settings_from(user, {"board": ""}).board == ""  # "" in the project = detect again
+
+
+def test_board_written_where_the_project_reads_it(tmp_path: Path) -> None:
+    """``micropython.select_board`` edits the project file's ``"micropython"`` object (the
+    comments stay) and ``Project`` reads the value back as the project override."""
+    from untitled3000.core.project import load_project_config
+    from untitled3000.services.settings_writer import write_setting
+
+    f = tmp_path / ".untitled" / "project.json"
+    f.parent.mkdir()
+    f.write_text('{\n  // mine\n  "micropython": {"port": "COM7"}\n}\n', encoding="utf-8")
+    assert write_setting(f, ["micropython", "board"], "esp32s3", scope="user")
+    text = f.read_text(encoding="utf-8")
+    assert "// mine" in text and '"port": "COM7"' in text
+    cfg, err = load_project_config(f)
+    assert err is None and cfg.micropython == {"port": "COM7", "board": "esp32s3"}
+    assert settings_from(lambda k, d: d, cfg.micropython).board == "esp32s3"
+    assert write_setting(f, ["micropython", "board"], "", scope="user")  # "" = detect again
+    assert settings_from(lambda k, d: "pico", load_project_config(f)[0].micropython).board == ""
+    new = tmp_path / "other.json"  # a missing file / section is created
+    assert write_setting(new, ["micropython", "board"], "s3", scope="user")
+    assert load_project_config(new)[0].micropython == {"board": "s3"}
 
 
 def _info(platform: str, machine: str, version: tuple[int, int, int] = (1, 24, 1)) -> DeviceInfo:

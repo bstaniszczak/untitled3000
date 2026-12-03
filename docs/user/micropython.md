@@ -185,12 +185,35 @@ uv pip install --target typings "micropython-esp32-stubs==1.24.*"
 basedpyright reads `typings/` by default; `typings/` is never synced to the board. The
 editor installs nothing itself.
 
+## Which board? (`board: …` in the status bar)
+
+Pin checks and hints need to know the board a file is for. The editor decides in this order:
+
+1. a comment in the first 30 lines of the file, e.g. `# board: esp32s3` (also `# board=pico_w`);
+2. the setting `micropython.board` (project file over your user settings; empty = not set);
+3. the connected board (read from its `machine` string: `ESP32S3 module … with ESP32S3` is
+   `esp32s3`, `Raspberry Pi Pico W with RP2040` is `rp2040w`, an ESP32 with `spiram` is
+   `esp32-wrover`);
+4. nothing known: `esp32`, shown as `board: ESP32 ?` (the `?` marks this fallback).
+
+Known boards: `esp32`, `esp32-wrover`, `esp32s2`, `esp32s3`, `esp32c3`, `rp2040` (Pico),
+`rp2040w` (Pico W); aliases such as `s3`, `pico`, `pico_w` work too. A name the editor does
+not know is never ignored silently: the field shows `⚠` and its tooltip says
+`unknown board 'xyz'`; the next source then decides.
+
+The status bar shows the board of the active Python file when the file imports `machine`, a
+board is connected or `micropython.board` is set (otherwise the field is hidden). Hover for
+where the board came from; click it, or run **MicroPython: Select Board…**, to pick one. The
+choice is saved as `micropython.board` in the project's `.untitled/project.json` when a
+project is open, else in your user settings; **Detect from device / default** clears it. A
+comment in a file still wins over the setting.
+
 ## Settings
 
 All under `"micropython"` (reference: [settings](reference/settings.md)); a project can
 override the connection / run / sync keys in `.untitled/project.json`:
 `port`, `baudrate`, `interrupt_on_connect`, `reconnect_timeout_s`, `run_timeout_s`,
-`soft_reset_before_run`, `sync_root`, `device_root`, `sync_exclude`, `sync_delete_remote`;
+`soft_reset_before_run`, `board`, `sync_root`, `device_root`, `sync_exclude`, `sync_delete_remote`;
 editor UI: `repl_max_lines`, `open_repl_on_connect`, `reconnect_auto_s`.
 
 ## Trying it without a board

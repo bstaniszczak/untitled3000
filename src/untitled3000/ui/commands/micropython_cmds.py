@@ -42,6 +42,15 @@ def select_port(ctx: CommandContext) -> None:
     _mpy(ctx).select_port()
 
 
+@commands.command("micropython.select_board", title="MicroPython: Select Board…")
+def select_board(ctx: CommandContext) -> None:
+    """Pick the board your MicroPython files are checked against (pin numbers and
+    capabilities): one of the known boards, or "Detect from device / default". Stored as
+    `micropython.board` in the project's `.untitled/project.json` when a project is open,
+    else in the user settings. A `# board: <name>` comment in a file wins over it."""
+    _mpy(ctx).select_board()
+
+
 # -- panes -----------------------------------------------------------------------------------
 @commands.command(
     "micropython.toggle_repl",
