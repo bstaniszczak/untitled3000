@@ -23,8 +23,37 @@ if TYPE_CHECKING:
 class ReviewProblems:
     def __init__(self, max_entries: int = rp.MAX_ENTRIES) -> None:
         self.log = rp.ReviewProblemLog(max_entries)
-        self.store = DiagnosticStore()
+        self.store = DiagnosticStore()  # every entry
         self._shown: dict[int, str] = {}  # entry id -> its text in the store
+        self.viewers = rp.RepoViewers()
+        self._window_stores: dict[int, DiagnosticStore] = {}  # what each window lists
+        self._window_shown: dict[int, dict[int, str]] = {}
+
+    # -- windows ----------------------------------------------------------------------------
+    def window_store(self, viewer: int) -> DiagnosticStore:
+        """The store a window's Problems pane lists: only entries of the repository the
+        window shows (see :meth:`follow`)."""
+        store = self._window_stores.get(viewer)
+        if store is None:
+            store = self._window_stores[viewer] = DiagnosticStore()
+            self._window_shown[viewer] = {}
+            self._sync()
+        return store
+
+    def follow(self, viewer: int, key: str | None) -> None:
+        """The window now shows repository ``key``; a repository nobody shows any more
+        loses its entries."""
+        for gone in self.viewers.set(viewer, key):
+            self.log.clear_repo(gone)
+        self._sync()
+
+    def release(self, viewer: int) -> None:
+        """The window closed."""
+        for gone in self.viewers.drop(viewer):
+            self.log.clear_repo(gone)
+        self._window_stores.pop(viewer, None)
+        self._window_shown.pop(viewer, None)
+        self._sync()
 
     # -- from the hub -----------------------------------------------------------------------
     def operation_failed(
@@ -79,3 +108,13 @@ class ReviewProblems:
                 continue
             self.store.set(rp.uri_for(e), rp.SOURCE, [rp.diagnostic_for(e)])
             self._shown[e.id] = rp.text_for(e)
+        for viewer, store in self._window_stores.items():
+            shown = self._window_shown[viewer]
+            mine = {e.id: e for e in entries if self.viewers.shows(viewer, e.repo)}
+            for i in [i for i in shown if i not in mine]:
+                store.clear_uri(rp.uri_of_id(i))
+                del shown[i]
+            for e in mine.values():
+                if shown.get(e.id) != rp.text_for(e):
+                    store.set(rp.uri_for(e), rp.SOURCE, [rp.diagnostic_for(e)])
+                    shown[e.id] = rp.text_for(e)

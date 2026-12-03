@@ -47,3 +47,21 @@ def test_user_refresh_clears_operations_too() -> None:
 
 def test_status_text_points_to_problems() -> None:
     assert ReviewProblems.status_text("Merge request: boom").endswith("(see Problems)")
+
+
+def test_entries_are_listed_only_by_windows_showing_the_repository_and_leave_with_it() -> None:
+    rps = ReviewProblems()
+    win_a, win_b = rps.window_store(1), rps.window_store(2)
+    rps.follow(1, "a")
+    rps.follow(2, "b")
+    rps.operation_failed("a", "Approving…", Problem("error", "refused"), _cr())
+    rps.load_failed("b", "offline")
+    assert [r.message for r in win_a.problems()] == ["!330 Fix it: Approving failed: refused"]
+    assert len(win_b.problems()) == 1 and "offline" in win_b.problems()[0].message
+    rps.follow(1, "b")  # the window left a: nobody shows it, its entries go
+    assert win_a.problems()[0].message.endswith("offline") and len(win_a.problems()) == 1
+    assert len(rps.store.problems()) == 1
+    rps.release(2)  # b is still shown by window 1
+    assert len(rps.store.problems()) == 1
+    rps.release(1)
+    assert rps.store.problems() == []

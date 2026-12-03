@@ -81,3 +81,20 @@ def test_default_cap_is_50() -> None:
 def test_status_pointer_and_uri_order() -> None:
     assert rp.short_pointer("x").endswith("(see Problems)")
     assert rp.uri_of_id(2) < rp.uri_of_id(10)
+
+
+def test_repo_viewers_release_a_repository_only_with_its_last_viewer() -> None:
+    v = rp.RepoViewers()
+    assert v.set(1, "a") == [] and v.set(2, "a") == []
+    assert v.set(1, "b") == []  # window 2 still shows a
+    assert v.drop(2) == ["a"]
+    assert v.set(1, None) == ["b"]
+    assert v.drop(1) == [] and v.drop(1) == []
+
+
+def test_repo_viewers_visibility_is_per_window() -> None:
+    v = rp.RepoViewers()
+    v.set(1, "a")
+    v.set(2, "b")
+    assert v.shows(1, "a") and not v.shows(1, "b") and v.shows(2, "b")
+    assert not v.shows(3, "a") and not v.shows(1, "")

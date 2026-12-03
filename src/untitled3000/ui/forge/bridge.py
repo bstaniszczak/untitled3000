@@ -166,8 +166,10 @@ class ForgeBridge:
             self._timer.cancel()
             self._timer = None
         self.inbox.close()
+        problems = self.hub.problems
         if self.frame:  # the store is the app's: a closed window must not stay subscribed
-            self.frame.problems.remove_store(self.hub.problems.store)
+            self.frame.problems.remove_store(problems.window_store(id(self)))
+        problems.release(id(self))  # a repository nobody shows any more loses its entries
 
     def _tick(self) -> None:
         self._timer = None
@@ -205,6 +207,7 @@ class ForgeBridge:
         fs = self.hub.state_for(st) if st is not None else None
         if fs is not self.fs:
             self.fs = fs
+            self.hub.problems.follow(id(self), fs.key if fs is not None else None)
             self._changed()
             if fs is not None and fs.status == "idle" and self.wanted():
                 self.hub.load(fs)
@@ -1871,7 +1874,7 @@ class ForgeBridge:
         from untitled3000.ui.problems import PseudoSource
 
         problems = self.hub.problems
-        self.frame.problems.add_store(problems.store)
+        self.frame.problems.add_store(problems.window_store(id(self)))
 
         def label(row: Any) -> str:
             e = problems.entry_for_uri(row.uri)
@@ -1888,7 +1891,9 @@ class ForgeBridge:
         """Activate a Problems entry: the Code Review pane, with the change request the
         operation was about selected (when it belongs to this window's repository)."""
         fs = self.fs
-        if entry.number is not None and fs is not None and fs.key == entry.repo and fs.ok:
+        if fs is None or fs.key != entry.repo:
+            return  # another repository's entry: nothing to show in this window
+        if entry.number is not None and fs.ok:
             self.show_in_pane(entry.number)
         else:
             self.frame.panes.show("review", True)

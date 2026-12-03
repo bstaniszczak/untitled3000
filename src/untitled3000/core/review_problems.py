@@ -106,6 +106,42 @@ def operation_key(what: str) -> str:
     return what.strip().rstrip("….").strip()
 
 
+class RepoViewers:
+    """Which repository each window shows (a window is any hashable id).
+
+    Problems entries belong to a repository: they are visible only in windows that show it
+    (:meth:`shows`) and leave when the last such window closes or moves to another repository
+    (:meth:`set` / :meth:`drop` return the repositories that lost their last viewer)."""
+
+    def __init__(self) -> None:
+        self._of: dict[int, str | None] = {}
+
+    def key_of(self, viewer: int) -> str | None:
+        return self._of.get(viewer)
+
+    def shows(self, viewer: int, repo: str) -> bool:
+        return bool(repo) and self._of.get(viewer) == repo
+
+    def set(self, viewer: int, key: str | None) -> list[str]:
+        """``viewer`` now shows ``key`` (None = no repository). Returns the repositories
+        nobody shows any more."""
+        old = self._of.get(viewer)
+        self._of[viewer] = key
+        return self._released(old)
+
+    def drop(self, viewer: int) -> list[str]:
+        """The window is gone."""
+        if viewer not in self._of:
+            return []
+        old = self._of.pop(viewer)
+        return self._released(old)
+
+    def _released(self, old: str | None) -> list[str]:
+        if old is None or old in self._of.values():
+            return []
+        return [old]
+
+
 class ReviewProblemLog:
     """The entries, newest last. Mutators return True when the list changed."""
 
