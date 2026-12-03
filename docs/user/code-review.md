@@ -69,7 +69,8 @@ Every mark and status line it uses is explained in the
 - the repository (or why code review is not available, with the CLI's hint);
 - a filter: *Open*, *Waiting for my review*, *Mine*, *Review requested*, *Assigned to me*,
   *Closed*, *Merged* — remembered per project (it comes back when you open the project
-  again); ↻ reloads; *Create…*; *Load more* for the next page;
+  again; a filter that the status-bar counter of review requests switches to is shown but not
+  remembered); ↻ reloads; *Create…*; *Load more* for the next page;
 - a line above the list says what is going on: *Loading…* the first time a filter is
   chosen; *Updating…* when you come back to a filter — its last list shows at once while
   the fresh one loads (GitLab answers "unchanged" cheaply then); *No merge requests
@@ -334,6 +335,8 @@ says so.
   the current branch's; the dialog's title line names it.
   An approval applies to the commits you loaded: when the merge request got new commits in
   the meantime, the editor asks you to reload and review them first.
+  (GitLab: when the approval had to be sent without the commit check and new commits turn up
+  right then, it is revoked again and you get the same message.)
   **Approve** is disabled, with the reason beside it, when the host says you cannot approve:
   "You are the author of this merge request", "You have already approved it", "You are not
   among the eligible approvers" (or "GitLab does not let you approve this merge request"

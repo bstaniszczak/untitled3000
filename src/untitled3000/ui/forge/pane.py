@@ -80,6 +80,7 @@ class ReviewPane(wx.Panel):
         self._built = False
         self._theme: Theme | None = None
         self.filter: PaneFilter = "open"
+        self.saved_filter: PaneFilter = "open"  # what the session keeps (``model.filter_to_save``)
         self.rows: list[ChangeRequest] = []  # the loaded page (shown_rows() orders it)
         self.waiting: set[int] = set()  # numbers shown as waiting for my review
         self.cursor: str | None = None  # next page
@@ -331,17 +332,19 @@ class ReviewPane(wx.Panel):
         else:
             self._fill_list()
 
-    def set_filter(self, name: PaneFilter) -> None:
+    def set_filter(self, name: PaneFilter, *, shortcut: bool = False) -> None:
         idx = next((i for i, (f, _) in enumerate(model.FILTERS) if f == name), 0)
         if self._built:
             self.choice.SetSelection(idx)
         self.filter = model.FILTERS[idx][0]
+        self.saved_filter = model.filter_to_save(self.saved_filter, self.filter, shortcut=shortcut)
         self.load_list()
 
     def restore_filter(self, value: object) -> None:
         """The filter of the project's session (``Session.misc``; None / unknown: *Open*).
         Loads the list only when the filter changed and the pane already shows one."""
         name = model.parse_filter(value)
+        self.saved_filter = name
         if name == self.filter:
             return
         if self._built:
@@ -351,6 +354,7 @@ class ReviewPane(wx.Panel):
 
     def _on_filter(self, evt: wx.CommandEvent) -> None:
         self.filter = model.FILTERS[max(0, self.choice.GetSelection())][0]
+        self.saved_filter = self.filter
         self.load_list()
 
     def load_list(self, *, more: bool = False) -> None:

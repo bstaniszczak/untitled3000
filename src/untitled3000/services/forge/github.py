@@ -1097,11 +1097,15 @@ class GitHubRepo(ForgeRepo):
         """The contents API at the head commit (on the head repository: a fork's)."""
         if not cr.head_sha:
             raise ForgeException(f"{cr.ref} has no head commit")
-        endpoint = f"repos/{self._head_repo(cr)}/contents/{quote(path, safe='/')}?ref={cr.head_sha}"
+        ref = quote(cr.head_sha, safe="")
+        endpoint = f"repos/{self._head_repo(cr)}/contents/{quote(path, safe='/')}?ref={ref}"
         try:
             data = await self._api(endpoint)
         except ForgeNotFound as e:
-            raise ForgeException(f"{path} does not exist at the head commit of {cr.ref}") from e
+            raise ForgeException(
+                f"{path} was not found at the head commit of {cr.ref} (or the source "
+                "repository is gone or private)"
+            ) from e
         return decode_file_payload(data, path)
 
     async def commit_suggestion(

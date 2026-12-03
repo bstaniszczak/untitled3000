@@ -83,6 +83,8 @@ def decode_file_payload(data: Any, path: str, *, max_bytes: int = MAX_HEAD_FILE_
     raw = info.get("content")
     if info.get("encoding") != "base64" or not isinstance(raw, str):
         raise ForgeException(f"{path} is too large to load from the host")
+    if len(raw) > max_bytes * 3 // 2 + 16:  # before decoding: base64 is 4/3 + line breaks
+        raise ForgeException(f"{path} is too large to load from the host")
     try:
         out = base64.b64decode(raw)
     except (binascii.Error, ValueError) as e:

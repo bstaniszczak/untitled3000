@@ -985,9 +985,10 @@ class GitLabRepo(ForgeRepo):
         elif verdict == "request_changes":
             problem = await self._request_changes(cr)
             if problem:
+                posted = review is not None or bool(body.strip())
                 warnings.append(
-                    f"GitLab did not take 'request changes' ({problem}); your comments were "
-                    "published"
+                    f"GitLab did not take 'request changes' ({problem})"
+                    + ("; your comments were published" if posted else "")
                 )
         return tuple(warnings)
 
@@ -1018,28 +1019,33 @@ class GitLabRepo(ForgeRepo):
             await self._api(f"{self._mr}/{cr.number}/draft_notes/{i}", method="DELETE")
 
     async def approve(self, cr: ChangeRequest) -> None:
-        """Approve ``cr`` as it was reviewed (``sha`` = its head commit).
+        """Approve ``cr`` as it was reviewed (``sha`` = the head commit the user loaded).
 
         GitLab answers 401 to an approval it refuses, logged in or not (already approved,
         not allowed to approve), and 401 / 409 when it does not accept the ``sha`` although
         it is the head (the target branch moved: a newer diff version with the same head).
-        In that case the head is checked again and the approval sent without the ``sha``.
+        In that case the head is checked again and the approval sent without the ``sha`` —
+        which GitLab would give to whatever head exists by then, so the merge request is
+        read once more afterwards and an approval that landed on a newer head is revoked.
+        Without a known head the merge request is read first and its head is the guard.
         """
         endpoint = f"{self._mr}/{cr.number}/approve"
-        if cr.head_sha:
+        head = cr.head_sha
+        fresh: ChangeRequest | None = None
+        if not head:  # nothing the user saw to guard with: the head read now is the guard
+            fresh = await self.get(cr.number)
+            head = fresh.head_sha
+        if head:
             try:
-                await self._api(endpoint, method="POST", body={"sha": cr.head_sha})
+                await self._api(endpoint, method="POST", body={"sha": head})
                 return
             except ForgeError as e:
                 if e.status not in (401, 409):
                     raise
             # not logged in: this request fails with the login hint
             fresh = await self.get(cr.number)
-            if fresh.head_sha != cr.head_sha:
-                raise ForgeException(
-                    f"merge request !{cr.number} has new commits: reload it and review them "
-                    "before approving"
-                )
+            if fresh.head_sha != head:
+                raise self._new_commits(cr)
             if approval_blocker(fresh):  # no point in asking again
                 raise self._refused(cr, fresh)
         try:
@@ -1048,6 +1054,26 @@ class GitLabRepo(ForgeRepo):
             if e.status != 401:
                 raise
             raise self._refused(cr, await self.get(cr.number)) from e
+        if not head:  # GitLab sent no head at all: nothing to compare with
+            return
+        if (await self.get(cr.number)).head_sha == head:
+            return
+        try:  # a push landed between the check and the approval: it was not reviewed
+            await self.unapprove(cr)
+        except ForgeException as e:
+            raise ForgeException(
+                f"merge request !{cr.number} has new commits and your approval was given to the "
+                f"newer head ({e}): revoke it by hand (Revoke My Approval) and review the "
+                "new commits"
+            ) from e
+        raise self._new_commits(cr)
+
+    @staticmethod
+    def _new_commits(cr: ChangeRequest) -> ForgeException:
+        return ForgeException(
+            f"merge request !{cr.number} has new commits: reload it and review them "
+            "before approving"
+        )
 
     @staticmethod
     def _refused(cr: ChangeRequest, fresh: ChangeRequest) -> ForgeException:
@@ -1075,11 +1101,15 @@ class GitLabRepo(ForgeRepo):
         if not cr.head_sha:
             raise ForgeException(f"{cr.ref} has no head commit")
         project = cr.source_project_id or self.ref.project_id
-        endpoint = f"projects/{project}/repository/files/{quote(path, safe='')}?ref={cr.head_sha}"
+        ref = quote(cr.head_sha, safe="")
+        endpoint = f"projects/{project}/repository/files/{quote(path, safe='')}?ref={ref}"
         try:
             data = await self._api(endpoint)
         except ForgeNotFound as e:
-            raise ForgeException(f"{path} does not exist at the head commit of {cr.ref}") from e
+            raise ForgeException(
+                f"{path} was not found at the head commit of {cr.ref} (or the source "
+                "repository is gone or private)"
+            ) from e
         return decode_file_payload(data, path)
 
     async def commit_suggestion(

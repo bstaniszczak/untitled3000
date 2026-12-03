@@ -136,6 +136,8 @@ def test_classify_error() -> None:
     assert model.classify_error(NoForgeRemote(["origin C:/x"])).status == "no_remote"
     assert model.classify_error(ForgeDisabled()).status == "disabled"
     assert model.classify_error(ValueError("boom")) == model.Problem("error", "boom")
+    leaked = model.classify_error(RuntimeError("fatal: https://bob:s3cret@host.example/x.git"))
+    assert "s3cret" not in leaked.message and "bob:***@host.example" in leaked.message
 
 
 def test_details_html() -> None:
@@ -244,6 +246,11 @@ def test_list_note() -> None:
     failed = note("gitlab", "assigned", loading=False, shown=1, error="HTTP 500")
     assert failed == "Could not load “Assigned to me”: HTTP 500"
     assert model.filter_label("review_requested") == "Review requested"
+
+
+def test_a_shortcut_filter_is_not_saved_for_the_project() -> None:
+    assert model.filter_to_save("open", "waiting", shortcut=True) == "open"
+    assert model.filter_to_save("open", "mine", shortcut=False) == "mine"
 
 
 def test_parse_filter_takes_only_known_filters() -> None:

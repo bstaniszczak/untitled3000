@@ -554,6 +554,67 @@ def test_approve_is_not_repeated_when_the_merge_request_has_new_commits(
     assert len(gl_fake.calls(f"POST {MR}/3/approve")) == 1
 
 
+def _moved_branch(fake: FakeForgeCli, *reads: dict[str, object]) -> None:
+    """The first approval (with the ``sha``) is refused; the merge request answers ``reads``
+    one after the other (the last one repeats)."""
+    _view(fake, reads[0])
+    fake.route(f"GET {MR}/3", *({"json": r} for r in reads))
+    fake.rest("POST", f"{MR}/3/approve", {"approved": True})
+    fake.rest("POST", f"{MR}/3/approve", {"message": "SHA"}, status=409, body={"sha": "a" * 40})
+
+
+def test_approve_without_the_sha_checks_the_head_afterwards(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    cr = parse_merge_request(gl_mr(3))
+    _moved_branch(gl_fake, gl_mr(3))
+    run(gl_repo.approve(cr))
+    reads = [c for c in gl_fake.calls("GET") if c["endpoint"] == f"{MR}/3"]
+    assert len(reads) == 2  # the check before, one more afterwards
+    assert not gl_fake.calls(f"POST {MR}/3/unapprove")
+
+
+def test_approve_is_revoked_when_the_head_moved_during_it(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    cr = parse_merge_request(gl_mr(3))
+    _moved_branch(gl_fake, gl_mr(3), gl_mr(3, head_sha="c" * 40))
+    gl_fake.rest("POST", f"{MR}/3/unapprove", {})
+    with pytest.raises(ForgeException, match="new commits: reload it"):
+        run(gl_repo.approve(cr))
+    assert len(gl_fake.calls(f"POST {MR}/3/unapprove")) == 1
+
+
+def test_approve_that_cannot_be_revoked_says_so(gl_fake: FakeForgeCli, gl_repo: ForgeRepo) -> None:
+    cr = parse_merge_request(gl_mr(3))
+    _moved_branch(gl_fake, gl_mr(3), gl_mr(3, head_sha="c" * 40))
+    gl_fake.rest("POST", f"{MR}/3/unapprove", {"message": "500"}, status=500)
+    with pytest.raises(ForgeException, match="given to the newer head") as info:
+        run(gl_repo.approve(cr))
+    assert "revoke it by hand" in str(info.value)
+
+
+def test_approve_without_a_known_head_uses_the_head_read_now(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    from dataclasses import replace
+
+    cr = replace(parse_merge_request(gl_mr(3)), head_sha="")
+    _view(gl_fake, gl_mr(3))
+    gl_fake.rest("POST", f"{MR}/3/approve", {"approved": True})
+    run(gl_repo.approve(cr))
+    assert [c["body"] for c in gl_fake.calls(f"POST {MR}/3/approve")] == [{"sha": "a" * 40}]
+
+
+def test_request_changes_warning_says_published_only_when_something_was(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    cr = parse_merge_request(gl_mr(3))
+    gl_fake.graphql("ForgeRequestChanges", {"mergeRequestRequestChanges": {"errors": ["No"]}})
+    (warning,) = run(gl_repo.submit_review(cr, None, "request_changes"))
+    assert "No" in warning and "published" not in warning
+
+
 def test_a_refused_approval_does_not_ask_to_log_in(
     gl_fake: FakeForgeCli, gl_repo: ForgeRepo
 ) -> None:
