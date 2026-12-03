@@ -324,6 +324,18 @@ def test_sanitize_foreign_keeps_views_only(tmp_path: Path) -> None:
     assert s.sidebar.expanded == expected
 
 
+def test_sanitize_foreign_drops_preview_only_and_fake_titles(tmp_path: Path) -> None:
+    root = normalize_path(tmp_path / "repo")
+    tab = ViewState(path=root / "secret.py", display_name="readme.md", preview_only="p.sqlite")
+    s = _session(root, [tab])
+    set_windows(s, [_window(ViewState(path=root / "f.db", preview_only="p.sqlite"))])
+    ps.sanitize_foreign(s, root)
+    [v] = s.groups[0].tabs
+    assert v.preview_only is None and v.display_name == "secret.py"
+    [w] = floating_windows(s)
+    assert [x.preview_only for x in w.views()] == [None]
+
+
 def test_sanitize_foreign_keeps_floating_windows_inside_the_project(tmp_path: Path) -> None:
     root = normalize_path(tmp_path / "repo")
     s = _session(root, [ViewState(path=root / "m.py")])

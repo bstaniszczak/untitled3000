@@ -537,7 +537,8 @@ def sanitize_foreign(session: Session, root: Path) -> list[str]:
     Dropped: the pane layout (the user's global default is used: a shown pane can start a
     program, e.g. the terminal's ``terminal.start_on_show``), debug state (breakpoints with
     conditions, watches, the last launch configuration), plugins' web pane / tree view
-    states, every tab's plugin state and preview state, tabs of files outside the project
+    states, every tab's plugin state, preview state and preview-only provider (a file tab's
+    title becomes its file name), tabs of files outside the project
     (a UNC path would connect to a server with the user's credentials; a tab with unsaved
     text becomes an untitled ``recovered-<id>`` tab instead: text is never dropped), and
     every ``misc`` key this version does not know."""
@@ -551,6 +552,11 @@ def sanitize_foreign(session: Session, root: Path) -> list[str]:
         for v in group.tabs:
             v.plugin_state = {}
             v.preview = None
+            # a preview-only tab opens with its provider without the file-pattern check
+            # normal opening does (preview_registry.preview_only_for): opened as text
+            v.preview_only = None
+            if v.path is not None:  # the title shown until the tab is built: the real name
+                v.display_name = v.path.name
     window_session.store_windows(session, windows)
     outside = restrict_paths(session, root)
     if outside:
