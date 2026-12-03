@@ -1,0 +1,181 @@
+"""RP2040 (and other UF2) boards: find the BOOTSEL drive, copy the ``.uf2`` file to it."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+from collections.abc import Iterable
+from pathlib import Path
+
+from untitled3000 import platform
+from untitled3000.core import mpy_flash
+from untitled3000.core.mpy_boards import Board
+from untitled3000.core.mpy_flash import INFO_FILE, Uf2Drive
+from untitled3000.services.micropython.flash.firmware import validate_firmware
+from untitled3000.services.micropython.flash.models import (
+    FlashCancel,
+    FlashProgress,
+    FlashResult,
+    ProgressCallback,
+    SessionHook,
+)
+
+log = logging.getLogger(__name__)
+
+CHUNK = 64 * 1024
+BOOTSEL_HELP = (
+    "Hold the BOOTSEL button while plugging the board in (or press RESET while holding "
+    "BOOTSEL); a drive named RPI-RP2 appears."
+)
+
+
+def read_candidates(roots: Iterable[str]) -> list[tuple[str, str | None]]:
+    """``(root, text of INFO_UF2.TXT or None)`` for each root (blocking: touches the
+    volumes)."""
+    out: list[tuple[str, str | None]] = []
+    for root in roots:
+        try:
+            text: str | None = (Path(root) / INFO_FILE).read_text(
+                encoding="utf-8", errors="replace"
+            )
+        except OSError:
+            text = None
+        out.append((root, text))
+    return out
+
+
+def list_uf2_drives_sync(roots: Iterable[str] | None = None) -> list[Uf2Drive]:
+    """The BOOTSEL drives mounted now (blocking; ``roots``: tests, else the OS's)."""
+    found = roots if roots is not None else platform.removable_roots()
+    return mpy_flash.find_uf2_drives(read_candidates(found))
+
+
+async def list_uf2_drives(roots: Iterable[str] | None = None) -> list[Uf2Drive]:
+    """:func:`list_uf2_drives_sync` in a worker thread."""
+    return await asyncio.to_thread(list_uf2_drives_sync, roots)
+
+
+class _Copy:
+    """The outcome of the copy thread."""
+
+    def __init__(self) -> None:
+        self.cancelled = False
+        self.error = ""
+        self.done = False  # every byte was written
+
+
+def copy_firmware(
+    firmware: Path,
+    target: Path,
+    cancel: FlashCancel | None,
+    report: ProgressCallback | None,
+    chunk: int = CHUNK,
+) -> _Copy:
+    """Blocking copy of ``firmware`` to ``target`` in ``chunk`` pieces, ``report`` at each.
+    Cancelled: the partial file is removed (best effort). An error while writing is a
+    failure; one after the last byte (the board rebooted and the drive vanished) is not."""
+    result = _Copy()
+    size = firmware.stat().st_size
+    written = 0
+    try:
+        with firmware.open("rb") as src, target.open("wb") as dst:
+            while block := src.read(chunk):
+                if cancel is not None and cancel.cancelled:
+                    result.cancelled = True
+                    break
+                dst.write(block)
+                written += len(block)
+                if report is not None:
+                    pct = 100.0 * written / size if size else 100.0
+                    report(FlashProgress("writing", min(pct, 100.0), "Copying"))
+            if not result.cancelled:
+                result.done = written >= size
+                with contextlib.suppress(OSError):  # the drive may be gone already
+                    dst.flush()
+                    os.fsync(dst.fileno())
+    except OSError as e:
+        # the final close / flush of a board that already rebooted is no failure
+        if written >= size and not result.cancelled:
+            result.done = True
+        else:
+            result.error = e.strerror or str(e)
+    if result.cancelled:
+        with contextlib.suppress(OSError):
+            target.unlink()
+    return result
+
+
+async def flash_uf2(
+    board: Board,
+    firmware: Path,
+    drive: Path | str,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: FlashCancel | None = None,
+    before: SessionHook | None = None,
+    after: SessionHook | None = None,
+    chunk: int = CHUNK,
+) -> FlashResult:
+    """Copy ``firmware`` (a ``.uf2``) to the BOOTSEL ``drive`` (its root) in a worker
+    thread; ``progress`` is called on the loop thread. The board reboots when the last
+    block arrives, so the drive vanishing right after the copy is success; an error while
+    writing is a failure. ``before`` / ``after``: as in :func:`flash_esp` (the device
+    session; a board in BOOTSEL mode has no MicroPython port, so ``before`` is usually
+    unnecessary — but ``after`` is a good moment to wait for the board and reconnect)."""
+    check = await validate_firmware(board, firmware)
+    if not check.ok:
+        return FlashResult("failed", " ".join(check.errors))
+    root = Path(drive)
+    if not await asyncio.to_thread((root / INFO_FILE).is_file):
+        return FlashResult(
+            "failed",
+            f"{root} is not a BOOTSEL drive (no {INFO_FILE}). " + BOOTSEL_HELP,
+            warnings=check.warnings,
+        )
+    loop = asyncio.get_running_loop()
+
+    def report(ev: FlashProgress) -> None:  # from the worker thread
+        if progress is not None:
+            loop.call_soon_threadsafe(_deliver, progress, ev)
+
+    if before is not None:
+        try:
+            await before()
+        except Exception as e:
+            log.exception("flash: closing the device session failed")
+            return FlashResult("failed", f"Could not release the board: {e}")
+    try:
+        target = root / firmware.name
+        res = await asyncio.to_thread(copy_firmware, firmware, target, cancel, report, chunk)
+    finally:
+        if after is not None:
+            try:
+                await asyncio.shield(after())
+            except Exception:
+                log.exception("flash: reopening the device session failed")
+    if res.cancelled:
+        return FlashResult(
+            "cancelled",
+            "Cancelled: the copy was stopped. The board is still in BOOTSEL mode — copy "
+            "the file again to finish.",
+            warnings=check.warnings,
+        )
+    if not res.done:
+        return FlashResult(
+            "failed",
+            f"Copying to {root} failed: {res.error or 'unknown error'}. Unplug the board, "
+            "hold BOOTSEL and plug it in again to retry.",
+            warnings=check.warnings,
+        )
+    if progress is not None:
+        progress(FlashProgress("resetting", None, "The board restarts"))
+    return FlashResult("ok", "Firmware copied. The board restarts.", warnings=check.warnings)
+
+
+def _deliver(progress: ProgressCallback, ev: FlashProgress) -> None:
+    try:
+        progress(ev)
+    except Exception:
+        log.exception("flash progress callback failed")

@@ -218,6 +218,29 @@ def drive_type(path: str) -> DriveType:
     return "unknown"
 
 
+def removable_roots() -> list[str]:
+    r"""Roots of the mounted volumes a USB bootloader drive (a Pico in BOOTSEL mode) can
+    appear as, read fresh (no cache: the drive was mounted a moment ago).
+
+    Windows: the local and removable drive letters (not network drives, not optical).
+    Linux: mount points of FAT / exFAT file systems; macOS: the same, from ``getmntinfo``.
+    Only lists mount points — never touches the volumes, so it does not block on them.
+    """
+    if IS_WINDOWS:
+        from untitled3000.platform import windows
+
+        keep = (windows.DRIVE_REMOVABLE, windows.DRIVE_FIXED)
+        return [r for r in windows.logical_drive_roots() if windows.get_drive_type(r) in keep]
+    from untitled3000.platform import posixfs
+
+    try:
+        mounts = posixfs.read_mac_mounts() if IS_MACOS else posixfs.read_linux_mounts()
+    except OSError, ValueError:
+        return []
+    fat = {"vfat", "msdos", "exfat", "fat", "fat32", "fuseblk"}
+    return [point for point, fstype in mounts if fstype.lower() in fat]
+
+
 def reveal_command(path: str | os.PathLike[str]) -> list[str] | str | None:
     r"""Command that shows ``path`` selected in the system file manager (for
     ``subprocess.Popen``), or ``None`` where there is no such command (Linux: callers open

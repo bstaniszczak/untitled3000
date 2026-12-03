@@ -403,3 +403,70 @@ shown when the file imports `machine`, a board is connected or the setting is se
 tooltip comes from the new `StatusFields.set_tip` (status bar `EVT_MOTION`).
 `bridge.on_board_changed(cb)` -> `Disposable`: `cb(view, resolution)` when the active Python
 view's resolution changes. Command: `micropython.select_board`.
+
+## Firmware flashing (`services/micropython/flash/`, `core/mpy_flash.py`; wx-free)
+
+The non-GUI part of "Flash Firmware…" (the dialog / command / status-bar progress, closing and
+reopening the device session are the UI step's job). Two methods, chosen by
+`core.mpy_flash.flash_method(board)`: `Board.esptool_chip` set (ESP32 family) -> **esptool**;
+`None` (RP2040) -> copy a **`.uf2`** to the BOOTSEL drive.
+
+| Module | Role |
+|---|---|
+| `core/mpy_flash.py` | pure: `plan_esptool` (argv steps), `check_firmware` (extension, size <= 32 MB, UF2 structure + family, ESP magic byte as a *warning*), `EsptoolProgress` (output chunks -> `ProgressEvent`), `classify_failure` (short user message), `find_uf2_drives` / `drives_for_board` (`INFO_UF2.TXT`) |
+| `flash/env.py` | `EsptoolEnv`: managed environment, `ESPTOOL_VERSION` (the ONE pin) |
+| `flash/esp.py` | `flash_esp(...)` |
+| `flash/uf2.py` | `list_uf2_drives()`, `flash_uf2(...)` |
+| `flash/firmware.py` | `validate_firmware(board, path)` (reads the file in a worker thread) |
+| `flash/models.py` | `FlashProgress`, `FlashResult`, `FlashCancel`, `SessionHook` |
+| `platform/__init__.py` | `removable_roots()`: drive letters (Windows, `GetLogicalDrives`) / FAT mount points (Linux `/proc/self/mounts`, macOS `getmntinfo`), read fresh |
+
+**API the UI calls** (all `async`, on the AsyncRuntime loop; callbacks run on the loop thread):
+
+```python
+await validate_firmware(board, path) -> FirmwareCheck            # errors block, warnings are shown
+EsptoolEnv().ready / await EsptoolEnv().ensure(progress) -> argv # prefix; FlashEnvError on failure
+await flash_esp(board, port, firmware, *, env, progress=None, erase=False, baud=460800,
+                cancel=None, before=None, after=None) -> FlashResult
+await list_uf2_drives() -> list[Uf2Drive]                        # core.mpy_flash.drives_for_board filters
+await flash_uf2(board, firmware, drive, *, progress=None, cancel=None, before=None, after=None)
+```
+
+`FlashProgress(phase, percent|None, text, step, steps)`, phases `preparing` (env build) /
+`connecting` / `erasing` / `writing` / `verifying` / `resetting`. `FlashResult(status, message,
+log, warnings)`: `status` is `ok` / `cancelled` / `failed`; `message` is short and readable,
+`log` is esptool's raw output tail. `FlashCancel().cancel()` works from any thread; cancelling
+the task also kills esptool (and re-raises). `before()` / `after()` are the seam to the device
+session: `before` closes it once the file and the environment are ready (a bad file never
+touches the session), `after` always runs afterwards, also after a failure or a cancel.
+One esptool flash per port at a time (a second one gets a `failed` result).
+
+**The esptool environment.** `<user cache>/mpy-tools/esptool/<key>/` (`U3K_HOME/cache/...` in
+tests): a virtual environment made by the *bundled uv* through `PluginEnvs` (the plugin
+environment machinery - same uv lookup, kill-on-cancel, no half-built folder), with
+`esptool==ESPTOOL_VERSION` installed. The key hashes the requirement, so bumping the pin builds
+a new environment and deletes the old one; an interrupted build is never "ready". Offline / uv
+missing -> `FlashEnvError` with a readable text; calling `ensure` again retries. Never a
+system-wide install and never the project's `.venv`. esptool is GPL-2.0-or-later: it is
+only *run* (`python -m esptool ...`, argv list, no shell) from that environment, never imported or
+bundled.
+
+**CLI.** Pinned: esptool 5.7.0 (verified with `python -m esptool --help`, `write-flash --help`,
+`erase-flash --help`). Global options go *before* the command: `--chip <esptool_chip> --port P
+--baud B erase-flash` / `write-flash 0x<firmware_offset> <file>` (v5 spelling; `erase_flash` /
+`write_flash` are deprecated aliases). Output is run with `PYTHONUNBUFFERED`, `PYTHONUTF8`,
+`NO_COLOR`; piped (no TTY) v5 prints one "Writing at 0x... NN%" line per update, v4 and TTY
+runs redraw with `` - `EsptoolProgress` accepts both (`(NN %)` and `NN.N%`). When bumping the
+pin, re-check: the command names, the output strings the parser and `classify_failure` match,
+and that `tests/fake_esptool.py` still looks like the real thing.
+
+**UF2.** `flash_uf2` copies in 64 KiB chunks in a worker thread (progress is marshalled back to
+the loop). The board reboots when the last block lands, so an error *after* the last byte (the
+drive vanished) is success; an error before it is a failure; cancelling removes the partial
+file (the board stays in BOOTSEL - copy again). The target must contain `INFO_UF2.TXT`.
+
+**Tests.** `tests/core/test_mpy_flash.py` (pure), `tests/services/micropython/test_mpy_flash_service.py`
+with `tests/fake_uv.py` (the environment), `tests/fake_esptool.py` (output with `` progress,
+failures, slow modes for cancelling) and a temp folder as the BOOTSEL drive. Nothing touches a
+serial port, the network or a real uv; `U3K_TEST_REAL_UV=1` adds one test that builds the real
+environment (downloads esptool from PyPI into a temp uv cache).
