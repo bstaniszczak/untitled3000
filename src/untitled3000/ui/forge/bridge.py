@@ -1224,13 +1224,35 @@ class ForgeBridge:
         )
 
     def submit_review(self) -> None:
-        found = self.need_current()
+        """Review the pane's selected change request (pane shown), else the current
+        branch's. Only the current one has its pending review loaded: for another one it
+        is asked for first."""
+        found = self.target()
         if found is None:
             return
         fs, cr = found
         repo = fs.repo
         assert repo is not None
-        pending = fs.pending
+        if not cr.is_open:
+            self.frame.set_status_message(f"{cr.ref} is {cr.state}")
+            return
+        if fs.current is not None and fs.current.number == cr.number:
+            self._submit_review(fs, cr, fs.pending)
+            return
+        self.run(
+            fs,
+            repo.pending_review(cr),
+            label=f"Loading your pending review of {cr.ref}…",
+            done=lambda pending: self._submit_review(fs, cr, pending),
+            reload=False,
+        )
+
+    def _submit_review(
+        self, fs: ForgeState, cr: ChangeRequest, pending: PendingReview | None
+    ) -> None:
+        repo = fs.repo
+        if repo is None:
+            return
         note = ""
         if not repo.can_request_changes:
             note = "GitLab: Request changes is not available through its API."

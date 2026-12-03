@@ -55,6 +55,15 @@ minor versions may still change settings, commands and the plugin API.
   `history.enabled`, `history.max_days`,
   `history.max_total_mb`, `history.max_file_kb`, `history.exclude`.
 
+## [0.7.2] - 2026-12-03
+
+### Fixed
+- Code Review: **Submit Review…** (approve, comment, request changes) always acted on the
+  pull / merge request of the **current branch**, also when another one was selected in the
+  pane - so approving a colleague's merge request from the list tried to approve your own
+  (GitLab then refused it). It now acts on the pane's selection when the pane is shown, like
+  Merge and Revoke Approval, and loads your pending review of that one first.
+
 ## [0.7.1] - 2026-12-03
 
 The MicroPython board support below (pin data, pin checks, the Pinout pane) grew out of the

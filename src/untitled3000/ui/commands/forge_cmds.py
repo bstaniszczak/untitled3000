@@ -261,7 +261,8 @@ def start_review(ctx: CommandContext) -> None:
 @commands.command("forge.submit_review", title="Code Review: Submit Review…")
 def submit_review(ctx: CommandContext) -> None:
     """Publish your pending review with a verdict — Comment, Approve or Request changes —
-    and an optional summary. Without pending comments it is a review of its own (e.g. a
+    and an optional summary, on the pull / merge request selected in the pane (pane shown),
+    else the current branch's. Without pending comments it is a review of its own (e.g. a
     plain approval). GitLab has no "request changes" in its API: the comments are
     published."""
     _forge(ctx).submit_review()
