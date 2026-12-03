@@ -234,7 +234,7 @@ class PluginUI:
         decor.view_moved(old, new)
         for rec in list(self.host.records.values()):
             if rec.runtime is not None:
-                rec.runtime.view_moved(old, new)
+                rec.runtime.decorations.view_moved(old, new)
 
     def _all_views(self) -> list[EditorView]:
         out: list[EditorView] = []

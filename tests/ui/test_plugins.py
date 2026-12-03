@@ -189,7 +189,7 @@ def test_install_and_use_a_plugin(host: Any, u3k: Any, repo: PluginRepo, tmp_pat
     u3k.focus_view(notes)
     assert u3k.run_command("sample_tools.mark_todo")
     rt = rec.runtime
-    number = rt._indicators["todo"]
+    number = rt.decorations._indicators["todo"]
     assert notes.IndicatorAllOnFor(0) & (1 << number)
     assert decor.annotation_lines(notes) == {0: "3 TODOs"}
     assert notes.AnnotationGetText(0) == "3 TODOs"

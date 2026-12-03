@@ -21,7 +21,6 @@ from untitled3000 import api
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.commands import CommandContext as CoreContext
 from untitled3000.core.disposable import Disposable
-from untitled3000.ui.plugins import decor, margins
 from untitled3000.ui.plugins.wx_context import (
     _Commands,
     _contained,
@@ -31,6 +30,8 @@ from untitled3000.ui.plugins.wx_context import (
     _Settings,
     _Task,
 )
+from untitled3000.ui.plugins.wx_decorations import DEFAULT_HIGHLIGHT as DEFAULT_HIGHLIGHT
+from untitled3000.ui.plugins.wx_decorations import RuntimeDecorations
 from untitled3000.ui.plugins.wx_fields import _StatusField, _TextInputHook
 from untitled3000.ui.plugins.wx_view import WxView
 from untitled3000.ui.plugins.wx_window import WxWindow
@@ -39,9 +40,6 @@ if TYPE_CHECKING:
     from untitled3000.services.plugin_env import EnvInfo
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.plugins.host import PluginHost, PluginRecord
-
-
-DEFAULT_HIGHLIGHT = "#e5c07b"
 
 
 _FIELD_NAME = re.compile(r"[A-Za-z0-9_]+")
@@ -60,13 +58,8 @@ class PluginRuntime(api.PluginContext):
         self._settings = _Settings(self)
         self._log = _Logger(self)
         self._tasks: set[_Task] = set()
-        self._indicators: dict[str, int] = {}  # key -> indicator number (from decor's pool)
-        # indicator number -> (style, colour) as last defined (definitions are per view)
-        self._looks: dict[int, tuple[str, str]] = {}
-        self._decorated: list[EditorView] = []
+        self.decorations = RuntimeDecorations(self)  # highlights, carets, undo groups
         self._site_paths: list[str] = []  # sys.path entries of its environment
-        self._carets: list[tuple[EditorView, int, bool]] = []  # (view, style, overtype) before
-        self._undo_groups: list[Disposable] = []  # View.begin_undo_group handles still open
         self._secrets: api.Secrets | None = None  # ctx.secrets (API 1.2)
         self._debug: api.Debug | None = None  # ctx.debug (API 1.3)
 
@@ -503,87 +496,6 @@ class PluginRuntime(api.PluginContext):
     def view(self, ed: EditorView) -> WxView:
         return WxView(ed, self)
 
-    def touch(self, ed: EditorView) -> None:
-        if not any(v is ed for v in self._decorated):
-            self._decorated.append(ed)
-
-    def open_undo_group(self, ed: EditorView) -> Disposable:
-        """The handle of an undo group just begun on ``ed`` (ended once: by the plugin or
-        when it stops)."""
-
-        def end() -> None:
-            if handle in self._undo_groups:
-                self._undo_groups.remove(handle)
-            if ed:
-                ed.EndUndoAction()
-
-        handle = Disposable(end)
-        self._undo_groups.append(handle)
-        return handle
-
-    def remember_caret(self, ed: EditorView) -> None:
-        """Keep ``ed``'s caret style and overtype before this plugin's first change."""
-        if not any(v is ed for v, _s, _o in self._carets):
-            self._carets.append((ed, ed.GetCaretStyle(), bool(ed.GetOvertype())))
-
-    def paint_indicator(
-        self,
-        ed: EditorView,
-        key: str,
-        style: str,
-        color: str | None,
-        ranges: list[tuple[int, int]],
-    ) -> None:
-        number = self._indicators.get(key)
-        if number is None:
-            number = self._indicators[key] = decor.allocate()
-        self.touch(ed)
-        accent = self.host.app.theme.color("plugin_highlight", DEFAULT_HIGHLIGHT)
-        self._looks[number] = (style, color or accent)
-        decor.define_indicator(ed, number, style, color or accent)
-        decor.fill(ed, number, ranges)
-
-    def view_moved(self, old: EditorView, new: EditorView) -> None:
-        """``old``'s tab moved to another window as ``new``, a view of the same document
-        (``ui/editor/move.py``): the highlights (indicator ranges are document data) get
-        their definitions in the new view, and what is undone when the plugin stops (its
-        decorations, the caret style it set) applies to the new view."""
-        self._decorated = [new if v is old else v for v in self._decorated]
-        self._carets = [(new if v is old else v, s, o) for v, s, o in self._carets]
-        if not any(v is new for v in self._decorated):
-            return
-        for number in self._indicators.values():
-            look = self._looks.get(number)
-            if look is not None and decor.has_ranges(new, number):
-                decor.define_indicator(new, number, *look)
-
-    def clear_view(self, ed: EditorView, key: str | None) -> None:
-        if not ed:
-            return
-        cleared: list[str] = []
-        for k, number in list(self._indicators.items()):
-            if key is None or k == key:
-                decor.clear_indicator(ed, number)
-                cleared.append(k)
-        decor.clear_annotations(ed, self.name, key)
-        margins.clear(ed, self.name, key)  # margin and region markers (API 1.3.0)
-        self._release_unused(cleared)
-
-    def _release_unused(self, keys: list[str]) -> None:
-        """A highlight key no tab shows any more gives its slot back to the shared pool
-        (there are only :data:`decor.INDICATOR_POOL` for all plugins together)."""
-        for k in keys:
-            number = self._indicators.get(k)
-            if number is None:
-                continue
-            try:
-                shown = any(v and decor.has_ranges(v, number) for v in self._decorated)
-            except RuntimeError:  # a half-destroyed widget
-                shown = True
-            if not shown:
-                del self._indicators[k]
-                decor.release(number)
-
     def dispose(self) -> list[BaseException]:
         """Stop: cancel tasks, undo subscriptions, end open undo groups, remove decorations,
         restore carets."""
@@ -593,29 +505,6 @@ class PluginRuntime(api.PluginContext):
         self._tasks.clear()
         errors = self.subscriptions.dispose_all()
         self.host.ui.plugin_stopped(self.name)
-        for group in reversed(list(self._undo_groups)):  # left open by the plugin
-            try:
-                group.dispose()
-            except Exception as e:
-                errors.append(e)
-        self._undo_groups.clear()
-        for ed in self._decorated:
-            if ed:
-                try:
-                    self.clear_view(ed, None)
-                except Exception as e:  # a half-destroyed widget
-                    errors.append(e)
-        self._decorated.clear()
-        for ed, style, overtype in reversed(self._carets):
-            if ed:
-                try:
-                    ed.SetCaretStyle(style)
-                    ed.SetOvertype(overtype)
-                except Exception as e:
-                    errors.append(e)
-        self._carets.clear()
-        for number in self._indicators.values():
-            decor.release(number)
-        self._indicators.clear()
+        self.decorations.dispose(errors)
         self.remove_site_packages()
         return errors

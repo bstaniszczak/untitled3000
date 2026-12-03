@@ -176,7 +176,7 @@ class WxView(api.View):
         if self._rt.stopped:
             return Disposable()
         ed.BeginUndoAction()
-        return self._rt.open_undo_group(ed)
+        return self._rt.decorations.open_undo_group(ed)
 
     def set_caret(
         self, style: api.CaretStyle | None = None, *, overtype: bool | None = None
@@ -190,7 +190,7 @@ class WxView(api.View):
         ed = self.editor
         if self._rt.stopped:
             return
-        self._rt.remember_caret(ed)
+        self._rt.decorations.remember_caret(ed)
         if style is not None:
             base = stc.STC_CARETSTYLE_BLOCK if style == "block" else stc.STC_CARETSTYLE_LINE
             # keep the flags above the insert-mode bits (overstrike / block-after styles)
@@ -211,7 +211,7 @@ class WxView(api.View):
         rs = list(regions)
         flat = to_bytes(ed, [p for r in rs for p in (r.begin, r.end)])
         ranges = [(flat[2 * i], flat[2 * i + 1]) for i in range(len(rs))]
-        self._rt.paint_indicator(ed, key, style, color, ranges)
+        self._rt.decorations.paint_indicator(ed, key, style, color, ranges)
 
     def mark_lines(self, key: str, lines: Iterable[int], *, color: str | None = None) -> None:
         ed = self.editor
@@ -223,16 +223,16 @@ class WxView(api.View):
                 if end == start:  # empty line: cover the line break so it shows
                     end = ed.PositionFromLine(line + 1) if line < last else start
                 ranges.append((start, end))
-        self._rt.paint_indicator(ed, key, "line", color, ranges)
+        self._rt.decorations.paint_indicator(ed, key, "line", color, ranges)
 
     def annotate(self, key: str, line: int, text: str | None) -> None:
         ed = self.editor
-        self._rt.touch(ed)
+        self._rt.decorations.touch(ed)
         margins.track(ed, self._rt.host.app)  # notes follow edits (API 1.3.0)
         decor.set_annotation(ed, (self._rt.name, key), line, text)
 
     def clear_decorations(self, key: str | None = None) -> None:
-        self._rt.clear_view(self.editor, key)
+        self._rt.decorations.clear_view(self.editor, key)
 
     # -- API 1.3: margin and region markers
     def set_margin_markers(self, key: str, markers: Mapping[int, api.MarginMarker]) -> None:
@@ -252,7 +252,7 @@ class WxView(api.View):
         ed = self.editor
         if self._rt.stopped:
             return
-        self._rt.touch(ed)
+        self._rt.decorations.touch(ed)
         margins.set_marks(ed, self._rt.host.app, (self._rt.name, key), checked)
 
     def clear_margin_markers(self, key: str | None = None) -> None:
@@ -278,7 +278,7 @@ class WxView(api.View):
         ed = self.editor
         if self._rt.stopped:
             return
-        self._rt.touch(ed)
+        self._rt.decorations.touch(ed)
         margins.set_regions(ed, self._rt.host.app, (self._rt.name, key), checked)
 
     def clear_region_markers(self, key: str | None = None) -> None:
