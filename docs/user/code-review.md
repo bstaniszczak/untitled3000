@@ -334,6 +334,8 @@ says so.
   the current branch's; the dialog's title line names it.
   An approval applies to the commits you loaded: when the merge request got new commits in
   the meantime, the editor asks you to reload and review them first.
+  (GitLab: when the approval had to be sent without the commit check and new commits turn up
+  right then, it is revoked again and you get the same message.)
   **Approve** is disabled, with the reason beside it, when the host says you cannot approve:
   "You are the author of this merge request", "You have already approved it", "You are not
   among the eligible approvers" (or "GitLab does not let you approve this merge request"

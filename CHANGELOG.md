@@ -78,6 +78,12 @@ minor versions may still change settings, commands and the plugin API.
 ## [0.7.2] - 2026-12-03
 
 ### Fixed
+- Code Review (GitLab): an approval that had to be sent without the head's `sha` (the
+  target branch moved) could land on commits pushed in the meantime. The merge request is now
+  read again afterwards; when it has a newer head the approval is revoked and the editor asks
+  you to reload and review (or says to revoke it by hand if GitLab refuses the revoke). With no
+  known head the merge request's current head is used as the guard. The *request changes*
+  warning says "your comments were published" only when something was.
 - Code Review: **Submit Review…** (approve, comment, request changes) always acted on the
   pull / merge request of the **current branch**, also when another one was selected in the
   pane - so approving a colleague's merge request from the list tried to approve your own

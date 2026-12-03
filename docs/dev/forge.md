@@ -317,7 +317,7 @@ through the git service, i.e. inside WSL.
 | review comment | `addPullRequestReviewThread(pullRequestReviewId, path, line, side, startLine, startSide, subjectType: LINE)` | `POST …/draft_notes` with `position` |
 | submit | `submitPullRequestReview(event: APPROVE / REQUEST_CHANGES / COMMENT, body)`; without a pending review REST `POST pulls/{n}/reviews` | body as a draft note, `POST …/draft_notes/bulk_publish`, then `POST …/approve` for approve; **request changes** → warning (not in the REST API) |
 | discard | `deletePullRequestReview` | `DELETE …/draft_notes/{id}` each |
-| approve / unapprove | approve = submit APPROVE; unapprove → `ForgeUnsupported` | `POST …/approve` (`sha` guard) / `POST …/unapprove` |
+| approve / unapprove | approve = submit APPROVE; unapprove → `ForgeUnsupported` | `POST …/approve` (`sha` guard; after a 401 / 409 re-sent without it, then the MR is read again and an approval on a newer head is revoked; an empty `head_sha` is first read from the MR) / `POST …/unapprove` |
 
 GitLab positions: `position_type: "text"`, `base_sha` / `start_sha` / `head_sha` (from the
 MR's `diff_refs`; a list item is upgraded with `get()` first), `old_path`, `new_path`,
