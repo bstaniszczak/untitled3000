@@ -452,7 +452,9 @@ class Application:
             from untitled3000.services.local_history import LocalHistory
             from untitled3000.services.local_history.recorder import HistoryRecorder
 
-            history = LocalHistory.from_settings(self.settings, roots=self._history_roots)
+            history = LocalHistory.from_settings(
+                self.settings, roots=self._history_roots, local_state=self.local_state
+            )
             rec = self._history_recorder = HistoryRecorder(history, self.runtime.submit)
         return rec
 

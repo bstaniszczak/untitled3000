@@ -1,6 +1,7 @@
 """One project's history store: content-addressed blobs + a SQLite index (blocking, wx-free).
 
-Layout of a store folder (``<data>/history/<project-id>/``)::
+Layout of a store folder (``<data>/history/<project-id>/`` or, for a project that keeps its
+history itself, ``<project>/.untitled/local/history/``)::
 
     index.db            SQLite (WAL); one row per snapshot
     blobs/<aa>/<sha256> zlib-compressed bytes, named by the SHA-256 of the *uncompressed* bytes
@@ -28,7 +29,7 @@ import sqlite3
 import threading
 import time
 import zlib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NewType
@@ -38,8 +39,14 @@ from pathspec import GitIgnoreSpec
 from untitled3000.core import history_policy as policy
 from untitled3000.core.history_policy import HistoryLimits, Row
 from untitled3000.core.safe_write import TMP_SUFFIX, atomic_write
+from untitled3000.platform import is_redirected as _is_redirected
 
 log = logging.getLogger(__name__)
+
+#: bounds for reading a store that may be foreign (docs/dev/local-history.md, "Foreign stores")
+MAX_READ_BYTES = 256 * 1024 * 1024  # one version, uncompressed (a zlib bomb is cut here)
+MAX_INDEX_BYTES = 512 * 1024 * 1024  # an untrusted index.db bigger than this is not opened
+MAX_ROWS = 100_000  # most rows one listing returns
 
 #: ``<project-id>:<row id>`` — opaque to callers
 SnapshotId = NewType("SnapshotId", str)
@@ -132,6 +139,31 @@ class PruneResult:
     freed_bytes: int = 0
 
 
+def check_deleted(
+    entries: Iterable[Entry],
+    exists: Callable[[str], bool] = os.path.exists,
+    *,
+    limit: int = DELETED_CHECK_LIMIT,
+    budget_s: float = DELETED_CHECK_BUDGET_S,
+) -> list[DeletedFile]:
+    """The files among ``entries`` (the newest snapshot of each, newest first) that no longer
+    exist: ``exists`` is called once per file, for at most ``limit`` files and until
+    ``budget_s`` seconds are used. Blocking."""
+    out: list[DeletedFile] = []
+    deadline = time.monotonic() + budget_s
+    for e in list(entries)[:limit]:
+        if time.monotonic() > deadline:
+            log.warning("local history: deleted-files check stopped after %.0f s", budget_s)
+            break
+        try:
+            gone = not exists(e.path)
+        except OSError:
+            continue
+        if gone:
+            out.append(DeletedFile(e.path, e))
+    return out
+
+
 class StoreUnavailable(Exception):
     """The store cannot be used in this process (newer schema, undeletable corrupt DB)."""
 
@@ -152,12 +184,30 @@ def _disk_full(exc: BaseException) -> bool:
 class ProjectStore:
     """The history of one project (or of ``_noproject``). Thread-safe; blocking."""
 
-    def __init__(self, directory: Path, root: str | None = None) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        root: str | None = None,
+        *,
+        store_id: str | None = None,
+        untrusted: bool = False,
+        is_redirected: Callable[[str | os.PathLike[str]], bool] = _is_redirected,
+    ) -> None:
+        """``store_id``: the id snapshot ids carry (default: :func:`~history_policy.project_id`
+        of ``root``). ``untrusted``: the folder lives in a project and may come from someone
+        else: a huge index is not opened, rows with a path outside ``root`` are dropped, a
+        stored ``encoding_info`` is reduced to what the UI uses, no link / junction is
+        followed under ``blobs/``."""
         self.directory = directory
         self.root = root
         self.db_path = directory / "index.db"
         self.blob_dir = directory / "blobs"
-        self.id = policy.project_id(root)
+        self.id = store_id if store_id is not None else policy.project_id(root)
+        self.untrusted = untrusted
+        self._is_redirected = is_redirected
+        #: the last failure of a ``snapshot`` call (None: it did not fail); the service
+        #: falls back to the data folder when a project store fails
+        self.write_error: BaseException | None = None
         self._ready = False
         self._unavailable = False
         self._init_lock = threading.Lock()
@@ -189,6 +239,11 @@ class ProjectStore:
             if init:
                 self._set_wal(conn)
             conn.execute("PRAGMA synchronous=NORMAL")
+            # the file may be foreign: a view / trigger in its schema must not run SQL
+            # functions that touch the outside
+            conn.execute("PRAGMA trusted_schema=OFF")
+            with contextlib.suppress(AttributeError, sqlite3.Error):
+                conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
         except sqlite3.Error:
             conn.close()
             raise
@@ -221,6 +276,14 @@ class ProjectStore:
             if self._ready:
                 return
             self.directory.mkdir(parents=True, exist_ok=True)
+            if self.untrusted:
+                try:
+                    too_big = self.db_path.stat().st_size > MAX_INDEX_BYTES
+                except OSError:
+                    too_big = False
+                if too_big:
+                    self._unavailable = True
+                    raise StoreUnavailable("index.db is unreasonably big")
             try:
                 self._init_db()
             except sqlite3.DatabaseError as e:
@@ -287,6 +350,7 @@ class ProjectStore:
                     return fn(conn)
             except StoreUnavailable as e:
                 self._warn_once("unavailable", e)
+                self._failed(what, e)
                 return default
             except sqlite3.DatabaseError as e:
                 if _corrupt(e) and attempt == 0:
@@ -294,15 +358,22 @@ class ProjectStore:
                         with self._init_lock:
                             self._ready = False
                             self._quarantine(e)
-                    except StoreUnavailable:
+                    except StoreUnavailable as u:
+                        self._failed(what, u)
                         return default
                     continue
                 self._report(what, e)
+                self._failed(what, e)
                 return default
             except OSError as e:
                 self._report(what, e)
+                self._failed(what, e)
                 return default
         return default
+
+    def _failed(self, what: str, exc: BaseException) -> None:
+        if what == "snapshot":
+            self.write_error = exc
 
     def _report(self, what: str, exc: BaseException) -> None:
         if _disk_full(exc):
@@ -325,11 +396,19 @@ class ProjectStore:
         except OSError:
             pass
         packed = zlib.compress(data, 6)
+        if self.untrusted and (
+            self._is_redirected(self.blob_dir) or self._is_redirected(path.parent)
+        ):
+            raise OSError(f"{path.parent} is a link or junction: nothing is written there")
         path.parent.mkdir(parents=True, exist_ok=True)
+        if self.untrusted and self._is_redirected(path.parent):
+            raise OSError(f"{path.parent} is a link or junction: nothing is written there")
         atomic_write(path, packed, private=True, keep_mode=False)
         return len(packed)
 
     def _delete_blob(self, digest: str) -> int:
+        if not policy.is_blob_name(digest):
+            return 0
         path = self.blob_path(digest)
         try:
             size = path.stat().st_size
@@ -339,6 +418,26 @@ class ProjectStore:
             return 0
 
     # ------------------------------------------------------------------ writing
+
+    def skip_reason(
+        self,
+        path: str | os.PathLike[str],
+        data: bytes,
+        limits: HistoryLimits,
+        spec: GitIgnoreSpec | None = None,
+        encoding_info: Mapping[str, Any] | None = None,
+    ) -> str | None:
+        """Why :meth:`snapshot` would store nothing (disabled / excluded / too big / binary),
+        or None. No I/O: the service asks before it creates a project's history folder."""
+        rel = policy.relative_for_match(str(policy.display_path(path)), self.root)
+        encoding = encoding_info.get("encoding") if encoding_info else None
+        return policy.skip_reason(
+            limits,
+            rel=rel,
+            data=data,
+            spec=spec,
+            encoding=encoding if isinstance(encoding, str) else None,
+        )
 
     def snapshot(
         self,
@@ -356,16 +455,9 @@ class ProjectStore:
         disabled / excluded / too big / binary (:func:`~history_policy.skip_reason`), the
         same bytes as the file's newest snapshot (unless a ``checkpoint_id`` asks for its
         own row), or a failure (logged)."""
+        self.write_error = None
         spath = str(policy.display_path(path))
-        rel = policy.relative_for_match(spath, self.root)
-        encoding = encoding_info.get("encoding") if encoding_info else None
-        why = policy.skip_reason(
-            limits,
-            rel=rel,
-            data=data,
-            spec=spec,
-            encoding=encoding if isinstance(encoding, str) else None,
-        )
+        why = self.skip_reason(path, data, limits, spec, encoding_info)
         if why is not None:
             log.debug("local history: skipped %s (%s)", spath, why)
             return None
@@ -442,10 +534,13 @@ class ProjectStore:
             # phase 1: the index rows (a crash after this leaves orphan blobs only)
             conn.execute("BEGIN IMMEDIATE")
             try:
-                rows = [
-                    Row(*r)
-                    for r in conn.execute("SELECT id, key, time_ms, blob, stored FROM snapshot")
-                ]
+                rows: list[Row] = []
+                bad: list[int] = []  # rows a foreign / damaged index filled with junk
+                for r in conn.execute("SELECT id, key, time_ms, blob, stored FROM snapshot"):
+                    if policy.valid_row(*r):
+                        rows.append(Row(*r))
+                    elif isinstance(r[0], int):
+                        bad.append(r[0])
                 doomed = policy.prune_plan(
                     rows,
                     now_ms=t,
@@ -454,6 +549,7 @@ class ProjectStore:
                 )
                 doomed_ids = set(doomed)
                 candidates = {r.blob for r in rows if r.id in doomed_ids}
+                doomed = [*doomed, *bad]
                 for i in range(0, len(doomed), 500):
                     chunk = doomed[i : i + 500]
                     conn.execute(
@@ -468,7 +564,11 @@ class ProjectStore:
             # its row in (the blob is kept) or re-checks the blob after inserting it
             conn.execute("BEGIN IMMEDIATE")
             try:
-                referenced = {r[0] for r in conn.execute("SELECT DISTINCT blob FROM snapshot")}
+                referenced = {
+                    r[0]
+                    for r in conn.execute("SELECT DISTINCT blob FROM snapshot")
+                    if isinstance(r[0], str)
+                }
                 blobs = freed = 0
                 for digest in candidates - referenced:
                     n = self._delete_blob(digest)
@@ -489,7 +589,11 @@ class ProjectStore:
         epoch seconds): leftovers of a crash between the blob and the row."""
         count = freed = 0
         try:
-            dirs = [d for d in self.blob_dir.iterdir() if d.is_dir()]
+            dirs = [
+                d
+                for d in self.blob_dir.iterdir()
+                if d.is_dir() and not (self.untrusted and self._is_redirected(d))
+            ]
         except OSError:
             return 0, 0
         for d in dirs:
@@ -516,23 +620,51 @@ class ProjectStore:
 
     # ------------------------------------------------------------------ reading
 
-    def _entry(self, r: tuple[Any, ...]) -> Entry:
+    def _entries(self, rows: Iterable[tuple[Any, ...]]) -> list[Entry]:
+        """Entries of ``rows``; a row with a wrong-typed field, a bad blob name or (untrusted
+        store) a path outside the project is left out."""
+        out: list[Entry] = []
+        for r in rows:
+            e = self._entry(r)
+            if e is not None:
+                out.append(e)
+        return out
+
+    def _entry(self, r: tuple[Any, ...]) -> Entry | None:
+        # SQLite does not enforce column types and the file may be foreign: check everything
+        # that later names a file, a path or a codec (docs/dev/local-history.md)
+        if not (
+            policy.valid_row(r[0], r[1], r[2], r[4], r[6])
+            and isinstance(r[1], str)
+            and isinstance(r[3], str)
+            and isinstance(r[5], int)
+            and not isinstance(r[5], bool)
+            and r[5] >= 0
+            and (r[7] is None or (isinstance(r[7], int) and not isinstance(r[7], bool)))
+            and (r[8] is None or isinstance(r[8], str))
+            and len(r[1]) <= policy.MAX_PATH_CHARS
+        ):
+            return None
+        if self.untrusted and not policy.safe_entry_path(r[1], self.root):
+            return None
         meta: Mapping[str, Any] | None = None
-        if r[9]:
+        if isinstance(r[9], str) and r[9] and len(r[9]) <= policy.MAX_META_CHARS * 4:
             try:
                 loaded = json.loads(r[9])
                 meta = loaded if isinstance(loaded, dict) else None
-            except ValueError:
+            except ValueError, RecursionError:
                 meta = None
+        if self.untrusted:
+            meta = policy.sanitize_encoding_info(meta)
         return Entry(
             id=SnapshotId(f"{self.id}:{r[0]}"),
             path=r[1],
             time_ms=r[2],
-            reason=r[3],
+            reason=r[3][: policy.MAX_REASON_CHARS],
             size=r[5],
             blob=r[4],
             lines=r[7],
-            checkpoint_id=r[8],
+            checkpoint_id=r[8][: policy.MAX_TEXT_CHARS] if r[8] is not None else None,
             encoding_info=meta,
             stored=r[6],
         )
@@ -545,11 +677,8 @@ class ProjectStore:
 
         def work(conn: sqlite3.Connection) -> list[Entry]:
             q = f"SELECT {self._COLS} FROM snapshot WHERE key=? ORDER BY time_ms DESC, id DESC"
-            args: list[Any] = [key]
-            if limit is not None:
-                q += " LIMIT ?"
-                args.append(limit)
-            return [self._entry(r) for r in conn.execute(q, args)]
+            args: list[Any] = [key, MAX_ROWS if limit is None else min(limit, MAX_ROWS)]
+            return self._entries(conn.execute(q + " LIMIT ?", args))
 
         return self._run(work, [], "timeline")
 
@@ -573,8 +702,10 @@ class ProjectStore:
                     return None
                 q += " AND id < ?"
                 args.append(rid)
-            r = conn.execute(q + " ORDER BY time_ms DESC, id DESC LIMIT 1", args).fetchone()
-            return self._entry(r) if r else None
+            # not LIMIT 1: a junk row (see _entry) must not hide the real newest one
+            rows = conn.execute(q + " ORDER BY time_ms DESC, id DESC LIMIT 20", args)
+            found = self._entries(rows)
+            return found[0] if found else None
 
         return self._run(work, None, "latest")
 
@@ -587,8 +718,11 @@ class ProjectStore:
 
     def entries_for_checkpoint(self, checkpoint_id: str) -> list[Entry]:
         def work(conn: sqlite3.Connection) -> list[Entry]:
-            q = f"SELECT {self._COLS} FROM snapshot WHERE checkpoint_id=? ORDER BY time_ms, id"
-            return [self._entry(r) for r in conn.execute(q, (checkpoint_id,))]
+            q = (
+                f"SELECT {self._COLS} FROM snapshot WHERE checkpoint_id=?"
+                " ORDER BY time_ms, id LIMIT ?"
+            )
+            return self._entries(conn.execute(q, (checkpoint_id, MAX_ROWS)))
 
         return self._run(work, [], "entries_for_checkpoint")
 
@@ -604,13 +738,28 @@ class ProjectStore:
         if e is None:
             return None
         try:
-            data = zlib.decompress(self.blob_path(e.blob).read_bytes())
-        except (OSError, zlib.error) as ex:
+            data = self._unpack(self.blob_path(e.blob), e.size)
+        except (OSError, zlib.error, ValueError) as ex:
             log.warning("local history (%s): blob %s unreadable: %s", self.id, e.blob[:12], ex)
             return None
         if hashlib.sha256(data).hexdigest() != e.blob:
             log.warning("local history (%s): blob %s is damaged", self.id, e.blob[:12])
             return None
+        return data
+
+    @staticmethod
+    def _unpack(path: Path, size: int) -> bytes:
+        """The decompressed blob, never more than ``min(size, MAX_READ_BYTES)`` bytes (the
+        size the index claims; a blob that inflates beyond it — a zlib bomb — is refused)."""
+        with open(path, "rb") as f:
+            packed = f.read(MAX_READ_BYTES + 1)
+        if len(packed) > MAX_READ_BYTES:
+            raise ValueError("blob file is too big")
+        limit = min(size, MAX_READ_BYTES)
+        inflater = zlib.decompressobj()
+        data = inflater.decompress(packed, limit + 1)
+        if len(data) > limit or inflater.unconsumed_tail:
+            raise ValueError("blob inflates beyond its recorded size")
         return data
 
     def files(self) -> list[Entry]:
@@ -620,9 +769,9 @@ class ProjectStore:
             q = (
                 f"SELECT {self._COLS} FROM (SELECT *, ROW_NUMBER() OVER"
                 " (PARTITION BY key ORDER BY time_ms DESC, id DESC) AS n FROM snapshot)"
-                " WHERE n = 1 ORDER BY time_ms DESC, id DESC"
+                " WHERE n = 1 ORDER BY time_ms DESC, id DESC LIMIT ?"
             )
-            return [self._entry(r) for r in conn.execute(q)]
+            return self._entries(conn.execute(q, (MAX_ROWS,)))
 
         return self._run(work, [], "files")
 
@@ -636,19 +785,7 @@ class ProjectStore:
         """Files with history that no longer exist (``exists`` is called once per file,
         at most ``limit`` files, newest first, and no more once ``budget_s`` seconds are
         used — a hung network share must not hold the caller). Blocking."""
-        out: list[DeletedFile] = []
-        deadline = time.monotonic() + budget_s
-        for e in self.files()[:limit]:
-            if time.monotonic() > deadline:
-                log.warning("local history: deleted-files check stopped after %.0f s", budget_s)
-                break
-            try:
-                gone = not exists(e.path)
-            except OSError:
-                continue
-            if gone:
-                out.append(DeletedFile(e.path, e))
-        return out
+        return check_deleted(self.files(), exists, limit=limit, budget_s=budget_s)
 
     def stats(self) -> StoreStats:
         def work(conn: sqlite3.Connection) -> StoreStats:

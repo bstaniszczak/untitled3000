@@ -141,7 +141,7 @@ class HistoryRecorder:
                 exists, size = False, 0
             if not exists or not 0 < size <= limits.max_file_bytes:
                 return None  # nothing to keep: skip the store lookup
-            known = self.history.store_for(path).latest(path) is not None
+            known = self.history.latest_sync(path) is not None
             if not history_ui.should_keep_previous(
                 enabled=True,
                 has_snapshot=known,
