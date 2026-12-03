@@ -38,6 +38,8 @@ from urllib.parse import quote, urlencode
 from untitled3000.core.gitdiff import Hunk
 from untitled3000.core.review_lines import find_diff_line, gitlab_positions
 from untitled3000.services.forge.errors import (
+    ForgeAuthError,
+    ForgeError,
     ForgeException,
     ForgeNotFound,
     ForgeUnsupported,
@@ -968,8 +970,36 @@ class GitLabRepo(ForgeRepo):
             await self._api(f"{self._mr}/{cr.number}/draft_notes/{i}", method="DELETE")
 
     async def approve(self, cr: ChangeRequest) -> None:
-        body = {"sha": cr.head_sha} if cr.head_sha else {}
-        await self._api(f"{self._mr}/{cr.number}/approve", method="POST", body=body)
+        """Approve ``cr`` as it was reviewed (``sha`` = its head commit).
+
+        GitLab answers 401 to an approval it refuses, logged in or not (already approved,
+        not allowed to approve), and 401 / 409 when it does not accept the ``sha`` although
+        it is the head (the target branch moved: a newer diff version with the same head).
+        In that case the head is checked again and the approval sent without the ``sha``.
+        """
+        endpoint = f"{self._mr}/{cr.number}/approve"
+        if cr.head_sha:
+            try:
+                await self._api(endpoint, method="POST", body={"sha": cr.head_sha})
+                return
+            except ForgeError as e:
+                if e.status not in (401, 409):
+                    raise
+            # not logged in: this request fails with the login hint
+            if (await self.get(cr.number)).head_sha != cr.head_sha:
+                raise ForgeException(
+                    f"merge request !{cr.number} has new commits: reload it and review them "
+                    "before approving"
+                )
+        try:
+            await self._api(endpoint, method="POST", body={})
+        except ForgeAuthError as e:
+            if e.status != 401:
+                raise
+            raise ForgeException(
+                f"GitLab refused the approval of !{cr.number}: you may have approved it "
+                "already, or you are not allowed to approve this merge request"
+            ) from e
 
     async def unapprove(self, cr: ChangeRequest) -> None:
         await self._api(f"{self._mr}/{cr.number}/unapprove", method="POST")

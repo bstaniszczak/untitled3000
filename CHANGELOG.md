@@ -77,6 +77,14 @@ The MicroPython board support below (pin data, pin checks, the Pinout pane) grew
   folder copy, so a plugin is never fed a storage file a repository shipped; trusting a
   folder also means using a storage file found in it.
 
+### Fixed
+- Code Review (GitLab): **Approve** failed with "401 Unauthorized — Run `glab auth login`"
+  although glab was logged in, for a merge request whose target branch had moved since the
+  last push (GitLab then refuses the head commit's own id). The editor now checks that the
+  merge request has no new commits and approves; with new commits it asks you to reload and
+  review them first. An approval GitLab refuses for another reason (approved already, not
+  allowed to approve) says so instead of asking you to log in.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added
