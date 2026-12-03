@@ -69,7 +69,7 @@ store prunes itself without looking into the other.
   spelling, no other drive, no Windows device names; reuses `project_state.safe_tab_path`).
   A project inside WSL (`\\wsl.localhost\<distro>\...`, Windows only) is compared by
   distribution + Linux path instead: the row must use exactly the canonical spelling the
-  store writes (`display_path`; `\\wsl$\`, `\\?\UNC\...`, `//...` and every other UNC /
+  store writes (`project_state.safe_wsl_path`, shared with session tabs; `\\wsl$\`, `\\?\UNC\...`, `//...` and every other UNC /
   device form are refused), be in the root's distribution below its Linux path, and every
   part must be a name Windows can open (`safe_parts`). Other rows are left out of every
   listing.

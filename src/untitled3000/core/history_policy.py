@@ -25,8 +25,8 @@ from typing import Any, Protocol
 from pathspec import GitIgnoreSpec
 
 from untitled3000.core.ignore import compile_lines
-from untitled3000.core.paths import is_wsl_path, normalize_path, path_key, rel_under, safe_parts
-from untitled3000.core.project_state import safe_tab_path
+from untitled3000.core.paths import is_wsl_path, normalize_path, path_key, rel_under
+from untitled3000.core.project_state import safe_tab_path, safe_wsl_path
 from untitled3000.platform import IS_WINDOWS
 
 #: folder name (under ``history/``) of the store for files that belong to no project
@@ -331,22 +331,10 @@ def safe_entry_path(path: object, root: str | None) -> bool:
         return False
     try:
         if IS_WINDOWS and is_wsl_path(root):
-            return _safe_wsl_entry(path, root)
+            return safe_wsl_path(path, root)
         return safe_tab_path(Path(path), Path(root))
     except ValueError, OSError:
         return False
-
-
-def _safe_wsl_entry(path: str, root: str) -> bool:
-    r"""A project inside WSL (``\\wsl.localhost\<distro>\...``): the store writes every path
-    in the canonical spelling (:func:`display_path`). Only that spelling is accepted —
-    ``\\wsl$\``, ``\\?\UNC\...``, ``..`` or any other UNC / device form is refused — and it
-    must be in the root's distribution, below the root's Linux path, every part a name
-    Windows can open (:func:`~untitled3000.core.paths.safe_parts`)."""
-    if not is_wsl_path(path) or display_path(path) != path:
-        return False
-    rel = rel_under(path, root)
-    return rel is not None and safe_parts(rel, windows=True) is not None
 
 
 def sanitize_encoding_info(info: object) -> dict[str, Any] | None:

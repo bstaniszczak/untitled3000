@@ -75,6 +75,10 @@ minor versions may still change settings, commands and the plugin API.
   the status bar is shown but not remembered).
 
 ### Fixed
+- The session of a project inside WSL restores its tabs. Project-local state (0.7.1) dropped
+  every tab of the stored session of such a project as a UNC path; now the canonical
+  `\\wsl.localhost\<distro>\...` spelling inside the project's own distribution is
+  accepted (`\\wsl$`, `\\?\UNC`, `..`, other distributions and device names stay refused).
 - Code Review (GitLab): an approval that had to be sent without the head's `sha` (the
   target branch moved) could land on commits pushed in the meantime. The merge request is now
   read again afterwards; when it has a newer head the approval is revoked and the editor asks
