@@ -233,3 +233,13 @@ def test_bad_permissions_refuse_the_manifest(raw: Any, problem: str) -> None:
     with pytest.raises(ManifestError) as e:
         parse_manifest(good(permissions=raw))
     assert e.value.problems == [problem]
+
+
+@pytest.mark.parametrize("name", ["git", "lsp", "terminal", "editor", "forge", "theme"])
+def test_a_name_that_is_an_editor_settings_section_is_refused(name: str) -> None:
+    with pytest.raises(ManifestError) as e:
+        parse_manifest(good(name=name))
+    assert "section of the editor's settings" in str(e.value)
+    # a built-in plugin ships with the editor: no check (none is named like a section today)
+    assert parse_manifest(good(name=name), builtin=True).name == name
+    assert parse_manifest(good(name="demo")).name == "demo"

@@ -96,7 +96,7 @@ manifest still loads in an older editor.
 
 | Key | Required | Meaning |
 |---|---|---|
-| `name` | yes | `[a-z][a-z0-9_]*`, ≤ 64 chars; must equal the folder name; the namespace of your settings and (by convention) your command ids. Must not clash with a built-in plugin or an editor settings namespace (`editor`, `git` …). |
+| `name` | yes | `[a-z][a-z0-9_]*`, ≤ 64 chars; must equal the folder name; the namespace of your settings and (by convention) your command ids. Must not clash with a built-in plugin or an editor settings section (a top-level key of `default_settings.jsonc`: `editor`, `git`, `lsp`, `terminal` …): such a manifest is refused at install and an already installed plugin with that name is not loaded (it would own the editor's namespace). |
 | `version` | yes | semantic version `x.y.z` (pre-release `-rc.1` allowed) |
 | `entry` | yes | `"module:function"` — a module of the plugin folder (`main` → `main.py` or `main/__init__.py`, dotted `pkg.mod` allowed) and its activation function |
 | `min_editor_version` | no | the oldest editor that can run it (default `0.0.0`); older editors refuse to install / load it |
@@ -1689,6 +1689,9 @@ ctx.settings.unset("editor.font_size")                          # back to the de
   `ValueError` naming them — the editor would ignore it there. `unset` works in any
   folder. A dotless key stays short for one of yours, except a top-level editor setting
   (`"theme"`) you do not declare yourself.
+- A plugin named like an editor section (refused since 0.8.0; a built-in is exempt) owns no
+  namespace: all its keys, `git.path` and `path` alike, are the editor's and need the
+  permission.
 - Your own settings keep the rules of [Writing your own settings](#writing-your-own-settings)
   either way. Without the permission any other key raises `ValueError` naming the
   permission; `inspect("editor.font_size")` is a cheap way to ask whether you have it.

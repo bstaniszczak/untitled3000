@@ -345,7 +345,7 @@ class PluginHost:
             rec.state, rec.error = "invalid", f"folder not found: {rec.path}"
             return
         try:
-            m = load_manifest(rec.path)
+            m = load_manifest(rec.path, builtin=rec.builtin)
         except ManifestError as e:
             rec.state, rec.error = "invalid", "; ".join(e.problems)
             self.log.write(rec.name, "error", f"invalid plugin.json: {rec.error}")

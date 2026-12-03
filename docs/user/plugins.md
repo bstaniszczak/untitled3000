@@ -109,7 +109,9 @@ installed and the new commit (*installed: 3f2a9c1b0e → now: 9d41e07a2c*) and a
 tag or a branch's new commits are new code by design and are not asked about this way (the
 log shows the old and new commit of every update).
 
-**Permissions.** A plugin normally changes only its own settings. One that asks for more —
+**Permissions.** A plugin normally changes only its own settings (its name is its
+namespace; a plugin named like a section of the editor's settings — `git`, `lsp`, `terminal`
+… — is refused, so it cannot pass for the editor's own settings). One that asks for more —
 a settings editor that may change **any of your settings** (permission
 `settings.write_any`) — says so before it is installed: a dialog names the permission and
 what it allows (*"The plugin Settings Editor 1.0.0 asks for this permission: •
