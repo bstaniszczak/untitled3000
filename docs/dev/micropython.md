@@ -21,7 +21,7 @@ browser, commands) sits on top of `DeviceSession` — see *UI side* below.
 | `services/micropython/errors.py` | `MpyError` and subclasses |
 | `services/micropython/config.py` | `MicroPythonSettings` / `settings_from(get, project)` |
 | `services/micropython/stubs.py` | `stub_advice(info)`: stub package + basedpyright wiring (text only, installs nothing) |
-| `services/micropython/fake.py` | `FakeBoard`, `FakeSerial`, `FakeDeviceServer`, CLI |
+| `tests/fake_micropython.py` | test double, not shipped: `FakeBoard`, `FakeSerial`, `FakeDeviceServer`, CLI (`tools/fake_mpy_board.py`); `ports.register_fake` takes any `FakeBoardLike` |
 
 ## Decision: in-process device thread, own protocol client (not mpremote subprocesses)
 
@@ -235,7 +235,7 @@ Over TCP (also for mpremote): `FakeDeviceServer(board)` → `server.url` =
 `socket://127.0.0.1:<port>`. From a shell, to try the UI without hardware:
 
 ```
-uv run python -m untitled3000.services.micropython.fake --port 7777 --seed path/to/files
+uv run python tools/fake_mpy_board.py --port 7777 --seed path/to/files
 # then "micropython.port": "socket://127.0.0.1:7777"
 ```
 

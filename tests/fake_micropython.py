@@ -26,7 +26,7 @@ Connecting:
   port name is (settings, ``DeviceSession``, port list),
 * over TCP: :class:`FakeDeviceServer` serves it at ``socket://127.0.0.1:<port>`` (works for
   mpremote too: ``mpremote connect socket://127.0.0.1:<port> ls``),
-* from a shell: ``uv run python -m untitled3000.services.micropython.fake --port 7777
+* from a shell (source checkout): ``uv run python tools/fake_mpy_board.py --port 7777
   --seed path/to/files`` and set ``"micropython.port": "socket://127.0.0.1:7777"``.
 
 ``unplug()`` / ``plug()`` simulate pulling the cable (the board loses power; files stay).
@@ -1332,7 +1332,7 @@ class FakeDeviceServer:
 
 
 def main(argv: list[str] | None = None, *, ready: Callable[[str], None] | None = None) -> int:
-    """``python -m untitled3000.services.micropython.fake [--port N] [--seed DIR] …``"""
+    """``python tools/fake_mpy_board.py [--port N] [--seed DIR] …`` (calls this)"""
     import argparse
 
     ap = argparse.ArgumentParser(description="Serve a fake MicroPython board over TCP.")
