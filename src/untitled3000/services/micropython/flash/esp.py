@@ -29,6 +29,7 @@ CANCEL_KEEP = (
     "Flash it again before using it."
 )
 CANCEL_SAFE = "Cancelled: nothing was written to the board."
+CANCEL_PREPARING = "Cancelled while preparing esptool: the board was not touched."
 #: Variables of the editor's environment that would send esptool's Python elsewhere.
 _DROP_ENV = ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "UV_PROJECT_ENVIRONMENT")
 
@@ -135,23 +136,26 @@ async def _flash(
 
     if esptool_cmd is None:
         try:
-            cmd = await env.ensure(prep)
+            built = await _ensure_env(env, prep, cancel)
         except FlashEnvError as e:
             return FlashResult("failed", str(e), warnings=warnings)
+        if built is None:
+            return FlashResult("cancelled", CANCEL_PREPARING, warnings=warnings)
+        cmd = built
     else:
         cmd = list(esptool_cmd)
     if cancel is not None and cancel.cancelled:
         return FlashResult("cancelled", CANCEL_SAFE, warnings=warnings)
 
-    if before is not None:
-        try:
-            await before()
-        except Exception as e:
-            log.exception("flash: closing the device session failed")
-            return FlashResult(
-                "failed", f"Could not release the serial port: {e}", warnings=warnings
-            )
-    try:
+    try:  # ``after`` runs whenever ``before`` was started, even if it failed half-way
+        if before is not None:
+            try:
+                await before()
+            except Exception as e:
+                log.exception("flash: closing the device session failed")
+                return FlashResult(
+                    "failed", f"Could not release the serial port: {e}", warnings=warnings
+                )
         return await _run_steps(steps, cmd, progress, cancel, extra_env, warnings)
     finally:
         if after is not None:
@@ -159,6 +163,28 @@ async def _flash(
                 await asyncio.shield(after())
             except Exception:
                 log.exception("flash: reopening the device session failed")
+
+
+async def _ensure_env(
+    env: EsptoolEnv, prep: Callable[[str], None], cancel: FlashCancel | None
+) -> list[str] | None:
+    """``env.ensure`` raced against the cancel token: None when cancelled first (the build
+    is cancelled — the env code removes the half-built folder)."""
+    if cancel is None:
+        return await env.ensure(prep)
+    if cancel.cancelled:
+        return None
+    building = asyncio.ensure_future(env.ensure(prep))
+    cancelling = asyncio.ensure_future(cancel.wait())
+    try:
+        await asyncio.wait([building, cancelling], return_when=asyncio.FIRST_COMPLETED)
+        if building.done():
+            return building.result()
+        return None
+    finally:
+        for t in (building, cancelling):
+            t.cancel()
+        await asyncio.gather(building, cancelling, return_exceptions=True)
 
 
 async def _run_steps(
@@ -176,6 +202,10 @@ async def _run_steps(
     touched = False  # esptool started erasing / writing: the board's flash is in flux
     total = len(steps)
     for index, step in enumerate(steps, start=1):
+        if cancel is not None and cancel.cancelled:  # e.g. during the erase: do not write
+            return FlashResult(
+                "cancelled", CANCEL_KEEP if touched else CANCEL_SAFE, parser.tail, warnings
+            )
 
         def emit(events: list[ProgressEvent], index: int = index) -> None:
             nonlocal touched
@@ -183,6 +213,7 @@ async def _run_steps(
                 touched = touched or ev.phase in ("erasing", "writing")
                 _report(progress, FlashProgress(ev.phase, ev.percent, ev.text, index, total))
 
+        parser.next_step()
         argv = [*cmd, *step.args]
         log.info("flash: %s", " ".join(argv))
         emit([ProgressEvent("connecting", None, step.label)])
@@ -212,11 +243,15 @@ async def _run_one(
     (cannot start)."""
     async with process.running(argv, env=env) as proc:
 
-        async def pump(stream: asyncio.StreamReader | None) -> None:
+        async def pump(stream: asyncio.StreamReader | None, name: str) -> None:
+            # one parser, one line assembler per stream: no interleaving inside a line
             while stream is not None and (chunk := await stream.read(4096)):
-                emit(parser.feed(chunk))
+                emit(parser.feed(chunk, name))
 
-        pumps = [asyncio.ensure_future(pump(proc.stdout)), asyncio.ensure_future(pump(proc.stderr))]
+        pumps = [
+            asyncio.ensure_future(pump(proc.stdout, "stdout")),
+            asyncio.ensure_future(pump(proc.stderr, "stderr")),
+        ]
         waiting = asyncio.ensure_future(proc.wait())
         cancelling = asyncio.ensure_future(cancel.wait()) if cancel is not None else None
         every = [*pumps, waiting, *([cancelling] if cancelling else [])]

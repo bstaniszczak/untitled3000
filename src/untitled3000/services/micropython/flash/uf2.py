@@ -13,6 +13,7 @@ from untitled3000 import platform
 from untitled3000.core import mpy_flash
 from untitled3000.core.mpy_boards import Board
 from untitled3000.core.mpy_flash import INFO_FILE, Uf2Drive
+from untitled3000.core.paths import path_key
 from untitled3000.services.micropython.flash.firmware import validate_firmware
 from untitled3000.services.micropython.flash.models import (
     FlashCancel,
@@ -64,6 +65,10 @@ class _Copy:
         self.cancelled = False
         self.error = ""
         self.done = False  # every byte was written
+        self.changed = False  # the file is not the one that was validated
+
+
+_busy_drives: set[str] = set()  # accessed on the loop thread only
 
 
 def copy_firmware(
@@ -72,34 +77,47 @@ def copy_firmware(
     cancel: FlashCancel | None,
     report: ProgressCallback | None,
     chunk: int = CHUNK,
+    expect: tuple[int, int] | None = None,
 ) -> _Copy:
     """Blocking copy of ``firmware`` to ``target`` in ``chunk`` pieces, ``report`` at each.
-    Cancelled: the partial file is removed (best effort). An error while writing is a
-    failure; one after the last byte (the board rebooted and the drive vanished) is not."""
+    Cancelled: the partial file is removed (best effort). The target is opened unbuffered, so
+    a ``write()`` / ``flush()`` error means data did not arrive: a failure. Only what happens
+    after the last byte was written and flushed (``fsync``, the close: the board rebooted and
+    the drive vanished) is tolerated. ``expect``: the ``(size, mtime_ns)`` the file had when it
+    was validated; another state now = nothing is written, ``changed`` is set."""
     result = _Copy()
-    size = firmware.stat().st_size
     written = 0
     try:
-        with firmware.open("rb") as src, target.open("wb") as dst:
+        st = firmware.stat()
+        size = st.st_size
+        if expect is not None and expect != (st.st_size, st.st_mtime_ns):
+            result.changed = True
+            result.error = "the firmware file changed"
+            return result
+        with firmware.open("rb") as src, target.open("wb", buffering=0) as dst:
             while block := src.read(chunk):
                 if cancel is not None and cancel.cancelled:
                     result.cancelled = True
                     break
-                dst.write(block)
+                view = memoryview(block)
+                while view:
+                    n = dst.write(view)
+                    if not n:
+                        raise OSError("the drive accepted no data")
+                    view = view[n:]
                 written += len(block)
                 if report is not None:
                     pct = 100.0 * written / size if size else 100.0
                     report(FlashProgress("writing", min(pct, 100.0), "Copying"))
             if not result.cancelled:
+                dst.flush()
                 result.done = written >= size
                 with contextlib.suppress(OSError):  # the drive may be gone already
-                    dst.flush()
                     os.fsync(dst.fileno())
     except OSError as e:
-        # the final close / flush of a board that already rebooted is no failure
-        if written >= size and not result.cancelled:
-            result.done = True
-        else:
+        # only the close of a board that already rebooted is no failure
+        if not (result.done and not result.cancelled):
+            result.done = False
             result.error = e.strerror or str(e)
     if result.cancelled:
         with contextlib.suppress(OSError):
@@ -123,11 +141,46 @@ async def flash_uf2(
     block arrives, so the drive vanishing right after the copy is success; an error while
     writing is a failure. ``before`` / ``after``: as in :func:`flash_esp` (the device
     session; a board in BOOTSEL mode has no MicroPython port, so ``before`` is usually
-    unnecessary — but ``after`` is a good moment to wait for the board and reconnect)."""
+    unnecessary — but ``after`` is a good moment to wait for the board and reconnect).
+
+    Never raises for flashing problems (cancelling the task re-raises). One copy per drive at
+    a time (a second gets a failed result)."""
+    root = Path(drive)
+    key = path_key(root)
+    if key in _busy_drives:
+        return FlashResult("failed", f"{root} is already being flashed.")
+    _busy_drives.add(key)
+    try:
+        return await _flash_uf2(board, firmware, root, progress, cancel, before, after, chunk)
+    except Exception as e:
+        log.exception("flash: UF2 copy failed unexpectedly")
+        return FlashResult("failed", f"Copying to {root} failed: {e}.")
+    finally:
+        _busy_drives.discard(key)
+
+
+def _file_state(path: Path) -> tuple[int, int]:
+    st = path.stat()
+    return st.st_size, st.st_mtime_ns
+
+
+async def _flash_uf2(
+    board: Board,
+    firmware: Path,
+    root: Path,
+    progress: ProgressCallback | None,
+    cancel: FlashCancel | None,
+    before: SessionHook | None,
+    after: SessionHook | None,
+    chunk: int,
+) -> FlashResult:
+    try:
+        state = await asyncio.to_thread(_file_state, firmware)
+    except OSError as e:
+        return FlashResult("failed", f"Cannot read the firmware file: {e.strerror or e}.")
     check = await validate_firmware(board, firmware)
     if not check.ok:
         return FlashResult("failed", " ".join(check.errors))
-    root = Path(drive)
     if not await asyncio.to_thread((root / INFO_FILE).is_file):
         return FlashResult(
             "failed",
@@ -138,17 +191,18 @@ async def flash_uf2(
 
     def report(ev: FlashProgress) -> None:  # from the worker thread
         if progress is not None:
-            loop.call_soon_threadsafe(_deliver, progress, ev)
+            with contextlib.suppress(RuntimeError):  # the loop is closed: nobody listens
+                loop.call_soon_threadsafe(_deliver, progress, ev)
 
-    if before is not None:
-        try:
-            await before()
-        except Exception as e:
-            log.exception("flash: closing the device session failed")
-            return FlashResult("failed", f"Could not release the board: {e}")
-    try:
+    try:  # ``after`` runs whenever ``before`` was started, even if it failed half-way
+        if before is not None:
+            try:
+                await before()
+            except Exception as e:
+                log.exception("flash: closing the device session failed")
+                return FlashResult("failed", f"Could not release the board: {e}")
         target = root / firmware.name
-        res = await asyncio.to_thread(copy_firmware, firmware, target, cancel, report, chunk)
+        res = await asyncio.to_thread(copy_firmware, firmware, target, cancel, report, chunk, state)
     finally:
         if after is not None:
             try:
@@ -162,6 +216,12 @@ async def flash_uf2(
             "the file again to finish.",
             warnings=check.warnings,
         )
+    if res.changed:
+        return FlashResult(
+            "failed",
+            "The firmware file changed while it was being prepared: nothing was copied. Try again.",
+            warnings=check.warnings,
+        )
     if not res.done:
         return FlashResult(
             "failed",
@@ -171,7 +231,11 @@ async def flash_uf2(
         )
     if progress is not None:
         progress(FlashProgress("resetting", None, "The board restarts"))
-    return FlashResult("ok", "Firmware copied. The board restarts.", warnings=check.warnings)
+    return FlashResult(
+        "ok",
+        "Firmware copied. The board restarts: check that the drive disappeared.",
+        warnings=check.warnings,
+    )
 
 
 def _deliver(progress: ProgressCallback, ev: FlashProgress) -> None:

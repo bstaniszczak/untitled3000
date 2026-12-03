@@ -224,7 +224,8 @@ def removable_roots() -> list[str]:
 
     Windows: the local and removable drive letters (not network drives, not optical).
     Linux: mount points of FAT / exFAT file systems; macOS: the same, from ``getmntinfo``.
-    Only lists mount points — never touches the volumes, so it does not block on them.
+    Only lists the roots (drive letters / mount points): it never reads the volumes, so it
+    does not block on them; the caller then reads ``INFO_UF2.TXT`` from each root.
     """
     if IS_WINDOWS:
         from untitled3000.platform import windows

@@ -189,7 +189,8 @@ editor installs nothing itself.
 
 Pin checks and hints need to know the board a file is for. The editor decides in this order:
 
-1. a comment in the first 30 lines of the file, e.g. `# board: esp32s3` (also `# board=pico_w`);
+1. a comment in the first 30 lines of the file, e.g. `# board: esp32s3` (also `# board=pico_w`); the name is one word and nothing else
+   follows it on the line (`# Board: this is the demo` is just a remark);
 2. the setting `micropython.board` (project file over your user settings; empty = not set);
 3. the connected board (read from its `machine` string: `ESP32S3 module … with ESP32S3` is
    `esp32s3`, `Raspberry Pi Pico W with RP2040` is `rp2040w`, an ESP32 with `spiram` is

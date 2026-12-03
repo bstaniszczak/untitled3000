@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from untitled3000.core.paths import cache_dir
+from untitled3000.core.paths import cache_dir, path_key
 from untitled3000.core.plugin_env import EnvSpec
 from untitled3000.services.plugin_env import (
     EnvError,
@@ -36,6 +37,18 @@ log = logging.getLogger(__name__)
 ESPTOOL_VERSION = "5.7.0"
 TOOLS_DIR = "mpy-tools"  # under the user cache folder
 ENV_NAME = "esptool"
+
+
+#: One lock per (event loop, normalised root): two :class:`EsptoolEnv` s over the same folder
+#: must not build into, or delete, each other's environment.
+_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _root_lock(root: Path) -> asyncio.Lock:
+    per_loop = _locks.setdefault(asyncio.get_running_loop(), {})
+    return per_loop.setdefault(path_key(root), asyncio.Lock())
 
 
 class FlashEnvError(Exception):
@@ -67,7 +80,6 @@ class EsptoolEnv:
             python=python,
             env=env,
         )
-        self._lock: asyncio.Lock | None = None
 
     @property
     def spec(self) -> EnvSpec:
@@ -86,10 +98,9 @@ class EsptoolEnv:
         """Make the environment ready (build it when needed) and return the argv prefix that
         runs esptool: ``[<env python>, "-m", "esptool"]``. ``progress`` gets uv's lines.
         Raises :class:`FlashEnvError`; cancelling the task kills uv and removes the
-        half-built folder. Concurrent calls build once."""
-        if self._lock is None:
-            self._lock = asyncio.Lock()
-        async with self._lock:
+        half-built folder. Concurrent calls (also from other instances over the same root)
+        build once."""
+        async with _root_lock(self.root):
             info = await asyncio.to_thread(self.info)
             if not info.ready:
                 if progress is not None:
@@ -109,4 +120,5 @@ class EsptoolEnv:
 
     async def remove(self) -> None:
         """Delete the environment (it is rebuilt on the next flash)."""
-        await self._envs.remove(ENV_NAME)
+        async with _root_lock(self.root):
+            await self._envs.remove(ENV_NAME)
