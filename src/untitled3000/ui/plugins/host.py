@@ -29,20 +29,12 @@ from __future__ import annotations
 
 import logging
 import sys
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from untitled3000 import __version__
 from untitled3000.core.disposable import Disposable
-from untitled3000.core.events import (
-    ActiveViewChanged,
-    BufferClosed,
-    BufferOpened,
-    BufferSaved,
-    SettingsChanged,
-)
 from untitled3000.core.keymap import Binding
 from untitled3000.core.plugin_manifest import (
     ContextMenuEntry,
@@ -52,6 +44,7 @@ from untitled3000.core.plugin_manifest import (
 from untitled3000.core.plugin_store import InstalledPlugin, PluginStore
 from untitled3000.core.settings import LayerData, deep_merge
 from untitled3000.core.settings_scope import plugin_machine_keys, set_plugin_machine_keys
+from untitled3000.ui.plugins.event_hub import PluginEvents
 from untitled3000.ui.plugins.host_commands import PluginCommands
 from untitled3000.ui.plugins.loader import PluginLoader
 from untitled3000.ui.plugins.log import PluginLog
@@ -65,13 +58,11 @@ from untitled3000.ui.plugins.records import builtin_plugins_dir as builtin_plugi
 from untitled3000.ui.plugins.save_hub import PluginSaves
 
 if TYPE_CHECKING:
-    from untitled3000 import api
     from untitled3000.core.watch import WatchEvent
     from untitled3000.services.plugin_storage import PluginStorages
     from untitled3000.services.secrets import SecretService
     from untitled3000.services.settings_writer import SettingsWriter
     from untitled3000.ui.app import Application
-    from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.backends import PluginBackendsUI
     from untitled3000.ui.plugins.debug import PluginDebug
@@ -79,7 +70,6 @@ if TYPE_CHECKING:
     from untitled3000.ui.plugins.envs import PluginEnvsUI
     from untitled3000.ui.plugins.manager import PluginManagerUI
     from untitled3000.ui.plugins.watch import PluginWatches
-    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +88,7 @@ class PluginHost:
         self.store = PluginStore(app.paths.data_dir / "plugins.json")
         self.records: dict[str, PluginRecord] = {}
         self.log = PluginLog(post=app.dispatcher.post)
-        self._handlers: dict[str, list[tuple[PluginRuntime, Callable[[api.Event], None]]]] = {}
+        self.event_hub = PluginEvents(self)  # ctx.events handlers, the editor's bus
         self._bus: list[Disposable] = []
         self.loader = PluginLoader(self)  # discovery, manifests, modules
         self.commands = PluginCommands(self)  # manifest stubs, ctx.commands.register
@@ -237,14 +227,7 @@ class PluginHost:
             if rec.state in CONTRIBUTING:
                 self.commands.contribute(rec)
         self._rebuild_layers()
-        bus = self.app.bus
-        self._bus = [
-            bus.on(BufferOpened, self._on_opened, owner="plugins"),
-            bus.on(BufferSaved, self._on_saved, owner="plugins"),
-            bus.on(BufferClosed, self._on_closed, owner="plugins"),
-            bus.on(ActiveViewChanged, self._on_activated, owner="plugins"),
-            bus.on(SettingsChanged, self._on_settings, owner="plugins"),
-        ]
+        self._bus = self.event_hub.subscribe(self.app.bus)
         if defer:
             self.app.dispatcher.call_later(0.2, self._after_startup)
         else:
@@ -273,7 +256,7 @@ class PluginHost:
         for frame in self.app.windows:
             view = frame.active_view() if frame else None
             if view is not None:
-                self._activate_syntax(view.buffer.syntax)
+                self.event_hub.activate_syntax(view.buffer.syntax)
 
     def shutdown(self) -> None:
         if self._manager is not None:
@@ -472,118 +455,6 @@ class PluginHost:
             rec.state = "inactive"
         self.loader.purge_modules(rec)
         self.log.write(name, "info", "deactivated")
-
-    # == events ==================================================================================
-    def add_handler(
-        self, rt: PluginRuntime, name: str, handler: Callable[[api.Event], None]
-    ) -> Disposable:
-        entry = (rt, handler)
-        self._handlers.setdefault(name, []).append(entry)
-        # text_changed / caret_moved: the editors are hooked only while someone listens
-        listening = (
-            self.ui.view_events.listen(name)  # type: ignore[arg-type]
-            if name in ("text_changed", "caret_moved")
-            else None
-        )
-
-        def remove() -> None:
-            lst = self._handlers.get(name, [])
-            if entry in lst:
-                lst.remove(entry)
-            if listening is not None:
-                listening.dispose()
-
-        return Disposable(remove)
-
-    def _emit(
-        self,
-        name: str,
-        ed: EditorView | None = None,
-        path: Path | None = None,
-        keys: frozenset[str] = frozenset(),
-        pos: int | None = None,
-    ) -> None:
-        handlers = list(self._handlers.get(name, []))
-        if not handlers:
-            return
-        from untitled3000.api import Event
-
-        for rt, handler in handlers:
-            view = rt.view(ed) if ed is not None and ed else None
-            rt.guard(f"{name} handler", handler, Event(name, view, path, keys, pos))
-
-    def emit_view_event(self, name: str, ed: EditorView) -> None:
-        """``text_changed`` / ``caret_moved`` of ``ed`` (from ``ui/plugins/view_events.py``,
-        debounced / throttled there); ``caret_moved`` carries the caret's character offset."""
-        if not ed or not self._handlers.get(name):
-            return  # nobody listens: do not count characters to the caret
-        pos = None
-        if name == "caret_moved":
-            from untitled3000.ui.plugins.wx_positions import to_char
-
-            pos = to_char(ed, ed.GetCurrentPos())
-        self._emit(name, ed, ed.buffer.path, pos=pos)
-
-    def find_view(self, buffer_id: int | None) -> EditorView | None:
-        if buffer_id is None:
-            return None
-        for w in self.app.windows:
-            if not w:
-                continue
-            for v in w.views():
-                if v.buffer.id == buffer_id:
-                    return v
-        return None
-
-    def _activate_syntax(self, syntax: str) -> None:
-        for rec in list(self.records.values()):
-            if (
-                rec.state == "inactive"
-                and rec.manifest is not None
-                and rec.manifest.activates_on("on_syntax", syntax)
-            ):
-                self.activate(rec.name, f"on_syntax:{syntax}")
-
-    def _on_opened(self, ev: BufferOpened) -> None:
-        ed = self.find_view(ev.buffer_id)
-        if ed is not None:
-            self._activate_syntax(ed.buffer.syntax)
-        self._emit("file_opened", ed, Path(ev.path) if ev.path else None)
-
-    def _on_saved(self, ev: BufferSaved) -> None:
-        self._emit("file_saved", self.find_view(ev.buffer_id), Path(ev.path))
-
-    def _on_closed(self, ev: BufferClosed) -> None:
-        self.ui.view_closed(ev.buffer_id)
-        self._emit("file_closed", None, Path(ev.path) if ev.path else None)
-
-    def _on_activated(self, ev: ActiveViewChanged) -> None:
-        ed = self.find_view(ev.buffer_id)
-        if ed is not None:
-            self._activate_syntax(ed.buffer.syntax)
-        self._check_project_envs()
-        self._emit("view_activated", ed, ed.buffer.path if ed is not None else None)
-
-    def _check_project_envs(self) -> None:
-        """``env: "project"`` plugins that run: check the active window's project (once per
-        plugin and project)."""
-        if self._envs is None:
-            return
-        frame = self.app.active_window()
-        root = frame.project_root if frame is not None else None
-        if root is None:
-            return
-        for rec in self.records.values():
-            spec = rec.env_spec
-            if rec.state == "active" and spec is not None and spec.env == "project":
-                self._envs.check_project(rec.name, root)
-
-    def emit_trust_changed(self) -> None:
-        """The ``trust_changed`` event (API 1.4.0): a folder was trusted / untrusted."""
-        self._emit("trust_changed")
-
-    def _on_settings(self, ev: SettingsChanged) -> None:
-        self._emit("settings_changed", keys=ev.keys)
 
     # == errors ==================================================================================
     def report(self, rec: PluginRecord, message: str, exc: BaseException | None = None) -> None:

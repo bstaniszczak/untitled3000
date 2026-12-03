@@ -210,7 +210,7 @@ class PluginUI:
 
             self._view_events = ViewEvents(
                 dispatcher=self.host.app.dispatcher,
-                emit=self.host.emit_view_event,
+                emit=self.host.event_hub.emit_view_event,
                 views=self._all_views,
                 delay=self._text_changed_delay,
             )
