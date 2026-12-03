@@ -653,17 +653,6 @@ class PluginHost:
 
         self.app.runtime.run_blocking(work).add_done_callback(done)
 
-    def _env_modules(self, rec: PluginRecord) -> set[str]:
-        """Import names the plugin's environment provides (allowed by the import check)."""
-        from untitled3000.core.plugin_env import importable_names, requirement_modules
-
-        names = requirement_modules(rec.manifest.requires) if rec.manifest else set()
-        sp = self.envs.environment(rec, None).site_packages
-        if sp is not None:
-            with contextlib.suppress(OSError):
-                names |= importable_names(p.name for p in sp.iterdir())
-        return names
-
     def _purge_modules(self, rec: PluginRecord) -> None:
         prefix = rec.package
         for mod in [m for m in sys.modules if m == prefix or m.startswith(prefix + ".")]:
