@@ -175,6 +175,17 @@ class ProblemsPane(wx.Panel):
         self._extra_subs.append(store.subscribe(lambda uris: self._schedule()))
         self._schedule()
 
+    def remove_store(self, store: DiagnosticStore) -> None:
+        """Stop listing ``store`` (a window closing must not stay subscribed to an app-wide
+        store)."""
+        for i, s in enumerate(self.extra):
+            if s is store:
+                del self.extra[i]
+                self._extra_subs.pop(i).dispose()
+                break
+        if self:
+            self._schedule()
+
     def add_pseudo(self, source: PseudoSource) -> None:
         """Rows with ``source.prefix`` URIs are shown and activated by ``source``."""
         self.pseudo = [p for p in self.pseudo if p.prefix != source.prefix] + [source]

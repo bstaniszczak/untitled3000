@@ -73,7 +73,8 @@ minor versions may still change settings, commands and the plugin API.
   disabled with "not available through its API"). A server that does not take it still
   publishes the comments, and the editor says why the verdict was not set.
 - Code Review: the pane's filter (*Open*, *Waiting for my review* ...) is remembered per
-  project, in the project's session.
+  project, in the project's session (a filter switched on by the review-requests counter in
+  the status bar is shown but not remembered).
 
 ## [0.7.2] - 2026-12-03
 

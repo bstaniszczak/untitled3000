@@ -166,6 +166,8 @@ class ForgeBridge:
             self._timer.cancel()
             self._timer = None
         self.inbox.close()
+        if self.frame:  # the store is the app's: a closed window must not stay subscribed
+            self.frame.problems.remove_store(self.hub.problems.store)
 
     def _tick(self) -> None:
         self._timer = None
@@ -821,9 +823,11 @@ class ForgeBridge:
         on_error: Callable[[BaseException], None] | None = None,
         reload: bool = True,
         cr: ChangeRequest | None = None,
+        what: str | None = None,
     ) -> None:
         """Run a user-started operation: ``label`` names it (a failure becomes a Problems
-        entry, a success clears the same kind's for ``cr``)."""
+        entry, a success clears the same kind's for ``cr``); ``what`` is the entry's kind
+        when the label has a variable part (default: the label)."""
 
         def ok(result: Any) -> None:
             if callable(done):
@@ -833,7 +837,14 @@ class ForgeBridge:
             self.pane.after_operation()
 
         self.hub.run(
-            fs, coro, label=label, on_done=ok, on_error=on_error, reload=reload, what=label, cr=cr
+            fs,
+            coro,
+            label=label,
+            on_done=ok,
+            on_error=on_error,
+            reload=reload,
+            what=label if what is None else what,
+            cr=cr,
         )
 
     def item_at_caret(self, view: EditorView | None) -> ThreadItem | None:
@@ -1245,6 +1256,8 @@ class ForgeBridge:
             label=f"Loading your pending review of {cr.ref}…",
             done=lambda pending: self._submit_review(fs, cr, pending),
             reload=False,
+            cr=cr,
+            what="Loading your pending review",
         )
 
     def _submit_review(
@@ -1843,7 +1856,7 @@ class ForgeBridge:
         """Show the pane filtered to the ones waiting for my review."""
         self.frame.panes.show("review", True)
         self.frame.after_layout_change()
-        self.pane.set_filter("waiting")
+        self.pane.set_filter("waiting", shortcut=True)  # shown, not saved for the project
 
     def report(
         self, exc: BaseException, *, what: str = "", cr: ChangeRequest | None = None

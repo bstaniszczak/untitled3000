@@ -263,7 +263,7 @@ def capture(
         misc["debug"] = debug.capture()  # breakpoints, watches, last launch configuration
     review = getattr(frame, "review_pane", None)
     if review is not None:  # the Code Review pane's filter (Waiting for my review ...)
-        misc[forge_model.SESSION_FILTER_KEY] = review.filter
+        misc[forge_model.SESSION_FILTER_KEY] = review.saved_filter
     plugins = getattr(frame.app, "plugins", None)
     if plugins is not None and plugins.ui.web_states:
         misc["web_panes"] = plugins.ui.web_session()  # plugin web panes' states (API 1.2.0)

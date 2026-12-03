@@ -69,7 +69,8 @@ Every mark and status line it uses is explained in the
 - the repository (or why code review is not available, with the CLI's hint);
 - a filter: *Open*, *Waiting for my review*, *Mine*, *Review requested*, *Assigned to me*,
   *Closed*, *Merged* — remembered per project (it comes back when you open the project
-  again); ↻ reloads; *Create…*; *Load more* for the next page;
+  again; a filter that the status-bar counter of review requests switches to is shown but not
+  remembered); ↻ reloads; *Create…*; *Load more* for the next page;
 - a line above the list says what is going on: *Loading…* the first time a filter is
   chosen; *Updating…* when you come back to a filter — its last list shows at once while
   the fresh one loads (GitLab answers "unchanged" cheaply then); *No merge requests
