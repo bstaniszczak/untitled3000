@@ -22,8 +22,8 @@ and, at the end, the editor's hooks and UI that use it. Both packages are wx-fre
 (`docs/dev/sessions.md`). A file belongs to the deepest open project root containing it. Its
 versions are *written* to `<project>/.untitled/local/history/` when the project is eligible
 (`project_state.eligible`: a local, not-broad folder), no write into it failed in this
-process and `.untitled` / `.untitled/local` / `.../history` / `index.db` are no link or
-junction; otherwise to the data folder (files outside a project, the no-project window,
+process and `.untitled` / `.untitled/local` / `.../history` / `index.db` (and its
+`-wal` / `-shm` / `-journal` files) are no link or junction; otherwise to the data folder (files outside a project, the no-project window,
 network shares, drive roots, the home folder, read-only folders). Before a write
 `LocalState.ensure(root, "history", "blobs")` creates the folders and the self-ignoring
 `.gitignore`; a snapshot the policy skips (excluded, binary, too big) creates nothing. If the
@@ -120,12 +120,13 @@ store prunes itself without looking into the other.
   (`read` answers `None`: a link to `\\host\share` would connect with the user's
   credentials) or deleted; the orphan sweep does nothing when `blobs/` itself is a link (it
   could be another store's) and skips `<aa>` folders and files that are links;
-  `.untitled`, `local`, `history` and `index.db` are checked before the store is used at
-  all (`LocalState.redirected`).
+  `.untitled`, `local`, `history`, `index.db` and the files SQLite opens and writes next
+  to it (`index.db-wal`, `-shm`, `-journal`: `project_state.HISTORY_DB_FILES`) are checked
+  before the store is used at all, for reading too (`LocalState.history_dir`).
 
 Residual risks: a forged index can show *wrong* text for a file (a diff the user judges) and
 can make the project store unusable (the data folder takes over); `index.db-wal` / `-shm`
-files in a folder are opened by SQLite with the database (a crafted WAL is a SQLite-level risk
+files (not links) in a folder are opened by SQLite with the database (a crafted WAL is a SQLite-level risk
 the defensive mode mitigates, not removes).
 
 * **project-id** = first 16 hex digits of the SHA-256 of `core.paths.path_key(root)`:

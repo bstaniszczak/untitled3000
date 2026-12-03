@@ -196,6 +196,24 @@ def test_link_or_junction_keeps_it_in_the_data_folder(tmp_path: Path, proj: Path
     assert len(run(h.timeline(f))) == 1
 
 
+@pytest.mark.parametrize("name", ["index.db-wal", "index.db-shm", "index.db-journal"])
+def test_a_linked_journal_file_keeps_it_in_the_data_folder(
+    tmp_path: Path, proj: Path, data: Path, name: str
+):
+    """Suspected review item: SQLite opens and writes index.db-wal / -shm / -journal next
+    to the database; a link there (in a copied folder) would make it write elsewhere."""
+    f = proj / "a.py"
+    h = make(data, proj, state(tmp_path))
+    assert run(h.snapshot(f, b"one\n", "save"))
+    st = state(tmp_path, is_redirected=lambda p: Path(str(p)).name == name)
+    assert st.history_dir(proj, writing=True) is None
+    assert st.history_dir(proj, writing=False) is None
+    h2 = make(data, proj, st)
+    assert run(h2.timeline(f)) == []  # not opened, not even for reading
+    sid = run(h2.snapshot(f, b"two\n", "save"))
+    assert sid is not None and not sid.partition(":")[0].endswith(LOCAL_SUFFIX)
+
+
 def test_link_hides_an_existing_project_store(tmp_path: Path, proj: Path, data: Path):
     f = proj / "a.py"
     h = make(data, proj, state(tmp_path))

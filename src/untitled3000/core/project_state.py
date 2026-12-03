@@ -77,6 +77,8 @@ GITIGNORE_TEXT = "# Untitled 3000: local editor state, never committed\n*\n"
 SESSION_FILE = "session.json"
 PLUGIN_STORAGE_DIR = "plugin-storage"
 HISTORY_DIR = "history"  # local history (services/local_history)
+#: the files SQLite uses for the history index (none may be a link / junction)
+HISTORY_DB_FILES = ("index.db", "index.db-wal", "index.db-shm", "index.db-journal")
 KEY_FILE = "project-state.key"
 SIGNATURE_KEY = "signature"
 BUFFERS_KEY = "buffers_key"
@@ -393,7 +395,9 @@ class LocalState:
                 return None
         elif not eligible(root, path_class=self._path_class):
             return None
-        if self.redirected(root, HISTORY_DIR, file="index.db"):
+        # SQLite opens (and writes) the journal files next to the database too: a link
+        # there would let it write outside the store
+        if any(self.redirected(root, HISTORY_DIR, file=f) for f in HISTORY_DB_FILES):
             return None
         return local_dir(root) / HISTORY_DIR
 
