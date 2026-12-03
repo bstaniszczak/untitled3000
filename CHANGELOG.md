@@ -9,6 +9,18 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Load more lines into the gaps of a pull / merge request diff.** When the commits are not
+  in your repository the diff shows only the changed parts, with rows like "1244 lines not
+  loaded". Every such row now has arrows: load 10 lines downwards from the hunk above, 10
+  upwards from the hunk below, or all of the gap (a gap of 10 lines or fewer loads at once and
+  the row disappears; the count updates after each step; after the last hunk a row offers the
+  rest of the file). The file comes from the host at the head commit (GitHub contents API,
+  GitLab files API; once per file, kept while the tab is open; refused with a message for
+  binary files, files over `diff.max_lines` lines or 2 MB, a file that is not the one the
+  diff was made from). Loaded lines are ordinary context lines; GitHub takes comments only
+  inside the diff, so they get no "+" (tooltip says why); GitLab takes them. New commands
+  `diff.expand_gap` (*Diff: Load 10 More Lines into Gap*) and `diff.expand_gap_all`
+  (*Diff: Load All Lines into Gap*). Needs the web view (the text diff has no gaps).
 - **Sticky scroll.** The header lines of the scopes around the first visible line (class,
   def, if, for, ...) stay pinned at the top of the editor, outermost first, drawn with the
   editor's font and syntax colours; a click on one jumps to it, the wheel scrolls the

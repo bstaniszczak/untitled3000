@@ -299,6 +299,22 @@ above the diff offers **Fetch Commits** (also in the right-click menu): it fetch
 / merge request's head and its target branch from the remote — no branch is created or
 moved — and shows the whole file.
 
+**Loading just the gaps.** Without fetching, every "N lines not loaded" row has small
+buttons: **↓ 10** loads ten lines below the hunk above, **↑ 10** ten lines above the hunk
+below, **All** the whole gap (a gap of ten lines or fewer has one button that loads it, and
+the row disappears; the number on the row counts down after each step). The row after the
+last hunk reads "more lines below" until the file has been fetched once. The buttons are
+reachable with Tab and Enter; **Diff: Load 10 More Lines into Gap** (`diff.expand_gap`, also
+`"direction": "up"`) and **Diff: Load All Lines into Gap** (`diff.expand_gap_all`) act on the
+gap at the cursor (else the next one below it). The lines come from GitHub / GitLab at the
+pull request's head commit, once per file while the tab is open (a message says when the
+host cannot give the file: binary, over `diff.max_lines` lines or 2 MB, not found, not the
+version the diff was made from). Loaded lines are normal context lines. **GitHub** accepts
+comments only on lines inside the diff, so loaded lines have no **+** (its tooltip says so);
+**GitLab** accepts comments on unchanged lines too. *Ignore whitespace* does not apply
+while only the changed parts are shown. Expanding needs the web view: the text form of the
+diff has no gaps (it is the host's patch).
+
 **Diff: Show as Text** (`diff.as_text`) opens the earlier text form of the diff (a
 read-only `diff` tab where comments work through the symbols margin and **Code Review:
 Comment on Line / Selection…**). With `diff.web_view` off, or without a web view engine,

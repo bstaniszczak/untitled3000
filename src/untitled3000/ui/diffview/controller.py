@@ -51,7 +51,7 @@ NAV_WHAT = ("change", "comment", "hunk")
 #: page messages that name rows / lines of the shown document: they carry the ``version``
 #: of the ``init`` they refer to and are refused for another one
 VERSIONED_OPS = frozenset(
-    {"stage", "unstage", "discard", "comment", "cursor", "selection", "menu", "open"}
+    {"stage", "unstage", "discard", "comment", "cursor", "selection", "menu", "open", "expandGap"}
 )
 STALE = "The diff changed — try again"
 
@@ -145,7 +145,7 @@ def build(
     fd = loaded.fd
     if loaded.file.get("binary") or (fd is not None and fd.binary):
         doc = DiffDocument((), (), (), True)
-    elif ignore_whitespace and (fd is not None or loaded.computed):
+    elif ignore_whitespace and not loaded.patch_only and (fd is not None or loaded.computed):
         doc = rules.without_staging(
             from_texts(loaded.old_text, loaded.new_text, ignore_whitespace=True)
         )
@@ -156,11 +156,17 @@ def build(
         doc = DiffDocument((), (), (), True)
     else:
         doc = from_hunks(
-            loaded.old_text, loaded.new_text, fd, max_lines=max_lines, encoding=loaded.encoding
+            loaded.old_text,
+            loaded.new_text,
+            fd,
+            max_lines=max_lines,
+            encoding=loaded.encoding,
+            expand=loaded.expand if loaded.patch_only else None,
+            open_end=loaded.patch_only,
         )
         if not caps.get("lines"):
             doc = rules.without_staging(doc)
-    return Built(doc, doc.to_wire(word_diff=word_diff), caps, loaded)
+    return Built(doc, doc.to_wire(word_diff=word_diff, expandable=loaded.patch_only), caps, loaded)
 
 
 async def _build_async(loaded: Loaded, **kw: Any) -> Built:
@@ -344,7 +350,7 @@ class DiffController:
         gen = self._gen
         opts = {
             "ignore_whitespace": self.ignore_whitespace,
-            "max_lines": self._max_lines(),
+            "max_lines": self.max_lines(),
             "word_diff": bool(self.host.setting("diff.word_diff", True)),
         }
 
@@ -385,7 +391,7 @@ class DiffController:
 
         self.host.run(work(), done, failed)
 
-    def _max_lines(self) -> int:
+    def max_lines(self) -> int:
         v = self.host.setting("diff.max_lines", 50_000)
         return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 50_000
 
@@ -400,7 +406,7 @@ class DiffController:
         loaded = built.loaded
         if (
             not built.doc.rows
-            or max(_lines(loaded.old_text), _lines(loaded.new_text)) > self._max_lines()
+            or max(_lines(loaded.old_text), _lines(loaded.new_text)) > self.max_lines()
         ):
             self._finish_init(p, None)
             return
