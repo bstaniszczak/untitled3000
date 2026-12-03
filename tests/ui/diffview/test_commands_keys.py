@@ -25,6 +25,8 @@ COMMANDS = {
     "diff.compare_with_branch",
     "diff.show_commit_file",
     "diff.comment_selection",
+    "diff.expand_gap",
+    "diff.expand_gap_all",
     "diff.toggle_viewed",
 }
 

@@ -452,6 +452,13 @@ html.busy .act {
   user-select: none;
   -webkit-user-select: none;
 }
+.ln.gap .gapb {
+  height: calc(var(--row-h) - 4px);
+  line-height: 1;
+  margin-left: 8px;
+  padding: 0 6px;
+  font-style: normal;
+}
 .ln.cur {
   box-shadow: inset 3px 0 0 var(--dv-accent);
 }

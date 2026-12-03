@@ -125,6 +125,18 @@ the forge layer's job (W4, as `services/forge/patch.py` does today).
   hunks both sides have the same number of lines); with both texts missing there is **no
   trailing gap** (its size is unknown) and `complete` is False. A hunks-only document whose
   hunks cover the whole file has no gap rows and is `complete`.
+- **Expanding gaps** (patch-only change request diffs): `from_hunks(..., expand=, open_end=)`.
+  `Row.gap_key` / `gap_above` / `gap_below` identify a gap (key = index of the host hunk after
+  it; `len(fd.hunks)` = end of file); `expand[key] = (from_above, from_below)` lays lines of
+  `new_text` (the file at the head) out as `" "` rows with `hunk=None`; `expand_step` turns a
+  click into the new pair, `head_matches` validates the fetched file, `lines_after` sizes the
+  end. `open_end` adds a gap of size -1 (unknown) after a last hunk that ends in 3 context
+  lines. Wire: gap rows' `flags` get `FLAG_GAP_ABOVE` (4) / `FLAG_GAP_BELOW` (8) only with
+  `to_wire(expandable=True)` (`Loaded.patch_only`). Page -> host op `expandGap`
+  `{row, how: "down"|"up"|"all"}` (versioned, answered with `result`); handled by
+  `ReviewController.expand_gap` (file via `ForgeRepo.file_at_head`, kept in
+  `ChangeRequestFile.head_file` / `expanded`; permanent refusals in `head_error`). Hunks stay
+  separate (their headers remain): the host's hunks decide where GitHub takes comments.
 - `Row.hunk` is the index into `DiffDocument.hunks`; a source hunk without lines (malformed)
   gets no `DocHunk`, so use `DocHunk.source` (not `Row.hunk`) for `fd.hunks`.
   `lines_in` returns `{source hunk: frozenset(line indices)}`, sorted, skipping context /

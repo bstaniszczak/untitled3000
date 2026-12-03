@@ -649,6 +649,76 @@ def test_missing_commits_hunks_only_then_fetch(tmp_path: Path, runtime: AsyncRun
     h.ctl.close()
 
 
+def _long_patch() -> tuple[str, str]:
+    import difflib
+
+    old = [f"line {i}" for i in range(1, 61)]
+    new = list(old)
+    new[29] = "line 30 changed"
+    body = "".join(x + "\n" for x in difflib.unified_diff(old, new, n=3, lineterm=""))
+    return body[body.index("@@") :], "".join(x + "\n" for x in new)
+
+
+def test_expand_gaps_of_a_patch_only_diff(tmp_path: Path, runtime: AsyncRuntime) -> None:
+    s = make_scenario(tmp_path / "work", "https://github.com/acme/widgets.git")
+    patch, head_text = _long_patch()
+    other = init_repo(tmp_path / "other")  # the commits are not here
+    sh(other, "remote", "add", "origin", "https://github.com/acme/widgets.git")
+    fake = FakeForgeCli(tmp_path / "fake-gh", "gh").login("github.com", "alice")
+    node = pr_node(1, head_sha=s.head, base_sha=s.base)
+    fake.graphql("ForgePullRequest", {"repository": {"pullRequest": node}})
+    fake.rest("GET", f"{REST}/pulls/1/files?per_page=100", None, pages=[[rest_file(PATH, patch)]])
+    fake.graphql("ForgeReviewThreads", _threads())
+    fake.graphql("ForgePendingReview", _empty_pending())
+    fake.graphql("ForgeViewedFiles", viewed_files({}))
+    from untitled3000.services.git import GitRepo, GitRunner
+
+    git = GitRepo(GitRunner(), other, other / ".git", other / ".git")
+    service = ForgeService(gh_argv=fake.argv, glab_argv=["nonexistent-glab"])
+    repo = runtime.submit(service.open(git)).result(30)
+    h = H(runtime, repo, parse_pull_request(node), parse_rest_file(rest_file(PATH, patch)))
+    h.ctl.refresh(keep=False)
+    init = h.init()
+
+    def gaps(msg: dict[str, Any]) -> list[tuple[int, list[int]]]:
+        return [(i, r[6]) for i, r in enumerate(msg["doc"]["rows"]) if r[0] == "gap"]
+
+    g = gaps(init)
+    assert [x[1] for x in g] == [[26, 26], [-1, -1]]  # before the hunk; unknown end
+    assert init["doc"]["rows"][g[0][0]][4] == 8 and init["doc"]["rows"][g[1][0]][4] == 4
+    assert "arrows on the gaps" in init["notice"]["text"]
+    # the host refuses the file: a message, no traceback, asked once
+    fake.rest("GET", f"{REST}/contents/{PATH}?ref={s.head}", None, status=404)
+    res = h.request({"op": "expandGap", "row": g[0][0], "how": "up", "version": h.ctl.version})
+    assert not res["ok"] and "does not exist" in res["error"]
+    n_calls = len(fake.calls(f"GET {REST}/contents"))
+    res = h.request({"op": "expandGap", "row": g[0][0], "how": "up", "version": h.ctl.version})
+    assert not res["ok"] and len(fake.calls(f"GET {REST}/contents")) == n_calls
+    h.source.head_error = None
+    # the file comes: ten lines above the hunk
+    fake.rest("GET", f"{REST}/contents/{PATH}?ref={s.head}", rest_contents(PATH, head_text))
+    res = h.request({"op": "expandGap", "row": g[0][0], "how": "up", "version": h.ctl.version})
+    assert res["ok"]
+    init2 = h.init(2)
+    assert [x[1] for x in gaps(init2)] == [[16, 16], [27, 27]]
+    ctx = [r for r in init2["doc"]["rows"] if r[0] == " " and r[3] is None]
+    assert [r[2] for r in ctx] == list(range(17, 27)) and ctx[0][1] == 17
+    # the end of the file now has its real size (27 lines after line 33); load it all
+    last = gaps(init2)[1]
+    assert last[1] == [27, 27]
+    assert h.request({"op": "expandGap", "row": last[0], "how": "all", "version": h.ctl.version})[
+        "ok"
+    ]
+    init3 = h.init(3)
+    assert [x[1] for x in gaps(init3)] == [[16, 16]]
+    assert init3["doc"]["rows"][-1][2] == 60
+    assert len(fake.calls(f"GET {REST}/contents")) == n_calls + 1  # fetched once, cached
+    # a stale version is refused like any row operation
+    res = h.request({"op": "expandGap", "row": 0, "how": "all", "version": 0})
+    assert not res["ok"]
+    h.ctl.close()
+
+
 # ------------------------------------------------------------------------------- GitLab
 
 
@@ -701,7 +771,7 @@ def test_gitlab_threads_positions_and_review(gl: tuple[FakeForgeCli, Scenario, H
     assert init["caps"]["commentOutsideHunks"] is True
     assert [t["id"] for t in init["threads"]] == ["D1"]
     assert [t["id"] for t in init["orphans"]] == ["D2"]  # another version, commit missing
-    assert init["review"]["verdicts"] == ["comment", "approve"]  # no request changes via API
+    assert init["review"]["verdicts"] == ["comment", "approve", "request_changes"]
     assert init["viewed"] == {"value": "unviewed", "local": True}
     # a context line outside the hunks: both numbers
     rows = init["doc"]["rows"]
@@ -730,8 +800,11 @@ def test_gitlab_threads_positions_and_review(gl: tuple[FakeForgeCli, Scenario, H
     assert res["ok"], res
     assert fake.calls(f"POST {MR}/1/draft_notes/bulk_publish")
     assert fake.calls(f"POST {MR}/1/approve")[0]["body"] == {"sha": s.head}
+    # request changes: the comments are published, the verdict goes through GraphQL
+    fake.graphql("ForgeRequestChanges", {"mergeRequestRequestChanges": {"errors": []}})
     res = h.request({"op": "review", "action": "submit", "verdict": "request_changes", "body": "x"})
-    assert not res["ok"]
+    assert res["ok"], res
+    assert fake.calls("graphql ForgeRequestChanges")[0]["vars"]["iid"] == "1"
     assert "Revoke My Approval" in [label for label, _ in h.review.menu_items(None)]
 
 

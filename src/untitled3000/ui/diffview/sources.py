@@ -87,6 +87,11 @@ class Loaded:
     detail: str = ""  # replaces the source's detail line (e.g. the commit subject)
     #: the source's own state of this load, shown with its document (W4: ``ReviewData``)
     extra: Any = None
+    #: only the host's hunks are known (the commits are not local): the document's gaps can
+    #: be expanded with lines of ``new_text`` (the file at the head, once fetched)
+    patch_only: bool = False
+    #: gap key → (lines loaded from the hunk above, from the hunk below); see ``diffdoc``
+    expand: dict[int, tuple[int, int]] = field(default_factory=dict)
 
 
 class DiffSource(Protocol):

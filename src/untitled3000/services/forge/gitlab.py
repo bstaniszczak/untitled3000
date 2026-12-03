@@ -70,7 +70,7 @@ from untitled3000.services.forge.models import (
     Suggestion,
     Verdict,
 )
-from untitled3000.services.forge.provider import ForgeRepo
+from untitled3000.services.forge.provider import ForgeRepo, decode_file_payload
 from untitled3000.services.forge.runner import NETWORK_TIMEOUT
 from untitled3000.services.forge.suggestions import parse_suggestions
 
@@ -1068,6 +1068,19 @@ class GitLabRepo(ForgeRepo):
         if cr.target_branch:
             specs.append(f"refs/heads/{cr.target_branch}")
         return specs
+
+    async def file_at_head(self, cr: ChangeRequest, path: str) -> bytes:
+        """``GET projects/:id/repository/files/:path?ref=<head>`` (the JSON form with
+        base64 content, not ``/raw``: the runner parses JSON) on the source project."""
+        if not cr.head_sha:
+            raise ForgeException(f"{cr.ref} has no head commit")
+        project = cr.source_project_id or self.ref.project_id
+        endpoint = f"projects/{project}/repository/files/{quote(path, safe='')}?ref={cr.head_sha}"
+        try:
+            data = await self._api(endpoint)
+        except ForgeNotFound as e:
+            raise ForgeException(f"{path} does not exist at the head commit of {cr.ref}") from e
+        return decode_file_payload(data, path)
 
     async def commit_suggestion(
         self,
