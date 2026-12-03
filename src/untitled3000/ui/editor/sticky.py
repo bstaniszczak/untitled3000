@@ -288,8 +288,10 @@ class StickyScroll:
         view = self.view
         start = view.PositionFromLine(line)
         end = min(view.GetLineEndPosition(line), start + MAX_LINE_BYTES)
-        cells = bytes(view.GetStyledText(start, end))
-        return line, cells[0::2], cells[1::2]
+        # not GetStyledText: on wxGTK it hands back bytes of a buffer that is already freed
+        text = bytes(view.GetTextRangeRaw(start, end))
+        styles = bytes(view.GetStyleAt(start + i) & 0xFF for i in range(len(text)))
+        return line, text, styles
 
     # -- interaction ----------------------------------------------------------------------
     def activate(self, row: int) -> None:
