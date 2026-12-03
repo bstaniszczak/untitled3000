@@ -27,13 +27,9 @@
 
 from __future__ import annotations
 
-import contextlib
-import importlib
-import importlib.util
 import inspect
 import logging
 import sys
-import types
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -52,16 +48,13 @@ from untitled3000.core.events import (
 from untitled3000.core.keymap import Binding
 from untitled3000.core.plugin_manifest import (
     ContextMenuEntry,
-    ManifestError,
     MenuContribution,
-    check_compatible,
-    entry_file,
-    load_manifest,
     merge_menu,
 )
 from untitled3000.core.plugin_store import InstalledPlugin, PluginStore
 from untitled3000.core.settings import LayerData, deep_merge
 from untitled3000.core.settings_scope import plugin_machine_keys, set_plugin_machine_keys
+from untitled3000.ui.plugins.loader import PluginLoader
 from untitled3000.ui.plugins.log import PluginLog
 from untitled3000.ui.plugins.provider_hub import PluginProviders
 from untitled3000.ui.plugins.records import BUILTIN_PACKAGE as BUILTIN_PACKAGE
@@ -108,6 +101,7 @@ class PluginHost:
         self.log = PluginLog(post=app.dispatcher.post)
         self._handlers: dict[str, list[tuple[PluginRuntime, Callable[[api.Event], None]]]] = {}
         self._bus: list[Disposable] = []
+        self.loader = PluginLoader(self)  # discovery, manifests, modules
         self.saves = PluginSaves(self)  # save participants (API 1.1.0)
         self.started = False
         self._manager: PluginManagerUI | None = None
@@ -238,7 +232,7 @@ class PluginHost:
             return
         self.started = True
         self.store.load()
-        for rec in self._discover():
+        for rec in self.loader.discover():
             self.records[rec.name] = rec
             if rec.state in CONTRIBUTING:
                 self._contribute(rec)
@@ -302,64 +296,6 @@ class PluginHost:
         self._bus = []
         if self._diagnostics is not None:
             self._diagnostics.close()
-
-    # == discovery ===============================================================================
-    def _discover(self) -> list[PluginRecord]:
-        out: list[PluginRecord] = []
-        builtin_names: set[str] = set()
-        if self.builtin_dir.is_dir():
-            for d in sorted(self.builtin_dir.iterdir()):
-                if d.is_dir() and (d / "plugin.json").is_file():
-                    builtin_names.add(d.name)
-                    rec = PluginRecord(d.name, d, builtin=True)
-                    if not self.store.is_enabled(d.name):
-                        rec.state = "disabled"
-                    else:
-                        self._read_manifest(rec)
-                    out.append(rec)
-        for entry in self.store.user_plugins():
-            rec = PluginRecord(entry.name, self.app.paths.plugins_dir / entry.name, builtin=False)
-            if entry.name in builtin_names:
-                rec.state, rec.error = "invalid", "a built-in plugin has the same name"
-            elif not entry.enabled:
-                rec.state = "disabled"
-            else:
-                self._read_manifest(rec)
-            out.append(rec)
-        return out
-
-    def _read_manifest(self, rec: PluginRecord) -> None:
-        rec.state, rec.error, rec.manifest, rec.env_spec = "inactive", "", None, None
-        if not rec.path.is_dir():
-            rec.state, rec.error = "invalid", f"folder not found: {rec.path}"
-            return
-        try:
-            m = load_manifest(rec.path)
-        except ManifestError as e:
-            rec.state, rec.error = "invalid", "; ".join(e.problems)
-            self.log.write(rec.name, "error", f"invalid plugin.json: {rec.error}")
-            return
-        rec.manifest = m
-        problems = []
-        if m.name != rec.name:
-            problems.append(f"plugin.json names it {m.name!r}, its folder is {rec.name!r}")
-        why = check_compatible(m, self.editor_version)
-        if why:
-            problems.append(why)
-        if m.settings and m.name in self.app.settings.layer("default").general:
-            problems.append(f"its name {m.name!r} clashes with the editor's settings")
-        if entry_file(rec.path, m) is None:
-            problems.append(f"entry module {m.entry_module!r} not found")
-        for w in m.warnings:
-            self.log.write(rec.name, "warning", f"plugin.json: {w}")
-        if problems:
-            rec.state, rec.error = "invalid", "; ".join(problems)
-            self.log.write(rec.name, "error", rec.error)
-            return
-        rec.env_spec = self.envs.spec(rec)
-        if self.envs.missing(rec):
-            rec.state = "env_missing"
-            rec.error = self.envs.errors.get(rec.name) or "its Python environment is missing"
 
     # == contributions ===========================================================================
     def _contribute(self, rec: PluginRecord) -> None:
@@ -514,7 +450,7 @@ class PluginHost:
         rec.state = "active"
         try:
             rt.add_site_packages(self.envs.environment(rec, None))
-            module = self._import(rec)
+            module = self.loader.import_entry(rec)
             entry = getattr(module, rec.manifest.entry_function, None)
             if not callable(entry):
                 raise AttributeError(
@@ -543,7 +479,7 @@ class PluginHost:
             rec.impls.clear()
             rec.state = "failed"
             rec.error = f"{type(e).__name__}: {e}"
-            self._purge_modules(rec)
+            self.loader.purge_modules(rec)
             self.report(rec, "activation failed", e)
             return False
         self.log.write(name, "info", f"activated {rec.version} ({reason})")
@@ -569,85 +505,8 @@ class PluginHost:
         rec.impls.clear()
         if rec.state == "active":
             rec.state = "inactive"
-        self._purge_modules(rec)
+        self.loader.purge_modules(rec)
         self.log.write(name, "info", "deactivated")
-
-    def _import(self, rec: PluginRecord) -> types.ModuleType:
-        assert rec.manifest is not None
-        importlib.invalidate_caches()
-        if not rec.builtin:
-            self._scan_imports(rec)
-            if USER_PACKAGE not in sys.modules:
-                root = types.ModuleType(USER_PACKAGE)
-                root.__path__ = []
-                sys.modules[USER_PACKAGE] = root
-            init = rec.path / "__init__.py"
-            if init.is_file():
-                spec = importlib.util.spec_from_file_location(
-                    rec.package, init, submodule_search_locations=[str(rec.path)]
-                )
-                assert spec is not None and spec.loader is not None
-                pkg = importlib.util.module_from_spec(spec)
-                sys.modules[rec.package] = pkg
-                try:
-                    spec.loader.exec_module(pkg)
-                except BaseException:
-                    sys.modules.pop(rec.package, None)
-                    raise
-            else:
-                pkg = types.ModuleType(rec.package)
-                pkg.__path__ = [str(rec.path)]
-                pkg.__package__ = rec.package
-                sys.modules[rec.package] = pkg
-        return importlib.import_module(f"{rec.package}.{rec.manifest.entry_module}")
-
-    def _scan_imports(self, rec: PluginRecord) -> None:
-        """Warn (in the plugin's log) about imports outside the v1 API. Advisory, so the scan
-        — reading and parsing every ``*.py`` of the folder, listing its environment — runs in
-        the background and the warnings arrive a moment after the activation (W-26)."""
-        from untitled3000.core.plugin_env import importable_names, requirement_modules
-        from untitled3000.core.plugin_imports import scan_plugin  # ast: only when needed
-
-        if rec.manifest is None:
-            return
-        names = requirement_modules(rec.manifest.requires)
-        sp = self.envs.environment(rec, None).site_packages
-        backends = [b.package for b in rec.manifest.backends]
-        path, name = rec.path, rec.name
-
-        def work() -> list[Any]:
-            own = set(names)
-            if sp is not None:
-                with contextlib.suppress(OSError):
-                    own |= importable_names(p.name for p in sp.iterdir())
-            return scan_plugin(path, own=own, skip=backends)
-
-        def report(found: list[Any]) -> None:
-            for f in found:
-                self.log.write(
-                    name,
-                    "warning",
-                    f"{f} — v1 plugins may import only the standard library and "
-                    "untitled3000.api (this may break with a future editor version)",
-                )
-
-        def done(fut: Any) -> None:
-            try:
-                found = fut.result()
-            except Exception:
-                log.debug("import scan of %s failed", name, exc_info=True)
-                return
-            if found:
-                self.app.dispatcher.post(lambda: report(found))
-
-        self.app.runtime.run_blocking(work).add_done_callback(done)
-
-    def _purge_modules(self, rec: PluginRecord) -> None:
-        prefix = rec.package
-        for mod in [m for m in sys.modules if m == prefix or m.startswith(prefix + ".")]:
-            if rec.builtin and mod == prefix:
-                continue  # the built-in package itself is ordinary editor code
-            del sys.modules[mod]
 
     # == commands ================================================================================
     def _run_contributed(
@@ -917,7 +776,7 @@ class PluginHost:
 
     def _load(self, rec: PluginRecord, *, activate: bool = False) -> None:
         rec.reported = False
-        self._read_manifest(rec)
+        self.loader.read_manifest(rec)
         if rec.state in CONTRIBUTING:
             self._contribute(rec)
         self._rebuild_layers()
