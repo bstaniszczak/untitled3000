@@ -184,12 +184,21 @@ def test_flash_ok_streams_progress(env: EsptoolEnv, bin_file: Path, esp_log: Pat
     assert result.ok and "restarts" in result.message
     argv = esptool_calls(esp_log)[0]
     assert argv[:7] == ["--chip", "esp32", "--port", "COM7", "--baud", "115200", "write-flash"]
-    assert argv[7:] == ["0x1000", str(bin_file)]
+    assert argv[7:] == ["0x1000", str(bin_file.resolve())]
     percents = [e.percent for e in events if e.phase == "writing" and e.percent is not None]
     assert 5 in percents and 40 in percents and percents[-1] == 100
     phases = [e.phase for e in events]
     assert phases.index("writing") < phases.index("verifying") < phases.index("resetting")
     assert "Hash of data verified." in result.log
+
+
+@pytest.mark.parametrize("port", ["-h", "@file", "", "COM7\r\n"])
+def test_flash_with_a_dangerous_port_never_reaches_esptool(
+    env: EsptoolEnv, bin_file: Path, esp_log: Path, port: str
+) -> None:
+    result, _ = flash(env, bin_file, port=port)
+    assert result.status == "failed" and "port" in result.message
+    assert not esptool_calls(esp_log)
 
 
 def test_flash_with_erase_runs_two_steps(env: EsptoolEnv, bin_file: Path, esp_log: Path) -> None:

@@ -23,6 +23,7 @@ import struct
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from untitled3000.core.mpy_boards import Board
@@ -84,13 +85,20 @@ def plan_esptool(
 ) -> list[FlashStep]:
     """The esptool runs that flash ``firmware_path`` to ``board`` on ``port``: ``erase-flash``
     first when ``erase``, then ``write-flash <board.firmware_offset> <file>``. Raises
-    ``ValueError`` for a board esptool does not flash, an empty port or a bad baud rate."""
+    ``ValueError`` for a board esptool does not flash, a bad port (empty, starting with ``-`` or
+    ``@`` — esptool would read it as an option / argument file —, or with control characters:
+    ``micropython.port`` may come from an untrusted project file) or a bad baud rate. The
+    firmware is always passed as an absolute resolved path (never mistaken for an option)."""
     if not board.esptool_chip:
         raise ValueError(f"{board.name} is not flashed with esptool")
     if not port.strip():
         raise ValueError("no serial port")
+    if any(ord(c) < 32 or ord(c) == 127 for c in port) or port.lstrip()[0] in "-@":
+        raise ValueError(f"not a valid serial port name: {port!r}")
+    port = port.strip()
     if baud <= 0:
         raise ValueError(f"bad baud rate: {baud}")
+    firmware_path = str(Path(firmware_path).resolve())
     common = ("--chip", board.esptool_chip, "--port", port, "--baud", str(baud))
     steps: list[FlashStep] = []
     if erase:

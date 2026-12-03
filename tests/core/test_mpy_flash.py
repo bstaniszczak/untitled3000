@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+from pathlib import Path
 
 import pytest
 
@@ -43,7 +44,7 @@ def test_plan_write_only() -> None:
             "921600",
             "write-flash",
             "0x1000",
-            "C:/fw/a.bin",
+            str(Path("C:/fw/a.bin").resolve()),
         )
     ]
     assert steps[0].phase == "writing"
@@ -53,7 +54,7 @@ def test_plan_erase_then_write_uses_board_offset() -> None:
     steps = f.plan_esptool(BOARDS["esp32s3"], "/dev/ttyACM0", "fw.bin", erase=True)
     assert [s.phase for s in steps] == ["erasing", "writing"]
     assert steps[0].args[-1] == "erase-flash"
-    assert steps[1].args[-3:] == ("write-flash", "0x0", "fw.bin")
+    assert steps[1].args[-3:] == ("write-flash", "0x0", str(Path("fw.bin").resolve()))
     assert "esp32s3" in steps[1].args and str(f.DEFAULT_BAUD) in steps[1].args
 
 
@@ -64,6 +65,20 @@ def test_plan_rejects_bad_input() -> None:
         f.plan_esptool(BOARDS["esp32"], " ", "a.bin", erase=False)
     with pytest.raises(ValueError, match="baud"):
         f.plan_esptool(BOARDS["esp32"], "COM5", "a.bin", erase=False, baud=0)
+
+
+@pytest.mark.parametrize(
+    "port", ["", "  ", "-h", "--port", "@args.txt", "COM5\n--baud", "COM\x005"]
+)
+def test_plan_rejects_dangerous_ports(port: str) -> None:
+    with pytest.raises(ValueError, match="port"):
+        f.plan_esptool(BOARDS["esp32"], port, "a.bin", erase=False)
+
+
+def test_plan_passes_the_firmware_as_an_absolute_path() -> None:
+    steps = f.plan_esptool(BOARDS["esp32"], "COM5", "-weird.bin", erase=False)
+    path = Path(steps[0].args[-1])
+    assert path.is_absolute() and path.name == "-weird.bin"
 
 
 def test_flash_method() -> None:
