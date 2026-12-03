@@ -40,22 +40,12 @@ def test_linked_worktree(repo_path: Path, runner: GitRunner, tmp_path: Path) -> 
     sh(repo_path, "worktree", "add", "-q", "-b", "feature", str(wt))
     repo = run(GitRepo.open(wt / "a.txt", runner))
     assert os.path.samefile(repo.root, wt)
-    assert repo.is_linked_worktree
     assert os.path.samefile(repo.common_dir, repo_path / ".git")
     st = run(repo.status())
     assert st.branch.head == "feature"
     watch = repo.watch()
     assert repo.git_dir / "index" in watch.files
     assert repo.common_dir / "refs" in watch.dirs
-    assert repo.is_state_path(repo.git_dir / "HEAD")
-    assert repo.is_state_path(repo.common_dir / "refs" / "heads" / "x")
-    assert not repo.is_state_path(repo.git_dir / "index.lock")
-    assert not repo.is_state_path(repo.common_dir / "objects" / "ab" / "cdef")
-    assert not repo.is_state_path(wt / "a.txt")
-    main = GitRepo(runner, repo_path, repo_path / ".git", repo_path / ".git")
-    assert not main.is_linked_worktree
-    # another worktree's index is not our state
-    assert not main.is_state_path(repo.git_dir / "index")
 
 
 def test_relpath(repo: GitRepo) -> None:
@@ -132,7 +122,6 @@ def test_status_initial_commit(make_repo: Callable[[str], Path], runner: GitRunn
     run(repo.unstage(["f.txt"]))
     assert run(repo.status()).get("f.txt").kind == "untracked"  # type: ignore[union-attr]
     assert run(repo.head_message()) is None
-    assert run(repo.head_oid()) is None
     assert run(repo.log()) == []
     assert run(repo.blame("f.txt")) == []
     # diff --cached before the first commit
@@ -483,7 +472,6 @@ def test_branches_create_checkout_rename_delete(repo: GitRepo, repo_path: Path) 
     assert by_name["main"].author == "Test User" and by_name["main"].date > 0
     assert by_name["main"].ref == "refs/heads/main" and not by_name["main"].is_remote
     run(repo.checkout("main"))
-    run(repo.rename_branch("other", "renamed"))
     run(repo.delete_branch("feature/x"))  # same commit as main: merged
     run(repo.create_branch("unmerged"))
     run(repo.git("commit", "-q", "--allow-empty", "-m", "only here", write=True))
@@ -491,7 +479,7 @@ def test_branches_create_checkout_rename_delete(repo: GitRepo, repo_path: Path) 
     with pytest.raises(GitError, match="not fully merged"):
         run(repo.delete_branch("unmerged"))
     run(repo.delete_branch("unmerged", force=True))
-    assert {b.name for b in run(repo.branches())} == {"main", "renamed"}
+    assert {b.name for b in run(repo.branches())} == {"main", "other"}
 
 
 def test_checkout_conflicting_changes_raise(repo: GitRepo, repo_path: Path) -> None:

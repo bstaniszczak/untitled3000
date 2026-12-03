@@ -130,6 +130,18 @@ def _state(ed: Any) -> _Annotations:
     return st
 
 
+def view_moved(old: Any, new: Any) -> None:
+    """``old``'s tab moved to another window as ``new``, a view of the same document: the
+    plugins' notes and rules (the annotations are document data) belong to the new view
+    now, which defines their styles (styles are per view)."""
+    st = getattr(old, "_u3k_plugin_annotations", None)
+    if st is None:
+        return
+    old._u3k_plugin_annotations = None
+    new._u3k_plugin_annotations = st
+    reapply(new)
+
+
 def has_annotations(ed: Any) -> bool:
     """The view shows (or wants) plugin notes or rules."""
     st = getattr(ed, "_u3k_plugin_annotations", None)

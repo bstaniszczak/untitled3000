@@ -162,3 +162,36 @@ def test_servers_root_of_outside_files(tmp_path: Path) -> None:
     # a folder holding the window's project (an outer repository) is not another project
     assert servers_root(tmp_path / "b.py", proj, tmp_path) == (proj, False)
     assert servers_root(proj / "a.py", proj, proj) == (proj, False)
+
+
+def test_a_moved_view_takes_the_old_views_place_and_keeps_the_document_open(
+    tmp_path: Path,
+) -> None:
+    """A tab moved to another window is a new view of the same document: the servers see
+    nothing (no close), and closing the new view later closes the document."""
+    hub, proj, manager = _hub(tmp_path)
+    uri = path_to_uri(tmp_path / "a.py")
+    assert not proj.views
+    old, new = _View(_Frame("main")), _View(_Frame("floating"))
+    hub.doc_opened(proj, uri, old)  # type: ignore[arg-type]
+    hub.doc_moved(proj, uri, old, new)  # type: ignore[arg-type]
+    (key,) = proj.views
+    assert proj.views[key] == [new] and proj.docs[key] is new
+    assert manager.closed == []
+    hub.doc_moved(proj, uri, old, new)  # type: ignore[arg-type]  # idempotent
+    assert proj.views[key] == [new]
+    hub.doc_closed(proj, uri, new)  # type: ignore[arg-type]
+    assert manager.closed == [uri]
+
+
+def test_moving_one_of_two_views_keeps_the_other(tmp_path: Path) -> None:
+    hub, proj, manager = _hub(tmp_path)
+    uri = path_to_uri(tmp_path / "a.py")
+    a, b, c = _View(_Frame("w1")), _View(_Frame("w2")), _View(_Frame("w3"))
+    hub.doc_opened(proj, uri, a)  # type: ignore[arg-type]
+    hub.doc_opened(proj, uri, b)  # type: ignore[arg-type]
+    hub.doc_moved(proj, uri, a, c)  # type: ignore[arg-type]
+    (key,) = proj.views
+    assert proj.views[key] == [c, b]
+    assert proj.docs[key] is b  # the latest opened one stays the document's view
+    assert manager.closed == []

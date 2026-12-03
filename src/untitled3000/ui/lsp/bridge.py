@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.document import live_view
 from untitled3000.core.fileops import is_inside
 from untitled3000.core.paths import find_project_folder, is_broad_folder, path_key
 from untitled3000.core.textpos import Pos
@@ -187,8 +188,9 @@ class LspBridge:
             views = self._finding.pop(key, [])
             if not self.frame:
                 return
-            for v in views:
-                if v and v.lsp_doc is None:
+            for waited in views:
+                v = live_view(waited)  # the tab may have moved to another window meanwhile
+                if v is not None and v.lsp_doc is None:
                     self.attach(v)
 
         def failed(exc: BaseException) -> None:
@@ -261,6 +263,32 @@ class LspBridge:
             self.sync_plugin_hover(view)  # plugins' hovers go on without the server
         self.hub.doc_closed(doc.project, doc.uri, view)  # closes it on the servers if last
         self.sync_problems()
+        self.update_status()
+
+    def view_moved(self, old: EditorView, new: EditorView) -> None:
+        """``old``'s tab moved to another window as ``new``, a view of the same document
+        (``ui/editor/move.py``; ``lsp_doc`` is the document's). The document stays open on
+        its servers - no didClose / didOpen; the edit hook, the hover and the indicator
+        styles follow the new view. Diagnostics are indicators: document data, still
+        painted."""
+        if old:
+            old.on_text_changed = None
+            if self._features is not None:
+                self._features.view_detached(old)
+        doc: ViewDoc | None = new.lsp_doc
+        theme = self.frame.app.theme
+        if doc is None:
+            if new.extra_marks:
+                decorations.define(new, theme)
+                tips.define(new, theme)
+            self.attach(new)  # an extra store's diagnostics, plugins' hover, a late root
+            return
+        self.hub.doc_moved(doc.project, doc.uri, old, new)
+        new.on_text_changed = self._on_text_changed
+        self.features.view_attached(new)
+        decorations.define(new, theme)
+        tips.define(new, theme)
+        self.repaint(new)
         self.update_status()
 
     # -- plugin providers (API 1.2.0) -------------------------------------------------------
@@ -366,10 +394,14 @@ class LspBridge:
         for view in self.frame.all_views():
             doc: ViewDoc | None = view.lsp_doc
             if doc is not None and doc.project is proj and uri_key(doc.uri) in keys:
-                self.frame.app.dispatcher.post_latest(
-                    ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
-                )
+                self._repaint_soon(view)
         self._status_soon()
+
+    def _repaint_soon(self, view: EditorView) -> None:
+        """Repaint ``view``'s diagnostics once per GUI turn - in the view that shows its
+        document then (a tab moved meanwhile: ui/editor/move.py), never a retired one."""
+        key = ("lsp-diag", id(getattr(view, "owner", view)))
+        self.frame.app.dispatcher.post_latest(key, lambda: self.repaint(live_view(view) or view))
 
     def _status_soon(self) -> None:
         """Update the status field once per GUI turn: a server publishes the diagnostics of
@@ -414,9 +446,7 @@ class LspBridge:
             if uri is not None and uri_key(uri) in keys:
                 if view.on_text_changed is None:
                     view.on_text_changed = self._on_text_changed  # edits move them from now
-                self.frame.app.dispatcher.post_latest(
-                    ("lsp-diag", id(view)), lambda v=view: self.repaint(v)
-                )
+                self._repaint_soon(view)
         if self.counted_stores:
             self._status_soon()
 
@@ -489,7 +519,7 @@ class LspBridge:
         if focus:
             self.frame.focus_view(view)
         else:
-            self.frame.notebook.SetSelection(self.frame.page_index(view))
+            self.frame.select_view(view)
         a = view.offset_of(start)
         b = view.offset_of(end) if end is not None else a
         view.EnsureVisibleEnforcePolicy(view.LineFromPosition(a))

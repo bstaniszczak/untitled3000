@@ -171,11 +171,11 @@ def test_close_button_asks_about_unsaved_changes(u3k, answers) -> None:
 
 def test_right_click_opens_the_tab_menu_for_the_clicked_tab(u3k, monkeypatch) -> None:
     a, _b, _c = _untitled(u3k, 3)
-    shown: list[int] = []
-    monkeypatch.setattr(tab_ops, "show_tab_menu", lambda frame, idx: shown.append(idx))
+    shown: list[Any] = []
+    monkeypatch.setattr(tab_ops, "show_tab_menu", lambda frame, page: shown.append(page))
     bar = u3k.notebook.bar_of(a.page)
     _mouse(bar, wx.wxEVT_RIGHT_UP, _tab_centre(bar, 1))
-    assert shown == [1]
+    assert shown == [u3k.notebook.GetPage(1)]  # the page itself, not its index
     assert u3k.notebook.GetSelection() == 2  # a right click doesn't select
 
 

@@ -45,6 +45,11 @@ the events ``text_changed`` / ``caret_moved`` (:attr:`Event.pos`) and tab groups
 that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
 :data:`VERSION`) before using them.
 
+1.5.0 added floating editor windows to the tab groups: :attr:`TabGroup.window`;
+:meth:`Window.groups` now lists the groups of the floating windows too (after the main
+window's), :meth:`Window.active_group` and :meth:`Window.focus_group` cover them. A plugin
+checks :data:`VERSION` (or ``hasattr(group, "window")``) before using ``window``.
+
 1.4.0 added trust for plugins: ``"scope": "machine"`` for contributed settings
 (``plugin.json``), :meth:`PluginContext.is_trusted` and the ``trust_changed`` event.
 
@@ -272,7 +277,7 @@ __all__ = [
     "command",
 ]
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 """API version (semver): a new major number = a breaking change for plugins."""
 
 type CommandKind = Literal["application", "window", "text"]
@@ -804,12 +809,17 @@ class Window(abc.ABC):
     @abc.abstractmethod
     def groups(self) -> list[TabGroup]:
         """The window's **tab groups** in display order (left to right, top to bottom) — one
-        when the editor area is not split. See :class:`TabGroup`. Added in API 1.2.0."""
+        when the editor area is not split. See :class:`TabGroup`. Added in API 1.2.0.
+
+        Since API 1.5.0 the groups of the window's **floating editor windows** follow the
+        main window's, floating windows in id order; :attr:`TabGroup.window` tells them
+        apart and :attr:`TabGroup.index` counts over all of them. (A plugin that only
+        knows the main window: its groups are still first, with the same indexes.)"""
 
     @abc.abstractmethod
     def active_group(self) -> int:
-        """The index of the active group (the one whose tab is the active view). Added in
-        API 1.2.0."""
+        """The index of the active group (the one whose tab is the active view); since API
+        1.5.0 the active window's — a floating one's too. Added in API 1.2.0."""
 
     @abc.abstractmethod
     def focus_group(self, target: int | GroupDirection) -> bool:
@@ -824,7 +834,10 @@ class Window(abc.ABC):
           wrapping around: ``Ctrl-W w``) or ``"previous"`` (the group that was active
           before: ``Ctrl-W p``).
         * A bad direction raises ``ValueError``, a target of another type ``TypeError``.
-        * The active group itself: True (the focus goes into its tab)."""
+        * The active group itself: True (the focus goes into its tab).
+        * Since API 1.5.0 an index may name a group of a floating window: that window comes
+          to the front and becomes the active one. Directions move inside the active
+          window's groups (their rects are relative to that window)."""
 
     # -- API 1.3: file dialogs
     @abc.abstractmethod

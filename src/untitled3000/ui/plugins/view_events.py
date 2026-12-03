@@ -129,6 +129,29 @@ class ViewEvents:
             if n:
                 self._hook(ed, kind)
 
+    def view_moved(self, old: Any, new: Any) -> None:
+        """``old``'s tab moved to another window as ``new``, an editor of the same document
+        (``ui/editor/move.py``): the old one is unhooked, the new one hooked when someone
+        listens, and an event still on its way is delivered for the new one."""
+        for kind in VIEW_EVENTS:
+            entry = self._hooks.pop((kind, id(old)), None)
+            if entry is not None and old:
+                entry[1]()  # unbind
+        due = self._due.pop(id(old), None)
+        waiting = self._caret_waiting.pop(id(old), None)  # its timer then finds nothing
+        sent = self._caret_sent.pop(id(old), None)
+        self.view_added(new)
+        if due is not None and self.listeners["text_changed"]:
+            self._due[id(new)] = (new, due[1])
+            if self._timer is None:
+                self._timer = self._dispatcher.call_later(
+                    max(due[1] - self._clock(), 0.001), self._flush
+                )
+        if sent is not None:
+            self._caret_sent[id(new)] = (new, sent[1], sent[2])
+        if waiting is not None and self.listeners["caret_moved"]:
+            self._caret(new)
+
     def hooked(self, kind: ViewEvent) -> int:
         """How many editors have a ``kind`` handler (for tests)."""
         return sum(1 for k, _i in self._hooks if k == kind)

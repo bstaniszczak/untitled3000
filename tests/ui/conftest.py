@@ -144,6 +144,10 @@ def u3k(
     # never the real gh / glab: tests that need a forge install the fakes (use_cli)
     app.forge.gh_argv = app.forge.glab_argv = NO_FORGE_CLI
     register_builtin_commands(app.registry)
+    from untitled3000.ui import floating_window
+
+    # floating windows of the editor are quiet too (off-screen, no focus)
+    monkeypatch.setattr(floating_window, "present", lambda win, activate=True: show(win))
     frame = MainFrame(app)
     show(frame)
     yield frame

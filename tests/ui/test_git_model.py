@@ -190,7 +190,7 @@ def test_command_hint_and_codecs() -> None:
     assert m.command_hint(failed).endswith("1500 ms · failed · exit 128")
     running = CommandRecord(3, ("git", "fetch"), ".", NOW, True)
     assert m.command_hint(running) == "running…"
-    assert m.decode_blob("﻿zażółć".encode(), "utf-8") == "zażółć"
+    assert m.decode_blob("\ufeffzażółć".encode(), "utf-8") == "zażółć"
     assert m.decode_blob("x".encode("cp1250"), "no-such-codec") == "x"
     assert m.encode_text("ą", "cp1250") == "ą".encode("cp1250")
 

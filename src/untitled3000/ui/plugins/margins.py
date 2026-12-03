@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 import wx
 import wx.stc as stc
 
+from untitled3000.core.document import live_view
 from untitled3000.core.plugin_marks import (
     Cell,
     LineEdit,
@@ -255,6 +256,20 @@ def reconfigured(ed: Any) -> None:
         decor.reapply(ed)
 
 
+def view_moved(old: Any, new: Any) -> None:
+    """``old``'s tab moved to another window as ``new``, a view of the same document
+    (``ui/editor/move.py``): the plugins' markers and regions follow; the new view gets its
+    own handlers, styles and margin width (all per view) and paints everything again."""
+    st = state(old)
+    if st is None:
+        return
+    setattr(old, _ATTR, None)  # its handlers find nothing from now on
+    st.hooked = False
+    setattr(new, _ATTR, st)
+    track(new, st.app)
+    paint(new, full=True)
+
+
 # -- edits and the mouse --------------------------------------------------------------------------
 def track(ed: Any, app: Application) -> None:
     """Bind the view's handlers (once): edits move the plugins' lines, the mouse uses the
@@ -302,14 +317,17 @@ def _on_modified(ed: Any, evt: Any) -> None:
     st.regions = {o: shift_regions(r, edit) for o, r in st.regions.items()}
     st.cells = shift_lines(st.cells, edit)
     st.painted = shift_lines(st.painted, edit)
-    st.app.dispatcher.post_latest(("plugin-margins", id(ed)), lambda: paint(ed))
+    # a tab moved meanwhile (ui/editor/move.py): paint its new view, never the retired one
+    st.app.dispatcher.post_latest(("plugin-margins", id(st)), lambda: paint(live_view(ed) or ed))
 
 
 def _on_zoom(ed: Any, evt: Any) -> None:
     evt.Skip()
     st = state(ed)
     if st is not None and st.cells:
-        st.app.dispatcher.post_latest(("plugin-margins", id(ed)), lambda: paint(ed, full=True))
+        st.app.dispatcher.post_latest(
+            ("plugin-margins", id(st)), lambda: paint(live_view(ed) or ed, full=True)
+        )
 
 
 def _column(ed: Any) -> tuple[int, int]:

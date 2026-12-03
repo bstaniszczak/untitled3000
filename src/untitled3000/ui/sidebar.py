@@ -632,7 +632,9 @@ class Sidebar(wx.Panel):
         if node.is_dir:
             self.tree.Toggle(evt.GetItem())
         else:
-            self.on_open(node.path)
+            # after the double click is done: the tree takes the focus back once the event
+            # returns, which would push a floating window holding the file behind the main one
+            post_alive(self.app.dispatcher, self, self.on_open, node.path)
 
     def menu_entries(self, path: Path, is_dir: bool) -> list[MenuEntry | None]:
         """The context menu of an item: (label, action) pairs, None = separator. Actions

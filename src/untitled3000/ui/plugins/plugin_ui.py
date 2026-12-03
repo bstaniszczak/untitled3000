@@ -222,6 +222,20 @@ class PluginUI:
         if self._view_events is not None:
             self._view_events.view_added(ed)
 
+    def view_moved(self, old: EditorView, new: EditorView) -> None:
+        """``old``'s tab moved to another window as ``new``, an editor of the same document
+        (``ui/editor/move.py``): view events, margin markers, notes and every running
+        plugin's highlights follow it."""
+        from untitled3000.ui.plugins import decor, margins
+
+        if self._view_events is not None:
+            self._view_events.view_moved(old, new)
+        margins.view_moved(old, new)
+        decor.view_moved(old, new)
+        for rec in list(self.host.records.values()):
+            if rec.runtime is not None:
+                rec.runtime.view_moved(old, new)
+
     def _all_views(self) -> list[EditorView]:
         out: list[EditorView] = []
         for frame in list(self.host.app.windows):

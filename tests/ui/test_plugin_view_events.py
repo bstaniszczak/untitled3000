@@ -211,3 +211,30 @@ def test_events_on_hooks_the_editors_and_handlers_get_view_and_pos() -> None:
     assert all(isinstance(e.view, WxView) and e.view.editor is ed for e in got)
     sub.dispose()
     assert set(ed.bound) == {"text_changed"}
+
+
+def test_a_moved_editor_hands_its_hooks_and_pending_events_to_the_new_one(rig: Rig) -> None:
+    """A tab moved to another window = a new editor of the same document: the old one is
+    unhooked, the new one hooked, and the events still on their way arrive for it."""
+    rig.events.listen("text_changed")
+    rig.events.listen("caret_moved")
+    a, _b = rig.editors
+    a.edit()
+    a.move(3)
+    rig.d.run_pending()  # the first caret event goes out at once
+    assert rig.got == [("caret_moved", "a", 3)]
+    a.move(5)  # within the interval: waits
+    moved = FakeEditor("a2", caret=5, anchor=5)
+    rig.events.view_moved(a, moved)
+    a.alive = False
+    assert not a.bound
+    assert set(moved.bound) == {"text_changed", "caret_moved"}
+    rig.d.advance(CARET_INTERVAL + 0.3)
+    assert sorted(rig.got[1:]) == [("caret_moved", "a2", 5), ("text_changed", "a2", 5)]
+
+
+def test_moving_an_editor_without_listeners_hooks_nothing(rig: Rig) -> None:
+    a, _b = rig.editors
+    moved = FakeEditor("a2")
+    rig.events.view_moved(a, moved)
+    assert not moved.bound

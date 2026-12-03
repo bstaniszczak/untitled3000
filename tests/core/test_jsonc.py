@@ -80,7 +80,7 @@ def test_one_grammar_for_loads_and_span_parser() -> None:
         with pytest.raises(jsonc.JsoncError):
             jsonc_edit.parse(bad)
     assert jsonc.loads('{"a": "NaN"}') == {"a": "NaN"}
-    assert jsonc.loads("﻿[1]") == [1]
+    assert jsonc.loads("\ufeff[1]") == [1]
 
 
 def test_project_exclude_one_reading() -> None:

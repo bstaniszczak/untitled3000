@@ -371,9 +371,15 @@ class LspFeatures:
             self._dismiss_completion()
 
     # -- completion -------------------------------------------------------------------------
-    def popup(self) -> CompletionPopup:
+    def popup(self, view: EditorView | None = None) -> CompletionPopup:
+        """The completion list; with ``view``, owned by the window showing it (a floating
+        window's list must not open behind it), re-created when that window changed."""
+        host = view.GetTopLevelParent() if view else None
+        if self._popup is not None and self._popup and host and self._popup.GetParent() is not host:
+            self._popup.Destroy()
+            self._popup = None
         if self._popup is None or not self._popup:
-            self._popup = CompletionPopup(self.frame, self.frame.app.theme)
+            self._popup = CompletionPopup(host or self.frame, self.frame.app.theme)
             self._popup.on_accept = self._accept
             self._popup.on_selection_changed = self._selection_changed
         return self._popup
@@ -592,7 +598,7 @@ class LspFeatures:
             for m in res.matches
         ]
         anchor = view.PositionFromLine(caret.line) + comp.start_col
-        self.popup().show_rows(view, anchor, rows, selected=res.selected)
+        self.popup(view).show_rows(view, anchor, rows, selected=res.selected)
 
     def _dismiss_completion(self, *, keep_session: bool = False) -> None:
         if self._popup is not None and self._popup:

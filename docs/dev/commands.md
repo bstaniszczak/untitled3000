@@ -85,9 +85,12 @@ lists commands by id in groups; a subsystem adds a group — commands with args 
 submenus — with `frame.ext.add_editor_menu` ([extension points](extensions.md)).
 
 The tab menu (`ui/tab_ops.py`, `EditorTabs.on_tab_menu`) and the file tree menu
-(`Sidebar.menu_entries`) run ordinary commands, passing the clicked item as an argument
-(`tab.*`: `index` = page index in the shown notebook; `sidebar.*`: `path`) with
-`source="context_menu"`. Their `is_enabled` looks at the *active* tab / selection (palette,
+(`Sidebar.menu_entries`) run ordinary commands with `source="context_menu"`, passing the
+clicked item: the tab menu passes the page itself as `CommandContext.target`
+(`run_command(..., target=page)`; it may be in a floating window's area, and a tab closed
+meanwhile makes the command a no-op), the tree menu its `path` argument. The `tab.*`
+commands also take `index` = a page index in the *active* area's tabs (key bindings,
+plugins). Their `is_enabled` looks at the *active* tab / selection (palette,
 File menu), so it returns True for that source — the popup already enabled its items for
 the clicked item. Without the argument the commands fall back to the active tab
 (`tab.*`) or to the selected tree item when the tree has the focus, else the active tab's

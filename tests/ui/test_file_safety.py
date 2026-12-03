@@ -57,20 +57,20 @@ def test_same_size_rewrite_of_a_dirty_buffer_shows_the_conflict(u3k: Any, tmp_pa
 def test_typing_during_a_silent_reload_goes_to_the_conflict_bar(
     u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from untitled3000.ui import main_frame
+    from untitled3000.ui import documents
 
     p = tmp_path / "pulled.py"
     p.write_bytes(b"disk v1\n")
     view = _open(u3k, p)
     reading, gate = threading.Event(), threading.Event()
-    real = main_frame.read_text_file_as
+    real = documents.read_text_file_as
 
     def slow(*args: Any, **kwargs: Any) -> Any:  # a big file on a slow share
         reading.set()
         gate.wait(10)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(main_frame, "read_text_file_as", slow)
+    monkeypatch.setattr(documents, "read_text_file_as", slow)
     p.write_bytes(b"disk v2 from git pull\n")
     assert pump(reading.is_set, timeout=8)  # the watcher's silent reload is reading
     view.AddText("typed ")
@@ -84,12 +84,12 @@ def test_typing_during_a_silent_reload_goes_to_the_conflict_bar(
 
 # -- D-19: overlapping saves of one tab ------------------------------------------------------
 def _gated_writes(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], threading.Event]:
-    """main_frame._write_payload recording each text; the first write waits for the gate."""
-    from untitled3000.ui import main_frame
+    """documents._write_payload recording each text; the first write waits for the gate."""
+    from untitled3000.ui import documents
 
     started: list[str] = []
     gate = threading.Event()
-    real = main_frame._write_payload
+    real = documents._write_payload
 
     def slow(target: Path, payload: str | bytes, fmt: Any, **kwargs: Any) -> Any:
         started.append(payload.decode("utf-8") if isinstance(payload, bytes) else payload)
@@ -97,7 +97,7 @@ def _gated_writes(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], threading
             gate.wait(10)
         return real(target, payload, fmt, **kwargs)
 
-    monkeypatch.setattr(main_frame, "_write_payload", slow)
+    monkeypatch.setattr(documents, "_write_payload", slow)
     return started, gate
 
 
@@ -193,19 +193,19 @@ def test_save_as_onto_an_open_file_can_be_cancelled(
 def test_enter_in_goto_anything_while_the_preview_loads(
     u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from untitled3000.ui import main_frame
+    from untitled3000.ui import documents
 
     p = tmp_path / "big.py"
     p.write_bytes(b"line 0\nline 1\nline 2\n")
     reading, gate = threading.Event(), threading.Event()
-    real = main_frame.read_text_file
+    real = documents.read_text_file
 
     def slow(*args: Any, **kwargs: Any) -> Any:
         reading.set()
         gate.wait(10)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(main_frame, "read_text_file", slow)
+    monkeypatch.setattr(documents, "read_text_file", slow)
     u3k.open_preview(p)  # the preview tab starts loading
     assert pump(reading.is_set)
     landed: list[Any] = []
@@ -222,13 +222,13 @@ def test_enter_in_goto_anything_while_the_preview_loads(
 def test_a_preview_read_that_finishes_after_moving_on_opens_no_tab(
     u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from untitled3000.ui import main_frame
+    from untitled3000.ui import documents
 
     slow_p, fast_p = tmp_path / "slow.py", tmp_path / "fast.py"
     slow_p.write_bytes(b"slow\n")
     fast_p.write_bytes(b"fast\n")
     reading, gate = threading.Event(), threading.Event()
-    real = main_frame.read_text_file
+    real = documents.read_text_file
 
     def slow(path: Path, *args: Any, **kwargs: Any) -> Any:
         if path == slow_p:
@@ -236,7 +236,7 @@ def test_a_preview_read_that_finishes_after_moving_on_opens_no_tab(
             gate.wait(10)
         return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(main_frame, "read_text_file", slow)
+    monkeypatch.setattr(documents, "read_text_file", slow)
     u3k.open_preview(slow_p)
     assert pump(reading.is_set)
     u3k.open_preview(fast_p)  # the highlight moved on
@@ -271,7 +271,7 @@ def test_committing_a_preview_refused_as_too_large_reads_it_in_full(
     u3k: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from untitled3000.core.settings import parse_settings_object
-    from untitled3000.ui import main_frame
+    from untitled3000.ui import documents
 
     u3k.app.settings.set_layer(
         "user", parse_settings_object({"files": {"large_file_threshold_mb": 0.001}})
@@ -279,14 +279,14 @@ def test_committing_a_preview_refused_as_too_large_reads_it_in_full(
     p = tmp_path / "big.txt"
     p.write_bytes(b"y" * 5000 + b"\n")
     reading, gate = threading.Event(), threading.Event()
-    real = main_frame.read_text_file
+    real = documents.read_text_file
 
     def slow(*args: Any, **kwargs: Any) -> Any:
         reading.set()
         gate.wait(10)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(main_frame, "read_text_file", slow)
+    monkeypatch.setattr(documents, "read_text_file", slow)
     u3k.open_preview(p)
     assert pump(reading.is_set)
     landed: list[Any] = []

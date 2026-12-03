@@ -12,6 +12,7 @@ import wx
 import wx.stc as stc
 
 from untitled3000.core.buffer import Buffer
+from untitled3000.core.document import DocumentOwner
 from untitled3000.core.selection import SelectionState
 from untitled3000.core.settings import Settings
 from untitled3000.core.syntax import get_syntax
@@ -92,10 +93,30 @@ class _EditorDropTarget(wx.DropTarget):
 
 
 class EditorView(stc.StyledTextCtrl):
-    def __init__(self, parent: wx.Window, buffer: Buffer) -> None:
+    def __init__(
+        self,
+        parent: wx.Window,
+        buffer: Buffer,
+        *,
+        owner: DocumentOwner[EditorView] | None = None,
+    ) -> None:
+        """``owner``: the document of another view to show as well (a tab moving to another
+        window, ``ui/editor/move.py``) - this view shares its Scintilla document and its
+        per-buffer state; ``buffer`` must be the owner's. None: a new document."""
         super().__init__(parent, style=wx.BORDER_NONE)
+        if owner is None:
+            owner = DocumentOwner[EditorView](buffer)
+        elif owner.buffer is not buffer:
+            raise ValueError("the owner belongs to another buffer")
+        else:
+            shared = owner.view
+            if shared is None or not shared:
+                raise ValueError("the owner has no live view to share the document with")
+            self.SetDocPointer(shared.GetDocPointer())  # adds a reference: never a copy
+        # per-buffer state (journal, change counter, LSP / git state): core/document.py
+        self.owner: DocumentOwner[EditorView] = owner
+        owner.attach(self)
         self.buffer = buffer
-        self.change_counter = 0  # increments on every text modification (save snapshots)
         self._settings: Settings | None = None
         self._theme: Theme | None = None
         self._font_delta = 0
@@ -103,12 +124,8 @@ class EditorView(stc.StyledTextCtrl):
         self._sel_state: SelectionState | None = None
         # selections in the focused colours (``selection``) or not (``selection_inactive``)
         self._selection_active = False
-        self._restored_dirty = False
         self.is_preview = False  # transient Goto Anything preview tab
         self._collect_changes: list[tuple[str, int, int]] | None = None  # during undo/redo
-        # mirror of Scintilla's undo history, saved with hot-exit buffers (core/undo_journal)
-        self.journal = UndoJournal(is_clean=lambda: not self.GetModify())
-        self._journal_paused = False
         self.on_dirty_changed: ChangeListener | None = None
         self.on_caret_moved: ChangeListener | None = None
         self.on_scrolled: ChangeListener | None = None  # vertical scroll / content change
@@ -124,11 +141,9 @@ class EditorView(stc.StyledTextCtrl):
         # a character about to be typed (EVT_CHAR, no key binding took the key): True = the
         # plugins consumed it, nothing is inserted (Plugin API on_text_input)
         self.on_text_input: Callable[[EditorView, str], bool] | None = None
-        self.lsp_doc: Any = None  # ui.lsp.bridge.ViewDoc while a language server has it open
         self.extra_marks = False  # an extra store's diagnostics painted (settings problems)
         self._dwell_owners: dict[str, int] = {}  # see acquire_dwell
         self.hover_bound = False  # mouse dwell → hover (a language server or plugin providers)
-        self.git_doc: Any = None  # ui.git.bridge.GitDoc while the file is in a git repository
         self.debug_doc: Any = None  # ui.debug.bridge._ViewHook (breakpoint margin, edits)
         self.page: Any = None  # the EditorPage holding this view (its parent may be a splitter)
         self.SetDropTarget(_EditorDropTarget(self))
@@ -189,6 +204,36 @@ class EditorView(stc.StyledTextCtrl):
         self.Bind(stc.EVT_STC_ZOOM, lambda e: self._update_number_margin())
         self.Bind(wx.EVT_SET_FOCUS, self._on_set_focus)
         self.Bind(wx.EVT_KILL_FOCUS, self._on_kill_focus)
+
+    # -- per-buffer state (core/document.py) ------------------------------------------------
+    @property
+    def journal(self) -> UndoJournal:
+        """Mirror of Scintilla's undo history, saved with hot-exit buffers (the document's)."""
+        return self.owner.journal
+
+    @property
+    def change_counter(self) -> int:
+        """Increments on every text modification of the document (save snapshots, the
+        language servers' stamps, caches); shared by every view of the document."""
+        return self.owner.change_counter
+
+    @property
+    def lsp_doc(self) -> Any:
+        """``ui.lsp.bridge.ViewDoc`` while a language server has the document open."""
+        return self.owner.lsp_doc
+
+    @lsp_doc.setter
+    def lsp_doc(self, doc: Any) -> None:
+        self.owner.lsp_doc = doc
+
+    @property
+    def git_doc(self) -> Any:
+        """``ui.git.bridge.GitDoc`` while the file is in a git repository."""
+        return self.owner.git_doc
+
+    @git_doc.setter
+    def git_doc(self, doc: Any) -> None:
+        self.owner.git_doc = doc
 
     # -- configuration ----------------------------------------------------------------------
     def configure(self, settings: Settings, theme: Theme) -> None:
@@ -252,7 +297,7 @@ class EditorView(stc.StyledTextCtrl):
         self.journal.limit_bytes = max(0, int(mb * 1024 * 1024))
         if self.journal.enabled and not was_enabled:  # history so far was not recorded
             self.journal.reset(clean=False)
-            if not self.GetModify() and not self._restored_dirty:
+            if not self.GetModify() and not self.owner.restored_dirty:
                 self.journal.mark_saved()
 
     def _on_set_focus(self, evt: wx.FocusEvent) -> None:
@@ -421,16 +466,16 @@ class EditorView(stc.StyledTextCtrl):
     def dirty(self) -> bool:
         """Unsaved changes — Scintilla's modify flag, or text restored from a hot-exit buffer
         (its undo history is gone, so Scintilla thinks it is clean)."""
-        return self.GetModify() or self._restored_dirty
+        return self.GetModify() or self.owner.restored_dirty
 
     def mark_restored_dirty(self) -> None:
-        self._restored_dirty = True
+        self.owner.restored_dirty = True
         self.journal.mark_unsaved()  # no state in the history equals the file on disk
         if self.on_dirty_changed is not None:
             self.on_dirty_changed(self)
 
     def SetSavePoint(self) -> None:
-        self._restored_dirty = False
+        self.owner.restored_dirty = False
         super().SetSavePoint()
         self.journal.mark_saved()
         if self.on_dirty_changed is not None:
@@ -443,11 +488,12 @@ class EditorView(stc.StyledTextCtrl):
 
     @contextmanager
     def _journal_off(self) -> Iterator[None]:
-        paused, self._journal_paused = self._journal_paused, True
+        owner = self.owner  # the document's: every view of it receives the modifications
+        paused, owner.journal_paused = owner.journal_paused, True
         try:
             yield
         finally:
-            self._journal_paused = paused
+            owner.journal_paused = paused
 
     def history_snapshot(self) -> JournalSnapshot | None:
         """Undo history to keep with a hot-exit buffer (``None``: disabled or empty)."""
@@ -558,9 +604,12 @@ class EditorView(stc.StyledTextCtrl):
 
     # -- events -----------------------------------------------------------------------------
     def _on_modified(self, evt: stc.StyledTextEvent) -> None:
-        self.change_counter += 1
-        if not self._journal_paused and self.journal.enabled and evt.GetLength() > 0:
-            self._journal_notification(evt)
+        owner = self.owner
+        # every view of the document gets this notification: one of them records it
+        if owner.records(self):
+            owner.modified()
+            if not owner.journal_paused and owner.journal.enabled and evt.GetLength() > 0:
+                self._journal_notification(evt)
         if self.on_text_changed is not None and evt.GetLength() > 0:
             pos = evt.GetPosition()
             line = self.LineFromPosition(pos)  # the text before pos is unchanged

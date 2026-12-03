@@ -27,6 +27,7 @@ import wx
 import wx.stc as stc
 
 from untitled3000.core.async_bridge import Cancellable, run_async
+from untitled3000.core.document import live_view
 from untitled3000.ui.editor import git_decor
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.git import dialogs
@@ -212,6 +213,7 @@ class GitBridge:
         self.hub.locate(path, lambda st: self._located(view, path, st))
 
     def _located(self, view: EditorView, path: Path, st: RepoState | None) -> None:
+        view = live_view(view) or view  # the tab may have moved meanwhile
         if st is None or not view or self.closed or view.buffer.path != path:
             return
         if view.git_doc is not None:
@@ -220,13 +222,7 @@ class GitBridge:
         if rel is None or rel == ".":
             return
         doc = GitDoc(st, path, rel)
-
-        def on_modified(evt: stc.StyledTextEvent, v: EditorView = view) -> None:
-            evt.Skip()
-            self._on_modified(v, evt)
-
-        doc.handler = on_modified
-        view.Bind(stc.EVT_STC_MODIFIED, on_modified)
+        self._bind_edits(view, doc)
         view.git_doc = doc
         doc.had_markers = has_conflict_markers(view.GetText())
         git_decor.define(view, self.app.theme)
@@ -237,6 +233,31 @@ class GitBridge:
             self.update_status()
             self.caret_moved(view)
             self.pane.sync()
+
+    def _bind_edits(self, view: EditorView, doc: GitDoc) -> None:
+        def on_modified(evt: stc.StyledTextEvent, v: EditorView = view) -> None:
+            evt.Skip()
+            self._on_modified(v, evt)
+
+        doc.handler = on_modified
+        view.Bind(stc.EVT_STC_MODIFIED, on_modified)
+
+    def view_moved(self, old: EditorView, new: EditorView) -> None:
+        """``old``'s tab moved to another window as ``new``, a view of the same document
+        (``ui/editor/move.py``; ``git_doc`` is the document's). The edit handler and the
+        marker / blame styles follow the new view; the gutter marks, the conflict
+        highlights and the blame note are document data and stay. Timers and git results
+        still on their way find the new view through the document owner (``live_view``)."""
+        if self._blame_view is old:
+            self._blame_view = new
+        doc: GitDoc | None = new.git_doc
+        if doc is None:
+            self.attach(new)  # a repository lookup still running found the old view gone
+            return
+        if old and doc.handler is not None:
+            old.Unbind(stc.EVT_STC_MODIFIED, handler=doc.handler)
+        self._bind_edits(new, doc)
+        self.reconfigured(new)
 
     def detach(self, view: EditorView) -> None:
         doc: GitDoc | None = getattr(view, "git_doc", None)
@@ -324,6 +345,7 @@ class GitBridge:
             self._schedule_blame(view, doc, BLAME_IDLE)
 
     def _clear_stale_blame(self, view: EditorView) -> None:
+        view = live_view(view) or view
         doc: GitDoc | None = view.git_doc if view else None
         if doc is not None and doc.blame_stale:
             self._set_blame(view, doc, None)
@@ -351,6 +373,7 @@ class GitBridge:
 
     def _gutter_tick(self, view: EditorView, doc: GitDoc) -> None:
         doc.gutter_timer = None
+        view = live_view(view) or view  # the tab may have moved to another window
         if not view or view.git_doc is not doc or self.closed:
             return
         idle = time.monotonic() - doc.edit_time
@@ -371,7 +394,9 @@ class GitBridge:
         doc.computing = True
 
         def done(result: tuple[list[LineChange], list[Conflict]]) -> None:
+            nonlocal view
             doc.computing = False
+            view = live_view(view) or view
             if not view or view.git_doc is not doc:
                 return
             if view.change_counter != counter or doc.base is not base or doc.recompute:
@@ -432,6 +457,8 @@ class GitBridge:
         encoding = view.buffer.fmt.encoding
 
         def done(data: bytes | None) -> None:
+            nonlocal view
+            view = live_view(view) or view
             if not view or view.git_doc is not doc or doc.base_gen != gen:
                 return
             doc.base = decode_blob(data, encoding) if data is not None else None
@@ -491,6 +518,7 @@ class GitBridge:
 
     def _blame_tick(self, view: EditorView, doc: GitDoc) -> None:
         doc.blame_timer = None
+        view = live_view(view) or view
         if not view or view.git_doc is not doc or self.closed or not self.blame_on():
             return
         if view is not self.frame.active_view() or view.is_large():
@@ -519,7 +547,9 @@ class GitBridge:
         head = doc.state.status.branch.oid if doc.state.status is not None else None
 
         def done(lines: list[BlameLine]) -> None:
+            nonlocal view
             doc.blame_running = False
+            view = live_view(view) or view
             if not view or view.git_doc is not doc:
                 return
             doc.blame = {bl.line: bl for bl in lines}
@@ -640,7 +670,7 @@ class GitBridge:
             return
         self._poll_timer = self.app.dispatcher.call_later(POLL_TICK, self._poll)
         interval = float(self.app.settings.get("git.status_poll_seconds", 5) or 0)
-        if not self.enabled() or not self.frame.IsActive():
+        if not self.enabled() or not self.frame.is_active():
             return
         self._look_again()
         if interval > 0:

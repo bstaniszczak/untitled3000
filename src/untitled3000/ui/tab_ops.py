@@ -1,10 +1,12 @@
 """Tab commands behind the tab context menu: close this / others / to the right / unmodified /
-with deleted files; copy the tab's file name / full path.
+with deleted files; copy the tab's file name / full path; move it to a new (floating) window
+or back to the main window.
 
 A *group* is one tab bar of the editor area (splits make several, ``ui/tabs.py``), so
 "others" and "to the right" stay inside the group of the target tab. The target is the
-clicked tab (menu, ``index`` argument = page index in the shown notebook) or the active tab
-(palette, keys).
+clicked tab (the tab menu passes the page itself as ``CommandContext.target``, in whichever
+editor area it is), a page index in the active area's tabs (``index`` argument: key
+bindings, plugins) or the active area's current tab (palette, keys).
 
 Closing asks **once** about every modified tab (Save / Don't Save / Cancel); nothing is ever
 discarded silently. Pinned tabs don't exist yet — when they do, ``others`` / ``right`` should
@@ -32,9 +34,10 @@ if TYPE_CHECKING:
 
 type CloseKind = Literal["close", "others", "right", "unmodified", "deleted"]
 type CopyKind = Literal["name", "path"]
+type MoveKind = Literal["new_window", "main_window"]
 
 # (command id, kind) in menu order; None = separator
-MENU: tuple[tuple[str, CloseKind | CopyKind] | None, ...] = (
+MENU: tuple[tuple[str, CloseKind | CopyKind | MoveKind] | None, ...] = (
     ("tab.close", "close"),
     ("tab.close_others", "others"),
     None,
@@ -44,6 +47,9 @@ MENU: tuple[tuple[str, CloseKind | CopyKind] | None, ...] = (
     None,
     ("tab.copy_file_name", "name"),
     ("tab.copy_path", "path"),
+    None,
+    ("tab.move_to_new_window", "new_window"),
+    ("tab.move_to_main_window", "main_window"),
 )
 
 
@@ -70,8 +76,14 @@ def select[T](
 
 
 # -- notebook helpers ---------------------------------------------------------------------------
-def target_page(frame: MainFrame, index: int | None) -> wx.Window | None:
-    nb = frame.notebook
+def target_page(
+    frame: MainFrame, index: int | None, page: wx.Window | None = None
+) -> wx.Window | None:
+    """``page`` while it is still a tab of one of the window's areas; else the tab at
+    ``index`` (default: the current one) of the active area."""
+    if page is not None:  # closed meanwhile: no target
+        return page if page and frame.areas.of_page(page) is not None else None
+    nb = frame.active_notebook()
     idx = nb.GetSelection() if index is None else index
     if idx < 0 or idx >= nb.GetPageCount():
         return None
@@ -97,11 +109,14 @@ def _deleted(page: wx.Window) -> bool:
     )
 
 
-def candidates(frame: MainFrame, kind: CloseKind, index: int | None = None) -> list[wx.Window]:
-    page = target_page(frame, index)
-    if page is None:
+def candidates(
+    frame: MainFrame, kind: CloseKind, index: int | None = None, page: wx.Window | None = None
+) -> list[wx.Window]:
+    page = target_page(frame, index, page)
+    area = frame.areas.of_page(page)
+    if page is None or area is None:
         return []
-    group = group_of(frame.notebook, page)
+    group = group_of(area.notebook, page)
     return select(kind, group, page, dirty=_dirty, deleted=_deleted)
 
 
@@ -109,9 +124,10 @@ def candidates(frame: MainFrame, kind: CloseKind, index: int | None = None) -> l
 def close_pages(frame: MainFrame, pages: Sequence[wx.Window]) -> bool:
     """Close ``pages``; one Save / Don't Save / Cancel question for the modified ones.
     False = cancelled (nothing closed)."""
-    nb = frame.notebook
     # hot-exit placeholders become real tabs first: their unsaved text gets the question
-    pages = [frame.lazy.realize_if_dirty(p) for p in pages if p and nb.GetPageIndex(p) >= 0]
+    pages = [
+        frame.lazy.realize_if_dirty(p) for p in pages if p and frame.areas.of_page(p) is not None
+    ]
     dirty = [p.view for p in pages if isinstance(p, EditorPage) and p.view.dirty]
     if dirty:
         if not frame._confirm_discard(dirty):
@@ -126,18 +142,18 @@ def close_pages(frame: MainFrame, pages: Sequence[wx.Window]) -> bool:
         elif isinstance(p, TabPlaceholder):  # never shown: nothing to save
             frame.lazy.close(p)
         else:  # documentation viewer: nothing to save
-            idx = nb.GetPageIndex(p)
-            if idx >= 0:
-                nb.DeletePage(idx)
+            frame.delete_page(p)
     return True
 
 
-def run(frame: MainFrame, kind: CloseKind, index: int | None = None) -> None:
+def run(
+    frame: MainFrame, kind: CloseKind, index: int | None = None, page: wx.Window | None = None
+) -> None:
     """The ``tab.*`` commands."""
     if kind == "deleted":
-        close_deleted(frame, index)
+        close_deleted(frame, index, page)
         return
-    pages = candidates(frame, kind, index)
+    pages = candidates(frame, kind, index, page)
     if pages:
         close_pages(frame, pages)
     elif kind == "unmodified":
@@ -151,10 +167,12 @@ def _disk_state(path: Path) -> str:
     return "gone" if os.path.exists(path.anchor) else "unknown"
 
 
-def close_deleted(frame: MainFrame, index: int | None = None) -> None:
+def close_deleted(
+    frame: MainFrame, index: int | None = None, target: wx.Window | None = None
+) -> None:
     """Close the group's tabs whose file was deleted. The watcher's flag is re-checked off
     the GUI thread first: a file that is back keeps its tab (and loses the stale mark)."""
-    pages = candidates(frame, "deleted", index)
+    pages = candidates(frame, "deleted", index, target)
     if not pages:
         frame.set_status_message("No tabs with deleted files")
         return
@@ -208,9 +226,11 @@ def copy_text(kind: CopyKind, path: Path) -> str:
     return path.name if kind == "name" else str(path)
 
 
-def copy(frame: MainFrame, kind: CopyKind, index: int | None = None) -> None:
+def copy(
+    frame: MainFrame, kind: CopyKind, index: int | None = None, page: wx.Window | None = None
+) -> None:
     """Put the tab's file name or full path on the clipboard."""
-    path = page_path(target_page(frame, index))
+    path = page_path(target_page(frame, index, page))
     if path is None:
         frame.set_status_message("This tab has no file yet")
         return
@@ -225,8 +245,50 @@ def copy(frame: MainFrame, kind: CopyKind, index: int | None = None) -> None:
     frame.set_status_message(f"Copied: {text}")
 
 
+# -- moving to another window ------------------------------------------------------------------
+def can_move(
+    frame: MainFrame, kind: MoveKind, index: int | None = None, page: wx.Window | None = None
+) -> bool:
+    """The tab can move to a new floating window (not the only tab of one: that would just
+    be another window; not beyond the window limit) / back to the main window (it is in a
+    floating window)."""
+    from untitled3000.ui.tab_transfer import movable
+
+    page = target_page(frame, index, page)
+    area = frame.areas.of_page(page)
+    if page is None or area is None or not movable(page):
+        return False
+    if kind == "main_window":
+        return area.floating
+    if area.floating and area.notebook.GetPageCount() < 2:
+        return False
+    return frame.can_create_floating_window()
+
+
+def move_to_window(
+    frame: MainFrame, kind: MoveKind, index: int | None = None, page: wx.Window | None = None
+) -> None:
+    """``tab.move_to_new_window`` / ``tab.move_to_main_window``: the tab moves (a restored
+    tab is built first) and is focused in that window."""
+    from untitled3000.ui import tab_transfer
+    from untitled3000.ui.floating_window import default_rect
+
+    page = target_page(frame, index, page)
+    area = frame.areas.of_page(page)
+    if page is None or area is None or not can_move(frame, kind, None, page):
+        frame.set_status_message("This tab cannot move there")
+        return
+    if kind == "main_window":
+        tab_transfer.move(frame, page, frame.notebook)
+        frame.Raise()
+        return
+    tab_transfer.to_new_window(frame, page, default_rect(area.host))
+
+
 # -- context menu -------------------------------------------------------------------------------
-def show_tab_menu(frame: MainFrame, index: int) -> None:
+def show_tab_menu(frame: MainFrame, page: wx.Window) -> None:
+    """The tab menu of ``page`` (a tab of any of the window's areas), shown in the window
+    that has the tab; its commands get the page as ``CommandContext.target``."""
     from untitled3000.core.keymap import format_keys
     from untitled3000.ui.main_frame import SHORTCUT_GUARD
 
@@ -247,20 +309,19 @@ def show_tab_menu(frame: MainFrame, index: int) -> None:
                 label = f"{label}\t{format_keys(keys)}{SHORTCUT_GUARD}"
             item = menu.Append(wx.ID_ANY, label, info.description or "")
             if kind == "name" or kind == "path":
-                item.Enable(page_path(target_page(frame, index)) is not None)
+                item.Enable(page_path(target_page(frame, None, page)) is not None)
+            elif kind == "new_window" or kind == "main_window":
+                item.Enable(can_move(frame, kind, None, page))
             elif kind != "close":
-                item.Enable(bool(candidates(frame, kind, index)))
+                item.Enable(bool(candidates(frame, kind, None, page)))
             menu.Bind(
                 wx.EVT_MENU,
                 lambda e, c=cid: post_alive(
                     frame.app.dispatcher,
                     frame,
-                    frame.run_command,
-                    c,
-                    {"index": index},
-                    "context_menu",
+                    lambda c=c: frame.run_command(c, None, "context_menu", target=page),
                 ),
                 item,
             )
-    frame.PopupMenu(menu)
+    page.GetTopLevelParent().PopupMenu(menu)
     menu.Destroy()

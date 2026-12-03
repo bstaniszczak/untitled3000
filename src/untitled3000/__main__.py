@@ -268,8 +268,9 @@ def main(argv: list[str] | None = None) -> int:
     _serve_instance(started, app, frame)
 
     def ensure_a_tab() -> None:
-        # restored tabs are placeholders until shown (ui/lazy_tabs.py): count pages
-        if frame and frame.notebook.GetPageCount() == 0:
+        # restored tabs are placeholders until shown (ui/lazy_tabs.py): count pages; tabs
+        # restored in floating windows count too (no untitled tab appears in one of them)
+        if frame and not any(a.notebook.GetPageCount() for a in frame.areas.all()):
             frame.new_file()
 
     app.dispatcher.call_later(0.4, ensure_a_tab)  # opened files load asynchronously

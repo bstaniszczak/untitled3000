@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import wx
 
 from untitled3000.core.async_bridge import Cancellable
+from untitled3000.core.document import live_view
 from untitled3000.core.fuzzy import match_prepared, prepare
 from untitled3000.core.symbols import Symbol, outline_shape, symbol_at
 from untitled3000.core.theme import Theme
@@ -146,9 +147,12 @@ class OutlinePane(wx.Panel):
 
     def _refresh(self) -> None:
         self._timer = None
-        view = self.view
-        if view is None or not view or not self:
+        # a retired view (its tab moved: ui/editor/move.py) shows an empty document of its
+        # own: ask for the symbols of the view that shows the document now
+        view = live_view(self.view) if self.view is not None else None
+        if view is None or not self:
             return
+        self.view = view
         if not self.frame.symbols.supports(view):
             self._version = view.change_counter
             self.symbols = []

@@ -262,9 +262,10 @@ class DiffTab(wx.Panel):
     def title_changed(self) -> None:
         if not self:
             return
-        nb = self.frame.notebook
-        idx = nb.GetPageIndex(self)
-        if idx < 0:
+        area = self.frame.areas.of_page(self)  # any editor area (none: parked)
+        if area is None:
             return
+        nb = area.notebook
+        idx = nb.GetPageIndex(self)
         nb.SetPageText(idx, self.controller.title())
         nb.SetPageToolTip(idx, self.controller.tooltip())

@@ -43,6 +43,7 @@ import wx.aui as aui
 import wx.stc as stc
 
 from untitled3000.core.async_bridge import Cancellable, run_async
+from untitled3000.core.document import live_view
 from untitled3000.core.paths import openable_from_remote, path_key
 from untitled3000.core.session import session_key
 from untitled3000.ui.debug import dialogs, gutter
@@ -389,6 +390,14 @@ class DebugBridge:
         if self.stopped:
             self._ensure_dwell(view)
 
+    def view_moved(self, old: EditorView, new: EditorView) -> None:
+        """``old``'s tab moved to another window as ``new``, a view of the same document
+        (``ui/editor/move.py``). The debugger's state of a view is only its handlers, its
+        mouse dwell and its marker icons (breakpoints live in the store, by path): the old
+        view lets go of them, the new one gets its own and repaints the markers."""
+        self.detach(old)  # handlers and dwell only: the markers are document data
+        self.attach(new)
+
     def detach(self, view: EditorView) -> None:
         hook: _ViewHook | None = getattr(view, "debug_doc", None)
         if hook is None:
@@ -531,7 +540,9 @@ class DebugBridge:
             self._send(str(path))
             self.panes.breakpoints_changed()
         if moved or self.exec_mark or self.frame_mark:
-            self.app.dispatcher.post_latest(("debug-repaint", id(view)), lambda: self.repaint(view))
+            key = ("debug-repaint", id(getattr(view, "owner", view)))
+            # a tab moved meanwhile (ui/editor/move.py): its new view, never the retired one
+            self.app.dispatcher.post_latest(key, lambda: self.repaint(live_view(view) or view))
 
     # == breakpoints =========================================================================
     def _send(self, path: str, *, now: bool = False) -> None:

@@ -214,7 +214,6 @@ loc = await discover(path, runner)            # RepoLocation(root, git_dir, comm
 repo = await GitRepo.open(path, runner)       # raises NotARepository
 repo.relpath(abs_or_rel) -> "dir/file.txt"    # repo-relative "/" path; ValueError outside
 repo.watch() -> RepoWatch(files, dirs)        # index, HEAD, refs/, packed-refs, MERGE_HEAD …
-repo.is_state_path(path) -> bool              # filter for tree-watcher events inside .git
 ```
 
 | Method | Notes |
@@ -229,12 +228,12 @@ repo.is_state_path(path) -> bool              # filter for tree-watcher events i
 | `stage_hunk / unstage_hunk / discard_hunk(fd, hunk) -> bool` | `fd` from `diff()` (unstaged) / `diff(staged=True)` / `diff()`; False = nothing to do |
 | `stage_lines / unstage_lines / discard_lines(fd, hunk, lines) -> bool` | `lines` = indices into `fd.hunks[hunk].lines` |
 | `commit(message, *, amend=False, allow_empty=False, signoff=False) -> oid` | message via stdin `-F -`; `None` + `amend` keeps the message; hooks run |
-| `head_message() -> str \| None`, `head_oid() -> str \| None` | None before the first commit |
+| `head_message() -> str \| None` | None before the first commit |
 | `blame(path, *, contents=None, rev=None, lines=None) -> list[BlameLine]` | `--porcelain`; `contents` = unsaved buffer (`--contents -`); `lines` = (first, last), 0-based (`-L`); [] for files not in HEAD |
 | `log(path=None, rev="HEAD", limit=100, skip=0, *, follow=False) -> list[Commit]` | `-z --format=%H%x00%P…`; [] on an unborn branch / unknown rev |
 | `branches(*, remotes=True) -> list[Branch]` | `for-each-ref` (`%00` separated): upstream, ahead/behind, gone, subject, date, worktree |
 | `checkout(name, *, detach=False, track=False)` | `switch`; `track` for `origin/x` → local `x` |
-| `create_branch(name, start=None, *, checkout=True)`, `delete_branch(name, *, force=False)`, `rename_branch(old, new, *, force=False)` | |
+| `create_branch(name, start=None, *, checkout=True)`, `delete_branch(name, *, force=False)` | |
 | `remotes() -> list[Remote]` | `remote -v` |
 | `fetch(remote=None, *, prune=True, all_remotes=False, progress=None) -> str` | returns git's messages |
 | `pull(*, rebase=None, ff_only=False, progress=None) -> str` | `rebase=None` = git config; `--no-edit` |
@@ -326,8 +325,7 @@ theirs versions for a 3-way view; `stage(p)` marks the file resolved.
 ## What the UI watches
 
 `repo.watch()` lists files / directories under `.git` whose changes mean "refresh status /
-branches / merge state"; `repo.is_state_path(p)` filters a tree watcher's events (ignores
-`*.lock`, objects, reflogs, other worktrees). Worktree file changes also call for a status
+branches / merge state". Worktree file changes also call for a status
 refresh, debounced by `git.status_debounce_ms`. `RepoHub` computes the file tree's
 `TreeMarks` in the refresh worker, only for a status that changed (100 000 entries: ~0.45 s,
 never on the GUI thread).

@@ -239,6 +239,16 @@ def reveal_command(path: str | os.PathLike[str]) -> list[str] | str | None:
     return None
 
 
+def open_in_file_manager(path: str | os.PathLike[str]) -> bool:
+    """Open a folder in the system file manager where the OS has a direct call for it
+    (Windows: ``os.startfile``). Returns ``False`` elsewhere; callers then use the toolkit's
+    default-application opener."""
+    if not IS_WINDOWS:
+        return False
+    os.startfile(path)  # type: ignore[attr-defined]
+    return True
+
+
 def pid_alive(pid: int) -> bool:
     """Whether a process with ``pid`` runs on this machine (stale lock files of a crashed
     editor). Windows: ``OpenProcess``; elsewhere ``kill(pid, 0)`` — never sends a signal.

@@ -181,7 +181,7 @@ class ForgeBridge:
                 self.hub.load(fs)
             return
         every = float(self.app.settings.get("forge.refresh_seconds", 120) or 0)
-        due = every > 0 and self.frame.IsActive() and time.monotonic() - fs.last_load >= every
+        due = every > 0 and self.frame.is_active() and time.monotonic() - fs.last_load >= every
         if not fs.ok:
             if fs.status == "error" and due:
                 self.hub.load(fs)  # e.g. offline when the project opened: try again
@@ -527,6 +527,39 @@ class ForgeBridge:
         doc.defined = True
         self.docs[id(view)] = doc
         return doc
+
+    def view_moved(self, old: EditorView, new: EditorView) -> None:
+        """``old``'s tab moved to another window as ``new``, a view of the same document
+        (``ui/editor/move.py``). A change request's diff tab and the review threads shown
+        in the editor follow the new view; the anchors (markers) and the thread notes
+        (annotations) are document data and stay. A mapping still running for the old view
+        is dropped and done again for the new one."""
+        tab = self.patches.pop(id(old), None)
+        if tab is not None and tab.view is old:
+            tab.view = new
+            self.patches[id(new)] = tab
+        doc = self.docs.pop(id(old), None)
+        if doc is not None and doc.view is old:
+            if old:
+                if doc.handler is not None:
+                    old.Unbind(stc.EVT_STC_MARGINCLICK, handler=doc.handler)
+                if doc.zoom_handler is not None:
+                    old.Unbind(stc.EVT_STC_ZOOM, handler=doc.zoom_handler)
+            doc.view = new
+            doc.margin_keep = None  # the margin width is the view's: the new one's own
+            if doc.mapping:  # its result would look for the old view: map again
+                doc.gen += 1
+                doc.mapping = False
+                doc.key = doc.mapping_key = None
+            if doc.handler is not None:  # the handlers know the doc, not the view
+                new.Bind(stc.EVT_STC_MARGINCLICK, doc.handler)
+            if doc.zoom_handler is not None:
+                new.Bind(stc.EVT_STC_ZOOM, doc.zoom_handler)
+            decor.define(new, self.app.theme)
+            doc.defined = True
+            self.docs[id(new)] = doc
+            self.paint(doc)
+        self.update_view(new)
 
     def _zoomed(self, doc: ReviewDoc) -> None:
         """Bubbles + margin at the new zoom (Scintilla does not scale marker images)."""

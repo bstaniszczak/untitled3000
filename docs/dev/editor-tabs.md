@@ -10,7 +10,8 @@ editor tabs look exactly like the Markdown *Edit* / *Preview* tabs, on every OS.
 | Module | What |
 |---|---|
 | `core/tab_layout.py` | Pure model (no wx): the split tree (`int` group id or `Split(orientation, children, ratios)`), insert beside / remove / neighbour, pixel rects + sashes, sash drag, drop zone of a point, JSON for the session, the tab strip that fits a width (overflow, `scroll_to`, `insert_index`). Tests: `tests/core/test_tab_layout.py`. |
-| `ui/tabs.py` | `EditorTabs` (`frame.notebook`, one per workspace), `TabBar` (one per group), `TabColours`, the drop hint window. Tests: `tests/ui/test_tabs.py`. |
+| `ui/tabs.py` | `EditorTabs` (`frame.notebook`, one per workspace), the drop hint window; re-exports `TabBar` / `TabColours`. Tests: `tests/ui/test_tabs.py`. |
+| `ui/tab_bar.py` | `TabBar` (one per group: painting, hit-testing, overflow, drag start), `TabColours`. |
 | `ui/main_frame.py` | Creates the container (`_create_notebook`), wires its callbacks, applies the theme (`_style_notebook` → `apply_theme`). |
 | `ui/workspace.py` | Saves / restores the groups with the session. |
 | `ui/lazy_tabs.py` | Placeholders shown in any group are materialised; `_swap` keeps the real page where (and as shown as) the placeholder was. |
@@ -43,7 +44,7 @@ editor tabs look exactly like the Markdown *Edit* / *Preview* tabs, on every OS.
   current. Selecting moves the keyboard focus to the new page only when the focus was in
   the editor area (or the user clicked a tab).
 - **Callbacks** instead of events: `on_page_close(page)` (× or middle click; the frame closes
-  it after the mouse event: dirty check, placeholders, docs tab), `on_tab_menu(index)`
+  it after the mouse event: dirty check, placeholders, docs tab), `on_tab_menu(page)`
   (right click → `tab_ops.show_tab_menu`), `set_drop_target_factory` (files dropped on the
   editor area or a bar).
 - **Sashes** (`SASH` = 4 DIP, the chrome colour) are the container's own area: hover sets

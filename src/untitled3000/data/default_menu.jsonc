@@ -109,6 +109,9 @@
     { "command": "view.split_right" },
     { "command": "view.split_down" },
     { "command": "view.unsplit_all" },
+    "-",
+    { "command": "tab.move_to_new_window" },
+    { "command": "tab.move_to_main_window" },
   ]},
   { "caption": "&Goto", "children": [
     { "command": "goto.anything" },

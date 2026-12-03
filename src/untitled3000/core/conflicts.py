@@ -167,15 +167,6 @@ def resolve(text: str, conflict: Conflict, choice: Choice) -> str:
     return "".join(lines[: conflict.start] + keep + lines[conflict.end + 1 :])
 
 
-def resolve_all(text: str, choice: Choice, *, marker_size: int = 7) -> str:
-    """Resolve every block in ``text`` with the same choice."""
-    for c in reversed(find_conflicts(text, marker_size=marker_size)):
-        if choice == "base" and c.base is None:
-            continue
-        text = resolve(text, c, choice)
-    return text
-
-
 def _eol_of(line: str) -> str:
     if line.endswith("\r\n"):
         return "\r\n"

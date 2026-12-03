@@ -188,7 +188,8 @@ Right-click a tab for:
 | **Close Tabs With Deleted Files** | tabs marked *(deleted)*: each file is checked on disk once more first, so a file that came back keeps its tab |
 
 Below them, **Copy File Name** (just `main.py`) and **Copy Full Path** put the tab's file on
-the clipboard (greyed out for an untitled tab).
+the clipboard (greyed out for an untitled tab). **Move to New Window** and **Move to Main
+Window** are described under [Floating windows](#floating-windows).
 
 ![The tab menu opened on a tab: Close Tab, Close Other Tabs, Close Tabs to the Right, Close Unmodified Tabs, Close Tabs With Deleted Files](images/tab-menu.png)
 
@@ -200,6 +201,36 @@ the File menu or a key they act on the **active tab**. With a split editor area
 Modified tabs are never closed silently: one question lists all of them — **Save** (an
 untitled tab asks for a file name; cancelling stops), **Don't Save**, or **Cancel** (nothing
 is closed).
+
+### Floating windows
+
+A tab can live in a window of its own, for example on a second monitor:
+
+- **Drag a tab out** of every editor window and drop it anywhere: a new window opens there with
+  the tab. Drag tabs **between windows** the same way as between groups: onto another window's
+  tab bar, into its editor, or to an edge of it (a new group there).
+- Or right-click the tab: **Move to New Window**; in a floating window **Move to Main Window**
+  (also in the View menu and the palette: *Tab: Move to New Window* / *Tab: Move to Main
+  Window*, acting on the active tab).
+
+A floating window has its own tabs, tab groups (split it like the main window) and status bar;
+its title shows its current file. The menus, panes (files, outline, minimap, Problems, …),
+keys and the palette are shared: whatever you do acts on the window you last worked in, and
+**new tabs open there**. Find / Replace opens below that window's tabs. A file is open in one
+window only: opening it again shows its tab where it is.
+
+A moved tab keeps everything: unsaved changes, undo history, carets, selections, scroll
+position and folds. A Markdown or plugin preview, a diff tab and the Documentation tab are
+shown afresh in the other window. A diff tab keeps its layout, whitespace setting and cursor
+line, but the rest of its page starts over: a selection and an open comment you have not sent
+yet are gone (send or copy the comment first). A Claude Code change proposal stays in the
+main window.
+
+**Closing a floating window** moves its tabs back to the main window, without any question —
+nothing is lost. A floating window whose last tab you close or move away closes by itself.
+Dragging the only tab of a floating window out of every window moves that window instead.
+At most 16 floating windows can be open. On macOS the main window's menu bar stays at the top
+of the screen while a floating window is active.
 
 ## Goto Anything (Ctrl+P)
 
@@ -253,6 +284,11 @@ after big changes made outside the editor.
   before it (and Ctrl+Y redoes what you had undone); undo back to the saved state and the ●
   disappears. Up to `session.undo_history_mb` (4 MB) of edits per tab are kept, oldest
   first to go; very long histories of big files are shortened so restoring stays fast.
+- **Floating editor windows** belong to the project: switching projects hides them with
+  their tabs and brings them back when you switch back; a restart reopens them where they
+  were (with their tab groups and splits, maximised or not, and the one you worked in last
+  in front). A window that was on a monitor that is no longer connected opens on the main
+  display. Their unsaved tabs are kept by hot exit like the main window's.
 - The session is also saved in the background every `session.autosave_seconds` (15 s), so a
   crash loses at most that much.
 - On start the editor restores the last project (or the scratch session) and the window

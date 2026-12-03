@@ -2,142 +2,76 @@
 
 from __future__ import annotations
 
-import asyncio
-import concurrent.futures
-import contextlib
-import difflib
-import functools
 import logging
-import os
-import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 import wx
 import wx.aui as aui
 import wx.stc as stc
 
-from untitled3000.core import jsonc, textops
-from untitled3000.core.async_bridge import Cancellable, run_async
 from untitled3000.core.buffer import Buffer
 from untitled3000.core.commands import CommandContext, CommandNotFound
 from untitled3000.core.events import (
     ActiveViewChanged,
-    BufferClosed,
-    BufferOpened,
-    BufferSaved,
     DirtyChanged,
     SettingsChanged,
 )
 from untitled3000.core.keymap import Keymap, KeyResolver, format_keys, shortcut
-from untitled3000.core.paths import display_name, normalize_path, path_key
-from untitled3000.core.pending_opens import MergedOpen, OpenRequest, PendingOpens, merge
-from untitled3000.core.plugin_manifest import order_menus
+from untitled3000.core.paths import display_name, normalize_path
 from untitled3000.core.project import window_title
-from untitled3000.core.reload import (
-    COARSE_MTIME_NS,
-    LineMap,
-    ReloadAction,
-    decide,
-    file_hash,
-    line_map_for,
-)
 from untitled3000.core.session import ViewState
-from untitled3000.core.status_layout import fit_bar
-from untitled3000.core.syntax import detect_syntax
 from untitled3000.core.textfile import (
-    BinaryFileError,
-    FileTooLargeError,
     LoadedText,
     TextFormat,
-    encoding_title,
-    read_text_file,
-    read_text_file_as,
-    with_bom,
-    write_bytes_file,
-    write_text_file,
 )
 from untitled3000.core.textpos import Pos
 from untitled3000.core.undo_journal import JournalSnapshot
-from untitled3000.core.watch import Changed, Created, Deleted, WatchEvent
+from untitled3000.core.watch import WatchEvent
 from untitled3000.ui import diffview
 from untitled3000.ui.app import Application
 from untitled3000.ui.deferred import post_alive
+from untitled3000.ui.documents import DocumentController
 from untitled3000.ui.editor.page import EditorPage
 from untitled3000.ui.editor.styling import colour
 from untitled3000.ui.editor.view import EditorView
+from untitled3000.ui.editor_area import EditorArea, EditorAreas
 from untitled3000.ui.find_panel import FindPanel
 from untitled3000.ui.fonts import mono_face
 from untitled3000.ui.keys import key_from_event
 from untitled3000.ui.lazy_tabs import LazyTabs, TabPlaceholder
+from untitled3000.ui.menus import SHORTCUT_GUARD, MenuController  # noqa: F401
 from untitled3000.ui.palette import QuickPanel
+from untitled3000.ui.status_bar import (  # noqa: F401  (re-exported: tests, plugins' status fields)
+    POLITE_WAIT_S,
+    REVIEW_SEPARATOR,
+    SB_ENCODING,
+    SB_EOL,
+    SB_GIT,
+    SB_INDENT,
+    SB_LSP,
+    SB_MESSAGE,
+    SB_POSITION,
+    SB_SELECTION,
+    SB_SYNTAX,
+    STATUS_FIELDS,
+    StatusBarController,
+)
 from untitled3000.ui.tabs import EditorTabs
 
 if TYPE_CHECKING:
     from untitled3000.api import SaveReason
+    from untitled3000.core.pending_opens import PendingOpens
+    from untitled3000.ui.floating_window import FloatingWindow
     from untitled3000.ui.micropython.bridge import DeviceBridge
     from untitled3000.ui.micropython.files import DeviceFilesPane
     from untitled3000.ui.micropython.repl import ReplPane
-    from untitled3000.ui.plugins.save_run import SaveRun, Skipped
+    from untitled3000.ui.plugins.save_run import SaveRun
 
 log = logging.getLogger(__name__)
 
-# Appended to the shortcut text of menu labels so wx never parses it as an accelerator
-# (keys go through our keymap). A zero-width space: U+2060 (word joiner) was drawn as a
-# visible "·" in the owner-drawn dark-mode menus on Windows.
-SHORTCUT_GUARD = chr(0x200B)
 DIRTY_MARK = " " + chr(0x25CF)  # " ●"
-
-# the built-in fields; subsystems add theirs after them (frame.ext.status: MicroPython board,
-# debug session …; ui/extensions.py)
-STATUS_FIELDS = (-1, 120, 120, 100, 120, 50, 100, 230, 160)
-(
-    SB_MESSAGE,
-    SB_POSITION,
-    SB_SELECTION,
-    SB_INDENT,
-    SB_ENCODING,
-    SB_EOL,
-    SB_SYNTAX,
-    SB_LSP,
-    SB_GIT,
-) = range(len(STATUS_FIELDS))
-REVIEW_SEPARATOR = "  ·  "  # between the git branch and the pull / merge request (SB_GIT)
-
-
-# a polite status notice waits this long after another message before replacing it
-POLITE_WAIT_S = 3.0
-# a save while closing waits at most this long for a background save of the same tab
-WRITE_WAIT_S = 30.0
-
-
-@dataclass(eq=False, slots=True)
-class _WriteSlot:
-    """A background write of one buffer (D-19: one at a time per buffer). A save asked for
-    meanwhile is ``queued`` (the newest one wins) and runs with the text of that moment
-    when this one ends; ``stale``: a sync save (closing) wrote after it, its result is
-    not applied."""
-
-    future: concurrent.futures.Future[Any] | None = None
-    queued: tuple[Path, str] | None = None  # (target, note)
-    stale: bool = False
-
-
-def _stat_only(path: Path) -> LoadedText:
-    """A preview-only file (Plugin API 1.3.0): its disk state, no text (worker thread)."""
-    st = path.stat()
-    return LoadedText("", TextFormat(), False, st.st_mtime_ns, st.st_size)
-
-
-def _write_payload(
-    target: Path, payload: str | bytes, fmt: TextFormat, *, atomic: bool
-) -> os.stat_result:
-    """Write a save's content: bytes as they are, text encoded with ``fmt``."""
-    if isinstance(payload, bytes):
-        return write_bytes_file(target, payload, atomic=atomic)
-    return write_text_file(target, payload, fmt, atomic=atomic)
 
 
 class MainFrame(wx.Frame):
@@ -147,15 +81,9 @@ class MainFrame(wx.Frame):
         self.resolver = KeyResolver(app.keymap)
         self.palette: Any = None
         self.closed_paths: list[Path] = []
-        self._loading = PendingOpens()  # path key -> open requests while it is read
-        self._menu_ids: dict[int, str] = {}
-        self._status_timer: Cancellable | None = None
-        self._status_set_at = 0.0  # time.monotonic() of the last status message
-        self._status_action: tuple[str, Callable[[], object]] | None = None  # clickable message
+        self.docs = DocumentController(self)  # open / save / close / reload (ui/documents.py)
         self._closing = False
-        self._save_runs: dict[int, SaveRun] = {}  # buffer id -> save participants running
-        self._writes: dict[int, _WriteSlot] = {}  # buffer id -> its background write
-        self._close_deadline: float | None = None  # time.monotonic(): saves while closing
+        self._away = True  # none of this window's frames is active (another app has the focus)
         self._bulk = False  # True while adding/removing many tabs at once
         self._preview_view: EditorView | None = None  # Goto Anything preview tab
         self._preview_wanted: Path | None = None  # the file the preview tab should show now
@@ -171,9 +99,18 @@ class MainFrame(wx.Frame):
         # Layout (ARCHITECTURE §11): AuiManager with the editor area as the center pane and
         # dockable/floating side panes (files, minimap, …); pane layout saved per project.
         self.center = wx.Panel(self)
+        from untitled3000.ui.tab_drag import TabDrag
+
+        self.tab_drag = TabDrag(self)  # tab drags over all editor areas (before the notebook)
+        self._last_window_id = 0  # floating window ids are never reused within a run
         # Each workspace (project) owns its own notebook; switching projects swaps notebooks
         # (O(1), keeps tab groups/splits per project) instead of moving pages around.
         self.notebook = self._create_notebook()
+        # the editor areas: this window's (the notebook above) + its floating windows'
+        self.areas = EditorAreas(EditorArea(self, self, lambda: self.notebook))
+        self.editor_area = self.areas.main  # ui/editor_area.area_of
+        # floating areas' EVT_ACTIVATE handlers (unbound by remove_area)
+        self._area_activations: dict[EditorArea, Callable[[wx.ActivateEvent], None]] = {}
         self.find_panel = FindPanel(self.center, self.active_view, app.theme, app.dispatcher)
         self.find_panel.Hide()
         self._csizer = csizer = wx.BoxSizer(wx.VERTICAL)
@@ -289,27 +226,15 @@ class MainFrame(wx.Frame):
             self.panes.load(None)  # the user's default layout, not the built-in one
         self.Bind(aui.EVT_AUI_PANE_CLOSE, self._on_pane_close)
 
-        self._git_text = ""  # SB_GIT = branch (+ the branch's pull / merge request)
-        self._review_text = ""
-        self._status_widths: list[int] = []
-        self._status_fitted: list[int] = []  # what SetStatusWidths got
-        self._status_refit_pending = False
-        self.status = self.CreateStatusBar(self.ext.status.count())
-        self.ext.status.attach(
-            self.status,
-            relayout=self._apply_status_widths,
-            run_command=lambda cid: self.run_command(cid, None, "menu"),
-        )
-        self.status.Bind(wx.EVT_LEFT_UP, self._on_status_click)
-        self.status.Bind(wx.EVT_SIZE, self._on_status_size)
+        self.status_ctl = StatusBarController(self)  # ui/status_bar.py
+        self.status = self.status_ctl.bar
 
+        self.menus = MenuController(self)  # ui/menus.py
         self.build_menu()
         self.apply_chrome_theme()
 
         self.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
         self.Bind(wx.EVT_CLOSE, self._on_close)
-        self.Bind(wx.EVT_MENU, self._on_menu)
-        self.Bind(wx.EVT_MENU_OPEN, self._on_menu_open)
         self.Bind(wx.EVT_ACTIVATE, self._on_activate)
         self.SetDropTarget(_FileDrop(self))
 
@@ -325,13 +250,271 @@ class MainFrame(wx.Frame):
     def _create_notebook(self) -> EditorTabs:
         """The editor area of a workspace: tab groups with our own tab bar (ui/tabs.py)."""
         nb = EditorTabs(self.center, self.app.dispatcher)
+        self._wire_notebook(nb)
+        return nb
+
+    def _wire_notebook(self, nb: EditorTabs) -> None:
+        """Tabs of this window or of one of its floating windows report here."""
         nb.on_page_close = self._on_page_close
         nb.on_page_changed = self._on_page_changed
         nb.on_tab_menu = self._on_tab_menu
+        nb.drag_router = self.tab_drag  # tabs can be dragged to another window or out
         nb.set_drop_target_factory(lambda: _FileDrop(self))  # tab bars / empty editor area
         if hasattr(self, "app") and hasattr(self, "panes"):
             self._style_notebook(nb)
-        return nb
+
+    # -- editor areas (ui/editor_area.py) ----------------------------------------------------
+    def add_area(self, area: EditorArea) -> None:
+        """A floating window's editor area joins this window: its tabs report here, its keys
+        go through this window's key map, and focusing it makes it the active area."""
+        self.areas.add(area)
+        self._wire_notebook(area.notebook)
+        area.host.Bind(wx.EVT_CHAR_HOOK, self._on_area_key)
+        on_activate = self._area_activations[area] = lambda evt: self._on_area_activate(area, evt)
+        area.host.Bind(wx.EVT_ACTIVATE, on_activate)
+
+    def remove_area(self, area: EditorArea) -> None:
+        """A floating window closes (its tabs were moved or closed first)."""
+        if area.host:
+            area.host.Unbind(wx.EVT_CHAR_HOOK, handler=self._on_area_key)
+            on_activate = self._area_activations.pop(area, None)
+            if on_activate is not None:
+                area.host.Unbind(wx.EVT_ACTIVATE, handler=on_activate)
+        if area.status is not self.status_ctl:
+            area.status.close()  # its pending message timer
+        if self.areas.remove(area) and not self._closing:
+            self._on_page_changed()  # the area focused before it is active again
+
+    # -- floating windows (ui/floating_window.py) ------------------------------------------
+    def floating_windows(self) -> list[FloatingWindow]:
+        """The floating windows that are open (oldest first)."""
+        from untitled3000.ui.floating_window import FloatingWindow
+
+        out: list[FloatingWindow] = []
+        for area in self.areas.floating():
+            host = area.host
+            if isinstance(host, FloatingWindow) and not host.closing:
+                out.append(host)
+        return out
+
+    def can_create_floating_window(self) -> bool:
+        """False at ``core.windows.MAX_WINDOWS`` floating windows (a session keeps no more)."""
+        from untitled3000.core.windows import MAX_WINDOWS
+
+        return len(self.areas.floating()) < MAX_WINDOWS
+
+    def create_floating_window(
+        self,
+        *,
+        rect: wx.Rect | tuple[int, int, int, int] | None = None,
+        window_id: int | None = None,
+        activate: bool = True,
+    ) -> FloatingWindow:
+        """A new, empty floating window: created, registered as an editor area, shown and
+        made the active area. ``rect`` (a ``wx.Rect`` or ``(x, y, w, h)``, screen pixels;
+        default: cascaded from the active window) is kept reachable on the connected
+        displays (``core.screen.fit_on_screen``: a reachable rectangle is used as given).
+        ``window_id``: a restored window's id (default: the next one; ids are never reused).
+        ``activate`` False (a session restore, a project resumed): shown without taking the
+        focus and not made the active area.
+        ``RuntimeError`` beyond ``MAX_WINDOWS`` windows, ``ValueError`` for an id in use."""
+        from untitled3000.core.windows import MAX_WINDOWS
+        from untitled3000.ui import floating_window as fw
+
+        if not self.can_create_floating_window():
+            raise RuntimeError(f"at most {MAX_WINDOWS} floating windows")
+        if window_id is None:
+            window_id = self._last_window_id + 1
+        elif window_id <= 0 or any(a.window_id == window_id for a in self.areas.all()):
+            raise ValueError(f"window id {window_id} is not free")
+        self._last_window_id = max(self._last_window_id, window_id)
+        if isinstance(rect, wx.Rect):
+            rect = (rect.x, rect.y, rect.width, rect.height)
+        near = self.dialog_parent()  # the window the user works in
+        win = fw.FloatingWindow(self, window_id, fw.place(rect or fw.default_rect(near)))
+        self.add_area(win.area)
+        win.update_title()
+        fw.present(win, activate=activate)
+        if activate:
+            self.focus_area(win.area)
+        return win
+
+    def close_floating_window(self, win: FloatingWindow, *, move_tabs_to_main: bool = True) -> bool:
+        """Take a floating window down; True when it went.
+
+        ``move_tabs_to_main``: its tabs go to the main window's active group first (in
+        display order, its current tab selected there; no questions, nothing is lost). A
+        tab that cannot be moved keeps the window open (an error is shown) - its unsaved
+        text is never destroyed. False: the tabs are closed without questions (the caller
+        has kept what they hold, e.g. in the session).
+
+        A window whose area is no longer registered (a parked project's) never gives its
+        tabs to the shown project: empty, it is just taken down; with tabs only
+        ``move_tabs_to_main=False`` takes it down (else it stays, logged)."""
+        if not win or win.closing:
+            return False
+        area = win.area
+        registered = area in self.areas.floating()
+        if move_tabs_to_main and not self._closing and area.notebook.GetPageCount():
+            if not registered:
+                log.warning("not moving a parked floating window's tabs to the main window")
+                return False
+            win.closing = True  # no auto-close / second close while its tabs leave
+            left = self._return_tabs(area)
+            if left:
+                win.closing = False
+                self.show_error(
+                    f"{left} tab(s) could not be moved to the main window; the window stays open"
+                )
+                return False
+        win.closing = True
+        try:
+            if area.notebook.GetPageCount():
+                self._drop_tabs(area)
+        finally:
+            win.release()
+            self.remove_area(area)
+            win.Destroy()
+        if not self._closing:
+            self._update_titles()
+        return True
+
+    def _return_tabs(self, area: EditorArea) -> int:
+        """Every tab of ``area`` to the main window; the number of tabs left behind (a move
+        failed: the tab stays where it is, logged)."""
+        from untitled3000.ui import tab_transfer
+
+        nb = area.notebook
+        pages = [nb.GetPage(i) for i in range(nb.GetPageCount())]
+        current = area.active_page()
+        moved: wx.Window | None = None
+        self._bulk = True  # one refresh at the end, not one per tab
+        try:
+            for page in pages:
+                try:
+                    new = tab_transfer.transfer(self, page, self.notebook, select=page is current)
+                except Exception:
+                    log.exception("cannot move a tab of a closing floating window: %r", page)
+                    continue
+                if new is None:
+                    log.warning("cannot move a tab of a closing floating window: %r", page)
+                elif page is current:
+                    moved = new
+        finally:
+            self._bulk = False
+        if moved is not None:
+            self.notebook.select_page(moved)
+        self._on_page_changed()
+        return nb.GetPageCount() if nb else 0
+
+    def _drop_tabs(self, area: EditorArea) -> None:
+        self._bulk = True
+        try:
+            for page in area.pages():
+                self._teardown_view(page.view)
+                page.view.SetSavePoint()
+            area.notebook.DeleteAllPages()
+        finally:
+            self._bulk = False
+
+    def _close_emptied_windows(self) -> None:
+        """A floating window whose last tab left (closed, moved) closes, one turn later
+        (the tab may be leaving inside its own event handler). A new window stays open until
+        it has had a tab."""
+        for win in self.floating_windows():
+            if not win.IsShown():
+                continue  # hidden (a parked project's): never closed from here
+            if win.notebook.GetPageCount():
+                win.had_tabs = True
+            elif win.had_tabs:
+                post_alive(self.app.dispatcher, win, self._close_if_empty, win)
+
+    def _close_if_empty(self, win: FloatingWindow) -> None:
+        if (
+            not win.closing
+            and win.IsShown()
+            and win.area in self.areas.floating()
+            and not win.notebook.GetPageCount()
+            and not self._closing
+        ):
+            self.close_floating_window(win)
+
+    def keep_preview(self, view: EditorView) -> None:
+        """The Goto Anything preview tab becomes a normal tab (moved to another window)."""
+        view.is_preview = False
+        if self._preview_view is view:
+            self._preview_view = None
+        self._update_tab(view)
+
+    def dock_find_panel(self, area: EditorArea | None = None) -> None:
+        """The find panel goes into ``area``'s window (default: the active area's): it is
+        opened where the user works and searches that window's editor."""
+        from untitled3000.ui.floating_window import FloatingWindow
+
+        area = area or self.areas.active
+        host = area.host
+        if isinstance(host, FloatingWindow) and not host.closing:
+            parent, sizer = host.panel, host.sizer
+        else:
+            parent, sizer = self.center, self._csizer
+        panel = self.find_panel
+        old = panel.GetParent()
+        if old is parent:
+            return
+        held = panel.GetContainingSizer()
+        if held is not None:
+            held.Detach(panel)
+        panel.Reparent(parent)
+        sizer.Add(panel, 0, wx.EXPAND)
+        old.Layout()
+        parent.Layout()
+
+    def focus_area(self, area: EditorArea) -> None:
+        """``area`` becomes the active one (it got the focus): everything that follows the
+        active editor (status bar, panes, bridges) switches to its current tab."""
+        if self.areas.focus(area) and not self._closing:
+            self._on_page_changed()
+
+    def dialog_parent(self) -> wx.Frame:
+        """Where dialogs and the quick panel open: the active area's window (``ui/dialogs``
+        maps a ``MainFrame`` parent through this)."""
+        host = self.areas.active.host
+        return host if host and not host.IsBeingDeleted() else self
+
+    def is_active(self) -> bool:
+        """This window or one of its floating windows is the active top-level window."""
+        return any(a.host.IsActive() for a in self.areas.all())
+
+    def _on_area_activate(self, area: EditorArea, evt: wx.ActivateEvent) -> None:
+        if self._closing:
+            pass  # the window is going: its bridges may be closed already
+        elif evt.GetActive():
+            self.focus_area(area)
+            self._came_back()
+        else:
+            self.resolver.reset()  # a pending chord does not carry over to another window
+            self.lsp.hide_popups()
+            self.debug.hide_popups()
+            post_alive(self.app.dispatcher, self, self._check_away)
+        evt.Skip()
+
+    def _check_away(self) -> None:
+        """After a deactivation: did the focus leave all of this window's frames (another
+        app), or only move between them (main window <-> a floating window)?"""
+        if not self._closing and not self.is_active():
+            self._away = True
+
+    def _came_back(self) -> None:
+        """One of this window's frames was activated: when coming back from another app,
+        re-check all open files right away (safety net for both watcher backends, e.g. edits
+        made in WSL meanwhile) and let git / the review bridge look again (a commit made in a
+        terminal). Not when the focus only moved between this window's own frames."""
+        if not self._away or self._closing:
+            return
+        self._away = False
+        self.app.watcher.poll_all_now()
+        self.git.activated(True)
+        self.forge.activated(True)
 
     def _swap_notebook(self, nb: EditorTabs) -> EditorTabs:
         """Show ``nb`` in the editor area; returns the previous (now hidden) notebook."""
@@ -374,6 +557,7 @@ class MainFrame(wx.Frame):
             "sidebar_visible": self.panes.is_shown("files"),
             "has_project": self.sidebar is not None,
             "has_open_views": view is not None,
+            "floating_window": self.areas.active.floating,
             "completion_visible": self.lsp.completion_visible(),
             "docs_active": self._docs_active(),
             "diff_focus": diffview.has_focus(self, focus),
@@ -388,20 +572,29 @@ class MainFrame(wx.Frame):
             keys["has_multiple_selections"] = view.GetSelections() > 1
         return keys
 
-    def command_context(self, source: str = "api") -> CommandContext:
+    def command_context(self, source: str = "api", target: Any = None) -> CommandContext:
         return CommandContext(
             app=self.app,
             window=self,
             view=self.active_view(),
             keys=self.context_keys(),
             source=source,
+            target=target,
         )
 
     def run_command(
-        self, command_id: str, args: dict[str, Any] | None = None, source: str = "api"
+        self,
+        command_id: str,
+        args: dict[str, Any] | None = None,
+        source: str = "api",
+        *,
+        target: Any = None,
     ) -> bool:
+        """Run a command in this window; ``target``: what a context menu was opened on
+        (``CommandContext.target``, e.g. the clicked tab)."""
         try:
-            return self.app.registry.execute(command_id, args, self.command_context(source))
+            ctx = self.command_context(source, target)
+            return self.app.registry.execute(command_id, args, ctx)
         except CommandNotFound:
             self.show_error(f"Unknown command: {command_id}")
         except Exception as e:  # bad args etc. — configuration errors, reported not raised
@@ -410,6 +603,23 @@ class MainFrame(wx.Frame):
 
     # == keyboard ==============================================================================
     def _on_char_hook(self, evt: wx.KeyEvent) -> None:
+        """Keys of this window, and of its child frames that pass on what they don't use
+        (the quick panel). wx sends CHAR_HOOK up the parent chain, so a key pressed in a
+        floating window arrives here too once its frame's handler skipped it: it was
+        handled there already (or the area was removed): never a second time."""
+        from untitled3000.ui.editor_area import area_of
+
+        area = area_of(evt.GetEventObject())
+        if area is not None and area.floating:
+            evt.Skip()
+            return
+        self._handle_key(evt)
+
+    def _on_area_key(self, evt: wx.KeyEvent) -> None:
+        """Keys of a floating window's frame (bound by ``add_area``)."""
+        self._handle_key(evt)
+
+    def _handle_key(self, evt: wx.KeyEvent) -> None:
         key = key_from_event(evt)
         if key is None:
             evt.Skip()
@@ -439,99 +649,41 @@ class MainFrame(wx.Frame):
         else:
             evt.Skip()
 
-    # == menus =================================================================================
+    # == menus (ui/menus.py) ==================================================================
     def build_menu(self) -> None:
-        try:
-            spec = jsonc.load(self.app.data_dir / "default_menu.jsonc")
-        except (OSError, ValueError) as e:
-            self.show_error(f"Menu error: {e}")
-            return
-        spec = self.ext.extend_menu(spec)  # menu entries of the subsystems
-        plugins = getattr(self.app, "plugins", None)
-        if plugins is not None:
-            spec = plugins.extend_menu(spec)  # menu entries from plugin manifests
-        spec = order_menus(spec)  # … always before Preferences and Help
-        bar = wx.MenuBar()
-        self._menu_ids.clear()
-        with wx.LogNull():  # shortcut text is deliberately unparseable (no accelerators)
-            for top in spec:
-                if self.ext.menu_hidden(str(top.get("caption", ""))):
-                    continue  # e.g. Claude while claude.enabled hides the integration
-                menu = wx.Menu()
-                for item in top.get("children", []):
-                    if item == "-":
-                        menu.AppendSeparator()
-                        continue
-                    self._append_menu_item(menu, item)
-                bar.Append(menu, top["caption"])
-        old = self.GetMenuBar()
-        self.SetMenuBar(bar)
-        if old is not None:
-            old.Destroy()
-
-    def _append_menu_item(self, menu: wx.Menu, item: dict[str, Any]) -> None:
-        cid = item["command"]
-        args = item.get("args", {})
-        info = self.app.registry.get(cid)
-        if info is None:
-            log.warning("menu references unknown command %s", cid)
-            return
-        label = item.get("caption") or info.short_title or cid
-        keys = self.app.keymap.keys_for(cid, args)
-        if keys:
-            # Trailing word joiner makes the *key* unrecognisable, so wx drops the whole
-            # accelerator. (A joiner before a modifier is worse: wx ignores just the modifier
-            # and registers the bare key — typing "x" would trigger Cut.)
-            label = f"{label}\t{format_keys(keys)}{SHORTCUT_GUARD}"
-        wid = wx.NewIdRef()
-        kind = wx.ITEM_CHECK if info.is_checked is not None else wx.ITEM_NORMAL
-        menu.Append(wid, label, info.description or "", kind)
-        self._menu_ids[int(wid)] = cid
-
-    def _on_menu(self, evt: wx.CommandEvent) -> None:
-        cid = self._menu_ids.get(evt.GetId())
-        if cid is None:
-            evt.Skip()
-            return
-        post_alive(self.app.dispatcher, self, self.run_command, cid, None, "menu")
-
-    def _on_menu_open(self, evt: wx.MenuEvent) -> None:
-        menu = evt.GetMenu()
-        if menu is None:
-            return
-        ctx = self.command_context("menu")
-        for item in menu.GetMenuItems():
-            cid = self._menu_ids.get(item.GetId())
-            if cid is None:
-                continue
-            info = self.app.registry.get(cid)
-            if info is None:
-                continue
-            item.Enable(self.app.registry.is_available(info, ctx))
-            if item.IsCheckable():
-                item.Check(self.app.registry.is_checked(cid, ctx))
+        self.menus.build()
 
     # == views =================================================================================
     def pages(self) -> list[EditorPage]:
-        out = []
-        for i in range(self.notebook.GetPageCount()):
-            page = self.notebook.GetPage(i)
-            if isinstance(page, EditorPage):
-                out.append(page)
-        return out
+        """The editor tabs of every area of the shown workspace (main window first)."""
+        return [page for area in self.areas.all() for page in area.pages()]
 
     def views(self) -> list[EditorView]:
         return [p.view for p in self.pages()]
 
     def active_view(self) -> EditorView | None:
-        idx = self.notebook.GetSelection()
-        if idx < 0:
-            return None
-        page = self.notebook.GetPage(idx)
-        return page.view if isinstance(page, EditorPage) else None
+        """The selected editor of the active area (the one focused last)."""
+        return self.areas.active.active_view()
+
+    def active_notebook(self) -> EditorTabs:
+        """The tab area that commands and new tabs act on: the active area's."""
+        return self.areas.active.notebook
+
+    def area_of_view(self, view: EditorView) -> EditorArea | None:
+        """The area showing ``view`` (None: closed, or in a parked workspace)."""
+        return self.areas.of_view(view)
 
     def page_index(self, view: EditorView) -> int:
-        return self.notebook.GetPageIndex(view.page or view.GetParent())
+        """The index of ``view``'s tab in its own area's notebook; -1 when no shown area
+        has it (closed, or in a parked workspace)."""
+        area = self.areas.of_view(view)
+        return area.notebook.GetPageIndex(view.page or view.GetParent()) if area else -1
+
+    def select_view(self, view: EditorView) -> None:
+        """Make ``view`` the selected tab of its area (the keyboard focus stays)."""
+        area = self.areas.of_view(view)
+        if area is not None:
+            area.notebook.SetSelection(area.notebook.GetPageIndex(view.page or view.GetParent()))
 
     def find_view(self, path: Path) -> EditorView | None:
         for v in self.views():
@@ -540,9 +692,14 @@ class MainFrame(wx.Frame):
         return None
 
     def focus_view(self, view: EditorView) -> None:
-        idx = self.page_index(view)
-        if idx >= 0:
-            self.notebook.SetSelection(idx)
+        area = self.areas.of_view(view)
+        if area is not None:
+            self.select_view(view)
+            if area.floating and not area.host.IsActive():
+                # a floating window of ours: to the front (never the main window: opening a
+                # file, a breakpoint hit or a CLI open must not take the foreground)
+                area.host.Raise()
+            self.focus_area(area)  # now, not when the activation arrives
         view.SetFocus()
 
     def configure_view(self, view: EditorView) -> None:
@@ -559,17 +716,36 @@ class MainFrame(wx.Frame):
         *,
         select: bool = True,
         at: int | None = None,
+        notebook: EditorTabs | None = None,
     ) -> EditorView:
+        """A new editor tab in ``notebook``: by default the active area's, or with ``at``
+        (in place of a lazy placeholder) the main window's."""
         from untitled3000.core import startup_trace as trace
 
+        nb = notebook or (self.notebook if at is not None else self.active_notebook())
         with trace.span("view_create"):
-            page = EditorPage(self.notebook, buffer, frame=self)
+            page = EditorPage(nb, buffer, frame=self)
         view = page.view
         if loaded is not None:
             with trace.span("view_load_text"):
                 view.load(loaded)  # before configure: minimap depends on the size
         with trace.span("view_configure"):
             page.configure(self.app.settings, self.app.theme)
+        self.wire_view(view)
+        plugins = getattr(self.app, "plugins", None)
+        if plugins is not None:  # text_changed / caret_moved, only while a plugin listens
+            plugins.ui.view_added(view)
+        if at is not None:  # in place of a restored tab's placeholder (lazy_tabs.py)
+            nb.InsertPage(at, page, buffer.display_name, select=select)
+        else:
+            # the first tab is always selected (otherwise nothing would be active)
+            nb.AddPage(page, buffer.display_name, select=select or nb.GetPageCount() == 0)
+        self._update_tab(view)
+        return view
+
+    def wire_view(self, view: EditorView) -> None:
+        """Connect an editor's callbacks to this window (a new tab, or a tab moved here as
+        a new view: ``ui/editor/move.py``)."""
         view.on_dirty_changed = self._on_view_dirty
         view.on_caret_moved = self._on_caret_moved
         view.on_scrolled = self._on_view_scrolled
@@ -581,59 +757,27 @@ class MainFrame(wx.Frame):
         view.on_context_menu = self._on_editor_menu
         view.on_text_input = lambda v, text: self.app.plugins.ui.text_input(self, v, text)
         view.on_char_typed = self.lsp.char_typed  # completion triggers (server or plugins)
-        plugins = getattr(self.app, "plugins", None)
-        if plugins is not None:  # text_changed / caret_moved, only while a plugin listens
-            plugins.ui.view_added(view)
         view.UsePopUp(stc.STC_POPUP_NEVER)
-        if at is not None:  # in place of a restored tab's placeholder (lazy_tabs.py)
-            self.notebook.InsertPage(at, page, buffer.display_name, select=select)
-        else:
-            # the first tab is always selected (otherwise nothing would be active)
-            self.notebook.AddPage(
-                page, buffer.display_name, select=select or self.notebook.GetPageCount() == 0
-            )
-        self._update_tab(view)
-        return view
 
     def _on_editor_menu(self, view: EditorView, point: wx.Point | None) -> None:
         from untitled3000.ui import editor_menu
 
         editor_menu.show(self, view, point)
 
+    # == documents (ui/documents.py) ============================================
     def new_file(self, *, plugin_state: dict[str, dict[str, Any]] | None = None) -> EditorView:
-        """A new untitled tab; ``plugin_state``: plugins' state of it (``View.set_state``),
-        there before ``BufferOpened``."""
-        s = self.app.settings
-        fmt = TextFormat(
-            encoding=str(s.get("files.default_encoding", "utf-8")),
-            eol=str(s.get("files.default_eol", "\n")),
-        )
-        view = self._add_view(Buffer(fmt=fmt, plugin_state=dict(plugin_state or {})))
-        self.debug.attach(view)
-        self.app.bus.emit(BufferOpened(view.buffer.id, None))
-        view.SetFocus()
-        return view
+        """See :meth:`DocumentController.new_file`."""
+        return self.docs.new_file(plugin_state=plugin_state)
 
     def open_at(
         self, path: str | Path, start: Pos, end: Pos | None = None, *, focus: bool = True
     ) -> None:
-        """Open ``path`` and select ``start``..``end`` (UTF-8 line / byte column)."""
-
-        def arrived(view: EditorView) -> None:
-            a = view.offset_of(start)
-            b = view.offset_of(end) if end is not None else a
-            view.EnsureVisibleEnforcePolicy(view.LineFromPosition(a))
-            view.set_selections([(a, b)])
-            view.VerticalCentreCaret()
-            if focus:
-                view.SetFocus()
-
-        self.open_file(Path(path), focus=focus, select=True, then=arrived)
+        """See :meth:`DocumentController.open_at`."""
+        self.docs.open_at(path, start, end, focus=focus)
 
     def open_files(self, paths: list[Path], *, create_missing: bool = False) -> None:
-        """Open several files; ``create_missing``: see :meth:`open_file`."""
-        for p in paths:
-            self.open_file(p, create_missing=create_missing)
+        """See :meth:`DocumentController.open_files`."""
+        self.docs.open_files(paths, create_missing=create_missing)
 
     def open_file(
         self,
@@ -645,107 +789,14 @@ class MainFrame(wx.Frame):
         preview: bool = False,
         create_missing: bool = False,
     ) -> None:
-        """Open ``path`` in a tab (async read). ``then(view)`` runs after it is loaded (or at
-        once if already open). ``select`` (default = ``focus``) shows the tab without taking
-        keyboard focus; ``preview`` marks it as the transient Goto Anything preview tab.
-        ``create_missing`` (paths from the command line / another start / Finder): a file
-        that does not exist yet opens as an empty tab with that path, written on the first
-        save (its folder must exist, else the usual error)."""
-        path = normalize_path(path)
-        select = focus if select is None else select
-        existing = self.find_view(path)
-        if existing is not None:
-            if focus:
-                self.focus_view(existing)
-            elif select:
-                idx = self.page_index(existing)
-                if idx >= 0:
-                    self.notebook.SetSelection(idx)
-            if then is not None:
-                then(existing)
-            return
-        placeholder = self.lazy.find(path)
-        if placeholder is not None:  # a restored tab not built yet
-            self.lazy.open(placeholder, focus=focus, select=select, then=then)
-            return
-        key = path_key(path)
-        request = OpenRequest(focus=focus, select=select, preview=preview, then=then)
-        if not self._loading.add(key, request):
-            return  # being read: that read opens it for this request too (D-24)
-        self.set_status_message(f"Opening {path.name}…", timeout=0)
-        # a plugin's preview-only file (API 1.3.0): never read into the editor
-        previews = getattr(self.app, "previews", None)
-        only = previews.preview_only_for(path, self.project_root) if previews else None
-
-        def done(loaded: LoadedText | None) -> None:
-            merged = self._loading.pop(key) or merge([request])
-            if not self:
-                return
-            self.set_status_message("")
-            if merged.preview and path != self._preview_wanted:
-                return  # the highlight moved on (or the panel closed) during the read (W-13)
-            if loaded is None:  # a folder (checked off the GUI thread)
-                self.open_folder(path)
-                return
-            self._finish_open(
-                path,
-                loaded,
-                focus=merged.focus,
-                select=merged.select,
-                then=merged.then,
-                preview=merged.preview,
-                preview_only=only,
-            )
-
-        def failed(exc: BaseException) -> None:
-            merged = self._loading.pop(key)
-            if not self:
-                return
-            if isinstance(exc, FileTooLargeError) and merged is not None and not merged.preview:
-                # opened for real while the preview read was refused: read it in full
-                self.open_file(path, focus=merged.focus, select=merged.select, then=merged.then)
-                return
-            if merged is not None and merged.preview and path != self._preview_wanted:
-                return  # a preview nobody waits for any more
-            if isinstance(exc, FileTooLargeError):
-                mb = exc.size / (1024 * 1024)
-                self.set_status_message(
-                    f"{path.name} is too large to preview ({mb:.0f} MB) — Enter opens it"
-                )
-            elif isinstance(exc, BinaryFileError):
-                self.show_error(f"{path.name} looks like a binary file — not opened")
-            elif isinstance(exc, FileNotFoundError):
-                if create_missing and path.parent.is_dir() and self.find_view(path) is None:
-                    self._open_new_path(path, merged)
-                else:
-                    self.show_error(f"File not found: {path}")
-            else:
-                self.show_error(f"Cannot open {path}: {exc}")
-
-        # a preview reads only files up to the large-file threshold (W-13)
-        limit = None
-        if preview:
-            mb = float(self.app.settings.get("files.large_file_threshold_mb", 5))
-            limit = int(max(mb, 0.0) * 1024 * 1024)
-        self.read_file_async(path, done, failed, text=only is None, max_size=limit)
-
-    def _open_new_path(self, path: Path, request: MergedOpen | None) -> None:
-        """A tab for ``path``, which does not exist yet: empty, clean, not watched; the first
-        save creates the file (like Sublime). Nothing is written before that."""
-        s = self.app.settings
-        fmt = TextFormat(
-            encoding=str(s.get("files.default_encoding", "utf-8")),
-            eol=str(s.get("files.default_eol", "\n")),
-        )
-        loaded = LoadedText("", fmt, False, 0, 0, raw=b"")
-        request = request or merge([OpenRequest(focus=True, select=True, preview=False, then=None)])
-        self._finish_open(
+        """See :meth:`DocumentController.open_file`."""
+        self.docs.open_file(
             path,
-            loaded,
-            focus=request.focus,
-            select=request.select,
-            then=request.then,
-            missing=True,
+            focus=focus,
+            then=then,
+            select=select,
+            preview=preview,
+            create_missing=create_missing,
         )
 
     def read_file_async(
@@ -757,29 +808,8 @@ class MainFrame(wx.Frame):
         text: bool = True,
         max_size: int | None = None,
     ) -> None:
-        """Read ``path`` in the executor (encoding detection, EOL); ``on_done(None)`` when it
-        is a folder — the stat runs off the GUI thread too (slow on WSL / network shares).
-        ``text=False``: a stat only (a preview-only tab: empty text, any size, binary too).
-        ``max_size``: fail with :class:`FileTooLargeError` above it, without reading."""
-        settings = self.app.settings
-        reader: Callable[[], LoadedText] = functools.partial(
-            read_text_file,
-            path,
-            fallback_encoding=str(settings.get("files.fallback_encoding", "system")),
-            default_eol=str(settings.get("files.default_eol", "\n")),
-            max_size=max_size,
-            defer_text=True,  # _add_view -> EditorView.load takes loaded.raw
-        )
-        if not text:
-            reader = functools.partial(_stat_only, path)
-
-        def work() -> LoadedText | None:
-            return None if path.is_dir() else reader()
-
-        async def read() -> LoadedText | None:
-            return await asyncio.get_running_loop().run_in_executor(None, work)
-
-        run_async(self.app.runtime, self.app.dispatcher, read(), on_done=on_done, on_error=on_error)
+        """See :meth:`DocumentController.read_file_async`."""
+        self.docs.read_file_async(path, on_done, on_error, text=text, max_size=max_size)
 
     def _finish_open(
         self,
@@ -793,105 +823,86 @@ class MainFrame(wx.Frame):
         place: Callable[[Callable[[int, bool], EditorView]], EditorView] | None = None,
         preview_only: str | None = None,
         missing: bool = False,
+        into: EditorTabs | None = None,
     ) -> EditorView:
-        """A file was read: its tab, then watcher / LSP / git / debug / forge. ``missing``:
-        the file does not exist (yet): no disk state until the first save. ``place``
-        (lazy tabs) puts the page where a placeholder is: ``place(build)`` calls
-        ``build(index, select)``. ``preview_only``: the provider key of a preview-only tab
-        (its text was not read; read-only, no LSP / git / debug / forge)."""
-        from untitled3000.core import startup_trace as trace
-
-        settings = self.app.settings
-        syntax = detect_syntax(path, settings.get("files.associations") or {})
-        buffer = Buffer(path=path, syntax=syntax, preview_only=preview_only)
-        with trace.span("tab_add_view"):
-            if place is None:
-                view = self._add_view(buffer, loaded, select=select)
-            else:
-                view = place(lambda at, sel: self._add_view(buffer, loaded, select=sel, at=at))
-        if preview:
-            view.is_preview = True
-            self._preview_view = view
-            self._update_tab(view)
-        if loaded.mixed_eol:
-            self.set_status_message(
-                f"{path.name}: mixed line endings (new lines use {loaded.fmt.eol_name})"
-            )
-        if loaded.lossy:
-            self._tell_lossy(view)
-        if missing:  # no disk state: the watcher reports a Created event when the file appears
-            self.app.watcher.watch_file(path)
-            buffer.disk_mtime_ns = buffer.disk_size = None
-        else:
-            self.app.watcher.watch_file(path, mtime_ns=loaded.mtime_ns, size=loaded.size)
-            buffer.disk_mtime_ns, buffer.disk_size = loaded.mtime_ns, loaded.size
-            self._recheck_fresh_load(view, loaded)
-        if preview_only is not None:
-            view.SetReadOnly(True)
-            self.app.bus.emit(BufferOpened(view.buffer.id, str(path)))
-            return self._opened(view, then=then, focus=focus)
-        self.app.bus.emit(BufferOpened(view.buffer.id, str(path)))
-        if place is None:
-            with trace.span("tab_lsp_attach"):
-                self.lsp.attach(view)
-        else:  # a restored tab: editable first, the language servers a turn later
-            self.app.dispatcher.post(lambda: self._attach_lsp_later(view))
-        with trace.span("tab_git_attach"):
-            self.git.attach(view)
-        with trace.span("tab_debug_forge_attach"):
-            self.debug.attach(view)
-            self.forge.update_view(view)
-        return self._opened(view, then=then, focus=focus)
-
-    def _opened(
-        self, view: EditorView, *, then: Callable[[EditorView], None] | None, focus: bool
-    ) -> EditorView:
-        from untitled3000.core import startup_trace as trace
-
-        if then is not None:
-            try:
-                then(view)
-            except Exception:
-                log.exception("open_file callback failed")
-        if focus:
-            view.SetFocus()
-        self._update_status()
-        trace.mark("first_tab_loaded")
-        if view is self.active_view():
-            trace.mark("active_tab_editable")
-        return view
+        return self.docs._finish_open(
+            path,
+            loaded,
+            focus=focus,
+            select=select,
+            then=then,
+            preview=preview,
+            place=place,
+            preview_only=preview_only,
+            missing=missing,
+            into=into,
+        )
 
     def reopen_as_text(self, view: EditorView) -> None:
-        """A preview-only tab → the file in the editor, in the same place (Plugin API
-        1.3.0; ``file.reopen_as_text``)."""
-        path = view.buffer.path
-        page = view.page
-        if path is None or view.buffer.preview_only is None or page is None:
-            return
+        """See :meth:`DocumentController.reopen_as_text`."""
+        self.docs.reopen_as_text(view)
 
-        def done(loaded: LoadedText | None) -> None:
-            if not self or loaded is None or not page:
-                return
-            idx = self.notebook.GetPageIndex(page)
-            if idx < 0:
-                return  # closed meanwhile
+    def save_view(
+        self,
+        view: EditorView,
+        *,
+        save_as: bool = False,
+        sync: bool = False,
+        reason: SaveReason = "manual",
+    ) -> bool:
+        """See :meth:`DocumentController.save_view`."""
+        return self.docs.save_view(view, save_as=save_as, sync=sync, reason=reason)
 
-            def place(build: Callable[[int, bool], EditorView]) -> EditorView:
-                new = build(idx, self.notebook.GetSelection() == idx)
-                self.close_view(view)
-                if self.closed_paths and self.closed_paths[-1] == path:
-                    self.closed_paths.pop()  # replaced, not closed
-                return new
+    def save_all(self) -> None:
+        self.docs.save_all()
 
-            self._finish_open(path, loaded, focus=True, select=True, place=place)
+    def close_view(self, view: EditorView) -> bool:
+        return self.docs.close_view(view)
 
-        def failed(exc: BaseException) -> None:
-            if isinstance(exc, BinaryFileError):
-                self.show_error(f"{path.name} looks like a binary file — not opened as text")
-            else:
-                self.show_error(f"Cannot open {path}: {exc}")
+    def _teardown_view(self, view: EditorView) -> None:
+        self.docs._teardown_view(view)
 
-        self.read_file_async(path, done, failed)
+    def close_all(self) -> bool:
+        return self.docs.close_all()
+
+    def reopen_closed(self) -> None:
+        self.docs.reopen_closed()
+
+    def _confirm_discard(self, views: list[EditorView], *, verb: str = "Save changes to") -> bool:
+        return self.docs._confirm_discard(views, verb=verb)
+
+    def _keep_unsaved_for_close(self, evt: wx.CloseEvent) -> bool:
+        return self.docs._keep_unsaved_for_close(evt)
+
+    def reload_view(
+        self,
+        view: EditorView,
+        *,
+        encoding: str | None = None,
+        confirm: bool = True,
+        silent: bool = False,
+    ) -> None:
+        """See :meth:`DocumentController.reload_view`."""
+        self.docs.reload_view(view, encoding=encoding, confirm=confirm, silent=silent)
+
+    def _page_of(self, view: EditorView) -> EditorPage:
+        return self.docs._page_of(view)
+
+    def handle_disk_event(self, ev: WatchEvent) -> None:
+        """See :meth:`DocumentController.handle_disk_event`."""
+        self.docs.handle_disk_event(ev)
+
+    def _recheck_fresh_load(self, view: EditorView, loaded: LoadedText) -> None:
+        self.docs._recheck_fresh_load(view, loaded)
+
+    # read-only views of the document state (tests, diagnostics)
+    @property
+    def _loading(self) -> PendingOpens:
+        return self.docs.loading
+
+    @property
+    def _save_runs(self) -> dict[int, SaveRun]:
+        return self.docs.save_runs
 
     # -- find in files ------------------------------------------------------------------------
     def run_find_in_files(self, q: Any, where: str) -> None:
@@ -978,6 +989,7 @@ class MainFrame(wx.Frame):
             self.palette = QuickPanel(self, self.app.theme, self.app.dispatcher)
         else:
             self.palette.apply_theme(self.app.theme)
+        self.palette.anchor = self.dialog_parent()  # over the window the user works in
         return self.palette
 
     # -- folders / sidebar -------------------------------------------------------------------
@@ -1017,19 +1029,36 @@ class MainFrame(wx.Frame):
         self.app.prune_indexes()  # unless the project stays parked or open elsewhere
 
     def close_all_silently(self) -> None:
-        """Close every tab without prompting (the caller saved them in the session)."""
+        """Close every tab without prompting (the caller saved them in the session), and the
+        floating windows with theirs."""
         self.minimap.attach(None, self.app.theme)
+        floating = self.areas.floating()
         self._bulk = True  # suppress per-page change handling while tearing down
         self.notebook.Freeze()
         try:
-            for view in self.views():
-                self._teardown_view(view)
-                view.SetSavePoint()
-            self.notebook.DeleteAllPages()
+            for area in (self.areas.main, *floating):
+                for view in [p.view for p in area.pages()]:
+                    self._teardown_view(view)
+                    view.SetSavePoint()
+                area.notebook.DeleteAllPages()
         finally:
             self.notebook.Thaw()
             self._bulk = False
+        for area in floating:
+            self._close_floating_area(area)
         self._update_status()
+
+    def _close_floating_area(self, area: EditorArea) -> None:
+        """Close a floating window whose tabs are gone already (torn down by the caller)."""
+        if not area.host:
+            return
+        # the floating window frame (F4, ui/floating_window.py)
+        close = getattr(self, "close_floating_window", None)
+        if close is not None:
+            close(area.host, move_tabs_to_main=False)
+        else:
+            self.remove_area(area)
+            area.host.Destroy()
 
     # -- warm workspaces (fast project switching) --------------------------------------------
     def park_workspace(self) -> Any:
@@ -1041,7 +1070,14 @@ class MainFrame(wx.Frame):
         self.debug.hide_popups()
         self.layout_keeper.save_now()  # leaving the no-project window: keep its layout
         layout = self.panes.save()
-        pages = self.pages()
+        # the floating windows go with the project: hidden, out of the window's areas (their
+        # handlers stay bound), shown again by resume_workspace
+        floating = self.areas.floating()
+        active = self.areas.active
+        pages = [*self.areas.main.pages(), *(p for a in floating for p in a.pages())]
+        for area in floating:
+            self.areas.remove(area)
+            area.host.Hide()
         # swap in a fresh, empty notebook; the parked one keeps its pages, groups and splits
         self._bulk = True
         try:
@@ -1053,7 +1089,10 @@ class MainFrame(wx.Frame):
             self.files_pane.release_content()
             sidebar.Hide()
             self.sidebar = None
-        ws = WarmWorkspace(self.project_root, pages, 0, sidebar, layout, parked_nb)
+        ws = WarmWorkspace(
+            self.project_root, pages, 0, sidebar, layout, parked_nb, floating=floating
+        )
+        ws.active_area = active if active in floating else None
         self.project_root = None
         return ws
 
@@ -1084,6 +1123,11 @@ class MainFrame(wx.Frame):
             empty.Destroy()
         else:  # pragma: no cover - callers park before resuming
             self.workspace.adopt_orphan_notebook(empty)
+        floating, ws.floating = [a for a in ws.floating if a.alive], []
+        for area in floating:  # its floating windows come back (the main one keeps the focus)
+            self.areas.add(area)
+            area.host.ShowWithoutActivating()
+        self._seed_status_bars(floating)
         if ws.stale_keys:  # settings / theme changed while it was parked
             self._catch_up(ws)
         for page in self.pages():  # tab titles may have changed (reload, conflict) while parked
@@ -1091,6 +1135,11 @@ class MainFrame(wx.Frame):
         if ws.layout != self.panes.save():
             self.panes.load(ws.layout)
         self.layout_keeper.baseline()
+        back, ws.active_area = ws.active_area, None
+        if back is not None and back in floating:  # it was parked from a floating window
+            from untitled3000.ui.workspace import activate_area
+
+            activate_area(self, back)
         self.lazy.page_changed()  # parked while its active tab was still a placeholder
         view = self.active_view()
         self._update_title(view)
@@ -1117,13 +1166,35 @@ class MainFrame(wx.Frame):
             if keys & {"files.tree_ignored", "files.show_hidden"}:
                 ws.sidebar.refresh_all()
 
+    def _seed_status_bars(self, areas: list[EditorArea]) -> None:
+        """Floating windows shown again missed the LSP / git / review fields meanwhile (they
+        are written on change only): the main window's bar has them."""
+        main = self.status_ctl
+        for area in areas:
+            bar = area.status
+            if bar is main:
+                continue
+            bar.set_lsp(main.bar.GetStatusText(SB_LSP))
+            bar.git_text = main.git_text
+            bar.set_review(main.review_text)
+
     def discard_workspace(self, ws: Any) -> None:
-        """Free a parked workspace that fell out of the warm set (its session is on disk)."""
+        """Free a parked workspace that fell out of the warm set (its session is on disk),
+        its floating windows too."""
         self.opener.unwatch_config(ws.root)
-        for page in ws.pages:
-            self._teardown_view(page.view)  # its project's servers stop with the last document
-            page.view.SetSavePoint()
+        # the tabs there are now: the parked notebook's and those of its floating windows
+        # still alive (not the page list taken when parking)
+        floating = [a for a in ws.floating if a.alive]
+        for nb in (ws.notebook, *(a.notebook for a in floating)):
+            for page in [nb.GetPage(i) for i in range(nb.GetPageCount())]:
+                if isinstance(page, EditorPage):
+                    self._teardown_view(page.view)  # its servers stop with the last document
+                    page.view.SetSavePoint()
         ws.notebook.Destroy()  # destroys its pages
+        for area in floating:
+            area.notebook.DeleteAllPages()
+            self._close_floating_area(area)
+        ws.floating, ws.active_area = [], None
         if ws.sidebar is not None:
             ws.sidebar.Destroy()
         self.app.prune_indexes()  # its file index and tree watch, unless another window has it
@@ -1133,8 +1204,15 @@ class MainFrame(wx.Frame):
         return self.views() + self.workspace.warm_views()
 
     def workspace_notebooks(self) -> list[EditorTabs]:
+        """The tabs of the parked (warm) workspaces, their floating windows' included."""
         manager = getattr(self, "workspace", None)  # not yet created during __init__
-        return [ws.notebook for ws in manager.warm.values()] if manager else []
+        return [nb for ws in manager.warm.values() for nb in ws.notebooks()] if manager else []
+
+    def floating_hosts(self) -> list[wx.Frame]:
+        """The floating windows of the shown and the parked workspaces."""
+        manager = getattr(self, "workspace", None)
+        parked = [a for ws in manager.warm.values() for a in ws.floating] if manager else []
+        return [a.host for a in (*self.areas.floating(), *parked) if a.alive]
 
     def add_restored_view(
         self,
@@ -1145,17 +1223,19 @@ class MainFrame(wx.Frame):
         *,
         place: Callable[[Callable[[int, bool], EditorView]], EditorView] | None = None,
         buffer: Buffer | None = None,
+        into: EditorTabs | None = None,
     ) -> EditorView:
         """Recreate a tab that had unsaved text when the session was saved (hot exit), with
         its undo/redo history when one was saved (``session.undo_history_mb``). ``place`` /
-        ``buffer``: realising a hot-exit placeholder (lazy_tabs.py)."""
+        ``buffer`` / ``into``: realising a hot-exit placeholder in the tabs ``into`` (default:
+        the main window's; lazy_tabs.py)."""
         from untitled3000.ui.workspace import apply_view_state, restored_buffer
 
         buf = buffer if buffer is not None else restored_buffer(state, fmt)
         if place is None:
             view = self._add_view(buf)
         else:
-            view = place(lambda at, sel: self._add_view(buf, select=sel, at=at))
+            view = place(lambda at, sel: self._add_view(buf, select=sel, at=at, notebook=into))
         view.SetEOLMode(
             {"\r\n": stc.STC_EOL_CRLF, "\r": stc.STC_EOL_CR}.get(fmt.eol, stc.STC_EOL_LF)
         )
@@ -1202,66 +1282,43 @@ class MainFrame(wx.Frame):
 
             reconfigured(view)  # plugins' margin markers / regions / notes (API 1.3.0)
 
+    def status_bars(self) -> list[StatusBarController]:
+        """The status bars of this window and of its floating windows (each once)."""
+        out: list[StatusBarController] = []
+        for area in self.areas.all():
+            if all(area.status is not s for s in out):
+                out.append(area.status)
+        return out
+
     def set_lsp_status(self, text: str) -> None:
-        if self.status.GetStatusText(SB_LSP) != text:
-            self.status.SetStatusText(text, SB_LSP)
+        for bar in self.status_bars():
+            bar.set_lsp(text)
 
     def set_git_status(self, text: str) -> None:
-        """Branch field of the status bar (click → switch branch)."""
-        self._git_text = text
-        self._show_git_field()
+        """Branch field of the status bars (click → switch branch)."""
+        for bar in self.status_bars():
+            bar.set_git(text)
 
     def set_review_status(self, text: str) -> None:
-        """The current branch's pull / merge request, after the branch in the git field
-        (click → menu: switch branch / show it in the Code Review pane / browser)."""
-        self._review_text = text
-        self._show_git_field()
-
-    def _show_git_field(self) -> None:
-        git, review = self._git_text, self._review_text
-        text = REVIEW_SEPARATOR.join(t for t in (git, review) if t)
-        if self.status.GetStatusText(SB_GIT) == text:
-            return
-        self._apply_status_widths(text)
-        self.status.SetStatusText(text, SB_GIT)
+        """The current branch's pull / merge request, after the branch in the git field."""
+        for bar in self.status_bars():
+            bar.set_review(text)
 
     def _apply_status_widths(self, git_text: str | None = None) -> None:
-        widths: list[int] = list(STATUS_FIELDS)
-        text = git_text if git_text is not None else self.status.GetStatusText(SB_GIT)
-        if self._review_text and text:
-            need = self.status.GetTextExtent(text)[0] + 24
-            widths[SB_GIT] = max(STATUS_FIELDS[SB_GIT], min(need, 520))
-        widths += self.ext.status.widths()  # the subsystems' fields
-        self._status_widths = widths  # as asked for; the bar may get them narrower
-        self._fit_status_widths()
+        self.status_ctl.apply_widths(git_text)
 
-    def _fit_status_widths(self, *, follow_up: bool = True) -> None:
-        """Give the requested widths to the bar so that the message field (status messages,
-        errors, the chord prompt) keeps room in a narrow window; the bar's own spacing
-        (field gaps, borders, size grip) is measured from the message field's drawn width
-        (core/status_layout). Where the native bar lays the fields out only after it has
-        processed the change, one more fit runs once events have been handled."""
-        bar = self.status
-        before = self._status_fitted
-        self._status_fitted = fit_bar(
-            self._status_widths,
-            bar.GetClientSize().width,
-            lambda: bar.GetFieldRect(0).width,
-            bar.SetStatusWidths,
-            self._status_fitted,
-        )
-        if follow_up and self._status_fitted != before and not self._status_refit_pending:
-            self._status_refit_pending = True
-            post_alive(self.app.dispatcher, self, self._refit_status_widths)
+    # read-only views of the status bar's state (tests, diagnostics)
+    @property
+    def _status_widths(self) -> list[int]:
+        return self.status_ctl.widths
 
-    def _refit_status_widths(self) -> None:
-        self._status_refit_pending = False
-        if self:  # the window may be gone
-            self._fit_status_widths(follow_up=False)  # one follow-up, never a chain
+    @property
+    def _status_fitted(self) -> list[int]:
+        return self.status_ctl.fitted
 
-    def _on_status_size(self, evt: wx.SizeEvent) -> None:
-        evt.Skip()
-        self._fit_status_widths()  # the requested widths are cached: only re-fit
+    @property
+    def _status_action(self) -> tuple[str, Callable[[], object]] | None:
+        return self.status_ctl.action
 
     def _attach_lsp_later(self, view: EditorView) -> None:
         from untitled3000.core import startup_trace as trace
@@ -1326,23 +1383,27 @@ class MainFrame(wx.Frame):
         self.open_file(path, then=arrived)
 
     def _docs_active(self) -> bool:
-        idx = self.notebook.GetSelection()
-        page = self.notebook.GetPage(idx) if idx >= 0 else None
-        return type(page).__name__ == "DocsPage"
+        return type(self.areas.active.active_page()).__name__ == "DocsPage"
 
     def open_docs(self, path: Path, *, text: str | None = None) -> None:
         """Help: the documentation viewer tab (rendered only, Back / Forward), reused.
         ``text``: Markdown shown in place of the file's content (What's new)."""
         from untitled3000.ui.docs_viewer import DocsPage
 
-        for i in range(self.notebook.GetPageCount()):
-            page = self.notebook.GetPage(i)
-            if isinstance(page, DocsPage):
-                self.notebook.SetSelection(i)
-                page.navigate(path, text=text)
-                return
-        page = DocsPage(self.notebook, self)
-        self.notebook.AddPage(page, "Documentation", select=True)
+        for area in self.areas.all():
+            nb = area.notebook
+            for i in range(nb.GetPageCount()):
+                page = nb.GetPage(i)
+                if isinstance(page, DocsPage):
+                    nb.SetSelection(i)
+                    if area.floating and not area.host.IsActive():
+                        area.host.Raise()  # in a floating window: to the front
+                    self.focus_area(area)
+                    page.navigate(path, text=text)
+                    return
+        nb = self.active_notebook()
+        page = DocsPage(nb, self)
+        nb.AddPage(page, "Documentation", select=True)
         page.navigate(path, text=text)
 
     def _on_view_scrolled(self, view: EditorView) -> None:
@@ -1353,485 +1414,13 @@ class MainFrame(wx.Frame):
             self.minimap.sync()
 
     # -- saving -------------------------------------------------------------------------------
-    def save_view(
-        self,
-        view: EditorView,
-        *,
-        save_as: bool = False,
-        sync: bool = False,
-        reason: SaveReason = "manual",
-    ) -> bool:
-        """Save a view. Async by default; ``sync`` writes on the GUI thread (used when closing).
-
-        Plugins' save participants (``ctx.on_will_save``) run first when any apply to the
-        file (``reason`` is what they are told: ``"manual"`` / ``"auto"`` / ``"close"``):
-        an async save writes when they are done; a ``sync`` save waits for them at most the
-        close budget (``plugins.save_close_budget_ms``), the window painting but taking no
-        input. Without participants nothing changes and nothing waits.
-
-        Returns False if the user cancelled the Save As dialog or a sync save failed.
-        """
-        if view.buffer.preview_only is not None:  # never written: the editor is empty
-            self.set_status_message(f"{view.buffer.display_name} is a preview — nothing to save")
-            return not save_as
-        bid = view.buffer.id
-        pending = self._save_runs.get(bid)
-        if pending is not None:  # a save of this view is waiting for its participants
-            if not sync:
-                self.set_status_message(f"Still saving {view.buffer.display_name}…")
-                return True
-            pending.cancel()  # this save (closing …) takes over
-            self._save_runs.pop(bid, None)
-        path = view.buffer.path
-        if save_as or path is None:
-            chosen = self._ask_save_path(view)
-            if chosen is None:
-                return False
-            path = chosen
-        target = normalize_path(path)
-        if view.buffer.lossy and not self._confirm_lossy_save(view):
-            return False
-        replaces = None
-        if target != view.buffer.path:  # Save As onto a file open in another tab (D-22)
-            replaces = self._tab_of_path(target, besides=view)
-            if replaces is not None and not self._confirm_replace_tab(replaces, target):
-                return False
-        if view.buffer.conflict and target == view.buffer.path:
-            answer = wx.MessageBox(
-                f"{target.name} was changed on disk after you started editing.\n\n"
-                "Overwrite the file on disk with your version?",
-                "Untitled 3000",
-                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
-                self,
-            )
-            if answer != wx.YES:
-                return False
-        self._apply_save_edits(view)
-        counter = view.change_counter
-        notes: list[str] = []
-
-        def participants_done(text: str) -> None:
-            if self._save_runs.get(bid) is run:
-                del self._save_runs[bid]
-            if not view:
-                return
-            skipped = run.skipped if run is not None else []
-            notes.append(self._apply_participants(view, before, counter, text, skipped))
-            if not sync:
-                self._write_view(view, target, note=notes[0], replaces=replaces)
-
-        syntax = view.buffer.syntax
-        if syntax == "plain" and target != view.buffer.path:  # first save as .py …
-            syntax = detect_syntax(target, self.app.settings.get("files.associations") or {})
-        run = self.app.plugins.will_save(
-            view,
-            path=target,
-            reason=reason,
-            project_root=self.project_root,
-            on_done=participants_done,
-            closing=sync,
-            syntax=syntax,
-        )
-        if run is None:  # no participant applies: the plain save, no extra work
-            return self._write_view(view, target, sync=sync, replaces=replaces)
-        before = view.get_text()  # the snapshot the participants work on
-        if sync:
-            self._run_participants_blocking(run, before)
-            if not view:
-                return False
-            note = notes[0] if notes else ""
-            return self._write_view(view, target, sync=True, note=note, replaces=replaces)
-        self._save_runs[bid] = run
-        run.start(before)
-        if not run.done:
-            self.set_status_message(f"Saving {target.name}…", timeout=0)
-        return True
-
-    def _run_participants_blocking(self, run: SaveRun, text: str) -> None:
-        """Run ``run`` to the end, at most its budget (and the close deadline): events are
-        processed meanwhile (painting, the participants' results) but user input is not."""
-        now = time.monotonic()
-        if self._close_deadline is not None:
-            run.budget_s = min(run.budget_s, max(0.0, self._close_deadline - now))
-        deadline = now + run.budget_s + 0.2  # the run's own timers normally end it first
-        run.start(text)
-        if run.done:
-            return
-        self.set_status_message("Running save participants…", timeout=0)
-        disabler = wx.WindowDisabler()
-        busy = wx.BusyCursor()
-        try:
-            while not run.done:
-                if time.monotonic() >= deadline:
-                    run.finish_now("timed out (saving had to finish)")
-                    break
-                run.check_timeout()  # wx timers need a running event loop
-                self.app.dispatcher.run_pending()  # the participants' results
-                if not run.done:
-                    wx.YieldIfNeeded()  # painting (inside the main loop)
-                    time.sleep(0.005)
-        finally:
-            del busy
-            del disabler
-
-    def _apply_participants(
-        self, view: EditorView, before: str, counter: int, text: str, skipped: list[Skipped]
-    ) -> str:
-        """Put the participants' final ``text`` into the buffer (a minimal edit, one undo
-        step) unless the user changed it meanwhile; returns a note for the status bar."""
-        parts = [f"{s.plugin} skipped: {s.why}" for s in skipped]
-        if view.change_counter != counter:
-            if text != before:
-                parts.insert(0, "the text changed while the save participants ran, saved as is")
-        else:
-            from untitled3000.core.minimal_edit import match_line_endings
-
-            view.replace_all_text(match_line_endings(before, text))
-        return "; ".join(parts)
-
-    def _tell_lossy(self, view: EditorView) -> None:
-        """The status bar note of a file loaded with replaced bytes (click: Reopen with
-        Encoding…)."""
-        b = view.buffer
-        hint = ""
-        if b.suggested_encodings:
-            hint = f" ({encoding_title(b.suggested_encodings[0])} reads it without errors)"
-        self.set_status_action(
-            f"⚠ {b.display_name}: bytes not valid {b.fmt.encoding_label} show as \ufffd; "
-            f"click to reopen with another encoding{hint}",
-            lambda: self._reopen_with_encoding(view),
-            timeout=30,
-        )
-
-    def _reopen_with_encoding(self, view: EditorView) -> None:
-        if view and self.page_index(view) >= 0:
-            self.focus_view(view)
-            self.run_command("file.reopen_with_encoding")
-
-    def _confirm_lossy_save(self, view: EditorView) -> bool:
-        """Saving would write U+FFFD for bytes the load could not decode: ask (D-3)."""
-        from untitled3000.ui import dialogs
-
-        b = view.buffer
-        hint = encoding_title(b.suggested_encodings[0]) if b.suggested_encodings else ""
-        answer = dialogs.ask_save_lossy(self, b.display_name, b.fmt.encoding_label, hint)
-        if answer == "reopen":
-            self._reopen_with_encoding(view)
-        return answer == "save"
-
-    def _tab_of_path(
-        self, path: Path, *, besides: EditorView
-    ) -> EditorView | TabPlaceholder | None:
-        """Another tab of ``path`` in this window: a view, or a restored tab not built yet
-        (one holding unsaved hot-exit text is built first, so it can be asked about)."""
-        ph = self.lazy.find(path)
-        if ph is not None:
-            page = self.lazy.realize_if_dirty(ph)
-            if isinstance(page, TabPlaceholder):
-                return page
-        other = self.find_view(path)
-        return other if other is not None and other is not besides else None
-
-    def _confirm_replace_tab(self, other: EditorView | TabPlaceholder, target: Path) -> bool:
-        from untitled3000.ui import dialogs
-
-        dirty = isinstance(other, EditorView) and other.dirty
-        loss = ", discarding its unsaved changes" if dirty else ""
-        return dialogs.confirm(
-            self,
-            f"{target.name} is already open in another tab.\n\n"
-            f"Saving here replaces the file and closes that tab{loss}.\n\n{target}",
-            action="Replace",
-        )
-
-    def _close_replaced(self, other: EditorView | TabPlaceholder) -> None:
-        """Close the other tab of a file that a Save As has just replaced (no questions:
-        the user agreed to replace it)."""
-        if isinstance(other, TabPlaceholder):
-            if other:
-                self.lazy.close(other)
-            return
-        if other and self.page_index(other) >= 0:
-            other.SetSavePoint()  # its edits were given up when the user chose Replace
-            self.close_view(other)
-
-    def _write_view(
-        self,
-        view: EditorView,
-        target: Path,
-        *,
-        sync: bool = False,
-        note: str = "",
-        replaces: EditorView | TabPlaceholder | None = None,
-    ) -> bool:
-        """Write the view's current text to ``target`` (the second half of :meth:`save_view`).
-
-        One write per buffer at a time: a save while one is in flight is queued and written
-        (with the text of that moment) when it ends, so writes land in order and a slower
-        older write never replaces newer text on disk. A ``sync`` save waits for it first.
-        ``replaces``: another tab of ``target`` (Save As onto it), closed once written."""
-        bid = view.buffer.id
-        busy = self._writes.get(bid)
-        if busy is not None:
-            if not sync:
-                busy.queued = (target, note)
-                self.set_status_message(f"Saving {target.name}…", timeout=0)
-                return True
-            if busy.future is not None:  # closing: the GUI waits for this save anyway
-                with contextlib.suppress(Exception):
-                    busy.future.result(timeout=WRITE_WAIT_S)
-            busy.stale, busy.queued = True, None
-            del self._writes[bid]
-        fmt = view.buffer.fmt
-        # UTF-8 goes out as Scintilla holds it: no str and no second encode (W-31)
-        payload: str | bytes = (
-            with_bom(view.GetTextRaw(), fmt) if fmt.encoding == "utf-8" else view.get_text()
-        )
-        snapshot = view.change_counter
-        atomic = bool(self.app.settings.get("files.atomic_save", True))
-        watcher = self.app.watcher
-        old_path = view.buffer.path
-        watcher.begin_write(target)  # our own write must not look like an external change
-        slot = _WriteSlot()
-
-        def end_slot() -> tuple[Path, str] | None:
-            """This write is over: free the buffer's slot; the save queued meanwhile."""
-            if self._writes.get(bid) is slot:
-                del self._writes[bid]
-            return slot.queued
-
-        def finished(st: Any) -> None:
-            queued = end_slot()
-            if slot.stale:  # a sync save wrote after this one: its state is the newer one
-                watcher.cancel_write(target)
-                return
-            watcher.expect_write(target, st.st_mtime_ns, st.st_size)
-            if not view:
-                return
-            if replaces is not None:  # before the watch / language server move to target
-                self._close_replaced(replaces)
-            old_syntax = view.buffer.syntax
-            view.buffer.mark_saved(target, st.st_mtime_ns, st.st_size)
-            view.buffer.conflict = False
-            view.buffer.deleted_on_disk = False
-            self._page_of(view).hide_conflict()
-            if old_path != target:  # Save As / first save: move the watch
-                if old_path is not None:
-                    watcher.unwatch_file(old_path)
-                watcher.watch_file(target, mtime_ns=st.st_mtime_ns, size=st.st_size)
-            if view.change_counter == snapshot:
-                view.SetSavePoint()
-            if old_syntax == "plain":  # e.g. untitled buffer saved as .py → pick up Python
-                assoc = self.app.settings.get("files.associations") or {}
-                new_syntax = detect_syntax(target, assoc)
-                if new_syntax != old_syntax:
-                    view.buffer.syntax = new_syntax
-                    self.configure_view(view)
-            self._update_tab(view)
-            self._update_status()
-            if note:
-                self.set_status_message(
-                    f"⚠ Saved {target.name} — {note} (Plugins: Show Log)", timeout=10
-                )
-            else:
-                self.set_status_message(f"Saved {target.name}")
-            self.app.bus.emit(BufferSaved(view.buffer.id, str(target)))
-            self.lsp.saved(view)
-            self.git.saved(view)
-            diffview.file_saved(self, target)
-            self.debug.saved(view, old_path)
-            self.app.on_file_saved(target)
-            if queued is not None:  # saved again while this write ran: the newest text
-                self._write_view(view, queued[0], note=queued[1])
-
-        def failed(exc: BaseException) -> None:
-            queued = end_slot()
-            watcher.cancel_write(target)
-            if slot.stale:
-                return
-            if isinstance(exc, UnicodeEncodeError):
-                self.show_error(
-                    f"Cannot save {target.name} as {fmt.encoding_label}: "
-                    f"{exc.reason} (position {exc.start}). Change the encoding first."
-                )
-            else:
-                self.show_error(f"Cannot save {target}: {exc}")
-            if queued is not None and view:
-                self._write_view(view, queued[0], note=queued[1])
-
-        if sync:
-            try:
-                st = _write_payload(target, payload, fmt, atomic=atomic)
-            except (OSError, UnicodeEncodeError) as e:
-                failed(e)
-                return False
-            finished(st)
-            return True
-
-        async def write() -> Any:
-            return await asyncio.get_running_loop().run_in_executor(
-                None, functools.partial(_write_payload, target, payload, fmt, atomic=atomic)
-            )
-
-        self._writes[bid] = slot
-        slot.future = run_async(
-            self.app.runtime, self.app.dispatcher, write(), on_done=finished, on_error=failed
-        )
-        return True
-
-    def _apply_save_edits(self, view: EditorView) -> None:
-        """editor.trim_trailing_whitespace_on_save / ensure_newline_at_eof_on_save (undoable)."""
-        trim = bool(view.setting("editor.trim_trailing_whitespace_on_save", False))
-        final_nl = bool(view.setting("editor.ensure_newline_at_eof_on_save", False))
-        if not trim and not final_nl:
-            return
-        with view.undo_group():
-            if trim:
-                for start, end in reversed(textops.trailing_whitespace_ranges(view.GetTextRaw())):
-                    view.DeleteRange(start, end - start)
-            if final_nl and view.GetLength() > 0:
-                last = view.GetCharAt(view.GetLength() - 1) & 0xFF
-                if last not in (0x0A, 0x0D):
-                    view.AppendText(view.buffer.fmt.eol)
-
-    def _ask_save_path(self, view: EditorView) -> Path | None:
-        from untitled3000.ui import dialogs
-
-        default_dir = str(view.buffer.path.parent) if view.buffer.path else ""
-        return dialogs.ask_save_path(self, view.buffer.display_name, default_dir)
-
-    def save_all(self) -> None:
-        self.lazy.realize_dirty()  # hot-exit buffers not shown yet hold unsaved text too
-        for v in self.views():
-            needs_save = v.dirty or (v.buffer.is_untitled and v.GetLength() > 0)
-            if needs_save and not self.save_view(v):
-                break  # Save As cancelled
 
     # -- closing ------------------------------------------------------------------------------
-    def close_view(self, view: EditorView) -> bool:
-        if view.dirty and not self._confirm_discard([view]):
-            return False
-        idx = self.page_index(view)
-        if view.buffer.path is not None:
-            self.closed_paths.append(view.buffer.path)
-            del self.closed_paths[:-50]
-        self._teardown_view(view)
-        if idx >= 0:
-            self.notebook.DeletePage(idx)
-        self._update_status()
-        return True
-
-    def _teardown_view(self, view: EditorView) -> None:
-        """What every tab goes through before its page is destroyed — closed by the user,
-        dropped by a project switch (``close_all_silently``) or freed with a parked
-        workspace (``discard_workspace``): plugins see ``BufferClosed`` each time."""
-        if view.buffer.path is not None:
-            self.app.watcher.unwatch_file(view.buffer.path)
-        self.app.bus.emit(BufferClosed(view.buffer.id, str(view.buffer.path or "")))
-        self.symbols.forget(view)
-        self.lsp.detach(view)
-        self.git.detach(view)
-        self.debug.detach(view)
-
-    def close_all(self) -> bool:
-        self.lazy.realize_dirty()
-        dirty = [v for v in self.views() if v.dirty]
-        if dirty and not self._confirm_discard(dirty):
-            return False
-        for v in self.views():
-            v.SetSavePoint()  # already confirmed
-            self.close_view(v)
-        for ph in self.lazy.placeholders():
-            self.lazy.close(ph)
-        return True
-
-    def reopen_closed(self) -> None:
-        while self.closed_paths:
-            p = self.closed_paths.pop()
-            if p.exists():
-                self.open_file(p)
-                return
-
-    def _confirm_discard(self, views: list[EditorView], *, verb: str = "Save changes to") -> bool:
-        """Ask Save / Don't save / Cancel once for all ``views``. True = proceed (all saved,
-        or the user chose not to save); a cancelled Save As stops at that file."""
-        return self._resolve_unsaved(views, verb=verb) != "cancel"
-
-    def _resolve_unsaved(
-        self, views: list[EditorView], *, verb: str = "Save changes to"
-    ) -> Literal["saved", "discarded", "cancel"]:
-        """:meth:`_confirm_discard`, telling apart what the user chose."""
-        from untitled3000.ui import dialogs
-
-        answer = dialogs.ask_save_changes(self, [v.buffer.display_name for v in views], verb=verb)
-        if answer == "cancel":
-            return "cancel"
-        if answer == "save":
-            # one deadline for the save participants of all these files
-            budget = self.app.plugins.save_limits().close_budget_s
-            self._close_deadline = time.monotonic() + budget
-            try:
-                ok = all(self.save_view(v, sync=True, reason="close") for v in views)
-            finally:
-                self._close_deadline = None
-            return "saved" if ok else "cancel"
-        return "discarded"
 
     @property
     def closing(self) -> bool:
         """The window is closing (its close was confirmed)."""
         return self._closing
-
-    def _keep_unsaved_for_close(self, evt: wx.CloseEvent) -> bool:
-        """Before the window closes: make sure no unsaved change is lost silently. False =
-        the user cancelled (the close is vetoed).
-
-        Hot exit: the shown project is saved in the session; if that fails, or a parked
-        project's session could not be saved, their modified tabs are asked about (D-21).
-        No hot exit (``session.hot_exit`` off, ``--new-instance``): every modified tab is
-        asked about — the parked projects' too — and "Don't Save" drops the changes from
-        the sessions as well, so they do not come back on the next start (D-20)."""
-        ws = self.workspace
-        ws.finish_saves()  # a project switched away from just before: its save is done
-        if ws.hot_exit():
-            error = ws.try_save_sync()
-            at_risk = ws.unsaved_parked(all_dirty=False)
-            shown: list[EditorView] = []
-            if error is not None:
-                self.lazy.realize_dirty()
-                shown = [
-                    v
-                    for v in self.views()
-                    if v.dirty or (v.buffer.is_untitled and v.GetLength() > 0)
-                ]
-            views = shown + [v for _w, v in at_risk]
-            if not views or not evt.CanVeto():
-                return True
-            reason = (
-                f"The session could not be saved ({error})"
-                if error
-                else ("The session of a project in the background could not be saved")
-            )
-            return (
-                self._resolve_unsaved(
-                    views, verb=f"{reason}: unsaved changes would be lost.\n\nSave changes to"
-                )
-                != "cancel"
-            )
-        self.lazy.realize_dirty()
-        shown = [v for v in self.views() if v.dirty]
-        parked = ws.unsaved_parked(all_dirty=True)
-        dirty = shown + [v for _w, v in parked]
-        discard: frozenset[str] = frozenset()
-        if dirty and evt.CanVeto():
-            answer = self._resolve_unsaved(dirty)
-            if answer == "cancel":
-                return False
-            if answer == "discarded":
-                discard = frozenset(v.buffer.session_id for v in shown)
-                ws.forget_parked(parked)
-        ws.save_sync(discard)  # remember tabs/carets even without hot exit
-        return True
 
     def _on_page_close(self, page: wx.Window) -> None:
         """Close button or middle click on a tab: closed after the mouse event (the dirty check may
@@ -1839,7 +1428,7 @@ class MainFrame(wx.Frame):
         post_alive(self.app.dispatcher, self, self._close_tab_page, page)
 
     def _close_tab_page(self, page: wx.Window) -> None:
-        if not page or self.notebook.GetPageIndex(page) < 0:
+        if not page or self.areas.of_page(page) is None:
             return
         page = self.lazy.realize_if_dirty(page)
         if isinstance(page, EditorPage):
@@ -1847,16 +1436,19 @@ class MainFrame(wx.Frame):
         elif isinstance(page, TabPlaceholder):  # a restored tab never shown: nothing to save
             self.lazy.close(page)
         else:  # documentation viewer: nothing to save
-            idx = self.notebook.GetPageIndex(page)
-            if idx >= 0:
-                self.notebook.DeletePage(idx)
+            self.delete_page(page)
 
-    def _on_tab_menu(self, index: int) -> None:
-        """Right-click on a tab: the tab commands, acting on the clicked tab."""
+    def delete_page(self, page: wx.Window) -> None:
+        """Remove and destroy a tab that has nothing to save (no editor), in any area."""
+        area = self.areas.of_page(page)
+        if area is not None:
+            area.notebook.DeletePage(area.notebook.GetPageIndex(page))
+
+    def _on_tab_menu(self, page: wx.Window) -> None:
+        """Right-click on a tab (of any area): the tab commands, acting on the clicked tab."""
         from untitled3000.ui import tab_ops
 
-        if index >= 0:
-            tab_ops.show_tab_menu(self, index)
+        tab_ops.show_tab_menu(self, page)
 
     def _on_close(self, evt: wx.CloseEvent) -> None:
         warnings = self.ext.close_warnings()  # e.g. live terminal processes (workspace hooks)
@@ -1875,11 +1467,8 @@ class MainFrame(wx.Frame):
         self.app.remember_window(self)
         self.workspace.start_autosave(0)
         self._closing = True
-        for run in self._save_runs.values():  # async saves still waiting for participants:
-            run.cancel()  # hot exit keeps their text in the session (no hot exit: saved above)
-        self._save_runs.clear()
-        if self._status_timer is not None:
-            self._status_timer.cancel()
+        self.docs.cancel_save_runs()  # async saves still waiting for participants
+        self.status_ctl.close()
         for s in self._subs:
             s.dispose()
         self.opener.unwatch_all()
@@ -1902,9 +1491,11 @@ class MainFrame(wx.Frame):
 
     # == tabs / status =========================================================================
     def _update_tab(self, view: EditorView) -> None:
-        idx = self.page_index(view)
-        if idx < 0:
+        area = self.areas.of_view(view)
+        if area is None:
             return
+        nb = area.notebook
+        idx = nb.GetPageIndex(view.page or view.GetParent())
         b = view.buffer
         title = b.display_name + (DIRTY_MARK if view.dirty else "")
         if getattr(view, "is_preview", False):
@@ -1915,20 +1506,37 @@ class MainFrame(wx.Frame):
             title += " (changed on disk)"
         if b.lossy:
             title += " (decoding errors)"
-        if self.notebook.GetPageText(idx) != title:  # SetPageText re-lays out the tab bar
-            self.notebook.SetPageText(idx, title)
+        if nb.GetPageText(idx) != title:  # SetPageText re-lays out the tab bar
+            nb.SetPageText(idx, title)
         tip = str(view.buffer.path) if view.buffer.path else view.buffer.display_name
-        if self.notebook.GetPageToolTip(idx) != tip:
-            self.notebook.SetPageToolTip(idx, tip)
-        if view is self.active_view():
-            self._update_title(view)
+        if nb.GetPageToolTip(idx) != tip:
+            nb.SetPageToolTip(idx, tip)
+        if view is area.active_view():
+            self._update_titles(area)
 
-    def _update_title(self, view: EditorView | None) -> None:
-        if view is None:
-            self.SetTitle(window_title(self.project_root))
-            return
-        where = str(view.buffer.path) if view.buffer.path else view.buffer.display_name
-        self.SetTitle(window_title(self.project_root, where, dirty=view.dirty))
+    def _update_title(self, view: EditorView | None = None) -> None:
+        """The titles of this window and of its floating windows: each follows its own
+        current tab (``view``: ignored, kept for older callers)."""
+        self._update_titles()
+
+    def _update_titles(self, area: EditorArea | None = None) -> None:
+        """The title of ``area``'s window (default: every window's)."""
+        from untitled3000.ui.floating_window import FloatingWindow
+
+        for a in self.areas.all() if area is None else [area]:
+            host = a.host
+            if isinstance(host, FloatingWindow):
+                host.update_title()
+            elif host is self:
+                view = a.active_view()
+                if view is None:
+                    title = window_title(self.project_root)
+                else:
+                    b = view.buffer
+                    where = str(b.path) if b.path else b.display_name
+                    title = window_title(self.project_root, where, dirty=view.dirty)
+                if self.GetTitle() != title:
+                    self.SetTitle(title)
 
     def _on_view_dirty(self, view: EditorView) -> None:
         if view.dirty and getattr(view, "is_preview", False):
@@ -1956,9 +1564,13 @@ class MainFrame(wx.Frame):
         view = self.active_view()
         if view is not None and view.page is not None:
             view.page.ensure_configured()  # a change made while it was hidden (W-14)
-        self._update_title(view)
+        self._update_titles()
+        self._close_emptied_windows()
         self._update_status()
         self.app.watcher.set_active(view.buffer.path if view else None)
+        for bar in self.status_bars():  # a floating window's tab may have changed too
+            if bar is not self.areas.active.status:
+                bar.update()
         # minimap + outline follow one dispatcher turn later (coalesced): the tab is usable
         # first — their first build costs ~100 ms (startup: the restored active tab)
         self.app.dispatcher.post_latest(("follow-tab", id(self)), self._panes_follow_tab)
@@ -1972,353 +1584,13 @@ class MainFrame(wx.Frame):
         self._update_status()
 
     def _on_status_click(self, evt: wx.MouseEvent) -> None:
-        """Click on encoding / EOL / syntax fields opens the matching picker."""
-        evt.Skip()
-        pos = evt.GetPosition()
-        action = getattr(self, "_status_action", None)
-        if (
-            action is not None
-            and self.status.GetFieldRect(SB_MESSAGE).Contains(pos)
-            and self.status.GetStatusText(SB_MESSAGE) == action[0]
-        ):
-            self.set_status_message("")
-            post_alive(self.app.dispatcher, self, action[1])
-            return
-        if self.status.GetFieldRect(SB_GIT).Contains(pos):
-            if self._review_text:
-                self._git_field_menu(pos)
-            elif self.status.GetStatusText(SB_GIT):
-                post_alive(
-                    self.app.dispatcher, self, self.run_command, "git.checkout_branch", None, "menu"
-                )
-            return
-        if self.status.GetFieldRect(SB_LSP).Contains(pos):
-            menu = wx.Menu()
-            for label, cmd in self.lsp.status_menu():
-                item = menu.Append(wx.ID_ANY, label)
-                menu.Bind(wx.EVT_MENU, lambda e, c=cmd: self.run_command(c, None, "menu"), item)
-            self.status.PopupMenu(menu, pos)
-            menu.Destroy()
-            return
-        if self.ext.status.click(pos):  # the subsystems' fields (board, debug session …)
-            return
-        for field in (SB_ENCODING, SB_EOL, SB_SYNTAX, SB_INDENT):
-            # wxPython returns a Rect here (not the C++ (bool, rect) pair)
-            if self.status.GetFieldRect(field).Contains(pos):
-                break
-        else:
-            return
-        if self.active_view() is None:
-            return
-        if field == SB_ENCODING:
-            menu = wx.Menu()
-            for label, cmd in (
-                ("Reopen with Encoding…", "file.reopen_with_encoding"),
-                ("Save with Encoding…", "file.save_with_encoding"),
-            ):
-                item = menu.Append(wx.ID_ANY, label)
-                menu.Bind(wx.EVT_MENU, lambda e, c=cmd: self.run_command(c, None, "menu"), item)
-            self.status.PopupMenu(menu, pos)
-            menu.Destroy()
-        elif field == SB_EOL:
-            post_alive(
-                self.app.dispatcher, self, self.run_command, "file.set_line_endings", None, "menu"
-            )
-        elif field == SB_SYNTAX:
-            post_alive(self.app.dispatcher, self, self.run_command, "view.set_syntax", None, "menu")
-        elif field == SB_INDENT:
-            post_alive(
-                self.app.dispatcher, self, self.run_command, "view.set_indentation", None, "menu"
-            )
-
-    def _git_field_menu(self, pos: wx.Point) -> None:
-        """Branch + pull / merge request field: what to do."""
-        menu = wx.Menu()
-        ref = self._review_text.split(" ", 1)[0]
-        entries: list[tuple[str, Callable[[], object]]] = [
-            (f"Show {ref} in the Code Review Pane", lambda: self.forge.show_pane(current=True)),
-            (f"Open {ref} in the Browser", lambda: self.run_command("forge.open_in_browser")),
-        ]
-        if self._git_text:
-            entries.append(("Switch Branch…", lambda: self.run_command("git.checkout_branch")))
-        for label, fn in entries:
-            item = menu.Append(wx.ID_ANY, label)
-            menu.Bind(wx.EVT_MENU, lambda e, f=fn: post_alive(self.app.dispatcher, self, f), item)
-        self.status.PopupMenu(menu, pos)
-        menu.Destroy()
-
-    def reload_view(
-        self,
-        view: EditorView,
-        *,
-        encoding: str | None = None,
-        confirm: bool = True,
-        silent: bool = False,
-    ) -> None:
-        """Re-read the file from disk (optionally with a forced encoding), keeping the caret
-        line/column and scroll position. ``silent``: the watcher's reload of a clean buffer —
-        text typed while the file was being read is never replaced; the read goes to the
-        conflict bar instead (D-4)."""
-        path = view.buffer.path
-        if path is None:
-            return
-        if view.buffer.preview_only is not None:  # its preview reads the file itself
-            page = view.page
-            if page is not None:
-                page.previews.file_changed()
-            return
-        if confirm and view.dirty:
-            answer = wx.MessageBox(
-                f"Discard unsaved changes in {path.name} and reload?",
-                "Untitled 3000",
-                wx.YES_NO | wx.ICON_WARNING,
-                self,
-            )
-            if answer != wx.YES:
-                return
-        settings = self.app.settings
-        eol = str(settings.get("files.default_eol", "\n"))
-        if encoding is not None:
-            reader = functools.partial(read_text_file_as, path, encoding, default_eol=eol)
-        else:
-            reader = functools.partial(
-                read_text_file,
-                path,
-                fallback_encoding=str(settings.get("files.fallback_encoding", "system")),
-                default_eol=eol,
-            )
-
-        # The line map (carets, selections, scroll through a line diff) is computed in the
-        # worker with the read: on the GUI thread it froze the window for a second or more
-        # per big tab after a branch switch.
-        old_text = view.GetText()
-
-        async def read() -> tuple[LoadedText, LineMap]:
-            loop = asyncio.get_running_loop()
-            loaded = await loop.run_in_executor(None, reader)
-            lmap = await loop.run_in_executor(None, line_map_for, old_text, loaded.text)
-            return loaded, lmap
-
-        counter = view.change_counter
-
-        def done(result: tuple[LoadedText, LineMap]) -> None:
-            loaded, lmap = result
-            if not view:
-                return
-            if silent and view.change_counter != counter and view.dirty:
-                self._show_conflict(view, loaded.mtime_ns, loaded.size)
-                return
-            if view.change_counter != counter:  # edited while reading: map from the text now
-                lmap = line_map_for(view.GetText(), loaded.text)
-            # Map every caret/anchor and the scroll position through a line diff so they stay
-            # on the "same" lines even when lines were inserted/removed above them.
-            sels = [(_line_col(view, a), _line_col(view, c)) for a, c in view.selections()]
-            top_doc = view.DocLineFromVisible(view.GetFirstVisibleLine())
-            view.load(loaded)
-
-            def pos(lc: tuple[int, int]) -> int:
-                line = min(lmap(lc[0]), view.GetLineCount() - 1)
-                start = view.PositionFromLine(line)
-                return min(start + lc[1], view.GetLineEndPosition(line))
-
-            view.set_selections([(pos(a), pos(c)) for a, c in sels])
-            view.SetFirstVisibleLine(view.VisibleFromDocLine(lmap(top_doc)))
-            view.buffer.conflict = False
-            view.buffer.deleted_on_disk = False
-            self._page_of(view).hide_conflict()
-            self.app.watcher.acknowledge(path, loaded.mtime_ns, loaded.size)
-            self._recheck_fresh_load(view, loaded)
-            self.configure_view(view)
-            self._update_tab(view)
-            self._update_status()
-            self.set_status_message(f"Reloaded {path.name} ({loaded.fmt.encoding_label})")
-            if loaded.lossy:
-                self._tell_lossy(view)
-
-        def failed(exc: BaseException) -> None:
-            self.show_error(f"Cannot reload {path}: {exc}")
-
-        run_async(self.app.runtime, self.app.dispatcher, read(), on_done=done, on_error=failed)
+        self.status_ctl.on_click(evt)
 
     # -- external changes (file watcher) -----------------------------------------------------
-    def _page_of(self, view: EditorView) -> EditorPage:
-        page = view.page or view.GetParent()
-        assert isinstance(page, EditorPage)
-        return page
-
-    def handle_disk_event(self, ev: WatchEvent) -> None:
-        """A watched file changed on disk: silent reload, conflict bar, or 'deleted' mark.
-
-        Also applies to tabs of parked (warm) workspaces, so no change is missed while
-        another project is shown."""
-        target = normalize_path(ev.path)
-        view = next((v for v in self.all_views() if v.buffer.path == target), None)
-        if view is None:
-            return
-        b = view.buffer
-        if b.preview_only is not None and not isinstance(ev, Deleted):
-            # a preview-only tab: no text to reload — its preview reads the file again
-            if (ev.mtime_ns, ev.size) != (b.disk_mtime_ns, b.disk_size):
-                b.disk_mtime_ns, b.disk_size = ev.mtime_ns, ev.size
-                self.app.watcher.acknowledge(ev.path, ev.mtime_ns, ev.size)
-                page = view.page
-                if page is not None:
-                    page.previews.file_changed()
-            if b.deleted_on_disk:
-                b.deleted_on_disk = False
-                self._update_tab(view)
-            return
-        if isinstance(ev, Deleted):
-            if not b.deleted_on_disk:
-                b.deleted_on_disk = True
-                self._update_tab(view)
-                self.set_status_message(
-                    f"{ev.path.name} was deleted on disk (text kept; saving recreates it)",
-                    timeout=10,
-                )
-            return
-        action = decide(view.dirty, b.disk_mtime_ns, b.disk_size, ev)
-        self._apply_disk_action(view, ev, action)
-
-    def _apply_disk_action(
-        self, view: EditorView, ev: Changed | Created, action: ReloadAction
-    ) -> None:
-        b = view.buffer
-        if action == ReloadAction.NONE:
-            if b.deleted_on_disk:
-                b.deleted_on_disk = False
-                self._update_tab(view)
-            return
-        if action == ReloadAction.RELOAD:
-            # keep the buffer's encoding (it may have been chosen with Reopen with Encoding)
-            self.reload_view(view, encoding=b.fmt.encoding, confirm=False, silent=True)
-            return
-        # CONFLICT: unsaved edits + the file changed → let the user decide, never overwrite
-        self._show_conflict(view, ev.mtime_ns, ev.size)
-
-    def _show_conflict(self, view: EditorView, mtime_ns: int, size: int) -> None:
-        """The file changed on disk while the buffer has unsaved edits: the conflict bar."""
-        b = view.buffer
-        b.conflict = True
-        b.disk_mtime_ns, b.disk_size = mtime_ns, size  # don't re-prompt for this state
-        b.disk_digest = None
-        page = self._page_of(view)
-        bar = page.conflict_bar
-        bar.on_reload = lambda: self.reload_view(view, encoding=b.fmt.encoding, confirm=False)
-        bar.on_keep = lambda: self._keep_mine(view)
-        bar.on_diff = lambda: self.show_disk_diff(view)
-        name = b.path.name if b.path is not None else b.display_name
-        page.show_conflict(f"{name} changed on disk, and you have unsaved changes.")
-        self._update_tab(view)
-
-    def _recheck_fresh_load(self, view: EditorView, loaded: LoadedText) -> None:
-        """A file read within one coarse mtime tick of its last change (FAT/exFAT: 2 s) may
-        be rewritten with the same size and mtime, unseen by the watcher: once the tick is
-        over, compare the content hash of the disk file with the loaded bytes (D-34)."""
-        path, digest = view.buffer.path, loaded.digest
-        if path is None or digest is None:
-            return
-
-        async def check() -> bytes:
-            await asyncio.sleep(COARSE_MTIME_NS / 1e9 + 0.1)
-            return await asyncio.get_running_loop().run_in_executor(None, file_hash, path)
-
-        def done(disk_hash: bytes) -> None:
-            if not self or not view:
-                return
-            b = view.buffer
-            if b.path != path or b.disk_digest is not digest:
-                return  # saved, reloaded or in conflict meanwhile: that state is newer
-            ev = Changed(path, loaded.mtime_ns, loaded.size)
-            action = decide(
-                view.dirty, b.disk_mtime_ns, b.disk_size, ev, known_hash=digest, disk_hash=disk_hash
-            )
-            b.disk_digest = None  # checked: from now on (mtime, size) tells changes apart
-            self._apply_disk_action(view, ev, action)
-
-        def failed(_exc: BaseException) -> None:
-            pass  # gone or unreadable: the watcher reports that on its own
-
-        run_async(self.app.runtime, self.app.dispatcher, check(), on_done=done, on_error=failed)
-
-    def _keep_mine(self, view: EditorView) -> None:
-        view.buffer.conflict = False  # saving now overwrites the disk version on purpose
-        self._page_of(view).hide_conflict()
-        self._update_tab(view)
-        view.SetFocus()
-
-    def show_disk_diff(self, view: EditorView) -> None:
-        """Open a unified diff: file on disk → text in the editor."""
-        path = view.buffer.path
-        if path is None:
-            return
-        mine = view.GetText()
-        reader = functools.partial(read_text_file_as, path, view.buffer.fmt.encoding)
-
-        async def read() -> LoadedText:
-            return await asyncio.get_running_loop().run_in_executor(None, reader)
-
-        def done(loaded: LoadedText) -> None:
-            diff = "".join(
-                difflib.unified_diff(
-                    loaded.text.splitlines(keepends=True),
-                    mine.splitlines(keepends=True),
-                    fromfile=f"{path.name} (on disk)",
-                    tofile=f"{path.name} (editor)",
-                )
-            )
-            d = self.new_file()
-            d.SetText(diff or "(no differences)\n")
-            d.set_syntax("diff")
-            d.SetSavePoint()
-
-        run_async(
-            self.app.runtime,
-            self.app.dispatcher,
-            read(),
-            on_done=done,
-            on_error=lambda e: self.show_error(f"Cannot read {path}: {e}"),
-        )
 
     def _update_status(self) -> None:
-        if self._closing or self.IsBeingDeleted():
-            return  # AUI fires page-changed while tearing down; the status bar is gone
-        view = self.active_view()
-        if view is None:
-            for i in range(1, len(STATUS_FIELDS)):  # the subsystems' fields are not per tab
-                self.status.SetStatusText("", i)
-            return
-        pos = view.GetCurrentPos()
-        line = view.LineFromPosition(pos) + 1
-        col = view.GetColumn(pos) + 1
-        n = view.GetSelections()
-        if n > 1:
-            sel = f"{n} selections"
-        else:
-            a, c = view.GetSelectionNAnchor(0), view.GetSelectionNCaret(0)
-            if a == c:
-                sel = ""
-            else:
-                chars = view.CountCharacters(min(a, c), max(a, c))
-                lines = abs(view.LineFromPosition(c) - view.LineFromPosition(a)) + 1
-                sel = f"{chars} chars" if lines == 1 else f"{lines} lines, {chars} chars"
-        b = view.buffer
-        indent = (
-            f"Tab Size: {view.GetTabWidth()}"
-            if view.GetUseTabs()
-            else f"Spaces: {view.GetIndent()}"
-        )
-        values = {
-            SB_POSITION: f"Line {line}, Column {col}",
-            SB_SELECTION: sel,
-            SB_INDENT: indent,
-            SB_ENCODING: b.fmt.encoding_label + (" ⚠" if b.lossy else ""),
-            SB_EOL: b.fmt.eol_name,
-            SB_SYNTAX: _syntax_name(b.syntax) + (" (large file)" if view.is_large() else ""),
-        }
-        for field, text in values.items():
-            if self.status.GetStatusText(field) != text:
-                self.status.SetStatusText(text, field)
+        """The per-tab fields of the active area's status bar (the caret moved, …)."""
+        self.areas.active.status.update()
 
     def set_status_action(
         self,
@@ -2328,60 +1600,16 @@ class MainFrame(wx.Frame):
         *,
         polite: bool = False,
     ) -> None:
-        """A status message that runs ``action`` when clicked (while it is shown), e.g.
-        "2 plugins have updates — click to update". ``polite``: a background notice that
-        waits until a message shown less than :data:`POLITE_WAIT_S` ago has had its time,
-        instead of replacing it (e.g. the settings notice must not hide "fix its syntax
-        error first")."""
-        if polite and self._status_fresh():
-            self._defer_polite(message, action, timeout, tries=10)
-            return
-        self.set_status_message(message, timeout=timeout)
-        self._status_action = (message, action)
-
-    def _status_fresh(self) -> bool:
-        return bool(self.status.GetStatusText(SB_MESSAGE)) and (
-            time.monotonic() - self._status_set_at < POLITE_WAIT_S
-        )
-
-    def _defer_polite(
-        self, message: str, action: Callable[[], object], timeout: float, tries: int
-    ) -> None:
-        def again() -> None:
-            if not self:
-                return
-            if self._status_fresh() and tries > 1:
-                self._defer_polite(message, action, timeout, tries - 1)
-                return
-            self.set_status_message(message, timeout=timeout)
-            self._status_action = (message, action)
-
-        self.app.dispatcher.call_later(POLITE_WAIT_S, again)
+        """A status message that runs ``action`` when clicked (ui/status_bar.py), in the
+        active area's status bar."""
+        self.areas.active.status.set_action(message, action, timeout, polite=polite)
 
     def set_status_message(self, message: str, timeout: float = 4.0) -> None:
-        if self._closing or not self:
-            # a late answer (a review submitted, a request finished) after the window began
-            # closing: its status bar may already be gone (GTK crashed on it)
-            return
-        self._status_action = None
-        self._status_set_at = time.monotonic()
-        self.status.SetStatusText(message, SB_MESSAGE)
-        if self._status_timer is not None:
-            self._status_timer.cancel()
-        if message and timeout:
-            self._status_timer = self.app.dispatcher.call_later(
-                timeout, lambda: self._clear_status(message)
-            )
-
-    def _clear_status(self, message: str) -> None:
-        if self and self.status.GetStatusText(SB_MESSAGE) == message:
-            self.status.SetStatusText("", SB_MESSAGE)
+        """A message in the status bar of the active area (the window the user works in)."""
+        self.areas.active.status.set_message(message, timeout)
 
     def show_error(self, message: str) -> None:
-        log.error(message)
-        if self:
-            self.set_status_message(f"⚠ {message}", timeout=10)
-            wx.Bell()
+        self.areas.active.status.show_error(message)
 
     # == theme / settings ======================================================================
     def _style_notebook(self, nb: EditorTabs) -> None:
@@ -2389,11 +1617,14 @@ class MainFrame(wx.Frame):
 
     def apply_chrome_theme(self) -> None:
         t = self.app.theme
-        for nb in (self.notebook, *self.workspace_notebooks()):
+        for nb in (*(a.notebook for a in self.areas.all()), *self.workspace_notebooks()):
             self._style_notebook(nb)
         bg = colour(t.color("chrome_background", t.color("background")))
-        for w in (self, self.center, self.files_pane, self.minimap):
+        hosts = self.floating_hosts()
+        for w in (self, self.center, self.files_pane, self.minimap, *hosts):
             w.SetBackgroundColour(bg)
+        for host in hosts:
+            host.Refresh()
         self.find_panel.apply_theme(t)
         self.files_pane.apply_theme(t)
         self.outline.apply_theme(t)
@@ -2428,16 +1659,16 @@ class MainFrame(wx.Frame):
         self.files_pane.refresh_hint()  # it names the Open Folder / Switch Project keys
 
     def _on_activate(self, evt: wx.ActivateEvent) -> None:
+        if evt.GetActive() and not self._closing:
+            self.focus_area(self.areas.main)
         if not evt.GetActive():
             self.resolver.reset()
             self.lsp.hide_popups()
             self.debug.hide_popups()
-        elif not self._closing:
-            # coming back from another app: re-check all open files right away (safety net for
-            # both watcher backends — e.g. edits made in WSL while we were in the background)
-            self.app.watcher.poll_all_now()
-            self.git.activated(True)  # e.g. a commit made in a terminal
-            self.forge.activated(True)
+            if not self._closing:
+                post_alive(self.app.dispatcher, self, self._check_away)
+        else:
+            self._came_back()
         evt.Skip()
 
 
@@ -2520,14 +1751,3 @@ def is_hidden(path: Path) -> bool:
     except OSError:
         return False
     return bool(attrs & 0x2)  # FILE_ATTRIBUTE_HIDDEN
-
-
-def _line_col(view: EditorView, pos: int) -> tuple[int, int]:
-    line = view.LineFromPosition(pos)
-    return line, pos - view.PositionFromLine(line)
-
-
-def _syntax_name(syntax_id: str) -> str:
-    from untitled3000.core.syntax import get_syntax
-
-    return get_syntax(syntax_id).name

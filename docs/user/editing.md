@@ -196,7 +196,8 @@ plugin is not running (yet), the tab says so and offers **Open as Text**.
   groups are saved with the session. To move between groups from the keyboard, bind
   `view.focus_group` with `{"direction": "left"}` (or `right`, `up`, `down`, `next`,
   `previous` — the group active before) or `{"group": 0}` (the first group) in your key
-  bindings. See [Tabs](getting-started.md#tabs).
+  bindings. See [Tabs](getting-started.md#tabs). Dragged out of the window, a tab opens in
+  a [floating window](getting-started.md#floating-windows) of its own.
 - **Large files** (above `files.large_file_threshold_mb`, default 5 MB) open in a lighter
   mode: no minimap, no word wrap, syntax colouring only around what you see; the status bar
   shows *(large file)*.

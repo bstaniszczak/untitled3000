@@ -58,7 +58,7 @@ def save_all(ctx: CommandContext) -> None:
 
 
 def _active_page(ctx: CommandContext) -> object | None:
-    nb = ctx.window.notebook
+    nb = ctx.window.active_notebook()
     idx = nb.GetSelection()
     return nb.GetPage(idx) if idx >= 0 else None
 

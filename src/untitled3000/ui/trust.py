@@ -20,8 +20,11 @@ module ties it to the editor:
 
 from __future__ import annotations
 
+import concurrent.futures
 import logging
 import os
+import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,6 +39,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 TRUST_HINT = "Project: Trust This Folder"
+_SAVE_ATTEMPTS = 6  # on top of the retries inside the atomic replace
+_SAVE_DELAY = 0.15
 
 
 class WorkspaceTrust:
@@ -46,6 +51,10 @@ class WorkspaceTrust:
         self._real: dict[str, str] = {}  # path key → the folder's resolved path
         self._programs: dict[str, tuple[str, ...]] = {}  # project key → venv programs found
         self._asking: set[str] = set()  # folders whose question is on screen
+        self._save_lock = threading.Lock()  # one writer of the state file at a time
+        self._pending_lock = threading.Lock()
+        self._pending: list[concurrent.futures.Future[None]] = []
+        self._saved = True  # the last write succeeded
 
     # -- queries (any thread) ----------------------------------------------------------------
     def is_trusted(self, path: str | os.PathLike[str] | None) -> bool:
@@ -98,18 +107,48 @@ class WorkspaceTrust:
             self.save()
 
     def save(self) -> None:
-        store = self.store
-
-        def write() -> None:
-            try:
-                store.save()
-            except OSError:
-                log.exception("saving the trusted folders failed")
-
+        """Write the store in the background. Saves are serialised (one writer at a time) and
+        each writes the *current* state, so the last one always wins. A failed write is
+        retried a few times (on Windows a reader holding the file open blocks the replace
+        for a moment); when it finally fails the user is told — the change then holds only
+        until the editor is closed, and the next save writes it too."""
         if self.app.runtime.running:
-            self.app.runtime.run_blocking(write)
+            future = self.app.runtime.run_blocking(self._write)
+            with self._pending_lock:
+                self._pending = [f for f in self._pending if not f.done()]
+                self._pending.append(future)
         else:
-            write()
+            self._write()
+
+    def wait_saved(self, timeout: float = 10.0) -> bool:
+        """Block until the background saves started so far are done (tests, shutdown); True
+        when they are and the last write succeeded. Not for the GUI thread in app code."""
+        with self._pending_lock:
+            pending = list(self._pending)
+        concurrent.futures.wait(pending, timeout=timeout)
+        return all(f.done() for f in pending) and self._saved
+
+    def _write(self) -> None:
+        with self._save_lock:
+            error: OSError | None = None
+            for attempt in range(_SAVE_ATTEMPTS):
+                try:
+                    self.store.save()
+                except OSError as e:
+                    error = e
+                    time.sleep(_SAVE_DELAY * (attempt + 1))
+                else:
+                    self._saved = True
+                    return
+            self._saved = False
+        log.error("saving the trusted folders failed: %s", error)
+        self.app.dispatcher.post(
+            lambda: self.app.show_error(
+                f"Could not save the trusted folders ({error}). The change applies until the "
+                "editor is closed; folders you stopped trusting may be trusted again after a "
+                "restart."
+            )
+        )
 
     # -- asking -------------------------------------------------------------------------------
     def check(self, frame: MainFrame, root: Path) -> None:

@@ -30,6 +30,7 @@ from untitled3000.core import view_state
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.commands import CommandContext as CoreContext
 from untitled3000.core.disposable import Disposable
+from untitled3000.core.document import live_view
 from untitled3000.core.view_scroll import SCROLL_AT, clamp_line, first_row_for
 from untitled3000.ui.plugins import decor, margins
 
@@ -103,6 +104,12 @@ def _region(r: api.Region | tuple[int, int]) -> tuple[int, int]:
 
 
 # -- view ------------------------------------------------------------------------------------
+def _document(ed: EditorView) -> object:
+    """What a plugin's View stands for: the editor's document (``core/document.py``), so a
+    handle stays valid when its tab moves to another window as a new editor."""
+    return getattr(ed, "owner", ed)
+
+
 class WxView(api.View):
     __slots__ = ("_ed", "_rt")
 
@@ -111,10 +118,10 @@ class WxView(api.View):
         self._rt = rt
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, WxView) and other._ed is self._ed
+        return isinstance(other, WxView) and _document(other._ed) is _document(self._ed)
 
     def __hash__(self) -> int:
-        return id(self._ed)
+        return id(_document(self._ed))
 
     def __repr__(self) -> str:
         return f"<View {self.id} {self.path or 'untitled'}>"
@@ -122,9 +129,10 @@ class WxView(api.View):
     @property
     def editor(self) -> EditorView:
         """The underlying widget (editor-internal; plugins don't use it)."""
-        if not self._ed:
+        ed = live_view(self._ed)  # a tab moved to another window: the view showing it now
+        if ed is None:
             raise RuntimeError("the view was closed")
-        return self._ed
+        return ed
 
     @property
     def id(self) -> int:
@@ -144,7 +152,7 @@ class WxView(api.View):
 
     @property
     def is_alive(self) -> bool:
-        return bool(self._ed)
+        return live_view(self._ed) is not None
 
     def text(self) -> str:
         return self.editor.GetText()
@@ -381,8 +389,8 @@ class WxView(api.View):
     def activate(self, *, focus: bool = True) -> bool:
         if not isinstance(focus, bool):
             raise TypeError(f"focus must be a bool, not {type(focus).__name__}")
-        ed = self._ed
-        if not ed or self._rt.stopped:
+        ed = live_view(self._ed)
+        if ed is None or self._rt.stopped:
             return False
         for frame in list(self._rt.host.app.windows):
             if not frame or not any(v is ed for v in frame.views()):
@@ -391,7 +399,15 @@ class WxView(api.View):
                 if frame.IsIconized():
                     frame.Iconize(False)
                 frame.Raise()
-            frame.notebook.select_page(ed.page or ed.GetParent(), focus=focus)
+            area = frame.area_of_view(ed)  # its own area: a floating window's too
+            if area is None:
+                return False
+            if focus:
+                if area.floating:
+                    area.host.Raise()
+                frame.focus_area(area)  # before the selection: commands then act there
+            # one selection (select_page also moves the focus): not focus_view on top of it
+            area.notebook.select_page(ed.page or ed.GetParent(), focus=focus)
             return True
         return False
 
@@ -539,24 +555,42 @@ class WxWindow(api.Window):
 
     # -- API 1.2: groups
     def groups(self) -> list[api.TabGroup]:
+        return [g for _area, _local, g in self._all_groups()]
+
+    def _areas(self) -> list[Any]:
+        """The areas in display order: the main one, then the floating ones by window id."""
+        areas = self.frame.areas
+        return [areas.main, *sorted(areas.floating(), key=lambda a: a.window_id)]
+
+    def _all_groups(self) -> list[tuple[Any, int, api.TabGroup]]:
+        """``(area, index in its area, TabGroup)`` for every group of every area."""
         from untitled3000.ui.editor.page import EditorPage
 
-        nb = self.frame.notebook
-        out: list[api.TabGroup] = []
-        for i, (gid, pages) in enumerate(zip(nb.group_ids(), nb.groups(), strict=True)):
-            views: list[api.View] = [
-                WxView(p.view, self._rt) for p in pages if isinstance(p, EditorPage)
-            ]
-            shown = nb.group_selection(gid)
-            active = WxView(shown.view, self._rt) if isinstance(shown, EditorPage) else None
-            out.append(api.TabGroup(i, views, active, nb.group_rect(gid)))
+        out: list[tuple[Any, int, api.TabGroup]] = []
+        for area in self._areas():
+            nb = area.notebook
+            for local, (gid, pages) in enumerate(zip(nb.group_ids(), nb.groups(), strict=True)):
+                views: list[api.View] = [
+                    WxView(p.view, self._rt) for p in pages if isinstance(p, EditorPage)
+                ]
+                shown = nb.group_selection(gid)
+                active = WxView(shown.view, self._rt) if isinstance(shown, EditorPage) else None
+                group = api.TabGroup(
+                    len(out), views, active, nb.group_rect(gid), window=area.window_id
+                )
+                out.append((area, local, group))
         return out
 
     def active_group(self) -> int:
-        nb = self.frame.notebook
+        area = self.frame.areas.active
+        nb = area.notebook
         gids = nb.group_ids()
         active = nb.active_group()
-        return gids.index(active) if active in gids else 0
+        local = gids.index(active) if active in gids else 0
+        for area_, i, group in self._all_groups():
+            if area_ is area and i == local:
+                return group.index
+        return 0
 
     def focus_group(self, target: int | api.GroupDirection) -> bool:
         from untitled3000.core.group_nav import DIRECTIONS
@@ -566,7 +600,18 @@ class WxWindow(api.Window):
             raise TypeError(f"target must be a group index or a direction, not {target!r}")
         if isinstance(target, str) and target not in DIRECTIONS:
             raise ValueError(f"unknown direction {target!r} (one of {', '.join(DIRECTIONS)})")
-        return focus_group(self.frame, target)
+        frame = self.frame
+        if isinstance(target, int):
+            groups = self._all_groups()
+            if not 0 <= target < len(groups):
+                return False
+            area, local, _group = groups[target]
+        else:
+            area, local = frame.areas.active, target  # a direction: inside the active area
+        if area.floating:
+            area.host.Raise()
+        frame.focus_area(area)  # before the selection: commands then act there
+        return focus_group(frame, local, area.notebook)
 
     # -- API 1.3: file dialogs
     def save_file_dialog(
@@ -881,6 +926,8 @@ class PluginRuntime(api.PluginContext):
         self._log = _Logger(self)
         self._tasks: set[_Task] = set()
         self._indicators: dict[str, int] = {}  # key -> indicator number (from decor's pool)
+        # indicator number -> (style, colour) as last defined (definitions are per view)
+        self._looks: dict[int, tuple[str, str]] = {}
         self._decorated: list[EditorView] = []
         self._site_paths: list[str] = []  # sys.path entries of its environment
         self._carets: list[tuple[EditorView, int, bool]] = []  # (view, style, overtype) before
@@ -1357,8 +1404,23 @@ class PluginRuntime(api.PluginContext):
             number = self._indicators[key] = decor.allocate()
         self.touch(ed)
         accent = self.host.app.theme.color("plugin_highlight", DEFAULT_HIGHLIGHT)
+        self._looks[number] = (style, color or accent)
         decor.define_indicator(ed, number, style, color or accent)
         decor.fill(ed, number, ranges)
+
+    def view_moved(self, old: EditorView, new: EditorView) -> None:
+        """``old``'s tab moved to another window as ``new``, a view of the same document
+        (``ui/editor/move.py``): the highlights (indicator ranges are document data) get
+        their definitions in the new view, and what is undone when the plugin stops (its
+        decorations, the caret style it set) applies to the new view."""
+        self._decorated = [new if v is old else v for v in self._decorated]
+        self._carets = [(new if v is old else v, s, o) for v, s, o in self._carets]
+        if not any(v is new for v in self._decorated):
+            return
+        for number in self._indicators.values():
+            look = self._looks.get(number)
+            if look is not None and decor.has_ranges(new, number):
+                decor.define_indicator(new, number, *look)
 
     def clear_view(self, ed: EditorView, key: str | None) -> None:
         if not ed:

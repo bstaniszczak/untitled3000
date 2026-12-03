@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from untitled3000.core.conflicts import LineRange, find_conflicts, resolve, resolve_all
+from untitled3000.core.conflicts import LineRange, find_conflicts, resolve
 
 MERGE = "head\n<<<<<<< HEAD\nours 1\nours 2\n=======\ntheirs 1\n>>>>>>> feature/x\ntail\n"
 
@@ -47,14 +47,12 @@ def test_resolve_choices() -> None:
     assert resolve(DIFF3, d, "both") == "ours\r\ntheirs\r\n"
 
 
-def test_multiple_and_resolve_all() -> None:
+def test_multiple_conflicts() -> None:
     text = MERGE + MERGE.replace("HEAD", "HEAD2")
     cs = find_conflicts(text)
     assert [c.start for c in cs] == [1, 9]
-    assert resolve_all(text, "theirs") == "head\ntheirs 1\ntail\n" * 2
     # resolving the second keeps the first block's lines intact
     assert find_conflicts(resolve(text, cs[1], "ours")) == [cs[0]]
-    assert resolve_all(text + DIFF3, "base").endswith("base\r\n")
 
 
 def test_empty_sides_and_no_final_newline() -> None:

@@ -54,6 +54,8 @@ class CommandContext:
     view: Any = None
     keys: Mapping[str, Any] = field(default_factory=dict)  # context keys for `when` clauses
     source: str = "api"  # "key" | "palette" | "menu" | "api"
+    # what a context menu was opened on (ui object, e.g. the clicked tab), else None
+    target: Any = None
 
 
 def has_view(ctx: CommandContext) -> bool:

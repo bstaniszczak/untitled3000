@@ -1,6 +1,6 @@
 """The diff view's host: diff tabs in a window (``docs/dev/diffview.md``).
 
-* :class:`~.tab.DiffTab` — a page of ``frame.notebook`` showing the diff page
+* :class:`~.tab.DiffTab` — a page of one of ``frame``'s editor areas showing the diff page
   (``data/webview/diff``) for one :class:`~.sources.DiffSource`;
 * :class:`~.controller.DiffController` — its protocol / loading / staging logic (no wx);
 * :mod:`.sources` — the git sources; :mod:`.styles` — syntax colours from the editor's
@@ -43,9 +43,12 @@ def _is_tab(page: object) -> bool:
 
 
 def tabs(frame: MainFrame) -> list[DiffTab]:
-    """The diff tabs of the shown workspace."""
-    nb = frame.notebook
-    return [p for i in range(nb.GetPageCount()) if _is_tab(p := nb.GetPage(i))]  # type: ignore[misc]
+    """The diff tabs of the shown workspace (every editor area)."""
+    out: list[Any] = []
+    for area in frame.areas.all():
+        nb = area.notebook
+        out += [p for i in range(nb.GetPageCount()) if _is_tab(p := nb.GetPage(i))]
+    return out
 
 
 def all_tabs(frame: MainFrame) -> list[DiffTab]:
@@ -57,9 +60,8 @@ def all_tabs(frame: MainFrame) -> list[DiffTab]:
 
 
 def active_tab(frame: MainFrame) -> DiffTab | None:
-    nb = frame.notebook
-    idx = nb.GetSelection()
-    page = nb.GetPage(idx) if idx >= 0 else None
+    """The current tab of the active area when it is a diff tab."""
+    page = frame.areas.active.active_page()
     return page if _is_tab(page) else None  # type: ignore[return-value]
 
 
@@ -84,15 +86,17 @@ def open_source(
         return None
     from untitled3000.ui.diffview.tab import DiffTab
 
-    nb = frame.notebook
     for tab in tabs(frame):
         if tab.controller.source.key == source.key:
-            nb.SetSelection(nb.GetPageIndex(tab))
+            area = frame.areas.of_page(tab)
+            if area is not None:  # in its own area
+                area.notebook.SetSelection(area.notebook.GetPageIndex(tab))
             if reveal is not None:
                 tab.controller.reveal(*reveal)
             tab.controller.refresh(keep=True)
             tab.focus_page()
             return tab
+    nb = frame.active_notebook()  # a new diff tab opens where the user works
     tab = DiffTab(nb, frame, source, state)
     nb.AddPage(tab, tab.controller.title(), select=True)
     tab.title_changed()

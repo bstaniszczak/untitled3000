@@ -55,7 +55,8 @@ src/untitled3000/
   core/              pure Python, NO wx (guard test): settings, jsonc, commands, keymap, when,
                      events, async_bridge, selection, find, fuzzy, textfile, textops, syntax,
                      theme, buffer, paths (incl. WSL path canonicalisation), log, session,
-                     undo_journal, markdown/ (preview), wsl (wsl.exe output), wsl_env (WSL network
+                     undo_journal, document (per-buffer state of a view), focus_order (active editor
+                     area), markdown/ (preview), wsl (wsl.exe output), wsl_env (WSL network
                      facts), claude_target (terminal ↔ Claude Code bridge contract),
                      folder_choices (Open Folder entries)
   services/          background services, NO wx (LSP/DAP/git/search/wsl discovery, WSL
@@ -68,7 +69,10 @@ src/untitled3000/
                      Linux / macOS; the installer's mutex; child environment of frozen
                      builds; windark: live dark / light switch of the native controls;
                      secrets: the OS credential stores — [platform modules](platform.md))
-  ui/                thin wx layer: app (Application, WxDispatcher), main_frame, panes
+  ui/                thin wx layer: app (Application, WxDispatcher), main_frame, status_bar
+                     (StatusBarController: fields, messages, clicks), menus (MenuController: the menu bar from
+                     default_menu.jsonc + commands), documents (DocumentController: open / save / close /
+                     reload / disk changes of the tabs) — all one per window, panes
                      (AuiManager panes + per-project perspective), workspace (sessions, hot
                      exit, warm workspaces), editor/ (view, page, styling, lexers), minimap
                      (one pane following the active tab), palette (quick panel), goto_anything,
@@ -111,7 +115,9 @@ for keyboard handling, selections and menus) — read those notes before touchin
 
 ## Where to start reading
 
-`ui/main_frame.py` (window, key routing, open/save), `ui/editor/view.py` (Scintilla wrapper),
+`ui/main_frame.py` (window, key routing, open/save; its status bar is
+`ui/status_bar.py`, its menu bar `ui/menus.py`, its documents
+`ui/documents.py`), `ui/editor/view.py` (Scintilla wrapper),
 `core/commands.py` + `core/keymap.py` (command/key model), `core/async_bridge.py`.
 A new feature area with panes, status fields, context keys or per-project processes plugs
 into the window as a *subsystem* instead of editing `main_frame.py`:
@@ -119,6 +125,9 @@ into the window as a *subsystem* instead of editing `main_frame.py`:
 Sessions, hot exit and the persistent undo history: [sessions](sessions.md).
 The editor area (our own tab bar, tab groups / splits, drag & drop):
 [editor-tabs](editor-tabs.md).
+Floating editor windows (window / area model, session format): [floating-windows](floating-windows.md).
+Per-buffer state shared by the views of one document (undo journal, change counter, LSP /
+git state) and moving a tab as a new view: [document-owner](document-owner.md).
 
 Language servers (LSP client stack, positions contract, routing, adding a server):
 [lsp](lsp.md). Docker support's container packages for basedpyright (discovery, copy,

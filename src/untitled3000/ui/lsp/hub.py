@@ -337,6 +337,17 @@ class LspHub:
             views.append(view)
         proj.docs[key] = view
 
+    def doc_moved(self, proj: ProjectLsp, uri: str, old: EditorView, new: EditorView) -> None:
+        """``old`` was replaced by ``new``, a view of the same document (a tab moved to
+        another window): the document stays open on the servers."""
+        key = uri_key(uri)
+        views = [new if v is old else v for v in proj.views.get(key, [])]
+        if not any(v is new for v in views):
+            views.append(new)
+        proj.views[key] = views
+        if proj.docs.get(key) is old or key not in proj.docs:
+            proj.docs[key] = new
+
     def doc_closed(self, proj: ProjectLsp, uri: str, view: EditorView | None = None) -> None:
         """``view`` no longer shows ``uri``: the document closes on the servers when no
         other view shows it, the servers stop with the project's last document."""
@@ -464,11 +475,15 @@ class LspHub:
     def _window_for(self, proj: ProjectLsp) -> Any:
         """A live window for a server request of ``proj``: one showing its documents, else
         the active one (None: no window is left)."""
+        from untitled3000.ui.editor_area import area_of
+
         for view in proj.docs.values():
-            if view:
-                frame = view.GetTopLevelParent()
-                if frame and getattr(frame, "lsp", None) is not None:
-                    return frame
+            if not view:
+                continue
+            area = area_of(view)  # a floating window's tab: its main window
+            frame = area.frame if area is not None else view.GetTopLevelParent()
+            if frame and getattr(frame, "lsp", None) is not None:
+                return frame
         return self.app.active_window()
 
     def _ask(self, ev: E.ShowMessageRequest) -> None:
