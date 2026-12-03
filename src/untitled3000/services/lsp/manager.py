@@ -40,7 +40,6 @@ import concurrent.futures
 import contextlib
 import functools
 import logging
-import threading
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
@@ -51,13 +50,11 @@ from untitled3000.core import bundled
 from untitled3000.core.async_bridge import AsyncRuntime
 from untitled3000.core.jsonrpc import ErrorCode, ResponseError
 from untitled3000.core.paths import normalize_path
-from untitled3000.core.positions import split_lines
-from untitled3000.core.textfile import decode_bytes
 from untitled3000.services.lsp import capabilities as caps_mod
 from untitled3000.services.lsp import convert
 from untitled3000.services.lsp import types as T
 from untitled3000.services.lsp.client import LanguageClient, ServerNotRunning
-from untitled3000.services.lsp.convert import PositionMapper, UriCollector
+from untitled3000.services.lsp.convert import PositionMapper
 from untitled3000.services.lsp.documents import DocumentMirror
 from untitled3000.services.lsp.events import (
     ApplyEditRequest,
@@ -74,6 +71,8 @@ from untitled3000.services.lsp.events import (
     once,
 )
 from untitled3000.services.lsp.globs import glob_match
+from untitled3000.services.lsp.mapping import Positions
+from untitled3000.services.lsp.mapping import file_lines as _file_lines  # noqa: F401
 from untitled3000.services.lsp.servers import (
     SWITCH_SOURCE_HEADER,
     ServerSpec,
@@ -83,7 +82,7 @@ from untitled3000.services.lsp.servers import (
     wire_language_id,
 )
 from untitled3000.services.lsp.state import Doc, Origin, Server
-from untitled3000.services.lsp.uris import path_to_uri, uri_key, uri_to_path
+from untitled3000.services.lsp.uris import uri_key, uri_to_path
 
 log = logging.getLogger(__name__)
 
@@ -136,6 +135,7 @@ class LspManager:
         self._search_path = search_path
         self._servers: dict[str, Server] = {s.name: Server(s) for s in specs}
         self._docs: dict[str, Doc] = {}
+        self._pos = Positions(self._docs, self._loop)
         self._origins: OrderedDict[int, tuple[Any, Origin]] = OrderedDict()
         self._closed = False
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -923,7 +923,7 @@ class LspManager:
         version = params.get("version")
 
         async def convert_and_emit() -> None:
-            out = await self._to_utf8(client, lambda m: convert.diagnostics(m, uri, raw))
+            out = await self._pos.to_utf8(client, lambda m: convert.diagnostics(m, uri, raw))
             if srv.diag_seq.get(key) != seq:
                 return  # a newer publish (or a crash) overtook this one
             srv.diag_origin[key] = {id(c): (c, r) for c, r in zip(out, raw, strict=True)}
@@ -962,7 +962,7 @@ class LspManager:
         if stale is not None:  # computed for text the server no longer has: never shown
             log.info("LSP %s: workspace/applyEdit refused: %s", srv.name, stale)
             return {"applied": False, "failureReason": stale}
-        edit = await self._to_utf8(client, lambda m: convert.workspace_edit(m, raw))
+        edit = await self._pos.to_utf8(client, lambda m: convert.workspace_edit(m, raw))
         stale = self._stale(raw)  # typing went on while files were read for the conversion
         if stale is not None:
             return {"applied": False, "failureReason": stale}
@@ -970,7 +970,7 @@ class LspManager:
         for uri in _edit_uris(raw):
             doc = self._doc(uri)
             if doc is not None:  # the text the server has (typing not yet sent is newer)
-                stamps[self._ui_uri(uri)] = doc.synced_stamp
+                stamps[self._pos.ui_uri(uri)] = doc.synced_stamp
         fut: asyncio.Future[Any] = self._loop.create_future()
         reply = once(functools.partial(self._reply_threadsafe, fut))
 
@@ -1022,43 +1022,6 @@ class LspManager:
             self._loop.call_soon_threadsafe(settle)
         except RuntimeError:
             log.debug("LSP reply after loop shutdown dropped")
-
-    # == position conversion ================================================================
-    def _open_line(self, uri: str, n: int) -> str | None:
-        doc = self._docs.get(uri_key(uri))
-        return doc.mirror.line(n) if doc is not None else None
-
-    def _from_utf8(self, client: LanguageClient) -> PositionMapper:
-        return PositionMapper(client.encoding, to_utf8=False, lines=self._open_line)
-
-    async def _to_utf8[R](self, client: LanguageClient, fn: Callable[[PositionMapper], R]) -> R:
-        if client.encoding == "utf-8":
-            return fn(
-                PositionMapper("utf-8", to_utf8=True, lines=self._open_line, uris=self._ui_uri)
-            )
-        collector = UriCollector(client.encoding)
-        fn(collector)
-        missing = sorted(u for u in collector.uris if uri_key(u) not in self._docs)
-        files: dict[str, list[str] | None] = {}
-        if missing:
-            files = await self._loop.run_in_executor(None, _read_lines, missing)
-
-        def lines(uri: str, n: int) -> str | None:
-            doc = self._docs.get(uri_key(uri))
-            if doc is not None:
-                return doc.mirror.line(n)
-            content = files.get(uri)
-            return content[n] if content is not None and 0 <= n < len(content) else None
-
-        return fn(PositionMapper(client.encoding, to_utf8=True, lines=lines, uris=self._ui_uri))
-
-    def _ui_uri(self, uri: str) -> str:
-        """The URI the UI knows: the open document's, else one canonical spelling."""
-        doc = self._docs.get(uri_key(uri))
-        if doc is not None:
-            return doc.uri
-        path = uri_to_path(uri)
-        return path_to_uri(path) if path is not None and path.is_absolute() else uri
 
     # == request routing ====================================================================
     async def _capable(self, uri: str | None, feature: str) -> list[tuple[Server, LanguageClient]]:
@@ -1160,7 +1123,7 @@ class LspManager:
         return hit[1]
 
     def _tdp(self, c: LanguageClient, uri: str, pos: T.Position) -> T.TextDocumentPositionParams:
-        return {"textDocument": {"uri": uri}, "position": self._from_utf8(c).pos(uri, pos)}
+        return {"textDocument": {"uri": uri}, "position": self._pos.from_utf8(c).pos(uri, pos)}
 
     # == request implementations ============================================================
     async def _completion(
@@ -1174,7 +1137,7 @@ class LspManager:
             lst = convert.normalize_completion(raw)
             if lst is None:
                 return None
-            out = await self._to_utf8(c, lambda m: convert.completion_list(m, uri, lst))
+            out = await self._pos.to_utf8(c, lambda m: convert.completion_list(m, uri, lst))
             for conv, orig in zip(out["items"], lst["items"], strict=True):
                 self._remember(conv, Origin(srv.name, c, uri, orig))
             return out
@@ -1195,7 +1158,7 @@ class LspManager:
         if not isinstance(raw, dict):
             return item
         resolved = cast(T.CompletionItem, raw)
-        out = await self._to_utf8(c, lambda m: convert.completion_item(m, origin.uri, resolved))
+        out = await self._pos.to_utf8(c, lambda m: convert.completion_item(m, origin.uri, resolved))
         self._remember(out, Origin(origin.server, c, origin.uri, resolved))
         return out
 
@@ -1207,7 +1170,7 @@ class LspManager:
             if not isinstance(raw, dict) or "contents" not in raw:
                 return None
             h = cast(T.Hover, raw)
-            return await self._to_utf8(c, lambda m: convert.hover(m, uri, h))
+            return await self._pos.to_utf8(c, lambda m: convert.hover(m, uri, h))
 
         servers = await self._capable(uri, "hover")
         return await self._first(servers, ask, _hover_empty, None)
@@ -1243,7 +1206,7 @@ class LspManager:
         async def ask(srv: Server, c: LanguageClient) -> list[T.Location]:
             params: dict[str, Any] = {**self._tdp(c, uri, pos), **(extra or {})}
             raw = await c.request(method, params, timeout=self._timeout)
-            return await self._to_utf8(c, lambda m: convert.locations(m, raw))
+            return await self._pos.to_utf8(c, lambda m: convert.locations(m, raw))
 
         servers = await self._capable(uri, feature)
         return await self._first(servers, ask, lambda r: not r, [])
@@ -1255,7 +1218,7 @@ class LspManager:
             raw = await c.request(
                 "textDocument/prepareRename", self._tdp(c, uri, pos), timeout=self._timeout
             )
-            return await self._to_utf8(c, lambda m: convert.prepare_rename(m, uri, raw))
+            return await self._pos.to_utf8(c, lambda m: convert.prepare_rename(m, uri, raw))
 
         servers = await self._capable(uri, "rename")
         return await self._first(servers, ask, lambda r: False, None)
@@ -1268,7 +1231,7 @@ class LspManager:
                 return None
             edit = cast(T.WorkspaceEdit, raw)
             self._raise_if_stale(edit)
-            return await self._to_utf8(c, lambda m: convert.workspace_edit(m, edit))
+            return await self._pos.to_utf8(c, lambda m: convert.workspace_edit(m, edit))
 
         servers = await self._capable(uri, "rename")
         return await self._first(
@@ -1284,12 +1247,12 @@ class LspManager:
             params: dict[str, Any] = {"textDocument": {"uri": uri}, "options": options}
             method = "textDocument/formatting"
             if rng is not None:
-                params["range"] = convert.range_(self._from_utf8(c), uri, rng)
+                params["range"] = convert.range_(self._pos.from_utf8(c), uri, rng)
                 method = "textDocument/rangeFormatting"
             raw = await c.request(method, params, timeout=self._timeout)
             if raw is None:
                 return None
-            return await self._to_utf8(c, lambda m: convert.text_edits(m, uri, raw))
+            return await self._pos.to_utf8(c, lambda m: convert.text_edits(m, uri, raw))
 
         servers = await self._capable(uri, feature)
         return await self._first(servers, ask, lambda r: not r, [])
@@ -1305,7 +1268,7 @@ class LspManager:
         key = uri_key(uri)
 
         async def ask(srv: Server, c: LanguageClient) -> list[T.CodeAction | T.Command]:
-            m = self._from_utf8(c)
+            m = self._pos.from_utf8(c)
             r = convert.range_(m, uri, rng)
             if diagnostics is None:
                 diags = [d for d in srv.raw_diagnostics.get(key, []) if _overlaps(d["range"], r)]
@@ -1338,7 +1301,9 @@ class LspManager:
                     self._remember(item, Origin(srv.name, c, uri, item))
                     continue
                 action = cast(T.CodeAction, item)
-                conv = await self._to_utf8(c, lambda mm, a=action: convert.code_action(mm, uri, a))
+                conv = await self._pos.to_utf8(
+                    c, lambda mm, a=action: convert.code_action(mm, uri, a)
+                )
                 self._remember(conv, Origin(srv.name, c, uri, action))
                 out.append(conv)
             return out
@@ -1360,7 +1325,7 @@ class LspManager:
             return action
         resolved = cast(T.CodeAction, raw)
         self._raise_if_stale(resolved.get("edit"))
-        out = await self._to_utf8(c, lambda m: convert.code_action(m, origin.uri, resolved))
+        out = await self._pos.to_utf8(c, lambda m: convert.code_action(m, origin.uri, resolved))
         self._remember(out, Origin(origin.server, c, origin.uri, resolved))
         return out
 
@@ -1389,7 +1354,7 @@ class LspManager:
         ) -> list[T.DocumentSymbol] | list[T.SymbolInformation]:
             params: T.DocumentSymbolParams = {"textDocument": {"uri": uri}}
             raw = await c.request("textDocument/documentSymbol", params, timeout=self._timeout)
-            return await self._to_utf8(c, lambda m: convert.document_symbols(m, uri, raw))
+            return await self._pos.to_utf8(c, lambda m: convert.document_symbols(m, uri, raw))
 
         servers = await self._capable(uri, "document_symbols")
         empty: list[T.DocumentSymbol] = []
@@ -1401,7 +1366,7 @@ class LspManager:
         ) -> list[T.SymbolInformation | T.WorkspaceSymbol]:
             params: T.WorkspaceSymbolParams = {"query": query}
             raw = await c.request("workspace/symbol", params, timeout=self._timeout)
-            return await self._to_utf8(c, lambda m: convert.workspace_symbols(m, raw))
+            return await self._pos.to_utf8(c, lambda m: convert.workspace_symbols(m, raw))
 
         servers = await self._capable(None, "workspace_symbols")
         return await self._gather(servers, ask)
@@ -1430,7 +1395,7 @@ class LspManager:
                 if e.code == ErrorCode.METHOD_NOT_FOUND:
                     return None
                 raise
-            return self._ui_uri(raw) if isinstance(raw, str) and raw else None
+            return self._pos.ui_uri(raw) if isinstance(raw, str) and raw else None
 
         return await self._first(servers, ask, lambda r: not r, None)
 
@@ -1481,44 +1446,3 @@ def _commands_of(c: LanguageClient) -> set[str]:
             opts = reg.get("registerOptions") or {}
             out.update(opts.get("commands") or [])
     return out
-
-
-#: line texts of recently converted closed files: path → (mtime_ns, size, lines). A server
-#: answering in UTF-16 names the same closed files in answer after answer (references,
-#: workspace symbols): they are read again only when they changed on disk
-_LINES_CACHE: OrderedDict[str, tuple[int, int, list[str]]] = OrderedDict()
-_LINES_CACHE_SIZE = 64
-_LINES_LOCK = threading.Lock()
-
-
-def _read_lines(uris: list[str]) -> dict[str, list[str] | None]:
-    """Executor: line texts of files that are not open (for position conversion)."""
-    out: dict[str, list[str] | None] = {}
-    for uri in uris:
-        path = uri_to_path(uri)
-        out[uri] = _file_lines(path) if path is not None else None
-    return out
-
-
-def _file_lines(path: Path) -> list[str] | None:
-    try:
-        st = path.stat()
-    except OSError:
-        return None
-    key = str(path)
-    with _LINES_LOCK:
-        hit = _LINES_CACHE.get(key)
-        if hit is not None and hit[:2] == (st.st_mtime_ns, st.st_size):
-            _LINES_CACHE.move_to_end(key)
-            return hit[2]
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return None
-    lines = split_lines(decode_bytes(data)[0])
-    with _LINES_LOCK:
-        _LINES_CACHE[key] = (st.st_mtime_ns, st.st_size, lines)
-        _LINES_CACHE.move_to_end(key)
-        while len(_LINES_CACHE) > _LINES_CACHE_SIZE:
-            _LINES_CACHE.popitem(last=False)
-    return lines
