@@ -20,7 +20,7 @@ from untitled3000.ui.plugins.wx_positions import _int, _region, to_byte, to_byte
 if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 
 CARET_INS_MASK = 0xF  # Scintilla SC_CARETSTYLE_INS_MASK: the caret style of insert mode

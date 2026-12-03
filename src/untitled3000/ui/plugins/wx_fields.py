@@ -16,7 +16,7 @@ from untitled3000.ui.plugins.wx_window import WxWindow
 if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 
 class _StatusField(api.StatusField):

@@ -16,7 +16,7 @@ from untitled3000.core.commands import CommandContext as CoreContext
 from untitled3000.core.disposable import Disposable
 
 if TYPE_CHECKING:
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 
 # -- the rest of the context -----------------------------------------------------------------
