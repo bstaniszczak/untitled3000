@@ -352,7 +352,15 @@ def test_hostile_rows_never_make_prune_touch_files_outside(tmp_path: Path, proj:
     for blob in ("../../../../victim", str(victim), "..\\..\\victim"):
         _insert(con, store_key(f) + "x", str(f), blob, time_ms=1)
     con.close()
-    assert run(h.prune()).rows >= 3  # the junk rows go
+    # the junk rows go; the prune that follows the first snapshot may have taken them
+    # already, so the result's count is not asserted
+    run(h.prune())
+    con = sqlite3.connect(local_index(proj), isolation_level=None)
+    try:
+        left = con.execute("SELECT blob FROM snapshot WHERE blob LIKE '%victim%'").fetchall()
+    finally:
+        con.close()
+    assert left == []
     assert victim.read_text() == "keep me"
 
 
