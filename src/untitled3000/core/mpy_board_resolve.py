@@ -26,12 +26,14 @@ HEAD_CHARS = 16_000
 
 Source = Literal["comment", "setting", "device", "default"]
 
-_COMMENT = re.compile(r"^[ \t]*#[ \t]*board[ \t]*[:=][ \t]*([^\s#]+)", re.IGNORECASE)
+_COMMENT = re.compile(r"^[ \t]*#[ \t]*board[ \t]*[:=][ \t]*([A-Za-z0-9_-]+)[ \t]*$", re.IGNORECASE)
 _IMPORT_MACHINE = re.compile(
     r"^[ \t]*(?:import[ \t]+(?:[\w., \t]*,[ \t]*)?u?machine\b|from[ \t]+u?machine\b)", re.MULTILINE
 )
-_CHIP = re.compile(r"esp32(s2|s3|c2|c3|c6|h2|p4)?")
-_PICO_W = re.compile(r"\bpico[ _-]?w\b")
+# "esp32", then an optional chip suffix (S3, C61, H4, P4 ...; letters of the chip families only:
+# D0WD / PICO-D4 / WROOM-32 / WROVER are packages and modules of the plain ESP32)
+_CHIP = re.compile(r"esp32(?:[-_ ]?([schp]\d+))?")
+_PICO_W = re.compile(r"\bpico[ _-]?wh?\b")
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +52,9 @@ class Resolution:
 
 def board_comment(text: str, max_lines: int = COMMENT_LINES) -> tuple[str, int] | None:
     """``(name, line)`` of the first ``# board: <name>`` comment in the first ``max_lines``
-    lines of ``text`` (``line`` is 1-based; the name is returned as written)."""
+    lines of ``text`` (``line`` is 1-based; the name is returned as written). The name is one
+    token (letters, digits, ``_``, ``-``) and nothing but whitespace follows it, so a remark
+    like ``# Board: this is the demo`` is no board comment."""
     for n, line in enumerate(text.splitlines()[:max_lines], 1):
         m = _COMMENT.match(line)
         if m:
@@ -79,7 +83,7 @@ def board_from_machine(machine: str) -> str | None:
     # the chip after "with" first, then the whole string ("Raspberry Pi Pico", "ESP32 module")
     for part in (low.rsplit(" with ", 1)[-1], low):
         norm = re.sub(r"[-_ ]", "", part)
-        m = _CHIP.search(norm)
+        m = _CHIP.search(part)
         if m is not None:
             sub = m.group(1)
             if sub is None:

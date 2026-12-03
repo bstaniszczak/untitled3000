@@ -40,6 +40,13 @@ from untitled3000.core.mpy_boards import BOARDS, DEFAULT_BOARD
         ("Adafruit Feather RP2040 with RP2040", "rp2040"),
         ("Raspberry Pi Pico", "rp2040"),
         ("esp32s3", "esp32s3"),
+        ("ESP32-PICO-D4 module with ESP32-PICO-D4", "esp32"),
+        ("ESP32 module with ESP32-WROOM-32", "esp32"),
+        ("ESP32 module with ESP32-WROVER", "esp32"),
+        ("Board with ESP32-D0WDQ6", "esp32"),
+        ("Board with ESP32 S3 8MB", "esp32s3"),
+        ("Raspberry Pi Pico WH with RP2040", "rp2040w"),
+        ("Raspberry Pi Pico W with RP2040", "rp2040w"),
     ],
 )
 def test_board_from_machine(machine: str, board: str) -> None:
@@ -56,6 +63,13 @@ def test_board_from_machine(machine: str, board: str) -> None:
         "Raspberry Pi Pico 2 W with RP2350",
         "ESP32C6 module with ESP32C6",
         "ESP32H2 module with ESP32H2",
+        "Generic ESP32C5 module with ESP32C5",
+        "ESP32C2 module with ESP32-C2",
+        "ESP32C61 module with ESP32C61",
+        "ESP32H4 module with ESP32H4",
+        "ESP32S31 module with ESP32S31",
+        "ESP32-P4 board",
+        "Raspberry Pi Pico 2 WH with RP2350",
         "ESP32-P4 board with ESP32P4",
         "PYBv1.1 with STM32F405RG",
         "ESP module with ESP8266",
@@ -68,7 +82,7 @@ def test_board_from_machine_unknown(machine: str) -> None:
 
 def test_board_comment() -> None:
     assert board_comment("# board: esp32s3\nimport machine\n") == ("esp32s3", 1)
-    assert board_comment("import machine\n\n#board=Pico_W  # my board\n") == ("Pico_W", 3)
+    assert board_comment("import machine\n\n#board=Pico_W  \n") == ("Pico_W", 3)
     assert board_comment("  #  BOARD :  S3\n") == ("S3", 1)
     assert board_comment("# board: a\n# board: b\n") == ("a", 1)  # the first one
 
@@ -82,6 +96,9 @@ def test_board_comment() -> None:
         "# dashboard: esp32\n",
         "# board:\n",
         "# board esp32\n",
+        "# Board: this is the demo\n",
+        "# board: esp32 # my board\n",
+        "# board: esp32s3, not s2\n",
     ],
 )
 def test_board_comment_absent(text: str) -> None:
