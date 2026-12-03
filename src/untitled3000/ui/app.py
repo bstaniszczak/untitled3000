@@ -38,6 +38,7 @@ from untitled3000.core.watch import FileWatcher, WatchEvent
 from untitled3000.core.wsl import Distro
 
 if TYPE_CHECKING:
+    from untitled3000.services.local_history.recorder import HistoryRecorder
     from untitled3000.ui.main_frame import MainFrame
 
 log = logging.getLogger(__name__)
@@ -178,6 +179,7 @@ class Application:
         self.keymap_errors: list[str] = []
         self.theme: Theme = parse_theme({"name": "fallback", "ui": {}, "scopes": {}})
         self.windows: list[MainFrame] = []
+        self._history_recorder: HistoryRecorder | None = None
         self.recent_commands: list[str] = []
         self.wsl_distros: list[Distro] = []  # last WSL discovery (Open Folder picker cache)
         self.error_sink: Callable[[str], None] | None = None
@@ -436,6 +438,29 @@ class Application:
         self.recent_commands.insert(0, command_id)
         del self.recent_commands[50:]
 
+    @property
+    def history_recorder(self) -> HistoryRecorder:
+        """The local history's recorder (``docs/dev/local-history.md``), created on first
+        use: nothing is opened and no thread started until something is recorded or shown."""
+        rec = self._history_recorder
+        if rec is None:
+            from untitled3000.services.local_history import LocalHistory
+            from untitled3000.services.local_history.recorder import HistoryRecorder
+
+            history = LocalHistory.from_settings(self.settings, roots=self._history_roots)
+            rec = self._history_recorder = HistoryRecorder(history, self.runtime.submit)
+        return rec
+
+    def _history_roots(self) -> list[Path]:
+        """The open project roots, shown and parked (read from the history's threads: plain
+        attributes only, no widget calls)."""
+        roots: list[Path] = []
+        for w in list(self.windows):
+            if w.project_root is not None:
+                roots.append(w.project_root)
+            roots += [ws.root for ws in list(w.workspace.warm.values()) if ws.root is not None]
+        return roots
+
     def active_window(self) -> MainFrame | None:
         for w in self.windows:
             if w.is_active():  # the window or one of its floating windows
@@ -523,3 +548,5 @@ class Application:
         except Exception:
             log.exception("watcher close failed")
         self.runtime.shutdown()
+        if self._history_recorder is not None:
+            self._history_recorder.history.shutdown()

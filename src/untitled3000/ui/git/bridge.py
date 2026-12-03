@@ -914,8 +914,11 @@ class GitBridge:
             if not dialogs.confirm(self.frame, "\n\n".join(parts), action="Discard"):
                 return
         repo = st.repo
+        recorder = self.app.history_recorder
 
         async def op() -> None:
+            for rel in rels:  # local history: the content about to be thrown away (revert)
+                await recorder.snapshot_before_revert(repo.abspath(rel))
             if tracked:
                 await repo.discard(tracked)
             if untracked:
@@ -954,6 +957,7 @@ class GitBridge:
         past = {"stage": "Staged", "unstage": "Unstaged", "discard": "Discarded"}[action]
         repo = st.repo
         name = fd.path.rsplit("/", 1)[-1]
+        recorder = self.app.history_recorder
 
         async def op() -> bool:
             # the diff shown may be older than the file (the tree is rebuilt only when the
@@ -965,6 +969,8 @@ class GitBridge:
             now_fd, now_sel = fresh
             now_patch = build_patch(now_fd, now_sel, reverse=reverse)
             if now_patch is not None:
+                if action == "discard":  # local history: the file as it is before the hunk goes
+                    await recorder.snapshot_before_revert(repo.abspath(fd.path))
                 await repo.apply(now_patch, cached=action != "discard")
             return True
 

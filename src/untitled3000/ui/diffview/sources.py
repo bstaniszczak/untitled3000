@@ -30,7 +30,7 @@ from untitled3000.core.gitdiff import FileDiff, build_patch, parse_diff
 from untitled3000.core.textfile import decode_bytes, looks_binary
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Awaitable, Callable, Collection
 
     from untitled3000.services.git import GitRepo
 
@@ -197,6 +197,13 @@ class GitSource:
     def __init__(self, repo: GitRepo, path: str) -> None:
         self.repo = repo
         self.path = path
+        #: awaited before a discard throws the working file's content away (the diff tab
+        #: sets it: local history keeps a ``revert`` version); must never raise
+        self.before_discard: Callable[[Path], Awaitable[None]] | None = None
+
+    async def _keep_before_discard(self) -> None:
+        if self.before_discard is not None:
+            await self.before_discard(self.repo.abspath(self.path))
 
     @property
     def key(self) -> tuple[str, ...]:
@@ -285,8 +292,11 @@ class WorkingChanges(GitSource):
             if op == "stage":
                 await self.repo.stage(self.path)
                 return f"Staged {name}"
+            await self._keep_before_discard()
             await self.repo.discard(self.path)
             return f"Discarded the changes in {name}"
+        if op == "discard":
+            await self._keep_before_discard()
         return await self._apply_patch(op, selection, fd)
 
 
@@ -407,6 +417,7 @@ class Untracked(GitSource):
             await self.repo.stage(self.path)
             return f"Staged {name}"
         if op == "discard":
+            await self._keep_before_discard()
             await self.repo.discard(self.path, untracked=True)
             return f"Deleted {name}"
         raise ValueError("An untracked file has nothing staged")

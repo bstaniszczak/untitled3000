@@ -95,6 +95,19 @@ def _write_payload(
     return write_text_file(target, payload, fmt, atomic=atomic)
 
 
+def _write_recorded(
+    target: Path, payload: str | bytes, fmt: TextFormat, *, atomic: bool, history: Any
+) -> os.stat_result:
+    """:func:`_write_payload` for a save with local history (worker thread): the content
+    being replaced is kept first when the history has none of the file yet, the saved bytes
+    after the write succeeded. Neither can fail or delay the write beyond that one-time
+    read (both helpers swallow their errors)."""
+    prior = history.prior_disk(target)
+    st = _write_payload(target, payload, fmt, atomic=atomic)
+    history.record_saved(target, payload, fmt, prior)
+    return st
+
+
 def _line_col(view: EditorView, pos: int) -> tuple[int, int]:
     line = view.LineFromPosition(pos)
     return line, pos - view.PositionFromLine(line)
@@ -115,6 +128,16 @@ class DocumentController:
         self.save_runs: dict[int, SaveRun] = {}  # buffer id -> save participants running
         self.writes: dict[int, _WriteSlot] = {}  # buffer id -> its background write
         self.close_deadline: float | None = None  # time.monotonic(): saves while closing
+
+    def _history(self) -> Any:
+        """The local history recorder of the application (None: unavailable — a save never
+        depends on it)."""
+        try:
+            rec = self.app.history_recorder
+            return rec if rec.enabled else None
+        except Exception:
+            log.exception("local history is unavailable")
+            return None
 
     def cancel_save_runs(self) -> None:
         """The window closes: saves still waiting for their participants are dropped (hot
@@ -676,6 +699,7 @@ class DocumentController:
         atomic = bool(self.app.settings.get("files.atomic_save", True))
         watcher = self.app.watcher
         old_path = view.buffer.path
+        history = self._history()
         watcher.begin_write(target)  # our own write must not look like an external change
         slot = _WriteSlot()
 
@@ -755,13 +779,20 @@ class DocumentController:
             except (OSError, UnicodeEncodeError) as e:
                 failed(e)
                 return False
+            if history is not None:  # closing: no blocking read of the previous content
+                history.record_saved(target, payload, fmt)
             finished(st)
             return True
 
         async def write() -> Any:
-            return await asyncio.get_running_loop().run_in_executor(
-                None, functools.partial(_write_payload, target, payload, fmt, atomic=atomic)
+            job = (
+                functools.partial(_write_payload, target, payload, fmt, atomic=atomic)
+                if history is None
+                else functools.partial(
+                    _write_recorded, target, payload, fmt, atomic=atomic, history=history
+                )
             )
+            return await asyncio.get_running_loop().run_in_executor(None, job)
 
         self.writes[bid] = slot
         slot.future = run_async(
@@ -988,6 +1019,7 @@ class DocumentController:
             # on the "same" lines even when lines were inserted/removed above them.
             sels = [(_line_col(view, a), _line_col(view, c)) for a, c in view.selections()]
             top_doc = view.DocLineFromVisible(view.GetFirstVisibleLine())
+            self._record_reload(view, path, loaded)
             view.load(loaded)
 
             def pos(lc: tuple[int, int]) -> int:
@@ -1014,6 +1046,18 @@ class DocumentController:
             self.tell_error(live_view(view) or view, f"Cannot reload {path}: {exc}")
 
         run_async(self.app.runtime, self.app.dispatcher, read(), on_done=done, on_error=failed)
+
+    def _record_reload(self, view: EditorView, path: Path, loaded: LoadedText) -> None:
+        """Local history, just before a reload replaces the buffer: the buffer's text when
+        it has unsaved edits, then the new disk content (``reload``). Best effort, async."""
+        history = self._history()
+        if history is None:
+            return
+        fmt = view.buffer.fmt
+        text: str | bytes | None = None
+        if view.dirty:
+            text = with_bom(view.GetTextRaw(), fmt) if fmt.encoding == "utf-8" else view.get_text()
+        history.record_reload(path, text, loaded.fmt, fmt)
 
     def window_of(self, view: EditorView) -> MainFrame:
         """The window showing ``view`` now. A tab can move to another window (as a new view:
