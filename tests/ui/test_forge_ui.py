@@ -1158,6 +1158,27 @@ def test_pane_failed_list_clears_rows_shows_why_and_retries(u3k, tmp_path: Path)
     assert pane.note_text() == "No merge requests match “Assigned to me”."
 
 
+def test_submit_review_acts_on_the_selected_change_request(u3k, tmp_path: Path, dlg: Dlg) -> None:
+    """Approving #8 selected in the pane must not approve the current branch's #7."""
+    r, fake = github(tmp_path)
+    fs = loaded(u3k, r, gh=fake)
+    assert fs.current.number == 7
+    u3k.run_command("forge.toggle_pane")
+    pane = u3k.review_pane
+    assert pump(lambda: pane.built and pane.rows and pane.selected is not None, timeout=TIMEOUT)
+    pane.select_number(8)
+    assert pump(lambda: pane.selected is not None and pane.selected.number == 8, timeout=TIMEOUT)
+    gh_pending(fake)  # no pending review on #8
+    fake.rest("POST", f"{GH}/pulls/8/reviews", {"id": 1})
+    dlg.submits.append(dialogs.SubmitInput("approve", ""))
+    u3k.run_command("forge.submit_review")
+    (call,) = wait_calls(fake, f"POST {GH}/pulls/8/reviews")
+    assert call["body"]["event"] == "APPROVE"
+    kw = [v for k, v in dlg.calls if k == "submit"][-1]
+    assert kw["noun"].startswith("#8 ") and kw["pending"] == 0
+    assert not fake.calls(f"POST {GH}/pulls/7/reviews")
+
+
 # ------------------------------------------------------------------------------- diff tab
 
 
