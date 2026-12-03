@@ -315,8 +315,30 @@ says so.
   review of its own — e.g. a plain approval.
   An approval applies to the commits you loaded: when the merge request got new commits in
   the meantime, the editor asks you to reload and review them first.
+  **Approve** is disabled, with the reason beside it, when the host says you cannot approve:
+  "You are the author of this merge request", "You have already approved it", "You are not
+  among the eligible approvers" (or "GitLab does not let you approve this merge request"
+  when the cause is not known). GitLab tells all of this in advance; GitHub only that you
+  wrote the pull request (an author cannot approve their own) — whether you may review the
+  repository is decided by GitHub when you submit. Approving again is allowed on GitHub.
+  When the pane's entry comes from a list and the host did not say anything yet, Approve
+  stays enabled and a refusal explains itself (GitLab names the real reason).
 - **Code Review: Discard Pending Review…** — delete the pending review and its comments
   (asks first).
+
+### Errors stay in the Problems pane
+
+When something you started fails (approve, submit a review, comment, reply, resolve, merge,
+check out, create, loading the list or details), the status bar shows a short message ending
+with "(see Problems)" and the **Problems** pane gets a *Code Review* entry: what failed, the
+host's message, the hint, and the change request it was about (`!330 title`). Enter or
+double-click shows the Code Review pane with that change request selected.
+
+An entry leaves when the same kind of operation on the same change request succeeds, and
+all of them on **Code Review: Refresh** (once the reload succeeds). At most 50 are kept
+(the oldest go first). When the periodic background reload cannot reach the host there is
+one *cannot load* warning per repository, replaced in place and removed by the next
+successful reload; it never piles up. Entries never contain tokens or command lines.
 
 ### GitHub vs. GitLab
 
