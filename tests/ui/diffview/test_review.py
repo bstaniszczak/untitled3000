@@ -690,7 +690,7 @@ def test_expand_gaps_of_a_patch_only_diff(tmp_path: Path, runtime: AsyncRuntime)
     # the host refuses the file: a message, no traceback, asked once
     fake.rest("GET", f"{REST}/contents/{PATH}?ref={s.head}", None, status=404)
     res = h.request({"op": "expandGap", "row": g[0][0], "how": "up", "version": h.ctl.version})
-    assert not res["ok"] and "does not exist" in res["error"]
+    assert not res["ok"] and "was not found" in res["error"]
     n_calls = len(fake.calls(f"GET {REST}/contents"))
     res = h.request({"op": "expandGap", "row": g[0][0], "how": "up", "version": h.ctl.version})
     assert not res["ok"] and len(fake.calls(f"GET {REST}/contents")) == n_calls
@@ -716,6 +716,63 @@ def test_expand_gaps_of_a_patch_only_diff(tmp_path: Path, runtime: AsyncRuntime)
     # a stale version is refused like any row operation
     res = h.request({"op": "expandGap", "row": 0, "how": "all", "version": 0})
     assert not res["ok"]
+    h.ctl.close()
+
+
+def test_gap_answer_for_an_old_head_is_dropped(tmp_path: Path, runtime: AsyncRuntime) -> None:
+    from dataclasses import replace
+
+    s = make_scenario(tmp_path / "work", "https://github.com/acme/widgets.git")
+    patch, head_text = _long_patch()
+    other = init_repo(tmp_path / "other")
+    sh(other, "remote", "add", "origin", "https://github.com/acme/widgets.git")
+    fake = FakeForgeCli(tmp_path / "fake-gh", "gh").login("github.com", "alice")
+    node = pr_node(1, head_sha=s.head, base_sha=s.base)
+    fake.graphql("ForgePullRequest", {"repository": {"pullRequest": node}})
+    fake.rest("GET", f"{REST}/pulls/1/files?per_page=100", None, pages=[[rest_file(PATH, patch)]])
+    fake.graphql("ForgeReviewThreads", _threads())
+    fake.graphql("ForgePendingReview", _empty_pending())
+    fake.graphql("ForgeViewedFiles", viewed_files({}))
+    fake.rest("GET", f"{REST}/contents/{PATH}?ref={s.head}", rest_contents(PATH, head_text))
+    from untitled3000.services.git import GitRepo, GitRunner
+
+    git = GitRepo(GitRunner(), other, other / ".git", other / ".git")
+    service = ForgeService(gh_argv=fake.argv, glab_argv=["nonexistent-glab"])
+    repo = runtime.submit(service.open(git)).result(30)
+    h = H(runtime, repo, parse_pull_request(node), parse_rest_file(rest_file(PATH, patch)))
+    h.ctl.refresh(keep=False)
+    init = h.init()
+    gap = next(i for i, r in enumerate(init["doc"]["rows"]) if r[0] == "gap")
+    # a refusal of the host is asked once per head: a reload of the same head keeps it
+    h.source.head_error = (s.head, "refused")
+    h.ctl.refresh(keep=True)
+    init = h.init(2)
+    assert h.source.head_error == (s.head, "refused")
+    assert not h.request({"op": "expandGap", "row": gap, "how": "up", "version": h.ctl.version})[
+        "ok"
+    ]
+    h.source.head_error = None
+    data = h.review.data
+    assert data is not None
+    latest, inits = h.ctl.latest, len(h.ops("init"))
+    # click; before the answer is applied the tab loads a newer head
+    h.ctl.on_message(
+        {"op": "expandGap", "row": gap, "how": "up", "req": 77, "version": h.ctl.version}
+    )
+    loaded = h.ctl.loaded
+    assert loaded is not None
+    h.ctl.loaded = replace(loaded, extra=replace(data, cr=replace(data.cr, head_sha="c" * 40)))
+    h.pump(lambda: any(m.get("req") == 77 for m in h.ops("result")))
+    res = next(m for m in h.ops("result") if m.get("req") == 77)
+    assert not res["ok"] and "changed meanwhile" in res["error"]
+    assert h.source.head_file is None and h.source.expanded == {}
+    assert h.ctl.latest is latest and len(h.ops("init")) == inits  # no stale rows
+    # the old head is shown again: a later click fetches again and applies
+    h.ctl.loaded = loaded
+    calls = len(fake.calls(f"GET {REST}/contents"))
+    assert h.request({"op": "expandGap", "row": gap, "how": "up", "version": h.ctl.version})["ok"]
+    assert len(fake.calls(f"GET {REST}/contents")) == calls + 1
+    assert h.source.head_file is not None and h.source.head_file[0] == s.head
     h.ctl.close()
 
 

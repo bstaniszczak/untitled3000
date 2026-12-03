@@ -44,7 +44,7 @@ from untitled3000.core.gitdiff import DiffLine
 from untitled3000.core.patch_lines import RangeError
 from untitled3000.core.review_lines import find_diff_line
 from untitled3000.core.textfile import looks_binary
-from untitled3000.services.forge import ForgeError, ForgeException
+from untitled3000.services.forge import ForgeException
 from untitled3000.ui.diffview.sources import Loaded, caps, decode_pair
 
 if TYPE_CHECKING:
@@ -218,8 +218,10 @@ class ChangeRequestFile:
                 new_text, enc = self.head_file[1], "utf-8"  # the hunks are UTF-8 text
                 expand = dict(self.expanded)
             else:  # a newer head: what was loaded belongs to another version
-                self.head_file = self.head_error = None
+                self.head_file = None
                 self.expanded.clear()
+                if self.head_error is not None and self.head_error[0] != cr.head_sha:
+                    self.head_error = None
         facts: dict[str, Any] = {
             "path": f.path,
             "oldPath": f.old_path if f.old_path and f.old_path != f.path else None,
@@ -1170,10 +1172,15 @@ class ReviewController:
         if fd is None:
             self._fail(req, "The host sent no diff for this file")
             return
-        src, key, sha = self.source, r.gap_key, d.cr.head_sha
+        src, key, sha, patch = self.source, r.gap_key, d.cr.head_sha, d.file.patch
         if src.head_error is not None and src.head_error[0] == sha:
             self._fail(req, src.head_error[1])
             return
+
+        def current() -> bool:
+            """The tab still shows the head and the file diff the lines were asked for."""
+            now = self.data
+            return now is not None and now.cr.head_sha == sha and now.file.patch == patch
 
         def apply(text: str) -> None:
             remaining = r.gap if r.gap >= 0 else lines_after(fd, count_lines(text))
@@ -1202,7 +1209,7 @@ class ReviewController:
             data = await repo.file_at_head(cr, path)
             if looks_binary(data):
                 raise _Refused(f"{path} is a binary file")
-            text = data.decode("utf-8", "replace")
+            text = data.decode("utf-8", "replace").removeprefix("﻿")
             if count_lines(text) > max_lines:
                 raise _Refused(
                     f"{path} has more than {max_lines} lines (setting diff.max_lines): "
@@ -1218,16 +1225,21 @@ class ReviewController:
         def done(text: str) -> None:
             self._expanding = False
             self.ctl.send({"op": "busy", "text": None})
+            if self.ctl.closed or not current():
+                # another head was loaded meanwhile: these lines belong to the old one
+                self._fail(req, "The change request changed meanwhile: try again")
+                return
             src.head_file = (sha, text)
-            if not self.ctl.closed:
-                apply(text)
+            apply(text)
 
         def failed(exc: BaseException) -> None:
             self._expanding = False
             self.ctl.send({"op": "busy", "text": None})
             text = _short(exc)
-            if isinstance(exc, (_Refused, ForgeException)) and not isinstance(exc, ForgeError):
-                src.head_error = (sha, text)  # permanent: not asked again for this head
+            # permanent for this head: refused for good (not a transient or fixable failure:
+            # not logged in, tool missing, host error)
+            if (isinstance(exc, _Refused) or type(exc) is ForgeException) and current():
+                src.head_error = (sha, text)
             log.info("diff view: loading lines of %s failed: %s", path, exc)
             self._fail(req, text)
 

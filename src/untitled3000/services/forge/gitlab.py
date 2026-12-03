@@ -1075,11 +1075,15 @@ class GitLabRepo(ForgeRepo):
         if not cr.head_sha:
             raise ForgeException(f"{cr.ref} has no head commit")
         project = cr.source_project_id or self.ref.project_id
-        endpoint = f"projects/{project}/repository/files/{quote(path, safe='')}?ref={cr.head_sha}"
+        ref = quote(cr.head_sha, safe="")
+        endpoint = f"projects/{project}/repository/files/{quote(path, safe='')}?ref={ref}"
         try:
             data = await self._api(endpoint)
         except ForgeNotFound as e:
-            raise ForgeException(f"{path} does not exist at the head commit of {cr.ref}") from e
+            raise ForgeException(
+                f"{path} was not found at the head commit of {cr.ref} (or the source "
+                "repository is gone or private)"
+            ) from e
         return decode_file_payload(data, path)
 
     async def commit_suggestion(
