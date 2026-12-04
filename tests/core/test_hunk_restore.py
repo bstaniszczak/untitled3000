@@ -9,6 +9,7 @@ import pytest
 from untitled3000.core.diffdoc import DiffDocument, from_texts
 from untitled3000.core.hunk_restore import (
     change_rows_in,
+    editor_lines,
     hunk_header_index,
     hunk_rows,
     restore_rows,
@@ -161,6 +162,22 @@ def test_unified_text_and_hunk_header_index() -> None:
     assert hunk_header_index(lines, second - 1) == 0
     assert hunk_header_index(lines, second + 2) == 1
     assert unified_text(from_texts("a\n", "a\n"), "x", "y") == ""
+
+
+def test_editor_lines_split_like_scintilla_not_like_splitlines() -> None:
+    text = "a\x0cb\nc d\r\ne\x85f\rg\n"
+    assert editor_lines(text) == ["a\x0cb", "c d", "e\x85f", "g"]
+    assert len(text.splitlines()) > 4
+    # the caret's line indexes the diff text the editor shows, whatever the content holds
+    old = "".join(f"l{i}\n" for i in range(30))
+    new = old.replace("l2\n", "T\x0cW\n").replace("l25\n", "ab cd\n")
+    doc = from_texts(old, new)
+    lines = editor_lines(unified_text(doc, "a", "b"))
+    second = next(i for i, x in enumerate(lines) if x.startswith("@@ ") and i > 3)
+    assert hunk_header_index(lines, second + 2) == 1
+    # a caret on the second @@ line: with splitlines() it would land in the first hunk
+    assert hunk_header_index(lines, second) == 1
+    assert hunk_header_index(unified_text(doc, "a", "b").splitlines(), second) == 0
 
 
 def test_unified_hunk_bodies_match_their_headers() -> None:

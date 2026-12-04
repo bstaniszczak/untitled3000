@@ -227,13 +227,18 @@ def _restore_text_hunk(frame: MainFrame, src: Any) -> None:
     gives it the document's own hunk index and header, which is checked: the text may be
     older than the buffer)."""
     from untitled3000.core.diffdoc import from_texts
-    from untitled3000.core.hunk_restore import change_rows_in, hunk_header_index, hunk_rows
+    from untitled3000.core.hunk_restore import (
+        change_rows_in,
+        editor_lines,
+        hunk_header_index,
+        hunk_rows,
+    )
     from untitled3000.ui.diffview.buffer_op import apply_buffer_edit
 
     view = frame.active_view()
     if view is None:
         return
-    lines = view.get_text().splitlines()
+    lines = editor_lines(view.get_text())  # numbered like GetCurrentLine(), unlike splitlines()
     caret = view.GetCurrentLine()
     index = hunk_header_index(lines, caret)
     if index is None:

@@ -42,6 +42,13 @@ def split_keep(text: str) -> list[tuple[str, str]]:
     return list(zip(lines, eols, strict=True))
 
 
+def editor_lines(text: str) -> list[str]:
+    """The lines of ``text`` the way the editor numbers them (``\\r\\n``, ``\\r``, ``\\n``
+    only — not ``str.splitlines()``, which also splits on ``\\x0c``, ``\\x85``, U+2028 ...).
+    Line ``i`` here is Scintilla's line ``i``."""
+    return [line for line, _ in split_keep(text)]
+
+
 def hunk_rows(doc: DiffDocument, hunk: int) -> range:
     """Every row of document hunk ``hunk`` (context rows inside it included); empty for an
     unknown hunk."""
