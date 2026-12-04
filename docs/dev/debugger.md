@@ -557,7 +557,7 @@ Plugins start and follow sessions through `ctx.debug` (guide: [plugins](plugins.
 ## Gaps / later
 
 - Subprocess debugging (`subProcess`, `startDebugging`), `runInTerminal` /
-  integrated-terminal console (needs the planned terminal), `restart` request (emulated), data breakpoints,
+  integrated-terminal console (not wired to the [terminal](terminal.md) yet), `restart` request (emulated), data breakpoints,
   `setExpression`, goto / step-in targets, modules / loaded sources views (events arrive as
   `AdapterEvent`), progress events.
 - A frozen (packaged) editor has no `python -m debugpy.adapter`: packaging must ship an

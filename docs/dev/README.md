@@ -190,5 +190,16 @@ Packaging (PyInstaller spec, Windows installer, Linux AppImage, macOS .dmg, upda
 place, `--self-test`, what is OS-specific and where; releases: changelog, tags,
 `tools/release_check.py`): [packaging](packaging.md).
 
+Local history (the store in the project / data folder: layout, schema, API, limits; the
+editor's hooks and the history diff): [local-history](local-history.md).
+
+Settings, themes and syntaxes (adding a setting, a theme, a syntax; the settings import):
+[settings-themes](settings-themes.md).
+
+WSL networking (NAT vs. mirrored mode and what decides whether a distribution's `claude`
+reaches the IDE bridge): [wsl-networking](wsl-networking.md).
+
+Documentation screenshots (`tools/gen_screenshots.py`): [screenshots](screenshots.md).
+
 Update check and What's new (the GitHub Releases request, ETag, interval and state, the
 status-bar notices, the Keep a Changelog parser): [updates](updates.md).
